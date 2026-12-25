@@ -39,6 +39,8 @@ function bsAdminNav(openGroup, mark = '') {
 
         init() {
             const nav = this.$el;
+            // another layout starts from the open page's own group
+            this.$watch('shape', () => (this.openGroup = this.current));
             const top = read();
             if (top > 0) {
                 this.quiet = true;
@@ -73,7 +75,6 @@ function bsAdminNav(openGroup, mark = '') {
                 this.choose(key, button);
             } else {
                 this.openGroup = this.openGroup === key ? '' : key;
-                this.group = this.openGroup;
             }
         },
 

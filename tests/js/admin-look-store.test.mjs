@@ -23,6 +23,7 @@ const AXES = {
     scheme: { attr: 'data-bs-theme', values: ['light', 'dark'] },
     contrast: { attr: 'data-contrast', values: ['normal', 'high'] },
     text_size: { attr: 'data-text-size', values: ['md', 'lg', 'xl', 'xxl'] },
+    layout: { attr: 'data-layout', values: ['vertical', 'horizontal', 'twocolumn'] },
 };
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://a.test/admin', runScripts: 'outside-only' });
@@ -55,6 +56,7 @@ const answer = () => ({
     'data-contrast': saved.contrast ?? 'normal',
     ...(saved.contrast ? {} : { 'data-contrast-auto': '' }),
     'data-text-size': saved.text_size ?? 'lg',
+    'data-layout': saved.layout ?? 'vertical',
 });
 globalThis.fetch = async (url, { method, body }) => {
     const sent = body ? JSON.parse(body) : null;
@@ -197,6 +199,50 @@ test('what a page says of the text size is read once: Back and a link to a place
     await done(store);
     document.dispatchEvent(new window.Event('livewire:navigated')); // a link to a place on this page
     assert.equal(store.textSizeDiffers, true, 'the choice made since then stands');
+});
+
+test('Back to a page left before a choice shows the look of now, and a page from the server its own', async () => {
+    const back = (cached, before) => {
+        document.dispatchEvent(new window.CustomEvent('livewire:navigate', { detail: { cached } }));
+        document.dispatchEvent(new window.Event('livewire:navigating'));
+        for (const { name } of [...html.attributes]) html.removeAttribute(name);
+        for (const [name, value] of Object.entries(before)) html.setAttribute(name, value);
+        document.dispatchEvent(new window.Event('livewire:navigated'));
+    };
+    const store = page({ deviceDark: true });
+    const left = Object.fromEntries([...html.attributes].map((a) => [a.name, a.value]));
+    store.set('text_size', 'xl');
+    store.set('layout', 'twocolumn');
+    store.set('scheme', 'auto');
+    store.set('contrast', 'high');
+    await done(store);
+
+    back(true, left);
+    assert.deepEqual([html.dataset.textSize, html.dataset.layout, html.dataset.contrast], ['xl', 'twocolumn', 'high']);
+    assert.deepEqual([html.getAttribute('data-bs-theme'), html.hasAttribute('data-scheme-auto'), html.hasAttribute('data-contrast-auto')], ['dark', true, false]);
+    assert.deepEqual([store.state.text_size, store.state.layout, store.state.contrast, store.schemeAuto, store.textSizeDiffers], ['xl', 'twocolumn', 'high', true, true]);
+
+    back(false, { ...left, 'data-text-size': 'xxl' });
+    assert.deepEqual([store.state.text_size, store.state.layout], ['xxl', 'vertical'], 'the server is believed');
+
+    // a place on the page already open swaps nothing: nothing is put back later either
+    document.dispatchEvent(new window.CustomEvent('livewire:navigate', { detail: { cached: true } }));
+    html.setAttribute('data-text-size', 'lg');
+    document.dispatchEvent(new window.Event('livewire:navigated'));
+    assert.equal(store.state.text_size, 'lg');
+});
+
+test('the side menu\'s choices are held only while the horizontal menu is on screen, not for the drawer', () => {
+    const store = page();
+    const desk = window.matchMedia('(min-width: 64rem)');
+    desk.matches = true;
+    desk.listeners.forEach((listener) => listener());
+    assert.equal(store.sideHeld, false);
+    store.set('layout', 'horizontal');
+    assert.equal(store.sideHeld, true);
+    desk.matches = false;
+    desk.listeners.forEach((listener) => listener());
+    assert.equal(store.sideHeld, false);
 });
 
 test('a size still being saved stays their own on a page that does not know it yet', async () => {

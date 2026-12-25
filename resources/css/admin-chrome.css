@@ -868,11 +868,15 @@
     :root[data-layout='twocolumn'][data-sidebar='dark'][data-bs-theme='dark'] .admin-sidebar { --nav-column-bg: #1a1e22; } /* legacy-token-ok: AdminChromeResolver still writes this attribute */
     :root[data-layout='twocolumn'] .admin-sidebar > div:has(> .sidebar-brand-link),
     :root[data-layout='twocolumn'] .admin-sidebar nav { width: 76px; padding-inline: 0; }
+    /* the same room on both sides of a scroll bar the rail may need: the icons stay under the logo */
+    :root[data-layout='twocolumn'] .admin-sidebar nav { scrollbar-gutter: stable both-edges; }
+    :root[data-layout='twocolumn'] .admin-topbar .topbar-fold[data-no-lists] { display: none; }
     :root[data-layout='twocolumn'] .admin-sidebar .sidebar-brand-link :is(.brand-logo--light, .brand-logo--dark) { display: none; }
     :root[data-layout='twocolumn'] .admin-sidebar .sidebar-brand-link .brand-logo--sm { display: block; }
     :root[data-layout='twocolumn'] .admin-sidebar .sidebar-heading {
         height: 1px;
-        margin: 8px 18px;
+        width: 40px;
+        margin: 8px auto;
         padding: 0;
         overflow: hidden;
         background: var(--color-sidebar-hover);
@@ -899,7 +903,7 @@
     :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li > div > button[aria-expanded='true'] { box-shadow: none; }
     :root[data-layout='twocolumn'] .admin-sidebar .nav-tip {
         display: block;
-        position: fixed;
+        position: absolute;
         z-index: 3;
         translate: 0 -50%;
         white-space: nowrap;
@@ -913,6 +917,7 @@
         border-inline: 1px solid var(--color-sidebar-hover);
         background: var(--nav-column-bg);
     }
+    :root[data-sidebar^='gradient'] .admin-sidebar .nav-column { --color-sidebar-title: rgb(255 255 255 / 0.72); } /* >= 4.5 on the column's own fill */
     .nav-column-logo {
         display: flex;
         align-items: center;
@@ -948,8 +953,10 @@
     :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] .nav-column { display: block; }
     :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] nav > ul > li[data-chosen] > div > ul { display: block !important; }
 }
+/* Full size: the second column stands beside the page. Compact, or a settings page's fold: icons only, as below
+   1280px. The attributes are on <html>, so the first paint is already right. */
 @media (min-width: 80rem) {
-    :root[data-layout='twocolumn'] .admin-shell-wrapper:has(> .admin-sidebar[data-column]) { --sidebar-width: 312px; }
-    :root[data-layout='twocolumn'] .admin-sidebar[data-column] .nav-column { display: block; }
-    :root[data-layout='twocolumn'] .admin-sidebar[data-column] nav > ul > li[data-chosen] > div > ul { display: block !important; }
+    :root[data-layout='twocolumn']:not([data-sidebar-size='sm'], [data-sidebar-fold]) .admin-shell-wrapper:has(> .admin-sidebar[data-column]) { --sidebar-width: 312px; }
+    :root[data-layout='twocolumn']:not([data-sidebar-size='sm'], [data-sidebar-fold]) .admin-sidebar[data-column] .nav-column { display: block; }
+    :root[data-layout='twocolumn']:not([data-sidebar-size='sm'], [data-sidebar-fold]) .admin-sidebar[data-column] nav > ul > li[data-chosen] > div > ul { display: block !important; }
 }

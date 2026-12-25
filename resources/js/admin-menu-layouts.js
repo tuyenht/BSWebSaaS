@@ -33,7 +33,6 @@ export function bsAdminMenu(group = '', names = {}) {
         group,
         home: group,
         names,
-        folded: false,
         tip: '',
         tipTop: 0,
         tipLeft: 0,
@@ -52,6 +51,11 @@ export function bsAdminMenu(group = '', names = {}) {
                 const sync = () => {
                     this[name] = media.matches;
                     this.column = false;
+                    if (name === 'desk') {
+                        // the drawer belongs to the shell around the menu; its state follows this line too
+                        this.mobile = !media.matches;
+                        this.open = false;
+                    }
                 };
                 sync();
                 media.addEventListener('change', sync);
@@ -60,8 +64,12 @@ export function bsAdminMenu(group = '', names = {}) {
             this.$watch('shape', () => {
                 this.drop = '';
                 this.column = false;
+                this.group = this.home; // a new shape starts from the open page's own entry (so does admin-nav.js)
                 this.fit();
             });
+            this.$watch('beside', () => (this.column = false));
+            this.$watch('columnShown', (shown) => (this.listed = shown));
+            this.listed = this.columnShown;
             this.$watch('$store.adminTheme.state.text_size', () => this.fit());
             let width = 0;
             const sized = new ResizeObserver(() => {
@@ -98,18 +106,24 @@ export function bsAdminMenu(group = '', names = {}) {
             return this.shape === 'horizontal' && this.over.includes(key);
         },
 
-        // ---- Two columns: from 1280px the second column takes room from the page, below it opens over the page ----
+        // ---- Two columns: the menu's size choice is the second column. Full size from 1280px: it stands beside the
+        // page. Compact (or a settings page's fold), and below 1280px: only the icons, a list opens over the page ----
+        get beside() {
+            return this.wide && !this.$store.adminTheme.folded;
+        },
+
         get columnShown() {
-            return this.group !== '' && (this.wide ? !this.folded : this.column);
+            return this.group !== '' && (this.beside || this.column);
         },
 
         choose(key, button) {
             const same = this.group === key && this.columnShown;
             this.tip = '';
             this.group = key;
-            if (this.wide) {
-                this.folded = false;
-            } else if (same) {
+            if (this.beside) {
+                return;
+            }
+            if (same) {
                 this.close();
             } else {
                 this.from = button;
@@ -117,28 +131,39 @@ export function bsAdminMenu(group = '', names = {}) {
             }
         },
 
-        // ☰. On a page whose entry has no list, it shows the first entry that has one.
+        // ☰. From 1280px it is the size choice, kept as in the vertical layout. On a page whose entry has no list
+        // it shows the first entry that has one; a menu without any list has nothing to show.
         toggleColumn(button) {
-            if (this.columnShown) {
-                if (this.wide) {
-                    this.folded = true;
-                } else {
-                    this.close();
-                }
+            const key = this.group || Object.keys(this.names)[0];
+            if (!key) {
                 return;
             }
-            this.choose(this.group || Object.keys(this.names)[0] || '', button);
-            if (!this.wide) {
+            if (this.wide) {
+                const waiting = this.beside && this.group === ''; // room for the column, only no list chosen yet
+                this.column = false;
+                this.group = key;
+                if (!waiting) {
+                    this.$store.adminTheme.toggleSidebar();
+                }
+            } else if (this.columnShown) {
+                this.close();
+            } else {
+                this.choose(key, button);
                 this.$nextTick(() => this.nav().querySelector('li[data-chosen] ul a[href]')?.focus());
             }
         },
 
-        // The open page's own entry, while its list (and the marked row in it) is not in sight.
+        // The open page's own group, while the list with the marked row in it is not in sight: its button says
+        // where the page is. The vertical layout only draws it; inside «Khác» every list is open.
         hiddenHere(key) {
-            return this.shape === 'twocolumn' && this.home === key && !(this.group === key && this.columnShown);
+            if (this.home !== key || this.shape === 'vertical' || this.flat(key)) {
+                return false;
+            }
+            return this.shape === 'horizontal' ? this.drop !== key : !(this.group === key && this.columnShown);
         },
 
-        // The rail's bubble: the icon under the mouse or with keyboard focus.
+        // The rail's bubble: the icon under the mouse or with keyboard focus. It stands in the sidebar's own box, so
+        // it follows its icon wherever that box is (boxed page, a menu that scrolls away with the page).
         name(event) {
             const row = event.target.closest('li[data-nav-top]');
             const icon = row && topRow(row);
@@ -147,9 +172,10 @@ export function bsAdminMenu(group = '', names = {}) {
                 return;
             }
             const box = icon.getBoundingClientRect();
+            const side = this.$root.closest('aside').getBoundingClientRect();
             this.tip = icon.getAttribute('aria-label') ?? '';
-            this.tipTop = box.top + box.height / 2;
-            this.tipLeft = box.right + 8;
+            this.tipTop = box.top - side.top + box.height / 2;
+            this.tipLeft = box.right - side.left + 8;
         },
 
         // The mark moved while the page stays (bs-nav-place): the second column and «Khác» follow it.
@@ -169,6 +195,8 @@ export function bsAdminMenu(group = '', names = {}) {
                 return;
             }
             const focused = nav.contains(document.activeElement) ? document.activeElement : null;
+            const badge = more.querySelector('[data-nav-more-badge]');
+            const waiting = (items) => items.reduce((sum, li) => sum + (Number(li.querySelector('.nav-badge')?.textContent) || 0), 0);
             this.unfit();
             let tail = [];
             if (this.shape === 'horizontal') {
@@ -176,6 +204,8 @@ export function bsAdminMenu(group = '', names = {}) {
                 const css = getComputedStyle(nav);
                 const px = (v) => parseFloat(v) || 0;
                 more.hidden = false;
+                badge.textContent = waiting(items);
+                badge.hidden = waiting(items) === 0; // measured with the count it may have to show
                 const widths = items.map((li) => li.getBoundingClientRect().width);
                 const room = nav.clientWidth - px(css.paddingInlineStart) - px(css.paddingInlineEnd);
                 tail = items.slice(fitCount(widths, more.getBoundingClientRect().width, room, px(css.columnGap)));
@@ -183,6 +213,8 @@ export function bsAdminMenu(group = '', names = {}) {
                 nav.setAttribute('data-fit', '');
             }
             more.hidden = tail.length === 0;
+            badge.textContent = waiting(tail) || '';
+            badge.hidden = waiting(tail) === 0;
             this.over = tail.map((li) => li.dataset.navTop);
             this.moreHere = tail.some((li) => li.querySelector('[aria-current]'));
             if (this.drop === MORE ? tail.length === 0 : this.over.includes(this.drop)) {
@@ -246,6 +278,21 @@ export function bsAdminMenu(group = '', names = {}) {
         blurred(event) {
             const open = this.tops().find((li) => li.dataset.navTop === this.drop);
             if (this.shape === 'horizontal' && event.relatedTarget && open?.contains(event.target) && !open.contains(event.relatedTarget)) {
+                this.drop = '';
+            }
+        },
+
+        // Escape while focus is outside the menu: a list or bubble the mouse opened goes too (inside, keys() answers).
+        escaped() {
+            this.tip = '';
+            if (!this.nav().contains(document.activeElement)) {
+                this.drop = '';
+            }
+        },
+
+        // A press on the row's empty part closes a list kept open, as a press outside the menu does.
+        pressed(event) {
+            if (!event.target.closest('[data-nav-top]')) {
                 this.drop = '';
             }
         },

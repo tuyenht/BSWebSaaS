@@ -24,22 +24,23 @@
      close it with the menu button (the open drawer covers it for touch and mouse, as in the
      design). Opening the theme panel closes the drawer, and so does a link that starts opening another
      page (bs-nav-start, admin-nav-loading.js), so the «Đang mở trang…» layer shows. The closed drawer is
-     inert. `open` resets when the width crosses 1024px. --}}
+     inert. `mobile` (below 1024px) comes from the menu itself (admin-menu-layouts.js), which closes the drawer
+     when the width crosses that line. --}}
 <div x-data="{
         open: false,
         mobile: false,
         {{-- two columns, 1024-1279px: the second column shown over the page, and the button that opened it (admin-menu-layouts.js) --}}
         column: false,
         from: null,
-        unlisten: null,
+        {{-- two columns: the chosen entry's list is in sight --}}
+        listed: false,
+        {{-- what the top bar's menu button opens and closes from 1024px: the full menu, or in two columns the second column --}}
+        get menuShown() {
+            const look = this.$store.adminTheme;
+            return look.state.layout === 'twocolumn' ? this.listed : ! look.folded;
+        },
         init() {
             const root = this.$el;
-            const lg = window.matchMedia('(min-width: 64rem)');
-            const sync = () => { this.mobile = ! lg.matches; this.open = false; };
-            sync();
-            lg.addEventListener('change', sync);
-            // wire:navigate swaps the page: drop the listener with the component.
-            this.unlisten = () => lg.removeEventListener('change', sync);
             this.$watch('$store.adminTheme.open', (value) => {
                 if (value) {
                     this.open = false;
@@ -51,9 +52,6 @@
                     this.$nextTick(() => root.querySelector('#admin-sidebar nav :is(a[href], button)')?.focus());
                 }
             });
-        },
-        destroy() {
-            this.unlisten?.();
         },
         close() {
             if (this.column) {
@@ -83,6 +81,9 @@
         $menuEntries = collect($navSections)->flatMap(fn ($section) => $section->items);
         $chosenGroup = $menuEntries->first(fn ($item) => $item->hasChildren() && $item->active)?->key ?? '';
         $groupNames = $menuEntries->filter(fn ($item) => $item->hasChildren())->mapWithKeys(fn ($item) => [$item->key => $item->label])->all();
+        // The size choice (or a settings page's fold) hides the full menu, or in two columns the second column.
+        $menuFolded = ($chrome['data-sidebar-size'] ?? 'lg') === 'sm' || isset($chrome['data-sidebar-fold'])
+            || (($chrome['data-layout'] ?? 'vertical') === 'twocolumn' && $chosenGroup === '');
     @endphp
     <aside id="admin-sidebar"
         x-data="bsAdminMenu(@js($chosenGroup), @js((object) $groupNames))"
@@ -90,7 +91,8 @@
         x-on:bs-nav-start.window="drop = ''"
         x-on:bs-nav-fold.window="toggleColumn($event.detail)"
         x-on:livewire:navigating.document="unfit()"
-        @if ($chosenGroup !== '') data-column @endif :data-column="group !== '' && ! folded ? '' : null"
+        @keydown.escape.window="escaped()"
+        @if ($chosenGroup !== '') data-column @endif :data-column="group !== '' ? '' : null"
         :data-column-over="column ? '' : null"
         x-trap.noscroll.noautofocus="(open && mobile) || column"
         :role="(open && mobile) || column ? 'dialog' : null"
@@ -114,7 +116,7 @@
         {{-- Two columns: what stands above the chosen entry's list: the full logo in the top bar's height and the entry's
              name, which its list carries too. The rail's icons name themselves in one bubble (hover and focus). --}}
         <div class="nav-column" aria-hidden="true">
-            <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-title="{{ __('admin.dashboard') }}" tabindex="-1" class="nav-column-logo"><x-bs-admin::brand-logo /></a>
+            <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" tabindex="-1" class="nav-column-logo"><x-bs-admin::brand-logo /></a>
             <p class="nav-column-title" x-text="names[group] ?? ''">{{ $groupNames[$chosenGroup] ?? '' }}</p>
         </div>
         <span class="nav-tip rounded bg-gray-900 px-2 py-1 text-caption text-white shadow-card" x-show="tip !== ''" x-cloak x-text="tip" :style="{ top: tipTop + 'px', left: tipLeft + 'px' }" aria-hidden="true"></span>
@@ -140,7 +142,7 @@
             // page itself, "true" on a screen below it (a post being edited, under its list).
             $currentRow = 'text-sidebar-fg-active bg-sidebar-active shadow-[inset_3px_0_0_var(--color-sidebar-fg-active)]';
         @endphp
-        <nav class="flex-1 overflow-y-auto px-3 py-3"
+        <nav id="admin-nav" class="flex-1 overflow-y-auto px-3 py-3"
              x-data="bsAdminNav(@js($activeGroup), @js($currentRow))"
              data-active-group="{{ $activeGroup }}"
              x-on:livewire:navigated.document="openGroup = current = $el.dataset.activeGroup"
@@ -148,7 +150,7 @@
              x-on:livewire:navigating.document="leaving()"
              x-on:pagehide.window="leaving()"
              @pointerover="name($event)" @pointerleave="tip = ''" @focusin="name($event)"
-             @keydown="keys($event)" @focusout="tip = ''; blurred($event)" @click.outside="drop = ''"
+             @keydown="keys($event)" @focusout="tip = ''; blurred($event)" @click="pressed($event)" @click.outside="drop = ''"
              @scroll="tip = ''; scrolled()">
             {{-- wire:navigate draws a new sidebar on every page: it starts where the reader left the
                  old one, with the current page's link in view (resources/js/admin-nav.js). The
@@ -181,7 +183,7 @@
                                         @click="press('{{ $item->key }}', $el)"
                                         {{-- a plain heading inside «Khác»: its list carries the name --}}
                                         :disabled="flat('{{ $item->key }}')" :aria-hidden="flat('{{ $item->key }}') ? 'true' : null"
-                                        {{-- the marked entry is out of sight while the second column is hidden: its icon says where the page is --}}
+                                        {{-- «true», never «page»: the entry inside is the page. Said only in the two other layouts, while the list that holds it is not in sight --}}
                                         :aria-current="hiddenHere('{{ $item->key }}') ? 'true' : null"
                                         aria-expanded="{{ $item->key === $activeGroup ? 'true' : 'false' }}"
                                         :aria-expanded="expanded('{{ $item->key }}')"
@@ -245,13 +247,15 @@
             {{-- Horizontal: the entries that do not fit the row move in here (admin-menu-layouts.js). --}}
             <div class="nav-more" data-nav-more data-nav-top="+more" hidden :data-drop="drop === '+more' ? '' : null"
                  @pointerenter="hover($event, '+more')" @pointerleave="unhover($event)">
-                <button type="button" @click="toggleDrop('+more')" aria-expanded="false" :aria-expanded="drop === '+more'" :class="{ 'is-trail font-semibold': moreHere }"
-                        class="flex min-h-control cursor-pointer items-center font-medium transition-colors any-pointer-coarse:min-h-hit">
+                <button type="button" @click="toggleDrop('+more')" aria-expanded="false" :aria-expanded="drop === '+more'" :aria-current="moreHere && drop !== '+more' ? 'true' : null" :class="{ 'is-trail font-semibold': moreHere }"
+                        class="flex min-h-control cursor-pointer items-center text-body font-medium transition-colors any-pointer-coarse:min-h-hit">
                     <x-bs-admin::icon name="ri-more-2-fill" class="size-5 shrink-0" />
                     <span>{{ __('admin.nav_more') }}</span>
+                    {{-- the work waiting on the entries that moved in here --}}
+                    <span data-nav-more-badge hidden class="nav-badge rounded-full bg-danger px-1.5 py-0.5 text-caption font-bold leading-none text-white"></span>
                     <x-bs-admin::icon name="arrow-right-s" class="nav-caret size-[calc(0.9375rem+var(--user-text-boost))] shrink-0 transition-transform" />
                 </button>
-                <ul></ul>
+                <ul x-cloak></ul>
             </div>
         </nav>
     </aside>
@@ -276,7 +280,11 @@
                     <x-bs-admin::icon name="menu" class="size-5" />
                 </span>
             </button>
-            <button type="button" @click="$store.adminTheme.state.layout === 'twocolumn' ? $dispatch('bs-nav-fold', $el) : $store.adminTheme.toggleSidebar()" aria-label="{{ __('admin.collapse_menu') }}"
+            <button type="button" @click="$store.adminTheme.state.layout === 'twocolumn' ? $dispatch('bs-nav-fold', $el) : $store.adminTheme.toggleSidebar()"
+                    aria-label="{{ $menuFolded ? __('admin.expand_menu') : __('admin.collapse_menu') }}" :aria-label="menuShown ? @js(__('admin.collapse_menu')) : @js(__('admin.expand_menu'))"
+                    aria-controls="admin-nav" aria-expanded="{{ $menuFolded ? 'false' : 'true' }}" :aria-expanded="menuShown ? 'true' : 'false'"
+                    {{-- two columns: a menu with no list has no second column to open --}}
+                    @if ($groupNames === []) data-no-lists @endif
                     class="topbar-fold hidden size-control any-pointer-coarse:size-hit place-items-center rounded text-topbar-fg transition-colors hover:bg-topbar-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:grid">
                 <x-bs-admin::icon name="menu" class="size-5" />
             </button>

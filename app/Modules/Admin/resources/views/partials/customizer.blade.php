@@ -102,9 +102,10 @@
                                               :options="['fixed' => __('admin.theme_fixed'), 'scrollable' => __('admin.look_scrolls')]" />
                 </div>
 
-                {{-- The horizontal menu has no side column: its size, colour and picture wait for the other two layouts. --}}
-                <p class="cz-note" x-show="$store.adminTheme.state.layout === 'horizontal'" x-cloak><x-bs-admin::icon name="ri-information" class="cz-ic" /><span>{{ __('admin.look_side_note') }}</span></p>
-                <fieldset class="cz-side" :disabled="$store.adminTheme.state.layout === 'horizontal'">
+                {{-- The horizontal menu has no side column: its size, colour and picture wait for the other two layouts
+                     (below 1024px the drawer still wears them, so they stay free there). --}}
+                <p class="cz-note" x-show="$store.adminTheme.sideHeld" x-cloak><x-bs-admin::icon name="ri-information" class="cz-ic" /><span>{{ __('admin.look_side_note') }}</span></p>
+                <fieldset class="cz-side" :disabled="$store.adminTheme.sideHeld">
                 <div>
                     <h3 id="cz-size-h" class="cz-h">{{ __('admin.look_sidebar_width') }}</h3>
                     <p id="cz-size-d" class="cz-d">{{ __('admin.theme_sidebar_size_desc') }}</p>
