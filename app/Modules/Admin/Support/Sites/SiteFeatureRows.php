@@ -29,7 +29,7 @@ use App\Modules\Tenancy\Registry\FeatureRegistry;
  * is the customer's pool as Entitlement reads it for this website, read in the same statement. Usage is
  * counted where the database already knows it, as the board names it: the customer's websites
  * (`sites.max`, as ProvisionSite counts them: SiteLimit), the website's own domain
- * names (a name and its www. spelling count once, as AttachDomain does), switched-on languages, the
+ * names (the ones that count toward its limit: DomainAllowance), switched-on languages, the
  * media library's stored size, the content types with approval switched on, and the roles the website
  * made itself (SiteUsage). Any other feature has no usage figure (null).
  *
@@ -80,11 +80,11 @@ final readonly class SiteFeatureRows
         $own = SiteUsage::own($read);
         $notes = json_decode(Cast::string($read->notes ?? null, '{}'), true);
         $notes = is_array($notes) ? $notes : [];
-        $hosts = $site->domains()->where('kind', 'custom')->pluck('hostname')->all();
+        $names = $site->domains()->where('kind', 'custom')->pluck('is_primary', 'hostname')->all();
 
         $used = [
             'sites.max' => app(SiteLimit::class)->counted(Cast::int($site->tenant_id)),
-            'custom_domains.max' => SiteUsage::domainNames($hosts),
+            'custom_domains.max' => SiteUsage::domainNames($names),
             ...SiteUsage::used($read, $bytes),
         ];
 

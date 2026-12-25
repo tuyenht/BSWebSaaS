@@ -242,7 +242,7 @@ final class Domains extends Component
         $overview = $this->overview();
         $limit = $this->limit();
 
-        if ($overview->used >= $limit) {
+        if (! $overview->allowsOneMore($limit)) {
             $this->flash($this->limitText($overview, $limit), 'error');
 
             return;
@@ -1286,7 +1286,7 @@ final class Domains extends Component
 
         $limit = $this->limit();
 
-        return $overview->used >= $limit ? Cast::string(__('admin.domains_err_limit_reached', ['l' => $limit])) : null;
+        return $overview->allowsOneMore($limit) ? null : Cast::string(__('admin.domains_err_limit_reached', ['l' => $limit]));
     }
 
     private function attachMessage(string $code, string $typed): string
@@ -1322,7 +1322,7 @@ final class Domains extends Component
 
         $text = __('admin.domains_limit_full', ['l' => $limit, 'u' => $overview->used]);
 
-        if ($overview->lost > 0) {
+        if ($overview->lostMakeRoom($limit)) {
             $text .= ' '.__('admin.domains_limit_lost');
         }
 

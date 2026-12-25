@@ -186,6 +186,16 @@ final class AiTextRun extends Model
         return $this->step_started_at === null || $this->step_started_at->isBefore(CarbonImmutable::now()->subSeconds($seconds));
     }
 
+    /**
+     * Whether the part that was being asked when the person stopped may still come in and be charged: its start
+     * stays in step_started_at until it is stored or given up, and it runs no longer than its slot lasts.
+     */
+    public function isLanding(): bool
+    {
+        return $this->status === AiTextStatus::Stopped && $this->step_started_at !== null
+            && ! $this->step_started_at->isBefore(CarbonImmutable::now()->subSeconds(AiGateway::lockSeconds($this->task())));
+    }
+
     /** Whether a part waits or runs, and has not died. */
     public function isBusy(): bool
     {

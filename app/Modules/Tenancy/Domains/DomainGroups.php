@@ -61,20 +61,20 @@ final readonly class DomainGroups
 
         return new DomainOverview(
             $groups,
-            $pairs->count(),
+            DomainAllowance::of($rows->where('kind', 'custom')->pluck('is_primary', 'hostname')->all()),
             count(array_filter($groups, fn (DomainGroup $group): bool => $group->state === 'lost')),
             $primary?->hostname,
         );
     }
 
     /**
-     * How many of the plan's `custom_domains.max` the site uses: a name and its `www.` spelling once, every
-     * name whatever its state and however many there are, as AttachDomain counts before it refuses one more.
+     * How many of the plan's `custom_domains.max` the site uses, whatever the state of its names and however
+     * many there are: DomainAllowance's rule, by which AttachDomain refuses one more.
      */
     public function used(int $siteId): int
     {
         return Cast::int(Domain::query()->where('site_id', $siteId)->where('kind', 'custom')
-            ->selectRaw('count(distinct '.DomainName::pairKeySql('hostname').') as used')->value('used'));
+            ->selectRaw(DomainAllowance::usedSql('hostname', 'is_primary').' as used')->value('used'));
     }
 
     /**

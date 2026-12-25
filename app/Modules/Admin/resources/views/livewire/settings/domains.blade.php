@@ -34,7 +34,7 @@
         // section «Tên miền»), its add button ending the frame's title row; the platform console keeps
         // its own title and the button on the card.
         $inFrame = $siteUlid === null && $allowed;
-        $full = $inFrame && ! ($failed ?? false) && $limit > 0 && $overview->used >= $limit;
+        $full = $inFrame && ! ($failed ?? false) && $limit > 0 && ! $overview->allowsOneMore($limit);
         $addLocked = $full || ($inFrame && ! ($failed ?? false) && $locked);
     @endphp
     @if ($inFrame)
