@@ -28,6 +28,7 @@ use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Tracking\AdPixels;
+use App\Modules\Storefront\Tracking\ChatWidget;
 use App\Modules\Storefront\Tracking\Consent\ConsentBanner;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\Webhook\HostResolver;
@@ -73,6 +74,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(GoogleTag::class);
         // Per request: whether this response carries the ids of Meta Pixel or TikTok Pixel (likewise).
         $this->app->scoped(AdPixels::class);
+        // whether this response printed the «Chat» button: its policy and caching follow it
+        $this->app->scoped(ChatWidget::class);
         // Per request: the consent banner this page shows, decided once for the bar and the footer link.
         $this->app->scoped(ConsentBanner::class);
         // Per request: the privacy page each language links, looked up once for the bar and the forms.
