@@ -159,7 +159,7 @@ it('judges a contact field by an effect of its own', function (): void {
 
 it('asks a product grid its source first, then how many and in what order', function (): void {
     $schema = app(ComponentRegistry::class)->schemaFor('product_grid');
-    $members = array_column(FieldGroups::build(['type' => 'product_grid', 'props' => []], $schema, 'vi'), 'props', 'key');
+    $members = array_column(FieldGroups::build(['type' => 'product_grid', 'props' => []], $schema, 'vi'), 'places', 'key');
 
     expect($members['src'])->toBe(['source', 'taxonomy_key', 'product_keys', 'limit', 'sort']);
 });
