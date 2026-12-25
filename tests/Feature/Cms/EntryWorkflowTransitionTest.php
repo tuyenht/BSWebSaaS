@@ -342,21 +342,41 @@ it('takes a default-language text that was never on the website along at every s
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
-        grantRole($editor, 'editor', ['entries.edit.any', 'entries.submit', 'entries.approve']);
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.submit', 'entries.review', 'entries.approve']);
         SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
         SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
         $entry = newsPost();
         $entry->translations()->create(['locale' => 'en', 'title' => 'News', 'slug' => 'news', 'status' => 'draft', 'body' => ['blocks' => []]]);
-        activeNewsWorkflow();
+        $workflow = activeNewsWorkflow();
+        $workflow->states()->create(['key' => 'checked', 'label' => 'Đã kiểm']);
+        $workflow->transitions()->create(['key' => 'check', 'label' => 'Kiểm xong', 'from_state' => 'pending', 'to_state' => 'checked', 'required_permission' => 'entries.review']);
+        $workflow->transitions()->create(['key' => 'release', 'label' => 'Duyệt đăng', 'from_state' => 'checked', 'to_state' => 'published', 'required_permission' => 'entries.approve']);
         $action = app(ApplyEntryWorkflowTransition::class);
         $statuses = fn (): array => $entry->translations()->orderBy('locale')->pluck('status', 'locale')->all();
 
         $action->handle($entry->fresh(), 'en', $editor->fresh(), 'submit');
         expect($statuses())->toBe(['en' => 'pending', 'vi' => 'pending']);
 
-        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'approve');
+        // sent back together, and sent again
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'reject', 'Sửa lại');
+        expect($statuses())->toBe(['en' => 'draft', 'vi' => 'draft']);
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'submit');
+
+        // from one stage of review to the next
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'check');
+        expect($statuses())->toBe(['en' => 'pending', 'vi' => 'pending']);
+
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'release');
         expect($statuses())->toBe(['en' => 'published', 'vi' => 'published'])
             ->and(SiteRoute::query()->where('entry_id', $entry->id)->orderBy('locale')->pluck('locale')->all())->toBe(['en', 'vi']);
+
+        // it was on the website now: taking the post off and putting it back moves the asked language alone
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'retract', 'Gỡ để sửa');
+        $entry->translations()->where('locale', 'vi')->update(['status' => 'draft']);
+        foreach (['submit', 'approve'] as $key) {
+            $action->handle($entry->fresh(), 'en', $editor->fresh(), $key);
+        }
+        expect($statuses())->toBe(['en' => 'published', 'vi' => 'draft']);
     });
 });
 

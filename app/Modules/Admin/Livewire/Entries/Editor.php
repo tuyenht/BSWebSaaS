@@ -2709,8 +2709,8 @@ final class Editor extends Component
             $this->dispatch('bs-toast', text: match (true) {
                 // published, yet visitors can open no version: say so, with the reason
                 $this->status === 'published' && $this->noVersionOpen() => __('entries.ed.toast_published_unseen', ['lang' => $inline($this->locale), 'main' => $inline(app(SiteLocale::class)->default())]),
-                // the open language is closed to visitors: only the default version it took along is there for them
-                $this->status === 'published' && $done['with'] !== null && ! $this->openLanguagePublic() => __('entries.ed.toast_published_main', ['unit' => $unit, 'lang' => $inline($this->locale), 'main' => $inline($done['with'])]),
+                // the open language is closed to visitors: only the default version is there for them, taken along or back with the page
+                $this->status === 'published' && $was !== 'published' && ! $this->openLanguagePublic() && $this->mainVersionLive() => __('entries.ed.toast_published_main', ['unit' => $unit, 'lang' => $inline($this->locale), 'main' => $inline(app(SiteLocale::class)->default())]),
                 $this->status === 'published' && ! $this->openLanguagePublic() => __('entries.ed.toast_lang_closed', ['lang' => $inline($this->locale)]),
                 $this->status === 'published' && $was !== 'published' && $done['with'] !== null => __('entries.ed.toast_published_with', ['unit' => $unit, 'lang' => $inline($this->locale), 'main' => $inline($done['with'])]),
                 $this->status === 'published' && $was !== 'published' => __('entries.ed.toast_published', ['unit' => $unit]),
@@ -2768,7 +2768,7 @@ final class Editor extends Component
         }
         // the default version's address, going up with the open one: this link field is not the one to change
         if ($e->locale !== null && $e->locale !== $this->locale) {
-            $this->addError('workflow', __('entries.version_path_taken', [
+            $this->addError('workflow', __($e->reserved() ? 'entries.version_path_reserved' : 'entries.version_path_taken', [
                 'lang' => __('entries.lang_inline', ['name' => LangName::short($e->locale)]), 'path' => $e->address(),
             ]));
 
@@ -2863,7 +2863,8 @@ final class Editor extends Component
         }
 
         $moved = $stored !== null ? $this->storedLocale($stored) : $this->locale;
-        $mainWasLive = $this->mainVersionLive();
+        // off the website, a version keeps its own «published»: visitors had it only while the post was up
+        $mainWasLive = $entry->status === EntryStatus::Published->value && $this->mainVersionLive();
         try {
             $destination = app(ApplyEntryWorkflowTransition::class)->handle(
                 $entry, $moved, $this->user(), $key, $note !== '' ? $note : null, $assignTo,

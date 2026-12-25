@@ -8,20 +8,21 @@ use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Queries\EntryRevisions;
 use App\Modules\Tenancy\Context\SiteLocale;
 
 /**
  * The website's address without a language prefix is the default language's, so an entry that goes on the
  * website from another language takes its default-language text along when that text was never there.
  *
- * A text's address tells: it is written when the text goes on the website and stays when it leaves. One
- * that was on the website and is off it now goes back only by being published itself (TranslationStatus).
- * The entry's publication date tells nothing: a schedule sets it before the entry was ever live, and so
- * does a member by hand.
+ * One that was on the website and is off it now goes back only by being published itself
+ * (TranslationStatus). It was there when it has an address and its entry a publication date or a version kept
+ * at a publication (a cancelled schedule clears the date). Neither tells alone: a page of a content pack has
+ * its address while it is a draft, and a schedule or a member dates an entry that was never live.
  */
 final readonly class DefaultLanguageText
 {
-    public function __construct(private SiteLocale $locales) {}
+    public function __construct(private SiteLocale $locales, private EntryRevisions $revisions) {}
 
     /**
      * The default-language text that goes along with a publish, a send or a workflow move of $asked; null when only the
@@ -35,10 +36,16 @@ final readonly class DefaultLanguageText
         }
         $text = $entry->translations()->where('locale', $default)->first();
         if (! $text instanceof EntryTranslation || $text->status === EntryStatus::Published->value
-            || SiteRoute::query()->where('entry_id', $entry->id)->where('locale', $default)->exists()) {
+            || $this->wasOnWebsite($entry, $default)) {
             return null;
         }
 
         return $text;
+    }
+
+    private function wasOnWebsite(Entry $entry, string $locale): bool
+    {
+        return SiteRoute::query()->where('entry_id', $entry->id)->where('locale', $locale)->exists()
+            && ($entry->published_at !== null || $this->revisions->keptAtPublication($entry, $locale));
     }
 }

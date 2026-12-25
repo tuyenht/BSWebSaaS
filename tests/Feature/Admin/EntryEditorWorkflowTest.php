@@ -700,5 +700,11 @@ it('says that the default version went up with the one approved', function (): v
             ->assertDispatched('bs-toast', fn (string $event, array $params): bool => ! str_contains($params['text'], $also));
         $open()->call('applyTransition', 'approve')->assertHasNoErrors()->assertSet('status', 'published')
             ->assertDispatched('bs-toast', fn (string $event, array $params): bool => str_contains($params['text'], $also));
+
+        // off the website and approved again from English: the default version is back too, and said
+        $post->fresh()->update(['status' => 'pending', 'workflow_state' => 'pending']);
+        expect($post->translations()->where('locale', 'vi')->value('status'))->toBe('published');
+        $open()->call('applyTransition', 'approve')->assertHasNoErrors()->assertSet('status', 'published')
+            ->assertDispatched('bs-toast', fn (string $event, array $params): bool => str_contains($params['text'], $also));
     });
 });

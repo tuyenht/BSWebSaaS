@@ -798,6 +798,7 @@
     "entries.slug_conflict": "该路径已被其他内容使用。",
     "entries.slug_reserved": "该路径留给网站自带的页面（搜索或标签）。请换一个路径，例如在末尾加几个字。",
     "entries.subpage_path_taken": "此页面自身的路径可用，但它的一个子页面将移到 :path，而该路径已被其他内容使用。请修改该子页面（或其他内容）的路径后重试。",
+    "entries.version_path_reserved": "未能发布：:lang版本会一起发布，但它的路径 :path 留给网站自带的页面（搜索或标签）。请打开:lang版本，修改路径后重试。",
     "entries.version_path_taken": "未能发布：:lang版本会一起发布，但它的路径 :path 已被其他内容使用。请打开:lang版本，修改路径后重试。",
     "entries.slug_untranslatable": "无法将此名称自动转换为路径，请自行输入路径，例如 page-name。",
     "entries.slug_format": "路径只能包含小写字母、数字和连字符。",

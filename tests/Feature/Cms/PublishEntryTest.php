@@ -509,3 +509,19 @@ it('takes the default-language text along whatever publication date the never-li
     'scheduled, then put up now' => [fn (Entry $page, User $editor) => app(TransitionEntryStatus::class)->handle($page->fresh(), EntryStatus::Scheduled, $editor, now()->addDay())],
     'dated by hand' => [fn (Entry $page, User $editor) => $page->update(['published_at' => now()->subMonth()])],
 ]);
+
+it('takes the default-language text along when its address was written while it was a draft', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        $page = twoLanguageDraftPage($editor);
+        // as a content pack leaves a page it loads as a draft
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/gioi-thieu', 'entry_id' => $page->id]);
+
+        expect(app(PublishEntry::class)->attempt($page->fresh(), 'en', $editor->fresh())['with'])->toBe('vi')
+            ->and(languageStatuses($page))->toBe(['en' => 'published', 'vi' => 'published']);
+    });
+
+    $this->get('http://a.test/gioi-thieu')->assertOk();
+});

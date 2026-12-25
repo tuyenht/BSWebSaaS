@@ -87,7 +87,8 @@ final readonly class RouteSync
     /**
      * Re-sync the PUBLISHED descendants of a renamed ancestor page so their nested paths pick up
      * the new prefix — each records its own 301. The page tree is small per site; drafts are
-     * skipped (they carry no route until published). A visited-set guards against a parent cycle.
+     * skipped (they carry no route until published), and so is a live sub-page's text in this language
+     * that is not published and has no address yet. A visited-set guards against a parent cycle.
      */
     public function syncDescendants(Entry $ancestor, string $locale): void
     {
@@ -109,7 +110,8 @@ final readonly class RouteSync
 
                 if ($child->status === 'published') {
                     $translation = $child->translationFor($locale);
-                    if ($translation !== null) {
+                    if ($translation !== null && ($translation->status === 'published'
+                        || SiteRoute::query()->where('entry_id', $child->id)->where('locale', $locale)->exists())) {
                         $this->sync($child, $locale, $translation->slug);
                     }
                 }

@@ -2,8 +2,11 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
+use App\Modules\Cms\Actions\TransitionEntryStatus;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -541,6 +544,10 @@ it('says what visitors have when the open language is closed to them', function 
             ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.ed.pill_lang_closed')]);
         // and again on a live page
         $open()->call('publish')->assertDispatched('bs-toast', text: __('entries.ed.toast_lang_closed', ['lang' => $in('en')]));
+        // taken off and put back up from here: the default version is there for visitors again
+        app(TransitionEntryStatus::class)->handle($page->fresh(), EntryStatus::Draft, $editor->fresh());
+        $open()->call('publish')
+            ->assertDispatched('bs-toast', text: __('entries.ed.toast_published_main', ['unit' => __('entries.noun_page'), 'lang' => $in('en'), 'main' => $in('vi')]));
         // the version visitors read says so
         Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
             ->assertViewHas('pill', fn (array $pill): bool => $pill['status'] === 'published');
@@ -562,5 +569,11 @@ it('names the default version and its address when that one is taken, not the op
             ->assertHasErrors('workflow')
             ->assertSee(__('entries.version_path_taken', ['lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')]), 'path' => '/gioi-thieu']));
         expect($page->fresh()->status)->toBe('draft');
+
+        // an address the website keeps for a page of its own is said as that
+        $page->translations()->where('locale', 'vi')->update(['slug' => trim(PathBuilder::SEARCH_PATH, '/')]);
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('publish')
+            ->assertSee(__('entries.version_path_reserved', ['lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')]), 'path' => PathBuilder::SEARCH_PATH]));
     });
 });
