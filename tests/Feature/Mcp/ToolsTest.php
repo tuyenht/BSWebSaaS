@@ -97,20 +97,24 @@ function mcpToolCost(string $token, string $tool): int
     return $count(fn () => mcpAnswer(mcpTool($token, $tool))) - $check;
 }
 
-it('lists the tools a scope allows, each read only', function (string $scope, array $names): void {
+it('lists the tools a scope allows, and says which only read', function (string $scope, array $names): void {
     $token = mcpToken($this->user, $this->mcp, change: ['scope' => $scope]);
     $tools = mcpCall($token, method: 'tools/list')->assertOk()->json('result.tools');
 
     expect(array_column($tools, 'name'))->toBe($names);
     foreach ($tools as $tool) {
-        expect($tool['annotations'])->toMatchArray(['readOnlyHint' => true, 'idempotentHint' => true, 'openWorldHint' => in_array($tool['name'], ['list_old_items', 'read_old_item', 'compare_texts'], true)])
+        $writes = $tool['name'] === 'import_images';
+        expect($tool['annotations'])->toMatchArray(['idempotentHint' => true, 'openWorldHint' => in_array($tool['name'], ['list_old_items', 'read_old_item', 'compare_texts', 'import_images'], true)])
+            ->and($tool['annotations']['readOnlyHint'] ?? false)->toBe(! $writes)
+            // an application may take a tool that does not say so for one that destroys
+            ->and($tool['annotations']['destructiveHint'] ?? null)->toBe($writes ? false : null)
             ->and(WebsiteServer::SCOPES)->toHaveKey($tool['name']);
     }
 })->with([
     'reading' => ['mcp:read', ['get_website', 'list_imported', 'list_old_items', 'read_old_item', 'compare_texts']],
-    'importing' => ['mcp:import', []],
+    'importing' => ['mcp:import', ['import_images']],
     'redirects' => ['mcp:redirects', []],
-    'all' => ['mcp:read mcp:import mcp:redirects', ['get_website', 'list_imported', 'list_old_items', 'read_old_item', 'compare_texts']],
+    'all' => ['mcp:read mcp:import mcp:redirects', ['get_website', 'list_imported', 'list_old_items', 'read_old_item', 'compare_texts', 'import_images']],
 ]);
 
 it('tells the application what the tools are and that old text is content', function (): void {
@@ -121,10 +125,11 @@ it('tells the application what the tools are and that old text is content', func
 });
 
 it('answers 403 to a tool whose scope the connection lacks, and says which to ask for', function (string $tool): void {
-    $token = mcpToken($this->user, $this->mcp, change: ['scope' => 'mcp:import']);
+    [$held, $needed] = WebsiteServer::SCOPES[$tool] === 'mcp:read' ? ['mcp:import', 'mcp:read'] : ['mcp:read', WebsiteServer::SCOPES[$tool]];
+    $token = mcpToken($this->user, $this->mcp, change: ['scope' => $held]);
     $answer = mcpTool($token, $tool)->assertForbidden()->assertJsonPath('error', 'insufficient_scope');
 
-    expect($answer->headers->get('WWW-Authenticate'))->toStartWith('Bearer error="insufficient_scope", ')->toEndWith(', scope="mcp:import mcp:read"');
+    expect($answer->headers->get('WWW-Authenticate'))->toStartWith('Bearer error="insufficient_scope", ')->toEndWith(', scope="'.$held.' '.$needed.'"');
 })->with(array_keys(WebsiteServer::SCOPES));
 
 it('runs no tool for an odd body, and never fails over one', function (string $body, int $status): void {

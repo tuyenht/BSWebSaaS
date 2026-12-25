@@ -40,7 +40,9 @@ final readonly class OldWebsites
 {
     /**
      * Requests a minute to one old website, over all the websites here. One that is led on to another address of
-     * the same host is counted once, and may be led on SafeHttp::MAX_REDIRECTS times at most.
+     * the same host is counted once, and may be led on SafeHttp::MAX_REDIRECTS times at most. A picture tried there
+     * (ImportImages) is counted once too, though it may be asked for at up to three addresses, and only when its
+     * call ends: a call begun just below the limit passes it by its pictures.
      */
     public const int PER_OLD_HOST = 60;
 
@@ -95,6 +97,14 @@ final readonly class OldWebsites
     public static function limitKey(SourceHost $host): string
     {
         return 'mcp-old-host:'.SourceAddress::host($host->name);
+    }
+
+    /** Pictures that were tried at the old website itself, for its minute; called while it is read. */
+    public static function countPictures(SourceHost $host, int $tried): void
+    {
+        if ($tried > 0) {
+            RateLimiter::increment(self::limitKey($host), amount: $tried);
+        }
     }
 
     /**

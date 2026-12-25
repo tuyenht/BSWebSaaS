@@ -28,6 +28,30 @@ final readonly class WpPicture
         public bool $cut,
     ) {}
 
+    /**
+     * The address of a picture as an old text or cover names it, with the scheme and host it leaves out: those of
+     * the item it stands in ($link), or https and the host asked for when that link is not one of $host. Whoever
+     * looks for a picture by such an address has to make it whole the same way. Only `/path` and `//host/path` are
+     * made whole. Every other address comes back as it is, for of() to judge: one from the folder of its page
+     * (`a.jpg`, `../a.jpg`), and one that begins with «/\», in which a browser reads another host.
+     */
+    public static function whole(string $written, string $link, SourceHost $host): string
+    {
+        $written = trim($written);
+        if (! str_starts_with($written, '/') || str_starts_with($written, '/\\')) {
+            return $written;
+        }
+        $of = [];
+        if (SourceAddress::pathOn($link, [$host->name]) !== null) {
+            // a host in letters outside ASCII is the one asked for: its name is given as SourceHost has it
+            preg_match('~\A(https?)://((?:[a-z0-9._-]++(?=[:/?#]|\z))?)~i', $link, $of);
+        }
+        $scheme = strtolower($of[1] ?? 'https');
+        $on = strtolower($of[2] ?? '') ?: $host->name;
+
+        return $scheme.':'.(str_starts_with($written, '//') ? '' : '//'.$on).$written;
+    }
+
     /** Null when it is not a full or protocol-relative http or https address. */
     public static function of(string $address): ?self
     {

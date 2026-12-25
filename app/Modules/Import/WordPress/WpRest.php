@@ -241,8 +241,10 @@ final class WpRest
         $addresses = [];
         foreach ($entries as $id => $entry) {
             $address = trim(Cast::string($entry['source_url'] ?? null));
-            // the old website wrote this address: it may not point us at any port of any host
-            if (WpPicture::of($address) !== null && in_array(parse_url($address, PHP_URL_PORT), [null, 80, 443], true)) {
+            // the old website wrote this address: it may not point us at any port of any host. One that leaves its
+            // host out is given as it is, for the item it belongs to says which host that is
+            $whole = WpPicture::whole($address, '', $this->host);
+            if (WpPicture::of($whole) !== null && in_array(parse_url($whole, PHP_URL_PORT), [null, 80, 443], true)) {
                 $addresses[$id] = $address;
             }
         }

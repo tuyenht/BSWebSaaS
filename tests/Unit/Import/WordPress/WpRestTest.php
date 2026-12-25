@@ -186,7 +186,17 @@ it('names the items whose cover could not be read', function (Closure $media): v
     'another picture' => fn () => wpJson([['id' => 89, 'source_url' => 'https://cu.example/a.jpg']]),
     'no address' => fn () => wpJson([['id' => 88, 'source_url' => 'javascript:x']]),
     'not text' => fn () => wpJson([['id' => 88, 'source_url' => ['https://cu.example/a.jpg']]]),
+    'an address from the folder of a page' => fn () => wpJson([['id' => 88, 'source_url' => '../a.jpg']]),
+    'an address a browser takes for another host' => fn () => wpJson([['id' => 88, 'source_url' => '/\\khac.example/a.jpg']]),
+    'another host on another port, without a scheme' => fn () => wpJson([['id' => 88, 'source_url' => '//anh-cu.example:22/a.jpg']]),
 ]);
+
+it('gives a cover that leaves its host out as it was written', function (string $written): void {
+    Http::fake(['*/wp/v2/pages*' => wpJson([wpEntry(1, ['featured_media' => 88])]), '*/wp/v2/media*' => wpJson([['id' => 88, 'source_url' => " {$written} "]])]);
+    $read = wpRest()->items('page', [1]);
+
+    expect($read->items[0]->coverUrl)->toBe($written)->and($read->withoutCover)->toBe([]);
+})->with(['/wp-content/uploads/a.jpg', '//anh-cu.example/a.jpg']);
 
 it('does not give an item without its cover when the cover may be read a little later', function (Closure $media, WpReadProblem $problem): void {
     Http::fake(['*/wp/v2/pages*' => wpJson([wpEntry(1, ['featured_media' => 88])]), '*/wp/v2/media*' => $media]);

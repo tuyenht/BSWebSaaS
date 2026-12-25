@@ -235,7 +235,12 @@ it('sends an old website no more than its requests a minute, counted as they wer
 });
 
 it('begins no reading that could pass the limit', function (): void {
-    RateLimiter::increment('mcp-old-host:cu.example', amount: OldWebsites::PER_OLD_HOST - OldWebsites::REQUESTS + 1);
+    // pictures that were tried there count like requests; none, and those of another host, do not
+    OldWebsites::countPictures(SourceHost::of('www.cu.example', ['moi.example']), OldWebsites::PER_OLD_HOST - OldWebsites::REQUESTS);
+    OldWebsites::countPictures(SourceHost::of('khac.example', ['moi.example']), 5);
+    OldWebsites::countPictures(SourceHost::of('cu.example', ['moi.example']), 0);
+    expect((int) RateLimiter::attempts('mcp-old-host:cu.example'))->toBe(OldWebsites::PER_OLD_HOST - OldWebsites::REQUESTS);
+    RateLimiter::increment('mcp-old-host:cu.example');
 
     expect(mcpOldProblem(static fn () => mcpOldRead(static fn (): int => 1)))->toBe(ToolProblem::Busy);
 });
