@@ -154,7 +154,7 @@ it('names the days of a waiting order in Vietnam time to the billing right alone
 
     expect(fppFigures($owner)['state'])->toBe($state)
         // a member without the right reads no hint of the date
-        ->and(fppState())->toBe(['state' => $state === FirstPaymentState::Late ? $state : FirstPaymentState::Waiting, 'received' => null]);
+        ->and(fppState())->toBe(['state' => $state === FirstPaymentState::Late ? $state : FirstPaymentState::Waiting, 'mark' => null]);
 })->with([
     'the last second of the day before the day before' => ['2027-03-08 23:59:59+07', FirstPaymentState::Waiting],
     'the first second of the day before' => ['2027-03-09 00:00:00+07', FirstPaymentState::DueTomorrow],
@@ -208,13 +208,13 @@ it('says the money is received, with a mark of the order to remember, only in th
     $told = fppState();
     expect($told['state'])->toBe(FirstPaymentState::Received)
         // the same each time, whoever asks, and no ulid: that holds the time the order was made
-        ->and($told['received'])->toMatch('/\A[0-9a-f]{32}\z/')
+        ->and($told['mark'])->toMatch('/\A[0-9a-f]{32}\z/')
         ->and(fppState())->toBe($told)
-        ->and(fppFigures(blockLibraryUser(1, 'owner'))['received'])->toBe($told['received']);
+        ->and(fppFigures(blockLibraryUser(1, 'owner'))['mark'])->toBe($told['mark']);
     // keyed: not to be worked out from the ulid alone
     $key = config('app.key');
     config(['app.key' => 'another key']);
-    expect(fppState()['received'])->not->toBe($told['received']);
+    expect(fppState()['mark'])->not->toBe($told['mark']);
     config(['app.key' => $key]);
 
     $set = fn (array $values) => DB::connection('pgsql_admin')->transaction(function ($admin) use ($values): void {
@@ -222,17 +222,18 @@ it('says the money is received, with a mark of the order to remember, only in th
         $admin->table('subscriptions')->update($values);
     });
     $set(['status' => 'past_due']);
-    expect(fppState())->toBe(['state' => FirstPaymentState::None, 'received' => null]);
+    expect(fppState())->toBe(['state' => FirstPaymentState::None, 'mark' => null]);
     // a later period
     $set(['status' => 'active', 'current_period_start' => $at->copy()->addDay(), 'current_period_end' => $at->copy()->addMonths(2)]);
-    expect(fppState())->toBe(['state' => FirstPaymentState::None, 'received' => null]);
+    expect(fppState())->toBe(['state' => FirstPaymentState::None, 'mark' => null]);
 });
 
 it('says where an order never paid left the website', function (string $plan, string $site, bool $free, FirstPaymentState $state): void {
     fppFreePlan($site, $free);
     fppOrder(order: ['status' => 'cancelled'], plan: ['status' => $plan]);
 
-    expect(fppState())->toBe(['state' => $state, 'received' => null]);
+    $told = fppState();
+    expect($told['state'])->toBe($state)->and($told['mark'] !== null)->toBe($state === FirstPaymentState::BackOnTrial);
 })->with([
     'open on the free plan' => ['expired', 'active', true, FirstPaymentState::BackOnTrial],
     'paused' => ['expired', 'paused', true, FirstPaymentState::Paused],
@@ -279,12 +280,12 @@ it('gives figures only to billing.manage on the current website', function (): v
     }
     $owner = blockLibraryUser(1, 'owner');
     expect(fn () => app(FirstPayment::class)->figures($owner))->toThrow(AuthorizationException::class)
-        ->and(app(FirstPayment::class)->state())->toBe(['state' => FirstPaymentState::None, 'received' => null]);
+        ->and(app(FirstPayment::class)->state())->toBe(['state' => FirstPaymentState::None, 'mark' => null]);
 
     foreach ([$owner, blockLibraryUser(1, 'accountant', ['billing.manage'])] as $who) {
         $told = fppAs($who, 1, $figures);
         expect($told['state'])->toBe(FirstPaymentState::Waiting)
-            ->and($told['received'])->toBeNull()
+            ->and($told['mark'])->toBeNull()
             ->and($told['order']['ulid'])->toBe($ulid)
             ->and($told['order']['code'])->toBe(fppCode($ulid))
             ->and($told['order']['amount_vnd'])->toBe(110_000)
@@ -297,7 +298,7 @@ it('gives the end of the paid period once the money is received, and no order wh
     fppFreePlan();
     $owner = blockLibraryUser(1, 'owner');
     $figures = fn (CustomerBilling $b, User $u): array => app(FirstPayment::class)->figures($u);
-    expect(fppAs($owner, 1, $figures))->toBe(['state' => FirstPaymentState::None, 'received' => null, 'order' => null]);
+    expect(fppAs($owner, 1, $figures))->toBe(['state' => FirstPaymentState::None, 'mark' => null, 'order' => null]);
 
     fppOrder(order: ['status' => 'cancelled', 'created_at' => now()->subDays(20)], plan: ['status' => 'expired']);
     $over = fppAs($owner, 1, $figures);
@@ -309,7 +310,7 @@ it('gives the end of the paid period once the money is received, and no order wh
     $end = $at->copy()->addMonth();
     $ulid = fppOrder(order: fppPaid($at), plan: ['status' => 'active', 'current_period_start' => $at, 'current_period_end' => $end]);
     $told = fppAs($owner, 1, $figures);
-    expect($told['received'])->toBeString()->not->toBe($ulid)
+    expect($told['mark'])->toBeString()->not->toBe($ulid)
         ->and($told['order']['ulid'])->toBe($ulid)
         ->and($told['order']['period_end']->getTimestamp())->toBe($end->getTimestamp());
 });
@@ -347,7 +348,7 @@ it('tells nothing when the read fails, reports it and leaves the page\'s transac
         return [$failed, app(FirstPayment::class)->state()['state'], DB::table('sites')->where('id', 1)->exists()];
     });
 
-    expect($after)->toBe([['state' => FirstPaymentState::None, 'received' => null], FirstPaymentState::Waiting, true]);
+    expect($after)->toBe([['state' => FirstPaymentState::None, 'mark' => null], FirstPaymentState::Waiting, true]);
     Exceptions::assertReported(QueryException::class);
 });
 
@@ -360,7 +361,7 @@ it('takes a deadlock as any failed read, and the page\'s transaction stays usabl
         app(FirstPayment::class)->state(), DB::table('sites')->where('id', 1)->exists(), app(FirstPayment::class)->state()['state'],
     ]);
 
-    expect($after)->toBe([['state' => FirstPaymentState::None, 'received' => null], true, FirstPaymentState::Waiting]);
+    expect($after)->toBe([['state' => FirstPaymentState::None, 'mark' => null], true, FirstPaymentState::Waiting]);
     Exceptions::assertReported(DeadlockException::class);
 });
 

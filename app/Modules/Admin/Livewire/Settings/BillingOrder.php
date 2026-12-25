@@ -27,8 +27,9 @@ use Livewire\Component;
  * tells). While it is shown the page asks again by itself, so an account the money would not count at any more, or
  * one staff have confirmed the transfer to, does not stay on the screen.
  * A first plan's order and one of services, past their time to pay, are told until when a transfer already sent
- * still counts, without the account; a renewal paid late keeps it, as its reminder mail does; a plan change takes
- * no money past its time to pay, so it is over at once.
+ * still counts, without the account, and then, while staff still confirm such a transfer, that it is being
+ * checked; a renewal paid late keeps the account, as its reminder mail does; a plan change takes no money past its
+ * time to pay, so it is over at once.
  */
 #[Layout('admin::layouts.app')]
 final class BillingOrder extends Component

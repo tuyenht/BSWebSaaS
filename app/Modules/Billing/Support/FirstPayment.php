@@ -28,8 +28,9 @@ use stdClass;
  *
  *  - state() is for any member of the website, so it carries no figure and no hint of one: no amount, order
  *    code, ulid, date or count. An order due today or tomorrow is Waiting there, as on any day before. Once
- *    the money is received it also gives a mark of the order, for the caller to remember whom it told: a
- *    keyed hash, always the same for one order, that says nothing about it;
+ *    the money is received, or the order has run out and the website is on trial again, it also gives a mark of
+ *    the order, for the caller to remember whom it told: a keyed hash, always the same for one order, that says
+ *    nothing about it;
  *  - figures() tells the days and adds the order itself, for a member holding `billing.manage`
  *    (CustomerBillingPolicy). It answers the state and the same mark too, so a page asks one of the two;
  *  - forPage() is what an admin page asks: figures() for a member holding the right, state() for any other
@@ -53,9 +54,9 @@ final readonly class FirstPayment
     public function __construct(private SupportSession $support) {}
 
     /**
-     * @return array{state: FirstPaymentState, received: string|null} state: never DueToday or DueTomorrow;
-     *                                                                received: the paid order's mark, only
-     *                                                                while the state is Received
+     * @return array{state: FirstPaymentState, mark: string|null} state: never DueToday or DueTomorrow;
+     *                                                            mark: the order's, only while the
+     *                                                            state is Received or BackOnTrial
      */
     public function state(): array
     {
@@ -64,17 +65,17 @@ final readonly class FirstPayment
 
     /**
      * What a page tells $actor: figures() when they hold billing.manage and no support session runs, else
-     * state() with no order. $seen is the mark (`received`) of the paid order they have put away: nothing
+     * state() with no order. $seen is the mark of the order they have put away: nothing
      * more is told of it.
      *
-     * @return array{state: FirstPaymentState, received: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}|null}
+     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}|null}
      */
     public function forPage(User $actor, ?string $seen = null): array
     {
         $row = $this->newest();
         $told = self::plain($row);
-        if ($told['state'] === FirstPaymentState::None || ($seen !== null && $told['received'] === $seen)) {
-            return ['state' => FirstPaymentState::None, 'received' => null, 'order' => null];
+        if ($told['state'] === FirstPaymentState::None || ($seen !== null && $told['mark'] === $seen)) {
+            return ['state' => FirstPaymentState::None, 'mark' => null, 'order' => null];
         }
 
         return $this->support->active() || ! Gate::forUser($actor)->allows('view', CustomerBilling::class)
@@ -95,7 +96,7 @@ final readonly class FirstPayment
      *  - on_trial: the website is open on the free plan now.
      * Times are UTC, as CustomerBilling's.
      *
-     * @return array{state: FirstPaymentState, received: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}|null}
+     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}|null}
      *
      * @throws AuthorizationException without billing.manage on the current website, or with no website context
      */
@@ -112,7 +113,7 @@ final readonly class FirstPayment
     /**
      * What figures() answers for $row; the caller has authorized its reader.
      *
-     * @return array{state: FirstPaymentState, received: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}|null}
+     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}|null}
      */
     private static function withOrder(?stdClass $row): array
     {
@@ -200,15 +201,15 @@ final readonly class FirstPayment
         return $row instanceof stdClass ? $row : null;
     }
 
-    /** @return array{state: FirstPaymentState, received: string|null} */
+    /** @return array{state: FirstPaymentState, mark: string|null} */
     private static function told(?stdClass $row): array
     {
         $state = $row === null ? FirstPaymentState::None : self::of($row);
 
-        return ['state' => $state, 'received' => $row !== null && $state === FirstPaymentState::Received ? self::mark(Cast::string($row->ulid)) : null];
+        return ['state' => $state, 'mark' => $row !== null && in_array($state, [FirstPaymentState::Received, FirstPaymentState::BackOnTrial], true) ? self::mark(Cast::string($row->ulid)) : null];
     }
 
-    /** @return array{state: FirstPaymentState, received: string|null} what state() answers for $row */
+    /** @return array{state: FirstPaymentState, mark: string|null} what state() answers for $row */
     private static function plain(?stdClass $row): array
     {
         $told = self::told($row);

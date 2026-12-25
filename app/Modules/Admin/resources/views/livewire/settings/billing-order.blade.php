@@ -50,6 +50,9 @@
                             @case ('late')
                                 <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ __(OrderText::wholeDay($lateUntil) ? 'admin.bl.late_text' : 'admin.bl.late_text_hour', ['time' => OrderText::time($lateUntil), 'date' => OrderText::day($lateUntil)]) }}</x-bs-admin::alert>
                                 @break
+                            @case ('checking')
+                                <x-bs-admin::alert color="info" icon="ri-search-eye" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ __('admin.bl.checking_text', ['date' => OrderText::day($lateUntil->addDay())]) }}</x-bs-admin::alert>
+                                @break
                             @case ('late_open')
                                 <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b></x-bs-admin::alert>
                                 @break
