@@ -20,10 +20,9 @@ use Spatie\Permission\PermissionRegistrar;
 
 /*
  * The console's top-bar search (PlatformSearch and its sources, the quick JSON route `platform.search.quick`):
- * what each group finds (customers by name, owner name and email; websites by name, address and code; staff by name and
- * email, people only);
- * that each group asks the right of the screen its rows open, the same check
- * as that screen; that no website content ever appears; the bounded counts; the keyset of «Xem thêm»;
+ * what each group finds (customers by name, owner name and email; websites by name, address and code;
+ * staff by name and email, people only); that each group asks the right of the screen its rows open, the
+ * same check as that screen; that no website content ever appears; the bounded counts; the keyset of «Xem thêm»;
  * the route's planes, guards and query budget. `tenants`, `sites`, `domains`, `users` and the role
  * tables are platform-wide (D6).
  */
@@ -31,6 +30,8 @@ use Spatie\Permission\PermissionRegistrar;
 beforeEach(function (): void {
     truncateRbac();
     DB::connection('pgsql_admin')->statement('truncate platform_invitations restart identity cascade');
+    // accounts outlive a test: the ones with an address of their own here go first
+    DB::connection('pgsql_admin')->table('users')->whereRaw("email::text ~ '@(hotro|boss)[.]test$'")->delete();
     seedTenancy(); // customer T1 (id 1) with websites A (a.test) and B (b.test)
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -254,13 +255,14 @@ it('reads at most two rows a group and six in all in the drop-down, screens firs
     foreach (range(1, 4) as $i) {
         psCustomer("Website khách {$i}");
         psSite("Website số {$i}");
+        psOperator('support', "Người giữ website {$i}");
     }
     $super = psOperator('super_admin');
 
     $groups = app(PlatformSearch::class)->quick(SearchQuery::from('website'), $super);
-    expect(array_map(static fn (SearchGroup $g): string => $g->key, $groups))->toBe(['screens', 'customers', 'sites'])
-        ->and(array_map(static fn (SearchGroup $g): int => count($g->hits), $groups))->toBe([1, 2, 2])
-        ->and(array_map(static fn (SearchGroup $g): ?int => $g->count, $groups))->toBe([null, null, null]);
+    expect(array_map(static fn (SearchGroup $g): string => $g->key, $groups))->toBe(['screens', 'customers', 'sites', 'staff'])
+        ->and(array_map(static fn (SearchGroup $g): int => count($g->hits), $groups))->toBe([1, 2, 2, 2])
+        ->and(array_map(static fn (SearchGroup $g): ?int => $g->count, $groups))->toBe([null, null, null, null]);
 });
 
 it('counts up to the cap and says when it stopped there', function (): void {
@@ -539,6 +541,26 @@ it('never puts an email into the address a staff row opens, in the drop-down eit
     expect(array_column($json['groups'], 'key'))->toBe(['staff'])
         ->and($json['groups'][0]['hits'][0]['url'])->toBe(route('platform.staff.index', ['q' => 'Đặng Văn Nam']))
         ->not->toContain('@')->not->toContain('%40')->not->toContain('nam.dang');
+});
+
+it('opens the whole staff list for a person whose name is an address', function (): void {
+    psOperator('support', 'ten.la.thu@hotro.test', 'khac@hotro.test');
+
+    expect(psGroups(psSearcher(), 'ten.la.thu')['staff']->hits[0]->url)->toBe(route('platform.staff.index'));
+});
+
+it('shows the staff to an operator who holds only the right over them', function (): void {
+    psOperator('billing', 'Đặng Văn Nam', 'nam.dang@hotro.test');
+    $operator = psOperator('support', 'Zed', 'zed@boss.test');
+    app(PlatformAccess::class)->onPlatform(fn () => Role::findByName('support')->givePermissionTo('platform.users.manage'));
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    app(PlatformAccess::class)->forgetMemo();
+    $q = SearchQuery::from('dang van');
+    $search = app(PlatformSearch::class);
+
+    expect(array_column($search->overview($q, $operator), 'key'))->toContain('staff')
+        ->and(array_column($search->quick($q, $operator), 'key'))->toContain('staff')
+        ->and($search->more($q, $operator, 'staff', null)?->hits)->toHaveCount(1);
 });
 
 it('lists no open invitation', function (): void {

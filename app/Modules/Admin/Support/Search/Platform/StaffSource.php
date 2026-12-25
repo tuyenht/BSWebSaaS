@@ -20,7 +20,7 @@ use App\Modules\Shared\Support\Cast;
  * reader: the person's name without accents, or their address), people only, never an open invitation,
  * for an operator the staff screen lets in (`platform.users.manage`, or super_admin; the request's
  * remembered answer). A row shows the role and the address under the name and opens the staff screen
- * searching for that name: an address never goes into a URL.
+ * searching for that name, or on the whole list when the name itself is an address: one never goes into a URL.
  */
 final readonly class StaffSource implements PlatformSource
 {
@@ -65,7 +65,7 @@ final readonly class StaffSource implements PlatformSource
         foreach ($page['rows'] as $person) {
             $hits[] = new SearchHit(
                 $person['name'],
-                route('platform.staff.index', ['q' => mb_substr($person['name'], 0, PlatformStaffDirectory::SEARCH_MAX)]),
+                route('platform.staff.index', str_contains($person['name'], '@') ? [] : ['q' => mb_substr($person['name'], 0, PlatformStaffDirectory::SEARCH_MAX)]),
                 PlatformStaffWords::group($person['role']).' · '.$person['email'],
             );
         }

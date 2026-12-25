@@ -12,8 +12,8 @@ use App\Modules\Tenancy\Context\CurrentSite;
 
 /**
  * The console's top-bar search: what the operator typed, found in the console screens they may open,
- * the customers, the websites and the platform's own staff, each group only when the operator may open its screen, judged by
- * that screen's own check (each PlatformSource says which). The console's search never reads a
+ * the customers, the websites and the platform's own staff, each group only when the operator may open
+ * its screen, judged by that screen's own check (each PlatformSource says which). The console's search never reads a
  * website's content (posts, pages, products, members): the website admin's search (AdminSearch) does
  * that, on the website's own address.
  *
@@ -23,7 +23,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
  *   its count (up to AdminSearch::CAP: «100+» past it) and the cursor of «Xem thêm».
  * - more(): one group's next AdminSearch::MORE_ROWS rows after a cursor (a keyset, never an OFFSET).
  *
- * Reads the platform-wide tables only (D6: tenants, sites, domains, users), with no tenant
+ * Reads the platform-wide tables only (D6: tenants, sites, domains, users, roles), with no tenant
  * context. Fail closed: inside a website's context (a tenant request) there is nothing.
  */
 final readonly class PlatformSearch
