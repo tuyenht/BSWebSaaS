@@ -101,8 +101,10 @@
             @endif
         @elseif ($block['type'] === 'entry_grid' && $prop === 'source')
             @include('admin::livewire.entries.partials.builder.entry-source')
-        @elseif ($block['type'] === 'entry_grid' && $prop === 'offset')
-            @include('admin::livewire.entries.partials.builder.entry-offset')
+        @elseif (in_array($block['type'], ['entry_grid', 'product_grid'], true) && $prop === 'offset')
+            @include('admin::livewire.entries.partials.builder.list-offset')
+        @elseif (\App\Modules\Admin\Support\Builder\FieldGroups::filters($prop, $spec))
+            @include('admin::livewire.entries.partials.builder.list-filter')
         @elseif (($spec['type'] ?? 'text') === 'list')
             @php
                 $listItems = is_array($block['props'][$prop] ?? null) ? $block['props'][$prop] : [];
@@ -238,13 +240,21 @@
             {{-- formatted text is never shown as code: one writing area, with «Soạn thảo» one press away in the panel --}}
             @include('admin::livewire.entries.partials.text-area', ['large' => $grouped ?? false])
         @else
-            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => $spec['type'] ?? 'text', 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null, 'live' => $block['type'] === 'product_grid' && in_array($prop, ['source', 'sort'], true),
+            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => $spec['type'] ?? 'text', 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls,
+                // a website that shows no price has no order by price to offer; a saved one stays, to be changed
+                'options' => $block['type'] === 'product_grid' && $prop === 'sort' && ! app(\App\Modules\Catalog\Support\CatalogMode::class)->showsPrice()
+                    ? array_values(array_diff($spec['options'] ?? [], array_diff(\App\Modules\Theme\Components\SectionProps::PRICE_SORTS, [$block['props'][$prop] ?? null])))
+                    : $spec['options'] ?? [],
+                'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null, 'live' => in_array($block['type'], ['entry_grid', 'product_grid'], true) && in_array($prop, ['source', 'sort'], true),
                 // board 27: what the chosen source of a product grid puts in the list; sorted oldest first, a
-                // new product comes last and may find no room
+                // new product comes last and may find no room; sorted by price, where that puts it
                 'hint' => ($grouped ?? false) && $block['type'] === 'product_grid' && $prop === 'source'
                     ? __('entries.pb.src_hint_'.\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES)
-                        .(\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) !== 'picked'
-                            && \App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'sort', \App\Modules\Theme\Components\SectionProps::PRODUCT_SORTS) === 'oldest' ? '_oldest' : ''))
+                        .(\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked' ? '' : match (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'sort', \App\Modules\Theme\Components\SectionProps::PRODUCT_SORTS)) {
+                            'oldest' => '_oldest',
+                            'price_asc', 'price_desc' => app(\App\Modules\Catalog\Support\CatalogMode::class)->showsPrice() ? '_price' : '',
+                            default => '',
+                        }))
                     : ''])
             @if ($block['type'] === 'about' && $prop === 'image_url' && ! in_array($block['props'][$prop] ?? null, [null, '', 0], true))
                 @include('admin::livewire.entries.partials.builder.picture-frame')

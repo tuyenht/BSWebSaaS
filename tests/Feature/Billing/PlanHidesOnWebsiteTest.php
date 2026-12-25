@@ -677,6 +677,25 @@ it('draws a block built on a hidden category as one on an empty category, withou
     'jobs' => [['variant' => 'job', 'tabs' => 'filter']],
 ]);
 
+it('takes in no post of a sub-category the plan hides, nor of one below it', function (string $variant): void {
+    phwPlan(PHW_ALL);
+    $parent = phwIn(function (): Taxonomy {
+        $parent = phwCategory('Cha', 'cha', section: 'cha');
+        $news = phwCategory('Tin con', 'tin-con', parent: $parent, section: 'news');
+        $open = phwCategory('Mở', 'mo', parent: $parent);
+        phwPost('Bài mở', 'bai-mo', [$open]);
+        phwPost('Bài tin', 'bai-tin', [$news]);
+        phwPost('Bài sâu', 'bai-sau', [phwCategory('Sâu', 'sau', parent: $news)]);
+
+        return $parent;
+    });
+    $titles = fn (): array => phwIn(fn (): array => collect(app(EntryGridComponent::class)->data(['taxonomy_key' => $parent->ulid, 'include_children' => true, 'variant' => $variant, 'limit' => 10, 'locale' => 'vi'])['items'])->pluck('title')->sort()->values()->all());
+    expect($titles())->toBe(['Bài mở', 'Bài sâu', 'Bài tin']);
+
+    phwPlan(PHW_NO_NEWS);
+    expect($titles())->toBe(['Bài mở']);
+})->with(['news-cards', 'job']);
+
 it('has tabs to set up for a block only while the plan shows its category', function (): void {
     phwPlan(PHW_ALL);
     $news = phwSite('news')['news'];

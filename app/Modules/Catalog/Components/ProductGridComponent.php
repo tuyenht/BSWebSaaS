@@ -6,6 +6,8 @@ namespace App\Modules\Catalog\Components;
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Catalog\Support\NextPriceChange;
+use App\Modules\Catalog\Support\ProductPrice;
 use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Support\PostsInLanguage;
@@ -17,6 +19,7 @@ use App\Modules\Theme\Components\DrawsPickedList;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 
 /**
@@ -31,6 +34,10 @@ use Illuminate\Database\Query\JoinClause;
  * card partial); it adds the products' categories and their names to the same batch (two reads).
  * What a card shows of price and stock, and whether a product out of stock is listed, is CatalogMode's
  * answer, resolved per render (this object is registered once and outlives the request).
+ *
+ * The newest products and a category's can be narrowed (featured, on sale), ordered by price and started
+ * after the first `offset`. "On sale" and "price" are what offer() shows a visitor: on a website that
+ * shows no price nothing is on sale, and an order by price is the newest first.
  */
 final readonly class ProductGridComponent implements Component, DrawsPickedList
 {
@@ -63,6 +70,9 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
             'taxonomy_key' => ['type' => 'text', 'pattern' => SectionProps::ULID_PATTERN],
             // The hand-picked products' ulids, in the order to show them.
             'product_keys' => ['type' => 'list', 'of' => ['type' => 'text', 'pattern' => SectionProps::ULID_PATTERN], 'max' => SectionProps::PRODUCT_PICK_MAX],
+            'offset' => ['type' => 'int', 'default' => 0, 'min' => 0, 'max' => SectionProps::LIST_OFFSET_MAX],
+            'featured_only' => ['type' => 'bool'],
+            'on_sale_only' => ['type' => 'bool'],
             // What a card shows (ListDisplay::cardParts). No starter value: saved only when ticked.
             'show_image' => ['type' => 'bool'],
             'show_price' => ['type' => 'bool'],
@@ -95,14 +105,21 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
             $limit = max(1, count($keys));
         }
 
-        $products = $this->products($props, $source, $keys, $locale)
+        $byPrice = $source !== 'picked' && self::followsPrices($props);
+        // One row more than shown when the block carries the display group: it tells "view all"
+        // there is more, with no COUNT(*). A picked list has no "more".
+        $rows = $limit + ($source !== 'picked' && ListDisplay::applies($props) ? 1 : 0);
+        $products = $this->products($props, $source, $keys, $locale, $rows)
             // the address of the version shown, in this read
             ->addSelect(['version_path' => SiteRoute::query()->select('path')->whereColumn('routes.product_id', 'products.id')->where('locale', $locale)->limit(1)])
             ->with($variant === 'overlay' ? ['translations', 'images.media', 'taxonomies.translations'] : ['translations', 'images.media'])
-            // One row more than shown when the block carries the display group: it tells "view all"
-            // there is more, with no COUNT(*). A picked list has no "more".
-            ->limit($limit + ($source !== 'picked' && ListDisplay::applies($props) ? 1 : 0))
+            ->when($byPrice, fn (Builder $query) => $query->addSelect(['next_change' => $this->nextChange()]))
             ->get();
+        if ($byPrice) {
+            // a sale of a product outside the list may bring it in: the page is right until the next one
+            $next = $products->isEmpty() ? $this->nextChange()->toBase()->value('next_change') : $products->first()->getAttribute('next_change');
+            app(NextPriceChange::class)->noteMoment(is_string($next) ? $next : null);
+        }
         if ($source === 'picked') {
             // The list's own order; a product that is gone, not published or without this language is not in the result.
             $order = array_flip($keys);
@@ -188,9 +205,9 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
         $source = SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES);
         $keys = $source === 'picked' ? self::keys($props['product_keys'] ?? null) : [];
         $limit = $source === 'picked' ? max(1, count($keys)) : SectionProps::clampInt($props, 'limit', ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX, 6);
-        $query = $this->products($props, $source, $keys, $locale);
+        $query = $this->products($props, $source, $keys, $locale, $limit);
 
-        return count($query->limit($limit)->pluck($query->getModel()->getQualifiedKeyName())->all());
+        return count($query->pluck($query->getModel()->getQualifiedKeyName())->all());
     }
 
     public function pickedKeys(mixed $saved): array
@@ -264,14 +281,15 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
     }
 
     /**
-     * The published products of the block's source that have this language, in the block's order (a picked list is put in
-     * its own order after the read). All through BelongsToSite, so another site's ulid finds nothing.
+     * The first $rows published products of the block's source that have this language, in the block's order, past the
+     * ones it skips (a picked list skips none and is put in its own order after the read). All through BelongsToSite,
+     * so another site's ulid finds nothing.
      *
      * @param  array<string, mixed>  $props
      * @param  list<string>  $keys
      * @return Builder<Product>
      */
-    private function products(array $props, string $source, array $keys, string $locale): Builder
+    private function products(array $props, string $source, array $keys, string $locale, int $rows): Builder
     {
         $query = $this->published();
         $language = app(ProductsInLanguage::class);
@@ -279,7 +297,7 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
         if ($source === 'picked') {
             $language->among($query, $locale);
 
-            return $query->whereIn('ulid', $keys);
+            return $query->whereIn('ulid', $keys)->limit($rows);
         }
         $language->only($query, $locale);
 
@@ -289,10 +307,80 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
             // No (or a malformed) category: nothing, not the newest products under a wrong heading.
             $query = $key === null ? $query->whereRaw('false') : $query->whereHas('taxonomies', fn (Builder $category) => $category->where('taxonomies.ulid', $key));
         }
+        if (($props['featured_only'] ?? null) === true) {
+            $query->where('products.is_featured', true);
+        }
 
-        return SectionProps::choice($props, 'sort', SectionProps::PRODUCT_SORTS) === 'oldest'
+        $offset = SectionProps::listOffset($props);
+        $sort = SectionProps::choice($props, 'sort', SectionProps::PRODUCT_SORTS);
+        $onSale = ($props['on_sale_only'] ?? null) === true;
+        $prices = app(CatalogMode::class)->showsPrice();
+        if ($prices && in_array($sort, SectionProps::PRICE_SORTS, true)) {
+            return $this->byPrice($query, $sort === 'price_asc' ? 'asc' : 'desc', $onSale, $offset, $rows);
+        }
+        if ($onSale) {
+            $prices ? $query->whereRaw(...ProductPrice::onSaleSql(now())) : $query->whereRaw('false');
+        }
+
+        return ($sort === 'oldest'
             ? $query->orderBy('published_at')->orderBy('id')
-            : $query->orderByDesc('published_at')->orderByDesc('id');
+            : $query->orderByDesc('published_at')->orderByDesc('id'))
+            ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
+            ->limit($rows);
+    }
+
+    /**
+     * The products of $query by the price a visitor sees, those without a price last. That price depends on the
+     * time, so no index holds it: the products at their own price and those without one are each read in the order
+     * of the price index, the few on sale now are sorted, and the first rows of the three are put together.
+     *
+     * @param  Builder<Product>  $query
+     * @param  'asc'|'desc'  $direction
+     * @return Builder<Product>
+     */
+    private function byPrice(Builder $query, string $direction, bool $onSale, int $offset, int $rows): Builder
+    {
+        [$sale, $bindings] = ProductPrice::onSaleSql(now());
+        $first = static fn (Builder $part, string $price): QueryBuilder => $part->select(['products.id', "products.{$price} as shown"])
+            ->orderBy("products.{$price}", $direction)->orderBy('products.id', $direction)->limit($offset + $rows)->toBase();
+
+        $priced = $first((clone $query)->whereRaw($sale, $bindings), 'sale_price');
+        if (! $onSale) {
+            $priced->unionAll($first((clone $query)->whereNotNull('products.price')->whereRaw("not {$sale}", $bindings), 'price'))
+                ->unionAll($first((clone $query)->whereNull('products.price'), 'price'));
+        }
+
+        return Product::query()->joinSub($priced, 'priced', 'priced.id', '=', 'products.id')
+            ->orderByRaw($direction === 'asc' ? 'priced.shown asc nulls last' : 'priced.shown desc nulls last')
+            ->orderBy('products.id', $direction)
+            ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
+            ->limit($rows);
+    }
+
+    /**
+     * Whether which products the block draws changes when a sale starts or ends.
+     *
+     * @param  array<string, mixed>  $props
+     */
+    private static function followsPrices(array $props): bool
+    {
+        return (($props['on_sale_only'] ?? null) === true || in_array($props['sort'] ?? null, SectionProps::PRICE_SORTS, true))
+            && app(CatalogMode::class)->showsPrice();
+    }
+
+    /**
+     * The next moment a sale of the website's published products starts or ends (`next_change`, null for none).
+     *
+     * @return Builder<Product>
+     */
+    private function nextChange(): Builder
+    {
+        $now = ProductPrice::moment(now());
+
+        return $this->published()
+            ->whereColumn('products.sale_price', '<', 'products.price')
+            ->where(static fn (Builder $query) => $query->whereRaw('products.sale_starts_at > ?::timestamptz', [$now])->orWhereRaw('products.sale_ends_at > ?::timestamptz', [$now]))
+            ->selectRaw('min(least(case when products.sale_starts_at > ?::timestamptz then products.sale_starts_at end, case when products.sale_ends_at > ?::timestamptz then products.sale_ends_at end)) as next_change', [$now, $now]);
     }
 
     /** The public address of the product read with its `version_path`. */

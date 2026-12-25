@@ -455,7 +455,7 @@ describe('product source', function (): void {
             ->and(tabsErrors(['source' => 'newest'], 'product_grid'))->not->toBe([])
             ->and(tabsErrors(['sort' => 'random'], 'product_grid'))->not->toBe([])
             ->and(SectionProps::PRODUCT_SOURCES)->toBe(['latest', 'category', 'picked'])
-            ->and(SectionProps::PRODUCT_SORTS)->toBe(['newest', 'oldest']);
+            ->and(SectionProps::PRODUCT_SORTS)->toBe(['newest', 'oldest', 'price_asc', 'price_desc']);
     });
 
     it('reads every source in a fixed number of queries', function (): void {

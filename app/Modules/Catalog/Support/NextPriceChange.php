@@ -34,6 +34,15 @@ final class NextPriceChange
         }
     }
 
+    /** Count the next moment a sale starts or ends among products a list chooses from by price, shown or not. */
+    public function noteMoment(?string $moment): void
+    {
+        $at = $moment === null ? null : CarbonImmutable::parse($moment);
+        if ($at !== null && $at > CarbonImmutable::now() && ($this->at === null || $at < $this->at)) {
+            $this->at = $at;
+        }
+    }
+
     public function at(): ?CarbonImmutable
     {
         return $this->at;
