@@ -34,17 +34,22 @@ use Livewire\Attributes\On;
  *    again as long as the body still stands as it was put.
  *  - The way back is the writer's: «Hoàn tác bản AI» at the body (PutsAiDraftIntoForm), to what stood before the box.
  *    An AI text of the writer that stood there keeps its own way back under it.
+ *  - After «Xong» the box offers the jobs again, for exactly the state of the run that was closed (`passed`): a part
+ *    that lands and is charged later is shown first, and so is the run when its texts leave the form as a whole
+ *    (showUpgradeAgain).
  *
  * @phpstan-import-type Offer from AiTextOffer
  *
- * @phpstan-type Upgrade array{on: bool, no: int, code: string, said: string, offer: Offer, clash: list<string>, there: list<string>, settled: bool, passed: string}
+ * @phpstan-type RunState array{ulid: string, run: int, status: string, words_charged: int}
+ * @phpstan-type Upgrade array{on: bool, no: int, code: string, said: string, offer: Offer, clash: list<string>, there: list<string>, state: RunState|null, settled: bool, passed: RunState|null}
  */
 trait UpgradesTextWithAi
 {
     /**
      * Null until the first press. no: how often it was answered; code, said: why the last start or insert was not
      * done, and its sentence ('' when it was); clash: the changes whose passage is another one in the form now; there: those the form
-     * holds; settled: nothing of the run waits for the person; passed: the run whose texts were put in from here.
+     * holds; settled: nothing of the run waits for the person, while it is still at state (AiTextRuns::state);
+     * passed: the state the person closed with «Xong» here, null once its texts may be out of the form.
      *
      * @var Upgrade|null
      */
@@ -145,8 +150,11 @@ trait UpgradesTextWithAi
         // put in from here and still standing: the texts kept now go into what stood before, so one given back leaves
         $form = $again ? $this->sourceOf($last['was']) : $this->bodySource();
         $taken = $runs->take($this->user(), $ulid, $run, $form);
-        if (! $taken['ok']) {
-            $this->answerUpgrade($taken['code'], AiTextOffer::sentence($taken['code'], $this->type), look: true);
+        // a part that landed since the run was read above was not shown either
+        $unseen = array_diff([...$taken['put'], ...$taken['there'], ...array_column($taken['left'], 'key')], array_column($view['changes'], 'key')) !== [];
+        if (! $taken['ok'] || $unseen) {
+            $code = $taken['ok'] ? 'changed' : $taken['code'];
+            $this->answerUpgrade($code, AiTextOffer::sentence($code, $this->type), look: true);
             $this->dispatch('ai-upgrade-answered');
 
             return;
@@ -164,8 +172,16 @@ trait UpgradesTextWithAi
             $this->dispatch('bs-toast', text: Cast::string(__('entries.write_ai.toast_in', ['parts' => self::aiPartNames(['body'])])));
         }
         $new = array_diff($clash, $known) !== [];
-        $this->upgrade = [...$this->upgrade, 'no' => $this->upgrade['no'] + 1, 'code' => '', 'said' => '', 'clash' => $clash, 'there' => [...$taken['there'], ...($full === null ? $taken['put'] : [])], 'passed' => $full === null && ! $new ? $ulid.':'.$run : ''];
+        $this->upgrade = [...$this->upgrade, 'no' => $this->upgrade['no'] + 1, 'code' => '', 'said' => '', 'clash' => $clash, 'there' => [...$taken['there'], ...($full === null ? $taken['put'] : [])], 'passed' => $full === null && ! $new ? AiTextRuns::state($view) : null];
         $this->dispatch($full === null && ! $new ? 'ai-upgrade-put' : 'ai-upgrade-answered');
+    }
+
+    /** The body was put back or replaced as a whole: what «Xong» closed is shown again, unless the form still holds its texts. */
+    private function showUpgradeAgain(): void
+    {
+        if ($this->upgrade !== null) {
+            $this->upgrade['passed'] = null;
+        }
     }
 
     /** Whether this form can have a box at all: the text of a saved post or page, where AI edits texts. No query. */
@@ -235,7 +251,7 @@ trait UpgradesTextWithAi
     private function answerUpgrade(string $code, string $said = '', bool $look = false): void
     {
         $was = $this->upgrade;
-        $next = ['on' => true, 'no' => ($was['no'] ?? 0) + 1, 'code' => $code, 'said' => $said, 'offer' => $this->upgradeOffer(), 'clash' => [], 'there' => [], 'settled' => false, 'passed' => $was['passed'] ?? ''];
+        $next = ['on' => true, 'no' => ($was['no'] ?? 0) + 1, 'code' => $code, 'said' => $said, 'offer' => $this->upgradeOffer(), 'clash' => [], 'there' => [], 'state' => null, 'settled' => false, 'passed' => $was['passed'] ?? null];
         $runs = app(AiTextRuns::class);
         $view = $look ? $runs->open($this->user(), $this->upgradeSubject()) : null;
         if ($view !== null && $view['changes'] !== []) {
@@ -246,7 +262,10 @@ trait UpgradesTextWithAi
                 $next['settled'] = array_all($view['changes'], static fn (array $change): bool => ! $change['kept'] || in_array($change['key'], $taken['there'], true));
             }
         }
-        $next['settled'] = $next['settled'] || ($view !== null && $next['passed'] === $view['ulid'].':'.$view['run']);
+        if ($view !== null) {
+            $next['state'] = AiTextRuns::state($view);
+            $next['settled'] = $next['settled'] || AiPostDrafts::isAt($next['passed'], $view);
+        }
         $this->upgrade = $next;
     }
 

@@ -216,6 +216,7 @@ viết), mỗi ngôn ngữ, mỗi loại (`edit`, `check`) giữ lượt mới n
 - `supervisor-ai` có ba tiến trình ở production cho bốn slot: hai viết bài, một sửa, một kiểm (kiểm có thể đợi).
 - Hộp «Nâng cấp bài viết / trang» (`Livewire\Entries\AiTextUpgrade`, phần trong trình sửa `Concerns\UpgradesTextWithAi`, việc và giá
   `Support\Ai\AiTextOffer`): sửa chữ form đang giữ, trình duyệt chỉ gửi tên việc và trạng thái đã thấy; tắt `bs-ai.rewrite` thì không có hộp.
+  Dừng giữa lúc một phần đang viết: lượt chạy giữ `step_started_at` của phần đó, nên trong `AiGateway::lockSeconds` hộp nói phần ấy còn về và còn trừ.
 
 ## 3. Giá vốn — ước tính để chọn hướng (tra 06/12; đo thật sau P1)
 

@@ -2142,6 +2142,7 @@ final class Editor extends Component
      */
     private function openBody(array $blocks, bool $whole = true): void
     {
+        $this->showUpgradeAgain();
         if ($whole) {
             $this->layoutEpoch++;
             $this->converted = false;
@@ -2313,6 +2314,7 @@ final class Editor extends Component
             return null;
         }
 
+        $this->showUpgradeAgain();
         $wasProse = $this->prose;
         $layout = $this->normalizeBlocks($stored);
         if ($layout === [] || (count($layout) === 1 && $layout[0]['type'] === EntryProseBody::TYPE)) {
@@ -2424,6 +2426,7 @@ final class Editor extends Component
             return;
         }
         $this->bodyHtml = '';
+        $this->showUpgradeAgain();
         $this->resetErrorBag(['bodyHtml', 'blocks']);
         $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: '');
         $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.block_removed')));
@@ -3836,6 +3839,7 @@ final class Editor extends Component
     {
         $this->resetErrorBag();
         $this->saveFailed = false;
+        $this->showUpgradeAgain();
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
         $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'openBlock',
@@ -3951,6 +3955,7 @@ final class Editor extends Component
         $this->restoreKeptLegal($kept);
         if ($this->prose && is_string($kept['bodyHtml'] ?? null)) {
             $this->bodyHtml = $kept['bodyHtml'];
+            $this->showUpgradeAgain();
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
             // the text put back whole: «Hoàn tác» starts from it
             $this->layoutEpoch++;
@@ -3963,6 +3968,7 @@ final class Editor extends Component
             /** @var list<array<string, mixed>> $layout only a slider's props change */
             $layout = SlideButtons::moveAll($layout)['blocks'];
             $this->blocks = $layout;
+            $this->showUpgradeAgain();
             // a layout put back whole: «Hoàn tác» starts from it
             $this->layoutEpoch++;
         }

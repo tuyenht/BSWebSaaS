@@ -151,8 +151,8 @@ trait PutsAiDraftIntoForm
             $prior = $undo['prior'];
             $this->writer['undo'][$part] = $prior;
         }
-        if ($part === 'body' && $this->upgrade !== null) {
-            $this->upgrade['passed'] = '';   // its texts are out of the form: the box shows them again
+        if ($part === 'body') {
+            $this->showUpgradeAgain();
         }
         $was = $undo['was'];
         if ($part === 'title') {
@@ -361,7 +361,8 @@ trait PutsAiDraftIntoForm
      * The cleaned body into the kind of body the form holds now: a written one, or a layout, where it is one
      * formatted-text block. The answers of putAiLine(), or a sentence: it does not fit. The same text, put there
      * last and still standing, is not put under itself; put in the place of all, it takes the place of what stood
-     * before it too. The undo leads back to what stood before the first AI text of those still standing.
+     * before it too. The undo leads back to what stood before the first AI text of those still standing; where that
+     * is a text of the writer itself (under one of UpgradesTextWithAi), its own way back stays under it.
      */
     private function putAiBody(string $html, bool $under, mixed $saw): ?string
     {
@@ -404,7 +405,13 @@ trait PutsAiDraftIntoForm
             $this->openBlock = null;
         }
         $writer['undo']['body'] = ['was' => $was, 'put' => $this->aiBodyPrint(), 'of' => md5($html), 'under' => $under];
+        if (($last['prior'] ?? null) !== null) {
+            $writer['undo']['body']['prior'] = $last['prior'];
+        }
         $this->writer = $writer;
+        if (! $under) {
+            $this->showUpgradeAgain();
+        }
         $this->resetErrorBag(['bodyHtml', 'blocks']);
 
         return 'done';

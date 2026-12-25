@@ -15,6 +15,7 @@
     $groups = ['add' => ['ri-add-circle', ['headings', 'sections', 'outro']], 'edit' => ['ri-edit-2', ['intro', 'polish']], 'heavy' => ['ri-alert', ['rewrite']]];
     $changes = collect($view['changes'] ?? [])->groupBy('job');
     $clash = $answer['clash'];
+    $coming = $step === 'done' && $polls;   // of a stopped run, the part under way may still come in and be charged
     $jobs = $view['jobs'] ?? [];
     $good = count(array_filter($jobs, static fn (array $job): bool => in_array($job['state'], ['done', 'nothing'], true)));
     // between two parts a run waits for its turn again: only one that has written nothing is told as waiting
@@ -23,9 +24,13 @@
     $landed = $step === 'done' && $good > 0 && $changes->isNotEmpty();
 @endphp
 {{-- focusIn(): a view that took the focused button away leaves the focus in the dialog. go(): the start names the offer
-     and the state of the run shown at the press; the server prices the text again. --}}
+     and the state of the run shown at the press; the server prices the text again. pick: the ticked jobs, held here so
+     that a refused start keeps them. keep(): «Xong» waits for it, as the insert is the editor's request and could
+     reach the server first. --}}
 <div data-ai-upgrade x-data="{
          sending: false,
+         keeping: 0,
+         pick: [],
          seen() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
          go(jobs) {
              if (this.sending) return;
@@ -34,9 +39,14 @@
          },
          put() {
              const seen = this.seen();
-             if (this.sending || seen === null) return;
+             if (this.sending || this.keeping > 0 || seen === null) return;
              this.sending = true;
              $wire.$parent.putUpgrade(seen).finally(() => { this.sending = false; });
+         },
+         keep(change, kept) {
+             if (this.sending) return;
+             this.keeping++;
+             $wire.keep(change, kept).finally(() => { this.keeping--; });
          },
          toSuggestion() {
              $wire.shown = false;
@@ -73,7 +83,7 @@
                 <x-bs-admin::sr-live wire:key="up-live">{{ match (true) {
                     $said !== '' => $said,
                     $step === 'run' => $queued ? $t('queued') : $t('running', ['n' => count($jobs)]).($writing === false || $writing === null ? '' : ' '.$name($jobs[$writing]['key'])),
-                    $step === 'done' => trim($rested.' '.($landed ? $t('finished', ['done' => $good, 'all' => count($jobs)]) : ($rested !== '' ? '' : $t($good > 0 ? 'state_nothing' : ($view['status'] === 'stopped' ? 'state_stopped' : 'state_failed'))))),
+                    $step === 'done' => trim($rested.' '.($landed ? $t('finished', ['done' => $good, 'all' => count($jobs)]) : ($rested !== '' ? '' : $t($good > 0 ? 'state_nothing' : ($coming ? 'stopped_coming' : ($view['status'] === 'stopped' ? 'state_stopped' : 'state_failed')))))).($coming && $good > 0 ? ' '.$t('stopped_coming') : ''),
                     $step === 'locked' => $why,
                     default => '',
                 } }}</x-bs-admin::sr-live>
@@ -83,8 +93,8 @@
         @if ($quota !== null)
             <div wire:key="up-{{ $step }}-{{ $step === 'pick' ? $offer['mark'].$answer['no'] : '' }}" data-up-view="{{ $step }}" tabindex="-1" class="-mx-5 -my-4 flex min-h-0 min-w-0 flex-1 flex-col outline-none"
                  @if ($step === 'pick') x-data="{
-                     jobs: {{ Js::from($offer['jobs']) }}, left: {{ $left }}, pick: [], sure: false,
-                     init() { this.pick = bsUpgrade.safe(this.jobs); },
+                     jobs: {{ Js::from($offer['jobs']) }}, left: {{ $left }}, sure: false,
+                     init() { this.pick = {{ $answer['code'] === '' ? 'bsUpgrade.safe(this.jobs)' : 'bsUpgrade.still(this.jobs, this.pick)' }}; },
                      get sum() { return bsUpgrade.sum(this.jobs, this.pick); },
                      get enough() { return this.sum.most <= this.left; },
                      off(key) { return bsUpgrade.off(this.jobs, this.pick, key); },
@@ -195,11 +205,12 @@
                             @endphp
                             <section wire:key="up-done-{{ $job['key'] }}" aria-labelledby="up-h-{{ $job['key'] }}" class="flex flex-col gap-2 rounded border border-border bg-surface px-3 py-2.5">
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <x-bs-admin::icon :name="$broke ? 'ri-error-warning-fill' : ($job['state'] === 'left' ? 'ri-stop-circle' : 'ri-checkbox-circle-fill')" :class="$icon.($broke ? ' text-danger-text' : ($job['state'] === 'left' ? ' text-text-muted' : ' text-success-text'))" />
-                                    <h3 id="up-h-{{ $job['key'] }}" class="m-0 min-w-0 flex-1 text-small font-semibold text-text-strong">{{ $name($job['key']) }}</h3>
+                                    <x-bs-admin::icon :name="$broke ? 'ri-error-warning-fill' : ($job['coming'] ? 'ri-loader-4' : ($job['state'] === 'left' ? 'ri-stop-circle' : 'ri-checkbox-circle-fill'))" :class="$icon.($job['coming'] ? ' animate-spin motion-reduce:animate-none' : '').($broke ? ' text-danger-text' : ($job['state'] === 'left' ? ' text-text-muted' : ' text-success-text'))" />
+                                    <h3 id="up-h-{{ $job['key'] }}" class="m-0 min-w-0 flex-[1_1_8rem] text-small font-semibold text-text-strong">{{ $name($job['key']) }}</h3>
                                     <span class="shrink-0 text-caption text-text-muted">{{ match (true) {
                                         $rows->isNotEmpty() => $t('kept', ['n' => $kept, 'all' => $rows->count()]),
                                         $broke => $t('state_failed'),
+                                        $job['coming'] => $t('state_coming'),
                                         $job['state'] === 'left' => $t('state_stopped'),
                                         default => $t('state_nothing'),
                                     } }}</span>
@@ -209,8 +220,12 @@
                                         $some = $job['charged'] > 0 || $rows->isNotEmpty();
                                     @endphp
                                     <div @class(['flex flex-wrap items-center gap-2 text-caption', 'text-danger-text' => $broke, 'text-text-muted' => ! $broke])>
-                                        <span class="min-w-0 flex-[1_1_12rem]">{{ $broke ? $t($some ? 'failed_part' : 'failed') : ($some ? $t('stopped_part') : '') }}</span>
-                                        <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="again('{{ $job['key'] }}')" wire:loading.attr="disabled" wire:target="again" :title="$t('again_tip', ['most' => $n($job['rest'])])">{{ $t('again') }}<span class="sr-only">: {{ $name($job['key']) }}</span></x-bs-admin::button>
+                                        <span class="min-w-0 flex-[1_1_12rem]">{{ match (true) {
+                                            $broke => $t($some ? 'failed_part' : 'failed'),
+                                            $job['coming'] => $t('stopped_coming'),
+                                            default => $some ? $t('stopped_part') : '',
+                                        } }}</span>
+                                        <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="again('{{ $job['key'] }}')" wire:loading.attr="disabled" wire:target="again">{{ $t('again', ['most' => $n($job['rest'])]) }}<span class="sr-only">: {{ $name($job['key']) }}</span></x-bs-admin::button>
                                     </div>
                                 @endif
                                 @foreach ($rows as $row)
@@ -223,12 +238,15 @@
                                             <div class="min-w-0 rounded bg-surface-muted px-2.5 py-2 text-small whitespace-pre-line text-text-muted [overflow-wrap:anywhere]"><span class="mb-0.5 block text-caption font-bold">{{ $t('old') }}</span>{{ $row['added'] ? $t('old_none') : $row['was'] }}</div>
                                             <div class="min-w-0 rounded bg-primary-soft px-2.5 py-2 text-small whitespace-pre-line text-text-strong [overflow-wrap:anywhere]"><span class="mb-0.5 block text-caption font-bold text-primary-text">{{ $t('new') }}</span>{{ $row['now'] }}</div>
                                         </div>
+                                        @if ($new && in_array($row['key'], $answer['there'], true))
+                                            <p data-up-there class="m-0 flex items-start gap-1.5 text-caption text-text-muted"><x-bs-admin::icon name="ri-check" :class="$icon" /><span>{{ $t('in_form') }}</span></p>
+                                        @endif
                                         @if ($other)
                                             <p class="m-0 flex items-start gap-1.5 text-caption text-warning-text"><x-bs-admin::icon name="ri-error-warning" :class="$icon" /><span>{{ $t('clash') }}</span></p>
                                         @endif
                                         <div class="inline-flex self-start overflow-hidden rounded border border-border-input max-[599.98px]:w-full" role="group" aria-label="{{ $t('row_label', ['n' => $loop->iteration, 'job' => $name($job['key'])]) }}">
                                             @foreach ([[true, 'keep'], [false, 'give_back']] as [$is, $word])
-                                                <button type="button" wire:click="keep('{{ $row['key'] }}', {{ $is ? 'true' : 'false' }})" aria-pressed="{{ $new === $is ? 'true' : 'false' }}" @disabled($other && $is)
+                                                <button type="button" x-on:click="keep('{{ $row['key'] }}', {{ $is ? 'true' : 'false' }})" aria-pressed="{{ $new === $is ? 'true' : 'false' }}" @disabled($other && $is)
                                                         @class(['min-h-control-row px-2.5 text-caption any-pointer-coarse:min-h-hit max-[599.98px]:min-h-hit max-[599.98px]:flex-1 disabled:cursor-not-allowed disabled:opacity-60', 'bg-primary font-semibold text-white' => $new === $is, 'bg-surface text-text hover:bg-surface-hover' => $new !== $is])>{{ $t($word) }}</button>
                                             @endforeach
                                         </div>
@@ -253,8 +271,8 @@
                         <x-bs-admin::button data-act variant="outline" color="neutral" x-on:click="hide()">{{ $t('close_box') }}</x-bs-admin::button>
                         <x-bs-admin::button data-act variant="outline" color="neutral" wire:click="stop" wire:loading.attr="disabled" wire:target="stop"><x-bs-admin::icon name="ri-stop-circle" :class="$icon" />{{ $t($queued ? 'cancel_wait' : 'stop') }}</x-bs-admin::button>
                     @elseif ($step === 'done')
-                        <span data-up-charged class="min-w-0 flex-[1_1_10rem] max-[599.98px]:basis-full text-caption text-text-muted">{{ $t('charged', ['n' => $n($view['words_charged'])]) }}</span>
-                        <x-bs-admin::button data-act x-on:click="put()" x-bind:disabled="sending"><x-bs-admin::icon name="ri-check" :class="$icon" />{{ $t('done') }}</x-bs-admin::button>
+                        <span data-up-charged class="min-w-0 flex-[1_1_10rem] max-[599.98px]:basis-full text-caption text-text-muted">{{ $t($coming ? 'charged_coming' : 'charged', ['n' => $n($view['words_charged'])]) }}</span>
+                        <x-bs-admin::button data-act x-on:click="put()" x-bind:disabled="sending || keeping > 0"><x-bs-admin::icon name="ri-check" :class="$icon" />{{ $t('done') }}</x-bs-admin::button>
                     @else
                         <span class="flex-1"></span>
                         <x-bs-admin::button data-act variant="outline" color="neutral" x-on:click="hide()">{{ __('admin.close') }}</x-bs-admin::button>

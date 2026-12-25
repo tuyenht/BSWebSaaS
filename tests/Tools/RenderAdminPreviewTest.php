@@ -1484,13 +1484,13 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $box = app(Tenancy::class)->enter(1, function () use ($owner, $upPost, $upHtml, $state, $status, $jobs, $changes, $answer): string {
             if ($status !== null) {
                 (new AiTextRun(['site_id' => 1, 'user_id' => $owner->id, 'entry_id' => Entry::query()->where('ulid', $upPost)->value('id'), 'draft_id' => null, 'locale' => 'vi', 'kind' => 'edit']))->put([
-                    'ulid' => (string) Str::ulid(), 'draft_ulid' => null, 'status' => $status, 'run' => 1, 'step' => 0, 'step_started_at' => now()->toImmutable(), 'error_code' => null,
+                    'ulid' => (string) Str::ulid(), 'draft_ulid' => null, 'status' => $status, 'run' => 1, 'step' => $state === 'stopping' ? 1 : 0, 'step_started_at' => $status === 'stopped' && $state !== 'stopping' ? null : now()->toImmutable(), 'error_code' => null,
                     'words_charged' => array_sum(array_map(static fn (array $job): int => $job['parts'][0]['charged'], $jobs)), 'source' => ['shape' => 'written', 'content' => $upHtml], 'jobs' => $jobs, 'results' => $changes,
                 ]);
             }
             $offer = AiTextOffer::of(AiTextSource::written($upHtml), 'vi', 'post');
             $screen = Livewire::actingAs($owner)->test(AiTextUpgrade::class, ['ulid' => $upPost, 'locale' => 'vi', 'type' => 'post',
-                'answer' => ['on' => true, 'no' => 1, 'code' => '', 'said' => '', 'offer' => $offer, 'clash' => [], 'there' => [], 'settled' => false, 'passed' => '', ...$answer]])->call('open');
+                'answer' => ['on' => true, 'no' => 1, 'code' => '', 'said' => '', 'offer' => $offer, 'clash' => [], 'there' => [], 'state' => null, 'settled' => false, 'passed' => null, ...$answer]])->call('open');
             // seen while it ran, a run that ends says nothing of a closed box
             $screen = $status === 'done' && $state !== 'back' ? $screen->call('answered') : $screen;
             $snapshot = (fn () => $this->lastState->getSnapshot())->call($screen);
@@ -1508,6 +1508,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $upShot('done', 'done', 'done', [$upJob('intro', 'done', 96), $upJob('polish', 'done', 54), $upJob('outro', 'done', 90)], $upDone);
     $upShot('fault', 'done', 'done', [$upJob('intro', 'done', 96), $upJob('polish', 'done', 54), $upJob('outro', 'failed')], [$upDone[0], $upDone[1]], ['clash' => ['1']]);
     $upShot('stopped', 'done', 'stopped', [$upJob('intro', 'done', 96), $upJob('polish', 'left')], [$upDone[0]]);
+    // stopped while a part was being written: it still comes in
+    $upShot('stopping', 'done', 'stopped', [$upJob('intro', 'done', 96), $upJob('polish', 'left'), $upJob('outro', 'left')], [$upDone[0]]);
     $upShot('back', 'done', 'done', [$upJob('intro', 'done', 96), $upJob('polish', 'done', 54)], [$upDone[0], $upDone[1]]);
     $upShot('plan', 'locked');
     app(Tenancy::class)->enter(1, fn () => Entry::query()->where('ulid', $upPost)->firstOrFail()->forceDelete());

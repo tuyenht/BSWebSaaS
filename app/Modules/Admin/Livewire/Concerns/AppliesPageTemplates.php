@@ -169,6 +169,7 @@ trait AppliesPageTemplates
             $this->leaveProse();
         }
         if ($replace) {
+            $this->showUpgradeAgain();
             $this->blocks = [];
             $this->lookSplit = [];
             $this->closeProductSearch();

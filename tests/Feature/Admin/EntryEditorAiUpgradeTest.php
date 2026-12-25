@@ -15,6 +15,8 @@ use App\Modules\Cms\Support\EntryProseBody;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\Editing\CallVerdict;
 use App\Modules\Shared\Ai\Editing\CheckRequest;
@@ -41,6 +43,8 @@ use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Contracts\TextEditor;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -236,6 +240,31 @@ function aubPut(Testable $editor, Testable $box): Testable
     return aubOn(fn (): Testable => $editor->call('putUpgrade', aubSeen($box)));
 }
 
+/**
+ * A run of «intro» and «polish» stopped while the first was being asked, by a worker that is not back yet.
+ *
+ * @return array{Testable, Testable} the editor and its box
+ */
+function aubStopped(User $user, string $ulid): array
+{
+    $editor = aubPressed($user, $ulid);
+    $box = aubBox($editor, $user);
+    aubStart($editor, ['intro', 'polish']);
+    DB::connection('pgsql_admin')->table('ai_text_runs')->update(['status' => 'running', 'step_started_at' => now()]);
+    aubRedrawn($editor, $box);
+    aubOn(fn () => $box->call('stop')->assertSet('notice', ''));
+
+    return [$editor, $box];
+}
+
+/** The button pressed again, and the box as it opens on that; the box stays mounted when it is given. */
+function aubReopened(Testable $editor, User $user, ?Testable $box = null): Testable
+{
+    aubOn(fn () => $editor->call('openBodyAi'));
+
+    return $box === null ? aubBox($editor, $user) : aubRedrawn($editor, $box, 'ai-upgrade-open');
+}
+
 function aubRow(): ?stdClass
 {
     return DB::connection('pgsql_admin')->table('ai_text_runs')->orderBy('id')->first();
@@ -279,16 +308,17 @@ function aubQueries(User $user, array $with): array
 }
 
 /** A text the writer's panel wrote, put into the form by the panel's own event. */
-function aubWritten(Testable $editor, User $user, string $post): void
+function aubWritten(Testable $editor, User $user, string $post, string $text = 'Dòng của trợ lý'): void
 {
     $ulid = (string) Str::ulid();
-    aubOn(function () use ($user, $post, $ulid): void {
+    aubOn(function () use ($user, $post, $ulid, $text): void {
+        AiPostDraft::query()->where('user_id', $user->id)->delete();   // one per person and post
         $outline = (new PostOutline([new PostOutlineRow('Vì sao chọn', '', [], 30)]))->toStorage();
         (new AiPostDraft(['ulid' => $ulid, 'site_id' => 1, 'user_id' => $user->id, 'locale' => 'vi', 'entry_id' => Entry::query()->where('ulid', $post)->value('id')]))->put([
             'status' => 'done', 'run' => 1, 'step' => 'finish', 'step_started_at' => null, 'error_code' => null, 'words_charged' => 700,
             'brief' => (new PostBrief(kind: PostKind::Guide, audience: PostAudience::Retail, tone: PostTone::Professional, length: PostLength::Medium, topic: 'Chọn thép', language: 'vi'))->toStorage(),
             'outline_written' => ['outline' => $outline, 'to_read' => []], 'outline' => $outline,
-            'sections' => [(new WrittenSection([new PostBlock(PostBlockKind::Paragraph, 'Dòng của trợ lý')], []))->toStorage()],
+            'sections' => [(new WrittenSection([new PostBlock(PostBlockKind::Paragraph, $text)], []))->toStorage()],
             'finish' => (new WrittenFinish(['Tựa một', 'Tựa hai', 'Tựa ba'], 'Mô tả'))->toStorage(),
         ]);
     });
@@ -595,7 +625,7 @@ it('goes back to the choice when a run leaves the queue, and costs nothing', fun
     aubStart($editor, ['polish'], aubSeen($box))->assertSet('upgrade.code', '');
 });
 
-it('shows and charges the part under way at a stop, and puts no text in that was not shown', function (): void {
+it('shows and charges the part under way at a stop, and puts in nothing for a box that has not shown it yet', function (): void {
     $editor = aubPressed($this->user, aubEntry());
     $box = aubBox($editor, $this->user);
     aubStart($editor, ['intro', 'polish']);
@@ -619,6 +649,201 @@ it('shows and charges the part under way at a stop, and puts no text in that was
     aubWork();
     aubOn(fn () => $box->call('poll'));
     expect($box->viewData('view'))->toMatchArray(['status' => 'done', 'words_charged' => 24])->and(aubUsed())->toBe(24);
+});
+
+it('opens on the part that landed after «Xong», with its charge, and lets no start clear it unseen', function (): void {
+    $editor = aubPressed($this->user, aubEntry());
+    $box = aubBox($editor, $this->user);
+    aubStart($editor, ['intro', 'polish'])->assertSet('upgrade.code', '');
+    aubRedrawn($editor, $box);
+    // the first part has landed, the second is stopped while it is being written, and the box closed with «Xong»
+    $early = null;
+    $this->ai->during = function (string $job) use ($editor, $box, &$early): void {
+        if ($job === 'polish') {
+            app(Tenancy::class)->enter(1, function () use ($editor, $box, &$early): void {
+                $box->call('poll')->call('stop');
+                $early = aubSeen($box);
+                $editor->call('putUpgrade', $early)->assertDispatched('ai-upgrade-put');
+            });
+        }
+    };
+    aubWork();
+    $this->ai->during = null;
+    // the opening went in; the texts of the second part came later and are charged
+    expect($early['status'])->toBe('stopped')->and(aubRow()->words_charged)->toBeGreaterThan($early['words_charged'])
+        ->and($editor->get('upgrade')['passed'])->toEqual($early);
+
+    $row = aubRow();
+    $box = aubReopened($editor, $this->user);
+    $keys = array_column($box->viewData('view')['changes'], 'key');
+    expect($box->viewData('step'))->toBe('done')->and($editor->get('upgrade')['settled'])->toBeFalse()
+        ->and($editor->get('upgrade')['there'])->toBe([$keys[0]])->and(count($keys))->toBeGreaterThan(1)
+        ->and(substr_count($box->html(), 'data-up-there'))->toBe(1)
+        ->and($box->html())->toContain(e(__('entries.upgrade_ai.charged', ['n' => (string) $row->words_charged])));
+    // a tab that still shows the state before it is told so
+    aubStart($editor, ['outro'], $early)->assertSet('upgrade.code', 'changed');
+    expect(aubRow())->toEqual($row);
+
+    // seen and closed: now the jobs are offered again
+    aubPut($editor, $box)->assertDispatched('ai-upgrade-put');
+    expect(aubReopened($editor, $this->user)->viewData('step'))->toBe('pick');
+});
+
+it('offers no jobs on the word of an editor that looked before the part landed', function (): void {
+    [$editor] = aubDone($this->user, aubEntry(), ['polish']);
+    $state = ['ulid' => aubRow()->ulid, 'run' => aubRow()->run, 'status' => 'stopped', 'words_charged' => 0];
+    $answer = [...$editor->get('upgrade'), 'settled' => true, 'passed' => $state, 'state' => $state];
+    $box = aubOn(fn (): Testable => Livewire::actingAs($this->user)->test(AiTextUpgrade::class, ['ulid' => $editor->get('ulid'), 'locale' => 'vi', 'type' => 'post', 'answer' => $answer])->call('open'));
+    $box->assertDispatched('ai-upgrade-landed');
+    expect($box->viewData('step'))->toBe('done')->and($box->html())->toContain('mới1');
+});
+
+it('says that the part under way still comes in and is charged for as long as it may, also in a box opened again', function (): void {
+    [$editor, $box] = aubStopped($this->user, aubEntry());
+    $coming = fn (Testable $box) => expect($box->viewData('step'))->toBe('done')
+        ->and($box->html())->toContain('wire:poll.2500ms', e(__('entries.upgrade_ai.state_coming')), e(__('entries.upgrade_ai.stopped_coming')), e(__('entries.upgrade_ai.charged_coming', ['n' => '0'])))
+        // of the job that had not begun it is true at once
+        ->and(substr_count($box->html(), e(__('entries.upgrade_ai.state_stopped'))))->toBe(1);
+    $box->assertDispatched('bs-toast', text: __('entries.upgrade_ai.toast_coming'));
+    $coming($box);
+
+    $slot = AiGateway::lockSeconds(AiTask::Rewrite);
+    $this->travel($slot - 20)->seconds();
+    aubOn(fn () => $box->call('poll'));
+    $coming($box);
+    $coming(aubReopened($editor, $this->user));
+    // closed with «Xong» meanwhile: the same
+    aubPut($editor, $box)->assertDispatched('ai-upgrade-put');
+    $late = aubReopened($editor, $this->user);
+    $coming($late);
+
+    $this->travel(40)->seconds();
+    aubOn(fn () => $late->call('poll'));
+    expect($late->viewData('step'))->toBe('pick')->and($late->html())->not->toContain('wire:poll');
+    // nothing was charged and nothing can be any more: a page loaded anew offers the jobs too
+    $editor = aubPressed($this->user, $editor->get('ulid'));
+    $open = aubBox($editor, $this->user);
+    expect($open->viewData('step'))->toBe('pick')->and($open->html())->not->toContain('wire:poll', e(__('entries.upgrade_ai.stopped_coming')))
+        ->and(aubUsed())->toBe(0);
+    aubStart($editor, ['polish'], aubSeen($open))->assertSet('upgrade.code', '');
+});
+
+it('ends its poll and tells the stopped work as free once the part under way can no longer come in', function (): void {
+    [, $box] = aubStopped($this->user, aubEntry());
+    $this->travel(AiGateway::lockSeconds(AiTask::Rewrite) + 1)->seconds();
+    aubOn(fn () => $box->call('poll'));
+    expect($box->viewData('step'))->toBe('done')->and($box->html())->not->toContain('wire:poll', e(__('entries.upgrade_ai.state_coming')))
+        ->toContain(e(__('entries.upgrade_ai.state_stopped')), e(__('entries.upgrade_ai.charged', ['n' => '0'])));
+});
+
+it('shows the texts again once they are out of the form', function (Closure $out): void {
+    $post = aubEntry();
+    // a text of the form alone: the saved one has no passage the run was about
+    $editor = aubEditor($this->user, ['ulid' => $post]);
+    $typed = '<p>'.aubWords('riêng', 30).'</p><p>'.aubWords('khác', 25).'</p>';
+    aubOn(fn () => $editor->set('bodyHtml', $typed)->call('openBodyAi'));
+    $box = aubBox($editor, $this->user);
+    aubStart($editor, ['polish'])->assertSet('upgrade.code', '');
+    aubRedrawn($editor, $box);
+    aubWork();
+    aubOn(fn () => $box->call('poll'));
+    aubPut($editor, $box)->assertDispatched('ai-upgrade-put');
+    expect(aubReopened($editor, $this->user)->viewData('step'))->toBe('pick');
+    $row = aubRow();
+
+    $out($editor, $this->user, $post);
+    expect($editor->get('bodyHtml'))->not->toContain('mới1');
+    $box = aubReopened($editor, $this->user);
+    expect($box->viewData('step'))->toBe('done')->and($box->html())->toContain('mới1', e(__('entries.upgrade_ai.charged', ['n' => (string) $row->words_charged])));
+})->with([
+    'the way back' => [fn (Testable $editor) => aubOn(fn () => $editor->call('undoAiInsert', 'body'))],
+    'the changes dropped' => [fn (Testable $editor) => aubOn(fn () => $editor->call('discardChanges'))],
+    'the saved text loaded' => [fn (Testable $editor) => aubOn(fn () => $editor->call('resetChanges'))],
+    'the copy of this device put back' => [fn (Testable $editor) => aubOn(fn () => $editor->call('restoreKept', ['bodyHtml' => aubText()]))],
+    'a text of the writer in its place' => [fn (Testable $editor, User $user, string $post) => aubWritten($editor, $user, $post)],
+]);
+
+it('says that a run ended while the box was closed only to somebody who had not seen its end, with its day when that is not today', function (): void {
+    $began = CarbonImmutable::now('Asia/Ho_Chi_Minh')->setTime(23, 30);
+    $this->travelTo($began);
+    $post = aubEntry();
+    [$editor, $box] = aubDone($this->user, $post, ['polish']);
+    $told = fn (Testable $box, string $time): bool => str_contains($box->html(), e(__('entries.upgrade_ai.back', ['time' => $time, 'noun' => 'bài'])));
+    // watched to its end, closed, opened again: in the same page, and in one loaded anew
+    aubOn(fn () => $box->call('shut'));
+    expect(aubReopened($editor, $this->user, $box)->viewData('startedAt'))->toBeNull()
+        ->and(aubBox(aubPressed($this->user, $post), $this->user)->viewData('startedAt'))->toBeNull();
+
+    // the next one ends behind the closed box, after midnight on the website's clock
+    aubPut($editor, $box);
+    $box = aubReopened($editor, $this->user);
+    aubStart($editor, ['outro'], aubSeen($box))->assertSet('upgrade.code', '');
+    aubWork();
+    // a ulid is made from the real clock
+    DB::connection('pgsql_admin')->table('ai_text_runs')->update(['ulid' => (string) Str::ulid($began)]);
+    $this->travel(5)->minutes();
+    $box = aubBox(aubPressed($this->user, $post), $this->user);
+    expect($box->viewData('step'))->toBe('done')->and($told($box, '23:30'))->toBeTrue();
+    session()->forget('ai-upgrade-shown');
+    $this->travel(30)->minutes();
+    $box = aubBox(aubPressed($this->user, $post), $this->user);
+    expect($told($box, '23:30 '.$began->format('d/m/Y')))->toBeTrue();
+});
+
+it('leads back to the person\'s own text from a text of the writer over those of the box', function (): void {
+    $post = aubEntry(texts: ['<p>chữ của tôi</p>']);
+    $editor = aubEditor($this->user, ['ulid' => $post]);
+    aubWritten($editor, $this->user, $post);
+    $written = $editor->get('bodyHtml');
+    aubOn(fn () => $editor->call('openBodyAi'));
+    $box = aubBox($editor, $this->user);
+    aubStart($editor, ['outro'])->assertSet('upgrade.code', '');
+    aubRedrawn($editor, $box);
+    aubWork();
+    aubOn(fn () => $box->call('poll'));
+    aubPut($editor, $box)->assertDispatched('ai-upgrade-put');
+    aubWritten($editor, $this->user, $post, 'Bản thứ hai');
+    expect($editor->get('bodyHtml'))->toContain('Bản thứ hai')->not->toContain('Dòng của trợ lý');
+
+    aubOn(fn () => $editor->call('undoAiInsert', 'body'));
+    expect($editor->get('bodyHtml'))->toBe($written);
+    aubOn(fn () => $editor->call('undoAiInsert', 'body'));
+    expect($editor->get('bodyHtml'))->toBe('<p>chữ của tôi</p>')->and($editor->get('writer')['undo'])->toBe([]);
+});
+
+it('keeps the ticked jobs over a refused start, and begins with the safe ones otherwise', function (): void {
+    $editor = aubPressed($this->user, aubEntry());
+    $box = aubBox($editor, $this->user);
+    expect($box->html())->toContain('this.pick = bsUpgrade.safe(this.jobs)')->not->toContain('bsUpgrade.still(');
+    aubOn(fn () => $editor->call('startUpgrade', ['polish'], 'x', null)->assertSet('upgrade.code', 'text'));
+    expect(aubRedrawn($editor, $box)->html())->toContain('this.pick = bsUpgrade.still(this.jobs, this.pick)');
+});
+
+it('prints the most a job run again costs in its button, and holds «Xong» while a text is kept or given back', function (): void {
+    $this->ai->during = fn (string $job) => $job === 'intro' ? throw new TextEditorException(TextEditorFailure::Unusable) : null;
+    [, $box] = aubDone($this->user, aubEntry(), ['intro', 'polish']);
+    $button = preg_match('~<button\b(?:[^<>"]|"[^"]*")*again\(\'intro\'\)(?:[^<>"]|"[^"]*")*>(.*?)</button>~s', $box->html(), $found) === 1 ? $found : ['', ''];
+    expect($button[1])->toContain(__('entries.upgrade_ai.again', ['most' => '180']))->and($button[0])->not->toContain('title=')
+        ->and($box->html())->toContain('x-bind:disabled="sending || keeping > 0"')->not->toContain('wire:click="keep(');
+});
+
+it('puts in no text that landed between the look at the run and the insert', function (): void {
+    [$editor, $box] = aubDone($this->user, aubEntry(), ['polish']);
+    $before = $editor->get('bodyHtml');
+    $row = aubRow();
+    $results = json_decode($row->results, true);
+    $admin = DB::connection('pgsql_admin')->table('ai_text_runs');
+    $admin->clone()->update(['results' => json_encode(array_slice($results, 0, 2)), 'words_charged' => 12]);
+    aubOn(fn () => $box->dispatch('ai-upgrade-answered'));
+    $done = false;
+    DB::listen(function (QueryExecuted $query) use ($admin, $row, &$done): void {
+        if (! $done && $query->connectionName !== 'pgsql_admin' && str_starts_with($query->sql, 'select') && str_contains($query->sql, '"ai_text_runs"')) {
+            $done = true;
+            $admin->clone()->update(['results' => $row->results, 'words_charged' => $row->words_charged]);
+        }
+    });
+    aubPut($editor, $box)->assertSet('upgrade.code', 'changed')->assertNotDispatched('ai-upgrade-put');
+    expect($done)->toBeTrue()->and($editor->get('bodyHtml'))->toBe($before);
 });
 
 it('runs a job that failed again, and says what is missing when the words ran out', function (): void {

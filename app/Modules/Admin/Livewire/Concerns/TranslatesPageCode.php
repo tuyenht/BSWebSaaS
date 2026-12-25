@@ -91,6 +91,7 @@ trait TranslatesPageCode
             return $result;
         }
 
+        $this->showUpgradeAgain();
         $wasProse = $this->prose;
         $blocks = $plan['blocks'];
         if ($plan['mode'] === 'create') {

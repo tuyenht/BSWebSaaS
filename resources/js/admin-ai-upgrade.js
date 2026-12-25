@@ -37,11 +37,16 @@ export function upgradeSafe(jobs) {
     return ['headings', 'sections', 'outro'].filter((key) => upgradeOff(jobs, [], key) === '');
 }
 
+/** The ticked jobs after a refused start: those the text can still have. */
+export function upgradeStill(jobs, pick) {
+    return pick.filter((key) => jobs[key]?.why === '');
+}
+
 /** 18500 as the server writes it: 18.500. */
 export function upgradeNumber(number) {
     return String(Math.round(number)).replace(/\B(?=(\d{3})+$)/g, '.');
 }
 
 if (typeof window !== 'undefined') {
-    window.bsUpgrade = { off: upgradeOff, price: upgradePrice, sum: upgradeSum, safe: upgradeSafe, number: upgradeNumber };
+    window.bsUpgrade = { off: upgradeOff, price: upgradePrice, sum: upgradeSum, safe: upgradeSafe, still: upgradeStill, number: upgradeNumber };
 }
