@@ -100,7 +100,7 @@ if (nonce && window.parent !== window && error) {
     gap.inert = true;
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '', offShort: '' };
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '', offShort: '', floatOver: '' };
     let chosen = null;
     let boxes = [];
     // how much larger than drawn the page is (1 / the frame's scale): real pixels to the page's own
@@ -109,6 +109,10 @@ if (nonce && window.parent !== window && error) {
     // the toolbar where it was (no blink, no lost focus while the page reloads); its answer to the
     // editor's `select` is always said
     let told = '[]';
+
+    // the floating figures: the website draws them up over the block above, so their name and the editor's
+    // toolbar go to their bottom edge and no strip is left above them
+    const floats = (el) => el.matches('.sf-stats--floating') || el.querySelector('.sf-stats--floating') !== null;
 
     // The strip of each block's name has a room of its own above the block (board 27 .pb3-pick), here only:
     // the block's own margin grows by the strip, so nothing is put between two blocks and the website's own
@@ -137,6 +141,9 @@ if (nonce && window.parent !== window && error) {
             }
             const first = done.size === 0;
             done.add(i);
+            if (!empty && floats(el)) {
+                continue;
+            }
             roomed.set(el, [el.style.marginTop, el.style.minHeight]);
             if (empty) {
                 el.style.minHeight = Math.max(44 * inv, strip) + 'px';
@@ -180,6 +187,9 @@ if (nonce && window.parent !== window && error) {
                 rects = [[round(fromX), round(from), round(toX - fromX), round(to - from)]];
             }
         }
+        // a floating block has the strip of its name at its bottom edge: the toolbar is told how tall, to lie above it
+        const name = box?.foot ? layer.querySelector(`.pbx-pick[data-i="${chosen}"] .pbx-tag`) : null;
+        const foot = box?.foot ? round(name?.getBoundingClientRect().height || strip) : 0;
         // at full size the editor's toolbar lies in the block's corner: where «Chèn khối» of the block's top
         // line is, so the two never cover each other
         let pill = null;
@@ -189,10 +199,10 @@ if (nonce && window.parent !== window && error) {
                 pill = [round(Math.max(0, r.right)), round(r.bottom)];
             }
         }
-        const now = JSON.stringify(rects) + (pill ?? '');
+        const now = JSON.stringify(rects) + (pill ?? '') + (foot ? ` foot ${foot}` : '');
         if (now !== told) {
             told = now;
-            send({ type: 'rects', rects, pill });
+            send({ type: 'rects', rects, pill, foot });
         }
     };
 
@@ -212,7 +222,8 @@ if (nonce && window.parent !== window && error) {
             }
             const b = { x: r.left + window.scrollX, y: r.top + window.scrollY - (!empty && roomed.has(el) ? strip : 0), r: r.right + window.scrollX, b: r.bottom + window.scrollY, empty, off };
             const was = found.get(i);
-            found.set(i, was ? { x: Math.min(was.x, b.x), y: Math.min(was.y, b.y), r: Math.max(was.r, b.r), b: Math.max(was.b, b.b), empty: was.empty && empty, off } : b);
+            // a place is a floating one when its first element drawn is
+            found.set(i, was ? { x: Math.min(was.x, b.x), y: Math.min(was.y, b.y), r: Math.max(was.r, b.r), b: Math.max(was.b, b.b), empty: was.empty && empty, off, foot: was.foot } : { ...b, foot: !empty && floats(el) });
         }
         const width = document.documentElement.clientWidth;
         found.forEach((b) => {
@@ -230,7 +241,7 @@ if (nonce && window.parent !== window && error) {
         return Array.from({ length: count }, (_, i) => {
             const b = found.get(i);
 
-            return b ? { x: round(b.x), y: round(b.y), w: round((b.empty ? width : b.r) - (b.empty ? 0 : b.x)), h: round(b.b - b.y), empty: b.empty, off: b.off } : null;
+            return b ? { x: round(b.x), y: round(b.y), w: round((b.empty ? width : b.r) - (b.empty ? 0 : b.x)), h: round(b.b - b.y), empty: b.empty, off: b.off, foot: b.foot } : null;
         });
     };
 
@@ -426,6 +437,24 @@ if (nonce && window.parent !== window && error) {
         pick.append(pill);
     };
 
+    // a floating block: its name at its bottom edge, saying it lies over the block above (board 27)
+    const lift = (pick, foot) => {
+        pick.classList.toggle('pbx-pick--foot', foot);
+        const tag = pick.querySelector('.pbx-float');
+        if (foot === (tag !== null) || words.floatOver === '') {
+            return;
+        }
+        if (!foot) {
+            tag.remove();
+
+            return;
+        }
+        const note = document.createElement('span');
+        note.className = 'pbx-float';
+        note.textContent = '· ' + words.floatOver;
+        pick.firstChild.append(note);
+    };
+
     let queued = false;
     // the part that adds on the page (sf-builder-add.js), once the editor offered something to add
     let add = null;
@@ -471,6 +500,7 @@ if (nonce && window.parent !== window && error) {
                 el.style.height = box.h + 'px';
                 el.classList.toggle('pbx-pick--empty', box.empty);
                 hush(el, box.off);
+                lift(el, box.foot);
             }
         }
         marks();
