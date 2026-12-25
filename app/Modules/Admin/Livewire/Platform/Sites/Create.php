@@ -50,8 +50,8 @@ use Throwable;
  * An owner whose account the run makes gets the board's invitation (OwnerInvitation): a mail with a
  * link to set the password on the new website's admin, sent once the website is made. An owner who
  * already had an account gets none. A website is made whether or not its invitation could be sent, and
- * the done screen says which; a member whose password was replaced during the run is signed out instead,
- * and the website stands with no invitation sent.
+ * the done screen says which. When an invitation is due and the member's password was replaced during the
+ * run, none is sent and the member is signed out instead; the website stands.
  *
  * The answers are kept as a draft in the member's session at every change, so leaving midway loses
  * nothing; opening the screen again offers it back («Có bản nháp…»). A run that stopped after making
