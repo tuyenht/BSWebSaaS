@@ -587,11 +587,13 @@ document.addEventListener('livewire:navigated', () => {
         return;
     }
     theme._read();
-    // the website's text size and whether the member has their own, as the new page knows them
-    const textSize = document.querySelector('meta[name="bs-text-size"]')?.dataset;
+    // the website's text size and whether the member has their own, as the new page knows them. Read once:
+    // the copy Livewire keeps for Back, or a link to a place on this page, must not say it again later.
+    const textSize = document.querySelector('meta[name="bs-text-size"]');
     if (textSize) {
-        theme.siteTextSize = textSize.site;
-        theme.ownTextSize = textSize.own === '1' || readPendingTheme().text_size !== undefined;
+        theme.siteTextSize = textSize.dataset.site;
+        theme.ownTextSize = textSize.dataset.own === '1' || readPendingTheme().text_size !== undefined;
+        textSize.remove();
     }
     theme.onSettings = document.querySelector('[data-set-shell]') !== null;
     if (!theme.onSettings) {

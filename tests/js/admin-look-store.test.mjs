@@ -187,6 +187,18 @@ test('a website size changed on another page shows or hides "back to the default
     assert.equal(store.textSizeDiffers, false, 'their own size was given back elsewhere');
 });
 
+test('what a page says of the text size is read once: Back and a link to a place on it do not repeat it', async () => {
+    const store = page();
+    document.head.innerHTML = '<meta name="bs-text-size" data-site="lg" data-own="0">';
+    document.dispatchEvent(new window.Event('livewire:navigated'));
+    assert.equal(document.querySelector('meta[name="bs-text-size"]'), null, 'so the copy kept for Back has none');
+
+    store.set('text_size', 'xl');
+    await done(store);
+    document.dispatchEvent(new window.Event('livewire:navigated')); // a link to a place on this page
+    assert.equal(store.textSizeDiffers, true, 'the choice made since then stands');
+});
+
 test('a size still being saved stays their own on a page that does not know it yet', async () => {
     const store = page();
     store.set('text_size', 'xl');
