@@ -325,6 +325,11 @@
         padding-top: max(0.25rem, calc((var(--tree-tg) - var(--text-body) * 1.45) / 2));
     }
 
+    /* what stands beside the name is level with its text */
+    .tree-l1 > :not(.tree-nm) {
+        margin-top: max(0px, calc((var(--tree-tg) - var(--text-body) * 1.45) / 2 - 0.25rem));
+    }
+
     /* With a second line the other cells are centred on the row, not on the name's line. */
     @container tree (width > 37.4375rem) {
         .tree-r:has(.tree-sub) > .tree-c-act {
