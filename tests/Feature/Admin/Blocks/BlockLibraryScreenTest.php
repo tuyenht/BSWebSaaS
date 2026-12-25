@@ -22,6 +22,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
@@ -261,7 +262,7 @@ it('saves one language of a block in the block editor with the version it read, 
         $page->call('addBlock', 'richtext');
         expect($page->get('blocks'))->toHaveCount(1);
 
-        $page->call('saveAndReturn')->assertHasNoErrors()->assertRedirect(route('admin.blocks.index'));
+        $page->call('saveAndReturn')->assertHasNoErrors()->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('admin.blocks.index')).')');
         $body = ContentBlockTranslation::query()->where('content_block_id', $block->id)->where('locale', 'vi')->value('body');
         expect($body['blocks'][0]['type'] ?? null)->toBe('richtext');
 
