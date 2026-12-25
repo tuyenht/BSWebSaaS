@@ -560,7 +560,8 @@ it('lists posts for a limited member on a flat query budget', function (): void 
     // send for review — one query for both, at most 20 roles, whatever the number of rows (the
     // workflow it words is the one the role card already read).
     // +1: why a draft or waiting row of the page did not go up on schedule, read once for them all.
-    expect($unlimited)->toBeLessThanOrEqual(23) // +1: the account menu's security reminder (one passkey lookup on this address)
+    // +1: who else has a row of the page open in the editor, read once for them all.
+    expect($unlimited)->toBeLessThanOrEqual(24) // +1: the account menu's security reminder (one passkey lookup on this address)
         ->and($limited)->toBeLessThanOrEqual($unlimited + 4);
 });
 
@@ -685,7 +686,7 @@ it('adds no query to the posts list of a member who is not limited', function ()
     // entries query. The rows' primary categories are read once, for the Chuyên mục column.
     expect(array_values(array_filter($queries, fn (string $q): bool => str_contains($q, 'root_id'))))->toBe([])
         ->and(array_values(array_filter($queries, fn (string $q): bool => str_contains($q, '"taxonomies"."path"'))))->toHaveCount(1)
-        ->and(count($queries))->toBeLessThanOrEqual(23); // +1: why a row did not go up on schedule, once for the page
+        ->and(count($queries))->toBeLessThanOrEqual(24); // +1: why a row did not go up on schedule, once for the page; +1: who else has these rows open, once for the page
 });
 
 it('re-checks the limits on the locked row before saving a pending change', function (): void {
