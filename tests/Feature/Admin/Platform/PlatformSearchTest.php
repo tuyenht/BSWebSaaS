@@ -486,7 +486,7 @@ it('refuses an operator without the authenticator app on the JSON route, with no
     expect((string) $json->getContent())->not->toContain($customer);
     // opened as a page: sent to the account's «Bảo mật» tab to turn the app on
     $page = $this->actingAs($operator)->get(psHost().'/search/quick?q=phuong+hoang');
-    $page->assertRedirect(route('platform.account', ['tab' => 'security']));
+    $page->assertRedirect(route('platform.account', ['tab' => 'security']).'#ac-h-tfa');
     expect((string) $page->getContent())->not->toContain($customer);
 });
 

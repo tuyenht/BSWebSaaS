@@ -52,6 +52,8 @@
     }
     $langBar = LangBar::items($langRows, $locales, $defaultLocale, app(SiteLocale::class)->public(), $lang,
         count(reset($i18nDraft) ?: []), static fn (): string => '#');
+    // where a link from another screen lands (data-jump, resources/js/admin-jump.js)
+    $jumps = ['phone' => 'phone', 'address_line' => 'address'];
 @endphp
 <x-bs-admin::settings-shell active="general" :unsaved="$changes" :invalid="$errorCount" live-errors first-error="gs-first-error" :first-error-detail="['group' => $firstErrorGroup]">
     <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.gs.title')" /></x-slot:more>
@@ -124,7 +126,7 @@
                                 @continue
                             @endif
 
-                            <div @class(['flex min-w-0 flex-col gap-1.5', 'col-span-full' => $wide, 'max-md:gap-3.5' => $hint !== null]) wire:key="gs-f-{{ $key }}-{{ $perLang ? $lang : 'shared' }}">
+                            <div @class(['flex min-w-0 flex-col gap-1.5', 'col-span-full' => $wide, 'max-md:gap-3.5' => $hint !== null]) wire:key="gs-f-{{ $key }}-{{ $perLang ? $lang : 'shared' }}" @if (isset($jumps[$key])) data-jump="{{ $jumps[$key] }}" @endif>
                                 <span class="flex min-h-control flex-wrap items-center gap-x-[7px] max-md:min-h-7 gap-y-1 text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">
                                     <label for="{{ $fid }}" class="cursor-pointer">{{ $label }}</label>
                                     @if ($perLang && $multi)

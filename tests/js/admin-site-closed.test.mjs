@@ -45,17 +45,17 @@ function box() {
 }
 
 // One request as Livewire sends it: what answers it later.
-function sent(actions) {
+function sent(actions, along = []) {
     const on = {};
-    intercept({ request: { messages: new Set([{ actions: new Set(actions) }]) }, onResponse: (fn) => (on.response = fn), onError: (fn) => (on.error = fn) });
+    intercept({ request: { messages: new Set([{ actions: new Set(actions) }, ...along.map((a) => ({ actions: new Set(a) }))]) }, onResponse: (fn) => (on.response = fn), onError: (fn) => (on.error = fn) });
 
     return on;
 }
 
 // One request answered with `status`; true when Livewire's own box was held back.
-function refused(actions, { status = 403, reader = 'owner' } = {}) {
+function refused(actions, { status = 403, reader = 'owner', along = [] } = {}) {
     let prevented = false;
-    sent(actions).error({ response: { status, headers: { get: () => reader } }, body: '<h1>closed</h1>', preventDefault: () => (prevented = true) });
+    sent(actions, along).error({ response: { status, headers: { get: () => reader } }, body: '<h1>closed</h1>', preventDefault: () => (prevented = true) });
 
     return prevented;
 }
@@ -91,6 +91,23 @@ test('opens once on a polled refusal, stays shut for later polls, opens again fo
     refused(click);
     assert.equal(g.shut, false);
     assert.equal(focused(), 2);
+    g.destroy();
+});
+
+test('the editor saving by itself takes its parts along and is still not the person asking', () => {
+    const { g } = box();
+    const itself = [{ name: 'autosave', metadata: {} }];
+    const part = [{ name: '$commit', metadata: {} }];
+    refused(poll);
+    g.close();
+    touch();
+    refused(itself, { along: [part, poll] });
+    assert.equal(g.shut, true);
+    refused(itself, { along: [part, click] }); // the person's own action went in the same request
+    assert.equal(g.shut, false);
+    g.close();
+    refused(part); // a field of theirs, with no save of the editor's
+    assert.equal(g.shut, false);
     g.destroy();
 });
 

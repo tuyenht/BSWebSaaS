@@ -131,7 +131,7 @@ it('keeps guests, website members and staff without the authenticator app out', 
     $newcomer = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $newcomer->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
-    $this->actingAs($newcomer->fresh())->get(pspUrl('/search?q=lo+hoi'))->assertRedirect(route('platform.account', ['tab' => 'security']));
+    $this->actingAs($newcomer->fresh())->get(pspUrl('/search?q=lo+hoi'))->assertRedirect(route('platform.account', ['tab' => 'security']).'#ac-h-tfa');
 });
 
 it('refuses every action of a page left open once its operator lost their platform role', function (Closure $act): void {

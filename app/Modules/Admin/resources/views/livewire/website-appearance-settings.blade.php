@@ -43,7 +43,8 @@
                     $bodyId = 'look-g-'.$group;
                 @endphp
                 <div class="overflow-hidden rounded-[9px] border bg-surface"
-                     x-bind:class="open === {{ Js::from($group) }} ? 'border-primary-text/25 shadow-card' : 'border-border'">
+                     x-bind:class="open === {{ Js::from($group) }} ? 'border-primary-text/25 shadow-card' : 'border-border'"
+                     x-on:bs-jump-open="open = {{ Js::from($group) }}">
                     <h2>
                         <button type="button" class="flex min-h-control-row w-full items-center gap-2.5 px-4 py-3 text-start hover:bg-surface-hover"
                                 x-bind:class="open === {{ Js::from($group) }} && 'bg-primary-soft/60'"
@@ -138,7 +139,7 @@
                                         <span class="text-[calc(0.84375rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('admin.look.f.share') }}</span>
                                         <span class="text-caption leading-normal text-text-muted">{{ __('admin.look.hint.share') }}</span>
                                     </div>
-                                    <x-bs-admin::button variant="outline" color="secondary" :href="route('admin.settings.seo')" class="shrink-0">
+                                    <x-bs-admin::button variant="outline" color="secondary" :href="route('admin.settings.seo').'#share-image'" class="shrink-0">
                                         <x-bs-admin::icon name="ri-arrow-right" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))] shrink-0" /><span>{{ __('admin.look.share_open') }}</span>
                                     </x-bs-admin::button>
                                 </div>
@@ -150,7 +151,7 @@
                                 $name = __('admin.look.f.'.$key);
                                 $bad = $errors->has('images.'.$key);
                             @endphp
-                            <div class="flex min-w-0 flex-col gap-1.5" wire:key="look-f-{{ $key }}" data-look-slot="{{ $key }}">
+                            <div class="flex min-w-0 flex-col gap-1.5" wire:key="look-f-{{ $key }}" data-look-slot="{{ $key }}" data-jump="{{ str_replace('_', '-', $key) }}">
                                 <span id="{{ $fid }}-l" class="{{ $label }}">{{ $name }}</span>
                                 @if ($picture !== null)
                                     <div role="group" aria-labelledby="{{ $fid }}-l" class="flex flex-wrap items-center gap-3.5 rounded-lg border bg-surface p-3 {{ $bad ? 'border-danger-text' : 'border-border' }}"
@@ -166,7 +167,7 @@
                                         </div>
                                         <div class="flex shrink-0 items-center gap-[7px]">
                                             @if ($canPick)
-                                                <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="pickFor({{ Js::from($key) }})" data-look-change
+                                                <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="pickFor({{ Js::from($key) }})" data-look-change data-jump-focus
                                                                     :data-ferr-focus="$bad" :aria-describedby="trim(($bad ? $errId.' ' : '').$fid.'-hint')">{{ __('admin.seoset.share_change') }}</x-bs-admin::button>
                                             @endif
                                             <x-bs-admin::tooltip :text="__('admin.seoset.share_remove')">
@@ -177,7 +178,7 @@
                                         </div>
                                     </div>
                                 @elseif ($canPick)
-                                    <button type="button" wire:click="pickFor({{ Js::from($key) }})" data-look-change aria-labelledby="{{ $fid }}-l {{ $fid }}-pick"
+                                    <button type="button" wire:click="pickFor({{ Js::from($key) }})" data-look-change data-jump-focus aria-labelledby="{{ $fid }}-l {{ $fid }}-pick"
                                             @if ($bad) data-ferr-focus @endif aria-describedby="{{ trim(($bad ? $errId.' ' : '').$fid.'-hint') }}"
                                             class="flex min-h-control w-full items-center gap-3.5 rounded-lg border border-dashed bg-surface p-4 text-start hover:border-primary-text {{ $bad ? 'border-danger-text' : 'border-border-strong' }}">
                                         <x-bs-admin::icon name="ri-image-add" class="size-6 shrink-0 text-text-muted" />

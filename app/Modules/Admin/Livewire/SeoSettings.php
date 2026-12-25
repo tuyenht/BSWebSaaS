@@ -124,10 +124,6 @@ final class SeoSettings extends Component
     #[Locked]
     public array $saved = ['i18n' => [], 'shared' => ['template' => '', 'indexable' => true, 'sitemap' => true, 'robots' => '', 'ai_bots' => true], 'image' => ''];
 
-    /** Opened with `?open=sitemap` («Bật sitemap» on «Tổng quan»): the page starts at that switch. */
-    #[Locked]
-    public bool $openSitemap = false;
-
     /** The address the AI check looks at, read once per request ('' = not read yet). */
     private ?string $aiHost = '';
 
@@ -142,7 +138,6 @@ final class SeoSettings extends Component
     {
         $this->lang = app(SiteLocale::class)->default();
         $this->apply($this->load());
-        $this->openSitemap = request()->query('open') === 'sitemap';
         $this->checkAiCrawlersIfStale();
     }
 
