@@ -178,7 +178,7 @@ final class WritePostStep implements ShouldQueue
             $brief = $draft->postBrief();
             $outline = $draft->postOutline();
             $sections = $draft->writtenSections();
-            $notes = $draft->answeredOutline()->voice ?? [];
+            $manner = $draft->answeredOutline()->voice ?? [];
         } catch (PostStorageException $e) {
             report($e);
 
@@ -200,11 +200,11 @@ final class WritePostStep implements ShouldQueue
         }
 
         // read again now: a post gone, off the website or closed to the person since the start is left out, and so are
-        // the website's notes once they are deleted. The posts go with the outline alone, the notes made from them after it.
+        // the website's notes once they are deleted. The posts go with the outline alone, the manner found in them after it.
         $learns = $this->step === 'outline';
         $voice = new PostVoice(
             samples: $learns && $brief->samples !== [] ? app(AiVoiceSamples::class)->texts($user, $brief->language, $brief->samples) : [],
-            notes: $learns ? [] : $notes,
+            manner: $learns ? [] : $manner,
             siteNotes: $brief->siteVoice ? (app(AiSiteVoice::class)->current()['notes'] ?? []) : [],
         );
 
@@ -320,7 +320,7 @@ final class WritePostStep implements ShouldQueue
         $stopped = $draft->status === AiPostDraftStatus::Stopped;
         $draft->forceFill(match (true) {
             $answer instanceof WrittenOutline => [
-                'outline_written' => ['outline' => $answer->outline->toStorage(), 'to_read' => array_map(static fn (PostFigure $figure): array => $figure->toStorage(), $answer->toRead), ...($answer->voice === [] ? [] : ['voice' => $answer->voice])],
+                'outline_written' => ['outline' => $answer->outline->toStorage(), 'to_read' => array_map(static fn (PostFigure $figure): array => $figure->toStorage(), $answer->toRead), ...($answer->voice === [] ? [] : ['voice' => array_column($answer->voice, 'value')])],
                 'outline' => $answer->outline->toStorage(),
             ],
             $answer instanceof WrittenSection => ['sections' => array_replace($draft->sections, [(int) $this->row() => $answer->toStorage()])],

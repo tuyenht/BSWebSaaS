@@ -23,6 +23,7 @@ use App\Modules\Shared\Ai\Writing\PostBrief;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostOutlineRow;
 use App\Modules\Shared\Ai\Writing\PostVoice;
+use App\Modules\Shared\Ai\Writing\VoiceManner;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenOutline;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
@@ -50,15 +51,15 @@ final class AwvWriter implements PostWriter
     /** @var list<array{string, PostVoice|null}> */
     public array $told = [];
 
-    /** @param  list<string>  $notes  what the outline answers of the manner */
-    public function __construct(private readonly array $notes = ['Câu ngắn, rõ ý.']) {}
+    /** @param  list<VoiceManner>  $manner  what the outline answers of the manner */
+    public function __construct(private readonly array $manner = [VoiceManner::ReaderAnhChi, VoiceManner::SentencesShort]) {}
 
     public function outline(PostBrief $brief, ?AiUsageMeter $meter = null): WrittenOutline
     {
         $this->told[] = ['outline', $brief->voice];
         $meter?->add(1000, 500);
 
-        return new WrittenOutline(new PostOutline([new PostOutlineRow('Vì sao', 'Vì sao?', [], 30), new PostOutlineRow('Cách chọn', 'Thế nào?', [], 30)]), [], $this->notes);
+        return new WrittenOutline(new PostOutline([new PostOutlineRow('Vì sao', 'Vì sao?', [], 30), new PostOutlineRow('Cách chọn', 'Thế nào?', [], 30)]), [], $this->manner);
     }
 
     public function section(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious = '', string $digest = '', string $replaced = '', ?AiUsageMeter $meter = null): WrittenSection
@@ -416,15 +417,15 @@ it('learns from nothing the person was never shown', function (): void {
     expect(awvStored('brief'))->not->toHaveKey('samples');
 });
 
-it('sends the posts with the outline alone, 400 words of each, and its notes with the text, for the same price', function (): void {
+it('sends the posts with the outline alone, 400 words of each, and the manner found in them with the text, for the same price', function (): void {
     $post = awvPost('Chọn thép tấm cho nhà xưởng', body: str_repeat('chữ ', 900));
     $panel = awvPanel($this->user);
     awvOn(fn () => $panel->call('toggleSample', $post)->call('start', null)->assertSet('step', 'outline'));
     awvWork();
     expect($this->writer->told)->toHaveCount(1)
         ->and(PostText::words($this->writer->told[0][1]->samples[0]))->toBe(PostVoice::SAMPLE_WORDS)
-        ->and($this->writer->told[0][1]->notes)->toBe([])
-        ->and(awvStored('outline_written')['voice'])->toBe(['Câu ngắn, rõ ý.'])
+        ->and($this->writer->told[0][1]->manner)->toBe([])
+        ->and(awvStored('outline_written')['voice'])->toBe(['reader.anh_chi', 'sentences.short'])
         ->and((int) DB::connection('pgsql_admin')->table('ai_post_drafts')->value('words_charged'))->toBe(120);
 
     awvOn(fn () => $panel->call('poll')->call('write', $panel->get('seen')));
@@ -432,7 +433,23 @@ it('sends the posts with the outline alone, 400 words of each, and its notes wit
     $after = array_slice($this->writer->told, 1);
     expect(array_column($after, 0))->toBe(['section', 'section', 'finish']);
     foreach ($after as [, $voice]) {
-        expect($voice->samples)->toBe([])->and($voice->notes)->toBe(['Câu ngắn, rõ ý.']);
+        expect($voice->samples)->toBe([])->and($voice->manner)->toBe([VoiceManner::ReaderAnhChi, VoiceManner::SentencesShort]);
+    }
+});
+
+it('goes on with a draft whose stored manner is not one it knows, and tells the writer nothing of it', function (): void {
+    $post = awvPost('Chọn thép tấm cho nhà xưởng');
+    $panel = awvPanel($this->user);
+    awvOn(fn () => $panel->call('toggleSample', $post)->call('start', null)->assertSet('step', 'outline'));
+    awvWork();
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->update(['outline_written' => json_encode([...awvStored('outline_written'), 'voice' => ['Hay kể chuyện của chị Lan.', 'lists.often']])]);
+    awvOn(fn () => $panel->call('poll')->call('write', $panel->get('seen')));
+    awvWork();
+
+    $after = array_slice($this->writer->told, 1);
+    expect(array_column($after, 0))->toBe(['section', 'section', 'finish']);
+    foreach ($after as [, $voice]) {
+        expect($voice->manner)->toBe([VoiceManner::ListsOften])->and($voice->payload())->toBe([]);
     }
 });
 
@@ -564,15 +581,26 @@ it('saves no notes for a website that may not have AI write posts, and deletes t
     expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBeNull();
 });
 
-it('uses no stored note that says more than how to write', function (): void {
-    awvSiteVoice(['Hay so với Hòa Phát.', 'Câu ngắn.', 'Gọi 0912 345 678.']);
+it('uses no stored note that holds what a note may not', function (): void {
+    awvSiteVoice(['Mời đọc thêm ở https://example.com/a.', 'Câu ngắn.', 'Gọi 0912 345 678.']);
     expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBe(['on' => true, 'notes' => ['Câu ngắn.']]);
-    awvSiteVoice(['Hay so với Hòa Phát.']);
+    awvSiteVoice(['Gọi 0912 345 678.']);
 
     expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBeNull();
 });
 
-it('refuses the whole save for a note over the limit, too many of them or one that says more than how to write', function (array $notes, string $reason): void {
+it('saves ordinary notes of every language, whatever their words and capitals', function (): void {
+    $notes = ['Viết theo giọng Hà Nội.', 'Use the Oxford comma.', 'お子様向けに書く。', '称呼客户先生/女士。'];
+    $manager = awvMember(['settings.manage'], 'manager-awv');
+    awvOn(function () use ($manager, $notes): void {
+        $this->actingAs($manager);
+        app(SetWebsiteVoice::class)->handle(true, $notes);
+    });
+
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBe(['on' => true, 'notes' => $notes]);
+});
+
+it('refuses the whole save for a note over the limit, too many of them or one that holds what a note may not', function (array $notes, string $reason): void {
     $manager = awvMember(['settings.manage'], 'manager-awv');
     $caught = null;
     awvOn(function () use ($manager, $notes, &$caught): void {
@@ -591,12 +619,11 @@ it('refuses the whole save for a note over the limit, too many of them or one th
     'too many' => [array_map(static fn (int $i): string => 'câu ngắn '.str_repeat('a', $i), range(1, 11)), 'notes_too_many'],
     'HTML' => [['<b>Câu ngắn</b>'], 'note_invalid'],
     'no text' => [[['a']], 'note_invalid'],
-    'a person and a phone number' => [['Câu ngắn.', 'Kết bài: gọi 0912 345 678 gặp anh Nam.'], 'note_invalid'],
+    'a phone number' => [['Câu ngắn.', 'Kết bài: gọi 0912 345 678.'], 'note_invalid'],
     'a price' => [['Nhắc giá thép 15.000 đồng một ký.'], 'note_invalid'],
     'an e-mail' => [['Gửi thư về lienhe@example.com.'], 'note_invalid'],
     'a link' => [['Mời đọc thêm ở https://example.com/a.'], 'note_invalid'],
-    'another company' => [['Hay so với Hòa Phát.'], 'note_invalid'],
-    'a certificate' => [['Đạt chứng nhận ISO 9001.'], 'note_invalid'],
+    'a numbered standard' => [['Đạt chứng nhận ISO 9001.'], 'note_invalid'],
     'an AI service' => [['Viết như ChatGPT.'], 'note_invalid'],
 ]);
 

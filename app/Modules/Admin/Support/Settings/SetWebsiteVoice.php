@@ -8,7 +8,6 @@ use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\Ai\AiSiteVoice;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Ai\Content\PostText;
-use App\Modules\Shared\Ai\Content\VoiceNotes;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -18,17 +17,18 @@ use Illuminate\Support\Facades\Gate;
 
 /**
  * Saves the website's manner of writing (AiSiteVoice): whether its notes count, and the notes, in the order given.
- * An empty note and one that is there already are left out; a note over the limit, one that says more than how to
- * write (VoiceNotes::isManner), or too many of them refuse the whole save, with nothing shortened. A website that may
- * not have AI write posts saves none, with the reason of AiPostDrafts::siteRefusal(); deleting never asks that. When and by whom the notes were made moves only when
- * they change, so turning the switch says nothing about them; the posts they came from stay named.
+ * An empty note and one that is there already are left out; a note over the limit, one that holds what a note may not
+ * (AiSiteVoice::note), or too many of them refuse the whole save, with nothing shortened. A website that may not have
+ * AI write posts saves none, with the reason of AiPostDrafts::siteRefusal(); deleting never asks that. When and by
+ * whom the notes were made moves only when they change, so turning the switch says nothing about them; the posts they
+ * came from stay named.
  *
  * Runs in the website's context, under its settings lock (SettingsWrite). A change leaves an audit row with the
  * switch and the number of notes, never their words; saving the same again leaves none.
  */
 final readonly class SetWebsiteVoice
 {
-    public function __construct(private AiPostDrafts $drafts, private AiSiteVoice $voice) {}
+    public function __construct(private AiPostDrafts $drafts) {}
 
     /**
      * @param  array<array-key, mixed>  $notes  as a form sends them
@@ -42,7 +42,7 @@ final readonly class SetWebsiteVoice
         if ($refusal !== null) {
             throw new SettingsChangeRejected($refusal, AiSiteVoice::KEY);
         }
-        $notes = self::read($notes, $this->voice->brand());
+        $notes = self::read($notes);
 
         $changed = SettingsWrite::run(AiSiteVoice::KEY, function () use ($on, $notes): bool {
             $row = SiteSetting::query()->where('group_name', AiSiteVoice::GROUP)->where('key', AiSiteVoice::KEY)->lockForUpdate()->first();
@@ -71,7 +71,7 @@ final readonly class SetWebsiteVoice
      * @param  array<array-key, mixed>  $sent
      * @return list<string>
      */
-    private static function read(array $sent, ?string $brand): array
+    private static function read(array $sent): array
     {
         $notes = [];
         foreach ($sent as $note) {
@@ -85,7 +85,7 @@ final readonly class SetWebsiteVoice
             if (! PlainText::hasVisible($text) || in_array($text, $notes, true)) {
                 continue;
             }
-            $notes[] = VoiceNotes::isManner($note, $brand) ? $text : throw new SettingsChangeRejected('note_invalid', AiSiteVoice::KEY);
+            $notes[] = AiSiteVoice::note($note) ?? throw new SettingsChangeRejected('note_invalid', AiSiteVoice::KEY);
         }
 
         return count($notes) <= AiSiteVoice::NOTES ? $notes : throw new SettingsChangeRejected('notes_too_many', AiSiteVoice::KEY);

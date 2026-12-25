@@ -13785,7 +13785,7 @@
     "entries.write_ai.voice_site_on": "サイトの文体メモを使用中です。押すとこの記事では使いません",
     "entries.write_ai.voice_site_off": "この記事でサイトの文体メモを使う",
     "entries.write_ai.voice_near": "テーマに最も近い",
-    "entries.write_ai.voice_note_invalid": "このメモは保存できません。書き方だけを書き、数字、住所、リンク、人名や他社名は入れないでください。",
+    "entries.write_ai.voice_note_invalid": "このメモは保存できません。書き方だけを書き、数字、リンク、メールアドレス、電話番号、書式記号、AIサービス名は入れないでください。",
     "entries.write_ai.rules": "文体の基準",
     "entries.write_ai.rules_help": "機械的に聞こえないよう最初から有効です",
     "entries.write_ai.rule_cliche": "決まり文句を避ける",

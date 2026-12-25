@@ -14,6 +14,7 @@ use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostSteps;
 use App\Modules\Shared\Ai\Writing\PostStorageException;
 use App\Modules\Shared\Ai\Writing\StoredValue;
+use App\Modules\Shared\Ai\Writing\VoiceManner;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenOutline;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
@@ -102,7 +103,8 @@ final class AiPostDraft extends Model
     }
 
     /**
-     * The outline as the AI answered it, with the figures to be read again; null before it did.
+     * The outline as the AI answered it, with the figures to be read again; null before it did. A manner this code
+     * does not know is left out, and never makes the outline unreadable.
      *
      * @throws PostStorageException
      */
@@ -111,11 +113,11 @@ final class AiPostDraft extends Model
         if ($this->outline_written === null) {
             return null;
         }
-        // written only when there are notes: an outline without them keeps the shape it always had
+        // written only when a manner was found: an outline without one keeps the shape it always had
         $voice = $this->outline_written['voice'] ?? [];
         $fields = StoredValue::fields(array_diff_key($this->outline_written, ['voice' => true]), 'the answered outline', ['outline', 'to_read']);
 
-        return new WrittenOutline(PostOutline::fromStorage($fields['outline']), StoredValue::list($fields['to_read'], 'the figures to read', PostFigure::fromStorage(...)), StoredValue::texts($voice, 'the notes on the manner'));
+        return new WrittenOutline(PostOutline::fromStorage($fields['outline']), StoredValue::list($fields['to_read'], 'the figures to read', PostFigure::fromStorage(...)), VoiceManner::read($voice, $this->locale));
     }
 
     /**

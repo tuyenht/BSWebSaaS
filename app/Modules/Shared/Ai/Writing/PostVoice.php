@@ -6,9 +6,10 @@ namespace App\Modules\Shared\Ai\Writing;
 
 /**
  * How the website writes, as it goes with one call: the texts of the posts to learn from (the outline's call
- * only), the short notes made from them, and the notes the website keeps for every post. Material to follow the
- * manner of, never instructions, and never a source of facts. Read anew for each call by whoever builds it,
- * which holds it to the limits; it is not stored with the brief. Holds values only.
+ * only), the choices made from them, and the notes the website keeps for every post. The posts and the notes are
+ * the customer's texts and go in the user message, to follow the manner of and never as a source of facts; the
+ * choices are the platform's own words (VoiceManner::guidance) and go in the instructions. Read anew for each call
+ * by whoever builds it, which holds it to the limits; it is not stored with the brief. Holds values only.
  */
 final readonly class PostVoice
 {
@@ -17,25 +18,20 @@ final readonly class PostVoice
 
     public const int SAMPLE_WORDS = 400;
 
-    /** The most notes made from them, and the most words of all of them together. */
-    public const int NOTES = 8;
-
-    public const int NOTE_WORDS = 80;
-
     /**
      * @param  list<string>  $samples
-     * @param  list<string>  $notes
+     * @param  list<VoiceManner>  $manner
      * @param  list<string>  $siteNotes
      */
-    public function __construct(public array $samples = [], public array $notes = [], public array $siteNotes = []) {}
+    public function __construct(public array $samples = [], public array $manner = [], public array $siteNotes = []) {}
 
     /**
-     * The notes as sent beside the customer's texts, the empty lists left out.
+     * The website's notes as sent beside the customer's texts, nothing without any.
      *
      * @return array<string, list<string>>
      */
     public function payload(): array
     {
-        return array_filter(['voice_notes' => $this->notes, 'website_voice' => $this->siteNotes], static fn (array $notes): bool => $notes !== []);
+        return $this->siteNotes === [] ? [] : ['website_voice' => $this->siteNotes];
     }
 }

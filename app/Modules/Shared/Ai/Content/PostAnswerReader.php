@@ -12,6 +12,7 @@ use App\Modules\Shared\Ai\Writing\PostExtra;
 use App\Modules\Shared\Ai\Writing\PostLink;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostOutlineRow;
+use App\Modules\Shared\Ai\Writing\VoiceManner;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenOutline;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
@@ -24,8 +25,8 @@ use App\Modules\Shared\Support\PlainText;
  * back typed, with the figures the customer's texts do not hold (PostFigures) beside it. Deterministic,
  * no AI. Pure and stateless.
  *
- * The notes on a manner of writing are the one part that never refuses an answer (VoiceNotes): they are read only
- * when posts to learn from were sent, and an answer with none is as good.
+ * The manner of writing is the one part that never refuses an answer: it is read only when posts to learn from were
+ * sent, its known choices are taken (VoiceManner::read) and anything else in it is dropped unread.
  */
 final class PostAnswerReader
 {
@@ -68,9 +69,8 @@ final class PostAnswerReader
     public static function outline(PostBrief $brief, array $answer): PostReading
     {
         $voice = [];
-        $samples = $brief->voice->samples ?? [];
-        if ($samples !== []) {
-            $voice = VoiceNotes::read($answer['voice'] ?? null, $brief->brand, $samples);
+        if (($brief->voice->samples ?? []) !== []) {
+            $voice = VoiceManner::read($answer['voice'] ?? null, $brief->language);
             unset($answer['voice']);
         }
         $list = self::fields($answer, ['rows'])['rows'] ?? null;
