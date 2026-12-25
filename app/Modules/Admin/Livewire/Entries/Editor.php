@@ -1716,7 +1716,7 @@ final class Editor extends Component
      * being edited in this language, every other language as it would go live (its pending change's
      * bodies when one is open).
      *
-     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
+     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, named: string, what: string, soft: bool, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
      */
     private function preflightPanel(?Entry $row): ?array
     {
@@ -1737,7 +1737,7 @@ final class Editor extends Component
         }
 
         $items = app(PublishChecklist::class)->check($bodies, $this->anchorHost());
-        $panel = PreflightPanel::view($items, $this->locale, $builders);
+        $panel = PreflightPanel::view($items, $this->locale, $builders, PublishChecklist::enforced());
         $this->preflightDrawn = $panel['items'] === [] ? '' : md5((string) json_encode($panel['items']));
 
         return $panel + [
