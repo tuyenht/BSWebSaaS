@@ -51,7 +51,7 @@ use Throwable;
  * link to set the password on the new website's admin, sent once the website is made. An owner who
  * already had an account gets none. A website is made whether or not its invitation could be sent, and
  * the done screen says which. When an invitation is due and the member's password was replaced during the
- * run, none is sent and the member is signed out instead; the website stands.
+ * run, none is sent and the request ends like one of a session that is over; the website stands.
  *
  * The answers are kept as a draft in the member's session at every change, so leaving midway loses
  * nothing; opening the screen again offers it back («Có bản nháp…»). A run that stopped after making
@@ -456,6 +456,7 @@ final class Create extends Component
         }
 
         // every transaction of the run has committed: the website stands whatever the mail does
+        session()->forget(self::DRAFT);
         $invite = 'none';
         if ($this->madeOwner($email)) {
             try {
@@ -465,7 +466,6 @@ final class Create extends Component
             }
         }
 
-        session()->forget(self::DRAFT);
         $this->done = ['ulid' => $site['ulid'], 'name' => $site['name'], 'host' => $host, 'email' => $email, 'invite' => $invite];
         $this->stopped = null;
         $this->createdCustomer = $this->pendingCustomer = $this->stoppedHost = $this->ownerMade = $this->warnedFor = '';

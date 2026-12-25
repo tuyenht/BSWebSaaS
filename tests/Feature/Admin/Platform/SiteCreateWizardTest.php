@@ -920,14 +920,26 @@ it('makes the website and sends no invitation, as a session that is over, when t
     Notification::fake();
     $staff = scwStaff('super_admin');
     $wizard = scwFilled($staff, $this->customer);
-    $came = false;
-    $replace = function () use ($staff, &$came): void {
-        $came = DB::table('users')->where('id', $staff->id)->update(['password' => Hash::make('mat-khau-khac-13579')]) === 1;
+    $came = $stood = false;
+    $replace = function () use ($staff, &$came, &$stood): void {
+        $elsewhere = DB::connection('pgsql_admin');
+        $stood = $elsewhere->table('sites')->where('name', 'Nha khoa Tâm Đức')->exists();
+        $came = $elsewhere->table('users')->where('id', $staff->id)->update(['password' => Hash::make('mat-khau-khac-13579')]) === 1;
     };
-    $moment === 'making the website' ? scwMeanwhile($replace) : justBeforeMemberLock($replace);
+    if ($moment === 'making the website') {
+        scwMeanwhile($replace);
+    } else {
+        DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($replace, &$came): void {
+            if (! $came && preg_match('/ from "users" where .* for share$/', $sql) === 1) {
+                $replace();
+            }
+        });
+    }
 
     expect(fn () => $wizard->call('createSite'))->toThrow(AuthenticationException::class)
-        ->and($came)->toBeTrue();
+        ->and($came)->toBeTrue()
+        ->and($stood)->toBe($moment === 'making the invitation')
+        ->and(session()->has(Create::DRAFT))->toBeFalse();   // the website is made: nothing is left to take up
 
     $site = Site::query()->where('name', 'Nha khoa Tâm Đức')->sole();
     $failed = AuditLog::query()->where('action', 'provisioning.site.owner_invite_failed')->get();

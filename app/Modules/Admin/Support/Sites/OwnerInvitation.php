@@ -29,7 +29,7 @@ use Throwable;
  *
  * The link is made only while the sender's account still has the password this request was signed in
  * with: from an account taken back meanwhile (EmailChangeReversals) none is made. That is recorded in the
- * trail too, and is the one failure thrown on (PasswordReplaced): the sender's session is over.
+ * trail too, and is the one failure thrown on (PasswordReplaced), for the screen to end the request.
  *
  * Lock order: the sender's users row (shared), then the reset token row of the owner's address, as whoever
  * changes an account takes them; the locks of the run that made the website are given back by then.
