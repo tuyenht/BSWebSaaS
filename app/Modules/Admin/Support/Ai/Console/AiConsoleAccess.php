@@ -30,6 +30,13 @@ final readonly class AiConsoleAccess
     /** «Nhật ký»: the calls of every website. */
     public const string LOG = 'logs';
 
+    /**
+     * Customers' requests for more AI words or images. The screen has no such tab yet, so tabs() names it for
+     * nobody. Once tabs() does, the bell's notice of a new request leads there (NotificationLink), for the
+     * readers it names it for.
+     */
+    public const string REQUESTS = 'requests';
+
     public function __construct(private PlatformAccess $platform) {}
 
     public function mayManage(User $user): bool

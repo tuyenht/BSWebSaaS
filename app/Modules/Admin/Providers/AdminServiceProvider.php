@@ -40,8 +40,10 @@ use App\Modules\Admin\Listeners\MailPausedSiteOwners;
 use App\Modules\Admin\Listeners\NoteAutomaticPrimaryDomain;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
+use App\Modules\Admin\Listeners\RingStaffForAiTopup;
 use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
 use App\Modules\Admin\Listeners\SetTenantReplyTo;
+use App\Modules\Admin\Listeners\TellAiTopupAsker;
 use App\Modules\Admin\Listeners\TellSiteAboutDomain;
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
@@ -127,6 +129,8 @@ use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
+use App\Modules\Billing\Events\AiTopupClosed;
+use App\Modules\Billing\Events\AiTopupRequested;
 use App\Modules\Billing\Events\IdleSitesPaused;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
@@ -467,6 +471,8 @@ final class AdminServiceProvider extends ServiceProvider
         // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
         Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
         Event::listen(IdleSitesPaused::class, MailPausedSiteOwners::class);
+        Event::listen(AiTopupRequested::class, RingStaffForAiTopup::class);
+        Event::listen(AiTopupClosed::class, TellAiTopupAsker::class);
 
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).

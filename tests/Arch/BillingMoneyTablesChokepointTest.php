@@ -30,7 +30,8 @@ use Illuminate\Support\Facades\File;
  *
  * The list holds the tables of this series, the platform's promotions included (a check below fails when a migration creates another
  * table of the series that is not listed), and trial_claims: not money, but the same RLS-less site_id
- * (issue #1312), so the same rule: only Billing (Billing\Support\TrialClaims) names it.
+ * (issue #1312), so the same rule: only Billing (Billing\Support\TrialClaims) names it. ai_topup_requests (customers' requests for more AI words or
+ * images) is there for the same reason, and its model may not be named outside Billing either.
  */
 
 /** @return list<string> the tables only the Billing module may name */
@@ -41,6 +42,7 @@ function moneyTables(): array
         'billing_attention_items', 'subscription_item_sets', 'trial_claims',
         'billing_promotions', 'billing_promotion_codes', 'billing_promotion_benefits', 'billing_promotion_accounts',
         'billing_promotion_redemptions', 'billing_promotion_reversals',
+        'ai_topup_requests',
     ];
 }
 
@@ -381,3 +383,14 @@ it('has no model on the AI credit lots outside the AI ledger and the customer bi
 arch('Billing models are used by the Billing module only')
     ->expect('App\Modules\Billing\Models')
     ->toOnlyBeUsedIn('App\Modules\Billing');
+
+it('keeps the model of the requests for more AI words or images inside the Billing module', function (): void {
+    $named = [];
+    foreach (moneyTableScanFiles() as $path => $blade) {
+        if (preg_match('/\bAiTopupRequest\b(?!s)/', (string) file_get_contents($path)) === 1) {
+            $named[] = $path;
+        }
+    }
+
+    expect($named)->toBe([]);
+});

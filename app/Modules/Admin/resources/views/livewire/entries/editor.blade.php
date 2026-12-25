@@ -140,9 +140,10 @@
         @if ($presence !== null)
             @include('admin::partials.edit-presence-strip')
         @endif
-        @if ($ulid !== null)
+        @if ($ulid !== null && $closed === null)
             {{-- Text kept on this device by «Lấy bản mới» (the stale question below): «Khôi phục» puts it
-                 back in the form, unsaved; «Bỏ» forgets it. Browser state only, never sent until asked. --}}
+                 back in the form, unsaved; «Bỏ» forgets it. Browser state only, never sent until asked. Not offered in
+                 a form that is only read: what was kept stays on the device for when the form takes changes again. --}}
             <div wire:ignore data-entry-kept x-show="rec" x-cloak x-on:bs-entry-kept.window="if ($event.detail && $event.detail.key === key) { rec = $event.detail.rec; }" x-data="{
                     key: @js($keptKey),
                     cfg: @js($keptWhen),
@@ -212,7 +213,7 @@
                     @error('title') <p id="entry-title-e" class="{{ $error }}">{{ $message }}</p> @enderror
 
                     {{-- Left empty, the link is made from the title as the field is left; the Home page's is locked (Editor::updatedSlug) --}}
-                    <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl"
+                    <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl" :opens="$publicUrl !== null"
                         :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$chip"
                         :home="$pageHome ? $homePath : null" :home-hint="__('entries.ed.slug_home_hint')"
                         :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />
@@ -905,7 +906,8 @@
         <x-bs-admin::preview-dialog :url="$frame['preview']['url']" :unit="$unit" />
     @endif
 
-    @if ($showBuilder)
+    {{-- not in a section the plan does not give: the browser opens what is drawn here at ?builder=1 on its own --}}
+    @if ($showBuilder && $closed === null)
         @assets
             @vite('resources/css/admin-builder.css')
         @endassets

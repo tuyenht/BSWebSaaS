@@ -14,17 +14,20 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\DrawsPickedList;
 use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Components\SlideButtons;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -50,8 +53,9 @@ use Illuminate\Support\Facades\DB;
  *
  * At most eight queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
  * forms, categories, addresses, shared blocks and their languages (two), hand-picked posts, hand-picked products
- * (the errors alone: at most four). The website's settings and plan may add their own read, once per request.
- * A link to a place none of the page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's slots. The
+ * (the errors alone: at most four). The website's settings may add their own read, once per request. A link to a
+ * place none of the page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's
+ * slots. While the plans decide what a website shows, that is asked too (HiddenSections: at most three more). The
  * platform's name, which the sample texts carry, may add one read when its shared copy (PlatformBrand) has run out.
  *
  * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string, at?: string}
@@ -494,8 +498,8 @@ final readonly class PublishChecklist
     }
 
     /**
-     * What the rules need from the database, read once for every language and block: at most eight
-     * queries (four for the errors alone), each only when a block asks.
+     * What the rules need from the database, read once for every language and block, each only when a
+     * block asks (the class says how many queries at most).
      *
      * @param  array<string, array<int, array<array-key, mixed>>>  $bodies
      * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>, posts: array<string, list<string>>, products: array<string, true>}
@@ -610,17 +614,24 @@ final readonly class PublishChecklist
     }
 
     /**
-     * Which of these addresses the website answers, one query: a post or category of the «Văn bản»
-     * section its plan leaves out is a missing page (RouteResolver).
+     * Which of these addresses the website answers, one query: a post, a category or a product its plan does
+     * not show is a missing page (RouteResolver).
      *
      * @param  list<string>  $paths
      * @return array<string, true>
      */
     private function openPaths(array $paths): array
     {
+        // both by the context at each use: this class may be kept while the website changes
+        $hidden = app(HiddenSections::class);
+        [$shown, $bindings] = $hidden->filedSql('routes.entry_id');
         $open = SiteRoute::query()->whereIn('path', $paths)
             ->whereRaw(...$this->documents->openEntry('routes.entry_id'))
-            ->where(fn ($query) => $query->whereNull('routes.taxonomy_id')->orWhereRaw(...$this->documents->openCategory('routes.taxonomy_id')))
+            ->when($shown !== '', static fn (Builder $query) => $query->whereRaw("(routes.entry_id is null or (true{$shown}))", $bindings))
+            ->where(fn (Builder $query) => $query->whereNull('routes.taxonomy_id')->orWhere(fn (Builder $category) => $category
+                ->whereRaw(...$this->documents->openCategory('routes.taxonomy_id'))
+                ->tap(static fn (Builder $visible) => $hidden->exceptCategories($visible, 'routes.taxonomy_id'))))
+            ->when(! app(PlanWrites::class)->productsShown(), static fn (Builder $query) => $query->whereNull('routes.product_id'))
             ->distinct()->pluck('path')->map(Cast::string(...))->all();
 
         return array_fill_keys($open, true);
