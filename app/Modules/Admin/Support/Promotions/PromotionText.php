@@ -140,7 +140,8 @@ final class PromotionText
 
     /**
      * What became of the order of a use, and the colour of its chip. An order is «refunded in part» from what was
-     * taken back of its discount, the only trace of a refund the uses carry.
+     * taken back of its discount, the only trace of a refund the uses carry. When all of the discount was taken back
+     * only that is said: an order with other lines may still be paid in part.
      *
      * @param  PromotionUse  $use
      * @return array{words: string, tone: string}
@@ -152,7 +153,7 @@ final class PromotionText
             $use['state'] === 'released' => ['cancelled', 'secondary'],
             $use['taken_back_vnd'] === 0 => ['paid', 'success'],
             $use['taken_back_vnd'] < $use['discount_vnd'] => ['part_refunded', 'warning'],
-            default => ['refunded', 'warning'],
+            default => ['taken_back', 'secondary'],
         };
 
         return ['words' => self::say('order_'.$key), 'tone' => $tone];
@@ -181,7 +182,6 @@ final class PromotionText
     {
         return match ($row['state']) {
             'scheduled' => self::say('note_scheduled', ['date' => $row['starts_at'] === null ? '' : self::day($row['starts_at'])]),
-            'used_up' => self::say('note_used_up', ['name' => $row['name'], 'n' => self::number($row['max_uses'] ?? 0)]),
             'stopped' => self::say('note_stopped', ['by' => $row['stopped_by'] ?? '—', 'at' => $row['stopped_at'] === null ? '' : self::at($row['stopped_at'])]),
             'rejected' => self::say('note_rejected', [
                 'reason' => $row['decision_note'] ?? '', 'by' => $row['decided_by'] ?? '—', 'at' => $row['decided_at'] === null ? '' : self::at($row['decided_at']),

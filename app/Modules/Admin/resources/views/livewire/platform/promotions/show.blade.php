@@ -27,8 +27,9 @@
         <x-bs-admin::screen-head :title="$title" :guide="false"
             :crumb="[['label' => __('admin.platform_promotions'), 'url' => route('platform.promotions.index')], ['label' => $row['name']]]">
             <x-bs-admin::badge :soft="true" :color="PromotionText::tone($row['state'])" class="max-md:flex-none!">{{ PromotionText::state($row['state']) }}</x-bs-admin::badge>
-            @if (in_array($row['state'], [PromotionDesk::DRAFT, PromotionDesk::REJECTED], true))
-                <x-bs-admin::button :variant="$row['state'] === PromotionDesk::DRAFT ? 'outline' : 'solid'" :color="$row['state'] === PromotionDesk::DRAFT ? 'secondary' : 'primary'" :href="route('platform.promotions.edit', ['promotion' => $row['ulid']])">
+            {{-- whoever is to decide on it is offered the decision: changing the terms would take it from them --}}
+            @if (in_array($row['state'], [PromotionDesk::DRAFT, PromotionDesk::REJECTED], true) || ($pending && ! $decides))
+                <x-bs-admin::button :variant="$row['state'] === PromotionDesk::REJECTED ? 'solid' : 'outline'" :color="$row['state'] === PromotionDesk::REJECTED ? 'primary' : 'secondary'" :href="route('platform.promotions.edit', ['promotion' => $row['ulid']])">
                     <x-bs-admin::icon name="ri-edit" :class="$glyph" /><span>{{ __('admin.plans_edit') }}</span>
                 </x-bs-admin::button>
             @endif
@@ -49,7 +50,7 @@
 
         <section class="flex min-w-0 max-w-180 flex-col gap-3.5 rounded-md border border-border bg-surface p-4 shadow-card">
             @if ($pending && ! $decides)
-                <x-bs-admin::alert color="info" icon="ri-shield-user" role="note">{{ $mine !== '' ? __('billing.promotion.refusal.own_promotion') : PromotionText::note($row) }}</x-bs-admin::alert>
+                <x-bs-admin::alert color="info" icon="ri-shield-user" role="note">@if ($mine !== '')<span class="block">{{ __('billing.promotion.refusal.own_promotion') }}</span>@endif<span class="block">{{ PromotionText::note($row) }}</span></x-bs-admin::alert>
             @elseif (! $pending)
                 <x-bs-admin::alert :color="PromotionText::tone($row['state']) === 'secondary' ? 'info' : PromotionText::tone($row['state'])" :icon="$row['state'] === 'used_up' ? 'ri-pause-circle' : 'ri-information'" role="note">{{ PromotionText::note($row) }}</x-bs-admin::alert>
             @endif

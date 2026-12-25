@@ -685,9 +685,35 @@ it('offers beside the name what each state allows', function (string $state, arr
         in_array($what, $offered, true) ? $page->assertSeeHtml($html) : $page->assertDontSeeHtml($html);
     }
 })->with([
-    ['draft', ['edit', 'send']], ['pending', []], ['rejected', ['edit']], ['scheduled', ['list', 'stop', 'uses']], ['running', ['list', 'stop', 'uses']],
-    ['used_up', ['uses']], ['budget_spent', ['uses']], ['over', ['uses']], ['stopped', ['uses']],
+    ['draft', ['edit', 'send']], ['pending', ['edit']], ['rejected', ['edit']], ['scheduled', ['list', 'stop', 'uses']], ['running', ['list', 'stop', 'uses']],
+    ['used_up', ['list', 'stop', 'uses']], ['budget_spent', ['list', 'stop', 'uses']], ['over', ['uses']], ['stopped', ['uses']],
 ]);
+
+it('offers a waiting promotion for editing, and says what that does, to all but the one who decides on it', function (): void {
+    $staff = psnStaff();
+    $ulid = psnPromotion('CHODUYET', by: $staff, budgetVnd: null);
+    $edit = 'href="'.route('platform.promotions.edit', ['promotion' => $ulid]).'"';
+    foreach ([$staff, psnStaff()] as $reader) {
+        Livewire::actingAs($reader)->test(Show::class, ['promotion' => $ulid])->assertSeeHtml($edit)->assertSee('Sửa thì về Nháp, phải gửi duyệt lại.')->assertDontSee(__('admin.promo_approve'));
+    }
+    Livewire::actingAs(psnStaff('super_admin'))->test(Show::class, ['promotion' => $ulid])->assertSee(__('admin.promo_approve'))->assertDontSeeHtml($edit);
+});
+
+it('changes the customers of a promotion whose uses are gone, says it can run on, and stops it for good', function (): void {
+    $staff = psnStaff();
+    $minh = psnCustomer('Công ty Minh Phát', 'giamdoc@minhphat.test');
+    $ulid = psnPromotion('HETLUOT', false, $staff, audience: Promotion::ACCOUNTS, maxUses: 5);
+    app(AddPromotionAccounts::class)->handle($staff, $ulid, ['TENANT0000000000000000001']);
+    app(SubmitPromotion::class)->handle($staff, $ulid, psnRow($ulid)->updated_at);
+    psnForce($ulid, used_count: 5);
+
+    $page = Livewire::actingAs($staff)->test(Show::class, ['promotion' => $ulid])
+        ->assertSee('Chương trình chạy tiếp nếu một đơn chưa trả tiền bị hủy và trả lại lượt.')
+        ->set('customerSearch', 'minhphat')->call('addCustomer', $minh)->assertSet('refused', []);
+    expect(DB::table('billing_promotion_accounts')->count())->toBe(2);
+    $page->call('stop')->assertSet('refused', [])->assertSee(__('admin.promo_state_stopped'))->assertDontSee(__('admin.promo_edit_customers'));
+    expect(psnRow($ulid)->status)->toBe(Promotion::STOPPED);
+});
 
 it('sends a draft from its page, or runs it at once under the limits, and refuses one changed since', function (): void {
     $staff = psnStaff();
@@ -732,7 +758,7 @@ it('names what became of an order', function (string $state, int $back, string $
 
     expect(PromotionText::order($use))->toBe(['words' => $words, 'tone' => $tone]);
 })->with([
-    ['held', 0, 'Chờ thanh toán', 'info'], ['used', 0, 'Đã thanh toán', 'success'], ['used', 99, 'Hoàn một phần', 'warning'], ['used', 100, 'Đã hoàn tiền', 'warning'], ['released', 0, 'Đã hủy', 'secondary'],
+    ['held', 0, 'Chờ thanh toán', 'info'], ['used', 0, 'Đã thanh toán', 'success'], ['used', 99, 'Hoàn một phần', 'warning'], ['used', 100, 'Đã thu hồi hết phần giảm', 'secondary'], ['released', 0, 'Đã hủy', 'secondary'],
 ]);
 
 it('goes through the uses by pages, each with the same number of queries however many there are', function (): void {

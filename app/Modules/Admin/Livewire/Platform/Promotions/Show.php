@@ -47,11 +47,14 @@ final class Show extends Component
 
     public const int REASON_MAX = 500;
 
-    /** The states in which the page offers «Dừng chương trình» and changes the list of customers. */
-    private const array CHANGEABLE = ['scheduled', 'running'];
+    /**
+     * The states in which the page offers «Dừng chương trình» and changes the list of customers. One whose uses or
+     * budget are gone is among them: it runs on when an unpaid order is cancelled and gives its use back.
+     */
+    private const array CHANGEABLE = ['scheduled', 'running', 'used_up', 'budget_spent'];
 
     /** The states an approved promotion can be in: only these can have uses. */
-    private const array APPROVED = [...self::CHANGEABLE, 'used_up', 'budget_spent', 'over', 'stopped'];
+    private const array APPROVED = [...self::CHANGEABLE, 'over', 'stopped'];
 
     #[Locked]
     public string $ulid = '';
