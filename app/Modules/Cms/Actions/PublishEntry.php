@@ -14,6 +14,7 @@ use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\PublicationDate;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -24,10 +25,10 @@ use RuntimeException;
 /**
  * Workflow Tầng-1 (design.md §15.4 — permission-driven, no configuration). An actor
  * carrying entries.publish who may also edit this entry (EntryPolicy::publish) publishes
- * straight through: entry + translation go `published`, published_at is stamped, and the
- * route is synced (with a 301 on a slug change). Anyone else who may send this entry
- * (EntryPolicy::submit: entries.submit plus the right to edit it) parks a DRAFT as `pending`
- * for a publisher to review. Only published entries with a published translation reach the
+ * straight through: entry + translation go `published`, published_at is stamped (the rule of
+ * PublicationDate), and the route is synced (with a 301 on a slug change). Anyone else who may
+ * send this entry (EntryPolicy::submit: entries.submit plus the right to edit it) parks a DRAFT
+ * as `pending` for a publisher to review. Only published entries with a published translation reach the
  * public (RouteResolver).
  *
  * Tầng-1 remains the behaviour for every site that has not switched a workflow on — which is
@@ -44,6 +45,7 @@ final readonly class PublishEntry
         private RecordEntryRevision $revisions,
         private CategoryPublicCounts $publicCounts,
         private LegalDocumentPublication $documents,
+        private PublicationDate $publicationDate,
     ) {}
 
     /**
@@ -129,11 +131,9 @@ final readonly class PublishEntry
                 $languageWasLive = $translation->status === 'published';
                 $entry->update([
                     'status' => 'published',
-                    // «Đăng» means live now: a past date is kept (a post taken down and put back up keeps
-                    // its date), but a schedule still to come becomes now — a post put up early must not
-                    // show a date to come, stay out of search until then, or sit on top of the lists.
-                    // The scheduler (PublishScheduledEntry) keeps the slot: it runs only once it is due.
-                    'published_at' => $entry->published_at !== null && $entry->published_at <= now() ? $entry->published_at : now(),
+                    // «Đăng» means live now (PublicationDate); the scheduler (PublishScheduledEntry) keeps
+                    // the slot instead: it runs only once it is due
+                    'published_at' => $this->publicationDate->whenPutLive($entry),
                     // a post approved for later under a flow since switched off: it is live now, and the
                     // stage it was approved at goes too, so a flow switched back on reads it at its
                     // published stage, not as waiting for review

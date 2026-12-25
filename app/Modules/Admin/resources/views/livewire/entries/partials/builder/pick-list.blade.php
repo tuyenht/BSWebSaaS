@@ -1,27 +1,37 @@
 {{-- The hand-picked items of a grid (board 27): the chosen ones numbered and named, in the order shown
      (↑ ↓ ✕), and a search to add more. The saved value stays the list of ulids; none is ever typed. Only the
      grid whose search is open searches. Drawn by product-picker and entry-picker, which give every $pl*
-     value; a chosen item marked `out` is one the website hides while out of stock. --}}
+     value; a chosen item marked `out` is one the website hides while out of stock. $plPlan (products only) says
+     the website's plan shows none of them: the list is kept, and only an item that is really gone asks to be dropped. --}}
 @php
+    $plPlan ??= null;
     $plFull = count($plKeys) >= $plMax;
     $plOut = count(array_filter($plUpper, static fn (string $key): bool => $plChosen[$key]['out'] ?? false));
     $plId = ($idp ?? '').$plPrefix.'-'.$i;
     $ppBtn = 'inline-flex h-control w-8.5 shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-muted disabled:opacity-40 any-pointer-coarse:h-hit';
 @endphp
-<fieldset class="{{ $plClass }} m-0 flex min-w-0 flex-col gap-2 border-0 p-0" wire:key="{{ $plPrefix }}-{{ $i }}">
+<fieldset id="{{ $plId }}-list" tabindex="-1" class="{{ $plClass }} m-0 flex min-w-0 flex-col gap-2 border-0 p-0" wire:key="{{ $plPrefix }}-{{ $i }}">
     <legend class="mb-1 p-0 text-body font-semibold text-text-strong">{{ __('entries.pick_products_chosen') }}</legend>
     @if ($plKeys === [])
-        <p class="m-0 rounded-md border-2 border-dashed border-border-input p-3 text-caption text-text-muted">{{ $plText['none'] }}</p>
+        <p class="m-0 rounded-md border-2 border-dashed border-border-input p-3 text-caption text-text-muted">{{ $plPlan ?? $plText['none'] }}</p>
     @else
         <ol class="m-0 flex list-none flex-col gap-1.5 p-0">
             @foreach ($plKeys as $j => $plKey)
                 @php
                     $plItem = $plChosen[$plUpper[$j]] ?? ['name' => null, 'gone' => true];
                     $ppGone = $plItem['gone'];
-                    $ppName = $plItem['name'] ?? $plText[$ppGone ? 'removed' : 'hidden'];
+                    // kept and drawn again later: not shown for now, which is no reason to drop it
+                    $ppOff = $plItem['off'] ?? false;
+                    $ppName = $plItem['name'] ?? $plText[$ppGone && ! $ppOff ? 'removed' : 'hidden'];
                     $ppOut = $plItem['out'] ?? false;
                     // why the row does not show on the page, when it does not
-                    $ppWhy = $ppGone ? $plText['gone'] : (($plItem['untranslated'] ?? false) ? $plText['untranslated'] : null);
+                    $ppWhy = match (true) {
+                        $ppGone && ! $ppOff => $plText['gone'],
+                        $plPlan !== null => $plPlan,
+                        $plItem['untranslated'] ?? false => $plText['untranslated'],
+                        $ppOff => $plText['off'],
+                        default => null,
+                    };
                     // what the row's buttons are called after: the state is said, not only drawn
                     $ppSaid = $ppOut ? $ppName.' ('.__('entries.pick_products_out').')' : $ppName;
                 @endphp
@@ -48,7 +58,7 @@
             <p class="m-0 text-caption text-text-muted">{{ __('entries.pick_products_out_note', ['n' => $plOut]) }}</p>
         @endif
     @endif
-    @if ($plFull)
+    @if ($plFull && $plPlan === null)
         <p class="m-0 text-caption text-text-muted">{{ __('entries.pick_products_full', ['max' => $plMax]) }}</p>
     @endif
     @if ($plMay)

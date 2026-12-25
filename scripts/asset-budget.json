@@ -105,7 +105,7 @@
       "css": 2953
     },
     "resources/js/app.js": {
-      "js": 36325,
+      "js": 36617,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -227,7 +227,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 48099,
+      "js": 48390,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -235,7 +235,7 @@
       "css": 0
     },
     "resources/js/admin-rich-editor.js": {
-      "js": 233733,
+      "js": 234025,
       "css": 36159
     },
     "resources/js/admin-edit-presence-strip.js": {
@@ -303,7 +303,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 46983,
+      "js": 47276,
       "css": 0
     },
     "resources/js/admin-bell.js": {

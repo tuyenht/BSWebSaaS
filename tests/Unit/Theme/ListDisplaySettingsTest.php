@@ -67,7 +67,27 @@ it('offers «Xem tất cả» once the button has its words and an address', fun
 
     expect(in_array('view_all', ListDisplay::settings('entry_grid', $props), true))->toBe($offered)
         ->and(in_array('view_all', ListDisplay::settings('entry_grid', ['variant' => 'zigzag'] + $props), true))->toBe($offered);
-})->with([['Xem tất cả', '/tin-tuc', true], ['', '/tin-tuc', false], ['Xem tất cả', '', false], ['Xem tất cả', 'javascript:alert(1)', false]]);
+})->with([
+    ['Xem tất cả', '/tin-tuc', true], ['', '/tin-tuc', false], ['Xem tất cả', '', false], ['Xem tất cả', 'javascript:alert(1)', false],
+    ['Xem tất cả', '#bao-gia', true], ['Xem tất cả', 'tel:0915668383', true], ['Xem tất cả', 'mailto:a@b.vn', true],
+    ['Xem tất cả', '//evil.example', false], ['Xem tất cả', 'www.example.com', false], ['Xem tất cả', '#', false],
+]);
+
+it('offers «Xem tất cả» for a chosen link, which counts alone', function (array $do, bool $offered): void {
+    // the panel clears the plain address when a link is chosen; one still there counts for nothing
+    foreach ([null, '/tin-tuc'] as $url) {
+        $props = ['variant' => 'news-cards', 'view_all_label' => 'Xem tất cả', 'view_all_url' => $url, 'view_all_url_do' => $do];
+
+        expect(in_array('view_all', ListDisplay::settings('entry_grid', $props), true))->toBe($offered);
+    }
+})->with([
+    'a page' => [['k' => 'page', 'page' => '01HZZZZZZZZZZZZZZZZZZZZZZZ'], true],
+    'no page yet' => [['k' => 'page'], false],
+    'a file' => [['k' => 'file', 'media' => '01HZZZZZZZZZZZZZZZZZZZZZZZ'], true],
+    'a part of the page' => [['k' => 'anchor', 'anchor' => 'bao-gia'], true],
+    'a phone' => [['k' => 'tel', 'phone' => '0915668383'], true],
+    'nothing yet' => [['k' => 'tel'], false],
+]);
 
 it('shows a news card’s category and summary as saved, else as the list has drawn them so far', function (array $props, bool $category, bool $excerpt): void {
     expect(ListDisplay::newsCard($props))->toBe(['show_category' => $category, 'show_excerpt' => $excerpt]);

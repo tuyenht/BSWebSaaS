@@ -7,6 +7,7 @@ namespace App\Modules\Shared\Ai\Console;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AnthropicPostWriter;
+use App\Modules\Shared\Ai\AnthropicTextEditor;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\Content\TranslationRules;
 use App\Modules\Shared\Ai\TranslationContext;
@@ -40,15 +41,19 @@ use Throwable;
  * keeps what was paid for. It needs the provider's key but not the job's switch: the job is measured before it
  * is switched on. A post is 5 to 28 provider calls, so it says how many posts and calls it is about to pay for
  * and asks first; `--force` starts without asking, and without it a run nobody can answer does not start.
+ *
+ * `php artisan ai:eval rewrite`: carries out the edits named in each sample text (made-up companies) and prints for
+ * each its tokens, its cost, the AI words it would be charged and the passages refused, then the same added up
+ * for each instruction (RewriteEval). It needs the key, not the switch, and asks first as `write_post` does.
  */
 final class AiEvalCommand extends Command
 {
     /** @var string */
-    protected $signature = 'ai:eval {task : the job to evaluate (translate, write_post)}
+    protected $signature = 'ai:eval {task : the job to evaluate (translate, write_post, rewrite)}
         {--model=* : a model to compare (repeatable); default: the job\'s model and bs-ai.eval.models}
         {--repeat=1 : runs of each sample and language (reports how often the navigation page title is the expected label)}
         {--no-repair : skip the repair call, to see the first answers only}
-        {--force : write_post: start without asking}
+        {--force : write_post, rewrite: start without asking}
         {--fixtures= : the folder of sample files; default tests/Fixtures/ai-eval/<task>}';
 
     /** @var string */
@@ -60,8 +65,11 @@ final class AiEvalCommand extends Command
         if ($task === AiTask::WritePost) {
             return $this->writePosts();
         }
+        if ($task === AiTask::Rewrite) {
+            return $this->rewrite();
+        }
         if ($task !== AiTask::Translate) {
-            $this->error('Only the translate and write_post jobs can be evaluated in this version.');
+            $this->error('Only the translate, write_post and rewrite jobs can be evaluated in this version.');
 
             return self::INVALID;
         }
@@ -196,6 +204,53 @@ final class AiEvalCommand extends Command
                 }
             }
         }
+
+        return self::SUCCESS;
+    }
+
+    /** `ai:eval rewrite`. */
+    private function rewrite(): int
+    {
+        if (! AnthropicTextEditor::hasKey(AiTask::Rewrite)) {
+            $this->error('AI text editing is off: the provider has no key.');
+
+            return self::FAILURE;
+        }
+        $dir = Cast::string($this->option('fixtures'));
+        $dir = $dir !== '' ? $dir : base_path('tests/Fixtures/ai-eval/'.AiTask::Rewrite->value);
+        $samples = RewriteEval::samples($dir);
+        foreach (array_keys(array_filter($samples, static fn (array $edits): bool => $edits === [])) as $name) {
+            $this->warn("{$name}: no edit in the file, skipped.");
+        }
+        $edits = array_sum(array_map(count(...), $samples));
+        if ($edits === 0) {
+            $this->error("No sample file in {$dir}.");
+
+            return self::FAILURE;
+        }
+        $models = $this->models(AiTask::Rewrite);
+        $repeat = max(1, Cast::int($this->option('repeat'), 1));
+        $repair = $this->option('no-repair') !== true;
+        $all = $edits * count($models) * $repeat;
+        $this->line("{$edits} edit(s) × ".count($models)." model(s) × {$repeat} run(s) = {$all}, at most ".($all * ($repair ? 2 : 1)).' paid provider calls. Models: '.implode(', ', $models).'.');
+        if ($this->option('force') !== true && ! $this->agreed()) {
+            $this->error('Nothing was edited and nothing paid for. Confirm the question, or add --force.');
+
+            return self::FAILURE;
+        }
+        $runs = [];
+        $this->line('| '.implode(' | ', RewriteEval::HEAD).' |');
+        foreach ($models as $model) {
+            foreach ($samples as $name => $requests) {
+                foreach ($requests as $request) {
+                    for ($run = 0; $run < $repeat; $run++) {
+                        $runs[] = $done = RewriteEval::run((string) $name, $request, $model, $repair);
+                        $this->line('| '.implode(' | ', RewriteEval::line($done)).' |');
+                    }
+                }
+            }
+        }
+        $this->table(RewriteEval::HEAD, array_map(RewriteEval::line(...), RewriteEval::totals($runs)));
 
         return self::SUCCESS;
     }

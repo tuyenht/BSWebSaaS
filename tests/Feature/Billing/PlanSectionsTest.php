@@ -702,6 +702,36 @@ describe('the editor', function (): void {
         SeoPairAgent::assertNeverPrompted();
     });
 
+    it('refuses the writing panel its suggestion for Google, asked for or used, with the plan\'s words and no charge', function (): void {
+        resetAiLedger();
+        config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'tenancy.writes_by_plan' => false]);
+        $asked = 0;
+        SeoPairAgent::fake(function () use (&$asked): array {
+            $asked++;
+
+            return ['title' => 'Chọn thép làm nhà xưởng đúng tải trọng', 'description' => 'Cách chọn thép cho nhà xưởng: đọc tải trọng, so các loại thép hình và tính chi phí trước khi đặt hàng.'];
+        });
+        $used = fn (): int => (int) DB::connection('pgsql_admin')->table('ai_usage_events')->sum('units_charged');
+        $draft = pscPost($this->news);
+
+        // asked for while the plan gave the section
+        $form = pscIn(function () use ($draft) {
+            SiteFeature::query()->create(['feature_key' => 'ai.words_monthly', 'value' => 1000]);
+
+            return Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $draft->ulid])
+                ->set('bodyHtml', '<p>Chọn thép theo tải trọng, khẩu độ và cách liên kết của nhà xưởng.</p>')->call('suggestSeoInWriter', null)->assertReturned(['ok' => true, 'said' => '']);
+        });
+        $charged = $used();
+        $pair = $form->get('seoProposal');
+        expect($asked)->toBe(1)->and($charged)->toBeGreaterThan(0);
+
+        config(['tenancy.writes_by_plan' => true]);
+        $refused = ['ok' => false, 'said' => pscWords()];
+        pscIn(fn () => $form->call('acceptSeoInWriter', '')->assertReturned($refused)->assertSet('seoTitle', '')
+            ->call('suggestSeoInWriter', md5($pair['title']."\n".$pair['description']))->assertReturned($refused)->assertSet('seoProposal', $pair));
+        expect($asked)->toBe(1)->and($used())->toBe($charged);
+    });
+
     it('writes no AI version, and charges none, when the plan stops giving the section while the AI answers', function (): void {
         resetAiLedger();
         config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);

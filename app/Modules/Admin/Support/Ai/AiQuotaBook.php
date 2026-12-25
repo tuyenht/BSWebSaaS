@@ -86,7 +86,7 @@ final readonly class AiQuotaBook implements AiUsageBook
                 ulid: Str::upper($attemptUlid),
                 requestUlid: Str::upper($hold->ulid),
                 attempt: 1,
-                task: $hold->task->value,
+                task: $hold->task->recordedAs(),
                 channelId: self::ENV_CHANNEL,
                 keyId: null,
                 status: $status,

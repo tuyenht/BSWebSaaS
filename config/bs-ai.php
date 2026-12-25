@@ -160,6 +160,75 @@ return [
         ],
     ],
 
+    // Editing passages of a text that is there already (Shared\Ai\AnthropicTextEditor::edit): the fixes of the
+    // quality check and the jobs of the upgrade box, one instruction per call. Off until `enabled` is true, key
+    // or not. Optional environment names, each with the default below: AI_REWRITE_ENABLED, AI_REWRITE_PROVIDER,
+    // AI_REWRITE_MODEL, AI_REWRITE_TIMEOUT, AI_REWRITE_BUDGET, AI_REWRITE_REPAIR, AI_REWRITE_MAX_TOKENS,
+    // AI_REWRITE_CONCURRENT, AI_REWRITE_PLATFORM.
+    'rewrite' => [
+        'enabled' => filter_var(env('AI_REWRITE_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'provider' => env('AI_REWRITE_PROVIDER', 'anthropic'),
+        'model' => env('AI_REWRITE_MODEL', 'claude-sonnet-5-5'),
+
+        // Seconds one call may take, and a call with its one repair call together (a repair needs at least 20 s
+        // left). For a queued job, never a web request; the times a slot and its words are held follow from them
+        // as for `write_post`.
+        'timeout' => (int) env('AI_REWRITE_TIMEOUT', 90),
+        'budget' => (int) env('AI_REWRITE_BUDGET', 150),
+        'repair' => filter_var(env('AI_REWRITE_REPAIR', true), FILTER_VALIDATE_BOOL),
+
+        // The most tokens one answer may take: 800 words at 2 to 3 tokens a Vietnamese word, a text that came out
+        // longer, the tags and the answer's JSON.
+        'max_tokens' => (int) env('AI_REWRITE_MAX_TOKENS', 8000),
+
+        // Slots of its own, so a small fix never waits for a long post: one per website, one for the platform.
+        'concurrent' => (int) env('AI_REWRITE_CONCURRENT', 1),
+        'platform' => (int) env('AI_REWRITE_PLATFORM', 1),
+
+        // What an edit costs in AI words: the words that come back and are used, times this, never more than was
+        // held before the call. Unchanged, refused or failed costs nothing.
+        'words_per_word' => 6,
+
+        // The most of one request (Shared\Ai\Editing\EditLimits); over a limit is refused, never shortened. A
+        // longer text is sent in parts.
+        'limits' => [
+            // the words one call may write, so its answer fits in `timeout`
+            'words' => 800,
+            'passages' => 200,
+            // questions, and sources
+            'lines' => 20,
+            // everything sent, tags included: about 8,000 tokens of Vietnamese
+            'characters' => 24000,
+        ],
+    ],
+
+    // The one question the quality check of a text asks a model (Shared\Ai\AnthropicTextEditor::check): which
+    // of the reader's questions are open, which passages stray, whether the call to action is a real one. Free for
+    // the customer, so it runs on the small model; its cost is recorded in the ledger as `rewrite`. Off until
+    // `enabled` is true, key or not. Optional environment names: AI_CHECK_ENABLED, AI_CHECK_PROVIDER,
+    // AI_CHECK_MODEL, AI_CHECK_TIMEOUT, AI_CHECK_BUDGET, AI_CHECK_REPAIR, AI_CHECK_MAX_TOKENS,
+    // AI_CHECK_CONCURRENT, AI_CHECK_PLATFORM.
+    'check' => [
+        'enabled' => filter_var(env('AI_CHECK_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'provider' => env('AI_CHECK_PROVIDER', 'anthropic'),
+        'model' => env('AI_CHECK_MODEL', 'claude-haiku-4-5'),
+
+        // as for `rewrite`; asked in the background too
+        'timeout' => (int) env('AI_CHECK_TIMEOUT', 30),
+        'budget' => (int) env('AI_CHECK_BUDGET', 45),
+        'repair' => filter_var(env('AI_CHECK_REPAIR', true), FILTER_VALIDATE_BOOL),
+        'max_tokens' => (int) env('AI_CHECK_MAX_TOKENS', 1000),
+        'concurrent' => (int) env('AI_CHECK_CONCURRENT', 1),
+        'platform' => (int) env('AI_CHECK_PLATFORM', 1),
+
+        // a whole post and its questions
+        'limits' => [
+            'passages' => 400,
+            'lines' => 40,
+            'characters' => 32000,
+        ],
+    ],
+
     // AI words one plan brings a month (Asia/Ho_Chi_Minh) when it names no number, and a customer with
     // no plan has (FeatureRegistry `ai.words_monthly`, pooled over the customer's websites: no website
     // override).
