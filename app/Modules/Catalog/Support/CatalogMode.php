@@ -5,6 +5,7 @@ namespace App\Modules\Catalog\Support;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Theming\StorefrontSettings;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Database\Eloquent\Builder;
 
 /**
@@ -171,11 +172,12 @@ final readonly class CatalogMode
         $was = '';
         if ($product->price !== null && $this->showsPrice()) {
             $amount = $product->price;
-            if (ProductPrice::saleApplies($product->price, $product->sale_price, $product->sale_starts_at, $product->sale_ends_at, now())) {
+            $now = CarbonImmutable::now();
+            if (ProductPrice::saleApplies($product->price, $product->sale_price, $product->sale_starts_at, $product->sale_ends_at, $now)) {
                 $amount = (int) $product->sale_price;
                 $was = ProductPrice::format($product->price)."\u{00A0}₫";
             }
-            app(NextPriceChange::class)->note($product);
+            app(NextPriceChange::class)->note($product, $now);
         }
 
         $state = null;

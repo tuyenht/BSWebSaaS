@@ -39,6 +39,7 @@ use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Payments\Index as PaymentsIndex;
+use App\Modules\Admin\Livewire\Platform\Payments\Invoices as PaymentsInvoices;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PromotionForm;
 use App\Modules\Admin\Livewire\Platform\Sites\ConnectionsDialog;
@@ -85,6 +86,7 @@ use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Actions\RecordInvoiceIssued;
 use App\Modules\Billing\Actions\SavePromotion;
 use App\Modules\Billing\Actions\SubmitPromotion;
 use App\Modules\Billing\Models\Promotion;
@@ -955,7 +957,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'pricing-dialog-plan' => ['prices', Livewire::actingAs($top)->withQueryParams(['tab' => 'prices'])->test(PricingIndex::class)->call('openPlanPrice', $planCode)],
         'pricing-dialog-addon' => ['addons', Livewire::actingAs($top)->withQueryParams(['tab' => 'addons'])->test(PricingIndex::class)->call('openAddon', $packCode)],
     ];
-    $swapIn = function (string $name, string $base, string $key, string $drawn) use ($dir): void {
+    // after a call the component is drawn without its snapshot, and without one its dialogs do not open in a browser
+    $swapIn = function (string $name, string $base, string $key, Testable $component) use ($dir): void {
+        $snapshot = $component->snapshot;
+        $drawn = (string) preg_replace('/^\s*<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $component->html(), 1);
+        expect($drawn)->toContain('wire:snapshot=');
         $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/'.$base.'.html'), LIBXML_NOERROR);
         $part = HTMLDocument::createFromString('<!doctype html><body>'.$drawn, LIBXML_NOERROR);
         $was = null;
@@ -971,7 +977,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     };
     foreach ($open as $name => [$tab, $component]) {
-        $swapIn($name, 'pricing-'.$tab, 'admin.platform.pricing.index', $component->html());
+        $swapIn($name, 'pricing-'.$tab, 'admin.platform.pricing.index', $component);
     }
 
     // «Xác nhận tiền đã về»: nothing waiting, the queue (due in days, today, late), nothing found, a member who
@@ -1017,7 +1023,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'payments-settle' => $desk()->call('openSettle', 'item:'.DB::table('billing_attention_items')->where('kind', 'transfer')->value('ulid'))->set('way', 'dismiss')->call('settle')->assertHasErrors('note'),
         'payments-recorded' => $typed('2.700.000', 'FT2')->assertSet('recording', false),
     ] as $name => $component) {
-        $swapIn($name, 'payments', 'admin.platform.payments.index', $component->html());
+        $swapIn($name, 'payments', 'admin.platform.payments.index', $component);
     }
     // the other three: money moved to an order of the same customer due exactly that, an excess, invoice details refused
     $orders['R5KT8MWD'] = (string) Str::ulid();
@@ -1035,7 +1041,52 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'payments-overpaid' => $desk()->call('openSettle', 'order:'.$orders['M3XF7Q2B'])->assertSee(__('admin.payments.over_only')),
         'payments-buyer' => $desk()->call('openBuyer', $waits('buyer_details'))->set('buyer.buyer_kind', 'company')->set('buyer.tax_code', '010123456')->call('saveBuyer')->assertHasErrors('buyer.tax_code'),
     ] as $name => $component) {
-        $swapIn($name, 'payments', 'admin.platform.payments.index', $component->html());
+        $swapIn($name, 'payments', 'admin.platform.payments.index', $component);
+    }
+
+    // the tab «Hóa đơn»: nothing waiting, then an original, one that failed, an adjustment that may be issued and one
+    // that waits its turn; the two dialogs with their refusals, and what recording one did
+    DB::connection('pgsql_admin')->statement('truncate einvoices cascade');
+    $payments('payments-invoices-empty', $top, '?tab=invoices');
+    $invoice = function (string $code, int $hours, array $more = [], string $buyer = 'Công ty TNHH An Vinh'): string {
+        DB::table('einvoices')->insert($more + [
+            'ulid' => $ulid = (string) Str::ulid(), 'checkout_id' => DB::table('billing_checkouts')->where('code', $code)->value('id'), 'kind' => 'original', 'provider' => 'bkav',
+            'status' => 'requested', 'created_at' => now()->subHours($hours),
+            'buyer_snapshot' => json_encode(['buyer_kind' => 'person', 'buyer_name' => $buyer, 'invoice_email' => 'ketoan@preview.test'], JSON_UNESCAPED_UNICODE),
+        ]);
+
+        return $ulid;
+    };
+    foreach (['C8VJ4MRT', 'T6PW2KXN', 'Y9HD5ZBA'] as $code) {
+        $order = DB::transaction(function () use ($service, $code): int {
+            $checkout = (int) DB::table('billing_checkouts')->insertGetId(['ulid' => (string) Str::ulid(), 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
+                'net_vnd' => 2_400_000, 'vat_vnd' => 240_000, 'amount_vnd' => 2_640_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(7)]);
+            DB::table('billing_checkout_lines')->insert(['checkout_id' => $checkout, 'item_id' => $service, 'label' => 'Dịch vụ', 'quantity' => 1,
+                'unit_price_vnd' => 2_400_000, 'net_vnd' => 2_400_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000]);
+
+            return $checkout;
+        });
+        DB::update("update billing_checkouts set status = 'paid', gateway_ref = ?, received_vnd = amount_vnd, paid_at = now(), applied_at = now() where id = ?", ['FT'.$code, $order]);
+    }
+    $issued = $invoice('C8VJ4MRT', 0);
+    app(RecordInvoiceIssued::class)->handle($top, $issued, '1C26TBS', 1234, CarbonImmutable::now());
+    $of = ['kind' => 'adjustment', 'replaces_id' => DB::table('einvoices')->where('ulid', $issued)->value('id')];
+    $waiting = $invoice('T6PW2KXN', 49);
+    DB::table('einvoices')->where('ulid', $invoice('Y9HD5ZBA', 26, buyer: 'Nguyễn Minh Thư'))->update(['status' => 'failed']);
+    $adjusted = $invoice('C8VJ4MRT', 0, [...$of, 'adjust_net_vnd' => 100_000, 'adjust_vat_vnd' => 10_000]);
+    $invoice('C8VJ4MRT', 0, [...$of, 'adjust_net_vnd' => -100_000, 'adjust_vat_vnd' => -10_000]);
+    $payments('payments-invoices', $top, '?tab=invoices');
+    $payments('payments-invoices-read-only', $operator, '?tab=invoices');
+    $queue = fn (): Testable => Livewire::actingAs($top)->test(PaymentsInvoices::class);
+    $entered = fn (string $series, string $at): Testable => $queue()->call('openIssue', $waiting)->set('series', $series)->set('number', '00001301')
+        ->set('issuedAt', $at)->set('lookupUrl', $series === '1C26TBS' ? '' : 'http://tracuu.bkav.test')->call('record');
+    foreach ([
+        'payments-invoices-issue' => $queue()->call('openIssue', $adjusted)->assertSet('issuing', true),
+        'payments-invoices-issue-errors' => $entered('1C26 TBS-XYZ12345', now('Asia/Ho_Chi_Minh')->addHour()->format('Y-m-d\TH:i'))->assertHasErrors(['series', 'issuedAt', 'lookupUrl']),
+        'payments-invoices-withdraw' => $queue()->call('openWithdraw', $adjusted)->call('withdraw')->assertHasErrors('reason'),
+        'payments-invoices-recorded' => $entered('1C26TBS', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'))->assertSet('issuing', false),
+    ] as $name => $component) {
+        $swapIn($name, 'payments-invoices', 'admin.platform.payments.invoices', $component);
     }
 
     // «Khuyến mại»: the list, one waiting for this super admin above the ceiling, one running (its «Dừng» dialog is in
@@ -1251,14 +1302,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $dialogs = ['site-connections-none' => $withState($connections()->assertSet('rows', []))];
     $applications = [];
     try {
-        foreach ([[], ['last_used_at' => now()->subHour()], ['revoked_at' => now()->subDay(), 'revoked_by_id' => $top->id]] as $grant) {
+        foreach ([[], ['last_used_at' => now()->subHour()], ['last_used_at' => now()->subDays(2)], ['revoked_at' => now()->subDay(), 'revoked_by_id' => $top->id]] as $n => $grant) {
             $applications[] = $application = (string) str()->uuid7();
             $admin->table('oauth_clients')->insert(['id' => $application, 'name' => 'Claude Code', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => isset($grant['revoked_at'])]);
-            $admin->table('oauth_access_tokens')->insert(['id' => str()->random(80), 'user_id' => $top->id, 'client_id' => $application, 'revoked' => isset($grant['revoked_at']), 'expires_at' => now()->addHour()]);
+            $admin->table('oauth_access_tokens')->insert(['id' => str()->random(80), 'user_id' => $top->id, 'client_id' => $application, 'revoked' => isset($grant['revoked_at']), 'expires_at' => $n === 2 ? now()->subDay() : now()->addHour()]);
             $admin->table('mcp_grants')->insert(['ulid' => (string) str()->ulid(), 'site_id' => 1, 'user_id' => $top->id, 'oauth_client_id' => $application, 'scopes' => '{mcp:read,mcp:import,mcp:redirects}', 'created_at' => now()->subDays(3), ...$grant]);
         }
         $connected = str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, (string) $this->actingAs($top)->get($platform.'/sites/'.$siteUlid)->assertOk()->assertSee(trans_choice('admin.psites.mc_count', 2))->getContent());
-        $dialogs['site-connections'] = $withState($listed = $connections());
+        $dialogs['site-connections'] = $withState($listed = $connections()->assertSee(__('admin.psites.mc_expired')));
         $dialogs['site-connections-ask'] = $withState($listed->call('ask', $listed->get('rows')[0]['ulid'])->assertSee(__('admin.psites.mc_ask_title')));
         foreach ($dialogs as $name => $open) {
             file_put_contents($dir.'/'.$name.'.html', str_replace('</body>', $open.'</body>', $connected));

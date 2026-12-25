@@ -169,7 +169,7 @@ final class ScreenGuide
         ],
         'payments' => [
             'perms' => [['platform.billing.manage', 'p1']],
-            'steps' => ['find' => 'search', 'record' => 'row-record', 'review' => 'tabs'],
+            'steps' => ['find' => 'search', 'record' => 'row-record', 'review' => 'tabs', 'invoices' => 'tabs'],
             'faq' => 2,
             'list' => ['record'],
             // a member who only reads payments has no «Ghi nhận tiền»

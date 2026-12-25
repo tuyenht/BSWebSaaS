@@ -154,17 +154,17 @@ it('steps the posts skipped between none and twenty', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $c = epkBuilder()->set('blocks', [['type' => 'entry_grid', 'props' => []]])
             ->assertSee('Không bỏ qua')
-            ->call('stepEntryOffset', 0, -1)
+            ->call('stepListOffset', 0, -1)
             ->assertSet('blocks.0.props.offset', 0)
-            ->call('stepEntryOffset', 0, 1)
+            ->call('stepListOffset', 0, 1)
             ->assertSet('blocks.0.props.offset', 1)
             ->assertSee('Bỏ qua 1 bài đầu')
-            ->call('stepEntryOffset', 0, 5)
+            ->call('stepListOffset', 0, 5)
             ->assertSet('blocks.0.props.offset', 1)
             ->set('blocks.0.props.offset', 19)
-            ->call('stepEntryOffset', 0, 1)
+            ->call('stepListOffset', 0, 1)
             ->assertSet('blocks.0.props.offset', 20);
-        expect(epkJs($c))->toContain('pb-eo-0-less');
+        expect(epkJs($c))->toContain('pb-lo-0-less');
     });
 });
 
@@ -252,7 +252,8 @@ it('lets no member without the right to edit change a picked list', function (st
     'move' => ['movePickedEntry', [0, 0, 1]],
     'remove' => ['removePickedEntry', [0, 0]],
     'source' => ['setEntrySource', [0, 'category']],
-    'skip' => ['stepEntryOffset', [0, 1]],
+    'skip' => ['stepListOffset', [0, 1]],
+    'filter' => ['setListFilter', [0, 'has_cover', true]],
 ]);
 
 it('reads the names in one query and searches only for the grid whose search is open', function (): void {

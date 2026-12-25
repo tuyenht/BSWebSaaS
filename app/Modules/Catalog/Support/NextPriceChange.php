@@ -16,13 +16,12 @@ final class NextPriceChange
 {
     private ?CarbonImmutable $at = null;
 
-    /** Count a product whose price is being shown. */
-    public function note(Product $product): void
+    /** Count a product whose price is being shown as it is at $now. */
+    public function note(Product $product, CarbonImmutable $now): void
     {
         if ($product->price === null || $product->sale_price === null || $product->sale_price >= $product->price) {
             return;
         }
-        $now = CarbonImmutable::now();
         // a sale already over changes nothing any more, and neither does its start
         if ($product->sale_ends_at !== null && $product->sale_ends_at < $now) {
             return;
@@ -31,6 +30,18 @@ final class NextPriceChange
             if ($moment !== null && $moment > $now && ($this->at === null || $moment < $this->at)) {
                 $this->at = CarbonImmutable::instance($moment);
             }
+        }
+    }
+
+    /**
+     * Count the next moment a sale starts or ends among products a list chooses from by price, shown or not. It may
+     * have passed since the list was read: the page is then out of date already, and kept for no longer than it must.
+     */
+    public function noteMoment(?string $moment): void
+    {
+        $at = $moment === null ? null : CarbonImmutable::parse($moment);
+        if ($at !== null && ($this->at === null || $at < $this->at)) {
+            $this->at = $at;
         }
     }
 
