@@ -90,6 +90,7 @@ use App\Modules\Admin\Livewire\Platform\Promotions\Index as PlatformPromotionsIn
 use App\Modules\Admin\Livewire\Platform\Promotions\Show as PlatformPromotionsShow;
 use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Settings\General as PlatformGeneralSettings;
+use App\Modules\Admin\Livewire\Platform\Sites\ConnectionsDialog as PlatformSiteConnectionsDialog;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as PlatformSitesDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as PlatformSitesIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog as PlatformSiteReopenDialog;
@@ -394,6 +395,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.tenants.change-plan-dialog', PlatformChangePlanDialog::class);
         Livewire::component('admin.platform.sites.index', PlatformSitesIndex::class);
         Livewire::component('admin.platform.sites.detail', PlatformSitesDetail::class);
+        Livewire::component('admin.platform.sites.connections-dialog', PlatformSiteConnectionsDialog::class);
         Livewire::component('admin.platform.sites.reopen-dialog', PlatformSiteReopenDialog::class);
         Livewire::component('admin.platform.audit.index', PlatformAuditIndex::class);
         Livewire::component('admin.platform.audit.cleanup-dialog', PlatformAuditCleanupDialog::class);

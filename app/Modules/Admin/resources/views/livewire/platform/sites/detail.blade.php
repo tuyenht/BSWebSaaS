@@ -163,6 +163,25 @@
                         @endif
                     </div>
                 </section>
+
+                @if ($connections !== null)
+                    <section class="{{ $card }}" aria-labelledby="ws-s3">
+                        <div class="{{ $cardHead }}"><h2 id="ws-s3" class="{{ $h2 }}">{{ __('admin.psites.mc_title') }}</h2></div>
+                        <div class="flex flex-col items-start gap-3 p-4">
+                            @if ($connections === false)
+                                <p class="m-0 text-small text-text-muted">{{ __('admin.psites.mc_count_failed') }}</p>
+                            @else
+                                <p class="m-0 text-body font-semibold text-text-strong">{{ $connections === 0 ? __('admin.psites.mc_none') : trans_choice('admin.psites.mc_count', $connections) }}</p>
+                            @endif
+                            <p class="{{ $why }}"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span>{{ __('admin.psites.mc_note') }}</span></p>
+                            {{-- after a failed count it counts again too, while the dialog reads its list --}}
+                            <x-bs-admin::button variant="outline" color="primary" aria-haspopup="dialog"
+                                x-on:click="$dispatch('open-site-connections'){{ $connections === false ? '; $wire.$refresh()' : '' }}">
+                                <x-bs-admin::icon name="ri-plug" class="size-4" />{{ __('admin.psites.mc_open') }}
+                            </x-bs-admin::button>
+                        </div>
+                    </section>
+                @endif
             </div>
         @elseif ($tab === 'tinh-nang')
             @livewire(\App\Modules\Admin\Livewire\Platform\Sites\Features::class, ['ulid' => $site->ulid], key('ws-features-'.$site->ulid))
@@ -183,5 +202,8 @@
     {{-- there whatever the status, so the dialog that just opened the website closes in its own time --}}
     @if ($canManage)
         <livewire:admin.platform.sites.reopen-dialog />
+    @endif
+    @if ($connections !== null)
+        <livewire:admin.platform.sites.connections-dialog :ulid="$site->ulid" :name="$site->name" :key="'ws-connections-'.$site->ulid" />
     @endif
 </div>
