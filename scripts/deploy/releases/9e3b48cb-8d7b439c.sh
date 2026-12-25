@@ -1,8 +1,7 @@
-# DRAFT: TARGET8 and TARGET40 below are placeholders; the engine refuses this file until they are filled in.
-# Release file: prod 9e3b48cb → TARGET8 (main). Data checks only; the engine (scripts/deploy/deploy.sh) does every generic
+# Release file: prod 9e3b48cb → 8d7b439c (main). Data checks only; the engine (scripts/deploy/deploy.sh) does every generic
 # step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/9e3b48cb-TARGET8.sh
-# Range (`git log 9e3b48cb..TARGET8`):
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/9e3b48cb-8d7b439c.sh
+# Range (`git log 9e3b48cb..8d7b439c`):
 #
 # Migrations, eight, all before the new code: the new code names the two new columns, the old code runs with everything there.
 #   Each step that needs a lock gives up after 5 s of waiting for it, except the CONCURRENTLY builds of 2173_000100, which
@@ -141,7 +140,7 @@
 #   People check (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
 OLD=9e3b48cbb2834b8cd92a2c823b20e1b3f09f5378
-TARGET=TARGET40
+TARGET=8d7b439c836ebfcc829203bfd2fd6486007fa900
 HOST=ckanvinh.vn
 # asked in step 0 (old code), step 4 and step 8, each with the same answer, whatever it is: the public pages, the sitemap,
 # robots.txt, the search and its suggestions, an unknown address, an address behind the default language's code (/vi/…)
