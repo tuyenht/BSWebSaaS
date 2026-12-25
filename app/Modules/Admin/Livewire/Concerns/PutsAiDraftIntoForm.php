@@ -180,7 +180,7 @@ trait PutsAiDraftIntoForm
             return null;
         }
         $writer = $this->writer ?? ['offer' => '', 'at' => '', 'lure' => false, 'filed' => ['of' => null, 'ulid' => null, 'why' => ''], 'on' => false, 'undo' => []];
-        $at = implode('|', [$this->ulid ?? 'new', $this->status ?? '', (int) $shut, (int) $this->sectionShut]);
+        $at = implode('|', [$this->ulid ?? 'new', $this->status ?? '', (int) $shut, (int) ($this->sectionShut !== null)]);
         if ($writer['at'] !== $at) {
             if ($writer['at'] !== '') {
                 $this->aiEntry = null;   // read before this request changed it

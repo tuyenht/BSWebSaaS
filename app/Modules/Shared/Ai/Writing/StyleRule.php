@@ -14,6 +14,22 @@ enum StyleRule: string
     case ShortParagraphs = 'ans';
     case WeAndYou = 'we';
 
+    /**
+     * The parts of a learned manner (VoiceManner::axis()) this rule gives way to while it is only ticked beforehand
+     * for the kind of post: somebody who picks posts to learn from asks for their words and their rhythm. Short
+     * paragraphs give way to nothing, they are for the reader's sake.
+     *
+     * @return list<string>
+     */
+    public function yieldsTo(): array
+    {
+        return match ($this) {
+            self::WeAndYou => ['writer', 'reader'],
+            self::VariedSentences => ['sentences'],
+            default => [],
+        };
+    }
+
     /** The rule as the instructions give it. */
     public function guidance(): string
     {
