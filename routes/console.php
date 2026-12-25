@@ -225,7 +225,8 @@ Schedule::command('cms:prune-revisions')->daily()->withoutOverlapping(720);
 // 18:33 UTC is 01:33 in Vietnam, a minute only the every-minute tasks share.
 Schedule::command('presence:purge')->dailyAt('18:33')->timezone('UTC')->withoutOverlapping(720);
 
-// Posts AI wrote that nobody changed for seven days, with the texts they were written from
+// Posts AI wrote that nobody changed for seven days, with the texts they were written from,
+// and the runs over a text nobody changed for as long
 // (PurgeAiPostDrafts): 01:48 in Vietnam, beside no other daily job.
 Schedule::command('ai:purge-drafts')->dailyAt('18:48')->timezone('UTC')->withoutOverlapping(720);
 

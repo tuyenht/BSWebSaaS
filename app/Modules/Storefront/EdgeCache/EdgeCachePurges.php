@@ -58,6 +58,8 @@ final class EdgeCachePurges
         'site_near_limits',
         // posts AI is writing, before a person puts anything of them in a post: read by the admin's editor
         'ai_post_drafts',
+        // texts AI edited or judged, before a person puts anything of them in a form
+        'ai_text_runs',
         // which pages show which form: written with the page that shows it, read by the admin
         'form_placements',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations

@@ -1,0 +1,452 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Jobs;
+
+use App\Modules\Admin\Models\AiTextRun;
+use App\Modules\Admin\Support\Ai\AiTextJob;
+use App\Modules\Admin\Support\Ai\AiTextPlan;
+use App\Modules\Admin\Support\Ai\AiTextRuns;
+use App\Modules\Admin\Support\Ai\AiTextSource;
+use App\Modules\Admin\Support\Ai\AiTextStatus;
+use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Cms\Support\EntryPassages;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiReserve;
+use App\Modules\Shared\Ai\AiSlot;
+use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\AiWords;
+use App\Modules\Shared\Ai\Checks\Passage;
+use App\Modules\Shared\Ai\Checks\PassageChange;
+use App\Modules\Shared\Ai\Content\PostFigure;
+use App\Modules\Shared\Ai\Editing\CheckRequest;
+use App\Modules\Shared\Ai\Editing\EditedPassage;
+use App\Modules\Shared\Ai\Editing\EditedText;
+use App\Modules\Shared\Ai\Editing\EditPlace;
+use App\Modules\Shared\Ai\Editing\EditRequest;
+use App\Modules\Shared\Ai\Editing\EditText;
+use App\Modules\Shared\Ai\Editing\PassageKind;
+use App\Modules\Shared\Ai\Editing\TextEditorException;
+use App\Modules\Shared\Ai\Editing\TextEditorFailure;
+use App\Modules\Shared\Ai\Editing\TextVerdict;
+use App\Modules\Shared\Ai\Writing\PostStorageException;
+use App\Modules\Tenancy\Context\Tenancy;
+use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+use Throwable;
+
+/**
+ * One part of a run over a text (AiTextRuns): one call that edits some of its passages, or the question of its
+ * quality check. Nothing here touches the entry or the draft the text belongs to.
+ *
+ *  - Made for one run and one part: when the run moved on, was started anew or is gone, the job does nothing, so
+ *    a job handed out twice stores and charges once.
+ *  - Its parts: a short transaction that checks everything again and reads the words left; the slot
+ *    (AiGateway::acquire); a second one that holds the words, then marks the run as running; the AI call, with
+ *    no transaction open; and a last one that locks the run, charges and stores the texts together. Then the
+ *    slot goes, and the next part is queued behind whatever other websites have waiting.
+ *  - The order of locks: the slot, then the run's row, then the month's row of the word book (settle). The words
+ *    are held before the run's row is locked, never under it.
+ *  - Only a text that can be put where it belongs is stored, and only what is stored is charged. A call that
+ *    gives nothing to use fails its own part alone: the parts before stand and the next one goes on. It is
+ *    recorded with its cost and counts toward the website's pause (AiGateway::failed).
+ *  - What came in after the person's «stop» still lands, where it is shown. After anything else (started anew,
+ *    run again) it is dropped and nothing is charged.
+ *  - No free slot, or words held elsewhere for a moment: put back for some ten seconds, WAIT_SECONDS at most.
+ *  - $tries is 1: a worker killed in the middle leaves the job to be handed out once more after the connection's
+ *    retry_after, which ends in failed(); nothing was stored or charged then, and the part can be run again.
+ */
+final class EditTextStep implements ShouldQueue
+{
+    use Queueable;
+
+    /** How long a part may be put back before it gives up. */
+    public const int WAIT_SECONDS = 1800;
+
+    /** The least and the most seconds a part is put back for. */
+    private const array PUT_BACK_SECONDS = [8, 13];
+
+    public int $tries = 1;
+
+    /** Longer than a slot lasts (AiGateway::lockSeconds), shorter than the connection's retry_after. */
+    public int $timeout = 300;
+
+    public bool $failOnTimeout = true;
+
+    /** @param  int  $since  when the part was first queued (a Unix time) */
+    public function __construct(
+        public readonly int $siteId,
+        public readonly int $runId,
+        public readonly int $run,
+        public readonly int $step,
+        public readonly int $since,
+    ) {
+        $this->onConnection(WritePostStep::CONNECTION);
+        $this->onQueue(WritePostStep::QUEUE);
+        $this->afterCommit();
+    }
+
+    /** Queue the part $run stands at, once the caller's transaction commits. */
+    public static function send(AiTextRun $run): void
+    {
+        self::dispatch($run->site_id, $run->id, $run->run, $run->step, CarbonImmutable::now()->getTimestamp());
+    }
+
+    public function handle(Tenancy $tenancy, AiGateway $ai, AiWordQuota $quota, AiTextRuns $runs, EntryPassages $passages): void
+    {
+        $work = $tenancy->enter($this->siteId, fn (): array|string|null => $this->prepare($ai, $quota, $runs, $passages));
+        if ($work === null) {
+            return;
+        }
+        if (is_string($work)) {
+            $this->rest($tenancy, $work);
+
+            return;
+        }
+        $task = $work['request'] instanceof CheckRequest ? AiTask::Check : AiTask::Rewrite;
+        $paused = $ai->pausedFor($task, $this->siteId);
+        if ($paused !== null && $paused > 0) {
+            $this->rest($tenancy, 'paused');
+
+            return;
+        }
+        $slot = $paused === null ? null : $ai->acquire($task, $this->siteId, 'run:'.$this->runId);
+        if ($slot === null) {
+            $this->putBack($tenancy);
+
+            return;
+        }
+        try {
+            $outcome = $this->work($tenancy, $ai, $slot, $runs, $passages, $work);
+        } finally {
+            $slot->release();
+        }
+        // after the slot went, so the next part finds it free
+        match ($outcome) {
+            'busy' => $this->putBack($tenancy),
+            'next' => $tenancy->enter($this->siteId, fn () => $this->queueNext()),
+            'gone', 'rests' => null,
+            default => $this->rest($tenancy, $outcome),
+        };
+    }
+
+    /** The worker died, ran out of time, or the part broke outside a call: the run says so and can be run again. */
+    public function failed(?Throwable $e = null): void
+    {
+        try {
+            $this->rest(app(Tenancy::class), 'fault');
+        } catch (Throwable $error) {
+            report($error);
+        }
+    }
+
+    /**
+     * Everything the call needs, read and checked again; the code of what stops it; null when the run no longer
+     * waits for this job.
+     *
+     * @return array{user: int, units: int, limit: int, request: EditRequest|CheckRequest, key: string, source: AiTextSource, passages: list<Passage>}|string|null
+     */
+    private function prepare(AiGateway $ai, AiWordQuota $quota, AiTextRuns $runs, EntryPassages $reader): array|string|null
+    {
+        // a right taken away stops the next part, also in a worker that lives on: the platform roles it
+        // remembers are forgotten here, and the person is read anew below, with no role loaded yet
+        app(PlatformAccess::class)->forgetMemo();
+        $run = AiTextRun::query()->whereKey($this->runId)->first();
+        if ($run === null || ! $this->isCurrent($run)) {
+            return null;
+        }
+        $user = User::query()->whereKey($run->user_id)->first();
+        $why = $user === null ? 'right' : $runs->refusal($user, $run->subject(), $run->task()) ?? ($run->kind === AiTextRun::CHECK ? $runs->tooOften($run->subject(), $run->kind) : null);
+        if ($why !== null) {
+            return $why;
+        }
+        try {
+            $source = AiTextSource::fromStorage($run->source);
+        } catch (PostStorageException $e) {
+            report($e);
+
+            return 'unreadable';
+        }
+        [$job, $part] = $run->at($this->step) ?? [0, 0];
+        $asked = $run->jobs[$job] ?? null;
+        $asks = $asked['parts'][$part] ?? null;
+        if ($asked === null || $asks === null) {
+            return 'unreadable';
+        }
+        $passages = $source->passages($reader);
+        if ($run->kind === AiTextRun::CHECK) {
+            $request = AiTextRuns::checkRequest($passages, $asked['ask'], $run->locale);
+        } else {
+            $edit = AiTextJob::fromStorage($asked['ask']);
+            if ($edit === null) {
+                return 'unreadable';
+            }
+            $request = AiTextPlan::request($edit, $asks, $passages, $run->locale);
+        }
+        $state = $quota->state($ai->period());
+        if ($state['left'] < $asks['held']) {
+            return 'quota';
+        }
+
+        return ['user' => $run->user_id, 'units' => $asks['held'], 'limit' => $state['limit'], 'request' => $request, 'key' => $asked['key'], 'source' => $source, 'passages' => $passages];
+    }
+
+    /**
+     * Hold, call, land. `next` when a part follows, `rests` when none does, `gone` when the run no longer takes
+     * the texts, `busy` to be put back, else the code of what stops the whole run.
+     *
+     * @param  array{user: int, units: int, limit: int, request: EditRequest|CheckRequest, key: string, source: AiTextSource, passages: list<Passage>}  $work
+     */
+    private function work(Tenancy $tenancy, AiGateway $ai, AiSlot $slot, AiTextRuns $runs, EntryPassages $reader, array $work): string
+    {
+        $held = $tenancy->enter($this->siteId, fn (): string => $this->claim($ai, $slot, $runs, $work));
+        if ($held !== 'held') {
+            return $held;
+        }
+        $slot->begin();
+        try {
+            $answer = $work['request'] instanceof CheckRequest ? $ai->checkText($work['request'], $slot) : $ai->editText($work['request'], $slot);
+            [$results, $used] = $answer instanceof TextVerdict ? [[self::found($answer, $work['passages'])], []] : self::usable($answer, $work, $reader);
+        } catch (Throwable $e) {
+            report($e);
+            if ($e instanceof TextEditorException && ! $e->failure->reachedAi()) {
+                return $e->failure === TextEditorFailure::Off ? 'off' : $this->failPart($tenancy, 'refused');   // no call was made
+            }
+            $this->unkept($tenancy, $ai, $slot, 'failed', $e instanceof TextEditorException ? $e->failure->value : 'no_answer');
+
+            return $this->failPart($tenancy, 'answer');
+        }
+        try {
+            $landed = $tenancy->enter($this->siteId, fn (): string => $this->land($ai, $slot, $runs, $results, $used));
+        } catch (Throwable $e) {
+            // the transaction that charged was rolled back: the hold is back, and goes with the record
+            report($e);
+            $slot->unsettled();
+            $this->unkept($tenancy, $ai, $slot, 'failed', 'not_stored');
+
+            return 'fault';
+        }
+        if ($landed === 'gone' || $landed === 'expired') {
+            $this->unkept($tenancy, $ai, $slot, 'skipped', $landed);
+        }
+
+        return $landed;
+    }
+
+    /**
+     * Hold the part's words, then mark the run as running, if it still waits for this job.
+     *
+     * @param  array{user: int, units: int, limit: int, request: EditRequest|CheckRequest, key: string, source: AiTextSource, passages: list<Passage>}  $work
+     */
+    private function claim(AiGateway $ai, AiSlot $slot, AiTextRuns $runs, array $work): string
+    {
+        $reserved = $ai->reserve($slot, $work['units'], $work['limit'], $work['user']);
+        if ($reserved !== AiReserve::Held) {
+            // full: the words are there but held by another running part, so waiting helps
+            return $reserved === AiReserve::Expiring ? 'quota' : 'busy';
+        }
+        $run = $this->locked();
+        if ($run === null || ! $this->isCurrent($run)) {
+            return 'gone';
+        }
+        if ($run->kind === AiTextRun::CHECK) {
+            $runs->countFree($run->subject(), $run->kind);
+        }
+        $run->put(['status' => AiTextStatus::Running, 'step_started_at' => CarbonImmutable::now(), 'error_code' => null]);
+
+        return 'held';
+    }
+
+    /**
+     * Of an answer, the texts that can be put where they belong: as they are stored, and as they are charged.
+     *
+     * @param  array{key: string, source: AiTextSource, passages: list<Passage>, ...}  $work
+     * @return array{list<array<string, mixed>>, list<EditedPassage>}
+     */
+    private static function usable(EditedText $answer, array $work, EntryPassages $reader): array
+    {
+        $changes = [];
+        $edits = [];
+        $results = [];
+        foreach ($answer->edits as $edit) {
+            $adds = $edit->place !== EditPlace::Instead;
+            // a text before a passage stands behind the one above it
+            $at = $work['passages'][$edit->number - ($edit->place === EditPlace::Before ? 2 : 1)] ?? null;
+            if ($at === null) {
+                continue;
+            }
+            $heading = $adds && $edit->kind === PassageKind::Heading;
+            $markup = $heading || (! $adds && AiTextPlan::isFormatted($at));
+            $text = $heading ? '<h2>'.e($edit->text).'</h2>' : $edit->text;
+            $changes[] = $adds ? PassageChange::insertAfter($at->place, $at->mark, $text, $markup) : PassageChange::replace($at->place, $at->mark, $text, $markup);
+            $edits[] = $edit;
+            $results[] = [
+                'job' => $work['key'], 'action' => $adds ? 'insert_after' : 'replace', 'place' => $at->place, 'mark' => $at->mark,
+                'text' => $text, 'markup' => $markup, 'heading' => $edit->kind === PassageKind::Heading,
+                'was' => $adds ? '' : $at->text, 'now' => $adds ? $edit->text : trim(EditText::plain($edit->text)), 'words' => AiWords::count([$edit->text]),
+                'to_read' => array_map(static fn (PostFigure $figure): string => $figure->words, $edit->toRead), 'lost' => $edit->lost, 'kept' => true,
+            ];
+        }
+        foreach ($work['source']->change($reader, $changes)[1]->refused as $refused) {
+            unset($edits[$refused['change']], $results[$refused['change']]);
+        }
+
+        return [array_values($results), array_values($edits)];
+    }
+
+    /**
+     * What a check found, its passages by place and mark.
+     *
+     * @param  list<Passage>  $passages
+     * @return array<string, mixed>
+     */
+    private static function found(TextVerdict $verdict, array $passages): array
+    {
+        $named = static fn (?int $number): ?array => $number === null || ! isset($passages[$number - 1]) ? null : ['place' => $passages[$number - 1]->place, 'mark' => $passages[$number - 1]->mark];
+
+        return [
+            'unanswered' => $verdict->unanswered,
+            'strays' => array_values(array_filter(array_map($named, $verdict->strays))),
+            'call' => $verdict->call->value,
+            'call_passage' => $named($verdict->callPassage),
+        ];
+    }
+
+    /**
+     * Charge and store in the caller's transaction, both or neither: `next`, `rests`, `gone` or `expired`.
+     *
+     * @param  list<array<string, mixed>>  $results
+     * @param  list<EditedPassage>  $used
+     */
+    private function land(AiGateway $ai, AiSlot $slot, AiTextRuns $runs, array $results, array $used): string
+    {
+        $run = $this->locked();
+        if ($run === null || ! $this->takes($run)) {
+            return 'gone';
+        }
+        $words = $used === [] ? 0 : AiGateway::editCharge($slot, $used);
+        if ($ai->settle($slot, 'ok', $words) === null) {
+            return 'expired';
+        }
+        $at = $run->at($this->step);
+        $stopped = $run->status === AiTextStatus::Stopped;
+        $run->forceFill(['results' => [...$run->results, ...$results], 'words_charged' => $run->words_charged + $words]);
+        $answer = $this->moveOn($run, $run->jobsWith($this->step, AiTextRun::DONE, charged: $words), $stopped);
+        $job = $at === null ? null : $run->jobs[$at[0]];
+        if ($run->kind === AiTextRun::EDIT && $job !== null
+            && array_all($job['parts'], static fn (array $part): bool => $part['state'] === AiTextRun::DONE)
+            && ! in_array($job['key'], array_column($run->results, 'job'), true)) {
+            $runs->countFree($run->subject(), $run->kind);
+        }
+
+        return $answer;
+    }
+
+    /** The part gave nothing to use: it says so, and the next one goes on. */
+    private function failPart(Tenancy $tenancy, string $code): string
+    {
+        return $tenancy->enter($this->siteId, function () use ($code): string {
+            $run = $this->locked();
+
+            return $run === null || ! $this->takes($run) ? 'gone'
+                : $this->moveOn($run, $run->jobsWith($this->step, AiTextRun::FAILED, $code), $run->status === AiTextStatus::Stopped);
+        });
+    }
+
+    /**
+     * Store the run with this part behind it, waiting at its next part or at rest.
+     *
+     * @param  list<array<string, mixed>>  $jobs
+     */
+    private function moveOn(AiTextRun $run, array $jobs, bool $stopped): string
+    {
+        $run->forceFill(['jobs' => $jobs]);
+        $next = $stopped ? null : $run->nextStep();
+        $rests = $run->restingStatus();
+        $run->put([
+            'step' => $next ?? $run->step, 'step_started_at' => $next === null ? null : CarbonImmutable::now(),
+            'status' => $next === null ? $rests : AiTextStatus::Queued,
+            'error_code' => $next === null && $rests === AiTextStatus::Failed ? 'answer' : null,
+        ]);
+
+        return $next === null ? 'rests' : 'next';
+    }
+
+    /** Queue the part after this one once this one is stored, unless the person did something since. */
+    private function queueNext(): void
+    {
+        $run = AiTextRun::query()->whereKey($this->runId)->first(['id', 'site_id', 'run', 'step', 'status']);
+        if ($run !== null && $run->run === $this->run && $run->step !== $this->step && $run->status === AiTextStatus::Queued) {
+            self::send($run);
+        }
+    }
+
+    /** Record a call whose texts are not kept: its cost, nothing charged, one more toward the pause. */
+    private function unkept(Tenancy $tenancy, AiGateway $ai, AiSlot $slot, string $status, string $code): void
+    {
+        $ai->failed($slot->task, $this->siteId);
+        try {
+            $tenancy->enter($this->siteId, fn (): ?int => $ai->settle($slot, $status, 0, $code));
+        } catch (Throwable $e) {
+            $slot->unsettled();
+            report($e);
+        }
+    }
+
+    /**
+     * No part runs any more, for the reason $code; what came in stands and the rest is left. After a fault this
+     * part may be stored all the same, with the next one not queued: it is queued here, and one queued twice runs
+     * once (isCurrent()).
+     */
+    private function rest(Tenancy $tenancy, string $code): void
+    {
+        $tenancy->enter($this->siteId, function () use ($code): void {
+            if ($code === 'fault') {
+                $this->queueNext();
+            }
+            $run = $this->locked();
+            if ($run === null || ! $this->takes($run)) {
+                return;
+            }
+            $stopped = $run->status === AiTextStatus::Stopped;
+            $run->leaveTheRest();
+            $run->put([
+                'status' => $stopped || $code === 'quota' ? AiTextStatus::Stopped : AiTextStatus::Failed,
+                'step_started_at' => null, 'error_code' => $stopped ? null : $code,
+            ]);
+        });
+    }
+
+    private function putBack(Tenancy $tenancy): void
+    {
+        if (CarbonImmutable::now()->getTimestamp() - $this->since >= self::WAIT_SECONDS) {
+            $this->rest($tenancy, 'busy');
+
+            return;
+        }
+        // a new job rather than release(): a release would count as the one try this job has
+        self::dispatch($this->siteId, $this->runId, $this->run, $this->step, $this->since)->delay(random_int(...self::PUT_BACK_SECONDS));
+    }
+
+    private function locked(): ?AiTextRun
+    {
+        return AiTextRun::query()->whereKey($this->runId)->lockForUpdate()->first();
+    }
+
+    /** Whether the run waits for exactly this job. */
+    private function isCurrent(AiTextRun $run): bool
+    {
+        return $run->run === $this->run && $run->step === $this->step && $run->status->isActive();
+    }
+
+    /** Whether the run still takes what this part brings: it waits for it, or the person only pressed «stop» since. */
+    private function takes(AiTextRun $run): bool
+    {
+        return $this->isCurrent($run)
+            || ($run->run === $this->run + 1 && $run->step === $this->step && $run->status === AiTextStatus::Stopped && $run->error_code === null);
+    }
+}

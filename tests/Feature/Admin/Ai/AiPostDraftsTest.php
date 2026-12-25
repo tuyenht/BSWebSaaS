@@ -948,7 +948,7 @@ it('waits longer for a job than a job may run, and lets a job run longer than it
         ->and($connection['retry_after'])->toBeGreaterThan($job->timeout)
         ->and($job->timeout)->toBeGreaterThan(AiGateway::lockSeconds(AiTask::WritePost))
         ->and($supervisor)->toMatchArray(['connection' => $job->connection, 'queue' => [$job->queue], 'timeout' => $job->timeout, 'tries' => 1])
-        ->and(config('horizon.environments.production.supervisor-ai.maxProcesses'))->toBe(2)
+        ->and(config('horizon.environments.production.supervisor-ai.maxProcesses'))->toBe(3)
         ->and(config('horizon.environments.local.supervisor-ai.maxProcesses'))->toBe(1);
 });
 

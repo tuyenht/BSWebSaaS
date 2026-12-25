@@ -259,10 +259,11 @@ return [
             'nice' => 0,
         ],
 
-        // `ai`: the steps of a post written by AI (Admin\Jobs\WritePostStep), each one long call to the provider.
+        // `ai`: the steps of a post written by AI (Admin\Jobs\WritePostStep) and of a run over a text
+        // (Admin\Jobs\EditTextStep), each one long call to the provider.
         // On a connection of its own (`redis-ai`, config/queue.php), whose retry_after is longer than this
-        // timeout, which is longer than a step's slot lasts (AiGateway::lockSeconds). Two processes, as many as
-        // the platform's slots: a third would only wait for one.
+        // timeout, which is longer than a step's slot lasts (AiGateway::lockSeconds). Three processes in
+        // production, as many as the platform's slots of those jobs (bs-ai: two that write, one that edits).
         'supervisor-ai' => [
             'connection' => 'redis-ai',
             'queue' => ['ai'],
@@ -289,7 +290,7 @@ return [
                 'maxProcesses' => 2,
             ],
             'supervisor-ai' => [
-                'maxProcesses' => 2,
+                'maxProcesses' => 3,
             ],
         ],
 
