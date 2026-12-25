@@ -147,6 +147,9 @@ final class TextAnswerReader
         $new = AiWords::count([$kept]);
         $most = (int) (max($words, $request->wanted()) * self::MOST) + self::SLACK;
         // before anything is compared: how long an answer is, no limit of the request says
+        if ($passage->kind->isShort() && mb_strlen($plain) > ($longest = max(PostBriefLimits::HEADING, mb_strlen($source)))) {
+            return "is a short text: write at most {$longest} characters.";
+        }
         if ($new > $most) {
             return "has {$new} words: write at most {$most}.";
         }
@@ -160,7 +163,6 @@ final class TextAnswerReader
         $problem = match (true) {
             ! PlainText::hasVisible($plain) => 'is empty.',
             $flaw !== null => "holds {$flaw} its source does not have.",
-            $passage->kind->isShort() && mb_strlen($plain) > max(PostBriefLimits::HEADING, mb_strlen($source)) => 'is a short text: write at most '.max(PostBriefLimits::HEADING, mb_strlen($source)).' characters.',
             $seen >= self::SHORT && $sees < $least => "has {$sees} words: write at least {$least} and leave out nothing it says.",
             $request->instruction->keepsFigures() && ! EditFigures::mayLose($lost, $source, $plain) => 'leaves out a figure, certificate, standard or blank to fill in of its source: keep every one as it is written there.',
             default => self::said($request, $plain, $known, $source),

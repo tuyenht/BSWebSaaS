@@ -174,9 +174,12 @@ it('lets a quotation stay in the language it is in', function (): void {
 });
 
 it('holds a heading and a button to their length', function (PassageKind $kind): void {
-    $reading = tarRead(tarRequest([new Passage(1, 'Chọn thép', $kind)]), [1 => trim(str_repeat('chọn đúng thép ', 14))]);
+    // the second has more words than a passage may have as well: the length it is held to is told first
+    foreach ([14, 20] as $times) {
+        $reading = tarRead(tarRequest([new Passage(1, 'Chọn thép', $kind)]), [1 => trim(str_repeat('chọn đúng thép ', $times))]);
 
-    expect($reading->problems[1])->toContain('at most 200 characters');
+        expect($reading->problems[1])->toContain('at most 200 characters');
+    }
 })->with([PassageKind::Heading, PassageKind::Label]);
 
 it('leaves headings alone when a text is written anew, and pictures alone always', function (): void {
