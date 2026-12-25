@@ -1230,8 +1230,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $admin = DB::connection('pgsql_admin');
     $mailKept = $admin->table('platform_settings')->where('group_name', 'email')->get()->map(fn (object $row): array => (array) $row)->all();
     $overviewShot = function (string $name) use ($dir, $platform, $top): string {
-        Cache::forget('admin:overview:domains:v1');
-        Cache::forget('admin:overview:near:v1');
+        Cache::forget('admin:overview:domains:v2');
+        Cache::forget('admin:overview:near:v2');
         $this->flushSession();
         $html = (string) $this->actingAs($top)->get($platform.'/')->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
@@ -1247,9 +1247,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $admin->table('domains')->insert(['site_id' => $site, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => true, 'created_at' => now()->subDays($made), 'updated_at' => now(),
             'verified_at' => $verified === null ? null : now()->subDays($verified), 'failing_since' => $failing === null ? null : now()->subDays($failing)]);
     }
+    expect($overviewShot('overview-never-measured'))->toContain('data-ov-group="near-never"');
     foreach ([['media.storage_mb', 1650, 2000], ['locales.max', 4, 5], ['custom_domains.max', 2, 2]] as $i => [$key, $used, $limit]) {
         $admin->table('site_near_limits')->insert(['site_id' => $names[$i], 'feature_key' => $key, 'used' => $used, 'limit_value' => $limit]);
     }
+    app(PlatformSettings::class)->put('site_limits', 'measured', ['at' => now()->toIso8601String()]);
     expect($overviewShot('overview'))->toContain('data-ov-group="wait"')->toContain('data-ov-group="broken"')->toContain('data-ov-group="stopped"')->toContain('data-ov-group="near"')->toContain('data-ov-group="mail"');
     // more websites near a limit than one group lists, a very long name among them
     for ($i = 1; $i <= 24; $i++) {
@@ -1258,7 +1260,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $names[] = $site;
         $admin->table('site_near_limits')->insert(['site_id' => $site, 'feature_key' => 'media.storage_mb', 'used' => 1600 + 20 * $i, 'limit_value' => 2000]);
     }
-    expect($overviewShot('overview-near-many'))->toContain('data-ov-group="near"')->toContain('Hoàng Long Miền Trung');
+    expect($overviewShot('overview-near-many'))->toContain('data-ov-group="near"')->toContain('data-ov-meta')->toContain('Hoàng Long Miền Trung');
     $admin->table('sites')->whereIn('id', $names)->delete();
     $ownNames = $admin->table('domains')->where('kind', 'custom')->get()->map(fn (object $row): array => (array) $row)->all();
     $admin->table('domains')->where('kind', 'custom')->delete();
@@ -1267,6 +1269,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $admin->table('domains')->insert($ownNames);
     $admin->table('platform_settings')->where('group_name', 'email')->delete();
     $admin->table('platform_settings')->insert($mailKept);
+    $admin->table('platform_settings')->where('group_name', 'site_limits')->delete();
     Cache::put('admin:customers:base-counts:v1', ['all' => 0, 'active' => 0, 'suspended' => 0], 30);
     expect($overviewShot('overview-empty'))->toContain(__('admin.overview.empty_title'));
     Cache::forget('admin:customers:base-counts:v1');
@@ -1279,8 +1282,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     });
     expect($overviewShot('overview-error'))->toContain(__('admin.overview.error_title'));
     app()->forgetInstance(BoundedRead::class);
-    Cache::forget('admin:overview:domains:v1');
-    Cache::forget('admin:overview:near:v1');
+    Cache::forget('admin:overview:domains:v2');
+    Cache::forget('admin:overview:near:v2');
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_site')));
