@@ -370,7 +370,7 @@
                                         <input type="checkbox" wire:model.live="xbtn" aria-describedby="entries-cols-xb-d" class="tick-box mt-0.5">
                                         <span class="min-w-0 flex-1">{{ __('entries.xbtn') }}</span>
                                     </label>
-                                    <p id="entries-cols-xb-d" class="m-0 mt-0.5 pl-[1.625rem] text-caption text-text-muted"
+                                    <p id="entries-cols-xb-d" class="m-0 mt-0.5 pl-7 text-caption text-text-muted"
                                         x-text="$wire.xbtn && xNoFit ? {{ \Illuminate\Support\Js::from(__('entries.xbtn_nofit')) }} : {{ \Illuminate\Support\Js::from(__('entries.xbtn_note', ['list' => implode(', ', $xLabels)])) }}">{{ __('entries.xbtn_note', ['list' => implode(', ', $xLabels)]) }}</p>
                                 </div>
                             </x-slot:extra>
