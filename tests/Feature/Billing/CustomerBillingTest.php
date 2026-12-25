@@ -160,8 +160,9 @@ it('reads in a bounded number of queries', function (): void {
 
     $queries = countQueries(fn () => cbillAs($owner, 1, fn (CustomerBilling $b, User $u) => [$b->orders($u, null, 50), $b->order($u, (string) $code)]));
 
-    // tenancy, the permission check and one site lookup per read, then one query per list, order, lines, invoices
-    expect($queries)->toBeLessThanOrEqual(16);
+    // tenancy, the permission check and one site lookup per read, then one query per list, order, lines, invoices,
+    // and what the orders buy (OrderSubject): two or three per read, however many orders
+    expect($queries)->toBeLessThanOrEqual(20);
 });
 
 it('opens only to billing.manage on the current website', function (): void {
@@ -188,6 +189,20 @@ it('opens only to billing.manage on the current website', function (): void {
         expect(cbillAs($owner, 1, $read))->not->toBeNull()
             ->and(cbillAs($accountant, 1, $read))->not->toBeNull();
     }
+});
+
+it('opens to a member given billing.manage directly, on that website only', function (): void {
+    [$order1] = [cbillOrder(1, 1), cbillOrder(2, 3)];
+    // an editor on both websites, whose role does not hold it; given it by name on website 1
+    $member = blockLibraryUser(1, 'editor');
+    app(Tenancy::class)->enter(3, fn () => grantRole($member, 'editor', PermissionRegistry::tenantRoleTemplates('corporate')['editor']['permissions']));
+    app(Tenancy::class)->enter(1, fn () => $member->givePermissionTo('billing.manage'));
+    app(TeamContext::class)->forget();
+    $member = $member->fresh() ?? $member;
+    $orders = fn (CustomerBilling $b, User $u): array => array_column($b->orders($u)['rows'], 'ulid');
+
+    expect(cbillAs($member, 1, $orders))->toBe([$order1['ulid']])
+        ->and(fn () => cbillAs($member, 3, $orders))->toThrow(AuthorizationException::class);
 });
 
 it('asks the current website afresh, whatever one user instance read on another website before', function (): void {

@@ -47,7 +47,7 @@ it('gives anything the browser sends the form\'s shape', function (): void {
     expect($form)->toBe([
         'topic' => '', 'kind' => 'guide', 'audience' => 'retail', 'tone' => 'pro', 'length' => 'med', 'keyword' => 'a',
         'further' => ['b'], 'extras' => ['tldr', 'cta'], 'rules' => [], 'notes' => '',
-        'links' => [['url' => 'https://a.vn', 'title' => '']], 'references' => [],
+        'links' => [['url' => 'https://a.vn', 'title' => '']], 'references' => [], 'samples' => null, 'site_voice' => null,
     ]);
 });
 
@@ -70,7 +70,21 @@ it('leaves a text over its limit whole, for the limit to name it', function (): 
 it('takes a stored brief back into the form', function (): void {
     $form = [...AiPostBriefForm::blank('Chọn thép', PostKind::Blog), 'further' => ['thép hộp'], 'notes' => 'ý', 'links' => [['url' => 'https://a.vn/x', 'title' => 'A']], 'references' => ['tài liệu'], 'rules' => [StyleRule::NoHype->value]];
 
-    expect(AiPostBriefForm::fromStorage(AiPostBriefForm::brief($form, 'vi', 'An Vinh', ['Cơ khí'])->toStorage()))->toBe($form);
+    // a stored brief names the posts it learned from and whether the website's notes counted: neither is open any more
+    expect(AiPostBriefForm::fromStorage(AiPostBriefForm::brief($form, 'vi', 'An Vinh', ['Cơ khí'])->toStorage()))->toBe([...$form, 'samples' => [], 'site_voice' => false])
+        ->and(AiPostBriefForm::fromStorage(AiPostBriefForm::brief($form, 'vi', samples: ['01JZZZZZZZZZZZZZZZZZZZZZZZ'], siteVoice: true)->toStorage()))
+        ->toBe([...$form, 'samples' => ['01JZZZZZZZZZZZZZZZZZZZZZZZ'], 'site_voice' => true]);
+});
+
+it('takes the posts to learn from as ulids alone, each once and three at most, and never from the form into the brief', function (): void {
+    $ulids = array_map(static fn (int $i): string => '01JZZZZZZZZZZZZZZZZZZZZZZ'.$i, range(1, 5));
+    $form = AiPostBriefForm::read(['samples' => ['12', $ulids[0], $ulids[0], ['x'], "' or 1=1", ...$ulids], 'site_voice' => 'yes']);
+
+    expect($form['samples'])->toBe(array_slice($ulids, 0, 3))
+        ->and($form['site_voice'])->toBeNull()
+        ->and(AiPostBriefForm::read(['samples' => 'all'])['samples'])->toBeNull()
+        // what the browser names is asked of the server first: the brief holds only what its caller read again
+        ->and(AiPostBriefForm::brief($form, 'vi')->samples)->toBe([]);
 });
 
 it('tells an address from a text, and takes neither a keyword nor an address twice', function (): void {

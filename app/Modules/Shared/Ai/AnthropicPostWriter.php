@@ -64,7 +64,7 @@ final readonly class AnthropicPostWriter implements PostWriter
         return $this->write(
             PostStep::Outline,
             new PostWriterAgent(PostStep::Outline, $brief, guide: self::guide()),
-            ['customer' => $brief->payload()],
+            ['customer' => $brief->payload(), ...array_filter(['voice_samples' => $brief->voice->samples ?? []]), ...($brief->voice?->payload() ?? [])],
             static fn (array $answer): PostReading => PostAnswerReader::outline($brief, $answer),
             $meter,
         );
@@ -79,7 +79,7 @@ final readonly class AnthropicPostWriter implements PostWriter
         if ($row === null) {
             throw new PostWriterException(PostWriterFailure::Refused, new PostBriefProblem('outline.row', PostBriefFault::Invalid, row: $index));
         }
-        $payload = ['customer' => $brief->payload(), 'outline' => $outline->payload(), 'section' => $row->payload()];
+        $payload = ['customer' => $brief->payload(), 'outline' => $outline->payload(), 'section' => $row->payload(), ...($brief->voice?->payload() ?? [])];
         // what the answer may take a figure from is the brief alone: the reader is given none of these
         $payload += array_filter(
             ['previous_section_end' => $endOfPrevious, 'digest' => $digest, 'replaced_text' => $replaced],
@@ -103,7 +103,7 @@ final readonly class AnthropicPostWriter implements PostWriter
         return $this->write(
             PostStep::Finish,
             new PostWriterAgent(PostStep::Finish, $brief, guide: self::guide()),
-            ['customer' => $brief->payload(), 'digest' => $digest],
+            ['customer' => $brief->payload(), 'digest' => $digest, ...($brief->voice?->payload() ?? [])],
             static fn (array $answer): PostReading => PostAnswerReader::finish($brief, $outline, $answer),
             $meter,
         );

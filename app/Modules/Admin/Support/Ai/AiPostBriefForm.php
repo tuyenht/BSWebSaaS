@@ -11,16 +11,19 @@ use App\Modules\Shared\Ai\Writing\PostKind;
 use App\Modules\Shared\Ai\Writing\PostLength;
 use App\Modules\Shared\Ai\Writing\PostLink;
 use App\Modules\Shared\Ai\Writing\PostTone;
+use App\Modules\Shared\Ai\Writing\PostVoice;
 use App\Modules\Shared\Ai\Writing\StyleRule;
+use Illuminate\Support\Str;
 
 /**
  * The brief as the writing panel's form holds it: plain values the browser sends back, so nothing in them is
  * trusted. read() gives any array this shape: a choice that is not on its list becomes the kind's own, a part
  * the kind does not offer is dropped, and what is no text goes. No text is ever shortened or trimmed there:
  * a text over a limit is refused by AiPostDrafts::start() with the field named, and stays as it was typed.
- * Holds no state.
+ * `samples` (the ulids of the posts to learn from) and `site_voice` are null until the person chooses: the panel
+ * then goes by what it draws. Holds no state.
  *
- * @phpstan-type Form array{topic: string, kind: string, audience: string, tone: string, length: string, keyword: string, further: list<string>, extras: list<string>, rules: list<string>, notes: string, links: list<array{url: string, title: string}>, references: list<string>}
+ * @phpstan-type Form array{topic: string, kind: string, audience: string, tone: string, length: string, keyword: string, further: list<string>, extras: list<string>, rules: list<string>, notes: string, links: list<array{url: string, title: string}>, references: list<string>, samples: list<string>|null, site_voice: bool|null}
  */
 final class AiPostBriefForm
 {
@@ -34,6 +37,7 @@ final class AiPostBriefForm
         return self::withKind([
             'topic' => $topic, 'kind' => '', 'audience' => '', 'tone' => '', 'length' => '', 'keyword' => '',
             'further' => [], 'extras' => [], 'rules' => [], 'notes' => '', 'links' => [], 'references' => [],
+            'samples' => null, 'site_voice' => null,
         ], $kind);
     }
 
@@ -83,18 +87,22 @@ final class AiPostBriefForm
             'notes' => self::text($sent['notes'] ?? null),
             'links' => self::links($sent['links'] ?? null),
             'references' => self::texts($sent['references'] ?? null),
+            'samples' => is_array($sent['samples'] ?? null)
+                ? array_slice(array_values(array_unique(array_filter(self::texts($sent['samples']), Str::isUlid(...)))), 0, PostVoice::SAMPLES) : null,
+            'site_voice' => is_bool($sent['site_voice'] ?? null) ? $sent['site_voice'] : null,
         ];
     }
 
     /**
-     * The form of a stored brief (`brief` of a view of AiPostDrafts), to change it and ask again.
+     * The form of a stored brief (`brief` of a view of AiPostDrafts), to change it and ask again. A brief that
+     * names no post and no manner was written without them, so none is ticked.
      *
      * @param  array<string, mixed>  $brief
      * @return Form
      */
     public static function fromStorage(array $brief): array
     {
-        return self::read([...$brief, 'further' => $brief['further_keywords'] ?? null]);
+        return self::read([...$brief, 'further' => $brief['further_keywords'] ?? null, 'samples' => $brief['samples'] ?? [], 'site_voice' => $brief['site_voice'] ?? false]);
     }
 
     /**
@@ -102,8 +110,10 @@ final class AiPostBriefForm
      *
      * @param  array<array-key, mixed>  $sent
      * @param  list<string>  $about  what the website says of itself
+     * @param  list<string>  $samples  the posts to learn from, asked of AiVoiceSamples already
+     * @param  bool  $siteVoice  whether the website's own notes count
      */
-    public static function brief(array $sent, string $language, ?string $brand = null, array $about = []): PostBrief
+    public static function brief(array $sent, string $language, ?string $brand = null, array $about = [], array $samples = [], bool $siteVoice = false): PostBrief
     {
         $form = self::read($sent);
 
@@ -123,6 +133,8 @@ final class AiPostBriefForm
             references: self::filled($form['references']),
             brand: $brand,
             about: $about,
+            samples: $samples,
+            siteVoice: $siteVoice,
         );
     }
 

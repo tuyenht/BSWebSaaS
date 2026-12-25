@@ -23,6 +23,7 @@ use App\Modules\Catalog\Support\ProductCountsReconciler;
 use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Catalog\Support\ProductRoutes;
+use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Navigation\MenuTargets;
 use App\Modules\Cms\Routing\CategoryDependents;
 use App\Modules\Cms\Routing\PermalinkKinds;
@@ -70,6 +71,9 @@ final class CatalogServiceProvider extends ServiceProvider
         if ($this->app->runningInConsole()) {
             $this->commands([NormalizeProductSkus::class, PurgeTrashedProducts::class, RebuildProductSearchWords::class, ReconcileDescriptionUsage::class, UnpublishDueProducts::class]);
         }
+
+        // Which way a list of products finds a language's products, asked once a request.
+        $this->app->scoped(ProductsInLanguage::class);
 
         // Register the catalog's data-bound grid into the shared Section Library, so a page (e.g. the
         // An Vinh home) can compose a `product_grid` block alongside Cms's `entry_grid`.
