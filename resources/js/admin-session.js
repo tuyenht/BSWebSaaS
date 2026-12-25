@@ -34,6 +34,8 @@
 //    is closed a strip at the top of the page (along the bottom edge in the full-screen page builder). Both
 //    go once a later update goes through.
 //    Both dialogs hold the focus with their own x-trap, so a form dialog behind them gives it up.
+//    A page that stays while its session is made new (a new password, a new sign-in email) carries the
+//    new form token in data-csrf on its component; the page takes it over (takeFormToken).
 // 3. Error pages (errors/partials/view): "Tải lại trang", the 429 countdown that keeps "Thử lại" off
 //    until the wait is over, "Sao chép mã" for the fault's reference, and on "Phiên đã hết hạn" the
 //    same «Xoá chữ và thoát» as the dialog when this device keeps unsaved text (expiredExit).
@@ -102,6 +104,42 @@ function markActivity() {
 
 function csrfToken() {
     return document.querySelector('meta[name="csrf-token"]')?.content ?? '';
+}
+
+// The form token `root` (a Livewire component's element, just redrawn) carries in data-csrf becomes the
+// page's. Livewire and every script here read the frame's meta tag, which only a full load writes; the
+// plain forms (sign out) that carried the token before get it too. Nothing happens on a frame without
+// that tag: Livewire reads data-csrf itself there. Going back to a page kept from before brings its old
+// token back with it, so the tokens replaced are remembered and replaced again (takeFormTokenAgain).
+const replacedTokens = new Set();
+let formToken = null;
+
+export function takeFormToken(root) {
+    const token = root?.getAttribute?.('data-csrf');
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    if (!token || !meta || meta.content === token) {
+        return;
+    }
+    replacedTokens.add(meta.content);
+    replacedTokens.delete(token);
+    formToken = token;
+    putFormToken(meta);
+}
+
+function putFormToken(meta) {
+    meta.content = formToken;
+    document.querySelectorAll('input[name="_token"]').forEach((input) => {
+        if (replacedTokens.has(input.value)) {
+            input.value = formToken;
+        }
+    });
+}
+
+function takeFormTokenAgain() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta && replacedTokens.has(meta.content)) {
+        putFormToken(meta);
+    }
 }
 
 function returnPath() {
@@ -791,6 +829,8 @@ document.addEventListener('alpine:init', () => {
     window.Alpine.data('bsWiped', wipedNotice);
 });
 
+document.addEventListener('livewire:navigated', takeFormTokenAgain);
+
 // Refusals that named a reader so far. Only an update sent after the last of them shows, by going
 // through, that the website is open again.
 let refusals = 0;
@@ -798,6 +838,7 @@ let refusals = 0;
 // A Livewire answer is a request the server counted; a 419 means the form token expired with the
 // session — open "Phiên đã hết hạn" (which signs in again and comes back) instead of Livewire's box.
 document.addEventListener('livewire:init', () => {
+    window.Livewire.hook('morphed', ({ el }) => takeFormToken(el));
     window.Livewire.interceptRequest(({ request, onResponse, onError }) => {
         const person = askedByPerson(request?.messages); // judged as it is sent, not when it is answered
         const from = document.activeElement; // read before the wait turns the pressed button off

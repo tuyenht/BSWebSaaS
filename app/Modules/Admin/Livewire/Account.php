@@ -35,6 +35,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\OpenTransaction;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
@@ -462,25 +463,30 @@ final class Account extends Component
 
         $hash = Hash::make($this->password);
         try {
-            $others = DB::transaction(function () use ($user, $hash): int {
-                $user->lockUnderSamePassword();
+            [$others, $changed] = DB::transaction(function () use ($user, $hash): array {
+                $changed = $user->lockUnderSamePassword();
+                // before anyone is signed out: a line that undoes the change leaves the other devices as they were
+                Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
                 // Counted while the index still knows the old password; then the new one is saved.
                 $others = $this->signOutOthersQuietly($user);
-                $user->forceFill(['password' => $hash])->save();
-                app(PasskeyService::class)->requirePasswordFirst($user);
-                event(new PasswordChanged($user));
+                $changed->forceFill(['password' => $hash])->save();
+                app(PasskeyService::class)->requirePasswordFirst($changed);
+                event(new PasswordChanged($changed));
 
-                return $others;
+                return [$others, $changed];
             });
         } catch (PasswordReplaced) {
             $this->addError('current_password', __('admin.account.pw_current_wrong'));
 
             return;
         }
+        // Only now the signed-in member: this browser's session takes their password at the end of the request
+        // (AuthenticateSession), and one that was undone would sign it out, as it still does on a website when
+        // the request's own transaction fails later.
+        $user->setRawAttributes($changed->getAttributes(), sync: true);
         // A new session id with the new password: an id copied before the change is worth nothing.
         session()->regenerate(true);
         session()->put('password_hash_'.Cast::string(config('auth.defaults.guard')), $user->getAuthPassword());
-        Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
         $this->reset('current_password', 'password', 'password_confirmation');
         $this->passwordChanged = true;
@@ -533,10 +539,14 @@ final class Account extends Component
         $this->writable();
         $user = $this->member();
 
+        $open = OpenTransaction::now();
         try {
             $ended = app(SignedInDevices::class)->signOutOthers($user, session()->getId());
         } catch (Throwable $e) {
-            $this->failed($e);
+            $open->goneThrows($e);
+            // a lock conflict too: the support sessions that did end keep their end row
+            report($e);
+            $this->notify(__('admin.account.ses_failed'), 'error');
 
             return;
         }
@@ -1560,14 +1570,13 @@ final class Account extends Component
         }
 
         // Unlike a password change nothing else signs those devices out, so a failure is said out loud.
-        // In its own savepoint: a failed statement there must not abort the request's transaction,
-        // which still has to commit the change.
+        // A failed statement or a lock conflict there undoes that device's own savepoint alone, and the
+        // request's transaction still commits the change; without that transaction nothing was changed.
+        $open = OpenTransaction::now();
         try {
-            $others = DB::transaction(fn (): int => app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members']);
+            $others = app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e)) {
-                throw $e;
-            }
+            $open->goneThrows($e);
             report($e);
             $others = null;
         }
@@ -1916,17 +1925,17 @@ final class Account extends Component
 
     /**
      * Sign the other devices out for a password change, in the transaction that makes it. A failure
-     * here only loses the count: rotating the hash still signs those sessions out.
+     * here only loses the count: rotating the hash still signs those sessions out. One that took the
+     * transaction with it is thrown on: the new password would be saved without the lock on the row.
      */
     private function signOutOthersQuietly(User $user): int
     {
+        $open = OpenTransaction::now();
         try {
-            // in its own savepoint, so a failed statement there does not abort the password change
-            return DB::transaction(static fn (): int => app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members']);
+            // a failed statement or a lock conflict there undoes its own savepoint alone, never the password change
+            return app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e)) {
-                throw $e;
-            }
+            $open->goneThrows($e);
             report($e);
 
             return 0;

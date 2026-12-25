@@ -38,6 +38,12 @@ final readonly class WithdrawSentInvitation
         return $this->sent($sender, $since)->pending();
     }
 
+    /** How many of the current website's invitations $sender sent at $since or later, holding a role on it now, have been accepted. */
+    public function accepted(User $sender, CarbonInterface $since): int
+    {
+        return $this->sent($sender, $since)->whereNotNull('accepted_at')->count();
+    }
+
     /**
      * Withdrawn when the link of the invitation $ulid lets nobody in any more: withdrawn now, or withdrawn
      * or run out before (then nothing is written). One open() allowed until somebody accepted it is Joined
