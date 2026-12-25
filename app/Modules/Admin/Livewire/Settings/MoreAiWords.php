@@ -15,6 +15,8 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -26,6 +28,8 @@ use Throwable;
  *
  * settings.manage on every request. The card is drawn only for the website's own people (AiTopupRequests), and what
  * was asked before is read once the dialog is open. While a request is open the dialog shows it and sends none.
+ *
+ * @phpstan-import-type OwnAiTopup from AiTopupRequests
  */
 final class MoreAiWords extends Component
 {
@@ -78,8 +82,10 @@ final class MoreAiWords extends Component
 
             return;
         }
-        $this->message = '';
-        // one that was open already is shown as such, with whoever sent it
+        // one that was open already is shown as such, with whoever sent it, and the words written here were not sent
+        if ($answer['sent']) {
+            $this->message = '';
+        }
         $this->sent = $answer['sent'] ? $answer['request']['code'] : '';
         $this->dispatch('pu-focus', id: 'pu-ask-close');
     }
@@ -89,15 +95,33 @@ final class MoreAiWords extends Component
         $mayAsk = $this->mayAsk();
         $open = $before = null;
         if ($mayAsk && $this->isOpen && $this->sent === '') {
-            $requests = app(AiTopupRequests::class);
-            $open = $requests->open($this->member(), AiTopupKind::Words);
-            $before = $open !== null ? null : array_find(
-                $requests->recent($this->member(), AiTopupRequests::MOST),
-                static fn (array $request): bool => $request['kind'] === AiTopupKind::Words && $request['status'] === AiTopupStatus::Done,
-            );
+            // what cannot be read is left out and the form stands: sending gives back an open request anyway.
+            // In a savepoint: a statement that fails must not end the transaction of the page.
+            try {
+                [$open, $before] = DB::transaction(fn (): array => $this->asked());
+            } catch (QueryException $e) {
+                report($e);
+            }
         }
 
         return view('admin::livewire.settings.more-ai-words', ['mayAsk' => $mayAsk, 'open' => $open, 'before' => $before, 'time' => app(SiteTime::class)]);
+    }
+
+    /**
+     * The open request and, without one, the last one that is done.
+     *
+     * @return array{OwnAiTopup|null, OwnAiTopup|null}
+     */
+    private function asked(): array
+    {
+        $requests = app(AiTopupRequests::class);
+        $open = $requests->open($this->member(), AiTopupKind::Words);
+        $before = $open !== null ? null : array_find(
+            $requests->recent($this->member(), AiTopupRequests::MOST),
+            static fn (array $request): bool => $request['kind'] === AiTopupKind::Words && $request['status'] === AiTopupStatus::Done,
+        );
+
+        return [$open, $before];
     }
 
     /** Not platform staff without a role on the website, whom the gate may let through. */

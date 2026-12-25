@@ -18,6 +18,7 @@ use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
@@ -159,11 +160,16 @@ final class Index extends Component
         $this->failed = false;
         $cost = $waiting = 0;
         $split = [];
+        // read apart, in a savepoint: a count that fails shows no number and takes no other tab with it
+        if (in_array(AiConsoleAccess::REQUESTS, $tabs, true)) {
+            try {
+                $waiting = DB::transaction(fn (): int => app(AiTopupDesk::class)->counts($user)['new']);
+            } catch (QueryException $e) {
+                report($e);
+            }
+        }
         if ($tabs !== []) {
             try {
-                if (in_array(AiConsoleAccess::REQUESTS, $tabs, true)) {
-                    $waiting = app(AiTopupDesk::class)->counts($user)['new'];
-                }
                 // the catalog holds prices: it is not read for whoever may not see one
                 if ($access->maySeeCost($user)) {
                     $catalog = $data->catalog($this->tab === AiConsoleAccess::ROUTES);

@@ -106,7 +106,7 @@ it('sends the request from the dialog and says its code', function (): void {
             ->call('start')->assertSee('Lời nhắn cho bộ phận hỗ trợ (không bắt buộc)')->assertSee('Loại cần mua thêm: Từ AI (nội dung chữ)')
             ->set('message', 'Cần dịch 40 sản phẩm')->call('send')
             ->assertSee('Đã gửi yêu cầu — bộ phận hỗ trợ sẽ liên hệ')->assertDontSeeHtml('id="pu-ask-message"')
-            ->assertSee('Mã yêu cầu: '.DB::table('ai_topup_requests')->value('code'));
+            ->assertSeeHtml('Mã yêu cầu: <b>'.DB::table('ai_topup_requests')->value('code').'</b>');
     });
     expect(DB::table('ai_topup_requests')->get(['message', 'kind', 'site_id'])->map(fn (object $r): array => (array) $r)->all())
         ->toBe([['message' => 'Cần dịch 40 sản phẩm', 'kind' => 'words', 'site_id' => 1]]);
@@ -241,7 +241,7 @@ it('says who was first, changes the row in its place and keeps the words written
 
     $page->call('askResult', $ulid)->set('result', 'Tôi viết dở');
     app(CloseAiTopupRequest::class)->handle($other, $ulid, 'Đã gọi khách');
-    $page->call('close')->assertSet('isClosing', true)->assertSet('result', 'Tôi viết dở')
+    $page->call('close')->assertSet('isClosing', true)->assertSet('result', 'Tôi viết dở')->assertDispatched('ai-rq-focus', id: 'ai-rq-dismiss')
         ->assertSee('Phạm Hà vừa đóng yêu cầu này lúc ')->assertSee('Kết quả bạn viết chưa gửi cho khách; chữ vẫn còn ở đây để chép.')->assertSee('Đóng hộp')
         ->assertSee('Đã gọi khách')
         ->call('close');
@@ -268,7 +268,7 @@ it('says when there is no request, and when the list does not load', function ()
     $mend = atsBreak('ai_topup_requests');
     $page = atsList($staff)->assertSee('Chưa tải được danh sách yêu cầu')->assertDontSee('Chưa có yêu cầu mua thêm nào');
     $mend();
-    $page->call('retry')->assertSee('Chưa có yêu cầu mua thêm nào');
+    $page->call('retry')->assertSee('Chưa có yêu cầu mua thêm nào')->assertDispatched('aic-focus', id: 'ai-panel-tab-requests');
 });
 
 it('shows older requests under the newest, in as many statements for forty as for one', function (): void {
@@ -307,7 +307,7 @@ it('shows older requests under the newest, in as many statements for forty as fo
 
     $page->call('showMore')->assertDontSee('Chưa tải thêm được');
     expect($page->get('shown'))->toBe(array_slice($newest, 0, 40))->and($draw($page))->toBe($one);
-    $page->call('showMore')->assertSee('Đã hiện hết yêu cầu.');
+    $page->call('showMore')->assertSee('Đã hiện hết yêu cầu.')->assertDispatched('ai-rq-focus', id: 'ai-rq-'.$newest[40]);
     expect($page->get('shown'))->toBe($newest);
 
     // the bell's notice of an old one: its list, and the request in its place under the newest
@@ -351,4 +351,68 @@ it('puts the card on the plan page only for a website with a plan', function ():
     $plan = (int) $admin->table('plans')->insertGetId(['key' => 'ats-'.strtolower((string) Str::ulid()), 'name' => 'Khởi nghiệp', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
     $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
     expect($page())->toContain('data-pu-buy')->toContain('Mua thêm dung lượng');
+});
+
+it('lists a request that arrived while the only one on screen was being closed', function (): void {
+    $first = atsAsk(atsMember());
+    $staff = atsStaff();
+    app(TakeAiTopupRequest::class)->handle($staff, $first);
+    $page = atsList($staff);
+    $second = atsAsk(atsMember('Vũ Hưng', 2), 2);
+
+    $page->call('askResult', $first)->set('result', 'Đã cộng')->call('close')
+        ->assertDispatched('ai-rq-focus', id: 'ai-panel-tab-requests')
+        ->assertSee(atsCode($second))->assertDontSee('Không còn yêu cầu nào đang mở');
+    expect($page->get('shown'))->toBe([$second]);
+});
+
+it('keeps the other tabs when the count of new requests cannot be read', function (): void {
+    atsAsk(atsMember());
+    $staff = atsStaff();
+    $mend = atsBreak('as fresh');
+
+    Livewire::actingAs($staff)->test(Index::class)->assertViewHas('waiting', 0)->assertDontSee('Chưa tải được số liệu AI')->assertDontSee('chưa ai nhận');
+    Livewire::actingAs($staff)->withQueryParams(['tab' => 'requests'])->test(Index::class)->assertSee('Chưa tải được danh sách yêu cầu')->assertDontSee('Chưa tải được số liệu AI');
+    $mend();
+});
+
+it('keeps the message typed when another member\'s request got there first', function (): void {
+    $other = atsMember('Đỗ Nam');
+    atsOnSite(atsMember(), function (Testable $page) use ($other): void {
+        $page->call('start')->set('message', 'Chữ của tôi');
+        // asked here, not through atsAsk(): leaving a nested enter() would leave no website in context
+        app(AskForMoreAi::class)->ask($other, AiTopupKind::Words, null);
+        setPermissionsTeamId(1);
+        $page->call('send')->assertSee('Đỗ Nam đã gửi yêu cầu lúc ')->assertSet('message', 'Chữ của tôi');
+    });
+    expect(DB::table('ai_topup_requests')->count())->toBe(1);
+});
+
+it('keeps the dialog standing while what was asked before cannot be read', function (): void {
+    atsOnSite(atsMember(), function (Testable $page): void {
+        $mend = atsBreak('ai_topup_requests');
+        $page->call('start')->assertSeeHtml('id="pu-ask-message"')->set('message', 'Giữ lại')->call('send')
+            ->assertOk()->assertSee('Chưa gửi được yêu cầu.')->assertSet('message', 'Giữ lại');
+        $mend();
+    });
+});
+
+it('draws no more than the most rows, the newest leaving the top as older ones are shown', function (): void {
+    $user = User::factory()->create();
+    $total = Requests::ON_SCREEN + 5;
+    $ulids = [];
+    foreach (range(1, $total) as $n) {
+        $ulids[] = $ulid = (string) Str::ulid();
+        DB::connection('pgsql_admin')->table('ai_topup_requests')->insert(['ulid' => $ulid, 'code' => 'MT-'.strtr(str_pad((string) $n, 6, 'A', STR_PAD_LEFT), '01', 'XY'), 'site_id' => 1, 'tenant_id' => 1,
+            'kind' => 'words', 'requested_by' => $user->id, 'status' => 'done', 'handled_by' => $user->id, 'handled_at' => now(), 'closed_at' => now(), 'result' => 'Xong']);
+    }
+    $newest = array_reverse($ulids);
+    $page = atsList(atsStaff())->call('pick', 'done');
+    while ($page->get('next') !== null) {
+        $page->call('showMore');
+    }
+
+    expect($page->get('shown'))->toBe(array_slice($newest, -Requests::ON_SCREEN));
+    $page->call('pick', 'done');
+    expect($page->get('shown'))->toBe(array_slice($newest, 0, 20));
 });

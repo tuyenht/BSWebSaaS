@@ -20,8 +20,8 @@
         AiTopupStatus::Done->value => ['success', 'ri-checkbox-circle'],
     ];
     $number = fn (int $n): string => (string) Number::format($n, locale: app()->getLocale());
-    // the closed ones are counted up to a limit: from there on the figure says «at least»
-    $many = fn (int $n, int $done): string => $done >= AiTopupDesk::COUNTED ? $number(AiTopupDesk::COUNTED).'+' : $number($n);
+    // from the limit the closed ones are counted to, every figure says «at least»
+    $many = fn (int $n): string => $n >= AiTopupDesk::COUNTED ? $number(AiTopupDesk::COUNTED).'+' : $number($n);
     $units = fn (?int $n, AiTopupKind $kind): string => $n === null ? __('admin.aic.rq_left_unread') : __($kind === AiTopupKind::Images ? 'admin.aic.units_images' : 'admin.pu.amount', ['n' => $number($n)]);
     $today = $time->now();
     $when = function (?\DateTimeInterface $utc) use ($time, $today): string {
@@ -73,7 +73,7 @@
             </div>
         @else
             <div class="flex flex-wrap gap-2 px-4 pt-4" role="group" aria-label="{{ __('admin.aic.rq_filter') }}">
-                @foreach (['open' => $number($counts['open']), 'done' => $many($counts['done'], $counts['done']), 'all' => $many($counts['open'] + $counts['done'], $counts['done'])] as $key => $n)
+                @foreach (['open' => $many($counts['open']), 'done' => $many($counts['done']), 'all' => $many($counts['open'] + $counts['done'])] as $key => $n)
                     <button type="button" wire:key="ai-rq-f-{{ $key }}" wire:click="pick('{{ $key }}')" aria-pressed="{{ $filter === $key ? 'true' : 'false' }}"
                         @class(['inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-small focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text', 'border-primary-text bg-primary-soft font-semibold text-primary-text' => $filter === $key, 'border-border-input bg-surface text-text-strong' => $filter !== $key])>{{ __('admin.aic.rq_filter_'.$key) }} <b class="font-semibold text-text-muted">{{ $n }}</b></button>
                 @endforeach
@@ -154,8 +154,10 @@
         @endif
     </section>
 
-    {{-- While it saves it does not close, so its answer is always seen. --}}
+    {{-- While it saves it does not close, so its answer is always seen. When somebody else closed the request, the
+         button that opened the dialog is gone: its row takes the focus back. --}}
     <x-bs-admin::modal model="isClosing" size="form" wire:loading.attr="aria-busy" wire:target="close"
+        x-init="$wire.$watch('isClosing', (on) => { if (! on && $wire.closeRaced !== '') $dispatch('ai-rq-focus', { id: 'ai-rq-' + $wire.closing }) })"
         :title="__('admin.aic.rq_close_title', ['code' => $dialog['code'] ?? ''])" :subtitle="$dialog === null ? null : __('admin.aic.rq_close_text', ['name' => $dialog['customer']])" :close-label="__('admin.aic.rq_dismiss')">
         <div class="flex flex-col gap-1.5">
             <label for="ai-rq-res" class="text-body font-medium text-text-strong">{{ __('admin.aic.rq_result_label') }}</label>
@@ -178,7 +180,7 @@
             <x-bs-admin::alert color="warning" icon="ri-user-shared" class="[overflow-wrap:anywhere]">{{ $closeRaced }} {{ __('admin.aic.rq_race_unsent') }}</x-bs-admin::alert>
         @endif
         <x-slot:footer>
-            <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __($closeRaced === '' ? 'admin.cancel' : 'admin.aic.rq_dismiss') }}</x-bs-admin::button>
+            <x-bs-admin::button id="ai-rq-dismiss" variant="outline" color="secondary" x-on:click="hide()">{{ __($closeRaced === '' ? 'admin.cancel' : 'admin.aic.rq_dismiss') }}</x-bs-admin::button>
             @if ($closeRaced === '')
                 <x-bs-admin::button color="primary" wire:click="close" wire:loading.attr="disabled" wire:target="close">
                     <x-bs-admin::icon :name="$closeFailed ? 'ri-refresh' : 'ri-check-double'" :class="$glyph" wire:loading.remove wire:target="close" />

@@ -8,6 +8,8 @@
     $box = 'm-0 rounded-md bg-surface-hover px-2.5 py-2 text-small text-text [overflow-wrap:anywhere]';
     $at = fn (?\DateTimeInterface $utc): string => $time->forDisplay($utc)?->format('H:i, d/m') ?? '';
     $asks = $sent === '' && $open === null;
+    // the code in bold, as drawn; the sentence and the code are both escaped
+    $codeLine = fn (string $code): string => str_replace(':code', '<b>'.e($code).'</b>', e(__('admin.pu.ask_code')));
     // the dialog's sentence in place of the form, also read out when it arrives
     $told = match (true) {
         $sent !== '' => __('admin.pu.ask_sent'),
@@ -54,10 +56,10 @@
                 @endif
             @elseif ($sent !== '')
                 <p class="m-0 flex items-start gap-2 text-body font-semibold text-success-text" data-pu-ask-sent><x-bs-admin::icon name="ri-checkbox-circle" :class="$glyph.' mt-px'" />{{ $told }}</p>
-                <p class="{{ $box }}">{{ __('admin.pu.ask_code', ['code' => $sent]) }}</p>
+                <p class="{{ $box }}">{!! $codeLine($sent) !!}</p>
             @else
                 <p class="m-0 flex items-start gap-2 text-body font-semibold text-text" data-pu-ask-open><x-bs-admin::icon name="ri-time" :class="$glyph.' mt-px text-primary-text'" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ $told }}</span></p>
-                <p class="{{ $box }}">{{ __('admin.pu.ask_code', ['code' => $open['code']]) }}</p>
+                <p class="{{ $box }}">{!! $codeLine($open['code']) !!}</p>
                 @if ($open['message'] !== null)
                     <p class="m-0 whitespace-pre-line text-small text-text-muted [overflow-wrap:anywhere]">{{ __('admin.pu.ask_open_message', ['message' => $open['message']]) }}</p>
                 @endif

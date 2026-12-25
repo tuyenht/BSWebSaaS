@@ -41,6 +41,12 @@ final class Requests extends Component
     /** Told to the AI screen once a request may have changed hands: its tab counts the new ones. */
     public const string CHANGED = 'ai-requests-changed';
 
+    /** The most rows kept on screen: each request reads and draws every one of them. */
+    public const int ON_SCREEN = 200;
+
+    /** The id of this tab's button (Index): where the focus goes when the pressed control leaves the page. */
+    private const string TAB = 'ai-panel-tab-requests';
+
     #[Locked]
     public string $filter = 'open';
 
@@ -100,6 +106,7 @@ final class Requests extends Component
     public function retry(): void
     {
         $this->start();
+        $this->dispatch('aic-focus', id: self::TAB);
     }
 
     public function showMore(): void
@@ -114,9 +121,15 @@ final class Requests extends Component
 
             return;
         }
-        $this->shown = array_values(array_unique([...$this->shown, ...array_column($page['rows'], 'ulid')]));
+        $added = array_column($page['rows'], 'ulid');
+        // past the most, the newest leave the top; a filter chip reads from the newest again
+        $this->shown = array_slice(array_values(array_unique([...$this->shown, ...$added])), -self::ON_SCREEN);
         $this->next = $page['next'];
         $this->more = $page['next'] === null ? 'end' : '';
+        if ($page['next'] === null) {
+            // the button is gone: the first row it brought takes the focus
+            $this->dispatch('ai-rq-focus', id: $added === [] ? self::TAB : 'ai-rq-'.$added[0]);
+        }
     }
 
     public function take(string $ulid): void
@@ -175,12 +188,16 @@ final class Requests extends Component
             $this->isClosing = false;
             $this->result = '';
             unset($this->raced[$this->closing]);
-            if ($this->filter() === AiTopupFilter::Open) {
+            $leaves = $this->filter() === AiTopupFilter::Open;
+            if ($leaves) {
                 $this->shown = array_values(array_diff($this->shown, [$this->closing]));
             }
-            if ($this->shown === [] && $this->next !== null) {
+            // none left on screen says nothing about the list: others may have arrived since it was read
+            if ($this->shown === []) {
                 $this->start();
             }
+            // the button that opened the dialog is gone, with its row or alone
+            $this->dispatch('ai-rq-focus', id: $leaves ? self::TAB : 'ai-rq-'.$this->closing);
             $this->say($answer['say']);
             $this->dispatch(self::CHANGED);
 
@@ -194,6 +211,8 @@ final class Requests extends Component
         }
         $this->closeRaced = $this->raced[$this->closing] = $race;
         $this->dispatch(self::CHANGED);
+        // the dialog's «Đóng yêu cầu» is gone
+        $this->dispatch('ai-rq-focus', id: 'ai-rq-dismiss');
     }
 
     public function render(): View
