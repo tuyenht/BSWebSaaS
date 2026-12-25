@@ -19,7 +19,7 @@ use Transliterator;
 final class Slugger
 {
     /** A letter that is not Latin: the signal that the text needs ICU before Str::slug. */
-    private const NON_LATIN_LETTER = '/(?![\p{Latin}])\p{L}/u';
+    private const NON_LATIN_LETTER = '/(?![\p{sc:Latin}])\p{L}/u';
 
     /**
      * @param  int  $max  the longest slug wanted; a longer one is cut at a '-' (no trailing '-')

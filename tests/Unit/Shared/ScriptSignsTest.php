@@ -3,7 +3,7 @@
 use App\Modules\Shared\Support\ScriptSigns;
 use Symfony\Component\Finder\Finder;
 
-/* Patterns name scripts by their own characters and a fixed list of shared signs, so that no version of the library changes what they find. */
+/* Patterns name scripts by their own characters and a fixed list of shared signs: a newer library adds only the new characters of a script. */
 
 /** @return list<int> the code points a part of a character class matches */
 function scriptSignsMatched(string $part, int $below = 0x20000): array
@@ -36,8 +36,8 @@ it('finds what the plain name finds in a library with Unicode 15', function (str
     ->skip(preg_match('/^10\.4[34]\b/', PCRE_VERSION) !== 1, 'The library has another version of Unicode.');
 
 it('names every script by its own characters', function (): void {
-    // Latin stands beside letters only; the other short names are kinds of signs, not scripts
-    $plain = '/\\\\p\s*\{\s*\^?\s*(?!(?:sc|script)\s*[:=]|Latin\s*\}|DI\s*\}|[CLMNPSZ][a-z&]?\s*\})[^}]*\}/i';
+    // the short names left out are kinds of signs, not scripts
+    $plain = '/\\\\p\s*\{\s*\^?\s*(?!(?:sc|script)\s*[:=]|DI\s*\}|[CLMNPSZ][a-z&]?\s*\})[^}]*\}/i';
     $found = [];
     foreach (Finder::create()->files()->in(dirname(__DIR__, 3).'/app')->name('*.php')->contains($plain) as $file) {
         foreach (explode("\n", $file->getContents()) as $line => $text) {

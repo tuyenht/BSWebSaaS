@@ -51,6 +51,8 @@ it('finds a figure the material does not hold, with its exact words', function (
     'hotline' => ['Tổng đài 1900 6868', ['phone: 1900 6868']],
     'standard' => ['Theo TCVN 5847:2016', ['standard: TCVN 5847:2016']],
     'iso' => ['Đạt ISO 9001:2015', ['standard: ISO 9001:2015']],
+    'iso after a narrow space' => ["Đạt\u{202F}ISO 9001:2015", ['standard: ISO 9001:2015']],
+    'iso after a dot between words' => ['CE·ISO 9001:2015', ['certificate: CE', 'standard: ISO 9001:2015']],
     'jis' => ['Thép JIS G3101', ['standard: JIS G3101']],
     'certificate' => ['Nhà máy có HACCP', ['certificate: HACCP']],
     'claim of a certificate' => ['Sản phẩm đã được chứng nhận an toàn', ['certificate: được chứng nhận']],

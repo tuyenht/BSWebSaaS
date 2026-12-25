@@ -36,11 +36,11 @@ final readonly class Facts
 
     /** 1 half of the day, 2 hour, 3 minutes, 4 seconds, 5 half of the day after them; «Tỉ lệ 1:50» is no time. */
     private const string TIME = '/(?:(午[前後]|[上下]午) ?+|(?<![\d:.,\/])(?<!t[ỉỷ] lệ )(?<!t[ỉỷ] lệ: ))([01]?\d|2[0-4])(?::|h| giờ |[時时] ?|[点點] ?)([0-5]\d)'
-        .'(?::([0-5]\d))?+(?: ?+([ap])\.?+m(?![\p{Latin}\p{N}]))?+(?![\d:\p{Latin}])/iu';
+        .'(?::([0-5]\d))?+(?: ?+([ap])\.?+m(?![\p{sc:Latin}\p{N}]))?+(?![\d:\p{sc:Latin}])/iu';
 
     /** An hour alone, with its half of the day: 1 half, 2 hour, 3 half past; or 4 hour, 5 half. */
     private const string HOUR = '/(午[前後]|[上下]午) ?+(\d|1[0-2])[時时点點](半)?+(?![間间\d])'
-        .'|(?<![\d:.,\/\p{L}])(0?[1-9]|1[0-2]) ?+([ap])\.?+m(?![\p{Latin}\p{N}])/iu';
+        .'|(?<![\d:.,\/\p{L}])(0?[1-9]|1[0-2]) ?+([ap])\.?+m(?![\p{sc:Latin}\p{N}])/iu';
 
     /** At most one separator, with or without a bracket, between two digits of a phone number. */
     private const string BETWEEN = '(?:[ .\-]?\(|\)[ .\-]?|[ .\-])?';
@@ -77,7 +77,7 @@ final readonly class Facts
     private const string LETTER_UNITS = 'W|V|A|m|g|l|L|h|N|k|K|Nm|nm|VA|Ah|mA|mV|Ω|mΩ|kΩ|MΩ|µF|μF|nF|pF';
 
     /** Any other letters are a unit when they stand against the digits («6205-2RS»), but not the x of «100x 200». */
-    private const string UNKNOWN_UNIT = '[A-Za-zΩµμ]{1,10}+(?![\p{Latin}\p{N}Ωµμ])(?!(?<=[xX]) \d)';
+    private const string UNKNOWN_UNIT = '[A-Za-zΩµμ]{1,10}+(?![\p{sc:Latin}\p{N}Ωµμ])(?!(?<=[xX]) \d)';
 
     /**
      * Where a dash is a minus: at the start, after a space (but «10 -20» is a range) or a sign that opens or
@@ -89,7 +89,7 @@ final readonly class Facts
     private const string SIGN_UNITS = '円|元|年|月|日(?!本)|号|號|時間|時|小时|小時|时(?!间)|分鐘|分钟|分|秒|か月|ヶ月|カ月|ケ月|个月|個月|週間|周|天|歳|人|名|台|件|個|个|本|枚|回|度|階|层|倍|点'
         .'|公斤|千克|公里|厘米|毫米|平方米|千瓦|吨|噸|トン|米|キロ|グラム|メートル|センチ|ミリ|リットル|ボルト|ワット|坪';
 
-    private const string SCALE = '(?i:triệu|tỷ|tỉ|nghìn|ngàn|million|billion)(?![\p{Latin}\p{N}])|(?:[百万萬億亿兆]|千(?![克瓦米])){1,2}+';
+    private const string SCALE = '(?i:triệu|tỷ|tỉ|nghìn|ngàn|million|billion)(?![\p{sc:Latin}\p{N}])|(?:[百万萬億亿兆]|千(?![克瓦米])){1,2}+';
 
     private const array DONG = ['đồng', 'đ', 'vnđ', 'vnd', '₫'];
 
@@ -206,7 +206,7 @@ final readonly class Facts
     private static function units(): string
     {
         // «100mmx200mm»: the x between two sizes belongs to neither
-        return '(?:%|‰|₫|(?:(?i:'.implode('|', self::UNITS).')|m²|m³|㎡|cm²|cm³|mm²|km²|μm|℃|℉|°|'.self::LETTER_UNITS.')(?!(?!x\d)[\p{Latin}\p{N}Ω])|'.self::SIGN_UNITS.')';
+        return '(?:%|‰|₫|(?:(?i:'.implode('|', self::UNITS).')|m²|m³|㎡|cm²|cm³|mm²|km²|μm|℃|℉|°|'.self::LETTER_UNITS.')(?!(?!x\d)[\p{sc:Latin}\p{N}Ω])|'.self::SIGN_UNITS.')';
     }
 
     /**
@@ -218,7 +218,7 @@ final readonly class Facts
         return '/(?:(US\$|[$€£¥￥₫]|(?<![\p{L}\p{N}])(?:'.self::CURRENCY_CODES.')) ?)?+((?:±|\+\/?-) ?+|'.self::MINUS.')?+'
             .'(\d{1,3}+(?:(?:\.\d{3}(?!\d))++|(?: \d{3}(?!\d)){1,4}+|(?:,\d{3}(?!\d)){2,}+)(?:[.,]\d++)?+|\d++(?:[.,]\d++)*+(?:[\/:]\d++(?:[.,]\d++)?+)*+)'
             .'(?: ?('.self::SCALE.'))?+(?: ?('.self::units().')|('.self::UNKNOWN_UNIT.'))?+'
-            .'(?:(?(1)|(?(4)|(?(5)|(?(6)|(?!)))))\/(\p{Latin}{1,10}+[23²³]?+|['.ScriptSigns::HAN.']))?+/u';
+            .'(?:(?(1)|(?(4)|(?(5)|(?(6)|(?!)))))\/(\p{sc:Latin}{1,10}+[23²³]?+|['.ScriptSigns::HAN.']))?+/u';
     }
 
     /** @param array<int|string, string> $m */

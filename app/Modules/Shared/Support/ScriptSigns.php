@@ -8,7 +8,8 @@ namespace App\Modules\Shared\Support;
  * Parts of a character class (PCRE, with the u flag) that name a script. The plain name of a script (`\p{Han}`) means
  * every sign used with it, a list that grows with the library: newer ones count signs in it that other texts use too,
  * such as the loose marks of «ạ» and «ã», «·» or «《». So a pattern names a script by its own characters
- * (`\p{sc:Thai}`), and those whose shared signs matter as here. Hiragana shares none that Katakana does not have.
+ * (`\p{sc:Thai}`, `\p{sc:Latin}`), and those whose shared signs matter as here. Hiragana shares none that Katakana
+ * does not have.
  */
 final class ScriptSigns
 {
