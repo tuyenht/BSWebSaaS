@@ -151,7 +151,7 @@ final class ConnectionsDialog extends Component
 
         // the row stays where it is, so the person sees what became of it
         $this->rows = array_map(static fn (array $one): array => $one['ulid'] === $row['ulid']
-            ? [...$one, 'open' => false, 'last' => Cast::string(__('admin.psites.mc_just_stopped'))]
+            ? [...$one, 'open' => false, 'works' => false, 'last' => Cast::string(__('admin.psites.mc_just_stopped'))]
             : $one, $this->rows);
         $this->dispatch('bs-toast', text: Cast::string(__('admin.psites.mc_done', ['who' => $row['who']])));
         $this->focus('ws-mc-'.$row['ulid']);

@@ -11892,7 +11892,7 @@
     "admin.psites.mc_used": "最后使用：:at",
     "admin.psites.mc_never_used": "从未使用",
     "admin.psites.mc_stopped": "已撤销",
-    "admin.psites.mc_expired": "访问已过期",
+    "admin.psites.mc_expired": "访问权限已过期",
     "admin.psites.mc_stopped_at": "撤销于 :at",
     "admin.psites.mc_stopped_by": "撤销于 :at · 由 :name（平台工作人员）操作",
     "admin.psites.mc_just_stopped": "刚刚撤销 · 已无权限",

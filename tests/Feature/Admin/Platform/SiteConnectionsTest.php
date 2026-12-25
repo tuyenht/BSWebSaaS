@@ -172,6 +172,15 @@ it('counts only what can still work, and lists the rest with a word for it and a
     'its token ran out and can be renewed' => [['expires_at' => '2026-01-01 00:00:00+00'], true],
 ]);
 
+it('takes a stopped connection for one that no longer works, though a token of it is still good', function (): void {
+    connRow($this->user, ['revoked_at' => now()], ['revoked' => true], token: ['revoked' => false]);
+    connRow($this->user, [], ['revoked' => true], token: ['revoked' => false]);
+
+    expect(app(WebsiteConnections::class)->openCount(1))->toBe(0)
+        ->and(array_column(app(WebsiteConnections::class)->listOf(1)['rows'], 'works'))->toBe([false, false]);
+    connDialog($this->user)->call('open')->assertSee('Đã thu hồi')->assertDontSee('Hết hạn truy cập');
+});
+
 it('leaves the card out only while connections are switched off and the website never had one', function (): void {
     config(['mcp.connections.enabled' => false]);
     connRow($this->user, [], [], 2);
