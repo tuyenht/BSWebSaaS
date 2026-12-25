@@ -42,19 +42,19 @@ final class ListImported extends WebsiteTool
         return [
             'kind' => $schema->string()->enum(self::KINDS)->description('Only items of this kind.'),
             'outcome' => $schema->string()->enum(self::OUTCOMES)->description('Only items that came out like this.'),
-            'locale' => $schema->string()->description('Only items in this language, a code from get_website. A file (media) has none.'),
+            'locale' => $schema->string()->description('Only items in this language, a code from get_website or of an item. A file (media) has none.'),
             'cursor' => $schema->string()->description('The cursor of the page before, unchanged and with the same filters.'),
         ];
     }
 
-    /** A language is written as the website keeps its codes: `VI` would be a code that no item has. */
+    /** A language is a code an item can have: an old website's own spelling (`en_US`) too, where it was not taken over; never `VI`. */
     #[\Override]
     protected function rules(): array
     {
         return [
             'kind' => ['bail', 'nullable', 'string', Rule::in(self::KINDS)],
             'outcome' => ['bail', 'nullable', 'string', Rule::in(self::OUTCOMES)],
-            'locale' => ['bail', 'nullable', 'string', 'regex:/\A[a-z]{2}(?:-[a-z0-9]{2,8})?\z/'],
+            'locale' => ['bail', 'nullable', 'string', 'regex:/\A(?=.{2,12}\z)[a-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*\z/'],
             'cursor' => ['bail', 'nullable', 'string', 'max:'.PageCursor::MAX_LENGTH],
         ];
     }

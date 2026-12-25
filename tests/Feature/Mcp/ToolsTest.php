@@ -473,14 +473,19 @@ it('gives only the items a filter asks for', function (array $filter, array $lin
     mcpImported(1, 'https://old.example/page');
     mcpImported(1, 'https://old.example/post', ['item_kind' => 'post', 'status' => 'skipped']);
     mcpImported(1, 'https://old.example/en', ['locale' => 'en']);
+    // the old website's own spelling, kept on what was not taken over
+    mcpImported(1, 'https://old.example/us', ['item_kind' => 'post', 'locale' => 'en_US', 'status' => 'failed']);
+    mcpImported(1, 'https://old.example/fil', ['item_kind' => 'post', 'locale' => 'fil', 'status' => 'failed']);
     $items = mcpAnswer(mcpTool($this->token, 'list_imported', $filter))['items'];
 
     expect(array_map(static fn (array $item): string => basename($item['old']['link']), $items))->toBe($links);
 })->with([
-    'kind' => [['kind' => 'post'], ['post']],
+    'kind' => [['kind' => 'post'], ['post', 'us', 'fil']],
     'outcome' => [['outcome' => 'created'], ['page', 'en']],
     'language' => [['locale' => 'en'], ['en']],
-    'empty ones' => [['kind' => null, 'cursor' => null], ['page', 'post', 'en']],
+    'language as the old website spells it' => [['locale' => 'en_US'], ['us']],
+    'language of three letters' => [['locale' => 'fil'], ['fil']],
+    'empty ones' => [['kind' => null, 'cursor' => null], ['page', 'post', 'en', 'us', 'fil']],
     'nothing found' => [['kind' => 'media'], []],
 ]);
 
@@ -564,6 +569,9 @@ it('makes an old text safe to give', function (string $text, string $clean): voi
     'one encoded throughout' => ['https://old.example/?mail=%74hu%40mail%2Eexample', 'https://old.example/?mail=[…]'],
     'one encoded throughout, twice' => ['https://old.example/?mail=thu%2540mail%252eexample', 'https://old.example/?mail=[…]'],
     'one as a page hides it' => ['Hỏi thu&#64;mail.example hoặc ha&#x40;mail.example', 'Hỏi […] hoặc […]'],
+    'one as a page hides it, by name' => ['Hỏi thu&commat;mail.example hoặc ha@mail&#46;example', 'Hỏi […] hoặc […]'],
+    'one with its dot by name or in hex' => ['thu@mail&period;example ha&#64;mail&#x2E;example', '[…] […]'],
+    'one parted by what has no width' => ["Hỏi thu\u{200B}@\u{2060}mail.ex\u{00AD}ample nhé", 'Hỏi […] nhé'],
     'one at a host like a picture for sharp screens' => ['Hỏi thu@2x.mail.example nhé', 'Hỏi […] nhé'],
     'one that only holds a picture\'s ending' => ['Hỏi thu@2x.png.mail.example', 'Hỏi […]'],
     'a file for sharp screens' => ['https://old.example/logo@2x.png', 'https://old.example/logo@2x.png'],
