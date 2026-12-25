@@ -395,7 +395,7 @@ it('knows each block of a band by an id while the form is open, and stores, coun
 
         $page->set('blocks.0.props.html', '<p>Hai</p>')->call('save')->assertHasNoErrors()->assertViewHas('changes', 0);
         expect($row())->toContain('Hai')->not->toContain('form_id')
-            ->and(beStored($this->jobs, 'after_list')['vi']['blocks'])->toEqual([['type' => 'about', 'props' => ['html' => '<p>Hai</p>', 'heading' => 'A']]])
+            ->and(json_decode($row(), true)[LayoutSlots::META_KEY]['after_list']['vi']['blocks'])->toEqual([['type' => 'about', 'props' => ['html' => '<p>Hai</p>', 'heading' => 'A']]])
             ->and(array_column($page->get('blocks'), 'form_id'))->toBe([$ids[0]]);
     });
 });

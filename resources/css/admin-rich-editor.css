@@ -856,7 +856,7 @@
     border-radius: 5px;
     color: var(--color-text);
 }
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
     .tx__b {
         --bar-btn: 2.75rem;
     }
