@@ -124,7 +124,7 @@ final class Editor extends Component
         }
         $this->load($block);
         // the library's «Tạo & mở Trình dựng» says it was created as this screen opens
-        $flash = session(Library::FLASH);
+        $flash = session()->pull(Library::FLASH);
         if (is_string($flash) && $flash !== '') {
             $this->toast($flash);
         }
