@@ -28,9 +28,11 @@
 #     transaction. Both tables are locked while their rows are read.
 #   Who waits: the 5 s limit is for each lock, and a migration keeps the locks it already has. At a busy moment writes to
 #   `sites` can wait up to about 15 s in one try of 2200_000000; admin screens that draw the bell, and a visitor who sends a
-#   contact form, up to about 10 s in 2200_000100. A public page that is only read does not wait.
+#   contact form, up to about 10 s in 2200_000100. AI calls wait up to 5 s in 2173_000000, for the log they are written to. A
+#   public page that is only read does not wait.
 #   PgBouncer restarts (about 3 s) after each, and once more in step 7. The two columns need it: a kept plan of a `select *`
-#   fails once the table has a column more. For the others it is the engine's rule, and PGB_SKIP stays empty.
+#   fails once the table has a column more. For the others it is the engine's rule, and PGB_SKIP stays empty. A background job
+#   that holds a connection at that moment can fail, and a job is tried once: step 8 counts the failed ones from step 4 on.
 #
 # Rights: three new permissions of the platform, platform.ai.view, platform.ai.manage and platform.ai.requests (to read, take
 #   and close customers' requests). The engine runs rbac:sync in step 7 and reloads once more. Afterwards the platform roles
@@ -385,7 +387,7 @@ release_schema() { # what the migrations leave: step 4, right after them (old co
     rel_column user_passkeys is_discoverable 'boolean 0 none 111'
     rel_is "cột entry_revisions.by_platform: kiểu, không để trống, mặc định, quyền đọc và thêm của app_user (1 có, 0 không)" "$REL_REVISION_SQL" "boolean 0 none 11"
     rel_is "hàm mới: chủ | chạy bằng quyền của chủ, app_user được gọi, quyền của PUBLIC" "$REL_FUNCTIONS_SQL" "$REL_FUNCTIONS_WANT"
-    rel_is "chỉ vai trò ai_owner đọc được nhật ký AI của mọi website" "$REL_LOG_POLICY_SQL" "r1|ai_owner|true"
+    rel_is "chính sách để vai trò ai_owner đọc nhật ký AI của mọi website" "$REL_LOG_POLICY_SQL" "r1|ai_owner|true"
     rel_is "chỉ mục nhật ký AI theo thời gian: hợp lệ | đủ mọi tháng" "$REL_LOG_INDEX_SQL" "1|1"
     rel_table site_near_limits '11|1|DELETE,INSERT,SELECT,UPDATE|none|0|5/5|2/2|6'
     rel_is "bảng site_near_limits chỉ cho thấy và ghi dòng của website đang mở" "$REL_POLICY_SQL" "$REL_POLICY_WANT"
@@ -433,8 +435,9 @@ release_smoke() { # after the engine asked every address of PAGES again
     n=$(rel_horizon_running)
     expect "Horizon đang chạy sau khi khởi động lại" "$n" "1"
     # the name is read as text: a payload may hold characters that a jsonb cast refuses
-    s=$(q "select coalesce(string_agg(x.name || '=' || x.n, ' ' order by x.name), '0') from (select coalesce(substring(payload from '\"displayName\":\"([^\"]*)\"'), '?') as name, count(*) as n from failed_jobs where failed_at >= '$(cat "$STATE/t7")' group by 1) x") || die "không đếm được việc nền bị lỗi"
-    note "việc nền bị lỗi từ lúc nạp lại (khác 0: nhắn AI xem trong Horizon): $s"
+    u=$(date -u -d "$(cat "$STATE/s3-ok" 2>/dev/null)" +%FT%TZ 2>/dev/null) && [ -s "$STATE/s3-ok" ] || u=$(cat "$STATE/t7")   # the end of step 3: PgBouncer restarts in step 4
+    s=$(q "select coalesce(string_agg(x.name || '=' || x.n, ' ' order by x.name), '0') from (select coalesce(substring(payload from '\"displayName\":\"([^\"]*)\"'), '?') as name, count(*) as n from failed_jobs where failed_at >= '$u' group by 1) x") || die "không đếm được việc nền bị lỗi"
+    note "việc nền bị lỗi từ lúc bắt đầu bước 4 (khác 0: nhắn AI xem trong Horizon): $s"
 
     # ---- the app log since the reload
     s=$(rel_config tenancy.assert) || die "không đọc được tenancy.assert"
