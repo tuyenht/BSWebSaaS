@@ -235,6 +235,8 @@ it('does not try again when no platform outbox is set up at all: the mail is rec
 });
 
 it('does not send a code or link that has stopped working by the time of the try', function (Closure $make): void {
+    // the operator's counts start a new day at 08:00 Vietnam time: stay clear of it while the clock moves
+    $this->travelTo(now('Asia/Ho_Chi_Minh')->setTime(12, 0));
     amrPlatformOutbox();
     amrQueue($make());
     expect(amrTry())->toBeInstanceOf(PlatformOutboxNotReady::class);
@@ -305,6 +307,8 @@ dataset('mails of the platform outbox', [
 ]);
 
 it('tells the operator nothing of a fault that a later try gets past', function (Closure $make): void {
+    // the operator's counts start a new day at 08:00 Vietnam time: stay clear of it while the clock moves
+    $this->travelTo(now('Asia/Ho_Chi_Minh')->setTime(12, 0));
     amrPlatformOutbox();
     $prefix = enableMonitoring();
 
@@ -326,6 +330,8 @@ it('tells the operator nothing of a fault that a later try gets past', function 
 })->with('mails of the platform outbox');
 
 it('tells the operator of a lasting fault once, when the last try fails', function (Closure $make, ?int $site): void {
+    // the operator's counts start a new day at 08:00 Vietnam time: stay clear of it while the clock moves
+    $this->travelTo(now('Asia/Ho_Chi_Minh')->setTime(12, 0));
     amrPlatformOutbox();
     $prefix = enableMonitoring();
 
