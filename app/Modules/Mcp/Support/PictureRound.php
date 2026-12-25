@@ -67,7 +67,7 @@ final readonly class PictureRound
 
     /**
      * The round with the pictures this call is to try: those never tried, each once; then further sizes of them;
-     * then those that failed or are in the Trash, the one tried longest ago first.
+     * then those that failed, the one tried longest ago first; last those in the Trash, which cannot come in.
      *
      * @param  array<string, State>  $states
      */
@@ -82,7 +82,7 @@ final readonly class PictureRound
             }
             if ($state !== null) {
                 $again[] = $at;
-                $order[] = $places[$key];
+                $order[] = [$state === 'trash', $places[$key]];
             } elseif (isset($new[$key])) {
                 $sizes[] = $at;
             } else {
@@ -143,13 +143,15 @@ final readonly class PictureRound
     }
 
     /**
-     * Whether nothing at all was tried though there was something new to try: sent again, the call would say the same.
+     * Whether nothing at all was tried though there was something to try, never tried or failed before: there was
+     * no time for it, or something was wrong here.
      *
      * @param  array<string, State>  $states  after the call
      */
     public function stoodStill(array $states): bool
     {
-        return $this->report !== null && $this->tried() === 0 && ($fresh = $this->neverTried($this->before)) > 0 && $this->neverTried($states) >= $fresh;
+        return $this->tried() === 0 && ! $this->triedFirst($states)
+            && array_any($this->report->items ?? [], static fn (ImportItemResult $row): bool => $row->code === ImportProblem::NotReached);
     }
 
     /**
@@ -177,12 +179,13 @@ final readonly class PictureRound
         $known = [];
         $ended = false;
         foreach ($this->report->items ?? [] as $result) {
-            $ended = $ended || in_array($result->code, self::ENDS, true);
+            $end = in_array($result->code, self::ENDS, true);
+            $ended = $ended || $end;
             $one = $this->sentAt($result);
             $key = $one === null ? null : self::standing($one['picture'], $states)['key'];
-            if ($one !== null && $result->outcome === ImportOutcome::Failed && ! isset($known[$key])) {
-                $known[$key] = true;
-                $rows[] = [$key, self::failed($one, $result->code->value ?? ImportProblem::Fault->value, $result->problem)];
+            // a picture is named once; what ended the call is never lost behind another size of it
+            if ($one !== null && $result->outcome === ImportOutcome::Failed && ($end || ! isset($known[$key]))) {
+                $rows[$known[$key] ??= count($rows)] = [$key, self::failed($one, $result->code->value ?? ImportProblem::Fault->value, $result->problem)];
             }
         }
         foreach (array_slice($this->pictures->unreadable, 0, self::MAX_FAILED) as $one) {
@@ -196,7 +199,7 @@ final readonly class PictureRound
             'brought' => $this->report?->count(ImportOutcome::Created) ?? 0,
             'left' => count($by['left']),
             'goes_on' => $this->report !== null && ! $ended && ($this->report->goesOn === true
-                || ($by['left'] !== [] && $this->neverTried($states) < $this->neverTried($this->before))
+                || ($by['left'] !== [] && $this->triedFirst($states))
                 || ($this->foundOne() && $this->oneNotSent($states))),
             'failed' => [],
             'more_failed' => $failing,
@@ -234,10 +237,19 @@ final readonly class PictureRound
         return ['key' => $failed ?? $keys[0], 'state' => $failed === null ? null : $states[$failed]];
     }
 
-    /** @param  array<string, State>  $states */
-    private function neverTried(array $states): int
+    /**
+     * Whether something became of a picture of this call that was never tried before it. Asked of the pictures
+     * themselves: files deleted for good meanwhile raise the number of those never tried.
+     *
+     * @param  array<string, State>  $states  after the call
+     */
+    private function triedFirst(array $states): bool
     {
-        return count(array_filter($this->pictures->found, static fn (array $one): bool => self::standing($one['picture'], $states)['state'] === null));
+        return array_any($this->sent, function (int $at) use ($states): bool {
+            $picture = $this->pictures->found[$at]['picture'];
+
+            return self::standing($picture, $this->before)['state'] === null && self::standing($picture, $states)['state'] !== null;
+        });
     }
 
     /**

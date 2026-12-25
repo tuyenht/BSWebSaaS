@@ -41,8 +41,13 @@ final readonly class WpPicture
         if (! str_starts_with($written, '/') || str_starts_with($written, '/\\')) {
             return $written;
         }
-        $known = SourceAddress::pathOn($link, [$host->name]) !== null && preg_match('~\A(https?)://([a-z0-9._-]++)(?=[:/?#]|\z)~i', $link, $of) === 1;
-        [$scheme, $on] = $known ? [strtolower($of[1]), strtolower($of[2])] : ['https', $host->name];
+        $of = [];
+        if (SourceAddress::pathOn($link, [$host->name]) !== null) {
+            // a host in letters outside ASCII is the one asked for: its name is given as SourceHost has it
+            preg_match('~\A(https?)://((?:[a-z0-9._-]++(?=[:/?#]|\z))?)~i', $link, $of);
+        }
+        $scheme = strtolower($of[1] ?? 'https');
+        $on = strtolower($of[2] ?? '') ?: $host->name;
 
         return $scheme.':'.(str_starts_with($written, '//') ? '' : '//'.$on).$written;
     }

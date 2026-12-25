@@ -85,6 +85,13 @@ it('makes an address whole with the scheme and host of its item', function (stri
     'nothing' => [' ', 'https://cu.example/bai/', ''],
 ]);
 
+it('keeps http for an item whose link has its host in letters', function (): void {
+    $host = SourceHost::of('tiếngviệt.example', ['moi.example']);
+
+    expect(WpPicture::whole('/f/a.jpg', 'http://tiếngviệt.example/bai/', $host))->toBe('http://'.$host->name.'/f/a.jpg')
+        ->and($host->name)->toStartWith('xn--');
+});
+
 it('leads no address without a host of its own to another website', function (string $written, bool $taken): void {
     foreach (['https://cu.example/bai/', 'http://cu.example', '', '/\evil.example/'] as $link) {
         $picture = WpPicture::of(WpPicture::whole($written, $link, SourceHost::of('cu.example', ['moi.example'])));

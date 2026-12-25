@@ -130,11 +130,11 @@ function mcpRoundReport(PictureRound $round, array $came, bool $goesOn = false):
     ), $came, array_keys($came)), goesOn: $goesOn));
 }
 
-it('takes those never tried first, one size of each, then the one tried longest ago', function (): void {
+it('takes those never tried first, one size of each, then the one that failed longest ago, last the Trash', function (): void {
     $round = mcpRoundOf(['f2.jpg', 'a.jpg', 'a-300x200.jpg', 'f1.jpg', 'here-100x100.jpg', 'b.jpg', 'thung.jpg']);
     $states = [mcpRoundKey('f1.jpg') => 'failed', mcpRoundKey('here.jpg') => 'here', mcpRoundKey('thung.jpg') => 'trash', mcpRoundKey('f2.jpg') => 'failed'];
 
-    expect(mcpRoundNames($round->choose($states, 20)))->toBe(['a.jpg', 'b.jpg', 'a-300x200.jpg', 'f1.jpg', 'thung.jpg', 'f2.jpg'])
+    expect(mcpRoundNames($round->choose($states, 20)))->toBe(['a.jpg', 'b.jpg', 'a-300x200.jpg', 'f1.jpg', 'f2.jpg', 'thung.jpg'])
         ->and(mcpRoundNames($round->choose($states, 2)))->toBe(['a.jpg', 'b.jpg']);
 });
 
@@ -287,6 +287,40 @@ it('goes on when the import says so', function (): void {
     $report = mcpRoundReport($round, [null, ImportProblem::NotReached], true);
 
     expect($report->answer([7], [mcpRoundKey('b.jpg') => 'failed', mcpRoundKey('a.jpg') => 'here'], '')['goes_on'])->toBeTrue()->and($report->tried())->toBe(1);
+});
+
+it('does not let pictures in the Trash take the places of those that failed', function (): void {
+    $names = static fn (string $kind, int $many): array => array_map(static fn (int $n): string => "{$kind}{$n}.jpg", range(1, $many));
+    $round = mcpRoundOf([...$names('t', 25), ...$names('f', 10)]);
+    $rows = [...array_fill_keys(array_map(mcpRoundKey(...), $names('t', 25)), 'trash'), ...array_fill_keys(array_map(mcpRoundKey(...), $names('f', 10)), 'failed')];
+    $answer = mcpRoundImport($round->choose($rows, 20), $rows, static fn (): null => null, 20)->answer([7], $rows, '');
+
+    expect([$answer['here'], $answer['goes_on'], array_unique(array_column($answer['failed'], 'code'))])->toBe([10, false, ['file_in_trash']]);
+});
+
+it('says what ended the call, whatever another size of the same picture failed with', function (): void {
+    $round = mcpRoundOf(['p-300x200.jpg', 'p-600x400.jpg', 'q.jpg'])->choose([mcpRoundKey('p.jpg') => 'failed', mcpRoundKey('q.jpg') => 'failed'], 20);
+    $answer = mcpRoundReport($round, [ImportProblem::NotFound, ImportProblem::StorageFull, ImportProblem::NotReached])
+        ->answer([7], [mcpRoundKey('q.jpg') => 'failed', mcpRoundKey('p.jpg') => 'failed'], '');
+
+    expect(array_column($answer['failed'], 'code'))->toBe(['storage_full'])->and([$answer['more_failed'], $answer['goes_on']])->toBe([1, false]);
+});
+
+it('goes on after first tries, also when files were deleted for good meanwhile', function (): void {
+    $names = array_map(static fn (int $n): string => "{$n}.jpg", range(1, 50));
+    $keys = array_map(mcpRoundKey(...), $names);
+    $round = mcpRoundOf($names)->choose(array_fill_keys(array_slice($keys, 30), 'here'), 20);
+    $answer = mcpRoundReport($round, array_fill(0, 20, ImportProblem::NotFound))->answer([7], array_fill_keys(array_slice($keys, 0, 20), 'failed'), '');
+
+    expect([$answer['left'], $answer['goes_on']])->toBe([30, true]);
+});
+
+it('knows a call that had no time for what failed before', function (): void {
+    $before = [mcpRoundKey('a.jpg') => 'failed', mcpRoundKey('b.jpg') => 'failed'];
+    $round = mcpRoundOf(['a.jpg', 'b.jpg'])->choose($before, 20);
+
+    expect(mcpRoundReport($round, [ImportProblem::NotReached, ImportProblem::NotReached])->stoodStill($before))->toBeTrue()
+        ->and(mcpRoundReport($round, [ImportProblem::NotFound, ImportProblem::NotReached])->stoodStill($before))->toBeFalse();
 });
 
 it('knows a call that tried nothing', function (array $came, array $states, bool $still): void {

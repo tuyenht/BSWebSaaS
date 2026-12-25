@@ -164,7 +164,8 @@ it('names the scripts beside an address by their own characters, which no newer 
         ->and(OldText::lines('会議゛thu@mail.example、・〆thu@mail.exampleー゙'))->toBe('会議゛[…]、・〆[…]ー゙')
         // a host whose own letters look like a coded dot
         ->and(OldText::lines('thu@shop252e[.]vn, thu@shop.2e[.]vn'))->toBe('[…], […]')
-        ->and(OldText::lines('thu@mail。vn%2525252E。ha@mail.example'))->toBe('[…]。[…]');
+        ->and(OldText::lines('thu@mail。vn%2525252E。ha@mail.example'))->toBe('[…]。[…]')
+        ->and(OldText::lines("x\u{A92E}thu@mail.example\u{A92E}y"))->toBe("x\u{A92E}[…]\u{A92E}y");
 });
 
 it('knows an address by its last part, and a number with a unit as none', function (string $text, string $clean): void {
