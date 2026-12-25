@@ -13,7 +13,7 @@
 ])
 @php
     // A short message at the bottom of the screen (design 03 .kh-toast, 21 .tm-tst), read out
-    // politely. Success and info stay 6 seconds, then hide by themselves; with `undo` (the host's
+    // politely. Success, info and a warning (`tone="warn"`) stay 6 seconds, then hide by themselves; with `undo` (the host's
     // public method that reverses the change) it shows "Hoàn tác" and stays 10 seconds. An error
     // (`tone="error"`), or any tone with `sticky` (plain-view form only), stays until the member closes it. "Đóng" hides it at once. $dismiss is the
     // host's public method that clears the message; with `seq` (the host's message counter, which
@@ -39,7 +39,7 @@
     // placement starts it once the toast is back in sight.
     $serverAct = $state === null && $action !== null && $actionLabel !== null && $actionLabel !== '';
     $red = $marked && $tone === 'error';
-    $icon = ['error' => 'ri-error-warning', 'info' => 'ri-information'][$tone] ?? 'ri-check';
+    $icon = ['error' => 'ri-error-warning', 'info' => 'ri-information', 'warn' => 'ri-alert'][$tone] ?? 'ri-check';
     $wait = $undo || $serverAct ? 10000 : 6000;
     $call = $dismiss.'('.($seq !== null ? (int) $seq : '').')';
     $bottom = $raised ? 'bottom-[max(5.5rem,calc(var(--bulk-bar-h,0px)+0.5rem),env(safe-area-inset-bottom),var(--toast-over,0px))]' : 'bottom-[max(1rem,calc(var(--sb-h,0px)+0.5rem),env(safe-area-inset-bottom),var(--toast-over,0px))]';
@@ -57,7 +57,8 @@
                  x-bind:data-tone="s.tone" class="{{ $box }}">
                 <span x-show="s.tone === 'error'"><x-bs-admin::icon name="ri-error-warning" class="size-5 shrink-0" /></span>
                 <span x-show="s.tone === 'info'"><x-bs-admin::icon name="ri-information" class="size-5 shrink-0" /></span>
-                <span x-show="s.tone !== 'error' && s.tone !== 'info'"><x-bs-admin::icon name="ri-check" class="size-5 shrink-0" /></span>
+                <span x-show="s.tone === 'warn'"><x-bs-admin::icon name="ri-alert" class="size-5 shrink-0" /></span>
+                <span x-show="! ['error', 'info', 'warn'].includes(s.tone)"><x-bs-admin::icon name="ri-check" class="size-5 shrink-0" /></span>
                 <span class="min-w-0 flex-[1_1_13.75rem] [overflow-wrap:anywhere]" x-text="s.text"></span>
                 @if ($action)
                     <button type="button" x-show="s.act" x-on:click="{{ $action }}()" class="{{ $btn }}" x-text="s.act"></button>

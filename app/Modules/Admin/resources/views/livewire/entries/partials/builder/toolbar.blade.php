@@ -106,12 +106,12 @@
 
         {{-- the editor's main button, here without leaving the builder (board 27:490-497): its words and its
              action are the server's (Editor::builderMain); for ten seconds «Vẫn đăng» when items to look at are
-             left, the time standing still while the pointer or the focus is on it (admin-builder-main.js). Never
+             left, the time standing still while the pointer or the keyboard's focus is on it (admin-builder-main.js). Never
              disabled, so the focus stays on it; a held Enter is one press --}}
         @if ($builder['main'] !== null)
             <button type="button" class="pb-ib pb-main-b" x-ref="main" x-on:click="runMain()" x-on:keydown.enter="$event.repeat && $event.preventDefault()"
-                    x-on:pointerenter="hold('pointer', true)" x-on:pointerleave="hold('pointer', false)" x-on:focus="hold('focus', true)" x-on:blur="hold('focus', false)"
-                    x-bind:aria-busy="busy ? 'true' : 'false'" x-bind:data-armed="armed" x-bind:aria-describedby="armed ? 'pb-pf-arm' : null" data-pb-label="{{ $builder['main']['label'] }}">
+                    x-on:pointerenter="hold('pointer', true)" x-on:pointerleave="hold('pointer', false)" x-on:focus="hold('focus', $el.matches(':focus-visible'))" x-on:blur="hold('focus', false)"
+                    x-bind:aria-busy="busy ? 'true' : 'false'" x-bind:data-armed="armed" x-bind:aria-describedby="armed ? (paused ? 'pb-pf-held' : 'pb-pf-arm') : null" data-pb-label="{{ $builder['main']['label'] }}">
                 <span class="contents" x-show="! armed"><x-bs-admin::icon :name="$builder['main']['icon']" :class="$tbGlyph" />{{ $builder['main']['label'] }}</span>
                 <span class="contents" x-show="armed" style="display: none"><x-bs-admin::icon name="ri-alert-fill" :class="$tbGlyph" />{{ __('entries.pb.arm') }}</span>
             </button>

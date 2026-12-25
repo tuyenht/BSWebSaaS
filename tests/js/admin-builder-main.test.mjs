@@ -47,6 +47,13 @@ function open(t, { ask = 0, main = 'publish', narrow = false } = {}) {
     return { b, calls, $, doc: w.document };
 }
 
+// the focus on the button, with the ring a browser draws for the keyboard or without it
+function ring(el, shown) {
+    const matches = el.matches.bind(el);
+    el.matches = (q) => (q === ':focus-visible' ? shown : matches(q));
+    el.focus();
+}
+
 test('the main button runs the action the server names, once however fast it is pressed, and stays in the builder', async (t) => {
     const { b, calls, $, doc } = open(t);
     let land;
@@ -82,7 +89,7 @@ test('with items to look at it asks once more for ten seconds; a double press is
     assert.deepEqual(calls, []);
     assert.equal(b.armed, true);
     assert.equal(b.tab, 'outline');
-    assert.deepEqual([b.toast.text, b.toast.tone], ['Còn 2 mục', 'info']);
+    assert.deepEqual([b.toast.text, b.toast.tone], ['Còn 2 mục', 'warn']);
 
     t.mock.timers.tick(ARM_REST - 1);
     await b.runMain();
@@ -155,13 +162,43 @@ test('pressed with the pointer or the focus already there, the time stands still
     t.mock.timers.tick(ARM);
     assert.equal(b.said, '', 'leaving a button that asks nothing starts nothing');
 
-    // the focus is read as the question is asked: a press on it by the keyboard, or by a finger
-    $('main').focus();
+    // the focus is read as the question is asked: pressed by the keyboard, its ring is on the button
+    ring($('main'), true);
     await b.runMain();
     assert.equal(b.paused, true);
     b.hold('focus', false);
     t.mock.timers.tick(ARM);
     assert.equal(b.armed, false);
+});
+
+test('the focus a mouse or a finger leaves on the button holds nothing: the time runs once the pointer has left', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const { b, $, doc } = open(t, { ask: 1 });
+    ring($('main'), false);
+    b.hold('pointer', true);
+    await b.runMain();
+    assert.equal(doc.activeElement, $('main'));
+    assert.deepEqual([b.armed, b.paused], [true, true]);
+    b.hold('pointer', false);
+    assert.equal(b.paused, false);
+    t.mock.timers.tick(ARM);
+    assert.equal(b.armed, false, 'the focus is still there, without its ring');
+});
+
+test('closed while the first press is on its way, the builder asks nothing', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const { b, calls } = open(t, { ask: 1 });
+    b.flush = async () => {
+        b.disarm(true);
+        b.open = false;
+    };
+    await b.runMain();
+    assert.deepEqual([b.armed, b.toast ?? null], [false, null]);
+    b.open = true;
+    b.flush = async () => {};
+    await b.runMain();
+    assert.equal(b.armed, true, 'opened again, the press is a first one');
+    assert.deepEqual(calls, []);
 });
 
 test('standing still does not keep a question whose page, findings or builder are gone', async (t) => {

@@ -52,8 +52,8 @@ export function mainParts() {
             askedSeq = ++this.toastSeq;
             askedV = this.$wire?.layoutVersion;
             const { pbParts = '', pbSoft } = this.$refs.live?.dataset ?? {};
-            this.toast = { text: this.say(pbSoft === '1' ? 'arm_toast_err' : 'arm_toast', { parts: pbParts }), tone: 'info', seq: askedSeq };
-            on.focus = !!this.$refs.main && document.activeElement === this.$refs.main;
+            this.toast = { text: this.say(pbSoft === '1' ? 'arm_toast_err' : 'arm_toast', { parts: pbParts }), tone: 'warn', seq: askedSeq };
+            on.focus = !!this.$refs.main?.matches(':focus-visible');
             left = ARM;
             this.runTime();
         },
@@ -77,7 +77,8 @@ export function mainParts() {
             }, left);
         },
 
-        // the pointer or the focus (`by`) came to the button, or left it. Nothing is said aloud: the line the
+        // the pointer or the keyboard's focus (`by`) came to the button, or left it: the focus a mouse or a
+        // finger leaves there after its press shows no ring and holds nothing. Nothing is said aloud: the line the
         // button is described by says it. A press on its way has its own end (runMain)
         hold(by, here) {
             const was = this.paused;
@@ -179,7 +180,12 @@ export function mainParts() {
                     return;
                 }
                 if (looks > 0 && agreed !== this.looksAt()) {
-                    this.arm();
+                    // closed while the press was on its way: nobody is there to be asked
+                    if (this.open) {
+                        this.arm();
+                    } else {
+                        this.disarm(true);
+                    }
 
                     return;
                 }

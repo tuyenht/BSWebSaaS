@@ -180,6 +180,13 @@ it('names the items to look at before it publishes, and none where the press pub
         bmbOpen($publisher, $draft)->assertSeeHtml('data-pf="warn"')->assertSeeHtml('data-pb-ask="1"')
             ->assertSeeHtml('data-pb-parts="1 mục nên xem"')->assertSeeHtml('data-pb-print="')->assertDontSeeHtml('data-pb-print=""')
             ->assertSeeHtml('id="pb-pf-arm"')
+            ->assertSeeHtml('id="pb-pf-held"')
+            // the button is described by the sentence that holds, and tells the time what is on it
+            ->assertSeeHtml("armed ? (paused ? 'pb-pf-held' : 'pb-pf-arm') : null")
+            ->assertSeeHtml("x-on:pointerenter=\"hold('pointer', true)\"")
+            ->assertSeeHtml("x-on:pointerleave=\"hold('pointer', false)\"")
+            ->assertSeeHtml("x-on:focus=\"hold('focus', \$el.matches(':focus-visible'))\"")
+            ->assertSeeHtml("x-on:blur=\"hold('focus', false)\"")
             ->assertSeeHtml('data-pb-soft="0"')
             ->assertSee(__('entries.pb.arm_note', ['what' => 'còn mục nên xem', 'button' => __('entries.publish')]))
             ->assertSee(__('entries.pb.arm_held', ['what' => 'còn mục nên xem']))
