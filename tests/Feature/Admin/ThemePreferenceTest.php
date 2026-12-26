@@ -8,6 +8,7 @@ use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Js;
@@ -304,6 +305,33 @@ it('draws the four text sizes and the looks as cards in the panel, telling it th
     expect((string) $this->actingAs($user->fresh())->get('http://a.test/admin')->getContent())->toContain('ownTextSize: true', "siteTextSize: 'lg'", '<meta name="bs-text-size" data-site="lg" data-own="1">');
 });
 
+it('puts the colours in one tab of the panel and the layout with the text size in the other', function (): void {
+    $dom = HTMLDocument::createFromString((string) $this->actingAs(prefMember())->get('http://a.test/admin')->assertOk()->getContent(), LIBXML_NOERROR);
+    $radios = function (string $pane) use ($dom): array {
+        $names = [];
+        foreach ($dom->querySelectorAll("#{$pane} input[type=radio], #{$pane} template") as $node) {
+            preg_match_all('/name="(ct-[a-z_]+)"/', $dom->saveHtml($node), $found);
+            $names = [...$names, ...$found[1]];
+        }
+
+        return array_values(array_unique($names));
+    };
+
+    expect($radios('cz-pane-color'))->toBe(['ct-scheme', 'ct-topbar', 'ct-sidebar', 'ct-sidebar_image'])
+        ->and($radios('cz-pane-layout'))->toBe(['ct-layout', 'ct-sidebar_size', 'ct-layout_width', 'ct-position'])
+        ->and($dom->querySelector('#cz-pane-layout [data-look-text-size]'))->not->toBeNull();
+
+    foreach (['color' => 'admin.look_tab_color', 'layout' => 'admin.look_tab_layout'] as $key => $words) {
+        $tab = $dom->querySelector("[role=tablist] #cz-tab-{$key}[role=tab]");
+        $pane = $dom->getElementById("cz-pane-{$key}");
+        expect(trim((string) $tab?->textContent))->toBe(__($words))
+            ->and($tab?->getAttribute('aria-controls'))->toBe("cz-pane-{$key}")
+            ->and($pane?->getAttribute('role'))->toBe('tabpanel')
+            ->and($pane?->getAttribute('aria-labelledby'))->toBe("cz-tab-{$key}")
+            ->and($pane?->getAttribute('x-show'))->toBe("tab === '{$key}'");
+    }
+});
+
 it('offers "back to the default" in My account only while the size in use is not the website\'s', function (): void {
     $user = prefMember();
     $user->preferences = ['theme' => ['text_size' => 'md']];
@@ -336,6 +364,8 @@ it('shows only the text size and the scheme in the console\'s panel', function (
 
     expect($html)->toContain('data-look-text-size', 'name="ct-scheme"', "siteTextSize: 'md'")
         ->not->toContain('name="ct-topbar"')->not->toContain('name="ct-sidebar"')->not->toContain(e(__('admin.look_note')))
+        // two choices need no tabs, and none may stay hidden behind one
+        ->not->toContain('cz-tab-')->not->toContain('x-show="tab === ')
         // no website here: the line under «Cỡ chữ» does not speak of one
         ->toContain(e(__('admin.theme_text_size_desc_platform')))->not->toContain(e(__('admin.theme_text_size_desc')));
 
