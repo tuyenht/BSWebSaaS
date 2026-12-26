@@ -153,6 +153,93 @@ test('a reset with nothing picked after it gives the website size back', async (
     assert.equal(store.ownTextSize, false);
 });
 
+/** The answers of the server from here on: each in turn is the usual one, or how that request fails. */
+const failing = async (turns, run) => {
+    const usual = globalThis.fetch;
+    globalThis.fetch = (...request) => (turns.shift() ?? usual)(...request);
+    try {
+        await run();
+    } finally {
+        globalThis.fetch = usual;
+    }
+};
+const FAILURES = {
+    'no network': async () => { throw new TypeError('Failed to fetch'); },
+    'a busy server': async () => ({ ok: false, status: 503 }),
+    'an expired session': async () => ({ ok: false, status: 419 }),
+    'the sign-in page for an answer': async () => ({ ok: true, status: 200, json: async () => JSON.parse('<!doctype html>') }),
+};
+
+for (const [how, failure] of Object.entries(FAILURES)) {
+    for (const reset of ['resetTextSize', 'reset']) {
+        test(`${reset} with ${how} leaves the look as it is and says so, until the next try`, async () => {
+            const store = page({ own: { text_size: 'xl' } });
+            await failing([failure], async () => {
+                store[reset]();
+                await done(store);
+            });
+            assert.deepEqual([store.resetFailed, store.state.text_size, html.dataset.textSize], [true, 'xl', 'xl']);
+
+            store[reset]();
+            assert.equal(store.resetFailed, false, 'the message goes with the next try');
+            await done(store);
+            assert.deepEqual([store.resetFailed, store.state.text_size, store.ownTextSize], [false, 'lg', false]);
+        });
+    }
+}
+
+test('a request that hangs is given up: every one carries a time limit', async () => {
+    const store = page({ own: { text_size: 'xl' } });
+    const usual = globalThis.fetch;
+    const limits = [];
+    const watched = (...request) => {
+        limits.push(request[1].signal instanceof AbortSignal);
+        return usual(...request);
+    };
+    await failing([watched, watched, watched], async () => {
+        store.set('text_size', 'xxl');
+        store.resetTextSize();
+        store.reset();
+        await done(store);
+    });
+    assert.deepEqual(limits, [true, true, true]);
+});
+
+test('of two resets pressed one after the other the last one decides', async () => {
+    const store = page({ own: { text_size: 'xl' } });
+    await failing([FAILURES['no network']], async () => {
+        store.reset();
+        store.reset();
+        await done(store);
+    });
+    assert.deepEqual([store.resetFailed, store.state.text_size], [false, 'lg']);
+});
+
+test('a choice made while a reset fails is saved, and the next choice takes the message away', async () => {
+    const store = page({ own: { text_size: 'xl' } });
+    await failing([FAILURES['no network']], async () => {
+        store.reset();
+        store.set('text_size', 'xxl');
+        await done(store);
+    });
+    assert.deepEqual([store.resetFailed, saved.text_size, store.state.text_size], [true, 'xxl', 'xxl']);
+
+    store.set('layout', 'horizontal');
+    assert.equal(store.resetFailed, false);
+    await done(store);
+});
+
+test('a save on its way when a reset fails is not sent a second time later', async () => {
+    const store = page();
+    const usual = globalThis.fetch;
+    await failing([(...request) => usual(...request), FAILURES['a busy server']], async () => {
+        store.set('text_size', 'xxl');
+        store.reset();
+        await done(store);
+    });
+    assert.deepEqual([store.resetFailed, saved.text_size, localStorage.getItem('bs-admin-theme-pending')], [true, 'xxl', null]);
+});
+
 test('"back to the default" has nothing to do while the size in use is the website\'s', () => {
     assert.equal(page().textSizeDiffers, false, 'no size of their own');
     assert.equal(page({ own: { text_size: 'lg' } }).textSizeDiffers, false, 'their own choice is the website size');

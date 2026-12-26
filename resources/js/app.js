@@ -373,6 +373,8 @@ async function postTheme(url, method, body) {
         method,
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token, Accept: 'application/json' },
         body: body ? JSON.stringify(body) : undefined,
+        // a network that hangs must not hold up the choices after this one
+        signal: AbortSignal.timeout(15000),
     });
     // an answer under this session counts for the session dialog (admin-session.js)
     window.bsSessionTouch?.(response);
@@ -395,9 +397,12 @@ document.addEventListener('alpine:init', () => {
         get textSizeDiffers() {
             return this.ownTextSize && this.state.text_size !== this.siteTextSize;
         },
+        // «Về mặc định» could not reach the server: the panel says so, until the next choice.
+        resetFailed: false,
         _queue: Promise.resolve(),
 
         set(field, value) {
+            this.resetFailed = false;
             const { axes } = themeConfig();
             const spec = axes[field];
             const auto = field === 'scheme' && value === 'auto';
@@ -480,7 +485,7 @@ document.addEventListener('alpine:init', () => {
         reset() {
             const { resetUrl } = themeConfig();
             localStorage.removeItem(THEME_PENDING_KEY);
-            this._enqueue(async () => {
+            this._enqueueReset(async () => {
                 const response = await postTheme(resetUrl, 'DELETE');
                 if (response.ok) {
                     const { attributes } = await response.json();
@@ -492,6 +497,7 @@ document.addEventListener('alpine:init', () => {
                     this._refold(size);
                     window.Livewire?.dispatch('admin-look-saved');
                 }
+                return response.ok;
             });
         },
 
@@ -501,7 +507,7 @@ document.addEventListener('alpine:init', () => {
             const pending = readPendingTheme();
             delete pending.text_size;
             writePendingTheme(pending);
-            this._enqueue(async () => {
+            this._enqueueReset(async () => {
                 const response = await postTheme(resetUrl, 'DELETE', { axis: 'text_size' });
                 if (response.ok) {
                     const { attributes } = await response.json();
@@ -516,6 +522,15 @@ document.addEventListener('alpine:init', () => {
                     this._read();
                     window.Livewire?.dispatch('admin-look-saved');
                 }
+                return response.ok;
+            });
+        },
+
+        // The screen changes only with the server's answer: without one the panel says so. The last reset decides.
+        _enqueueReset(task) {
+            this.resetFailed = false;
+            this._enqueue(async () => {
+                this.resetFailed = !(await task().catch(() => false));
             });
         },
 
