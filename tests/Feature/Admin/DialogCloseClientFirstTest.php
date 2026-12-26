@@ -78,7 +78,17 @@ it('keeps the opener of a dialog the server opens, though its button was turned 
 
     foreach ([$form, $question] as $html) {
         expect($html)->toContain('this.opener = window.bsOpener?.(this.$root)')
-            ->toContain('back.focus()'); // and it is given the focus back when the dialog closes
+            // and it is given the focus back when the dialog closes, once the focus trap has let go
+            ->toContain('window.bsFocusBack?.(this.$root, () => back)');
+    }
+});
+
+it('gives the focus back after the trap in every dialog that keeps its opener itself', function (): void {
+    $stale = (string) file_get_contents(app_path('Modules/Admin/resources/views/partials/stale-question.blade.php'));
+
+    foreach ([$stale, EntryEditor::REFUSAL_REFOCUS] as $data) {
+        expect($data)->toContain('window.bsFocusBack?.(this.$root, () => ')
+            ->not->toContain('.focus()'); // a focus of its own, while the trap is on, is pulled back into the dialog
     }
 });
 
