@@ -172,7 +172,7 @@ it('tells a member without the right whom to ask, and nothing about the orders',
 
     foreach ([CBS_URL, CBS_URL.'?tab=buyer', CBS_URL.'/orders/'.$code, CBS_URL.'/orders/NOSUCHCODE'] as $url) {
         $html = $this->actingAs($admin)->get($url)->assertOk()->getContent();
-        expect($html)->toContain('data-bl-locked')->toContain('Nhờ chủ website cấp quyền')->not->toContain('108.000')->not->toContain('role="tabpanel"');
+        expect($html)->toContain('data-bl-locked')->toContain('Nhờ chủ website cấp quyền')->not->toContain('108.000')->not->toContain('id="bl-view"');
     }
     foreach (['more', 'save', 'answer'] as $method) {
         cbsPage($admin, fn (Testable $page) => $page->call($method)->assertForbidden());
