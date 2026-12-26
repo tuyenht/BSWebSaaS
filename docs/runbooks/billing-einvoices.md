@@ -54,7 +54,8 @@ Before the switch:
 
 1. Record (step 3) every invoice already issued by hand on Bkav, replacements and adjustments included.
 2. List every `requested` invoice (the tab «Hóa đơn», which lists the failed originals with them, or on the database `select e.ulid, e.kind, c.code, e.created_at from einvoices e join billing_checkouts c on c.id = e.checkout_id where e.status = 'requested' order by e.created_at, e.id`) and look up each order code on Bkav. Every one left must be an invoice not yet issued on Bkav. None may be an invoice issued outside the app.
-3. Only then bind the API issuer.
+3. Change the code for the buyer, which today relies on the by-hand issuer. The console requests a replacement or an adjustment with the buyer of the invoice it is for, and staff correct that buyer on the request afterwards; an API issuer would issue it before they can. The two dialogs must send the buyer with the request (`RequestReplacement` and `RequestAdjustment` already take one), and `IssueEInvoiceJob` must compare the buyer it sent with the one on the locked row (`InvoiceSeen::buyer`) before it writes the answer.
+4. Only then bind the API issuer.
 
 ## Two invoices typed with each other's numbers
 

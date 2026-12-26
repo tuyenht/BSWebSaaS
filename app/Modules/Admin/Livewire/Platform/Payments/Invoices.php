@@ -622,11 +622,12 @@ final class Invoices extends Component
 
     /**
      * A row of the queue in the screen's words. `can`: what it offers: `issue` a requested invoice that may be
-     * issued now, `reissue` a failed one, `withdraw` a requested replacement or adjustment. A dialog open on it may find
+     * issued now, `reissue` a failed one, `withdraw` a requested replacement or adjustment. `info`: an adjustment that
+     * changes no amount. A dialog open on it may find
      * it issued or withdrawn meanwhile, and says so.
      *
      * @param  array{invoice: string, kind: string, status: string, code: string, amount_vnd: int, buyer_name: string, requested_at: string, paid_at: string, of: array{series: string, number: int}|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null, waiting: string|null}  $row
-     * @return array{ulid: string, kind: string, change: string, code: string, buyer: string, amount: string, waited: string, color: string, badge: string, why: string, can: array{issue: bool, reissue: bool, withdraw: bool}}
+     * @return array{ulid: string, kind: string, change: string, code: string, buyer: string, amount: string, waited: string, color: string, badge: string, why: string, info: bool, can: array{issue: bool, reissue: bool, withdraw: bool}}
      */
     public static function line(array $row, CarbonImmutable $now): array
     {
@@ -645,6 +646,7 @@ final class Invoices extends Component
             'color' => $color, 'badge' => __($badge),
             // what it waits for; what to do about it is said when the dialog refuses it
             'why' => $row['waiting'] === null ? '' : self::firstSentence((new InvoiceRefused($row['waiting']))->text()),
+            'info' => $row['kind'] === 'adjustment' && (int) $row['adjust_net_vnd'] === 0 && (int) $row['adjust_vat_vnd'] === 0,
             'can' => [
                 'issue' => $requested && $row['waiting'] === null,
                 'reissue' => $row['status'] === 'failed' && $row['kind'] === 'original',

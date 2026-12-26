@@ -5,6 +5,8 @@
     @if ($issuing && $invoice !== '')
         <div wire:key="inv-issue-{{ $invoice }}" class="flex flex-col gap-3.5">
             @include('admin::livewire.platform.payments.partials.invoice-about')
+            {{-- the request keeps the buyer of the invoice it adjusts until staff change it --}}
+            @if ($open['info'] ?? false)<p class="m-0 text-small text-text-muted">{{ __('admin.payments.inv_info_check') }}</p>@endif
 
             <div class="grid items-start gap-4 min-[600px]:grid-cols-2">
                 @include('admin::livewire.platform.payments.partials.field', ['id' => 'inv-series', 'model' => 'series', 'label' => __('admin.payments.inv_f_series'), 'mono' => true])

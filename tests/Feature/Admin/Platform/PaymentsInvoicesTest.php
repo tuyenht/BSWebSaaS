@@ -965,6 +965,20 @@ it('shows the whole buyer beside the number to enter, and records nothing for a 
     expect(pivStatus($ulid))->toBe('issued');
 });
 
+it('asks who enters the number of an adjustment of information only whether the buyer shown is the new one', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT');
+    $of = pivIssued($staff, $order);
+    $info = pivAdjustment($order, $of, 0, 0, 20);
+    pivTyped($staff, $info)->assertSee(__('admin.payments.inv_info_check'));
+    app(WithdrawInvoiceRequest::class)->handle($staff, $info, 'Nhập nhầm');
+    pivGroup($staff, Invoices::WITHDRAWN)->call('openIssue', $info)->assertSet('issuing', true)->assertSee(__('admin.payments.inv_info_check'));
+
+    // one that changes the amounts, the tax alone included, and an original are not asked
+    pivTyped($staff, pivAdjustment($order, $of, 0, 1_000, 10))->assertDontSee(__('admin.payments.inv_info_check'));
+    pivTyped($staff, pivInvoice(pivOrder('H4TR8WNA')))->assertDontSee(__('admin.payments.inv_info_check'));
+});
+
 it('puts right the buyer of an invoice that waits, by the fields and reasons of the customer\'s form', function (string $status): void {
     $staff = pivStaff();
     $ulid = pivInvoice(pivOrder('H4TR8WNA'), 5, $status, buyer: 'Nguyễn Minh Thư', email: 'minhthu.ng@gmail.test');
