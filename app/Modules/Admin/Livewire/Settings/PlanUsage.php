@@ -33,9 +33,10 @@ use Throwable;
  * figure and no id ever travels in the page's state.
  *
  * settings.manage on every request. How many trial websites the customer has is shown only to who may read
- * its billing (CustomerBillingPolicy). The prices are the public list prices of the plans on sale; what the
- * customer pays or paid is not read. The AI words are the customer's, shared by its websites: the screen
- * gives that total, and «30 ngày qua» is the current website's alone, never another's.
+ * its billing (CustomerBillingPolicy); only they are led to another plan or to more words, anyone else is told
+ * whom to ask. The prices are the public list prices of the plans on sale; what the customer pays or paid is
+ * not read. The AI words are the customer's, shared by its websites: the screen gives that total, and «30 ngày
+ * qua» is the current website's alone, never another's.
  *
  * What the words were spent on is read after the first paint (load()), so the meters never wait for it. Each
  * block is read on its own: one that cannot be read says so with «Tải lại» and the others stand.
@@ -186,8 +187,9 @@ final class PlanUsage extends Component
      * gives, null when none sells a year. `open`: some plan can be asked for now, not only «Sắp có» ones and
      * the free one, which has nothing to ask for.
      *
-     * The website's own plan has no price here: the list price is what a new buyer pays, and this customer
-     * may renew at another. The yearly saving is likewise counted on the plans whose price is printed.
+     * The website's own plan has no price here, unless it is the free one: the list price is what a new buyer
+     * pays, and this customer may renew at another. The yearly saving is likewise counted on the plans whose
+     * price is printed.
      *
      * @param  list<PlanOnSale>  $plans
      * @return array{off: int|null, months: int|null, open: bool, plans: list<array{name: string, fit: string, words: string|null, images: string|null, price: string|null, price_year: string|null, total_year: string|null, taxed: bool, free: bool, soon: bool, current: bool}>}

@@ -97,6 +97,31 @@ function iplOwn(int $siteId, bool $on): void
     app()->forgetScopedInstances();
 }
 
+/** Website $siteId's own value for sending from the server (no plan involved). */
+function iplOwnServer(int $siteId, bool $on): void
+{
+    app(Tenancy::class)->enter($siteId, fn () => SiteFeature::query()->updateOrCreate(['feature_key' => SiteIntegrations::FEATURE_SERVER_SIDE], ['value' => $on]));
+    app()->forgetScopedInstances();
+}
+
+/** The page's strip for a plan without the tools. */
+function iplStrip(string $html): string
+{
+    $from = (int) strpos($html, 'data-state="plan-paused"');
+    $to = strpos($html, e(__('admin.int.hero_title')), $from);
+    expect($from)->toBeGreaterThan(0)->and($to)->toBeGreaterThan($from);
+
+    return substr($html, $from, (int) $to - $from);
+}
+
+/** The switch on the page that names $reason as its explanation. */
+function iplServerSwitch(string $html, string $reason): string
+{
+    expect(preg_match('/<button[^>]*aria-describedby="'.$reason.'"[^>]*>/', $html, $found))->toBe(1);
+
+    return $found[0];
+}
+
 /** Google Analytics switched on for $siteId as the screen stores it, written straight to the tables. */
 function iplStored(int $siteId): void
 {
@@ -557,12 +582,78 @@ it('offers the higher plan to the owner while the platform invites upgrades, and
     app(Tenancy::class)->enter(1, function () use ($owner, $admin, $invites): void {
         $page = Livewire::actingAs($owner)->test(IntegrationsSettings::class)
             ->assertSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-plan-ask');
-        $invites ? $page->assertSeeHtml('data-plan-lock-cta') : $page->assertDontSeeHtml('data-plan-lock-cta');
+        // the strip's own button; the locked server switch under it, tested below, has one too
+        expect(str_contains(iplStrip($page->html()), 'data-plan-lock-cta'))->toBe($invites)
+            ->and($page->html())->toContain('data-server-lock');
 
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->assertSeeHtml('data-state="plan-paused"')->assertSeeHtml('data-plan-ask')->assertDontSeeHtml('data-plan-lock-cta');
     });
 })->with([true, false]);
+
+it('locks the server switch on a plan with the tools but not the sending from the server, and says why under it', function (bool $invites): void {
+    iplOwn(1, true);
+    iplOwnServer(1, false);
+    config(['support.mailbox' => 'support@example.test']);
+    app(UpgradeInvitation::class)->set($invites);
+    $owner = blockLibraryUser(1, 'owner');
+    $admin = iplAdmin(1);
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $admin, $invites): void {
+        $page = Livewire::actingAs($owner)->test(IntegrationsSettings::class)
+            ->assertDontSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-server-ask')
+            ->assertSee(__('admin.int.server_locked'));
+        $invites ? $page->assertSeeHtml('data-plan-lock-cta') : $page->assertDontSeeHtml('data-plan-lock-cta');
+
+        // both places that draw the switch: nothing to press, read as locked, and tied to its reason
+        foreach (['int-server-lock', 'int-server-row-lock'] as $reason) {
+            $switch = iplServerSwitch($page->html(), $reason);
+            expect($switch)->toContain('aria-disabled="true"')->toContain('aria-checked="false"')->not->toContain('wire:click')
+                ->and(substr_count($page->html(), 'id="'.$reason.'"'))->toBe(1);
+        }
+
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->assertSeeHtml('data-server-ask')->assertSee('Muốn bật, nhờ chủ website nâng gói.')->assertDontSeeHtml('data-plan-lock-cta');
+    });
+})->with([true, false]);
+
+it('advises the server switch for a heavy page only on a plan that has it', function (bool $has): void {
+    iplOwn(1, true);
+    iplOwnServer(1, $has);
+    $admin = iplAdmin(1);
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $has): void {
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class);
+        foreach (['ga4', 'gads', 'linkedin', 'x_ads', 'reddit', 'pinterest', 'snapchat'] as $tool) {
+            $page->call('toggle', $tool);
+        }
+        $board = $page->viewData('board');
+        $server = explode(':kb', trans('admin.int.cwv_over_server'))[0];
+        expect($board['kb'])->toBeGreaterThan(30);
+        $has ? expect($board['hint'])->toStartWith($server)->not->toBe(__('admin.int.cwv_over_fc'))
+            : expect($board['hint'])->toBe(__('admin.int.cwv_over_fc'));
+    });
+})->with([true, false]);
+
+it('leaves the server switch open on a plan that has it, and to be switched off on a plan that lost it', function (): void {
+    iplOwn(1, true);
+    iplOwnServer(1, true);
+    $admin = iplAdmin(1);
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->assertDontSeeHtml('data-server-lock')->assertSeeHtml('wire:click="toggleServerSide"')
+            ->call('toggleServerSide')->call('save')->assertHasNoErrors();
+    });
+
+    iplOwnServer(1, false);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertSet('serverSide', true)
+            ->assertDontSeeHtml('data-server-lock')->assertSeeHtml('wire:click="toggleServerSide"')
+            ->call('toggleServerSide')->assertSet('serverSide', false)
+            ->assertSeeHtml('data-server-lock')->assertDontSeeHtml('wire:click="toggleServerSide"');
+    });
+});
 
 it('changes nothing on the page of a plan with the tools, and reads the plan with the settings it opens with', function (): void {
     iplTrialAndPaid();
@@ -586,7 +677,7 @@ it('changes nothing on the page of a plan with the tools, and reads the plan wit
             ->and($page->viewData('board')['kb'])->toBeGreaterThan(0);
 
         // the plan's answer rides the one statement that reads the two settings the page opens with
-        expect(array_values(array_filter($queries, fn (string $sql): bool => str_contains($sql, 'from "site_settings"') && str_contains($sql, 'integrations_allowed'))))->not->toBe([])
+        expect(array_values(array_filter($queries, fn (string $sql): bool => str_contains($sql, 'from "site_settings"') && str_contains($sql, 'integrations_allowed') && str_contains($sql, 'server_side_allowed'))))->not->toBe([])
             ->and(count($queries))->toBeLessThanOrEqual(IPL_PAGE_QUERIES);
     });
 });

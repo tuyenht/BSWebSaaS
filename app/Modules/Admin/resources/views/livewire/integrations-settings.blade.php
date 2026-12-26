@@ -423,8 +423,12 @@
                                     <p class="mt-1 text-caption leading-normal text-text-muted">{{ __('admin.int.server_desc') }}</p>
                                 </div>
                                 <x-bs-admin::switch :checked="$serverSide" wire:click="toggleServerSide" data-jump-focus
+                                    :locked="$serverLocked" :aria-describedby="$serverLocked ? 'int-server-lock' : null"
                                     aria-label="{{ __('admin.int.server_title') }}" title="{{ __('admin.int.server_title') }}" />
                             </div>
+                            @if ($serverLocked)
+                                @include('admin::livewire.integrations.server-lock', ['id' => 'int-server-lock'])
+                            @endif
                             <div x-show="info === me" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.server_about') }}</div>
                         </div>
 

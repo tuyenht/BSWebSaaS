@@ -66,6 +66,21 @@ it('lets a screen mark a switch it keeps clickable to explain a lock', function 
         ->and($button->hasAttribute('disabled'))->toBeFalse();
 });
 
+it('keeps a locked switch in the keyboard order, dimmed, and sends no click', function (): void {
+    $blade = '<x-bs-admin::switch :checked="false" :locked="$locked" wire:click="toggle" aria-describedby="why" />';
+    $locked = switchComponentButton($blade, ['locked' => true]);
+    $open = switchComponentButton($blade, ['locked' => false]);
+
+    expect($locked->getAttribute('aria-disabled'))->toBe('true')
+        ->and($locked->hasAttribute('disabled'))->toBeFalse()
+        ->and($locked->hasAttribute('wire:click'))->toBeFalse()
+        ->and($locked->getAttribute('aria-describedby'))->toBe('why')
+        ->and($locked->getAttribute('class'))->toBe('switch hit-area aria-disabled:cursor-not-allowed aria-disabled:opacity-60')
+        ->and($open->hasAttribute('aria-disabled'))->toBeFalse()
+        ->and($open->getAttribute('wire:click'))->toBe('toggle')
+        ->and($open->getAttribute('class'))->toBe('switch hit-area');
+});
+
 it('writes the lock once when the screen marks a locked switch itself', function (): void {
     $html = Blade::render('<x-bs-admin::switch :disabled="true" aria-disabled="true" />');
 
