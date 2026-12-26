@@ -2,12 +2,14 @@
 
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Js;
@@ -289,11 +291,11 @@ it('draws the four text sizes and the looks as cards in the panel, telling it th
             ['light', __('admin.theme_light')], ['dark', __('admin.theme_dark')], ['auto', __('admin.account.scheme_auto')],
         ]))
         ->toContain('name="ct-layout_width"', 'name="ct-position"', 'name="ct-sidebar_size"', 'name="ct-sidebar"', 'name="ct-sidebar_image"', 'name="ct-topbar"')
-        ->toContain(e(__('admin.look_note')), e(__('admin.look_done')), 'ownTextSize: false', "siteTextSize: 'lg'", 'data-look-meta')
+        ->toContain(e(__('admin.look_sub')), e(__('admin.look_done')), 'ownTextSize: false', "siteTextSize: 'lg'", 'data-look-meta')
         // only the size in use differing from the website's shows the button, not merely having one's own
         ->toContain('x-show="$store.adminTheme.textSizeDiffers"', '<meta name="bs-text-size" data-site="lg" data-own="0">')
         // two buttons read «Về mặc định»: the one under the size is described by its heading, the footer's says more
-        ->toContain('aria-describedby="ct-fs-h"', 'aria-label="'.e(__('admin.look_reset_all')).'"', e(__('admin.theme_text_size_desc')))
+        ->toContain('aria-describedby="ct-fs-h"', 'aria-label="'.e(__('admin.look_reset_all')).'"')
         // the account menu names a size other than the usual one, never whose choice it is
         ->and(Str::betweenFirst($html, 'data-look-meta', '</span>'))->toContain('state.text_size')->not->toContain('ownTextSize');
 
@@ -302,6 +304,44 @@ it('draws the four text sizes and the looks as cards in the panel, telling it th
     $user->save();
 
     expect((string) $this->actingAs($user->fresh())->get('http://a.test/admin')->getContent())->toContain('ownTextSize: true', "siteTextSize: 'lg'", '<meta name="bs-text-size" data-site="lg" data-own="1">');
+});
+
+it('puts the colours in one tab of the panel and the layout with the text size in the other', function (): void {
+    $dom = HTMLDocument::createFromString((string) $this->actingAs(prefMember())->get('http://a.test/admin')->assertOk()->getContent(), LIBXML_NOERROR);
+    $radios = function (string $pane) use ($dom): array {
+        $names = [];
+        foreach ($dom->querySelectorAll("#{$pane} input[type=radio], #{$pane} template") as $node) {
+            preg_match_all('/name="(ct-[a-z_]+)"/', $dom->saveHtml($node), $found);
+            $names = [...$names, ...$found[1]];
+        }
+
+        return array_values(array_unique($names));
+    };
+
+    expect($radios('cz-pane-color'))->toBe(['ct-scheme', 'ct-topbar', 'ct-sidebar', 'ct-sidebar_image'])
+        ->and($radios('cz-pane-layout'))->toBe(['ct-layout', 'ct-sidebar_size', 'ct-layout_width', 'ct-position'])
+        ->and($dom->querySelector('#cz-pane-layout [data-look-text-size]'))->not->toBeNull();
+
+    // the choices drawn side by side offer every value the axis has, each setting its own
+    foreach (['sidebar_size', 'layout_width', 'position'] as $axis) {
+        $values = [];
+        foreach ($dom->querySelectorAll("input[name=ct-{$axis}]") as $radio) {
+            $values[] = $value = (string) $radio->getAttribute('value');
+            expect($radio->getAttribute('@change'))->toBe("\$store.adminTheme.set('{$axis}', '{$value}')")
+                ->and($radio->getAttribute(':checked'))->toBe("\$store.adminTheme.state.{$axis} === '{$value}'");
+        }
+        expect($values)->toBe(AdminChromeResolver::FIELDS[$axis]);
+    }
+
+    foreach (['color' => 'admin.look_tab_color', 'layout' => 'admin.look_tab_layout'] as $key => $words) {
+        $tab = $dom->querySelector("[role=tablist] #cz-tab-{$key}[role=tab]");
+        $pane = $dom->getElementById("cz-pane-{$key}");
+        expect(trim((string) $tab?->textContent))->toBe(__($words))
+            ->and($tab?->getAttribute('aria-controls'))->toBe("cz-pane-{$key}")
+            ->and($pane?->getAttribute('role'))->toBe('tabpanel')
+            ->and($pane?->getAttribute('aria-labelledby'))->toBe("cz-tab-{$key}")
+            ->and($pane?->getAttribute('x-show'))->toBe("tab === '{$key}'");
+    }
 });
 
 it('offers "back to the default" in My account only while the size in use is not the website\'s', function (): void {
@@ -335,9 +375,10 @@ it('shows only the text size and the scheme in the console\'s panel', function (
     $html = (string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent();
 
     expect($html)->toContain('data-look-text-size', 'name="ct-scheme"', "siteTextSize: 'md'")
-        ->not->toContain('name="ct-topbar"')->not->toContain('name="ct-sidebar"')->not->toContain(e(__('admin.look_note')))
-        // no website here: the line under «Cỡ chữ» does not speak of one
-        ->toContain(e(__('admin.theme_text_size_desc_platform')))->not->toContain(e(__('admin.theme_text_size_desc')));
+        ->not->toContain('name="ct-topbar"')->not->toContain('name="ct-sidebar"')
+        // two choices need no tabs, and none may stay hidden behind one
+        ->not->toContain('cz-tab-')->not->toContain('x-show="tab === ')
+        ->toContain(e(__('admin.look_sub')));
 
     $this->actingAs($operator->fresh())->postJson("http://{$host}/theme-preference", ['text_size' => 'xl', 'scheme' => 'auto'])
         ->assertOk()->assertJsonPath('attributes.data-text-size', 'xl')->assertJsonPath('attributes.data-scheme-auto', 'true');
