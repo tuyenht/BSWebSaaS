@@ -262,10 +262,23 @@ trait ChecksAiDraft
         if (! $this->brought) {
             $this->bring();
         }
-        $fixes = $this->checkView()['fixes'] ?? null;
-        if ($this->ask === 'close' && ($this->inserted !== [] || $this->inPage) && ($fixes === null || (! $fixes['coming'] && ! self::isRunning($fixes['status'])))) {
+        if (! $this->isAtRest()) {
+            return;
+        }
+        if (in_array($this->notice, [__('entries.ai_check.insert_running'), __('entries.ai_check.insert_coming')], true)) {
+            $this->say('');
+        }
+        if ($this->ask === 'close' && ($this->inserted !== [] || $this->inPage)) {
             $this->closeQuestion();
         }
+    }
+
+    /** Whether no fix of the draft is at work and no part of one is still to come. */
+    private function isAtRest(): bool
+    {
+        $fixes = $this->checkView()['fixes'] ?? null;
+
+        return $fixes === null || (! $fixes['coming'] && ! self::isRunning($fixes['status']));
     }
 
     /** Whether the draft holds all that was paid for it, so that it may go into the post; if not, why is said. */
@@ -317,8 +330,7 @@ trait ChecksAiDraft
         $this->polled = $polled;
         $wasBusy = ($this->checked['busy'] ?? '') !== '';
         $this->bring();
-        $fixes = $this->checkView()['fixes'] ?? null;
-        if ($wasBusy && ($fixes === null || (! $fixes['coming'] && ! self::isRunning($fixes['status'])))) {
+        if ($wasBusy && $this->isAtRest()) {
             $this->say('');   // «not while AI is fixing» no longer holds
         }
     }

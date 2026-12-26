@@ -425,9 +425,38 @@ it('brings the paid texts at whatever is pressed first after the run ended, and 
     eackOn(fn () => $panel->dispatch('ai-writer-inserted', no: $sent['no'], done: ['title', 'excerpt', 'body'], kept: [], same: []));
     eackCall($panel, 'goTo', 'check');
     eackPress($panel, 'fix', 'short_sentences');
+    eackCall($panel, 'insert')->assertSet('notice', __('entries.ai_check.insert_running'));
     eackWork();
 
-    eackCall($panel, 'runStep', $panel->get('seen'), 'close')->assertSet('shown', true)->assertSet('ask', '')->assertSeeHtml('data-aw-fixes="done"');
+    // what was refused because of the fix is not said any more either
+    eackCall($panel, 'runStep', $panel->get('seen'), 'close')->assertSet('shown', true)->assertSet('ask', '')->assertSet('notice', '')->assertSeeHtml('data-aw-fixes="done"');
+    expect(eackTexts()[0])->toStartWith('mới');
+});
+
+it('takes the closing question back when the fix ends without a text and the parts are in the post', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    eackCall($panel, 'insert');
+    $sent = collect($panel->effects['dispatches'])->firstWhere('name', 'ai-writer-insert')['params'];
+    eackOn(fn () => $panel->dispatch('ai-writer-inserted', no: $sent['no'], done: ['title', 'excerpt', 'body'], kept: [], same: []));
+    eackCall($panel, 'goTo', 'check');
+    eackPress($panel, 'fix', 'short_sentences');
+    eackCall($panel, 'runStep', $panel->get('seen'), 'close')->assertSet('ask', 'close');
+    DB::connection('pgsql_admin')->table('ai_text_runs')->update(['status' => 'failed', 'error_code' => 'answer', 'step_started_at' => null]);
+
+    eackCall($panel, 'poll')->assertSet('shown', true)->assertSet('ask', '')->assertSeeHtml('data-aw-fixes="failed"')->assertSeeHtml('data-aw-main="close"');
+});
+
+it('brings the texts of a fix that ended just before a row was written anew, once that row is there', function (): void {
+    $draft = eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    eackPress($panel, 'fix', 'short_sentences');
+    eackWork();
+    eackCall($panel, 'rewrite', 1, $panel->get('seen'));
+    expect($panel->get('seen')['status'])->not->toBe('done')->and(eackTexts()[0])->not->toStartWith('mới');
+
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['status' => 'done', 'step' => 'finish', 'step_started_at' => null]);
+    eackCall($panel, 'poll')->assertDontSeeHtml('data-aw-waiting');
     expect(eackTexts()[0])->toStartWith('mới');
 });
 

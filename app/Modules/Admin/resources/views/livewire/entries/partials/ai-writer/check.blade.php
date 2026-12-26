@@ -22,7 +22,7 @@
     $bar = 'flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-2.5';
     $h3 = 'm-0 min-w-0 flex-1 basis-40 text-small font-semibold text-text-strong';
 @endphp
-<section data-aw-score aria-labelledby="aw-l-score" class="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-3.5">
+<section data-aw-score data-aw-keep tabindex="-1" aria-labelledby="aw-l-score" class="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-3.5">
     <span title="{{ $t('average_tip') }}" @class(['flex size-[calc(3.25rem+var(--user-text-boost))] shrink-0 items-center justify-center rounded-full text-body font-bold tabular-nums', 'bg-surface-hover text-text-muted' => $average === null, 'bg-success-soft text-success-text' => $average !== null && $average >= $least, 'bg-warning-soft text-warning-text' => $average !== null && $average < $least && $average >= 8, 'bg-danger-soft text-danger-text' => $average !== null && $average < 8])><span aria-hidden="true">{{ $average === null ? '…' : number_format($average, 1) }}</span><span class="sr-only">{{ $average === null ? $t('score_none') : $t('average', ['score' => number_format($average, 1)]) }}</span></span>
     <div class="flex min-w-0 flex-[1_1_13.75rem] flex-col gap-0.5">
         <h3 id="aw-l-score" class="m-0 text-body font-semibold text-text-strong">{{ $head }}</h3>

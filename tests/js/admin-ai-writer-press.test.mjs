@@ -295,12 +295,15 @@ test('closing asks about texts nobody put in, not when the page holds them, and 
     }
 });
 
-test('a redraw that takes the pressed button away leaves the focus at the row it was pressed in', (t) => {
+test('a redraw that takes the pressed button away leaves the focus at its row, never on a button there', (t) => {
+    assert.ok(root.includes('x-on:click.capture="keep($event.target)"'));
+    assert.ok(root.includes('x-on:focusin="keep($event.target); land()"'));
     const went = [];
-    const button = { focus: () => went.push('button') };
     const step = { focus: () => went.push('step') };
-    const rowWith = (found, isConnected = true) => ({ isConnected, marks: [], querySelector: () => found, setAttribute(name) { this.marks.push(name); }, focus: () => went.push('row') });
-    const body = { closest: () => null };
+    const paid = { focus: () => went.push('paid') };
+    const row = { isConnected: true, querySelector: () => paid, focus: () => went.push('row') };
+    const at = (found) => ({ closest: (what) => (what === '[data-aw-keep]' ? found : null) });
+    const body = at(null);
     const before = globalThis.document;
     globalThis.document = { body, activeElement: body };
     t.after(() => { globalThis.document = before; });
@@ -308,17 +311,15 @@ test('a redraw that takes the pressed button away leaves the focus at the row it
     Object.assign($wire, { shown: true, ask: '' });
     data.$root = { querySelector: () => step };
 
-    data.row = rowWith(button);
+    data.keep(at(row));
     data.refocus();
-    data.row = rowWith(null); // nothing left to press in it: the row itself takes the focus
+    row.isConnected = false; // the row went too
     data.refocus();
-    assert.deepEqual(data.row.marks, ['tabindex']);
-    data.row = rowWith(button, false); // the row went too
+    row.isConnected = true;
+    data.keep(at(null)); // pressed outside every row since
     data.refocus();
-    data.row = null;
+    data.keep(at(row));
+    globalThis.document.activeElement = at(null); // the focus is somewhere: left alone
     data.refocus();
-    globalThis.document.activeElement = { closest: () => null }; // the focus is somewhere: left alone
-    data.row = rowWith(button);
-    data.refocus();
-    assert.deepEqual(went, ['button', 'row', 'step', 'step']);
+    assert.deepEqual(went, ['row', 'step', 'step']);
 });

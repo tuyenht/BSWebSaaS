@@ -10,7 +10,7 @@
 @endphp
 @include('admin::livewire.entries.partials.ai-writer.check-run')
 @if ($check['lines'] !== [])
-    <section data-aw-lines aria-labelledby="aw-l-lines" class="overflow-hidden rounded-lg border border-border bg-surface">
+    <section data-aw-lines data-aw-keep tabindex="-1" aria-labelledby="aw-l-lines" class="overflow-hidden rounded-lg border border-border bg-surface">
         <div class="flex items-center gap-2.5 border-b border-border px-3 py-2.5">
             <span aria-hidden="true" title="{{ $t($bad > 0 ? 'lines_count_tip' : 'lines_clean') }}" @class(['flex size-[calc(2.375rem+var(--user-text-boost))] shrink-0 items-center justify-center rounded-full text-small font-bold', 'bg-warning-soft text-warning-text' => $bad > 0, 'bg-success-soft text-success-text' => $bad === 0])>@if ($bad > 0){{ $bad }}@else<x-bs-admin::icon name="ri-check" :class="$sm" />@endif</span>
             <div class="flex min-w-0 flex-col">
@@ -29,7 +29,7 @@
         <ul class="m-0 flex list-none flex-col divide-y divide-border p-0">
             @foreach ($check['lines'] as $one)
                 @php([$glyph, $ink] = match ($one['state']) { 'ok', 'fixed' => $tone['ok'], 'low', 'fixed_low' => $tone['low'], default => ['ri-information', 'text-text-muted'] })
-                <li wire:key="aw-line-{{ $one['key'] }}" data-aw-line="{{ $one['key'] }}" data-aw-is="{{ $one['state'] }}" class="flex items-start gap-2 px-3 py-2.5">
+                <li wire:key="aw-line-{{ $one['key'] }}" data-aw-keep tabindex="-1" data-aw-line="{{ $one['key'] }}" data-aw-is="{{ $one['state'] }}" class="flex items-start gap-2 px-3 py-2.5">
                     <x-bs-admin::icon :name="$glyph" :class="$sm.' mt-0.5 '.$ink" />
                     <div class="flex min-w-0 flex-1 flex-col gap-1 [overflow-wrap:anywhere]">
                         <span class="text-caption text-text"><span class="sr-only">{{ $one['label'] }}: </span>{{ $one['said'] }}</span>

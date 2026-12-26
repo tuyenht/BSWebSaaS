@@ -323,6 +323,7 @@ class AiPostWriter extends Component
         if (AiPostDrafts::state($view) !== $seen) {
             $step = $this->step;
             $this->show($view);
+            $this->bring();   // a fix may have ended just before the draft was written on
             $parted = AiPostDrafts::parted($seen, $view);
             // a step that ended is what the person waits for: said only when it takes them off the outline
             $this->say($parted === 'landed' && $this->step === $step ? '' : AiPostDrafts::sentence($parted));
