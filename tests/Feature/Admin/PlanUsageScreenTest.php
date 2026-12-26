@@ -483,6 +483,15 @@ it('marks a limit from 80 %, when full, past it, and when the plan gives none', 
     'none in the plan, some used' => [0, 5, ['5 MB / 0 MB', 'Không có trong gói', 'width: 100%']],
 ]);
 
+it('says in words that the plan sets no limit', function (): void {
+    pusPlan(['media.storage_mb' => FeatureRegistry::LIMIT_MAX, 'locales.max' => FeatureRegistry::LIMIT_MAX]);
+    pusOwn(1, ['locales.gift' => 2]);
+
+    $html = pusHtml(pusMember());
+    expect(pusLimit($html, 'storage')[0])->toEndWith(' / Không giới hạn')
+        ->and(pusLimit($html, 'locales')[0])->toBe('1 / Không giới hạn');
+});
+
 it('counts languages against the plan’s, bought and given ones, and a domain with and without www once', function (): void {
     pusPlan(['locales.max' => 2, 'custom_domains.max' => 3]);
     pusLocales(1, ['en', 'ja']);

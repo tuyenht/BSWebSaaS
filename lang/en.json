@@ -11786,6 +11786,7 @@
     "admin.psites.wz_plan_free": "Free",
     "admin.psites.wz_plan_price": ":price ₫/month",
     "admin.psites.wz_plan_sites": "up to :n websites",
+    "admin.psites.wz_plan_sites_any": "unlimited websites",
     "admin.psites.wz_type_desc": "Company introduction, news, products, contact",
     "admin.psites.wz_type_why": "The website type decides which modules and role groups start switched on. Add types in Platform › Website types.",
     "admin.psites.wz_name_h": "Name and temporary address",

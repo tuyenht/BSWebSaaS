@@ -69,8 +69,9 @@
                 $mine = ! $row['wide'] && $row['own'] !== null;
                 $mayEdit = $may[$row['key']] ?? false;
                 // what the customer pays for is never set by hand, whoever is signed in
-                $locked = ! $mayEdit || FeatureRegistry::bought($row['key']);
-                $rowToast = $lockToast($mayEdit ? __('admin.psites.feat_err_bought_only') : $lockWhy);
+                $bought = FeatureRegistry::bought($row['key']);
+                $locked = ! $mayEdit || $bought;
+                $rowToast = $lockToast($bought ? __('admin.psites.feat_err_bought_only') : $lockWhy);
             @endphp
             <div wire:key="sf-{{ $row['key'] }}" class="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-3 last:border-b-0">
                 <div class="min-w-0 flex-[1_1_16.25rem]">

@@ -11786,6 +11786,7 @@
     "admin.psites.wz_plan_free": "Miễn phí",
     "admin.psites.wz_plan_price": ":price ₫/tháng",
     "admin.psites.wz_plan_sites": "tối đa :n website",
+    "admin.psites.wz_plan_sites_any": "không giới hạn website",
     "admin.psites.wz_type_desc": "Giới thiệu doanh nghiệp, tin tức, sản phẩm, liên hệ",
     "admin.psites.wz_type_why": "Loại website quyết định module và nhóm quyền bật sẵn. Thêm loại ở Nền tảng › Loại website.",
     "admin.psites.wz_name_h": "Tên và địa chỉ tạm",

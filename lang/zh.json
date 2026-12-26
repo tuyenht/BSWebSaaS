@@ -11786,6 +11786,7 @@
     "admin.psites.wz_plan_free": "免费",
     "admin.psites.wz_plan_price": ":price ₫/月",
     "admin.psites.wz_plan_sites": "最多 :n 个网站",
+    "admin.psites.wz_plan_sites_any": "网站数量不限",
     "admin.psites.wz_type_desc": "企业介绍、新闻、产品、联系",
     "admin.psites.wz_type_why": "网站类型决定默认开启的模块和权限组。在 平台 › 网站类型 中添加类型。",
     "admin.psites.wz_name_h": "名称和临时地址",

@@ -11786,6 +11786,7 @@
     "admin.psites.wz_plan_free": "無料",
     "admin.psites.wz_plan_price": ":price ₫/月",
     "admin.psites.wz_plan_sites": "ウェブサイト最大 :n 件",
+    "admin.psites.wz_plan_sites_any": "ウェブサイト数は無制限",
     "admin.psites.wz_type_desc": "会社紹介、ニュース、製品、お問い合わせ",
     "admin.psites.wz_type_why": "ウェブサイトの種類によって、最初から有効になるモジュールと権限グループが決まります。種類はプラットフォーム › ウェブサイトの種類で追加します。",
     "admin.psites.wz_name_h": "名前と仮アドレス",

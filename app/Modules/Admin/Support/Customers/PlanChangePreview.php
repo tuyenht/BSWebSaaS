@@ -83,7 +83,7 @@ final readonly class PlanChangePreview
                 $feature['kind'] === 'boolean' => $b === FeatureRegistry::restricts($key) ? 'lose' : 'add',
                 default => (int) $b > (int) $a ? 'up' : 'down',
             };
-            $rows[] = ['key' => $key, 'name' => $feature['name'], 'from' => self::format($key, $a), 'to' => self::format($key, $b), 'change' => $change];
+            $rows[] = ['key' => $key, 'name' => PlanFeatureText::name($key), 'from' => self::format($key, $a), 'to' => self::format($key, $b), 'change' => $change];
         }
 
         return $rows;

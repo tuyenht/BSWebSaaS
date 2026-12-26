@@ -157,10 +157,10 @@ final class PlanFeatureText
         return $see ?? self::name($key).': '.self::value($key, $value);
     }
 
-    /** The word for the largest number a limit takes, which stands for having none; null for any other number. */
+    /** The word for the largest number a limit takes, which stands for having none (a sum may pass it); null for a smaller one. */
     public static function noLimit(string $key, int $value): ?string
     {
-        return $value === FeatureRegistry::LIMIT_MAX ? Cast::string(__($key === 'trial.ads_after_days' ? 'admin.plans_value_never' : 'admin.plans_value_unlimited')) : null;
+        return $value >= FeatureRegistry::LIMIT_MAX ? Cast::string(__($key === 'trial.ads_after_days' ? 'admin.plans_value_never' : 'admin.plans_value_unlimited')) : null;
     }
 
     public static function number(int $n): string
