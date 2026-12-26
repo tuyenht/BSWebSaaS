@@ -43,8 +43,8 @@ final class SvgIconCheck
     private const int MAX_DEPTH = 32;
 
     /**
-     * How far a shape may reach, in smaller sides of the picture; real exports stay within a few dozen. A long
-     * picture that fills a square is enlarged by its ratio, so the ratio takes its part of this.
+     * How far a shape may reach, in smaller sides of the picture; real exports stay within a few dozen. A view
+     * box shaped unlike the size it is drawn at may be enlarged by the difference, which takes its part of this.
      */
     private const float REACH = 1_000.0;
 
@@ -53,7 +53,7 @@ final class SvgIconCheck
 
     private const int CLIP_CHARACTERS = 4_000;
 
-    /** How much cutting a file may ask for: its clip paths' characters (and CLIP_SHAPE for each shape), times the elements cut. */
+    /** How much cutting a file may ask for: its clip paths' characters (and CLIP_SHAPE for each shape), times the shapes cut. */
     private const int CLIP_WORK = 20_000;
 
     /** What a shape of a clip path counts for beside its characters. */
@@ -189,10 +189,10 @@ final class SvgIconCheck
         // the widest line named anywhere, and the largest scale a shape is drawn at
         $line = 1.0;   // also where none is named
         $shapeScale = 0.0;
-        /** @var list<array{0: Element, 1: int, 2: bool, 3: float, 4: float}> $left each with its level, whether a clip path holds it, and the scale and shift above it */
-        $left = [[$root, 1, false, 1.0, 0.0]];
+        /** @var list<array{0: Element, 1: int, 2: bool, 3: float, 4: float, 5: int}> $left each with its level, whether a clip path holds it, the scale and shift above it, and how many clip paths cut it */
+        $left = [[$root, 1, false, 1.0, 0.0, 0]];
         while (($next = array_pop($left)) !== null) {
-            [$element, $depth, $clipping, $scale, $shift] = $next;
+            [$element, $depth, $clipping, $scale, $shift, $cuts] = $next;
             $name = $element->localName;
             if (++$elements > self::MAX_ELEMENTS || $depth > self::MAX_DEPTH || $element->namespaceURI !== self::SVG_NS
                 || ($element->prefix ?? '') !== '' || ! in_array($name, self::ELEMENTS, true) || ($name === 'svg' && $element !== $root)) {
@@ -216,13 +216,15 @@ final class SvgIconCheck
             [$scale, $shift] = self::moved((string) $element->getAttribute('transform'), $scale, $shift);
             $line = max([$line, ...self::numbers((string) $element->getAttribute('stroke-width'))]);
             if ($clipped) {
-                $clipUses++;
+                $cuts++;
+                $clipUses += $shape ? 0 : 1;   // a shape counts below, once for each cut
                 $useScale = max($useScale, $scale);
                 $useShift = max($useShift, $shift);
             }
             if ($shape) {
                 $shapeScale = max($shapeScale, $scale);
                 $far = $shift + $scale * self::extent($element);
+                $clipUses += $cuts;
                 if ($clipping) {
                     $clipReach = max($clipReach, $far);
                     $clipShapes++;
@@ -234,7 +236,7 @@ final class SvgIconCheck
             }
             foreach ($element->childNodes as $child) {
                 if ($child instanceof Element) {
-                    $left[] = [$child, $depth + 1, $clipping, $scale, $shift];
+                    $left[] = [$child, $depth + 1, $clipping, $scale, $shift, $cuts];
                 } elseif (self::quietComment($child)) {
                     continue;
                 } elseif (! $child instanceof Text || (! in_array($name, ['title', 'desc'], true) && trim($child->data) !== '')) {
@@ -382,7 +384,7 @@ final class SvgIconCheck
 
     /**
      * The size the picture is drawn at (its own width and height in pixels, else its view box), and the
-     * smaller side of what its drawing is measured in, less for a long picture (see REACH).
+     * smaller side of what its drawing is measured in, less where the size and the view box differ in shape (see REACH).
      *
      * @return array{0: int, 1: int, 2: float}|null
      */
@@ -418,16 +420,14 @@ final class SvgIconCheck
             return null;   // the longer side cannot be told
         }
         $drawn = count($sides) === 2 ? $sides : $box;
-        $enlarged = 1.0;
         foreach ([$said, $box ?? []] as $pair) {
-            $ratio = count($pair) === 2 ? max($pair) / min($pair) : 1.0;
-            if ($ratio > self::MAX_RATIO) {
+            if (count($pair) === 2 && max($pair) > min($pair) * self::MAX_RATIO) {
                 return null;
             }
-            $enlarged *= $ratio;
         }
+        $unlike = count($said) === 2 && $box !== null ? ($said[0] * $box[1]) / ($said[1] * $box[0]) : 1.0;
 
-        return $drawn === null ? null : [self::side($drawn[0]), self::side($drawn[1]), min($box ?? $drawn) / $enlarged];
+        return $drawn === null ? null : [self::side($drawn[0]), self::side($drawn[1]), min($box ?? $drawn) / max($unlike, 1 / $unlike)];
     }
 
     private static function usable(float $number): bool

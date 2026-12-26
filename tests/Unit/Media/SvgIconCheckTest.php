@@ -230,11 +230,18 @@ it('holds the limits of the drawing exactly: how far a shape reaches, and what c
         ->and($takes('<g transform="scale(100)"><path transform="scale(-2 1)" d="M0 0H-120"/></g>'))->toBeTrue()
         ->and($takes('<g transform="scale(100)"><path transform="scale(-2 1)" d="M0 0H-121"/></g>'))->toBeFalse();
 
-    // a long picture is enlarged where it fills a square: by the ratio of its size, and by that of its view box
+    // a view box drawn at a size of another shape may be enlarged by the difference, one of the same shape is not
     $long = static fn (string $size, string $box, string $to): bool => SvgIconCheck::size('<svg '.SVGI_NS." $size viewBox=\"0 0 $box\"><path d=\"M0 0H$to\"/></svg>") !== null;
     expect($long('width="1cm" height="10cm"', '24 24', '2400'))->toBeTrue()->and($long('width="1cm" height="10cm"', '24 24', '2401'))->toBeFalse()
-        ->and($long('', '240 24', '2400'))->toBeTrue()->and($long('', '24 240', '2401'))->toBeFalse()
-        ->and($long('width="10" height="1"', '240 24', '240'))->toBeTrue()->and($long('width="10" height="1"', '240 24', '241'))->toBeFalse();
+        ->and($long('width="24" height="24"', '240 24', '2400'))->toBeTrue()->and($long('width="24" height="24"', '240 24', '2401'))->toBeFalse()
+        ->and($long('width="10" height="1"', '24 240', '240'))->toBeTrue()->and($long('width="10" height="1"', '24 240', '241'))->toBeFalse()
+        ->and($long('width="100" height="10"', '240 24', '24000'))->toBeTrue()->and($long('', '240 24', '24000'))->toBeTrue()
+        ->and($long('width="100"', '240 24', '24000'))->toBeTrue()->and($long('width="100" height="10"', '240 24', '24001'))->toBeFalse();
+    // the limits of the numbers
+    expect($takes('<path transform="skewX(80)" d="M0 0h1"/>'))->toBeTrue()->and($takes('<path transform="skewX(80.1)" d="M0 0h1"/>'))->toBeFalse()
+        ->and($takes('<linearGradient x1="1000000"/>'))->toBeTrue()->and($takes('<linearGradient x1="1000001"/>'))->toBeFalse()
+        ->and($takes('<path transform="scale(1e-6)scale(1e6)" d="M0 0h1"/>'))->toBeTrue()
+        ->and($takes('<path transform="scale(1e-6)scale(1e-6)scale(1e6)scale(1e6)" d="M0 0h1"/>'))->toBeFalse();
 
     $clip = static fn (string $inside): string => '<clipPath id="a">'.$inside.'</clipPath>';
     $path = static fn (int $length): string => '<path d="'.str_pad('M0 0', $length).'"/>';
@@ -245,11 +252,16 @@ it('holds the limits of the drawing exactly: how far a shape reaches, and what c
         ->and($takes($clip('<g><circle r="1"/><circle r="1"/></g>')))->toBeFalse()
         ->and($takes($clip($path(2_000)).$clip('<g>'.$path(2_000).'</g>')))->toBeTrue()
         ->and($takes($clip($path(2_000)).$clip('<g>'.$path(2_001).'</g>')))->toBeFalse()
-        // one shape counts for 40 beside its characters: 500 uses of it, or 5 of 4,000 characters less that
-        ->and($takes($clip('<circle r="1"/>').str_repeat('<g clip-path="url(#a)"/>', 500)))->toBeTrue()
-        ->and($takes($clip('<circle r="1"/>').str_repeat('<g clip-path="url(#a)"/>', 501)))->toBeFalse()
-        ->and($takes($clip('<path d="'.str_pad('M0 0', 3_960, 'h1').'"/>').str_repeat('<g clip-path="url(#a)"/>', 5)))->toBeTrue()
-        ->and($takes($clip('<path d="'.str_pad('M0 0', 3_960, 'h1').'"/>').str_repeat('<g clip-path="url(#a)"/>', 6)))->toBeFalse()
+        // a clip shape counts for 40 beside its characters, times the shapes cut: 500 of them, or 5 where it has 3,960 characters
+        ->and($takes($clip('<circle r="1"/>').'<g clip-path="url(#a)">'.str_repeat('<path d="M0 0"/>', 499).'</g>'))->toBeTrue()
+        ->and($takes($clip('<circle r="1"/>').'<g clip-path="url(#a)">'.str_repeat('<path d="M0 0"/>', 500).'</g>'))->toBeFalse()
+        ->and($takes($clip('<circle r="1"/>').str_repeat('<path clip-path="url(#a)" d="M0 0"/>', 500)))->toBeTrue()
+        ->and($takes($clip('<circle r="1"/>').str_repeat('<path clip-path="url(#a)" d="M0 0"/>', 501)))->toBeFalse()
+        // a shape under two cuts counts twice
+        ->and($takes($clip('<circle r="1"/>').'<g clip-path="url(#a)"><g clip-path="url(#a)">'.str_repeat('<path d="M0 0"/>', 249).'</g></g>'))->toBeTrue()
+        ->and($takes($clip('<circle r="1"/>').'<g clip-path="url(#a)"><g clip-path="url(#a)">'.str_repeat('<path d="M0 0"/>', 250).'</g></g>'))->toBeFalse()
+        ->and($takes($clip('<path d="'.str_pad('M0 0', 3_960, 'h1').'"/>').str_repeat('<path clip-path="url(#a)" d="M0 0"/>', 5)))->toBeTrue()
+        ->and($takes($clip('<path d="'.str_pad('M0 0', 3_960, 'h1').'"/>').str_repeat('<path clip-path="url(#a)" d="M0 0"/>', 6)))->toBeFalse()
         ->and($takes($clip('<polygon points="'.str_repeat('1 ', 2_001).'"/>')))->toBeFalse();
 });
 
