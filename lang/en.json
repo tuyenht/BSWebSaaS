@@ -16302,6 +16302,7 @@
     "admin.nw.own_price": "Price of your custom plan",
     "admin.nw.own_price_plan": "Price of the plan",
     "admin.nw.own_hint_plan": "This is exactly the “:plan” plan, already the best price for these features.",
+    "admin.nw.own_hint_plan_only": "This is exactly the “:plan” plan.",
     "admin.nw.own_hint_via": "What the “:plan” plan includes is charged at the plan’s price.",
     "admin.nw.own_hint_via_step": "What the “:plan” plan includes is charged at the plan’s price; the rest is :rate% off.",
     "admin.nw.own_hint_step": "You get :rate% off for choosing :n features.",

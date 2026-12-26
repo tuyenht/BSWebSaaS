@@ -16302,6 +16302,7 @@
     "admin.nw.own_price": "自定义套餐价格",
     "admin.nw.own_price_plan": "套餐价格",
     "admin.nw.own_hint_plan": "与“:plan”套餐完全相同，已是这些功能的最优价格。",
+    "admin.nw.own_hint_plan_only": "与“:plan”套餐完全相同。",
     "admin.nw.own_hint_via": "与“:plan”套餐相同的部分按套餐价计算。",
     "admin.nw.own_hint_via_step": "与“:plan”套餐相同的部分按套餐价计算，其余部分优惠 :rate%。",
     "admin.nw.own_hint_step": "您选择了 :n 项功能，已优惠 :rate%。",

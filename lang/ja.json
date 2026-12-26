@@ -16302,6 +16302,7 @@
     "admin.nw.own_price": "カスタムプランの料金",
     "admin.nw.own_price_plan": "プランの料金",
     "admin.nw.own_hint_plan": "「:plan」プランと同じ内容です。この組み合わせでは最もお得な料金です。",
+    "admin.nw.own_hint_plan_only": "「:plan」プランと同じ内容です。",
     "admin.nw.own_hint_via": "「:plan」プランに含まれる部分はプラン料金で計算されます。",
     "admin.nw.own_hint_via_step": "「:plan」プランに含まれる部分はプラン料金、追加分は :rate% 割引です。",
     "admin.nw.own_hint_step": ":n 件の機能を選択したため :rate% 割引中です。",

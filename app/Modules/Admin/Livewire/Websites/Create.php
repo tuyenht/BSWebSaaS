@@ -153,6 +153,10 @@ final class Create extends Component
     #[Locked]
     public bool $own = false;
 
+    /** The code of the ready plan that plan of the customer's own was started from. */
+    #[Locked]
+    public string $startedFrom = '';
+
     /** A plan was on sale when the plans were last read: the first step, which shows none, does not read them again. */
     #[Locked]
     public bool $plansOpen = false;
@@ -258,6 +262,7 @@ final class Create extends Component
                 $this->own = false;
             } elseif (! $this->own && ! $this->planPicked) {
                 $this->own = $this->ticked = true;
+                $this->startedFrom = self::text($this->planCode);
             }
             if ($this->refusal === PaidWebsiteRefused::COMPOSITION) {
                 $this->refusal = '';
@@ -782,23 +787,31 @@ final class Create extends Component
                 if ($features === []) {
                     return app(QuoteSiteComposition::class)->plan($code, $cycle, app()->getLocale());
                 }
-                $offer = $this->offer();
-                if ($offer === false) {
-                    return null;
-                }
-                $figures = $offer->quote($features)['figures'];
-                if ($figures === null) {
-                    $refused = PaidWebsiteRefused::COMPOSITION;
+                $reads = 0;
+                do {
+                    $offer = $this->offer();
+                    if ($offer === false) {
+                        return null;
+                    }
+                    $figures = $offer->quote($features)['figures'];
+                    if ($figures === null) {
+                        $refused = PaidWebsiteRefused::COMPOSITION;
 
+                        return null;
+                    }
+                    $quote = app(QuoteSiteComposition::class)->composition($features, null, $cycle, app()->getLocale());
+                    $agree = $quote->totals['net'] === $figures['price'];
+                    if (! $agree) {
+                        $this->offer = null;   // the price list changed between the two reads
+                    }
+                } while (! $agree && ++$reads < 2);
+                if (! $agree) {
                     return null;
-                }
-                $quote = app(QuoteSiteComposition::class)->composition($features, null, $cycle, app()->getLocale());
-                if ($quote->totals['net'] !== $figures['price']) {
-                    return null;   // the price list changed between the two reads
                 }
                 if ($figures['exact'] === null) {
                     $name = $offer->name;
-                    $from = NewWebsitePlans::chosen($this->cards() ?: [], self::text($this->planCode));
+                    // on sale no more: the choice stands, and names no other plan in its place
+                    $from = array_find($this->cards() ?: [], fn (array $card): bool => $card['code'] === $this->startedFrom);
                     $lines = NewWebsiteCustom::lines($quote, $figures, $name ?? '', $from['name'] ?? '');
                 }
 

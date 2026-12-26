@@ -209,6 +209,23 @@ it('refuses a composition that cannot be bought, in plain words', function (): v
         ->and((new QuoteRefused(QuoteRefused::ONE_BASE))->text())->toContain('one website base');
 });
 
+it('sells a plan by quote only in no way: not as it is, nor as what a larger composition is priced through', function (): void {
+    $biz = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1];
+    $more = [...$biz, 'feature.jobs' => 1];
+    $quotes = app(QuoteSiteComposition::class);
+    expect($quotes->sold($more)->totals['net'])->toBe(329_000);
+    DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);
+
+    expect(qsRefusal(fn () => $quotes->plan('plan.biz')))->toBe([QuoteRefused::NOT_ON_SALE, ['items' => ['plan.biz']]])
+        ->and(qsRefusal(fn () => $quotes->composition($biz)))->toBe([QuoteRefused::QUOTE_ONLY, ['items' => ['plan.biz']]])
+        // retail 465 000, 4 tasks → 8 % → 419 000
+        ->and($quotes->composition($more)->totals['net'])->toBe(419_000)
+        ->and($quotes->composition($more)->composition['priced_as'] ?? null)->toBeNull()
+        // what a website holds is priced by the same rule, so an add-on to it costs what it adds
+        ->and($quotes->sold($more)->totals['net'])->toBe(419_000)
+        ->and($quotes->sold($biz)->composition['priced_as'] ?? null)->toBeNull();
+});
+
 it('refuses a ready plan that is free, not open or not priced', function (): void {
     $plan = fn (string $code): ?array => qsRefusal(fn () => app(QuoteSiteComposition::class)->plan($code));
     DB::connection('pgsql_admin')->table('plans')->where('key', 'free')->update(['is_active' => true]);
