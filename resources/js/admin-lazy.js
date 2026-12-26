@@ -39,6 +39,7 @@ const PARTS = {
     bsMediaFolders: () => import('./admin-media-folders.js'),
     bsSocialKeys: () => import('./admin-social.js'),
     bsEmailSig: () => import('./admin-email-signature.js'),
+    bsWebhookKey: () => import('./admin-webhook-key.js'),
     bsEmailTpl: () => import('./admin-email-template.js'),
     bsBuilder: builder,
     bsTplPick: builder,

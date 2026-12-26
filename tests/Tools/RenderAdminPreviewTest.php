@@ -164,6 +164,7 @@ use App\Modules\Shared\Ai\Writing\PostOutlineRow;
 use App\Modules\Shared\Ai\Writing\PostTone;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
+use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\PlatformBrand;
@@ -2137,6 +2138,10 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         // both live chats: the second one's row says that only one shows
         SiteIntegration::query()->updateOrCreate(['provider' => 'tawk'], ['enabled' => true, 'public_id' => '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', 'load_strategy' => 'facade']);
         SiteIntegration::query()->updateOrCreate(['provider' => 'zalo_oa'], ['enabled' => true, 'public_id' => '1234567890', 'load_strategy' => 'facade']);
+        // the webhook with a saved address, so its signing key block is drawn
+        SiteIntegration::query()->updateOrCreate(['provider' => 'webhook'], ['enabled' => true, 'secret_last4' => '.com', 'secret_enc' => app(SecretBox::class)->encrypt(
+            json_encode(['url' => 'https://hooks.example.com/catch/abc', 'key' => str_repeat('0123456789abcdef', 4)], JSON_THROW_ON_ERROR),
+        )]);
         SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
     });
     // first on a plan without the tools (the saved ones paused, «Xem gói nâng cấp» for the owner), then with them
@@ -2165,7 +2170,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     try {
         $this->flushSession();
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"', 'data-int-policy-note', 'data-int-chat="both"');
+        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"', 'data-int-policy-note', 'data-int-chat="both"', '•••• •••• •••• cdef')->not->toContain(str_repeat('0123456789abcdef', 4));
         file_put_contents($dir.'/integrations.html', $html);
     } finally {
         app(Tenancy::class)->enter(1, fn () => $privacy->forceDelete());

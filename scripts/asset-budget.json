@@ -278,6 +278,10 @@
       "js": 2188,
       "css": 0
     },
+    "resources/js/admin-webhook-key.js": {
+      "js": 1265,
+      "css": 0
+    },
     "resources/js/admin-email-template.js": {
       "js": 3425,
       "css": 0
