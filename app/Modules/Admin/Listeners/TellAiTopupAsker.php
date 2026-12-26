@@ -7,20 +7,23 @@ namespace App\Modules\Admin\Listeners;
 use App\Modules\Admin\Notifications\AiTopupDoneNotification;
 use App\Modules\Billing\Actions\RequestAiTopup;
 use App\Modules\Billing\Events\AiTopupClosed;
+use App\Modules\Billing\Policies\CustomerBillingPolicy;
 use App\Modules\Billing\Support\AiTopupKind;
+use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Messages\SiteNotice;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Rbac\Support\MembershipLock;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
 use Throwable;
 
 /**
  * Tells whoever asked for more AI words or images what came of it: the bell of the website they asked on, and
- * a mail, each as they chose (NotificationPreferences). Once they may not open «Gói & mức dùng» there any more, or
- * have no account, the website's people who may are told instead, by the bell alone, in a sentence that does
- * not call the request theirs. The request is closed by now, so what cannot be sent is reported and never
+ * a mail, each as they chose (NotificationPreferences). Once they may not open «Gói & mức dùng» or no longer
+ * handle the billing there (the rights AiTopupRequests asks for), or have no account, the website's people who
+ * do both are told instead, by the bell alone, in a sentence that does not call the request theirs. The request is closed by now, so what cannot be sent is reported and never
  * answers the staff with an error; a bell that fails does not hold the mail back.
  */
 final readonly class TellAiTopupAsker
@@ -52,7 +55,10 @@ final readonly class TellAiTopupAsker
                 if ($asker instanceof User) {
                     $asker->notify(new SiteNotice(self::KIND, $facts));
                 } else {
-                    Notify::holdersOf(RequestAiTopup::PERMISSION, self::KIND, $facts);
+                    // both rights in the one statement that finds them, not asked person by person
+                    Notify::holdersOf(RequestAiTopup::PERMISSION, self::KIND, $facts, among: static function (Builder $holders): void {
+                        $holders->holdingPermission(CustomerBillingPolicy::PERMISSION);
+                    });
                 }
             });
         } catch (Throwable $e) {
@@ -65,13 +71,18 @@ final readonly class TellAiTopupAsker
     }
 
     /**
-     * May $asker still read the answer: a role on the website, and the right to open «Gói & mức dùng». Called in
-     * the website's context. Asked of a copy: roles read here must not travel with $asker into the queued mail.
+     * May $asker still read the answer: a role on the website, the right to open «Gói & mức dùng», and its billing
+     * (CustomerBillingPolicy). Called in the website's context. Asked of a copy: roles read here must not travel
+     * with $asker into the queued mail.
      */
     public static function mayRead(User $asker, int $siteId): bool
     {
-        return MembershipLock::holdsRoleOn($asker, $siteId)
-            && Gate::forUser($asker->withoutRelations())->allows(RequestAiTopup::PERMISSION);
+        if (! MembershipLock::holdsRoleOn($asker, $siteId)) {
+            return false;
+        }
+        $gate = Gate::forUser($asker->withoutRelations());
+
+        return $gate->allows(RequestAiTopup::PERMISSION) && $gate->allows('view', CustomerBilling::class);
     }
 
     /**

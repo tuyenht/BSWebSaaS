@@ -347,19 +347,22 @@ it('finds a request by its ulid in small letters too', function (): void {
         ->toBe([$first, $first]);
 });
 
-it('tells the website\'s people who may send a request once the asker is no longer one of them', function (string $what, AiTopupKind $kind, string $sentence): void {
+it('tells the website\'s people who open the plan page and handle the billing once the asker is no longer one of them', function (string $what, AiTopupKind $kind, string $sentence): void {
     $staff = atStaff();
     $asker = atMember();
     $holder = atMember();
     atMember(1, ['entries.view']);
     atMember(2);
-    atMember(1, ['settings.manage'], ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => false, 'mail' => true]]]]);
+    atMember(1, ['settings.manage']);
+    atMember(1, ['billing.manage']);
+    atMember(with: ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => false, 'mail' => true]]]]);
     $ulid = atAsk($asker, kind: $kind)['request']['ulid'];
     $admin = DB::connection('pgsql_admin');
     match ($what) {
         'left' => $admin->table('model_has_roles')->where('model_id', $asker->id)->delete(),
         'gone' => $admin->table('users')->where('id', $asker->id)->delete(),
         'moved' => app(Tenancy::class)->enter(1, fn () => $asker->fresh()?->syncRoles(['role-'.md5('entries.view')])),
+        'unbilled' => app(Tenancy::class)->enter(1, fn () => $asker->fresh()?->syncRoles(['role-'.md5('settings.manage')])),
     };
 
     expect(app(CloseAiTopupRequest::class)->handle($staff, $ulid, 'Đã cộng')['done'])->toBeTrue();
@@ -371,8 +374,19 @@ it('tells the website\'s people who may send a request once the asker is no long
 })->with([
     'taken off the website' => ['left', AiTopupKind::Words, 'Yêu cầu mua thêm từ AI của website đã xong: Đã cộng'],
     'a role without the right' => ['moved', AiTopupKind::Words, 'Yêu cầu mua thêm từ AI của website đã xong: Đã cộng'],
+    'a role without the billing' => ['unbilled', AiTopupKind::Words, 'Yêu cầu mua thêm từ AI của website đã xong: Đã cộng'],
     'account gone' => ['gone', AiTopupKind::Images, 'Yêu cầu mua thêm ảnh AI của website đã xong: Đã cộng'],
 ]);
+
+it('holds back the mail to an asker who lost the billing before it left', function (): void {
+    $asker = atMember();
+    atMember(1, ['settings.manage']);
+    $leaves = fn (): bool => app(Tenancy::class)->enter(1, fn (): bool => (new AiTopupDoneNotification(1, 'MT-7KQ2XM', AiTopupKind::Words, 'Xong'))->shouldSend($asker->fresh(), 'mail'));
+
+    expect($leaves())->toBeTrue();
+    app(Tenancy::class)->enter(1, fn () => $asker->fresh()?->syncRoles(['role-'.md5('settings.manage')]));
+    expect($leaves())->toBeFalse();
+});
 
 it('tells the asker alone while they are still on the website', function (): void {
     $asker = atMember();
