@@ -4,7 +4,7 @@
     attribute flip via the `adminTheme` Alpine store, persisted through the plane's
     theme-preference endpoint. The choices stand in two tabs, the colours and the layout with the
     text size. The platform console's panel holds just the text size and the scheme (its sidebar
-    size is the topbar menu button's, not a choice here): no tabs, and no website default to explain.
+    size is the topbar menu button's, not a choice here): no tabs.
     Text size and scheme are the same stored choices as My account «Giao diện».
 
     State lives in the global Alpine store (survives wire:navigate morphs); this
@@ -37,9 +37,7 @@
             <span class="cz-mark" aria-hidden="true"><x-bs-admin::icon name="ri-palette" class="cz-ic cz-ic-lg" /></span>
             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                 <h2 id="cz-h" class="cz-title">{{ __('admin.appearance') }}</h2>
-                @unless ($planeIsPlatform)
-                    <p class="cz-sub">{{ __('admin.look_sub') }}</p>
-                @endunless
+                <p class="cz-sub">{{ __('admin.look_sub') }}</p>
             </div>
             <button type="button" @click="$store.adminTheme.open = false" aria-label="{{ __('admin.close') }}" title="{{ __('admin.close') }}"
                     class="cz-x hit-area size-control">
@@ -64,17 +62,15 @@
             <div id="cz-pane-layout" class="cz-pane" @unless ($planeIsPlatform) role="tabpanel" aria-labelledby="cz-tab-layout" x-show="tab === 'layout'" @endunless>
                 @unless ($planeIsPlatform)
                     <div>
-                        <h3 id="cz-layout-h" class="cz-h">{{ __('admin.aui.f_layout') }}</h3>
-                        <p id="cz-layout-d" class="cz-d">{{ __('admin.aui.d_layout') }}</p>
-                        <x-bs-admin::theme-option axis="layout" labelledby="cz-layout-h" aria-describedby="cz-layout-d"
+                        <h3 id="cz-layout-h" class="cz-h cz-h-solo">{{ __('admin.aui.f_layout') }}</h3>
+                        <x-bs-admin::theme-option axis="layout" labelledby="cz-layout-h"
                                                   :options="$named('layout', $fields['layout'])" />
                     </div>
                 @endunless
 
                 <div data-look-text-size class="fs-box">
-                    <h3 id="ct-fs-h" class="cz-h">{{ __('admin.account.text_size') }}</h3>
-                    <p id="ct-fs-d" class="cz-d">{{ __($planeIsPlatform ? 'admin.theme_text_size_desc_platform' : 'admin.theme_text_size_desc') }}</p>
-                    <div class="seg fs-four" role="radiogroup" aria-labelledby="ct-fs-h" aria-describedby="ct-fs-d"
+                    <h3 id="ct-fs-h" class="cz-h cz-h-solo">{{ __('admin.account.text_size') }}</h3>
+                    <div class="seg fs-four" role="radiogroup" aria-labelledby="ct-fs-h"
                          x-on:keydown="const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! step || $event.altKey || $event.ctrlKey || $event.metaKey) return; const all = [...$el.querySelectorAll('[role=radio]')], next = all[(all.indexOf($event.target) + step + all.length) % all.length]; $event.preventDefault(); next.focus(); next.click()">
                         <template x-for="opt in @js([['md', __('admin.account.fs_md')], ['lg', __('admin.account.fs_lg')], ['xl', __('admin.account.fs_xl')], ['xxl', __('admin.account.fs_xxl')]])" :key="opt[0]">
                             <button type="button" role="radio" :data-size="opt[0]"
@@ -104,7 +100,7 @@
                                     <span id="cz-size-h">{{ __('admin.aui.f_sidebar_size') }}</span>
                                     <x-bs-admin::theme-switch axis="sidebar_size" labelledby="cz-size-h" aria-describedby="cz-size-d"
                                                               :options="$named('sidebar_size', $fields['sidebar_size'])" />
-                                    <p id="cz-size-d" class="cz-d">{{ __('admin.aui.d_sidebar_size') }}</p>
+                                    <p id="cz-size-d" class="cz-d">{{ __('admin.look_compact_hint') }}</p>
                                 </div>
                             </fieldset>
                             <div class="cz-row">
@@ -147,18 +143,13 @@
                         </div>
 
                         <div>
-                            <h3 id="cz-image-h" class="cz-h">{{ __('admin.theme_sidebar_image') }}</h3>
-                            <p id="cz-image-d" class="cz-d">{{ __('admin.theme_sidebar_image_desc') }}</p>
-                            <x-bs-admin::theme-option axis="sidebar_image" labelledby="cz-image-h" aria-describedby="cz-image-d"
+                            <h3 id="cz-image-h" class="cz-h cz-h-solo">{{ __('admin.theme_sidebar_image') }}</h3>
+                            <x-bs-admin::theme-option axis="sidebar_image" labelledby="cz-image-h"
                                                       :options="['none' => __('admin.theme_image_none')] + $named('sidebar_image', array_slice($fields['sidebar_image'], 1))" />
                         </div>
                     </fieldset>
                 @endunless
             </div>
-
-            @unless ($planeIsPlatform)
-                <p class="cz-note"><x-bs-admin::icon name="ri-information" class="cz-ic text-primary-text" /><span>{{ __('admin.look_note') }}</span></p>
-            @endunless
         </div>
 
         <footer class="cz-foot">
