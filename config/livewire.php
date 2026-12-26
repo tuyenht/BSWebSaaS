@@ -139,11 +139,8 @@ return [
         'rules' => ['required', 'file', 'max:1024'],         // kilobytes
         'directory' => null,                                  // Example: 'tmp'                     | Default: 'livewire-tmp'
         'middleware' => 'throttle:livewire-uploads',
-        'preview_mimes' => [                                  // Supported file types for temporary pre-signed file URLs...
-            'png', 'gif', 'bmp', 'svg', 'wav', 'mp4',
-            'mov', 'avi', 'wmv', 'mp3', 'm4a',
-            'jpg', 'jpeg', 'mpga', 'webp', 'wma',
-        ],
+        // no uploaded file is ever shown from an address of its own: the logo field shows a sample the server drew
+        'preview_mimes' => [],
         'max_upload_time' => 5, // Max duration (in minutes) before an upload is invalidated...
         'cleanup' => true, // Should cleanup temporary uploads older than 24 hrs...
     ],

@@ -69,6 +69,16 @@
     flex: none;
 }
 
+/* the platform's uploaded logo, in the place of the initials and the name */
+.su-own {
+    display: block;
+    width: auto;
+    height: 2rem;
+    min-width: 0;
+    max-width: 9rem;
+    object-fit: contain;
+}
+
 .su-hd b {
     color: var(--strong);
 }

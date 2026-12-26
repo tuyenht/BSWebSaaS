@@ -16,7 +16,7 @@
     <link rel="icon" href="/favicon.ico" sizes="any">
     @yield('head')
     @vite(['resources/css/app.css'])
-    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=25">
+    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=26">
     <style>
         html{font-size:14px}
         .auth-page [hidden]{display:none!important}
@@ -58,7 +58,7 @@
         </div>
         <main class="auth-main">
             <div class="auth-logo-wrap">
-                <a href="{{ url('/') }}" aria-label="{{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}"><img src="{{ asset('assets/images/logo-light.png') }}" alt="{{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}" class="auth-logo"></a>
+                <a href="{{ url('/') }}" aria-label="{{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}">@include('admin::partials.auth-logo')</a>
             </div>
             <div class="auth-glass">
                 <div class="auth-step">

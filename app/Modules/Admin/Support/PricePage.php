@@ -83,7 +83,7 @@ final class PricePage
         return [
             'name' => $name,
             'company' => Cast::string(config('admin.brand.company')) ?: $name,
-            'logo' => SafeLink::href(config('admin.brand.logo.light')),
+            'logo' => PlatformLogo::url() ?? SafeLink::href(config('admin.brand.logo.light')),
             'color' => app(PlatformBrand::class)->color(),
             'privacy' => SafeLink::web(config('oauth.legal.privacy_url')),
             'terms' => SafeLink::web(config('oauth.legal.terms_url')),

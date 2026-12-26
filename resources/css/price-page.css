@@ -56,7 +56,7 @@
 .bp-top { border-bottom: thin solid var(--line); }
 .bp-top .bp-wrap { display: flex; align-items: center; gap: var(--s4); min-height: 4rem; }
 .bp-top__logo { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--color-text-strong); text-decoration: none; }
-.bp-top__logo img { display: block; max-height: 2.25rem; max-width: 100%; width: auto; }
+.bp-top__logo img { display: block; max-height: 2.25rem; max-width: min(100%, 12rem); width: auto; object-fit: contain; }
 .bp-menu { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--s1) var(--s4); }
 .bp-menu a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; justify-content: center; color: var(--ink-2); font-weight: 500; text-decoration: none; }
 .bp-menu a[aria-current="page"] { color: var(--ac-text); text-decoration: underline; text-underline-offset: 6px; }

@@ -1,12 +1,13 @@
 {{--
     The sign-up pages' frame (owner's board «Đăng ký và tạo website đầu tiên», steps 1–2): the
-    platform's name from config (white-label), «Đã có tài khoản? Đăng nhập» when a sign-in address is
+    platform's uploaded logo, else its initials and name (white-label), «Đã có tài khoản? Đăng nhập» when a sign-in address is
     set (on 4d to 4h of step 4, the account's email with «Đăng xuất» in its place), and one card.
     Server-drawn; signup.js only adds comfort (show the password, the six code boxes, the resend
     countdown), and every form works without it. No inline script: the host sends the strict storefront
     content policy (which allows the one inline <style> of brand tokens).
 --}}
 @php
+    $ownLogo = \App\Modules\Admin\Support\PlatformLogo::url();
     $initials = collect(preg_split('/\s+/u', trim($brand)) ?: [])
         ->filter()
         ->take(2)
@@ -28,8 +29,12 @@
 </head>
 <body class="su">
     <header class="su-hd">
-        <span class="su-lg" aria-hidden="true">{{ $initials }}</span>
-        <b>{{ $brand }}</b>
+        @if ($ownLogo !== null)
+            <img src="{{ $ownLogo }}" alt="{{ $brand }}" class="su-own">
+        @else
+            <span class="su-lg" aria-hidden="true">{{ $initials }}</span>
+            <b>{{ $brand }}</b>
+        @endif
         @if ($signInUrl !== null)
             <span class="su-hd__r"><span class="su-hd__t">{{ __('signup.page.have_account') }}</span> <a href="{{ $signInUrl }}">{{ __('signup.page.sign_in') }}</a></span>
         @elseif (($accountEmail ?? null) !== null)
