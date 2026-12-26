@@ -352,6 +352,24 @@ it('starts nothing and counts nothing while the settings of the website are bein
         ->and(svlOn(fn (): int => app(AiVoiceRuns::class)->left()))->toBe(5);
 });
 
+it('leaves no line of a start that was undone', function (): void {
+    $post = svlPost('Bài một');
+    $seen = [];
+    $undone = function () use ($post, &$seen): never {
+        app(LearnWebsiteVoice::class)->handle([$post]);
+        $seen = [
+            DB::table('site_settings')->where(['group_name' => 'ai', 'key' => 'voice'])->count(),
+            DB::table('audit_logs')->where('action', 'settings.ai_voice.learning_started')->count(),
+        ];
+        throw new RuntimeException('undone');
+    };
+
+    expect(fn () => svlOn($undone, $this->user))->toThrow(RuntimeException::class, 'undone')
+        ->and($seen)->toBe([1, 1])
+        ->and(svlRow())->toBeNull()
+        ->and(svlLines())->toBe([]);
+});
+
 it('starts nothing while the starts of the day cannot be counted', function (): void {
     $post = svlPost('Bài một');
     RateLimiter::shouldReceive('increment')->once()->andThrow(new RuntimeException('cache down'));
@@ -392,8 +410,9 @@ it('gives a manager who may not see the posts none to learn from', function (): 
         ->and(svlRow())->toBeNull();
 });
 
-it('starts five times a day, the website\'s own day, and gives none back for a stop or a delete', function (): void {
-    svlOn(fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'timezone'], ['value' => ['tz' => 'Asia/Ho_Chi_Minh']]));
+it('starts five times a day, whatever time zone the website moves to, and gives none back for a stop or a delete', function (): void {
+    $zone = static fn (string $tz) => svlOn(static fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'timezone'], ['value' => ['tz' => $tz]]));
+    $zone('Asia/Ho_Chi_Minh');
     $this->travelTo('2026-03-10 16:50:00');   // ten minutes before midnight in Vietnam
     $post = svlPost('Bài một');
     foreach (range(1, 5) as $turn) {
@@ -404,6 +423,8 @@ it('starts five times a day, the website\'s own day, and gives none back for a s
         ->and(svlRefusal(fn () => svlLearn($this->user, [$post])))->toBe('day_used')
         ->and(svlRow())->not->toHaveKey('run')
         ->and(Queue::pushed(LearnSiteVoice::class))->toHaveCount(5);
+    $zone('Pacific/Auckland');   // the next day there already
+    expect(svlRefusal(fn () => svlLearn($this->user, [$post])))->toBe('day_used');
 
     $this->travelTo('2026-03-10 17:01:00');
     svlLearn($this->user, [$post]);

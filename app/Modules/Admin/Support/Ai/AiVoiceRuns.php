@@ -10,7 +10,7 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
-use App\Modules\Tenancy\Context\SiteTime;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Throwable;
@@ -18,8 +18,9 @@ use Throwable;
 /**
  * What learning the website's manner of writing asks before it starts: whether the website may, whether the posts can
  * be learned from, and how often it did today. It costs the customer nothing, so a website starts A_DAY a day at most,
- * the day being the website's own. A start is counted when it is made: stopping, failing or deleting the manner
- * gives none back, which is why the count is not kept in the row that goes with it.
+ * the day being that of the AI quota, which no setting of the website moves. A start is counted when it is made:
+ * stopping, failing or deleting the manner gives none back, which is why the count is not kept in the row that goes
+ * with it.
  * Runs in the website's context. Holds no state.
  *
  * @phpstan-import-type Post from AiVoiceSamples
@@ -31,7 +32,7 @@ final readonly class AiVoiceRuns
     /** Longer than any day lasts, the day's name being in the counter's own. */
     private const int KEPT_SECONDS = 172_800;
 
-    public function __construct(private AiPostDrafts $drafts, private AiVoiceSamples $samples, private SiteLocale $locales, private SiteTime $time, private CurrentSite $site) {}
+    public function __construct(private AiPostDrafts $drafts, private AiVoiceSamples $samples, private SiteLocale $locales, private CurrentSite $site) {}
 
     /** Why the website may not learn now, as a code: that of AiPostDrafts::siteRefusal(), `off` also for the learning itself. */
     public function refusal(): ?string
@@ -115,6 +116,6 @@ final readonly class AiVoiceRuns
 
     private function counter(): string
     {
-        return 'ai-voice-learn:'.$this->site->id().':'.$this->time->now()->toDateString();
+        return 'ai-voice-learn:'.$this->site->id().':'.CarbonImmutable::now(AiQuotaBook::TIMEZONE)->toDateString();
     }
 }

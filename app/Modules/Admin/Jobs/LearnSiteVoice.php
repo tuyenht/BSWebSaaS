@@ -121,7 +121,8 @@ final class LearnSiteVoice implements ShouldQueue
             'busy' => $this->putBack($tenancy),
             'learned' => $this->tell($tenancy, $work['user'], ['count' => count($work['texts'])]),
             'learned_off' => $this->tell($tenancy, $work['user'], ['count' => count($work['texts']), 'sentence' => 'off']),
-            'gone' => $this->rest($tenancy, 'fault'),   // closes one that ran out of time, no other
+            // gone: closes one that ran out of time, no other; expired: its hold on the cost had ended
+            'gone', 'expired' => $this->rest($tenancy, 'fault'),
             default => $this->rest($tenancy, $outcome),
         };
     }
@@ -171,7 +172,8 @@ final class LearnSiteVoice implements ShouldQueue
 
     /**
      * Mark, ask, land: `learned`, `learned_off` while the website's manner is switched off, `gone` when the run no
-     * longer takes the choices, `busy` to be put back, else the code of the fault.
+     * longer takes the choices, `expired` when its cost could no longer be recorded, `busy` to be put back, else the
+     * code of the fault.
      *
      * @param  array{user: int, limit: int, language: string, texts: list<string>, ...}  $work
      */
