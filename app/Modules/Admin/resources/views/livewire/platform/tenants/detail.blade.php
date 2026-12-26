@@ -1,5 +1,6 @@
 @php
     use App\Modules\Admin\Support\Customers\PlanChangePreview;
+    use App\Modules\Admin\Support\Plans\PlanFeatureText;
     use App\Modules\Tenancy\Registry\FeatureRegistry;
     use Carbon\CarbonImmutable;
     use Illuminate\Support\Js;
@@ -18,8 +19,8 @@
     $noPlan = __('admin.customers_no_plan');
     $historyText = function (array $h) use ($noPlan): string {
         $site = $h['site'] ?? __('admin.customers_history_a_site');
-        // a feature by its name in the registry (its key only if it was ever taken out), its value as the plan card writes it
-        $feature = $h['feature'] === null ? '' : (FeatureRegistry::all()[$h['feature']]['name'] ?? $h['feature']);
+        // a feature by its name (its key only if it was ever taken out), its value as the plan card writes it
+        $feature = $h['feature'] === null ? '' : PlanFeatureText::name($h['feature']);
         $what = match ($h['kind']) {
             // a website whose own plan ended on the plan its customer has: nothing changed but whose plan it is
             'plan_changed' => $h['site'] !== null && $h['same_plan']
@@ -128,7 +129,7 @@
                     <div>
                         @foreach (FeatureRegistry::onPlans() as $key => $feature)
                             <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-1.5 text-body last:border-b-0">
-                                <span class="min-w-0 flex-[1_1_12.5rem] text-text-strong">{{ $feature['name'] }}</span>
+                                <span class="min-w-0 flex-[1_1_12.5rem] text-text-strong">{{ PlanFeatureText::name($key) }}</span>
                                 <span class="shrink-0 whitespace-nowrap text-text">{{ PlanChangePreview::format($key, $values[$key] ?? $feature['default']) }}</span>
                             </div>
                         @endforeach
@@ -142,7 +143,7 @@
             <section class="{{ $card }}" aria-labelledby="kh-s3">
                 <div class="{{ $cardHead }}">
                     <h2 id="kh-s3" class="{{ $h2 }}">{{ __('admin.customers_sites_title') }}</h2>
-                    <span class="text-small text-text-muted">{{ __('admin.customers_sites_usage', ['used' => $num($liveCount), 'max' => $num($sitesMax)]) }}</span>
+                    <span class="text-small text-text-muted">{{ __('admin.customers_sites_usage', ['used' => $num($liveCount), 'max' => PlanFeatureText::noLimit('sites.max', $sitesMax) ?? $num($sitesMax)]) }}</span>
                 </div>
                 <div class="px-4 py-1">
                     @forelse ($sites as $site)

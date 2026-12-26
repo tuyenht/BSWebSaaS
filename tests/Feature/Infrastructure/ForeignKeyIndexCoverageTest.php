@@ -42,8 +42,8 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
             // who created, last changed, submitted, decided or stopped a promotion, listed a customer or gave a use back (staff)
             'billing_promotion_accounts.added_by', 'billing_promotion_reversals.created_by', 'billing_promotions.created_by',
             'billing_promotions.decided_by', 'billing_promotions.stopped_by', 'billing_promotions.submitted_by', 'billing_promotions.terms_by',
-            // who marked an e-invoice issued, and who corrected what was typed (staff)
-            'einvoices.corrected_by', 'einvoices.issued_by',
+            // who marked an e-invoice issued, who corrected what was typed, and who withdrew a request (staff)
+            'einvoices.corrected_by', 'einvoices.issued_by', 'einvoices.withdrawn_by',
             // who recorded and who resolved a payment to handle by hand (staff)
             'billing_attention_items.created_by', 'billing_attention_items.resolved_by',
             // who published a cookie notice version (staff)

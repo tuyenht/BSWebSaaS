@@ -114,7 +114,7 @@
                                 @if ($isLimit)
                                     <div class="flex items-center gap-2">
                                         <input type="text" inputmode="numeric" class="field {{ $input }} max-w-40" aria-labelledby="{{ $fid }}-l"
-                                               wire:model.live.debounce.400ms="features.{{ $field }}" placeholder="{{ PlanFeatureText::number((int) $default) }}"
+                                               wire:model.live.debounce.400ms="features.{{ $field }}" placeholder="{{ PlanFeatureText::noLimit($key, (int) $default) ?? PlanFeatureText::number((int) $default) }}"
                                                aria-invalid="{{ isset($numErrors[$key]) ? 'true' : 'false' }}" @if ($describedBy !== '') aria-describedby="{{ $describedBy }}" @endif>
                                         <span class="whitespace-nowrap text-body text-text-muted">{{ PlanFeatureText::unit($key) }}</span>
                                     </div>

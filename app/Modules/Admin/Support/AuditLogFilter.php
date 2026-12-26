@@ -375,7 +375,7 @@ final readonly class AuditLogFilter
     /**
      * The keys of the plan features whose name holds $needle: a row keeps the key and shows the name
      * (AuditEntryView::target()), in the reader's language, and never names an internal plan value. With
-     * $registry also by the registry's own name, which other console screens show for the same feature.
+     * $registry also by the registry's own name, which staff read on the console before.
      *
      * @return list<string>
      */
