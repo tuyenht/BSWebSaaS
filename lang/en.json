@@ -16325,6 +16325,7 @@
     "admin.nw.free_used": "You have already used your free trial",
     "admin.nw.free_off": "This plan cannot be chosen now; press to see why",
     "admin.nw.free_refused": "The Trial plan cannot be chosen.",
+    "admin.nw.free_price": "Free",
     "admin.nw.free_total": "Total",
     "admin.nw.free_press": "Create website",
     "admin.nw.own_free": "The :plan plan cannot be customized. Choose a paid plan above to add or remove features.",

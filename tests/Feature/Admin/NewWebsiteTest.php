@@ -1827,7 +1827,7 @@ it('makes a trial website without an invoice, a transfer or an order, and tells 
     Notification::fake();
     $page = nwAtTrial($this->owner);
     nwIn(fn () => $page->assertSee('Không cần thanh toán')->assertSee('từ ngày 16 website hiện quảng cáo của nền tảng')->assertDontSeeHtml('data-nw-buyer')
-        ->assertDontSee('Chuyển khoản')->assertDontSee('VAT')->assertSeeHtml('data-nw-total>0 ₫')->assertSee('Dùng thử miễn phí · 0 ₫')->assertDontSeeHtml('>Miễn phí<')->assertSee('Tạo website')->assertDontSee('chờ thanh toán')
+        ->assertDontSee('Chuyển khoản')->assertDontSee('VAT')->assertSeeHtml('data-nw-total>0 ₫')->assertSee('Dùng thử miễn phí · 0 ₫')->assertSeeHtml('>Miễn phí<')->assertSee('Tạo website')->assertDontSee('chờ thanh toán')
         ->set('services', ['service.write'])->assertSee('Báo giá riêng')->call('press')->assertSet('refusal', ''));
     $job = nwJob();
     expect($job->trial)->toBeTrue()->and($job->planCode)->toBe('')->and($job->buyer)->toBe([]);

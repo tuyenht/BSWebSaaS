@@ -1380,7 +1380,7 @@ final class Create extends Component
         $lines = [];
         $months = $plan['months'];
         if ($quote['trial'] ?? false) {
-            return [[$quote['name'], OrderText::vnd(0)],
+            return [[$quote['name'], Cast::string(__('admin.nw.free_price'))],
                 ...($services === [] ? [] : [[Cast::string(__('admin.nw.svc_line', ['names' => implode(', ', $services)])), Cast::string(__('admin.nw.svc_line_price'))]])];
         }
         $apart = $services === [] ? [] : [[Cast::string(__('admin.nw.svc_line', ['names' => implode(', ', $services)])), Cast::string(__('admin.nw.svc_line_price'))]];

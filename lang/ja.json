@@ -16325,6 +16325,7 @@
     "admin.nw.free_used": "お試しはすでにご利用済みです",
     "admin.nw.free_off": "現在このプランは選べません。押すと理由が表示されます",
     "admin.nw.free_refused": "お試しプランは選べません。",
+    "admin.nw.free_price": "無料",
     "admin.nw.free_total": "合計",
     "admin.nw.free_press": "ウェブサイトを作成",
     "admin.nw.own_free": ":planプランはカスタマイズできません。機能を追加・削除するには、上の有料プランを選んでください。",

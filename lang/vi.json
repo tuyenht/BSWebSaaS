@@ -16325,6 +16325,7 @@
     "admin.nw.free_used": "Bạn đã dùng lượt dùng thử",
     "admin.nw.free_off": "Hiện chưa chọn được gói này; bấm để xem lý do",
     "admin.nw.free_refused": "Gói Dùng thử không chọn được.",
+    "admin.nw.free_price": "Miễn phí",
     "admin.nw.free_total": "Tổng",
     "admin.nw.free_press": "Tạo website",
     "admin.nw.own_free": "Gói :plan không tùy chỉnh được. Chọn một gói trả phí ở trên để thêm hoặc bỏ việc.",
