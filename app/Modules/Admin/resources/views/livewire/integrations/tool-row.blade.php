@@ -93,6 +93,9 @@
                     @endif
                 @endif
             </div>
+            @if ($isWebhook)
+                @include('admin::livewire.integrations.webhook-key')
+            @endif
 
             @if ($isChat)
                 <p class="{{ $choiceBox }} flex items-start gap-1.5 text-caption leading-normal text-text">

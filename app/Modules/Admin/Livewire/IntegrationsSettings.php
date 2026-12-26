@@ -39,6 +39,7 @@ use InvalidArgumentException;
 use Livewire\Attributes\Authorize;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 
 /**
@@ -78,6 +79,12 @@ use Livewire\Component;
  * encrypted with its signing key (SiteIntegrations::saveWebhook()), and never read back into the page:
  * once saved the field is emptied and the row shows «Đã lưu» with «Thay», as a stored token does.
  * Its test sends a sample lead marked as a test to the member's own address.
+ *
+ * The webhook's signing key: the page knows only its last four characters ($webhookKeyEnd). The whole
+ * key leaves the server only as the return value of showWebhookKey() / copyWebhookKey(), never in a
+ * property or in HTML; both work on any plan, as the key is the member's own. renewWebhookKey() needs
+ * what saving an address needs. Each writes one audit line without any part of the key, and none is
+ * open to support staff signed in as a member: the key is the customer's, for the customer's software.
  */
 #[Layout('admin::layouts.app')]
 final class IntegrationsSettings extends Component
@@ -100,6 +107,11 @@ final class IntegrationsSettings extends Component
      * webhook, the whole website shares this many, as its test waits on the member's own address.
      */
     public const int TESTS_PER_MINUTE = 5;
+
+    /** How often a member may show or copy the webhook's signing key per website and minute, and renew it. */
+    public const int KEY_READS_PER_MINUTE = 20;
+
+    public const int KEY_RENEWALS_PER_MINUTE = 5;
 
     /**
      * Per tool that takes a server-side token: the provider's own name for it, and whether its field
@@ -152,6 +164,10 @@ final class IntegrationsSettings extends Component
     /** @var array<string, bool> tool → a token (the webhook: an address) is stored and can still be read on the server */
     #[Locked]
     public array $secretSaved = [];
+
+    /** The last four characters of the webhook's signing key; '' while no readable address is saved. */
+    #[Locked]
+    public string $webhookKeyEnd = '';
 
     /** @var array<string, bool> tool → «Thay» was pressed: the field for a new token is open */
     #[Locked]
@@ -299,6 +315,84 @@ final class IntegrationsSettings extends Component
         if ((isset(self::TOKEN_NAMES[$tool]) || $tool === TrackingProviders::WEBHOOK) && ($this->secretSaved[$tool] ?? false)) {
             $this->secretReplace[$tool] = true;
         }
+    }
+
+    /**
+     * «Hiện»: the whole signing key, for this one answer.
+     *
+     * @return array{key: string}|array{problem: 'wait'|'none'}
+     */
+    #[Authorize('settings.manage')]
+    #[Renderless]
+    public function showWebhookKey(): array
+    {
+        return $this->readWebhookKey('settings.integrations.webhook_key_shown');
+    }
+
+    /**
+     * «Chép»: the same answer, told apart in the audit.
+     *
+     * @return array{key: string}|array{problem: 'wait'|'none'}
+     */
+    #[Authorize('settings.manage')]
+    #[Renderless]
+    public function copyWebhookKey(): array
+    {
+        return $this->readWebhookKey('settings.integrations.webhook_key_copied');
+    }
+
+    /**
+     * «Làm khóa mới»: the old key stops at once. The answer never holds the new key: the page shows its
+     * last four characters ($webhookKeyEnd) and the member presses «Chép».
+     *
+     * @return array{renewed: true}|array{problem: 'wait'|'plan'|'none'}
+     */
+    #[Authorize('settings.manage')]
+    #[Renderless]
+    public function renewWebhookKey(): array
+    {
+        app(SupportSession::class)->forbid();
+        if ($this->tooManyKeyCalls('renew', self::KEY_RENEWALS_PER_MINUTE)) {
+            return ['problem' => 'wait'];
+        }
+        if (! $this->integrationsAllowed()) {
+            return ['problem' => 'plan'];
+        }
+        $end = app(SiteIntegrations::class)->renewWebhookKey();
+        if ($end === null) {
+            return ['problem' => 'none'];
+        }
+        $this->webhookKeyEnd = $end;
+        Audit::recordOrFail('settings.integrations.webhook_key_renewed');   // an entry that fails takes the renewal back
+
+        return ['renewed' => true];
+    }
+
+    /** @return array{key: string}|array{problem: 'wait'|'none'} */
+    private function readWebhookKey(string $action): array
+    {
+        app(SupportSession::class)->forbid();
+        if ($this->tooManyKeyCalls('read', self::KEY_READS_PER_MINUTE)) {
+            return ['problem' => 'wait'];
+        }
+        $key = app(SiteIntegrations::class)->webhook()['key'] ?? null;
+        if ($key === null) {
+            $this->webhookKeyEnd = '';   // another member took the address away
+
+            return ['problem' => 'none'];
+        }
+        $this->webhookKeyEnd = substr($key, -4);   // another member may have renewed it since the page opened
+        Audit::recordOrFail($action);   // the page says every look is written down: no entry, no key
+
+        return ['key' => $key];
+    }
+
+    /** Counts one press of the signing key's buttons, per member and website. */
+    private function tooManyKeyCalls(string $kind, int $most): bool
+    {
+        $counter = 'webhook-key-'.$kind.':'.app(CurrentSite::class)->id().':'.(int) auth()->id();
+
+        return RateLimiter::increment($counter, 60) > $most;
     }
 
     /**
@@ -628,6 +722,7 @@ final class IntegrationsSettings extends Component
             'changes' => $this->unsavedCount(),
             'stamp' => $this->stampText(),
             'board' => $this->board(),
+            'supportVisit' => app(SupportSession::class)->active(),
             'policyNote' => $paused || $this->liveTools === [] ? null : app(PrivacyPageReminder::class)->for($this->actingUser()),
         ]);
         $view->title(__('admin.int.title'));
@@ -1260,9 +1355,12 @@ final class IntegrationsSettings extends Component
                 $this->secretSaved[$tool] = isset($readable[$tool]);
             }
         }
-        // the webhook's address is never read back into the page: only whether one is stored and readable
+        // the webhook's address is never read back into the page: only whether one is stored and readable,
+        // and the last four characters of its signing key
+        $hook = isset($rows[TrackingProviders::WEBHOOK]) ? $box->webhook() : null;
         $this->ids[TrackingProviders::WEBHOOK] = '';
-        $this->secretSaved[TrackingProviders::WEBHOOK] = isset($rows[TrackingProviders::WEBHOOK]) && $box->webhook() !== null;
+        $this->secretSaved[TrackingProviders::WEBHOOK] = $hook !== null;
+        $this->webhookKeyEnd = $hook === null ? '' : substr($hook['key'], -4);
 
         $tracking = self::trackingShape($storedTracking);
         $this->consentMode = $tracking['consent_mode'];

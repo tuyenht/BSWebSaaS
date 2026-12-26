@@ -11,7 +11,7 @@
     <h3 id="aw-l-{{ $part }}" class="m-0 text-small font-semibold text-text-strong"><label for="aw-pick-{{ $part }}" class="cursor-pointer">{{ $name }}</label></h3>
     @if ($aside !== '')<span class="text-caption text-text-muted">{{ $aside }}</span>@endif
     @if ($can && ! $active)
-        <x-bs-admin::button variant="outline" color="neutral" size="sm" class="ms-auto" wire:click="insert('{{ $part }}')" wire:loading.attr="disabled" wire:target="insert,resolve" :title="__('entries.write_ai.insert_tip', ['part' => $name])">
+        <x-bs-admin::button variant="outline" color="neutral" size="sm" class="ms-auto" wire:click="insert('{{ $part }}', false, drawn())" wire:loading.attr="disabled" wire:target="insert,resolve" :title="__('entries.write_ai.insert_tip', ['part' => $name])">
             @if ($in)<x-bs-admin::icon name="ri-check" class="size-(--icon-sm) shrink-0 text-success-text" />@endif{{ __($in ? 'entries.write_ai.insert_again' : 'entries.write_ai.insert_one') }}<span class="sr-only">: {{ $name }}</span>
         </x-bs-admin::button>
     @endif

@@ -2,6 +2,7 @@
 
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Tracking\Leads\LeadConversion;
@@ -10,6 +11,7 @@ use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use App\Modules\Storefront\Tracking\Leads\SendLeadConversion;
 use App\Modules\Storefront\Tracking\Leads\SendLeadWebhook;
 use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\Webhook\HostResolver;
 use App\Modules\Storefront\Tracking\Webhook\WebhookSender;
 use App\Modules\Tenancy\Context\ResolvedHost;
@@ -544,4 +546,31 @@ it('sends a website’s lead only to that website’s address, and never another
 
         return $request->url() === LWH_URL_B && hash_equals(hash_hmac('sha256', $sig[1].'.'.$request->body(), str_repeat('9', 64)), $sig[2]);
     });
+});
+
+it('signs a lead with the key read as it is sent: a renewed key signs new leads and those already waiting', function (): void {
+    lwhHook();
+    Http::fake(['*' => Http::response('', 200)]);
+    Queue::fake([SendLeadWebhook::class]);
+    lwhPost();
+    [$waiting] = lwhQueued();
+
+    $manager = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($manager, 'site-admin', ['settings.manage']));
+    $this->actingAs($manager->fresh());
+    $end = app(Tenancy::class)->enter(1, fn () => app(SiteIntegrations::class)->renewWebhookKey());
+    $key = app(Tenancy::class)->enter(1, fn () => app(SiteIntegrations::class)->webhook()['key']);
+    expect($key)->not->toBe(LWH_KEY)->and(substr($key, -4))->toBe($end);
+
+    lwhRun($waiting);
+    lwhRun(new SendLeadWebhook(1, (string) lwhLead()->ulid, 'a.test', 'vi'));
+
+    $signed = fn (string $with): Closure => function ($request) use ($with): bool {
+        preg_match('/\At=(\d+),v1=([0-9a-f]{64})\z/', $request->header('X-Signature')[0], $sig);
+
+        return hash_equals(hash_hmac('sha256', $sig[1].'.'.$request->body(), $with), $sig[2]);
+    };
+    Http::assertSentCount(2);
+    expect(Http::recorded($signed($key)))->toHaveCount(2)
+        ->and(Http::recorded($signed(LWH_KEY)))->toHaveCount(0);
 });

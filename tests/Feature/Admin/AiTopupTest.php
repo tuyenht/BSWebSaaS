@@ -565,6 +565,9 @@ it('offers the switch of the «done» notice only to who also handles the billin
         $page = Livewire::actingAs($user)->test(Account::class)->set('tab', 'prefs');
         $label = __('admin.account.ntf_k_system_ai_topup_done');
         $offered ? $page->assertSee($label) : $page->assertDontSee($label);
+        // the switch that is not offered cannot be set by a request made by hand either
+        $page->call('setNotification', 'system.ai_topup_done', 'mail', false);
+        expect($user->fresh()?->preferences['notifications']['system.ai_topup_done'] ?? null)->toBe($offered ? ['mail' => false] : null);
     });
 })->with([
     'settings only' => [['settings.manage'], false],

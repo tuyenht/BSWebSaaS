@@ -69,6 +69,8 @@ use Throwable;
  *  - What came in after the person's «stop» still lands, where it is shown. After anything else (started anew,
  *    run again) it is dropped and nothing is charged.
  *  - No free slot, or words held elsewhere for a moment: put back for some ten seconds, WAIT_SECONDS at most.
+ *  - A part no worker took for so long that the run reads as died (AiTextRun::isStalled) is given up, neither asked
+ *    nor charged: the text may be written anew since.
  *  - $tries is 1: a worker killed in the middle leaves the job to be handed out once more after the connection's
  *    retry_after, which ends in failed(); nothing was stored or charged then, and the part can be run again.
  */
@@ -272,7 +274,8 @@ final class EditTextStep implements ShouldQueue
     }
 
     /**
-     * Hold the part's words, then mark the run as running, if it still waits for this job.
+     * Hold the part's words, then mark the run as running, if it still waits for this job; `fault` when it waited so
+     * long that it reads as died. Whoever writes the draft anew judges that behind the same lock.
      *
      * @param  array{user: int, units: int, limit: int, request: EditRequest|CheckRequest, key: string, source: AiTextSource, passages: list<Passage>}  $work
      */
@@ -286,6 +289,9 @@ final class EditTextStep implements ShouldQueue
         $run = $this->locked();
         if ($run === null || ! $this->isCurrent($run)) {
             return 'gone';
+        }
+        if ($run->isStalled()) {
+            return 'fault';
         }
         if ($run->kind === AiTextRun::CHECK) {
             $runs->countFree($run->subject(), $run->kind);

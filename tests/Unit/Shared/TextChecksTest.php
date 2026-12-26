@@ -467,6 +467,33 @@ it('takes a claim of a certificate for given only for the same thing, and only w
     'Chinese, steel that does not rust' => ['zh', '产品通过安全认证。', '不锈钢产品获得安全认证。', false],
 ]);
 
+it('lets a text put off what the customer has, and none claim what the customer is still waiting for', function (string $language, string $material, string $text, bool $asks): void {
+    $found = checkFound(new CheckInput($language, [checkPassage($text)], material: $material), CheckCode::FigureWithoutSource);
+
+    expect($found !== [])->toBe($asks);
+})->with([
+    'working by it' => ['vi', 'Xưởng đạt ISO 9001:2015.', 'Xưởng đang áp dụng ISO 9001:2015.', false],
+    'working by it, says the customer' => ['vi', 'Xưởng đang áp dụng ISO 9001:2015.', 'Xưởng đạt ISO 9001:2015.', false],
+    'holding it, says the customer' => ['vi', 'Xưởng đang sở hữu chứng nhận HACCP.', 'Xưởng có chứng nhận HACCP.', false],
+    'working by a norm' => ['vi', 'Nhà máy đang hoạt động theo chuẩn GMP, ISO 14001.', 'Nhà máy đạt ISO 14001.', false],
+    'the reader is looking for one' => ['vi', 'Xưởng đạt ISO 9001:2015.', 'Nếu bạn đang tìm xưởng may đạt ISO 9001:2015, hãy gọi cho chúng tôi.', false],
+    'the reader will be at ease' => ['vi', 'Xưởng đạt ISO 9001:2015.', 'Bạn sẽ yên tâm khi chọn xưởng đạt ISO 9001:2015.', false],
+    'the reader will get one' => ['vi', 'Học viên có giấy chứng nhận hoàn thành khóa học.', 'Kết thúc khóa học, bạn sẽ nhận giấy chứng nhận hoàn thành.', false],
+    'may we present' => ['vi', 'Xưởng đạt ISO 9001:2015.', 'Xin giới thiệu xưởng may đạt ISO 9001:2015 tại Hà Nội.', false],
+    'put off in both' => ['vi', 'Sắp có chứng nhận HACCP.', 'Xưởng sẽ có chứng nhận HACCP.', false],
+    'the customer is at its papers' => ['vi', 'Xưởng đang làm hồ sơ ISO 22000.', 'Xưởng đang áp dụng ISO 22000.', true],
+    'the customer will have it' => ['vi', 'Sang năm xưởng sẽ được cấp chứng nhận HACCP.', 'Xưởng có chứng nhận HACCP.', true],
+    'the customer plans it' => ['vi', 'Xưởng đang có kế hoạch lấy chứng nhận HACCP.', 'Xưởng có chứng nhận HACCP.', true],
+    'the customer is after it' => ['vi', 'Xưởng đang theo đuổi chứng nhận HACCP.', 'Xưởng có chứng nhận HACCP.', true],
+    'the customer talks to those who give it' => ['vi', 'Xưởng đang làm việc với tổ chức chứng nhận HACCP.', 'Xưởng có chứng nhận HACCP.', true],
+    'the customer is being looked at' => ['vi', 'Xưởng đang được đánh giá để nhận chứng nhận HACCP.', 'Xưởng có chứng nhận HACCP.', true],
+    'denied in the text alone' => ['vi', 'Xưởng có chứng nhận HACCP.', 'Xưởng không có chứng nhận HACCP.', true],
+    'English, the reader will' => ['en', 'We are HACCP certified.', 'You will get goods from a HACCP certified kitchen.', false],
+    'English, the customer will' => ['en', 'We will be HACCP certified next year.', 'Our kitchen is HACCP certified.', true],
+    'Japanese, planned by the customer' => ['ja', '有機認証を取得予定です。', '有機認証を取得した工場です。', true],
+    'Chinese, under way for another thing' => ['zh', '产品通过有机认证。', '我们正在扩大已通过有机认证的产品。', false],
+]);
+
 it('stays quick on a material that says one thing over and over in one line', function (string $language, string $claim, string $text): void {
     $start = hrtime(true);
     $found = checkFound(new CheckInput($language, [checkPassage($text)], material: str_repeat($claim, 1500)), CheckCode::FigureWithoutSource);

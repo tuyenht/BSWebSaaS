@@ -1162,6 +1162,6 @@
         <livewire:admin.entries.ai-text-upgrade :ulid="$ulid" :locale="$locale" :type="$type" :answer="$upgrade" :at-once="true" wire:key="ai-upgrade" />
     @endif
     @if ($aiWriter['on'] ?? false)
-        <livewire:admin.entries.ai-post-writer :ulid="$ulid" :locale="$locale" :title="$title" :category="$aiWriter['category']" :filled="$aiWriter['filled']" :marks="$aiWriter['marks']" :seo="$aiWriter['seo']" :at-once="true" wire:key="ai-writer" />
+        <livewire:admin.entries.ai-post-writer :ulid="$ulid" :locale="$locale" :title="$title" :category="$aiWriter['category']" :filled="$aiWriter['filled']" :marks="$aiWriter['marks']" :seo="$aiWriter['seo']" :page="$aiWriter['page']" :at-once="true" wire:key="ai-writer" />
     @endif
 </div>
