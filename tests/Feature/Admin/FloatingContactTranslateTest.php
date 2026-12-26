@@ -398,6 +398,66 @@ it('leaves out a language switched off since the run started, and does the other
     expect($GLOBALS['fctr_asked'])->toHaveCount(1);
 });
 
+it('ends the run for a language that became the default one since it started', function (): void {
+    fctrLanguages('en');
+    fctrStore(['phone' => ['vi' => 'Gọi ngay']]);
+    fctrAi();
+    fctrOpen(fctrAdmin(), function (Testable $c): void {
+        $c->call('translateStart', 'en');
+        SiteLocale::query()->where('locale', 'vi')->update(['is_default' => false]);
+        SiteLocale::query()->where('locale', 'en')->update(['is_default' => true]);
+        app(SiteLanguages::class)->forget();
+        $c->call('translateNext')->assertSet('aiRun', null);
+        expect(fctrTips($c, 'phone'))->toBe(['vi' => 'Gọi ngay'])->and($c->get('toast'))->toContain('Chưa xong bản ');
+    });
+    expect($GLOBALS['fctr_asked'])->toBe([])->and(fctrUsed())->toBe(0);
+});
+
+it('keeps the languages done and sends nothing more once the AI is off or its words are gone', function (Closure $stop): void {
+    fctrLanguages('en', 'ja');
+    fctrStore(['phone' => ['vi' => 'Gọi ngay']]);
+    fctrAi();
+    fctrOpen(fctrAdmin(), function (Testable $c) use ($stop): void {
+        [$first] = $c->call('translateStart')->get('aiRun')['todo'];
+        $c->call('translateNext');
+        $stop();
+        $c->call('translateNext')->assertSet('aiRun', null);
+        expect(fctrTips($c, 'phone'))->toEqual(['vi' => 'Gọi ngay', $first => 'T: Gọi ngay'])
+            ->and($c->get('toast'))->toContain('Đã dịch 1 nhãn')->toContain('Chưa xong bản ');
+    });
+    expect($GLOBALS['fctr_asked'])->toHaveCount(1)->and(fctrUsed())->toBe(2);
+})->with([
+    'off' => [fn () => config(['ai.providers.anthropic.key' => null])],
+    'no words left' => [fn () => aiWordsPlan(2)],
+]);
+
+it('goes on after a language whose answers are all unusable, and counts every label left blank', function (): void {
+    fctrLanguages('en', 'ja');
+    fctrStore(['phone' => ['vi' => 'Gọi ngay'], 'zalo' => ['vi' => 'Nhắn Zalo']]);
+    fctrAi(1000, fn (array $texts, int $call): array => ['translations' => $call === 1
+        ? [str_repeat('dài ', FloatingContact::MAX_LABEL), '<b></b>']
+        : array_map(fn (string $t): string => 'T: '.$t, $texts)]);
+    fctrOpen(fctrAdmin(), function (Testable $c): void {
+        [, $second] = $c->call('translateStart')->get('aiRun')['todo'];
+        $c->call('translateNext')->call('translateNext')->assertSet('aiRun', null);
+        expect(fctrTips($c, 'phone'))->toEqual(['vi' => 'Gọi ngay', $second => 'T: Gọi ngay'])
+            ->and($c->get('toast'))->toContain('1 nhãn AI dịch ra dài quá')->toContain('Còn 1 nhãn AI chưa dịch được');
+    });
+    expect($GLOBALS['fctr_asked'])->toHaveCount(2)->and(fctrUsed())->toBe(4);
+});
+
+it('reads the words again on a press, so words bought meanwhile count at once', function (): void {
+    fctrLanguages('en');
+    fctrStore(['phone' => ['vi' => 'Gọi ngay']]);
+    fctrAi(0);
+    fctrOpen(fctrAdmin(), function (Testable $c): void {
+        expect(fctrTag($c->html(), 'data-fc-translate'))->toContain('aria-disabled="true"');
+        aiWordsPlan(1000);
+        fctrPress($c, 'en');
+        expect(fctrTips($c, 'phone'))->toEqual(['vi' => 'Gọi ngay', 'en' => 'T: Gọi ngay']);
+    });
+});
+
 it('sends nothing while a label of the default language is over its length', function (): void {
     fctrLanguages('en');
     fctrStore(['phone' => ['vi' => 'Gọi ngay'], 'zalo' => ['vi' => 'Nhắn Zalo']]);
@@ -488,7 +548,7 @@ it('needs settings.manage at each step', function (string $method): void {
     expect($GLOBALS['fctr_asked'])->toBe([]);
 })->with(['translateStart', 'translateNext']);
 
-it('refuses a support session, sending nothing', function (): void {
+it('refuses a support session, sending nothing', function (string $method): void {
     fctrLanguages('en');
     fctrStore(['phone' => ['vi' => 'Gọi ngay']]);
     fctrAi();
@@ -503,9 +563,9 @@ it('refuses a support session, sending nothing', function (): void {
             $request->setLaravelSession($session);
         }
     });
-    fctrOpen($admin, fn (Testable $c) => $c->call('translateStart', 'en')->assertForbidden());
+    fctrOpen($admin, fn (Testable $c) => $c->call($method)->assertForbidden());
     expect($GLOBALS['fctr_asked'])->toBe([])->and(fctrUsed())->toBe(0);
-});
+})->with(['translateStart', 'translateNext']);
 
 it('leaves another website’s words and labels untouched', function (): void {
     fctrLanguages('en');

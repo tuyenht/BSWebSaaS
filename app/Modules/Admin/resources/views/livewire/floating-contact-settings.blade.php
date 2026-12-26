@@ -139,12 +139,11 @@
          gets the focus after a refused save, its group or folded "mã Remix Icon" opened first. --}}
     <div class="@container/fc flex flex-col gap-4"
          x-data="{ ico: null, aiBusy: false,
-             aiPress(el, to) {
+             aiPress(to) {
                  if (this.aiBusy) return;
-                 if (el.getAttribute('aria-disabled') === 'true') { $dispatch('bs-toast', { text: el.title }); return }
                  this.aiBusy = true;
                  window.bsFloatingContact.translate($wire, to)
-                     .catch(() => $dispatch('bs-toast', { text: @js(__('admin.fc.ai_lost')), icon: 'error', stay: true, close: @js(__('admin.close')) }))
+                     .catch((e) => window.bsFloatingContact.answerLost(e) && $dispatch('bs-toast', { text: @js(__('admin.fc.ai_lost')), icon: 'error', stay: true, close: @js(__('admin.close')) }))
                      .finally(() => { this.aiBusy = false });
              } }"
          x-on:fc-first-error.window="$nextTick(() => { const el = $el.querySelector('[aria-invalid=true]'); if (! el) { return; } const g = el.closest('[data-fc-ico]'); if (g) { ico = g.dataset.fcIco; } const d = el.closest('details'); if (d) { d.open = true; } $nextTick(() => el.focus()); })">
@@ -161,7 +160,8 @@
                 </x-slot:row>
                 @if ($ai !== null)
                     {{-- «Còn N từ AI» and «Dịch sang N ngôn ngữ» / «Dịch bản X» (only «Dịch» on a narrow bar). Off, it
-                         stays focusable and a press says why; while it works, a press does nothing. --}}
+                         stays focusable, and a press asks the server, which reads the words left again (more
+                         may have been bought meanwhile) and says why; while it works, a press does nothing. --}}
                     <x-slot:actions>
                         @if ($ai['quota'] !== '')
                             <span class="lb-ai-q" title="{{ $ai['quotaTip'] }}" @if ($ai['out']) data-out @elseif ($ai['low']) data-low @endif>
@@ -172,7 +172,7 @@
                             <x-bs-admin::button variant="soft" color="primary" size="sm" class="whitespace-nowrap" data-fc-translate
                                                 aria-label="{{ $ai['run']['label'] }}" title="{{ $ai['run']['why'] ?? $ai['run']['tip'] }}" aria-describedby="fc-ai-why"
                                                 :aria-disabled="$ai['run']['why'] !== null ? 'true' : null" x-bind:aria-busy="aiBusy ? 'true' : null"
-                                                x-on:click="aiPress($el, {{ Js::from($ai['to']) }})">
+                                                x-on:click="aiPress({{ Js::from($ai['to']) }})">
                                 <x-bs-admin::icon name="ri-sparkling-2" class="lb-g" x-show="! aiBusy" />
                                 <x-bs-admin::icon name="ri-loader-4" class="lb-g animate-spin motion-reduce:animate-none" x-show="aiBusy" x-cloak />
                                 <span x-show="! aiBusy"><span class="lb-ai-l">{{ $ai['run']['label'] }}</span><span class="lb-ai-s">{{ __('admin.fc.ai_word') }}</span></span>
@@ -185,7 +185,7 @@
                         @if ($ai['fill'] !== null)
                             <x-bs-admin::button size="sm" data-fc-translate-all title="{{ $ai['fill']['why'] ?? $ai['fill']['tip'] }}" aria-describedby="fc-ai-fill-why"
                                                 :aria-disabled="$ai['fill']['why'] !== null ? 'true' : null" x-bind:aria-busy="aiBusy ? 'true' : null"
-                                                x-on:click="if ($el.getAttribute('aria-disabled') !== 'true') { close(true) } aiPress($el, null)">
+                                                x-on:click="if ($el.getAttribute('aria-disabled') !== 'true') { close(true) } aiPress(null)">
                                 <x-bs-admin::icon name="ri-translate-2" class="lb-g" />{{ $ai['fill']['label'] }}
                             </x-bs-admin::button>
                             <span id="fc-ai-fill-why" class="sr-only">{{ $ai['fill']['why'] ?? $ai['fill']['tip'] }}</span>

@@ -127,10 +127,11 @@ trait TranslatesContactLabels
                 $run['done'][] = $to;
                 $run['labels'] += count($result['texts']);
                 $run['words'] += $result['words'];
-                $run['missed'] += count($asked) - count($result['texts']) - $result['long'];
             }
             $run['long'] += $result['long'];
-            if ($result['message'] !== '') {
+            if ($result['message'] === '') {
+                $run['missed'] += count($asked) - count($result['texts']) - $result['long'];
+            } else {
                 $run['rest'][] = $to;
                 $run['why'] = $result['message'];
             }

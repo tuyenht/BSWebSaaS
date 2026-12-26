@@ -63,7 +63,8 @@ final readonly class ContactLabelsAiRun
 
         return match ($result['why']) {
             'done' => ['texts' => $result['texts'], 'words' => $result['words'], 'long' => $long, 'state' => $result['state'], 'message' => '', 'stop' => false],
-            // every answer was too long: this language stays blank, another one may still fit
+            // every answer was too long: this language stays blank, another one may still fit. The call cost money
+            // and charged nothing, so it counts toward the website's pause like any other such call
             'failed' => $long > 0
                 ? ['texts' => [], 'words' => 0, 'long' => $long, 'state' => null, 'message' => '', 'stop' => false]
                 : self::refuse(__('entries.ai.err_failed')),

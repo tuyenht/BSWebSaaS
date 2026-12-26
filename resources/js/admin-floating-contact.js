@@ -50,6 +50,12 @@ export async function translate(wire, to) {
     }
 }
 
+/**
+ * Whether a call failed so that the server may have done its part: no answer, or a fault there. A refusal
+ * (signed out, page expired, right withdrawn) sent nothing to the AI, and Livewire tells it by itself.
+ */
+export const answerLost = (error) => !(error?.status >= 300 && error.status < 500);
+
 if (typeof window !== 'undefined') {
-    window.bsFloatingContact = { pickIcon, reopenable, translate };
+    window.bsFloatingContact = { pickIcon, reopenable, translate, answerLost };
 }

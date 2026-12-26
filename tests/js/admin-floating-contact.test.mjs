@@ -159,6 +159,15 @@ test('stops when the list of languages no longer gets shorter', async () => {
     assert.equal(wire.calls.length, 2);
 });
 
+test('tells a lost answer from a refusal', () => {
+    for (const lost of [new Error('no answer'), undefined, { status: null }, { status: 0 }, { status: 200 }, { status: 500 }, { status: 503 }]) {
+        assert.equal(screen.answerLost(lost), true);
+    }
+    for (const status of [302, 401, 403, 404, 419, 429]) {
+        assert.equal(screen.answerLost({ status }), false);
+    }
+});
+
 test('rejects when an answer is lost, and asks for nothing more', async () => {
     for (const lost of [new Error('offline'), undefined]) {
         const wire = translator([['en', 'ja'], lost, []]);
