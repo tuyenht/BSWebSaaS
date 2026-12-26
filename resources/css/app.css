@@ -508,7 +508,8 @@
         transform: translateX(1.25rem);
     }
 
-    &:disabled {
+    /* locked: `disabled`, or aria-disabled where the reason is read from the switch itself */
+    &:is(:disabled, [aria-disabled='true']) {
         opacity: 0.6;
         cursor: not-allowed;
     }
