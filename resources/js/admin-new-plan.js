@@ -88,6 +88,13 @@ export function bsNewPlan() {
             }
         },
 
+        // another plan, or back to the plan as it is: what could not be worked out is no longer what is asked for
+        mend() {
+            if (this.stuck) {
+                this.price(0);
+            }
+        },
+
         say(words) {
             if (this.$refs.say) {
                 this.$refs.say.textContent = words;

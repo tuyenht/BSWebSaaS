@@ -10,7 +10,7 @@
         @if ($custom === null)
             <p class="{{ $hint }}" data-nw-fixed>{{ __('admin.nw.own_fixed', ['plan' => $plan['name']]) }}</p>
         @else
-            <div x-ignore wire:ignore.self wire:key="nw-own" data-bs-lazy="bsNewPlan" x-data="bsNewPlan()" x-on:online.window="again()" x-on:visibilitychange.document="again()" class="flex min-w-0 flex-col gap-3.5">
+            <div x-ignore wire:ignore.self wire:key="nw-own" data-bs-lazy="bsNewPlan" x-data="bsNewPlan()" x-on:online.window="again()" x-on:visibilitychange.document="again()" x-init="$watch('$wire.planCode', () => mend())" class="flex min-w-0 flex-col gap-3.5">
                 <div data-bs-lazy-error>
                     <x-bs-admin::alert color="danger" icon="ri-wifi-off" role="status">
                         <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -68,7 +68,7 @@
                     </div>
                 @endif
                 @if ($custom['own'])
-                    <div><x-bs-admin::button size="sm" variant="ghost" color="secondary" wire:click="asPlan" wire:loading.attr="disabled" wire:target="asPlan" data-nw-as-plan>{{ __('admin.nw.own_reset', ['plan' => $plan['name']]) }}</x-bs-admin::button></div>
+                    <div><x-bs-admin::button size="sm" variant="ghost" color="secondary" wire:click="asPlan" x-on:click="mend()" wire:loading.attr="disabled" wire:target="asPlan" data-nw-as-plan>{{ __('admin.nw.own_reset', ['plan' => $plan['name']]) }}</x-bs-admin::button></div>
                 @endif
                 @if ($custom['tip'] !== null)
                     <x-bs-admin::alert color="info" icon="ri-lightbulb" role="note" data-nw-tip>

@@ -144,3 +144,19 @@ test('a number stays between none and the most, and is read out with its name', 
     it.step(lang, -1);
     assert.deepEqual([it.held('lang'), it.counted(lang)], [0, 'Language: 0']);
 });
+
+test('another plan, or back to the plan as it is, ends a price that could not be worked out', async (t) => {
+    const { it, sent, after } = part(t);
+    it.mend();
+    await after(0);
+    assert.deepEqual([it.waits, sent.length], [false, 0]);
+    it.tick(row('news'), 1);
+    await after(500);
+    sent[0].fail(500);
+    await settle();
+    it.mend();
+    await after(0);
+    sent[1].answer();
+    await settle();
+    assert.deepEqual([it.waits, it.stuck], [false, false]);
+});
