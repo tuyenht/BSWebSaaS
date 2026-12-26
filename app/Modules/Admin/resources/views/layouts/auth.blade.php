@@ -13,7 +13,7 @@
     <meta name="description" content="{{ $metaDescription ?? app(\App\Modules\Shared\Support\PlatformBrand::class)->name().' — '.app(\App\Modules\Shared\Support\PlatformBrand::class)->tagline() }}">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @include('admin::partials.brand-tokens', ['navigates' => true])
-    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=25">
+    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=26">
     {{-- auth.css golden-standard values are sized against a 14px root (Velzon convention) --}}
     <style>html{font-size:14px}</style>
     @include('admin::partials.text-size-script')
@@ -57,7 +57,7 @@
         <main class="auth-main">
             <div class="auth-logo-wrap">
                 <a href="{{ \App\Modules\Admin\Support\AdminPlane::route('login') }}" aria-label="{{ $brandName }}">
-                    <img src="{{ asset('assets/images/logo-light.png') }}" alt="{{ $brandName }}" class="auth-logo">
+                    @include('admin::partials.auth-logo')
                 </a>
             </div>
 

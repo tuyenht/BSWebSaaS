@@ -36,7 +36,7 @@ final class PlatformBrandSettings
     /**
      * values() for the admin's look; a colour the table does not hold reads as the one that is printed.
      *
-     * @return array{color: string, built_by_show: string, built_by_name: string}
+     * @return array{logo: string, color: string, built_by_show: string, built_by_name: string}
      */
     public function look(): array
     {
@@ -74,7 +74,7 @@ final class PlatformBrandSettings
     /**
      * Saves the given fields (cleaned and checked by the caller) into the row as it is now, under its
      * lock, so a field someone else saved meanwhile is kept. A blank name or tagline leaves the row,
-     * which puts the server's value back; a blank channel stays in it as "not shown". One audit
+     * which puts the server's value back, and so does a blank logo; a blank channel stays in it as "not shown". One audit
      * line says who changed what; with nothing to change neither is written.
      *
      * @param  array<string, string>  $changes  field => value
@@ -83,7 +83,11 @@ final class PlatformBrandSettings
     public function save(array $changes, string $action = 'platform.brand.info_changed'): bool
     {
         $changes = array_intersect_key($changes, array_flip([...PlatformBrand::FIELDS, ...PlatformBrand::LOOK]));
-        // whoever calls: a colour outside the table and a switch that is neither on nor off are never stored
+        // whoever calls: a logo that is not the key of an uploaded one, a colour outside the table and a switch
+        // that is neither on nor off are never stored
+        if (($changes['logo'] ?? '') !== '' && preg_match(PlatformBrand::LOGO_PATTERN, $changes['logo']) !== 1) {
+            unset($changes['logo']);
+        }
         if (isset($changes['color']) && ! isset(AdminBrandColor::table()[$changes['color']])) {
             unset($changes['color']);
         }

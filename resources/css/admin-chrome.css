@@ -477,6 +477,18 @@
    sidebar, and the compact mark when collapsed (sm). The platform's phone/tablet
    topbar shows the compact mark, then from 840px the full logo in the scheme's ink. */
 .brand-logo { display: none; }
+/* The one logo staff uploaded (.brand-logo--own) keeps its proportions inside its box. Where the server's
+   light-ink file would stand, and under the compact mark on a dark ground, it sits on a light tile. */
+.brand-logo--own { min-width: 0; object-fit: contain; }
+.brand-logo--tile,
+.admin-sidebar .brand-logo--own.brand-logo--sm,
+:root:is([data-topbar='dark'], [data-bs-theme='dark'], [data-theme='dark']) .brand-logo--own.brand-logo--topbar-sm, /* legacy-token-ok: same attribute as below */
+:root:is([data-bs-theme='dark'], [data-theme='dark']) .nvb-ring .nvb-logo--own { /* legacy-token-ok: same attribute as below */
+    padding: 0.1875rem 0.375rem;
+    border-radius: 0.25rem;
+    background: var(--color-white);
+}
+:root[data-sidebar='light'] .admin-sidebar .brand-logo--own.brand-logo--sm { padding: 0; background: none; }
 .brand-logo--topbar-sm { display: block; }
 @media (min-width: 52.5rem) {
     .brand-logo--topbar-sm { display: none; }

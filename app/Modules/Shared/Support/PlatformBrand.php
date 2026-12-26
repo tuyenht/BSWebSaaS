@@ -11,8 +11,8 @@ use Throwable;
 
 /**
  * What the platform calls itself, how customers reach it and how its admin looks: its name, its
- * tagline, the support e-mail, phone and Zalo, the admin's brand colour and the footer's «Phát triển
- * bởi» line. The one reader of these values. Staff set them on the console («Cài đặt › Thông tin» and
+ * tagline, the support e-mail, phone and Zalo, the logo staff uploaded, the admin's brand colour and the
+ * footer's «Phát triển bởi» line. The one reader of these values. Staff set them on the console («Cài đặt › Thông tin» and
  * «Thương hiệu trắng»); they are kept in one platform-wide row (platform_settings, group `brand`, key `config`)
  * that holds only the fields staff changed, and a field that is not there follows the server's
  * configuration (config/admin.php `brand`, config/support.php).
@@ -38,8 +38,11 @@ final class PlatformBrand
     /** The stored fields. */
     public const array FIELDS = ['name', 'tagline', 'support_email', 'support_phone', 'support_zalo'];
 
-    /** The stored fields of the admin's look. `built_by_show` is '1' or '0'. */
-    public const array LOOK = ['color', 'built_by_show', 'built_by_name'];
+    /** The stored fields of the admin's look. `logo` is a storage key, `built_by_show` is '1' or '0'. */
+    public const array LOOK = ['logo', 'color', 'built_by_show', 'built_by_name'];
+
+    /** The storage key of an uploaded logo: the platform's own folder, a fixed name and its content's hash. */
+    public const string LOGO_PATTERN = '#\Asys/logo-[0-9a-f]{12}\.png\z#';
 
     /** The fields whose blank means "not shown"; blank in any other is "the server's value". */
     public const array CHANNELS = ['support_email', 'support_phone', 'support_zalo'];
@@ -111,6 +114,15 @@ final class PlatformBrand
         return self::filled($this->row(), 'support_email') ?? self::resolve([])['support_email'];
     }
 
+    /**
+     * The storage key of the logo staff uploaded; null when there is none, and for a stored value that is not
+     * such a key. Its address, and the server's logo in its place, are the caller's (Admin's PlatformLogo).
+     */
+    public function logoKey(): ?string
+    {
+        return self::resolveLook($this->row())['logo'] ?: null;
+    }
+
     /** The key of the admin's brand colour; one the table does not hold is the caller's to replace (AdminBrandColor). */
     public function color(): string
     {
@@ -180,16 +192,18 @@ final class PlatformBrand
     }
 
     /**
-     * resolve() for the fields of the admin's look.
+     * resolve() for the fields of the admin's look; a blank logo is the server's.
      *
      * @param  array<string, mixed>  $row
-     * @return array{color: string, built_by_show: string, built_by_name: string}
+     * @return array{logo: string, color: string, built_by_show: string, built_by_name: string}
      */
     public static function resolveLook(array $row): array
     {
         $show = $row['built_by_show'] ?? null;
+        $logo = $row['logo'] ?? null;
 
         return [
+            'logo' => is_string($logo) && preg_match(self::LOGO_PATTERN, $logo) === 1 ? $logo : '',
             'color' => self::filled($row, 'color') ?? Cast::string(config('admin.brand.color')),
             'built_by_show' => $show === '1' || $show === '0' ? $show : (config('admin.brand.built_by.show') ? '1' : '0'),
             'built_by_name' => self::filled($row, 'built_by_name') ?? trim(Cast::string(config('admin.brand.built_by.name'))),
