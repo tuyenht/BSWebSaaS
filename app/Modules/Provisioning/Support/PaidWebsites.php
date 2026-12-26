@@ -64,9 +64,10 @@ use Throwable;
  * A press may ask for the free trial instead (PaidWebsite::$trial): the same gates, no price, no invoice details, no
  * order. Its website is made as one still to be paid for, so it is on the free plan whatever its customer pays for
  * elsewhere and a later press with a plan goes on with it; but it needs a real place under the limit, and its owner
- * and customer have one trial (TrialSiteGuard::askedFor(), asked again where the website opens). A website that is
- * there already is gone on with only when an unfinished run of a trial left it: never one that is paused once made,
- * which its owner opens by signing in to it (ResumeIdleSite).
+ * and customer have one trial (TrialSiteGuard::askedFor(), asked again where the website opens); and the free plan is
+ * on offer, as a paid one is on sale. A website that is there already is gone on with only when a run of a trial that
+ * was not told as done left it: half made, or open already, which the new run then ends with as done. Never one that
+ * is paused once made, which its owner opens by signing in to it (ResumeIdleSite).
  */
 final readonly class PaidWebsites implements PaidWebsiteStarter
 {
@@ -183,6 +184,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             TrialSiteGuard::OPEN => null,
             TrialSiteGuard::CLAIMED => PaidWebsiteRefused::TRIAL_USED,
             TrialSiteGuard::OVER_LIMIT => PaidWebsiteRefused::OVER_LIMIT,
+            TrialSiteGuard::NOT_OFFERED => PaidWebsiteRefused::PLAN_NOT_ON_SALE,
             default => PaidWebsiteRefused::TRIAL_UNCHECKED,
         };
     }
@@ -275,11 +277,19 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             }
         }
 
+        $left = null;
         if ($website->trial) {
             $left = $site === null || $earlier === null ? null : $this->leftByTrial($earlier, $site);
-            $refused = $this->noTrial($customer['id'], $left);
+            $refused = $this->noTrial($customer['id'], $left['id'] ?? null);
+            $open = $left !== null && $left['status'] === 'active';
+            if ($open && $refused === PaidWebsiteRefused::OVER_LIMIT) {
+                $refused = null;   // it is open: it has its place
+            }
             if ($refused !== null || ($site !== null && $left === null)) {
                 throw new PaidWebsiteRefused($refused ?? PaidWebsiteRefused::ADDRESS_TAKEN);
+            }
+            if (! $open) {
+                $this->price->assertTrialOffered();
             }
         }
 
@@ -316,7 +326,8 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             trial: $website->trial,
         );
         $ofSite = $this->runs->ofSite($site)['run'] ?? null;
-        $this->runs->start($run, $customer['ulid'], $site, $hostname, $digest($lookFrom), $lookFrom, $look, $earlier !== null && $earlier['look_from'] === $lookFrom && $earlier['look_missed'], $website->trial);
+        $this->runs->start($run, $customer['ulid'], $site, $hostname, $digest($lookFrom), $lookFrom, $look, $earlier !== null && $earlier['look_from'] === $lookFrom && $earlier['look_missed'], $website->trial,
+            unfinished: $left !== null && $left['status'] !== 'active');
         DB::afterRollBack(fn () => $this->runs->undo($customer['ulid'], $site, $run, $before['run'] ?? null, $ofSite));
         DB::afterCommit(function () use ($job): void {
             try {
@@ -349,19 +360,20 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     }
 
     /**
-     * Website $ulid (its id) when run $earlier, of a trial and not told as done, left it unfinished: still being made,
-     * paused before its setup was done, or opened just before the run was lost.
+     * Website $ulid (its id and status) when run $earlier, of a trial and not told as done, left it unfinished: still
+     * being made, paused before its setup was done, or opened just before the run was lost.
      *
      * @param  array{trial: bool, unfinished: bool, state: string, ...}  $earlier
+     * @return array{id: int, status: string}|null
      */
-    private function leftByTrial(array $earlier, string $ulid): ?int
+    private function leftByTrial(array $earlier, string $ulid): ?array
     {
         $site = $earlier['trial'] && $earlier['state'] !== PaidWebsiteRun::DONE ? DB::table('sites')->where('ulid', $ulid)->first(['id', 'status']) : null;
         if (! $site instanceof stdClass) {
             return null;
         }
 
-        return $site->status !== 'paused' || $earlier['unfinished'] ? Cast::int($site->id) : null;
+        return $site->status !== 'paused' || $earlier['unfinished'] ? ['id' => Cast::int($site->id), 'status' => Cast::string($site->status)] : null;
     }
 
     /**

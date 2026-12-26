@@ -115,12 +115,13 @@ final class TrialClaims
     /**
      * Whether $value already has a verified claim, under any live key and normalisation. With $record false
      * nothing is written: the check value of a key used for the first time is left for the next claim to store.
+     * $exceptSiteId: the claim made for that website is not counted.
      */
-    public function isClaimed(TrialClaimKind $kind, string $value, bool $record = true): bool
+    public function isClaimed(TrialClaimKind $kind, string $value, bool $record = true, ?int $exceptSiteId = null): bool
     {
         $forms = $this->forms($kind, $value);
 
-        return $this->verifiedUnder($kind, self::digests($kind, $forms, $this->keys(record: $record)['keys']));
+        return $this->verifiedUnder($kind, self::digests($kind, $forms, $this->keys(record: $record)['keys']), exceptSiteId: $exceptSiteId);
     }
 
     /**
@@ -233,13 +234,15 @@ final class TrialClaims
     /**
      * @param  list<array{0: int, 1: string}>  $pairs  (key version, HMAC as hex)
      * @param  int|null  $customerId  only a claim made for a website of that customer
+     * @param  int|null  $exceptSiteId  any claim but the one made for that website (one that names none counts)
      */
-    private function verifiedUnder(TrialClaimKind $kind, array $pairs, ?int $customerId = null): bool
+    private function verifiedUnder(TrialClaimKind $kind, array $pairs, ?int $customerId = null, ?int $exceptSiteId = null): bool
     {
         return TrialClaim::query()
             ->where('kind', $kind->value)
             ->where('verified', true)
             ->when($customerId !== null, static fn (Builder $q): Builder => $q->whereIn('site_id', DB::table('sites')->select('id')->where('tenant_id', $customerId)))
+            ->when($exceptSiteId !== null, static fn (Builder $q): Builder => $q->whereRaw('site_id is distinct from ?', [$exceptSiteId]))
             ->where(static function (Builder $any) use ($pairs): void {
                 foreach ($pairs as [$version, $digest]) {
                     $any->orWhere(static fn (Builder $one): Builder => $one

@@ -74,8 +74,9 @@ use Throwable;
  *
  * Asked for as the free trial (`trial`), it goes the same way without step 4: the trial is asked for (one per
  * person, TrialSiteGuard::askedFor()) before anything is made and again, for this very website, where it opens. The
- * run is done, with no order, only once its website is open; one that is paused, by this run or since, ends it as
- * failed with the reason and is not opened here.
+ * free plan must be on offer both times, as the plan of a paid one is on sale. The run is done, with no order, only
+ * once its website is open; one that is paused, by this run or since, ends it as failed with the reason and is not
+ * opened here.
  *
  * What no new try can change ends the run as failed with its reason; anything else is thrown and tried again
  * (3 tries), and failed() ends the run once the tries are spent. The invoice details are personal data: the
@@ -189,6 +190,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
                 throw new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_TAKEN);
             }
             if ($this->trial) {
+                $price->assertTrialOffered();
                 $refused = PaidWebsites::trialReason($guard->askedFor($customer['id'], $made['id'] ?? null));
                 if ($refused !== null) {
                     throw new PaidWebsiteRefused($refused);
@@ -204,6 +206,9 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
                     DB::update("update sites set status = 'provisioning' where id = ? and status = 'paused'", [$made['id']]);
                 }
                 $this->make($provision, $owner, $customer);
+            }
+            if ($this->trial) {
+                $runs->whole($this->run);
             }
             $this->copyLook($runs, $owner, $customer['id']);
             if (! $this->settle($runs, $guard)) {
@@ -251,7 +256,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
             return;
         }
         $runs->fail($this->run, $made !== null && $made['whole'] && $made['status'] === 'paused' ? self::whyPaused($made['id']) : $reason,
-            unfinished: $made !== null && ! $made['whole']);
+            unfinished: $made === null ? null : ! $made['whole']);
     }
 
     /** Why website $siteId is paused, by the last pause on record; any but a trial's refusal is a trial that was had. */
@@ -262,6 +267,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
 
         return match ($pause->meta['reason'] ?? null) {
             TrialSiteGuard::OVER_LIMIT => PaidWebsiteRefused::OVER_LIMIT,
+            TrialSiteGuard::NOT_OFFERED => PaidWebsiteRefused::PLAN_NOT_ON_SALE,
             TrialSiteGuard::UNCHECKED, 'not_judged' => PaidWebsiteRefused::TRIAL_UNCHECKED,
             default => PaidWebsiteRefused::TRIAL_USED,
         };

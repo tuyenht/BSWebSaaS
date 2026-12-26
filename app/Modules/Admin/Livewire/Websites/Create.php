@@ -1380,7 +1380,7 @@ final class Create extends Component
         $lines = [];
         $months = $plan['months'];
         if ($quote['trial'] ?? false) {
-            return [[$quote['name'], Cast::string(__('admin.nw.free_price'))],
+            return [[$quote['name'], OrderText::vnd(0)],
                 ...($services === [] ? [] : [[Cast::string(__('admin.nw.svc_line', ['names' => implode(', ', $services)])), Cast::string(__('admin.nw.svc_line_price'))]])];
         }
         $apart = $services === [] ? [] : [[Cast::string(__('admin.nw.svc_line', ['names' => implode(', ', $services)])), Cast::string(__('admin.nw.svc_line_price'))]];
@@ -1427,7 +1427,7 @@ final class Create extends Component
             return Cast::string(__('admin.nw.foot_step'));
         }
         if ($quote === [] ? $plan['free'] : ($quote['trial'] ?? false)) {
-            return Cast::string(__('admin.nw.foot_free', ['plan' => $quote['name'] ?? $plan['name']]));
+            return ($quote['name'] ?? $plan['name']).' · '.OrderText::vnd(0);
         }
         if ($quote === []) {
             return $this->cycleOf($plan) === 'yearly'

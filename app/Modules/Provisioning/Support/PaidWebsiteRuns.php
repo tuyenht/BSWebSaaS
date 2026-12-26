@@ -34,11 +34,12 @@ final readonly class PaidWebsiteRuns
      * @param  string|null  $look  its name
      * @param  bool  $missed  an earlier run of this website could not copy it
      * @param  bool  $trial  it makes a free trial, with no order
+     * @param  bool  $unfinished  its website is there, and is not known to be set up
      */
-    public function start(string $run, string $customer, string $site, string $hostname, string $asked, string $lookFrom = '', ?string $look = null, bool $missed = false, bool $trial = false): void
+    public function start(string $run, string $customer, string $site, string $hostname, string $asked, string $lookFrom = '', ?string $look = null, bool $missed = false, bool $trial = false, bool $unfinished = false): void
     {
         $this->write(['run' => $run, 'customer' => $customer, 'site' => $site, 'hostname' => $hostname, 'asked' => $asked,
-            'state' => PaidWebsiteRun::WAITING, 'order' => null, 'reason' => null, 'look_from' => $lookFrom, 'look' => $look, 'look_missed' => $missed, 'trial' => $trial, 'unfinished' => false, 'at' => 0]);
+            'state' => PaidWebsiteRun::WAITING, 'order' => null, 'reason' => null, 'look_from' => $lookFrom, 'look' => $look, 'look_missed' => $missed, 'trial' => $trial, 'unfinished' => $unfinished, 'at' => 0]);
         $this->store()->put(self::customerKey($customer), $run, now()->addHours(self::HOURS));
         $this->store()->put(self::siteKey($site), $run, now()->addHours(self::HOURS));
     }
@@ -130,10 +131,16 @@ final readonly class PaidWebsiteRuns
         $this->change($run, ['state' => PaidWebsiteRun::DONE, 'order' => $order]);
     }
 
-    /** @param  bool  $unfinished  its website is there, and was paused before its setup was done */
-    public function fail(string $run, string $reason, bool $unfinished = false): void
+    /** @param  bool|null  $unfinished  its website is there, and was paused before its setup was done; null: as it was known */
+    public function fail(string $run, string $reason, ?bool $unfinished = null): void
     {
-        $this->change($run, ['state' => PaidWebsiteRun::FAILED, 'reason' => $reason, 'unfinished' => $unfinished]);
+        $this->change($run, ['state' => PaidWebsiteRun::FAILED, 'reason' => $reason, ...($unfinished === null ? [] : ['unfinished' => $unfinished])]);
+    }
+
+    /** The setup of its website is done. */
+    public function whole(string $run): void
+    {
+        $this->change($run, ['unfinished' => false]);
     }
 
     /** Whether the website does not have the look that was asked for, as the last try knows it. */

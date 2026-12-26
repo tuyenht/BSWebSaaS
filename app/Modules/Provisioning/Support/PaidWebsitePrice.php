@@ -9,6 +9,7 @@ use App\Modules\Billing\Actions\QuoteSiteComposition;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\CustomPlanOffer;
+use App\Modules\Billing\Support\PublicPriceList;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 
 /**
@@ -36,6 +37,24 @@ final readonly class PaidWebsitePrice
             $this->checkout->assertPayable(OpenCheckout::shown($quote, $shownVnd));
         } catch (QuoteRefused|CheckoutRefused $e) {
             throw new PaidWebsiteRefused(self::reason($e, $composition !== []), $e);
+        }
+    }
+
+    /**
+     * The same for a website that starts as the free trial, which has no price: the free plan is on offer, as the
+     * price list tells it.
+     *
+     * @throws PaidWebsiteRefused plan_not_on_sale · error (the price list kept changing: try again)
+     */
+    public function assertTrialOffered(): void
+    {
+        try {
+            $offered = PublicPriceList::offersTrial();
+        } catch (QuoteRefused $e) {
+            throw new PaidWebsiteRefused(self::reason($e), $e);
+        }
+        if (! $offered) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::PLAN_NOT_ON_SALE);
         }
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Support;
 
+use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
@@ -78,6 +79,17 @@ final readonly class PublicPriceList
                 (select md5(string_agg(plan_id || ':' || feature_key || ':' || xmin::text, ',' order by plan_id, feature_key)) from plan_features))",
             [CatalogSettings::GROUP],
         ));
+    }
+
+    /**
+     * Whether the free plan is open now, as the list tells it: not one only announced or taken off sale. Read again
+     * when a catalog write lands meanwhile, as a quote is.
+     *
+     * @throws QuoteRefused catalog_changing: it cannot be told now, which is no «not open»
+     */
+    public static function offersTrial(): bool
+    {
+        return QuoteCatalog::consistent(static fn (): bool => self::at(Catalog::now(), app()->getLocale())->trial !== null)[0];
     }
 
     /** The list at $at (Catalog::now(): the database's clock, as every price is dated) in $locale. */

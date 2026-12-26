@@ -1820,14 +1820,14 @@ it('offers the free plan first, never picked by itself, and with no term, no fea
         ->assertSee('Dùng ngay ở tên miền con miễn phí; 15 ngày đầu không quảng cáo')->assertDontSeeHtml('data-nw-off=')
         ->set('cycle', 'yearly')->set('planCode', 'plan.free')
         ->assertSee('Gói Dùng thử miễn phí không tùy chỉnh được. Chọn một gói trả phí ở trên để thêm hoặc bỏ việc.')
-        ->assertSee('Trả năm')->assertSee('Dịch vụ thêm')->assertSee('Dùng thử miễn phí · miễn phí'));
+        ->assertSee('Trả năm')->assertSee('Dịch vụ thêm')->assertSee('Dùng thử miễn phí · 0 ₫')->assertDontSee('· miễn phí'));
 });
 
 it('makes a trial website without an invoice, a transfer or an order, and tells it is open', function (): void {
     Notification::fake();
     $page = nwAtTrial($this->owner);
     nwIn(fn () => $page->assertSee('Không cần thanh toán')->assertSee('từ ngày 16 website hiện quảng cáo của nền tảng')->assertDontSeeHtml('data-nw-buyer')
-        ->assertDontSee('Chuyển khoản')->assertDontSee('VAT')->assertSeeHtml('data-nw-total>0 ₫')->assertSee('Tạo website')->assertDontSee('chờ thanh toán')
+        ->assertDontSee('Chuyển khoản')->assertDontSee('VAT')->assertSeeHtml('data-nw-total>0 ₫')->assertSee('Dùng thử miễn phí · 0 ₫')->assertDontSeeHtml('>Miễn phí<')->assertSee('Tạo website')->assertDontSee('chờ thanh toán')
         ->set('services', ['service.write'])->assertSee('Báo giá riêng')->call('press')->assertSet('refusal', ''));
     $job = nwJob();
     expect($job->trial)->toBeTrue()->and($job->planCode)->toBe('')->and($job->buyer)->toBe([]);
@@ -1847,7 +1847,7 @@ it('makes a trial website without an invoice, a transfer or an order, and tells 
 it('tells that the trial is used, answers a press on it, and picks a paid plan instead', function (): void {
     nwTrialTaken();
     $page = nwOpen($this->owner);
-    nwIn(fn () => $page->set('name', 'Chi nhánh Đà Nẵng')->call('next')->assertSee('Đã dùng thử')->assertSee('Email này đã có một website dùng thử')
+    nwIn(fn () => $page->set('name', 'Chi nhánh Đà Nẵng')->call('next')->assertSee('Đã dùng thử')->assertSee('Bạn đã dùng lượt dùng thử')
         ->assertSeeHtml('data-nw-off="trial_used"')->assertSeeHtml('aria-disabled="true"')->assertDontSeeHtml('value="plan.free"')
         // a value the page does not offer
         ->set('planCode', 'plan.free')->call('next')->assertSet('step', 2)->assertSet('refusal', PaidWebsiteRefused::TRIAL_USED)->assertSet('planCode', 'plan.biz')
@@ -1866,6 +1866,23 @@ it('goes back to the plans when the trial is taken before the press, or before t
     nwIn(fn () => $page->call($pressed ? 'look' : 'press')->assertSet('refusal', PaidWebsiteRefused::TRIAL_USED)->assertSet('step', 2)
         ->assertSet('planCode', 'plan.biz')->assertSet('run', '')->assertSee('Gói Dùng thử không chọn được.')->assertDispatched('nw-focus', at: '[data-nw-notice]'));
 })->with(['before the press' => false, 'before it opens' => true]);
+
+it('goes back to the plans, the free one gone from them, when it is taken off offer before the press or before anything is made', function (bool $pressed, bool $announced): void {
+    $page = nwAtTrial($this->owner);
+    if ($pressed) {
+        nwIn(fn () => $page->call('press'));
+    }
+    $admin = DB::connection('pgsql_admin');
+    $announced ? $admin->table('billing_items')->where('code', 'plan.free')->update(['is_coming_soon' => true]) : $admin->table('plans')->where('key', 'free')->update(['is_active' => false]);
+    CatalogSettings::bumpVersion();
+    if ($pressed) {
+        nwWork($page->get('run'));
+    }
+    nwIn(fn () => $page->call($pressed ? 'look' : 'press')->assertSet('refusal', PaidWebsiteRefused::PLAN_NOT_ON_SALE)->assertSet('step', 2)->assertSet('run', '')
+        ->assertSet('planCode', 'plan.biz')->assertDontSeeHtml('data-nw-plan="plan.free"')->assertSeeHtml('data-nw-notice')->assertDispatched('nw-focus', at: '[data-nw-notice]')
+        ->call('next')->assertSet('step', 3)->assertSet('quote.plan', 'plan.biz')->assertSeeHtml('data-nw-buyer'));
+    Queue::assertPushed(MakePaidWebsite::class, $pressed ? 1 : 0);
+})->with(['before the press' => false, 'before anything is made' => true])->with(['announced only' => true, 'not active' => false]);
 
 it('offers no trial it cannot check, and sells the plans all the same', function (): void {
     nwTrialTaken();
@@ -1909,8 +1926,13 @@ it('asks whether the trial was had on the step of the plans alone', function ():
     expect($asked)->toBe(0);
 });
 
-it('says to the starter that no look was chosen when the choice was on the screen', function (): void {
+it('says to the starter whether the choice of a look was on the screen when none was made', function (bool $offered): void {
+    if (! $offered) {
+        // the websites to choose from cannot be read, so the first step shows no choice
+        DB::listen(fn (QueryExecuted $query) => str_contains($query->sql, 'order by (id = ') ? throw new RuntimeException('fault') : null);
+    }
     $page = nwAtConfirm($this->owner);
+    $page->assertSet('looksOffered', $offered);
     $asked = null;
     $starter = Mockery::mock(PaidWebsiteStarter::class);
     $starter->allows('waiting')->andReturnNull();
@@ -1921,5 +1943,5 @@ it('says to the starter that no look was chosen when the choice was on the scree
     });
     app()->instance(PaidWebsiteStarter::class, $starter);
     nwIn(fn () => $page->call('press'));
-    expect($asked)->toBe(PaidWebsite::NO_LOOK);
-});
+    expect($asked)->toBe($offered ? PaidWebsite::NO_LOOK : '');
+})->with(['it was' => true, 'it was not' => false]);
