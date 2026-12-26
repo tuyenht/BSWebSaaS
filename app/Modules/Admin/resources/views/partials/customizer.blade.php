@@ -23,7 +23,7 @@
     };
     $fields = \App\Modules\Admin\Theme\AdminChromeResolver::FIELDS;
 @endphp
-<div x-data="{ tab: 'color' }" class="contents">
+<div x-data="{ tab: 'color' }" x-init="$watch('$store.adminTheme.open', (open) => { if (! open) $store.adminTheme.resetFailed = false })" class="contents">
     <div x-show="$store.adminTheme.open" x-transition.opacity @click="$store.adminTheme.open = false" x-cloak
          class="cz-scrim fixed inset-0 z-40"></div>
 
@@ -150,6 +150,12 @@
                     </fieldset>
                 @endunless
             </div>
+        </div>
+
+        <div role="alert" class="cz-fail">
+            <template x-if="$store.adminTheme.resetFailed">
+                <p class="cz-note" x-init="$nextTick(() => $el.scrollIntoView({ block: 'nearest' }))"><x-bs-admin::icon name="ri-error-warning" class="cz-ic" /><span>{{ __('admin.look_reset_failed') }}</span></p>
+            </template>
         </div>
 
         <footer class="cz-foot">
