@@ -393,7 +393,7 @@ final readonly class AiPostDrafts
                 $rows[$i] = new PostOutlineRow($row['heading'], $old->question, $old->points, $old->words, $old->extra, $old->own);
                 $texts = array_map(static fn (PostBlock $block): string => implode("\n", $block->texts()), $row['blocks']);
                 $sections[$i] = (new WrittenSection($row['blocks'], PostFigures::unsupported($material, $texts)))->toStorage();
-                $values = ['sections' => $sections, 'outline' => (new PostOutline(array_values($rows)))->toStorage()];
+                $values = ['sections' => $sections, 'outline' => (new PostOutline($rows))->toStorage()];
             }
             $excerpt = $made['excerpt'] ?? null;
             if ($finish !== null && $excerpt !== null && $excerpt !== $finish->excerpt) {

@@ -230,6 +230,7 @@ function adckUsed(): int
 }
 
 beforeEach(function (): void {
+    app()->setLocale('vi');
     truncateRbac();
     seedTenancy();
     resetAiLedger();
@@ -284,6 +285,14 @@ it('counts a figure as sourced once its passage names a link of the customer, an
 
     expect(adckOne($view, 'trust')['score'])->toBe(10)->and($view['figures']['to_read'])->toHaveCount(1);
 });
+
+it('asks for a link to the website itself, and a source elsewhere is none', function (string $url, string $state): void {
+    $draft = adckDraft($this->user, [[ADCK_GOOD]]);
+    $blocks = [new PostBlock(PostBlockKind::Paragraph, text: ADCK_GOOD), new PostBlock(PostBlockKind::Sources, links: [new PostLink($url, 'Trang tham khảo')])];
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['sections' => json_encode([(new WrittenSection($blocks))->toStorage()])]);
+
+    expect(adckOne(adckView($this->user, $draft), 'links', 'lines')['state'])->toBe($state);
+})->with(['its own' => ['https://a.test/lien-he', 'ok'], 'another website' => ['https://example.com/lien-he', 'low']]);
 
 it('charges the words it stored times six and never more than it announced, and scores the text anew once it is in', function (): void {
     $draft = adckDraft($this->user);
@@ -488,6 +497,7 @@ it('asks again who may, between the start and the store and before the texts go 
     $saw = adckView($this->user, $draft)['fixes']['saw'];
     $used = adckUsed();
     $take();
+    $this->user = $this->user->fresh();
     expect(adckOn(fn (AiDraftCheck $c): array => $c->apply($this->user, $draft->ulid, $saw))['code'])->toBe($code)
         ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, ['short_sentences'], 9999, $saw))['ok'])->toBeFalse()
         ->and(adckTexts($draft)[0][1])->toBe(adckLong(35))->and(adckUsed())->toBe($used);

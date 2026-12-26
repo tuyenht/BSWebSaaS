@@ -105,7 +105,8 @@ final readonly class AiTextPlacing
      */
     public function giveBack(AiTextSource $source, array $results, string $job): array
     {
-        $rows = $this->form->rows;
+        $headings = array_column($this->form->rows, 'heading');
+        $blocks = array_column($this->form->rows, 'blocks');
         $back = $left = [];
         foreach (array_filter($results, static fn (array $change): bool => $change['job'] === $job) as $key => $change) {
             $adds = $change['action'] !== 'replace';
@@ -127,17 +128,17 @@ final readonly class AiTextPlacing
             foreach ($at as $i) {
                 [$row, $block] = explode('.', $this->now[$i]->place);
                 if ($adds) {
-                    unset($rows[(int) $row]['blocks'][(int) $block]);
+                    unset($blocks[(int) $row][(int) $block]);
                 } elseif ($block === 'h' && $from === 'h') {
-                    $rows[(int) $row]['heading'] = $source->rows[(int) $fromRow]['heading'];
+                    $headings[(int) $row] = $source->rows[(int) $fromRow]['heading'];
                 } elseif ($block !== 'h' && $from !== 'h') {
-                    $rows[(int) $row]['blocks'][(int) $block] = $source->rows[(int) $fromRow]['blocks'][(int) $from];
+                    $blocks[(int) $row][(int) $block] = $source->rows[(int) $fromRow]['blocks'][(int) $from];
                 }
             }
             $back[] = (string) $key;
         }
 
-        return ['source' => AiTextSource::draft(array_values(array_map(static fn (array $row): array => ['heading' => $row['heading'], 'blocks' => array_values($row['blocks'])], $rows))), 'back' => $back, 'left' => $left];
+        return ['source' => AiTextSource::draft(array_map(static fn (string $heading, array $row): array => ['heading' => $heading, 'blocks' => array_values($row)], $headings, $blocks)), 'back' => $back, 'left' => $left];
     }
 
     /**

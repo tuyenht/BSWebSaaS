@@ -150,8 +150,7 @@ final readonly class AiDraftCheck
 
         $check = function (string $key, string $label, array $codes, ?EditInstruction $by, bool $scored, bool $asked) use ($read, $findings, $jobs, $changes, $states, $before, $reading): array {
             /** @var list<CheckCode> $codes */
-            $of = static fn (array $all): array => array_values(array_filter($all, static fn (CheckFinding $finding): bool => in_array($finding->code, $codes, true)));
-            $found = $of($findings);
+            $found = self::ofCodes($findings, $codes);
             $waits = $asked && $reading !== null && $reading['state'] !== 'done' ? $reading['state'] : null;
             $score = $scored && $waits === null ? CheckScore::of($found) : null;
             $low = $scored ? $score !== null && $score < self::LEAST : $found !== [];
@@ -169,7 +168,7 @@ final readonly class AiDraftCheck
                     default => $stands ? 'fixed' : 'ok',
                 },
                 'score' => $score,
-                'was' => $score !== null && $stands && ! $asked ? CheckScore::of($of($before)) : null,
+                'was' => $score !== null && $stands && ! $asked ? CheckScore::of(self::ofCodes($before, $codes)) : null,
                 'said' => match ($state) {
                     'looking', 'failed', 'unasked', 'too_long' => self::word('reading_'.$state),
                     'fixed_low' => $scored ? self::word('fixed_low', ['least' => self::LEAST, 'why' => $said]) : self::word('fixed_low_line', ['why' => $said]),
@@ -425,6 +424,16 @@ final readonly class AiDraftCheck
     }
 
     /**
+     * @param  list<CheckFinding>  $findings
+     * @param  list<CheckCode>  $codes
+     * @return list<CheckFinding>
+     */
+    private static function ofCodes(array $findings, array $codes): array
+    {
+        return array_values(array_filter($findings, static fn (CheckFinding $finding): bool => in_array($finding->code, $codes, true)));
+    }
+
+    /**
      * What the rules, and the model's answer where there is one, find in the draft. A row that is a part of its own
      * (its sources, its questions, its summary) is not asked for a short answer.
      *
@@ -437,7 +446,7 @@ final readonly class AiDraftCheck
     {
         $passages ??= $read['passages'];
         $address = self::address($read, $form);
-        $own = array_map(fn (Passage $passage): Passage => $passage->links === [] ? $passage : clone($passage, ['links' => array_map($this->hosts->relative(...), $passage->links)]), $passages);
+        $own = array_map(fn (Passage $passage): Passage => new Passage($passage->place, $passage->mark, $passage->kind, $passage->text, links: array_map($this->hosts->relative(...), $passage->links)), $passages);
         $findings = TextChecks::findings(new CheckInput(
             $read['draft']->locale, $passages, trim($read['brief']->keyword) === '' ? null : $read['brief']->keyword, $read['brief']->words(),
             trim($form->seoTitle) !== '' ? $form->seoTitle : ($read['titles'][$form->title] ?? $read['titles'][0] ?? ''), self::description($read, $form),
@@ -704,6 +713,7 @@ final readonly class AiDraftCheck
         if (! AiGateway::enabled(AiTask::Check)) {
             return null;
         }
+        $error = $run['view']['error'] ?? '';
         $state = match (true) {
             $done => 'done',
             $run !== null && ! $run['gone'] && AiTextStatus::from($run['view']['status'])->isActive() => 'looking',
@@ -713,7 +723,7 @@ final readonly class AiDraftCheck
         };
         $why = $state === 'failed' || $state === 'unasked' ? (string) $this->runs->tooOften(self::subject($read['draft']), AiTextRun::CHECK) : '';
 
-        return ['state' => $state, 'error' => $state === 'failed' ? $run['view']['error'] ?? '' : '', 'may_ask' => $why === '' && ($state === 'failed' || $state === 'unasked'), 'why' => $why, 'saw' => $run === null ? null : AiTextRuns::state($run['view'])];
+        return ['state' => $state, 'error' => $state === 'failed' ? $error : '', 'may_ask' => $why === '' && ($state === 'failed' || $state === 'unasked'), 'why' => $why, 'saw' => $run === null ? null : AiTextRuns::state($run['view'])];
     }
 
     /**
