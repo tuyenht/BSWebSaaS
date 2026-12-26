@@ -7,7 +7,8 @@
 # Migrations (step 4, #2457), both on einvoices, the invoices of the platform to its customers: 0 rows on production on 26/12/2026.
 #   2144_01_01_000000: three empty columns (who withdrew a request for a replacement or an adjustment, when, why), four constraints
 #     not checked yet, and the guard function of the table replaced: it now asks a withdrawal for its person and reason. One
-#     transaction, waits at most 5 seconds for its locks. PgBouncer is restarted after it.
+#     transaction; its locks, on einvoices and for the new foreign key on users, are held for a moment and waited for at most
+#     5 seconds a try (a write to a person's account waits as long). PgBouncer is restarted after it.
 #   2144_01_01_000100: checks the four constraints and builds three partial indexes CONCURRENTLY, outside a transaction.
 #     Interrupted, it is run again: a half-built index is dropped and built anew.
 #   No row changes. The old code works on the new table: what it writes when a request is withdrawn (the status alone) is still
@@ -16,12 +17,13 @@
 #   composer.lock or pnpm-lock.yaml.
 #
 # While it goes up:
-#   PgBouncer restarts once in step 4: for a second or two a page or a background job may answer with an error.
+#   PgBouncer restarts in step 4 and once more in step 7, right after the reload, about 3 seconds each: a page or a background
+#     job may answer with an error meanwhile.
 #   Between the change of the files in step 5 and the reload in step 7, about half a minute, a worker of the old code may read
 #   a class or a view of the new one for the first time: a page or an action of the admin screens, a form, the website's
 #   search page, a sign-up, abuse report, data deletion or price page of the platform, or a background job may then answer with an error; in
 #   the last second or two before the reload any page may, and so may a request that arrives in the second the workers start
-#   again. Done again after the reload, it works.
+#   again. Done again a few seconds after the reload, it works.
 #
 # What visitors of a website see: the same pages.
 #
@@ -34,6 +36,8 @@
 #   - «Tích hợp & theo dõi»: a plan without sending events from the server shows that switch locked, with the reason; one
 #     that is on can still be switched off (#2461). The server refused it before as well.
 #   - Closing a dialog with Esc puts the keyboard focus back where it was (#2459).
+#   - On «Gói & mức dùng», what a plan does not limit is said in words, «Không giới hạn», and a feature has its name in the
+#     language of the reader there, in notices and in requests for a higher plan (#2455).
 #   - The file of redirects is taken one at a time, as the screen always sent it (#2454).
 #
 # What the platform's staff see on the console:
@@ -41,6 +45,9 @@
 #     the logo it draws now.
 #   - «Xác nhận tiền đã về», «Hóa đơn»: three groups, «Chờ xuất», «Đã xuất», «Đã rút» (#2457).
 #   - Plans: every feature has a name in four languages, and «no limit» is said in words (#2455).
+#   - A website's features: «Sửa» and «Bỏ ghi đè» are locked on what the customer bought (the server refused before as well);
+#     a request for more AI words says when the asker has no account any more or the customer is suspended (#2451).
+#   - No temporary upload has a preview address any more (config/livewire.php, #2448); no screen used one.
 #
 # Switched off, and it stays off:
 #   - customers opening an order themselves (platform_settings billing/checkout_enabled);
@@ -53,7 +60,8 @@
 #
 # Rollback to 64457f55 (code only), possible at any time; the database stays as it is. What is stored is kept. Not used by the
 #   old code until the way up: a logo saved meanwhile (the old logo shows), and who withdrew an invoice request and why (the
-#   audit log says it there). A request withdrawn while the old code is back does not appear under «Đã rút» later.
+#   audit log says it there). A request withdrawn by the old code, between steps 4 and 7 or after a rollback, does not appear
+#   under «Đã rút» later.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What the
 #   releases before this one add, and what is not shown without them, is in the headers of their files.
@@ -247,7 +255,7 @@ rel_counts() { # rel_counts <what rel_lists wrote>: the same as numbers, "/ 24; 
 release_guard() { # lines in the plan; then before step 5 while the old code is still there
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
-        note "Bước 4 thêm ba cột trống, bốn điều kiện và ba chỉ mục cho bảng hóa đơn của nền tảng (lúc soạn bản này chưa có hóa đơn nào), rồi khởi động lại PgBouncer một lần: trong một hai giây đó một trang có thể báo lỗi, tải lại là được. Không sửa hay xoá dữ liệu nào"
+        note "Bước 4 thêm ba cột trống, bốn điều kiện và ba chỉ mục cho bảng hóa đơn của nền tảng (lúc soạn bản này chưa có hóa đơn nào), rồi khởi động lại PgBouncer; bước 7 khởi động lại nó thêm một lần ngay sau khi nạp lại. Mỗi lần khoảng 3 giây, trong lúc đó một trang có thể báo lỗi, đợi vài giây rồi tải lại là được. Không sửa hay xoá dữ liệu nào"
         note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): ai mở một màn quản trị, đăng bài, dịch bằng AI, gửi biểu mẫu hay làm việc khác trong trang quản trị, hoặc tìm kiếm trên website, đăng ký, báo vi phạm, xem trang giá hay trang xoá dữ liệu của nền tảng, có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại và giây máy chủ chạy lại, trang nào cũng có thể lỗi. Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
@@ -375,7 +383,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
-    echo "       3. quản trị nền tảng, «Cài đặt nền tảng» › «Thương hiệu trắng»: chọn một ảnh PNG cao từ 80 px, dưới 1 MB: hiện ảnh mẫu và dòng «Đã nhận ảnh. Bấm Lưu để dùng logo này.». Không bấm Lưu; tải lại trang (đồng ý rời đi khi được hỏi) thì về logo cũ"
+    echo "       3. quản trị nền tảng, «Cài đặt nền tảng» › «Thương hiệu trắng»: chọn một ảnh PNG cao từ 80 đến 1000 px, rộng không quá 2000 px, dưới 1 MB: hiện ảnh mẫu và dòng «Đã nhận ảnh. Bấm Lưu để dùng logo này.». Không bấm Lưu; tải lại trang (đồng ý rời đi khi được hỏi) thì về logo cũ"
     echo "       4. quản trị nền tảng, «Xác nhận tiền đã về», «Hóa đơn»: mở lần lượt «Chờ xuất», «Đã xuất», «Đã rút». Lúc soạn bản này chưa có hóa đơn nào nên cả ba đều trống là đúng"
     echo "       5. trình dựng trang, một trang nháp, bấm thêm khối: các khối mang tên thường ngày («Banner đầu trang», «Kêu gọi hành động»). Không cần lưu"
     echo "       6. «Gói & mức dùng», đăng nhập bằng chủ website: «Nâng gói» vẫn còn như trước"
