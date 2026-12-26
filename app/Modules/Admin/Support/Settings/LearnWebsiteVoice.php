@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support\Settings;
+
+use App\Modules\Admin\Jobs\LearnSiteVoice;
+use App\Modules\Admin\Support\Ai\AiSiteVoice;
+use App\Modules\Admin\Support\Ai\AiVoiceRuns;
+use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\Context\CurrentSite;
+use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+
+/**
+ * Names the website's source posts and starts learning its manner of writing from them (Admin\Jobs\LearnSiteVoice).
+ * One at a time per website, AiVoiceRuns::A_DAY a day. A post too short refuses the start, naming it, before any AI
+ * is asked. What was learned before stays in use until the new choices are there. The website's first learning
+ * makes the row, switched on.
+ */
+final readonly class LearnWebsiteVoice
+{
+    public function __construct(private AiVoiceRuns $runs, private WebsiteVoiceRow $row, private CurrentSite $site) {}
+
+    /**
+     * @param  array<array-key, mixed>  $posts  ulids, as a form sends them
+     * @return string the run's ulid: what StopWebsiteVoiceLearning names
+     *
+     * @throws SettingsChangeRejected
+     */
+    public function handle(array $posts): string
+    {
+        Gate::authorize('settings.manage');
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            throw new AuthorizationException;
+        }
+        $refusal = $this->runs->refusal();
+        if ($refusal !== null) {
+            throw new SettingsChangeRejected($refusal, AiSiteVoice::KEY);
+        }
+        $id = (string) Str::ulid();
+
+        $this->row->change(function (?array $was) use ($user, $posts, $id): array {
+            if ((AiSiteVoice::run($was)['state'] ?? null) === AiSiteVoice::LEARNING) {
+                throw new SettingsChangeRejected('learning', AiSiteVoice::KEY);
+            }
+            ['named' => $named, 'open' => $open] = $this->runs->choose($user, $posts, AiSiteVoice::sources($was), toLearn: true);
+            if ($open === []) {
+                throw new SettingsChangeRejected($named === [] ? 'posts_none' : 'post_gone', AiSiteVoice::KEY);
+            }
+            $this->runs->count();
+            LearnSiteVoice::send($this->site->id(), $id);
+
+            return [...['on' => true, 'notes' => [], 'made_at' => null, 'made_by' => null], ...($was ?? []), 'from' => $named, 'run' => [
+                'id' => $id, 'state' => AiSiteVoice::LEARNING, 'at' => CarbonImmutable::now()->toIso8601String(), 'by' => $user->id, 'posts' => array_keys($open),
+            ]];
+        });
+
+        return $id;
+    }
+}

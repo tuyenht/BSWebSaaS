@@ -12,7 +12,9 @@ use Throwable;
  * code (image_invalid, choice_invalid, slot_invalid, section_invalid, busy, menu_gone (the phone menu's header setting no longer exists); for the block slots also
  * locale_invalid, blocks_invalid and blocks_too_many, whose plain-language text is the previous
  * exception's message); for the website's manner of writing note_invalid (entries.write_ai.voice_note_invalid),
- * note_too_long, notes_too_many, and the codes of AiPostDrafts::siteRefusal() (off, site, plan);
+ * note_too_long, notes_too_many, those of its source posts (posts_none, posts_too_many, post_gone, and post_short with
+ * the post's title in `post`) and of learning from them (learning: one is under way; day_used), and the codes of
+ * AiPostDrafts::siteRefusal() (off, site, plan);
  * `field` the slot or section it is about. busy: another save of the site's settings held the lock longer than the screen waits
  * (SettingsWrite) — nothing was written, and trying again later works.
  */
@@ -22,6 +24,7 @@ final class SettingsChangeRejected extends RuntimeException
         public readonly string $reason,
         public readonly string $field,
         ?Throwable $previous = null,
+        public readonly string $post = '',
     ) {
         parent::__construct("{$reason}: {$field}", 0, $previous);
     }

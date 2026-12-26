@@ -168,10 +168,11 @@ function awvStored(string $column): array
     return (array) json_decode((string) DB::connection('pgsql_admin')->table('ai_post_drafts')->orderBy('id')->value($column), true);
 }
 
-/** @param  list<string>  $notes */
-function awvSiteVoice(array $notes, bool $on = true, int $site = 1): void
+/** @param  list<string>  $notes  @param  list<VoiceManner>  $learned */
+function awvSiteVoice(array $notes, bool $on = true, int $site = 1, array $learned = []): void
 {
-    awvOn(fn () => SiteSetting::query()->updateOrCreate(['group_name' => AiSiteVoice::GROUP, 'key' => AiSiteVoice::KEY], ['value' => ['on' => $on, 'notes' => $notes, 'from' => [], 'made_at' => null, 'made_by' => null]]), $site);
+    awvOn(fn () => SiteSetting::query()->updateOrCreate(['group_name' => AiSiteVoice::GROUP, 'key' => AiSiteVoice::KEY], ['value' => ['on' => $on, 'notes' => $notes, 'from' => [], 'made_at' => null, 'made_by' => null,
+        ...($learned === [] ? [] : ['learned' => ['manner' => array_column($learned, 'value'), 'posts' => 3, 'at' => now()->toIso8601String()]])]]), $site);
 }
 
 beforeEach(function (): void {
@@ -511,6 +512,43 @@ it('uses the website\'s notes while they are on, unless the person leaves them o
     'off, used here' => [false, true, ['Xưng «chúng tôi».']],
 ]);
 
+it('uses what the website learned while its manner counts, without notes too', function (bool $on, bool $pressed, array $told): void {
+    awvSiteVoice([], $on, learned: [VoiceManner::ReaderBan, VoiceManner::ListsOften]);
+    awvSiteVoice([], true, 2, [VoiceManner::ListsSeldom]);
+    $panel = awvPanel($this->user);
+    awvOn(fn () => $panel->set('more', true)->assertSee('Văn phong của website'));
+    if ($pressed) {
+        awvOn(fn () => $panel->call('toggleSiteVoice'));
+    }
+    awvOn(fn () => $panel->call('start', null)->assertSet('step', 'outline'));
+    awvWork();
+
+    expect($this->writer->told[0][1]->siteManner)->toBe($told)->and($this->writer->told[0][1]->manner)->toBe([]);
+})->with([
+    'on' => [true, false, [VoiceManner::ReaderBan, VoiceManner::ListsOften]],
+    'on, left out here' => [true, true, []],
+    'off' => [false, false, []],
+    'off, used here' => [false, true, [VoiceManner::ReaderBan, VoiceManner::ListsOften]],
+]);
+
+it('puts the manner of the post\'s own samples before what the website learned', function (): void {
+    awvSiteVoice([], learned: [VoiceManner::ReaderBan, VoiceManner::ListsOften]);
+    $panel = awvPanel($this->user);
+    $sample = awvPost('Khai trương');
+    awvOn(fn () => $panel->call('toggleSample', $sample)->call('start', null)->assertSet('step', 'outline'));
+    awvWork();
+    // while the samples are read, nothing else says how to write
+    expect($this->writer->told[0][1]->samples)->toHaveCount(1)->and($this->writer->told[0][1]->siteManner)->toBe([]);
+    awvOn(fn () => $panel->call('poll')->call('write', $panel->get('seen')));
+    awvWork();
+
+    // the samples settled how the reader is called and how long a sentence is; the rest is the website's
+    foreach (array_slice($this->writer->told, 1) as [, $voice]) {
+        expect($voice->manner)->toBe([VoiceManner::ReaderAnhChi, VoiceManner::SentencesShort])->and($voice->siteManner)->toBe([VoiceManner::ListsOften]);
+    }
+    expect(count($this->writer->told))->toBeGreaterThan(1);
+});
+
 it('takes a choice of what to learn from at the brief alone, from a signed-in person who may write', function (): void {
     awvSiteVoice(['Xưng «chúng tôi».']);
     $post = awvPost('Khai trương');
@@ -567,8 +605,8 @@ it('saves and deletes the website\'s notes for who may manage the settings alone
 
     $manager = awvMember(['settings.manage'], 'manager-awv');
     $as($manager, fn () => app(SetWebsiteVoice::class)->handle(true, [' Câu  ngắn. ', '', 'Câu ngắn.']));
-    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBe(['on' => true, 'notes' => ['Câu ngắn.']])
-        ->and(awvOn(fn (): ?array => app(AiSiteVoice::class)->current(), 2))->toBeNull();
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current('vi')))->toBe(['on' => true, 'notes' => ['Câu ngắn.'], 'manner' => []])
+        ->and(awvOn(fn (): ?array => app(AiSiteVoice::class)->current('vi'), 2))->toBeNull();
     $made = awvOn(fn (): array => SiteSetting::query()->where('group_name', 'ai')->firstOrFail()->value);
 
     $as($manager, fn () => app(SetWebsiteVoice::class)->handle(true, ['Câu ngắn.']));   // the same again
@@ -591,13 +629,13 @@ it('purges nothing at the edge when the notes are saved, switched off or deleted
         app(SetWebsiteVoice::class)->handle(true, ['Câu ngắn.']);
         app(SetWebsiteVoice::class)->handle(false, ['Câu ngắn.']);
     });
-    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBe(['on' => false, 'notes' => ['Câu ngắn.']]);
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current('vi')))->toBe(['on' => false, 'notes' => ['Câu ngắn.'], 'manner' => []]);
     awvOn(function () use ($manager): void {
         $this->actingAs($manager);
         app(DeleteWebsiteVoice::class)->handle();
     });
 
-    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBeNull()
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current('vi')))->toBeNull()
         ->and($edge->calls)->toBe([])
         ->and(Queue::pushed(PurgeEdgeLine::class))->toBeEmpty();
 
@@ -621,21 +659,21 @@ it('saves no notes for a website that may not have AI write posts, and deletes t
         }
     });
     expect($caught)->toBe('plan')
-        ->and(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBe(['on' => true, 'notes' => ['Câu ngắn.']]);
+        ->and(awvOn(fn (): ?array => app(AiSiteVoice::class)->current('vi')))->toBe(['on' => true, 'notes' => ['Câu ngắn.'], 'manner' => []]);
 
     awvOn(function () use ($manager): void {
         $this->actingAs($manager);
         app(DeleteWebsiteVoice::class)->handle();
     });
-    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBeNull();
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current('vi')))->toBeNull();
 });
 
 it('uses no stored note that holds what a note may not', function (): void {
     awvSiteVoice(['Mời đọc thêm ở https://example.com/a.', 'Câu ngắn.', 'Gọi 0912 345 678.']);
-    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBe(['on' => true, 'notes' => ['Câu ngắn.']]);
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current('vi')))->toBe(['on' => true, 'notes' => ['Câu ngắn.'], 'manner' => []]);
     awvSiteVoice(['Gọi 0912 345 678.']);
 
-    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBeNull();
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current('vi')))->toBeNull();
 });
 
 it('saves ordinary notes of every language, whatever their words and capitals', function (): void {
@@ -646,7 +684,7 @@ it('saves ordinary notes of every language, whatever their words and capitals', 
         app(SetWebsiteVoice::class)->handle(true, $notes);
     });
 
-    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBe(['on' => true, 'notes' => $notes]);
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current('vi')))->toBe(['on' => true, 'notes' => $notes, 'manner' => []]);
 });
 
 it('refuses the whole save for a note over the limit, too many of them or one that holds what a note may not', function (array $notes, string $reason): void {
@@ -662,7 +700,7 @@ it('refuses the whole save for a note over the limit, too many of them or one th
     });
 
     expect($caught)->toBe($reason)
-        ->and(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBeNull();
+        ->and(awvOn(fn (): ?array => app(AiSiteVoice::class)->current('vi')))->toBeNull();
 })->with([
     'too long' => [[str_repeat('a', 121)], 'note_too_long'],
     'too many' => [array_map(static fn (int $i): string => 'câu ngắn '.str_repeat('a', $i), range(1, 11)), 'notes_too_many'],

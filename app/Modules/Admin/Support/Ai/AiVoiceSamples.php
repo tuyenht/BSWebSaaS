@@ -11,6 +11,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\Writing\PostVoice;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SiteSearchWords;
+use App\Modules\Shared\Support\WordRange;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
@@ -33,7 +34,11 @@ use Illuminate\Support\Str;
  * website whose newest NEWEST posts are all closed to the member is offered those near the topic alone. Every table
  * names the website besides RLS. Runs in the website's context. Holds no state.
  *
+ * search() is one statement too, over the same bounds: the newest NEWEST posts, or those whose title holds every word
+ * typed. It reads the bodies of the few posts it gives, to count their words.
+ *
  * @phpstan-type Choice array{ulid: string, title: string, near: bool}
+ * @phpstan-type Post array{ulid: string, title: string, words: int, at: string, text: string}
  */
 final readonly class AiVoiceSamples
 {
@@ -41,6 +46,9 @@ final readonly class AiVoiceSamples
     private const int WORDS = 10;
 
     private const int WINDOW = 200;
+
+    /** The most posts one search gives. */
+    public const int FOUND = 12;
 
     /** The most posts walked for the newest, and the most walked for one word of the topic: an index gives both in order. */
     private const int NEWEST = 2000;
@@ -158,13 +166,80 @@ final readonly class AiVoiceSamples
     }
 
     /**
+     * Those of $ulids (AiSiteVoice::SOURCES at most) that may be learned from now, in their order, by ulid: the words
+     * of each, headings aside, when it came on the website (UTC, '' when unknown), and its first
+     * PostVoice::SAMPLE_WORDS words.
+     *
+     * @param  list<string>  $ulids
+     * @return array<string, Post>
+     */
+    public function posts(User $user, string $locale, array $ulids): array
+    {
+        return array_map($this->post(...), $this->read($user, $locale, $ulids, 'e.ulid, t.title, e.published_at, t.body', AiSiteVoice::SOURCES));
+    }
+
+    /**
+     * The posts to choose from, newest first: FOUND at most, and whether there are more. Every word of $query has to
+     * begin a word of the title.
+     *
+     * @return array{posts: list<Post>, more: bool}
+     */
+    public function search(User $user, string $locale, string $query): array
+    {
+        $words = array_slice(SiteSearchWords::sequence($query), 0, self::WORDS);
+        $open = $words === [] && trim($query) !== '' ? null : $this->open($user, $locale);
+        if ($open === null) {
+            return ['posts' => [], 'more' => false];
+        }
+        $site = $this->site->id();
+        $titled = [];
+        $holds = [];
+        foreach ($words as $word) {
+            [$range, $values] = WordRange::of('w.word', $word);
+            $titled[] = "select h.entry_id from (select w.entry_id, w.weight from entry_search_words w where w.site_id = ? and w.locale = ? and {$range} order by w.word, w.entry_id limit ?) h where h.weight = ?";
+            $holds = [...$holds, $site, $locale, ...$values, self::NEWEST, SiteSearchWords::TITLE];
+        }
+        $rows = DB::select(
+            $open['with'].' select e.ulid, t.title, e.published_at, t.body
+            from entries e join entry_translations t on t.site_id = e.site_id and t.entry_id = e.id and t.locale = ?
+            where e.site_id = ? and e.id = any (array('.($titled === []
+                ? "select p.id from entries p where p.site_id = ? and p.type = 'post' and p.deleted_at is null order by p.published_at desc nulls last, p.id desc limit ?"
+                : implode(' intersect ', $titled)).")) and {$open['where']}
+            order by e.published_at desc nulls last, e.id desc limit ?",
+            [...$open['closed'], $locale, $site, ...($titled === [] ? [$site, self::NEWEST] : $holds), ...$open['own'], self::FOUND + 1],
+        );
+        $posts = array_map(fn (mixed $row): array => $this->post((array) $row), array_slice(array_values($rows), 0, self::FOUND));
+
+        return ['posts' => $posts, 'more' => count($rows) > self::FOUND];
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $row
+     * @return Post
+     */
+    private function post(array $row): array
+    {
+        $blocks = Cast::arr(Cast::arr(json_decode(Cast::string($row['body'] ?? null), true))['blocks'] ?? null);
+        $whole = $this->source->read('post', '', '', $blocks, PHP_INT_MAX)->body;
+
+        return [
+            'ulid' => Cast::string($row['ulid'] ?? null),
+            'title' => Cast::string($row['title'] ?? null),
+            'words' => trim($whole) === '' ? 0 : AiWordQuota::words([$whole]),
+            'at' => Cast::string($row['published_at'] ?? null),
+            'text' => $this->source->read('post', '', '', $blocks, PostVoice::SAMPLE_WORDS)->body,
+        ];
+    }
+
+    /**
      * @param  list<string>  $ulids
      * @param  literal-string  $columns
+     * @param  positive-int  $most
      * @return array<string, array<array-key, mixed>> by ulid, in the order asked
      */
-    private function read(User $user, string $locale, array $ulids, string $columns): array
+    private function read(User $user, string $locale, array $ulids, string $columns, int $most = PostVoice::SAMPLES): array
     {
-        [$named, $names] = self::named('e.ulid', $ulids);
+        [$named, $names] = self::named('e.ulid', $ulids, $most);
         $open = $names === [] ? null : $this->open($user, $locale);
         if ($open === null) {
             return [];
@@ -239,11 +314,12 @@ final readonly class AiVoiceSamples
      *
      * @param  literal-string  $column
      * @param  list<string>  $ulids
+     * @param  positive-int  $most
      * @return array{0: string, 1: list<string>}
      */
-    private static function named(string $column, array $ulids): array
+    private static function named(string $column, array $ulids, int $most = PostVoice::SAMPLES): array
     {
-        $ulids = array_slice(array_values(array_unique(array_filter($ulids, Str::isUlid(...)))), 0, PostVoice::SAMPLES);
+        $ulids = array_slice(array_values(array_unique(array_filter($ulids, Str::isUlid(...)))), 0, $most);
 
         return $ulids === [] ? ['false', []] : [$column.' in ('.implode(', ', array_fill(0, count($ulids), '?')).')', $ulids];
     }

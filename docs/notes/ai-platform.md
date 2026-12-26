@@ -188,6 +188,9 @@ Mặc định tắt, chưa có màn hình. Hai việc, hai công tắc riêng, c
 - **Câu hỏi kiểm bài** (`AiGateway::checkText`, việc `check`, `AI_CHECK_ENABLED=true`): câu hỏi nào chưa được trả lời,
   đoạn nào lạc, lời kêu gọi có thật không. Câu trả lời chỉ gồm mã đóng và số thứ tự. Miễn phí với khách; giá vốn vẫn ghi
   sổ, dưới tên `rewrite` vì sổ không có tên `check` (`AiTask::recordedAs`).
+- **Học văn phong của website** (`AiGateway::learnVoice`, việc `learn_voice`, `AI_LEARN_VOICE_ENABLED=true`): đọc phần đầu của
+  tối đa 5 bài đã đăng, chỉ trả về mã trong danh sách đóng `VoiceManner`. Miễn phí với khách, mỗi website 5 lần một ngày
+  (`AiVoiceRuns`); giá vốn vẫn ghi sổ, dưới tên `write_post`. Kết quả nằm ở dòng cài đặt `ai`/`voice` (`AiSiteVoice`).
 - **Giá**: số từ trả về được dùng (đếm như sổ từ AI: `Shared\Ai\AiWords`) × 6 (`words_per_word`), không quá số đã giữ trước khi gọi. Giữ nguyên, bị từ chối, lỗi:
   0 từ. Nơi gọi làm gì trong một giao dịch: xem đầu lớp `AiGateway`.
 - **Mỗi việc một slot riêng**: 1 mỗi website, 1 toàn nền tảng.
