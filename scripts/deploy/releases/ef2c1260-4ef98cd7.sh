@@ -77,7 +77,7 @@ declare -gA MIG_OK=(
 )
 SCHEDULE_ADDED=()
 SCHEDULE_REMOVED=()
-ENV_DEFAULT_OK=()
+ENV_DEFAULT_OK=(AI_LEARN_VOICE_ENABLED AI_LEARN_VOICE_PROVIDER AI_LEARN_VOICE_MODEL AI_LEARN_VOICE_TIMEOUT AI_LEARN_VOICE_MAX_TOKENS AI_LEARN_VOICE_CONCURRENT AI_LEARN_VOICE_PLATFORM)
 SCHEMA_REMOVED_OK=()
 SCHEMA_REMOVED_NONE="2203 drops site_notifications_kind_check and adds it again under the same name, validated, in the same transaction: the snapshot line con|site_notifications|site_notifications_kind_check|c|validated is the same before and after step 4 (steps 0 and 3 check that the old one is validated)"
 ONEOFFS_PRE=()

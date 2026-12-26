@@ -845,9 +845,13 @@ launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ]' "a rollback after a half-done sync still syncs back to the old list"
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
 ok '[ "$RC" = 0 ] && grep -q "octane:reload, view:clear, khởi động lại horizon rồi scheduler, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi octane:reload lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
-fresh "$ENVK"; launch
+fresh "$ENVK"; shplan
+ok '[ "$RC" = 0 ] && grep -q "LƯU Ý bước 1 sẽ dừng nếu .env trên prod chưa có: NEW_KEY " "$PLAN"' "the plan names a new env key the release does not allow to default"
+launch
 ok '[ "$RC" = 1 ] && says "thiếu khóa mới: NEW_KEY"' "a new env key missing on prod stops"
-fresh "$ENVK"; release 'ENV_DEFAULT_OK=(NEW_KEY)'; launch
+fresh "$ENVK"; release 'ENV_DEFAULT_OK=(NEW_KEY)'; shplan
+ok '[ "$RC" = 0 ] && ! grep -q "bước 1 sẽ dừng" "$PLAN"' "the plan says nothing of a key allowed to default"
+launch
 ok '[ "$RC" = 0 ]' "the same key allowed to default passes"
 
 echo "== an edited migration passes only with its exact bytes at TARGET pinned in MIG_EDIT_OK"

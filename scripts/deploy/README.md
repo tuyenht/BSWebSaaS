@@ -74,7 +74,7 @@ keys the server itself starts with (server, https, port and worker settings) nee
 `PGB_SKIP` may only narrow the restart, with a reason; step 4 snapshots the columns around every file run
 without a restart and stops (restarting PgBouncer) when a `col|` line changed. New `env('X')` names in config, and new keys in `.env.example`, are
 compared with the key names of prod `.env` (values are never read). A missing key stops unless it is listed
-in `ENV_DEFAULT_OK`.
+in `ENV_DEFAULT_OK`; the plan names the new keys that are not.
 
 One-off commands (`ONEOFFS`) run after the reload. Each one follows preview → `apply <preview count>` →
 preview again (must print 0) → `verify` (the end state; also runs when a resume finds nothing left to apply).

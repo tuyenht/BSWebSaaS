@@ -460,20 +460,19 @@ stage() { # stage <name>…: exactly those files of TARGET, byte for byte, into 
 run_migrate() { # run_migrate <name> <restart 0|1>: one file; lock timeout or deadlock (40P01) → retry (3 tries, 20 s apart);
     # a flagged file restarts PgBouncer after EVERY attempt, failed ones included (it may have committed a step)
     local try rc out=$STATE/migrate-out
-    tick_start
     for try in 1 2 3; do
         if [ "$2" != 0 ]; then quiet_second; SCHEMA=plans; fi
-        MIGRATING=1   # after the wait: a stop in it has started nothing
+        MIGRATING=1; tick_start   # after the wait: in it nothing runs yet
         rc=0
         ops_mig php artisan migrate --database=pgsql_admin --force --path=/deploy-migrations --realpath 2>&1 | tee "$out" || rc=$?
-        MIGRATING=
+        MIGRATING=; tick_stop
         [ "$2" = 0 ] || pgb_drop
         [ "$rc" != 0 ] || break
         grep -qiE 'lock timeout|55P03|deadlock detected|40P01' "$out" || { rm -f "$out"; die "migrate $1 lỗi (không phải hết giờ chờ khóa hay kẹt khóa); xem log"; }
         [ "$try" -lt 3 ] || { rm -f "$out"; die "migrate $1 chưa lấy được khóa bảng (hết giờ chờ hoặc kẹt khóa) sau 3 lần"; }
         echo "Chưa lấy được khóa bảng hoặc bị kẹt khóa (lần $try); thử lại sau $LOCK_RETRY_SLEEP giây"; sleep "$LOCK_RETRY_SLEEP"
     done
-    tick_stop; rm -f "$out"
+    rm -f "$out"
 }
 CATALOG_SQL="SELECT 'col|'||c.relname||'|'||a.attname||'|'||format_type(a.atttypid, a.atttypmod)||'|'||CASE WHEN a.attnotnull THEN 'notnull' ELSE 'null' END
     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -956,7 +955,7 @@ s8() {
         x=0; log=$(log_before) || x=$?
         case "$x" in
             0) x=$(log_errors <<< "$log") || die "không lọc được nhật ký app"
-               echo "Dòng lỗi trong nhật ký app từ bước 0 tới lúc nạp lại: $(grep -c . <<< "$x" || true)"
+               echo "Dòng lỗi trong nhật ký app từ bước 0 tới lúc nạp lại: $(grep -c . <<< "$x" || true) (đếm từ lần chạy đầu của bản này, $(date -r "$STATE/log-start" '+%H:%M %d/%m'))"
                [ "$(cat "$STATE/log-from")" -ge "$(cat "$STATE/log-start")" ] || note "nhật ký bị làm rỗng trước lúc nạp lại: số trên chỉ đếm phần còn lại"
                tail -n 5 <<< "$x" ;;
             2) echo "Nhật ký app đã bị làm rỗng sau lúc nạp lại: không đếm được dòng lỗi của phần trước đó" ;;
@@ -1032,6 +1031,9 @@ mode_plan() { # git only, on the dev repo; prod is never touched (docker/gh/ssh/
     echo "Các bước:"
     note "0 kiểm tra (CI đầy đủ, container, ổ đĩa, ảnh trước: ${#PAGES[@]} trang$(declare -F release_pages >/dev/null && echo ' + release_pages'), lịch chạy$(declare -F release_before >/dev/null && echo ', release_before'))"
     note "1 so thay đổi trên prod (như trên) + khóa .env mới: ${NEW_ENV:-không có}"
+    # step 1 stops on such a name, and by then this file is pinned: a corrected one would be refused
+    x=$(comm -23 <(printf '%s\n' $NEW_ENV | LC_ALL=C sort) <(printf '%s\n' "${ENV_DEFAULT_OK[@]}" | LC_ALL=C sort) | joinw)
+    [ -z "$x" ] || echo "LƯU Ý bước 1 sẽ dừng nếu .env trên prod chưa có: $x (mặc định là đúng thì ghi vào ENV_DEFAULT_OK trước khi chạy)"
     note "2 sao lưu DB"
     if [ "${#MIGRATIONS[@]}" -gt 0 ]; then
         note "3 kiểm chỉ đọc: chờ = ${#MIGRATIONS[@]} tệp mới, idle in transaction, chụp cấu trúc bảng"

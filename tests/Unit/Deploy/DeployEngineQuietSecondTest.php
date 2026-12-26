@@ -61,7 +61,7 @@ it('waits before each try of a migration that restarts PgBouncer, and never betw
         set -Eeuo pipefail
         STATE=\$(mktemp -d) LOCK_RETRY_SLEEP=20 SCHEMA= MIGRATING=
         tries=0
-        tick_start() { :; }; tick_stop() { :; }; sleep() { :; }
+        tick_start() { [ "\$MIGRATING" = 1 ] || echo "tick while nothing runs"; }; tick_stop() { :; }; sleep() { :; }
         quiet_second() { echo quiet; }; pgb_drop() { echo pgbouncer; }
         die() { echo "die \$*"; exit 1; }
         ops_mig() { echo x >> "\$STATE/tries"; if [ "\$(wc -l < "\$STATE/tries")" = 1 ]; then echo 'lock timeout'; return 1; fi; echo migrated; }
@@ -70,7 +70,7 @@ it('waits before each try of a migration that restarts PgBouncer, and never betw
         rm -f "\$STATE/tries"; rmdir "\$STATE"
         BASH);
 
-    expect(array_values(array_filter($lines, static fn (string $line): bool => in_array($line, ['quiet', 'pgbouncer', 'lock timeout', 'migrated'], true))))
+    expect(array_values(array_filter($lines, static fn (string $line): bool => in_array($line, ['quiet', 'pgbouncer', 'lock timeout', 'migrated', 'tick while nothing runs'], true))))
         ->toBe($wanted);
 })->with([
     'with a restart' => ['1', ['quiet', 'lock timeout', 'pgbouncer', 'quiet', 'migrated', 'pgbouncer']],
