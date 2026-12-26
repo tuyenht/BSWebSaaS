@@ -43,9 +43,10 @@
     $sheetBox = $sheetBoxes[$size] ?? $sheetBoxes['md'];
     $tid = ($model ?? $state) !== null ? 'modal-title-'.substr(md5((string) ($model ?? $state)), 0, 8) : 'modal-title-'.\Illuminate\Support\Str::random(6);
     $alpine = $state !== null;
-    // resources/js/admin-opener.js: the opener is often turned off while its request runs, and has lost the focus
+    // resources/js/admin-opener.js: the opener is often turned off while its request runs, and has lost the focus;
+    // it takes the focus again only once the trap has let go
     $watchOpener = " init() { this.\$watch('open', (v) => { if (v) { this.opener = window.bsOpener?.(this.\$root) ?? document.activeElement; return; }"
-        ." const back = this.opener; this.opener = null; this.\$nextTick(() => { if (back && back.isConnected) back.focus(); }); }); } }";
+        ." const back = this.opener; this.opener = null; window.bsFocusBack?.(this.\$root, () => back); }); } }";
     $state = $alpine
         ? '{ get open() { return !!('.$state.'); }, opener: null, hide() { '.$close.'; },'.$watchOpener
         : ($model

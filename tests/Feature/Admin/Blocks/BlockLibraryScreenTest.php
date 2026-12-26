@@ -449,8 +449,8 @@ it('takes the focus into each «Khối dùng chung» dialog, keeps it there and 
     });
 
     // the form dialogs keep what had the focus when they opened and focus it again when they close
-    $modal = Blade::render('<x-bs-admin::modal model="open" title="Sửa"><p>Nội dung</p></x-bs-admin::modal>');
-    expect($modal)->toContain('this.opener = window.bsOpener?.(this.$root) ?? document.activeElement', 'back.focus()');
+    $modal = html_entity_decode(Blade::render('<x-bs-admin::modal model="open" title="Sửa"><p>Nội dung</p></x-bs-admin::modal>'), ENT_QUOTES | ENT_HTML5);
+    expect($modal)->toContain('this.opener = window.bsOpener?.(this.$root) ?? document.activeElement', 'window.bsFocusBack?.(this.$root, () => back)');
 });
 
 it('draws a block\'s card in the board\'s order: code, then region, its language chips, then usage, and «Sửa» on its own row', function (): void {

@@ -40,16 +40,16 @@
                         </div>
                         <div class="flex max-w-full flex-[0_1_auto] flex-wrap gap-2 max-[600px]:flex-[1_1_100%] max-[600px]:*:flex-auto">
                             <x-bs-admin::button variant="outline" color="neutral" :aria-label="__('admin.inbox.chg_compare_name', ['title' => $row['title']])"
-                                                wire:click="openChange({{ $Js::from($row['ulid']) }}, 'view')" wire:loading.attr="disabled" data-chg-view>
+                                                wire:click="openChange({{ $Js::from($row['ulid']) }}, 'view')" wire:loading.attr="disabled" wire:target="openChange" data-chg-view>
                                 <x-bs-admin::icon name="ri-git-commit" :class="$btnIcon" />{{ __('entries.chg.btn_compare') }}
                             </x-bs-admin::button>
                             @if ($row['return'] !== null)
-                                <x-bs-admin::button variant="outline" color="neutral" wire:click="openChange({{ $Js::from($row['ulid']) }}, 'return')" wire:loading.attr="disabled" data-chg-return>
+                                <x-bs-admin::button variant="outline" color="neutral" wire:click="openChange({{ $Js::from($row['ulid']) }}, 'return')" wire:loading.attr="disabled" wire:target="openChange" data-chg-return>
                                     <x-bs-admin::icon name="ri-reply" :class="$btnIcon" />{{ __('entries.chg.btn_return') }}
                                 </x-bs-admin::button>
                             @endif
                             @if ($row['pair'])
-                                <x-bs-admin::button color="primary" wire:click="openChange({{ $Js::from($row['ulid']) }}, 'approve')" wire:loading.attr="disabled" data-chg-approve>
+                                <x-bs-admin::button color="primary" wire:click="openChange({{ $Js::from($row['ulid']) }}, 'approve')" wire:loading.attr="disabled" wire:target="openChange" data-chg-approve>
                                     <x-bs-admin::icon name="ri-check-double" :class="$btnIcon" />{{ __('entries.chg.btn_approve') }}
                                 </x-bs-admin::button>
                             @endif
