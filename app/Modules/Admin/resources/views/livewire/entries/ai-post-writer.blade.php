@@ -5,11 +5,12 @@
     $icon = 'size-(--icon-sm) shrink-0';
     // the kind «Chỉ tiêu đề & mô tả SEO» has no outline: its second step is the suggestion itself
     $seoKind = $open && $seoOnly && ! $asks; // the question about a draft stands under a post's own steps
-    $steps = $seoKind ? ['brief', 'draft'] : ['brief', 'outline', 'draft'];
+    $steps = $seoKind ? ['brief', 'draft'] : ['brief', 'outline', 'draft', 'check'];
     $now = $seoKind && $onPair ? 'draft' : $step;
     $stepAt = array_search($now, $steps, true);
     $seoTip = $seoKind ? __('entries.write_ai.seo_tip', ['least' => $least, 'most' => $most, 'left' => \App\Modules\Admin\Support\Ai\AiSeoRun::number(max(0, $left - $most))]) : '';
     $isDraft = $open && $refusal === '' && ! $asks && $step === 'draft' && $draft !== null;
+    $isCheck = $open && $refusal === '' && ! $asks && $step === 'check' && $draft !== null;
     $isBrief = $open && $refusal === '' && ! $asks && $step === 'brief';
     $isOutline = $open && $refusal === '' && ! $asks && $step === 'outline' && $order !== [];
     // a fault stands at its field; it is said on top when that field is not on the screen
@@ -22,16 +23,19 @@
 {{-- leaving(): a draft that holds texts nobody put into the post is asked about before the panel closes, unless
      the page was found to hold already all the draft holds; the question comes after the key press that
      asked for it, or that same press would answer it. refocus(): a redraw
-     that took the focused button away, or turned it off, leaves the focus in the panel. land(): the focus that comes
+     that took the focused button away, or turned it off, leaves the focus at the row it
+     was in (data-aw-keep), never on a button there, which may be one that is paid for; else in the panel. land(): the focus that comes
      into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
      this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
      sends it along. aim(): a press names the state shown as it goes down, and keeps it for every click it makes: a
-     pointer and Space click as they come up, a held Enter goes on clicking. The copy lasts until that key or pointer
+     pointer and Space click as they come up, a held Enter goes on clicking, but never a button the focus came to meanwhile. The copy lasts until that key or pointer
      goes down anew, or a while after it came up; nothing else ends it, as a held key may go on clicking after ⌘ went
      down or the window lost the focus, and its coming up may never be told. from(): what a click made now comes
      from, said by every sign of a key or pointer and only for a while after it, as its click follows at once: a click
      with no press of its own (a screen reader's) names the state of the moment. claim(): the draft a new post takes
      along at its first save; none once the person chose to start another one, until that one is there.
+     drawnCheck(): the same for a press on the checks: the mark of the checks drawn at that moment.
+     atStep(): the button of a step just opened, and the top of its checks, come into sight on a small screen.
      toSuggestion(): the panel closes and the focus goes to the editor's own suggestion for Google, or to the field named.
      askSeo() and useSeo(): the kind that writes only the title and description for Google asks the editor for its own
      suggestion, and puts it in; both name what was shown. One at a time; what the editor answers is said here
@@ -40,7 +44,7 @@
      kind and the step it was said at. landSeo(): a suggestion that came in takes the focus. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
-         aimed: {}, by: '', since: null,
+         aimed: {}, by: '', since: null, at: '', row: null,
          seoBusy: false, seoSaid: '', seoLand: null, seoPress: '',
          state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
          from(by) {
@@ -51,8 +55,9 @@
          aim(event) {
              const by = event.type === 'pointerdown' ? 'pointer' : event.key;
              if (event.button || ! ['pointer', ' ', 'Enter'].includes(by)) return;
+             if (event.repeat && this.aimed[by] && this.aimed[by].on !== event.target) return event.preventDefault();
              this.from(by);
-             if (! event.repeat || ! this.aimed[by]) this.aimed[by] = { at: this.state() };
+             if (! event.repeat || ! this.aimed[by]) this.aimed[by] = { on: event.target, at: this.state(), mark: $wire.checked?.mark ?? null };
          },
          release(by) {
              const press = this.aimed[by];
@@ -63,6 +68,10 @@
          drawn() {
              const press = this.aimed[this.by];
              return press ? press.at : this.state();
+         },
+         drawnCheck() {
+             const press = this.aimed[this.by];
+             return press ? (press.mark ?? null) : ($wire.checked?.mark ?? null);
          },
          claim() {
              if ($wire.$parent && ($wire.ulid ?? null) === null) $wire.$parent.writerDraft = $wire.asks || $wire.fresh ? null : ($wire.seen?.ulid ?? null);
@@ -125,23 +134,31 @@
              this.$root.querySelector('#aw-topic')?.focus({ preventScroll: true });
          },
          leaving() {
-             if ($wire.step !== 'draft' || $wire.seen === null || $wire.asks || $wire.inserted.length > 0 || $wire.inPage) return false;
+             if (! ['draft', 'check'].includes($wire.step) || $wire.seen === null || $wire.asks) return false;
+             if (! $wire.checked?.busy && ($wire.inserted.length > 0 || $wire.inPage || this.$root.querySelector('[data-aw-main=close]'))) return false;
              setTimeout(() => { $wire.ask = 'close'; });
              return true;
          },
+         atStep() {
+             if (this.at === $wire.step) return;
+             this.at = $wire.step;
+             ['[aria-current=step]', '[data-aw-score]'].forEach((to) => this.$root.querySelector(to)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+         },
+         keep(at) { this.row = at.closest('[data-aw-keep]'); },
          refocus() {
              const now = document.activeElement;
              if (! $wire.shown || $wire.ask !== '' || this.rules || (now !== document.body && ! now?.disabled)) return;
-             const near = now?.closest('[data-aw-row]')?.querySelector('button:enabled');
+             const near = this.row?.isConnected ? this.row : now?.closest('[data-aw-row]')?.querySelector('button:enabled');
              (near ?? this.$root.querySelector('[aria-current=step]'))?.focus({ preventScroll: true });
          },
      }" data-ai-writer data-close="{{ __('admin.close') }}" data-lost="{{ __('entries.write_ai.seo_lost') }}"
-     x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); landSeo(); })); ['seoOnly', 'seoBack'].forEach((at) => $wire.$watch(at, () => { seoSaid = ''; }));@if ($atOnce) $nextTick(() => { opening = true; $wire.open(); });@endif"
+     x-init="$wire.$hook('morphed', () => $nextTick(() => { atStep(); refocus(); land(); landSeo(); })); ['seoOnly', 'seoBack'].forEach((at) => $wire.$watch(at, () => { seoSaid = ''; }));@if ($atOnce) $nextTick(() => { opening = true; $wire.open(); });@endif"
      x-effect="claim()"
-     x-on:ai-writer-open.window="opening = true; seoSaid = ''" x-on:focusin="land()"
+     x-on:ai-writer-open.window="opening = true; seoSaid = ''" x-on:focusin="keep($event.target); land()"
+     x-on:click.capture="keep($event.target)"
      x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window.capture="delete aimed.pointer"
      x-on:pointerup.window.capture="release('pointer')" x-on:keyup.window.capture="release($event.key)"
-     x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.seoOnly ? $root.querySelector('[data-aw-seo-main]')?.click() : $wire.runStep(drawn()); }">
+     x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.seoOnly ? $root.querySelector('[data-aw-seo-main]')?.click() : $wire.runStep(drawn(), $root.querySelector('[data-aw-main]')?.dataset.awMain ?? null); }">
     <x-bs-admin::modal work model="shown" dismiss="shut" hold="leaving()" :title="__('entries.write_ai.title')"
                        :subtitle="__('entries.write_ai.context', ['title' => trim($title) !== '' ? $title : __('entries.write_ai.new_post')])"
                        :close-label="__('entries.write_ai.close_label')">
@@ -205,9 +222,11 @@
                 @include('admin::livewire.entries.partials.ai-writer.outline')
             @elseif ($isDraft)
                 @include('admin::livewire.entries.partials.ai-writer.draft')
+            @elseif ($isCheck)
+                @include('admin::livewire.entries.partials.ai-writer.check')
             @endif
         @endif
     </x-bs-admin::modal>
-    @includeWhen($isDraft, 'admin::livewire.entries.partials.ai-writer.dialogs')
+    @includeWhen($isDraft || $isCheck, 'admin::livewire.entries.partials.ai-writer.dialogs')
     @include('admin::livewire.entries.partials.ai-writer.quality')
 </div>

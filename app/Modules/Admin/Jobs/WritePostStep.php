@@ -56,6 +56,8 @@ use Throwable;
  *    with its cost and counts toward the website's pause (AiGateway::failed).
  *  - No free slot, or words held elsewhere for a moment: the step is put back for some ten seconds, for
  *    WAIT_SECONDS at most.
+ *  - A step no worker took for so long that the draft reads as died (AiPostDraft::isStalled) is given up, neither
+ *    written nor charged: a fix over the draft may have started since.
  *  - $tries is 1: a worker killed in the middle leaves the job to be handed out once more after the
  *    connection's retry_after, which ends in failed(). What the steps before wrote stands, and a step that
  *    landed goes on to the next one from there.
@@ -255,7 +257,8 @@ final class WritePostStep implements ShouldQueue
     }
 
     /**
-     * Hold the step's words, then mark the draft as being written, if it still waits for this job.
+     * Hold the step's words, then mark the draft as being written, if it still waits for this job; `fault` when it
+     * waited so long that it reads as died. Whoever starts a fix over the draft compares its state behind the same lock.
      *
      * @param  array{user: int, units: int, limit: int, brief: PostBrief, outline: PostOutline|null, sections: array<int, WrittenSection>}  $work
      */
@@ -269,6 +272,9 @@ final class WritePostStep implements ShouldQueue
         $draft = $this->locked();
         if ($draft === null || ! $this->isCurrent($draft)) {
             return 'gone';
+        }
+        if ($draft->isStalled()) {
+            return 'fault';
         }
         $draft->put([
             'status' => $this->step === 'outline' ? AiPostDraftStatus::Outlining : AiPostDraftStatus::Writing,

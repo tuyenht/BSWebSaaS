@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Concerns;
 
+use App\Modules\Admin\Support\Ai\AiDraftCheck;
+use App\Modules\Admin\Support\Ai\AiDraftForm;
 use App\Modules\Admin\Support\Ai\AiPostBody;
 use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\Ai\AiTextOffer;
@@ -133,6 +135,39 @@ trait PutsAiDraftIntoForm
         $this->dispatch('ai-writer-inserted', no: $no, done: $answer['done'], kept: $answer['kept'], same: $answer['same']);
     }
 
+    /**
+     * What the panel's check cut short for free, into the field that holds it: the form's own Google description, or
+     * the address. $was: the text it was made from; a field that holds another one by now stays as it is.
+     */
+    #[On('ai-writer-tidy')]
+    public function putAiTidy(mixed $line = null, mixed $was = null, mixed $now = null): void
+    {
+        $this->authorizeEditing();
+        if ($this->type !== 'post' || $this->writer === null || ! $this->writer['on'] || ! is_string($was) || ! is_string($now) || trim($now) === '') {
+            return;
+        }
+        $held = match ($line) {
+            AiDraftCheck::DESCRIPTION => trim($this->seoDescription),
+            // an address the form does not hold yet is made from the title
+            AiDraftCheck::ADDRESS => trim($this->slug) === '' ? $was : trim($this->slug),
+            default => null,
+        };
+        $why = $this->seoLocked() ?? ($held === null || $held !== trim($was) ? AiDraftCheck::sentence('changed') : null);
+        if ($why !== null) {
+            $this->dispatch('bs-toast', text: $why, icon: 'error', stay: true, close: Cast::string(__('admin.close')));
+
+            return;
+        }
+        if ($line === AiDraftCheck::ADDRESS) {
+            $this->slug = mb_substr(trim($now), 0, AiDraftForm::ADDRESS_MAX);
+            $this->updatedSlug();
+        } else {
+            $this->seoDescription = mb_substr(trim($now), 0, AiDraftForm::SEO_MAX);
+            $this->resetErrorBag('seoDescription');
+        }
+        $this->dispatch('bs-toast', text: Cast::string(__($line === AiDraftCheck::ADDRESS ? 'entries.ai_check.tidied_address' : 'entries.ai_check.tidied_seo_description')));
+    }
+
     /** «Hoàn tác bản AI» at one field. Refused, with its reason, while the AI's text does not stand there; the way back is kept. */
     public function undoAiInsert(mixed $part): void
     {
@@ -181,9 +216,9 @@ trait PutsAiDraftIntoForm
      * box on those texts though the post takes none; edits: whether AI edits a text that is there (UpgradesTextWithAi); ai: whether the plan has the writer; why: the sentence it is off with; plan: the line
      * about a plan without the writer on an empty post, with the way to the plans for who may buy; category: the
      * one the form files the post under anew; marks and filled: what the fields hold; undo: the fields whose AI
-     * text still stands; seo: the suggestion for Google as the panel shows it (writerSeo), null before the panel is there. $shut: the bar offers no save. No query while nothing the offer turns on has changed.
+     * text still stands; seo: the suggestion for Google as the panel shows it (writerSeo), null before the panel is there; page: aiPageFacts(), as late. $shut: the bar offers no save. No query while nothing the offer turns on has changed.
      *
-     * @return array{button: bool, reads: bool, ai: bool, edits: bool, why: string|null, plan: array{url: string|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>, seo: array{why: string|null, pair: array{title: string, description: string}|null, at: string|null, saw: string}|null}|null
+     * @return array{button: bool, reads: bool, ai: bool, edits: bool, why: string|null, plan: array{url: string|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>, seo: array{why: string|null, pair: array{title: string, description: string}|null, at: string|null, saw: string}|null, page: array<string, mixed>}|null
      */
     private function writerCard(bool $shut): ?array
     {
@@ -224,6 +259,7 @@ trait PutsAiDraftIntoForm
             'category' => $writer['filed']['ulid'],
             'undo' => array_values(array_filter(array_keys($writer['undo']), $this->aiPartStands(...))),
             'seo' => $writer['on'] ? $this->writerSeo() : null,
+            'page' => $writer['on'] ? $this->aiPageFacts() : [],
         ];
     }
 
@@ -471,6 +507,25 @@ trait PutsAiDraftIntoForm
     private function aiBodyPrint(): string
     {
         return $this->prose ? 'text:'.md5($this->bodyHtml) : 'blocks:'.$this->blocksHash();
+    }
+
+    /**
+     * What the form holds that the panel's checks ask about and a draft does not (AiDraftForm). No query.
+     *
+     * @return array{seoTitle: string, seoDescription: string, address: string, pictures: int, cover: string|null}
+     */
+    private function aiPageFacts(): array
+    {
+        $body = $this->prose ? $this->bodyHtml : (string) json_encode($this->blocks, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+
+        return [
+            'seoTitle' => $this->seoTitle,
+            'seoDescription' => $this->seoDescription,
+            'address' => $this->slug,
+            // a picture in a text, and a block's own, named by its media key (as AiTextOffer counts them)
+            'pictures' => (int) preg_match_all('~<img\b|"[a-z0-9-]+-[0-9a-f]{12}"~i', $body),
+            'cover' => $this->coverUlid === '' ? null : $this->coverAlt,
+        ];
     }
 
     /** @return array{title: string, excerpt: string, body: string} what each field holds, as a mark; '' for an empty one */

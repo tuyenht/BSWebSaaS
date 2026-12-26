@@ -21,6 +21,7 @@
  * render with the real compiled CSS/JS, so build the front end first (pnpm run build).
  */
 
+use App\Modules\Admin\Jobs\EditTextStep;
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\Blocks\Library as BlockLibrary;
 use App\Modules\Admin\Livewire\Catalog\Editor;
@@ -1648,13 +1649,15 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         new WrittenSection([new PostBlock(PostBlockKind::Definition, 'Thép hình giữ độ cứng trên nhịp dài nên khung ít võng.'), new PostBlock(PostBlockKind::Paragraph, 'Giá khoảng 18.500 đồng mỗi kg, tùy mác thép.')], [new PostFigure(FigureKind::Price, '18.500 đồng', 1)]),
         new WrittenSection([new PostBlock(PostBlockKind::Table, head: ['Loại', 'Nhịp', 'Bảo trì'], rows: [['Thép hình', 'Trên 18 m', '5 năm'], ['Thép hộp', 'Dưới 12 m', '3 năm']])], []),
     ];
-    $awShot = function (string $state, string $mark, ?AiPostDraftStatus $status = null, int $written = 0) use ($dir, $owner, $awBrief, $awOutline, $awTexts): void {
+    // $then: what is pressed once the draft is open
+    $awShot = function (string $state, string $mark, ?AiPostDraftStatus $status = null, int $written = 0, ?Closure $then = null) use ($dir, $owner, $awBrief, $awOutline, $awTexts): void {
+        DB::connection('pgsql_admin')->table('ai_text_runs')->delete();
         DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
         DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => json_encode($state !== 'plan'), 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
         app()->forgetScopedInstances();
         $this->flushSession();
         $page = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content')->assertOk()->getContent();
-        $panel = app(Tenancy::class)->enter(1, function () use ($owner, $status, $written, $awBrief, $awOutline, $awTexts): string {
+        $panel = app(Tenancy::class)->enter(1, function () use ($owner, $status, $written, $then, $awBrief, $awOutline, $awTexts): string {
             if ($status !== null) {
                 $outline = $awOutline->toStorage();
                 (new AiPostDraft(['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $owner->id, 'entry_id' => null, 'locale' => 'vi']))->put([
@@ -1667,6 +1670,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             }
             $screen = Livewire::actingAs($owner)->test(AiPostWriter::class, ['ulid' => null, 'locale' => 'vi', 'title' => 'Cách chọn thép làm khung nhà xưởng', 'category' => null, 'filled' => []])->call('open');
             $screen = $status === null ? $screen : $screen->call('resumeDraft');
+            $screen = $then === null ? $screen : $then($screen);
             $snapshot = (fn () => $this->lastState->getSnapshot())->call($screen);
 
             return (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $screen->html(), 1);
@@ -1680,6 +1684,23 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $awShot('writing', 'data-aw-state="writing"', AiPostDraftStatus::Writing, 2);
     $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);
     $awShot('fault', 'data-aw-state="fault"', AiPostDraftStatus::Failed, 1);
+    // the checks: the free question under way, answered, and one that could not be looked at. Its job is never run.
+    Queue::fake([EditTextStep::class]);
+    config(['bs-ai.rewrite.enabled' => true, 'bs-ai.check.enabled' => true]);
+    $awCheck = static fn (?array $answer): Closure => static function (Testable $screen) use ($answer): Testable {
+        $screen->call('openCheck', $screen->get('seen'));
+        if ($answer !== null) {
+            DB::table('ai_text_runs')->where('site_id', 1)->update($answer);   // the run stands in this same transaction
+            $screen->call('poll');
+        }
+
+        return $screen;
+    };
+    $awShot('check-looking', 'data-aw-is="looking"', AiPostDraftStatus::Done, 3, $awCheck(null));
+    $awShot('check-done', 'data-aw-criterion="intent" data-aw-is="ok"', AiPostDraftStatus::Done, 3, $awCheck(['status' => 'done', 'results' => json_encode([['unanswered' => [], 'strays' => [], 'call' => 'real', 'call_passage' => null]])]));
+    $awShot('check-mixed', 'data-aw-criterion="intent" data-aw-is="failed"', AiPostDraftStatus::Done, 3, $awCheck(['status' => 'failed', 'error_code' => 'answer']));
+    DB::connection('pgsql_admin')->table('ai_text_runs')->delete();
+    config(['bs-ai.rewrite.enabled' => false, 'bs-ai.check.enabled' => false]);
     // the post editor with the writer's button, and after its draft went into the form: «Hoàn tác bản AI» at each part
     $awPost = app(Tenancy::class)->enter(1, function (): string {
         $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
@@ -3883,7 +3904,7 @@ function renderCustomerBillingPreview(string $dir, User $owner, User $member): v
     foreach ([
         'K7M2QX9P' => [],
         'K7M2QX8D' => ['expires_at' => now('Asia/Ho_Chi_Minh')->endOfDay()->utc()],
-        'K7M2QX7E' => ['expires_at' => now()->addSecond()],
+        'K7M2QX7E' => ['expires_at' => now()->addSeconds(30)],
         'H4N8TRW2' => [...$paid, 'gateway_ref' => 'FT26000001'],
         'H4N8TRW3' => [...$paid, 'gateway_ref' => 'FT26000002', 'received_vnd' => 1_200_000, 'attention' => 'overpaid'],
         'C3V6BMZ5' => ['status' => 'cancelled'],
@@ -3908,7 +3929,7 @@ function renderCustomerBillingPreview(string $dir, User $owner, User $member): v
             $db->table('einvoices')->where('ulid', $ulid)->update($with);
         }
     }
-    test()->travel(2)->seconds();
+    test()->travel(31)->seconds();
     expect($page('billing-orders', ''))->toContain('K7M2QX9P', 'C3V6BMZ5')
         ->and($page('billing-invoices', '?tab=invoices'))->toContain('00001234');
     foreach (['waiting' => 'K7M2QX9P', 'today' => 'K7M2QX8D', 'late' => 'K7M2QX7E', 'paid' => 'H4N8TRW2', 'overpaid' => 'H4N8TRW3', 'cancelled' => 'C3V6BMZ5'] as $standing => $code) {

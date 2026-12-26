@@ -17,6 +17,10 @@
     $card = 'overflow-hidden rounded-lg border border-border bg-surface';
     $box = 'my-1 flex flex-col gap-1.5 rounded-md border px-3 py-2.5';
 @endphp
+{{-- beside its checks once it is finished, under each other where the panel is narrow --}}
+<div class="@container">
+<div @class(['flex flex-col gap-3', '@min-[41.25rem]:grid @min-[41.25rem]:grid-cols-[minmax(0,1fr)_16.75rem] @min-[41.25rem]:items-start' => $check !== null])>
+<div class="flex min-w-0 flex-col gap-3">
 @foreach (['title', 'excerpt'] as $part)
     <section wire:key="aw-part-{{ $part }}" data-aw-part="{{ $part }}" class="{{ $card }}" aria-labelledby="aw-l-{{ $part }}">
         @include('admin::livewire.entries.partials.ai-writer.part-head', ['aside' => $part === 'title' && in_array($part, $held, true) ? $say('titles_n', ['n' => count($draft['titles'])]) : ''])
@@ -128,4 +132,10 @@
         <x-bs-admin::button variant="outline" color="neutral" size="sm" :disabled="! $seoReady" aria-describedby="aw-seo-why" x-on:click="toSuggestion()"><x-bs-admin::icon name="ri-google" :class="$sm" />{{ __('entries.seo_ai.btn') }}</x-bs-admin::button>
     </div>
 </section>
-<p class="m-0 flex items-start gap-2 rounded-md border border-border bg-surface-muted px-3 py-2.5 text-caption text-text-muted"><x-bs-admin::icon name="ri-shield-check" :class="$sm.' mt-0.5 text-success-text'" /><span>{{ $say('draft_note') }}</span></p>
+</div>
+<div class="flex min-w-0 flex-col gap-3">
+@includeWhen($check !== null, 'admin::livewire.entries.partials.ai-writer.check-lines')
+<p class="m-0 flex items-start gap-2 rounded-md border border-border bg-surface-muted px-3 py-2.5 text-caption text-text-muted"><x-bs-admin::icon name="ri-shield-check" :class="$sm.' mt-0.5 text-success-text'" /><span>{{ $check === null ? $say('draft_note') : __('entries.ai_check.draft_note') }}</span></p>
+</div>
+</div>
+</div>
