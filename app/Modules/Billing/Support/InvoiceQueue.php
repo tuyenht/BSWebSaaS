@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Support;
 
+use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -93,6 +94,29 @@ final readonly class InvoiceQueue
         $row = preg_match(self::ULID, $ulid) === 1 ? DB::selectOne(self::SELECT.' where e.ulid = ?', [$ulid]) : null;
 
         return $row instanceof stdClass ? self::row($row) : null;
+    }
+
+    /**
+     * The buyer invoice $ulid is made out to, as SaveBillingAccount::FIELDS; null when there is no such invoice.
+     *
+     * @return array<string, string|null>|null
+     *
+     * @throws AuthorizationException without platform.billing.view
+     */
+    public function buyer(User $actor, string $ulid): ?array
+    {
+        $this->access->authorizeView($actor);
+        $snapshot = preg_match(self::ULID, $ulid) === 1 ? DB::table('einvoices')->where('ulid', $ulid)->value('buyer_snapshot') : null;
+        if ($snapshot === null) {
+            return null;
+        }
+        $kept = json_decode(Cast::string($snapshot), true, flags: JSON_THROW_ON_ERROR);
+        $buyer = [];
+        foreach (SaveBillingAccount::FIELDS as $field) {
+            $buyer[$field] = Cast::stringOrNull(is_array($kept) ? $kept[$field] ?? null : null);
+        }
+
+        return $buyer;
     }
 
     /**

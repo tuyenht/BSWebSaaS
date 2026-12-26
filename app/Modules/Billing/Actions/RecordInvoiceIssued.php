@@ -9,6 +9,7 @@ use App\Modules\Billing\Support\AdjustmentTurn;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\InvoiceDesk;
 use App\Modules\Billing\Support\InvoiceLocks;
+use App\Modules\Billing\Support\InvoiceSeen;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Billing\EInvoiceResult;
@@ -43,13 +44,16 @@ final readonly class RecordInvoiceIssued
     public function __construct(private BillingAccess $access, private SupportSession $support) {}
 
     /**
+     * $seen: the buyer the person was shown (InvoiceSeen::buyer), refused (changed) when the invoice is made out to
+     * another by now, for Bkav may hold the one they saw; null: no check.
+     *
      * @return bool whether the customer's e-mail with the invoice was handed over (InvoiceDesk::mail)
      *
      * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws InvoiceRefused
      */
     public function handle(User $actor, string $invoiceUlid, string $series, int|string $number, DateTimeInterface $issuedAt,
-        ?string $lookupCode = null, ?string $lookupUrl = null, bool $evenWithdrawn = true): bool
+        ?string $lookupCode = null, ?string $lookupUrl = null, bool $evenWithdrawn = true, ?string $seen = null): bool
     {
         $this->support->forbid();
         $this->access->authorize($actor);
@@ -57,7 +61,7 @@ final readonly class RecordInvoiceIssued
         $result = new EInvoiceResult(EInvoiceStatus::Issued, null, InvoiceDesk::series($series), InvoiceDesk::number($number),
             InvoiceDesk::lookupCode($lookupCode), InvoiceDesk::lookupUrl($lookupUrl), $at);
 
-        $next = InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $result, $at, $evenWithdrawn): ?string {
+        $next = InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $result, $at, $evenWithdrawn, $seen): ?string {
             $invoice = $locks->invoice($invoiceUlid) ?? throw new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND);
             if ($invoice->status === 'issued') {
                 throw new InvoiceRefused(InvoiceRefused::ALREADY_ISSUED);
@@ -65,6 +69,7 @@ final readonly class RecordInvoiceIssued
             if (! $evenWithdrawn && $invoice->status === 'failed' && $invoice->kind !== 'original') {
                 throw new InvoiceRefused(InvoiceRefused::WITHDRAWN);
             }
+            InvoiceSeen::unchanged($seen, InvoiceSeen::buyer(json_decode(Cast::string($invoice->buyer_snapshot), true, flags: JSON_THROW_ON_ERROR)));
             $checkoutId = Cast::int($invoice->checkout_id);
             InvoiceDesk::notBeforeOrder($checkoutId, $at);
             if ($invoice->replaces_id !== null) {

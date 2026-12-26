@@ -2,10 +2,12 @@
 
 use App\Modules\Admin\Jobs\WritePostStep;
 use App\Modules\Admin\Livewire\Entries\AiPostWriter;
+use App\Modules\Admin\Support\Plans\AskToUpgrade;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
+use App\Modules\Notifications\Messages\SiteNotice;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\Content\FigureKind;
@@ -26,6 +28,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Lang;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportReactiveProps\CannotMutateReactivePropException;
@@ -200,6 +203,35 @@ it('reads nothing until it is opened, then starts the brief from the title with 
         expect(awpReadOut($panel))->toBe([__('entries.write_ai.foot_brief', ['outline' => '120', 'total' => '7.320'])]);
     });
     expect(awpRow())->toBeNull();
+});
+
+it('lets a member without the billing ask the people who handle it for the writer', function (): void {
+    Notification::fake();
+    awpFeature('ai.write_post', false);
+    $owner = awpMember(['billing.manage'], 'owner-awp');
+    $panel = awpPanel($this->user)->assertSeeHtml('data-aw-ask-plan')->assertSee(__('entries.write_ai.ask_plan'));
+    $told = fn (): int => DB::connection('pgsql_admin')->table('audit_logs')->where('action', AskToUpgrade::ACTION)->where('actor_id', $this->user->id)->count();
+
+    awpOn(fn () => $panel->call('askForPlan')->assertSet('told', true)->assertSee(__('admin.ask_upgrade.sent'))->assertSeeHtml('data-aw-card="plan"'));
+    Notification::assertSentTo($owner, SiteNotice::class);
+    expect($told())->toBe(1);
+
+    // the second press of a double click leaves the answer; one made later tells nobody again and says so
+    awpOn(fn () => $panel->call('askForPlan')->assertSet('told', true)->assertSee(__('admin.ask_upgrade.sent')));
+    awpOn(fn () => $panel->call('shut')->call('askForPlan')->assertSet('notice', __('admin.ask_upgrade.sent'))->call('open')->call('askForPlan')->assertSet('told', false)->assertDontSee(__('admin.ask_upgrade.sent')));
+    expect($told())->toBe(1);
+
+    // who handles the billing is shown the plans, not a way to ask themselves
+    awpPanel(awpMember(['entries.view', 'entries.create', 'entries.edit.any', 'billing.manage', 'settings.manage'], 'buyer-awp'))
+        ->assertSeeHtml('data-aw-card="plan"')->assertSee(__('entries.write_ai.see_plans'))->assertDontSeeHtml('data-aw-ask-plan');
+});
+
+it('asks for the writer only while the card of the plan is what the panel shows', function (): void {
+    awpMember(['billing.manage'], 'owner-awp');
+    $panel = awpPanel($this->user)->assertDontSeeHtml('data-aw-ask-plan');
+    awpFeature('ai.write_post', false);
+    awpOn(fn () => $panel->call('askForPlan')->assertSet('notice', ''));
+    expect(DB::connection('pgsql_admin')->table('audit_logs')->where('action', AskToUpgrade::ACTION)->count())->toBe(0);
 });
 
 it('shows the plan card with the way to the plans only to who may buy, and says why for every other refusal', function (): void {

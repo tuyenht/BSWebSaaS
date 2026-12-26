@@ -3,7 +3,7 @@
     <x-bs-admin::list.state icon="ri-file-check" :title="__('admin.payments.inv_none')">{{ __('admin.payments.inv_none_hint') }}</x-bs-admin::list.state>
 @else
     <div class="@max-[59.9375rem]/pay:hidden">
-        <x-bs-admin::table :aria-label="__('admin.payments.inv_title')">
+        <x-bs-admin::table menus :aria-label="__('admin.payments.inv_title')">
             <thead>
                 <tr>
                     <th scope="col">{{ __('admin.payments.inv_col_invoice') }}</th>
@@ -24,9 +24,7 @@
                         <td><x-bs-admin::badge soft :color="$r['color']">{{ $r['badge'] }}</x-bs-admin::badge>@if ($r['why'] !== '')<br><span class="text-small text-text-muted">{{ $r['why'] }}</span>@endif</td>
                         @if ($mayWrite)
                             <td class="w-px whitespace-nowrap">
-                                <div class="flex flex-col items-stretch gap-1.5">
-                                    @include('admin::livewire.platform.payments.partials.invoice-actions', ['wide' => false])
-                                </div>
+                                @include('admin::livewire.platform.payments.partials.invoice-waiting-actions', ['on' => 'row'])
                             </td>
                         @endif
                     </tr>
@@ -50,9 +48,7 @@
                     @if ($r['why'] !== '')<dt>{{ __('admin.payments.inv_why') }}</dt><dd>{{ $r['why'] }}</dd>@endif
                 </dl>
                 @if ($mayWrite)
-                    <div class="mt-auto flex flex-col gap-2">
-                        @include('admin::livewire.platform.payments.partials.invoice-actions', ['wide' => true])
-                    </div>
+                    <div class="mt-auto">@include('admin::livewire.platform.payments.partials.invoice-waiting-actions', ['on' => 'card'])</div>
                 @endif
             </li>
         @endforeach
