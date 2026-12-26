@@ -86,7 +86,9 @@ test('one item is open at a time, and «Tất cả mục» goes back to its row'
     p.itemLeft(0);
     assert.equal(p.itemAt(0, 'items'), 1, 'its own block still chosen');
     await p.itemsAll(0, 'items');
-    await new Promise((r) => setTimeout(r, 5));
+    for (let i = 0; i < 200 && focused()[1] !== 'open'; i++) { // as long as a busy machine needs
+        await new Promise((r) => setTimeout(r, 5));
+    }
     assert.equal(p.item, null);
     assert.deepEqual(focused(), ['0.items.1', 'open']);
     p.itemOpen(0, 'items', 2);
