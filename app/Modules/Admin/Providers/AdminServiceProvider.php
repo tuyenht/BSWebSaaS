@@ -42,6 +42,7 @@ use App\Modules\Admin\Listeners\NoteMoveForGoogle;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
 use App\Modules\Admin\Listeners\RingStaffForAiTopup;
+use App\Modules\Admin\Listeners\RingStaffForPromotion;
 use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
 use App\Modules\Admin\Listeners\SetTenantReplyTo;
 use App\Modules\Admin\Listeners\TellAiTopupAsker;
@@ -90,6 +91,7 @@ use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PlatformPromotionsEdi
 use App\Modules\Admin\Livewire\Platform\Promotions\Index as PlatformPromotionsIndex;
 use App\Modules\Admin\Livewire\Platform\Promotions\Show as PlatformPromotionsShow;
 use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
+use App\Modules\Admin\Livewire\Platform\Settings\Branding as PlatformBrandingSettings;
 use App\Modules\Admin\Livewire\Platform\Settings\General as PlatformGeneralSettings;
 use App\Modules\Admin\Livewire\Platform\Sites\ConnectionsDialog as PlatformSiteConnectionsDialog;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as PlatformSitesDetail;
@@ -142,6 +144,8 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Billing\Events\AiTopupClosed;
 use App\Modules\Billing\Events\AiTopupRequested;
 use App\Modules\Billing\Events\IdleSitesPaused;
+use App\Modules\Billing\Events\PromotionDecided;
+use App\Modules\Billing\Events\PromotionSubmitted;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
@@ -391,6 +395,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.categories.index', CategoriesIndex::class);
         Livewire::component('admin.platform.overview', PlatformOverview::class);
         Livewire::component('admin.platform.settings.general', PlatformGeneralSettings::class);
+        Livewire::component('admin.platform.settings.branding', PlatformBrandingSettings::class);
         Livewire::component('admin.platform.tenants.index', PlatformTenantsIndex::class);
         Livewire::component('admin.platform.tenants.detail', PlatformTenantsDetail::class);
         Livewire::component('admin.platform.tenants.change-plan-dialog', PlatformChangePlanDialog::class);
@@ -502,6 +507,8 @@ final class AdminServiceProvider extends ServiceProvider
         Event::listen(IdleSitesPaused::class, MailPausedSiteOwners::class);
         Event::listen(AiTopupRequested::class, RingStaffForAiTopup::class);
         Event::listen(AiTopupClosed::class, TellAiTopupAsker::class);
+        Event::listen(PromotionSubmitted::class, [RingStaffForPromotion::class, 'submitted']);
+        Event::listen(PromotionDecided::class, [RingStaffForPromotion::class, 'decided']);
 
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).
@@ -526,6 +533,12 @@ final class AdminServiceProvider extends ServiceProvider
                 && app(PlatformAccess::class)->isOperator($user));
         });
 
+        // The platform's admin brand colour (one table, resources/admin-brands.json) as the :root
+        // tokens each admin layout prints in its head, the sign-in one included.
+        View::composer(['admin::layouts.app', 'admin::layouts.platform', 'admin::layouts.auth'], function (ViewContract $view): void {
+            $view->with('brandTokens', AdminBrandColor::cssVariables(app(PlatformBrand::class)->color()));
+        });
+
         // Resolved admin-chrome theme (app → site → user) as <html data-*> attributes,
         // once per request per layout. Stateless resolver — Octane-safe by construction.
         View::composer(['admin::layouts.app', 'admin::layouts.platform'], function (ViewContract $view): void {
@@ -538,9 +551,6 @@ final class AdminServiceProvider extends ServiceProvider
                 $chrome['data-sidebar-fold'] = '';
             }
             $view->with('chrome', $chrome);
-            // The platform's admin brand colour (one table, resources/admin-brands.json) as the
-            // :root tokens the layout prints in its head.
-            $view->with('brandTokens', AdminBrandColor::cssVariables(config('admin.brand.color')));
 
             // Primary-role label (highest level) for the topbar user area, in the reader's
             // language. Roles are team-scoped (current site, or platform team 0) and already

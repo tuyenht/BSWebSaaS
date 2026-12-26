@@ -50,7 +50,7 @@ enum ToolProblem: string
             self::SourceIsThisWebsite => 'ask the person for the address of the old website; a website that runs here cannot be read as one.',
             self::SourceMoved => 'tell the person this name and ask whether it is their old website; call again with it as source_host only after they say yes.',
             self::OldSiteUnreachable, self::OutOfTime => 'send the same call again after a minute; after three times, stop and tell the person.',
-            self::OldSiteRefused => 'stop and tell the person: whoever looks after the old website has to open its public WordPress REST API to visitors.',
+            self::OldSiteRefused => 'stop and tell the person: either that website does not run on WordPress, and then these tools cannot read it, or whoever looks after it has to open its public WordPress REST API to visitors.',
             self::OldSiteBusy => 'wait some minutes, then send the same call again; after three times, stop and tell the person.',
             self::AnswerUnreadable, self::AnswerTooBig => 'do not send the same call again; go on with other items and tell the person which one was left out.',
             self::OldItemGone => 'check old_id and type with list_old_items; if they are right, tell the person.',

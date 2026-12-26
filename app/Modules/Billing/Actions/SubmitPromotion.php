@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Actions;
 
+use App\Modules\Billing\Events\PromotionSubmitted;
 use App\Modules\Billing\Exceptions\PromotionRefused;
 use App\Modules\Billing\Models\Promotion;
 use App\Modules\Billing\Support\BillingAccess;
@@ -32,6 +33,8 @@ use stdClass;
  *
  * $asRead is the promotion's updated_at as the person submitting it read it: terms someone replaced meanwhile,
  * or a list of customers someone changed, are refused, so nobody submits what they have not seen.
+ *
+ * Once it is committed, one that waits is announced (PromotionSubmitted); one approved at once is nobody's to decide.
  *
  * Locks: the promotion, then the items its benefits name (shared), so none is taken off sale meanwhile.
  */
@@ -73,6 +76,11 @@ final readonly class SubmitPromotion
             Catalog::audit($actor, 'billing.promotion.submitted', [
                 'promotion' => $promotion->ulid, 'name' => $promotion->name, 'status' => $status, 'over_ceiling' => $over,
             ]);
+            if ($needs) {
+                $submitted = new PromotionSubmitted($promotion->ulid, $promotion->name, $promotion->starts_at?->toIso8601String(), $actor->name,
+                    [$promotion->created_by, $promotion->terms_by, Promotions::id($actor)]);
+                DB::afterCommit(static fn () => event($submitted));
+            }
 
             return $status;
         });

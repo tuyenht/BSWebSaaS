@@ -95,7 +95,7 @@
                             {{-- board .gb-fi: a row of a target's height, a dashed line between rows --}}
                             <div class="flex min-h-control items-center justify-between gap-3 border-b border-dashed border-border py-1 last:border-b-0 any-pointer-coarse:min-h-hit" wire:key="pkf-{{ $pkSel }}-{{ $fcode }}">
                                 <label class="flex min-w-0 items-center gap-2.5 text-body">
-                                    <input type="checkbox" class="size-4.5 shrink-0" @checked($q > 0) @disabled($ro) wire:click="toggleComponent(@js($fcode))">
+                                    <input type="checkbox" class="tick-box" @checked($q > 0) @disabled($ro) wire:click="toggleComponent(@js($fcode))">
                                     <span class="[overflow-wrap:anywhere]">{{ PricingBoard::name($f) }}@if ($q > 1) × {{ $q }}@endif
                                         @if ($f['soon'])<x-bs-admin::badge soft color="warning">{{ __('admin.pricing_soon') }}</x-bs-admin::badge>@endif</span>
                                 </label>

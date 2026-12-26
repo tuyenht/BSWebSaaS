@@ -223,9 +223,10 @@ jobs:
         # The two numbers that size the split: one entry here per Pest job (the arch entry is not one),
         # and PEST_LANES below, the lanes each job runs side by side. The shard total is their product,
         # worked out in the lane step; nothing else changes when either number does.
-        shard: [1, 2, 3, 4, 5, 6, arch]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, arch]
     runs-on: ubuntu-24.04
-    # The same job takes 11 to 24 minutes from one machine to the next (eight full runs, 25/12/2026): the limit
+    # The same job takes 11 to 24 minutes from one machine to the next (eight full runs of six
+    # jobs, 25/12/2026): the limit
     # is there for a job that hangs, not for a slow machine.
     timeout-minutes: 35
 
@@ -309,14 +310,14 @@ jobs:
         if: matrix.shard == 'arch'
         run: php artisan migrate --database=pgsql_admin --force
 
-      # The suite is split into twenty-four shards, run by six jobs of four lanes each, and the Arch suite
-      # runs as a job of its own. A lane is an ordinary `pest --shard=K/24` process; the four lanes of a
+      # The suite is split into thirty-two shards, run by eight jobs of four lanes each, and the Arch suite
+      # runs as a job of its own. A lane is an ordinary `pest --shard=K/32` process; the four lanes of a
       # job use the runner's four CPUs side by side, each on its own PostgreSQL, Valkey and copy of the
-      # working tree (scripts/ci-pest-lanes.sh). That keeps a run at seven Pest jobs where eleven
-      # one-process jobs plus Arch took twelve of the account's twenty concurrent slots, and the merge
-      # line runs one run at a time, so six jobs rather than three keep the slowest job near the
-      # old per-shard time (17/12/2026: over 23 runs of the eleven shards the longest job took 13.8 minutes
-      # at the median, over the Pest shards 8.6 to 11.6; the first green run with lanes took 7.1 to 10.7). Pest splits the
+      # working tree (scripts/ci-pest-lanes.sh). When the lanes came (17/12/2026) that made seven Pest jobs of
+      # twelve, on an account with twenty concurrent jobs then and forty since 24/12/2026; there are nine now.
+      # Six jobs rather than three kept the slowest job near the old per-shard time (over 23 runs of the eleven
+      # shards the longest job took 13.8 minutes at the median, over the Pest shards 8.6 to 11.6; the first
+      # green run with lanes took 7.1 to 10.7). Pest splits the
       # test classes by the times recorded in tests/.pest/shards.json (rebuilt from green CI runs by
       # scripts/ci-shard-timings.py; the file holds one time per class, so it serves any number of
       # shards); split by count, one shard ran 13 of its 20 minutes and timed out on slow runners
@@ -330,7 +331,9 @@ jobs:
       # 20 on run 49717815026, so a tenth was added; with the times rebuilt again (896 classes, 103.1
       # minutes, no WARN), three of the ten still took 12.6 to 14.8 minutes on run 49762754174 against 9
       # to 10 for the rest (the slow ones change from run to run: the runner's speed, not the file), so
-      # an eleventh was added; the lanes then made it twenty-four. Classes newer than the
+      # an eleventh was added; the lanes then made it twenty-four; on 26/12/2026 the slowest of the six
+      # jobs took 17 to 21 minutes on six green runs and the fastest 12, so the times were rebuilt and
+      # two jobs added (thirty-two shards). Classes newer than the
       # file are dealt out in turn (Pest prints a WARN). One process used to run every suite and reached
       # the job's 30-minute limit. Most of the memory is the Arch suite's: its rules parse the whole
       # code base and keep it (measured 15/11/2026: 861M peak for its 210 tests alone,

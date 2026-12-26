@@ -18,11 +18,12 @@ function adminBrandFixture(string $json): string
     return $path;
 }
 
-it('holds the nine approved colours, Bảo Sơn first', function (): void {
+it('holds the ten approved colours, Bảo Sơn first', function (): void {
     $table = AdminBrandColor::table();
 
-    expect(array_keys($table))->toBe(['bao-son', 'navy', 'blue', 'cyan', 'teal', 'green', 'indigo', 'violet', 'plum'])
+    expect(array_keys($table))->toBe(['bao-son', 'navy', 'blue', 'cyan', 'teal', 'green', 'indigo', 'violet', 'plum', 'graphite'])
         ->and($table['bao-son'])->toBe(['name' => 'Bảo Sơn', 'brand' => '#2050a0', 'solid' => '#2050a0', 'ink' => '#2050a0'])
+        ->and($table['graphite'])->toBe(['name' => 'Than chì', 'brand' => '#334155', 'solid' => '#334155', 'ink' => '#334155'])
         ->and($table['blue'])->toBe(['name' => 'Xanh dương', 'brand' => '#2f6fd0', 'solid' => '#1859b9', 'ink' => '#2465c5']);
 });
 

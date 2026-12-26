@@ -245,15 +245,6 @@
     opacity: 0.6;
 }
 
-.ac-opt input,
-.ac-check input {
-    flex: 0 0 auto;
-    width: 18px;
-    height: 18px;
-    margin: 0;
-    accent-color: var(--color-primary);
-}
-
 .ac-check {
     display: flex;
     align-items: flex-start;

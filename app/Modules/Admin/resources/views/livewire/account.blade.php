@@ -407,7 +407,7 @@
                                         <span class="ac-chip self-start" data-t="ok"><x-bs-admin::icon name="ri-shield-check" class="{{ $small }}" />{{ $t('tfa_step3') }}</span>
                                         <div class="ac-al" data-k="warning"><x-bs-admin::icon name="ri-alert" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('tfa_codes_warn') }}</span></div>
                                         @include('admin::partials.account-codes', ['codes' => $recoveryCodes, 'label' => $t('codes_label')])
-                                        <label class="ac-check"><input type="checkbox" x-model="kept"><span>{{ $t('codes_kept') }}</span></label>
+                                        <label class="ac-check"><input type="checkbox" class="tick-box" x-model="kept"><span>{{ $t('codes_kept') }}</span></label>
                                         <div class="flex flex-wrap items-center gap-2">
                                             <x-bs-admin::button wire:click="finishTwoFactor" x-bind:disabled="! kept" aria-describedby="ac-done-h">{{ $t('done') }}</x-bs-admin::button>
                                             <span class="ac-hint m-0" id="ac-done-h" x-show="! kept">{{ $t('codes_done_hint') }}</span>
@@ -747,7 +747,7 @@
                                     <div class="ac-langs">
                                         @foreach ($locales as $locale)
                                             <label class="ac-opt">
-                                                <input type="radio" name="ac-uil" value="{{ $locale['code'] }}" @checked($prefs['locale'] === $locale['code'])
+                                                <input type="radio" class="tick-box" name="ac-uil" value="{{ $locale['code'] }}" @checked($prefs['locale'] === $locale['code'])
                                                        wire:click="setLocale('{{ $locale['code'] }}')" @disabled($readOnly)>
                                                 <img src="{{ asset('images/admin/flags/'.$locale['code'].'.svg') }}" alt="" width="22" height="22">
                                                 <span lang="{{ $locale['code'] }}" class="font-medium text-text-strong">{{ $locale['label'] }}</span>
