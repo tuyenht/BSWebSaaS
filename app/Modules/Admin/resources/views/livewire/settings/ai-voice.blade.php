@@ -15,6 +15,7 @@
     // why «Học lại» does nothing now, the first reason that holds
     $why = match (true) {
         $off => null,
+        ! $sees => $say('pick_barred'),
         $learning => \App\Modules\Admin\Support\Ai\AiVoiceScreen::sentence('learning'),
         $usable === 0 => \App\Modules\Admin\Support\Ai\AiVoiceScreen::sentence('posts_none'),
         $state['left'] === 0 => \App\Modules\Admin\Support\Ai\AiVoiceScreen::sentence('day_used'),
@@ -25,6 +26,13 @@
 <x-bs-admin::settings-shell active="ai-voice" card="none" :unsaved="$off ? 0 : $changes" :invalid="$noteError !== '' ? 1 : 0">
     <div class="flex max-w-220 flex-col gap-4" data-ai-voice x-data="{
         typed: '', working: false, ask: null,
+        // a request that empties the note's field (added, saved) takes away only what it was sent with
+        init() {
+            $wire.$intercept(({ onSuccess }) => {
+                const sent = this.typed = this.draft;
+                onSuccess(() => { if (this.typed !== sent) { $wire.draft = this.typed; } });
+            });
+        },
         pk: false, mode: 'load', q: '', list: [], sel: [], more: false, full: false, none: false, moreBusy: false, err: '', sending: false, seq: 0,
         max: @js($max['posts']),
         at(...ids) { setTimeout(() => { for (const id of ids) { const el = document.getElementById(id); if (el) { el.focus(); return; } } }, 60); },
@@ -32,10 +40,8 @@
         get draft() { return $wire.draft ?? ''; },
         async notes() { if (! document.getElementById('sv-note')) { await $wire.write(); } this.at('sv-note'); },
         async add() {
-            const sent = this.typed = this.draft;
-            if (sent.trim() === '') { return; }
-            // the answer empties the field: what was typed on meanwhile is put back
-            await this.once(async () => { if (await $wire.addNote(sent) && this.typed !== sent) { $wire.draft = this.typed; } });
+            if (this.draft.trim() === '') { return; }
+            await this.once(() => $wire.addNote(this.draft));
             document.getElementById('sv-note')?.focus();
         },
         async drop(el, kind, other, act) {

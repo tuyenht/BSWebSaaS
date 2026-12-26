@@ -264,6 +264,9 @@ final class AiVoice extends Component
         if ($this->refusal() !== null || $shown >= self::LISTED) {
             return ['posts' => [], 'more' => false, 'full' => $shown >= self::LISTED, 'none' => false];
         }
+        if (Gate::denies('entries.view')) {
+            return ['posts' => [], 'more' => false, 'full' => false, 'none' => true];   // no search can find one
+        }
         $found = app(AiVoiceScreen::class)->posts($query, [], $after);
         $full = $found['more'] && $shown + count($found['posts']) >= self::LISTED;
 

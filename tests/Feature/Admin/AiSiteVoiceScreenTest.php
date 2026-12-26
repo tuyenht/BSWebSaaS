@@ -308,7 +308,10 @@ it('says to a member who may not see posts that this is why there are none', fun
     svsScreen($only, function (Testable $lw): void {
         $lw->assertSee('Bạn chưa có quyền xem bài viết nên không mở được bài này.')->assertDontSee('Bài một')
             ->assertDontSee('không còn dùng được')->assertDontSee('Không còn dùng được')->assertDontSee('mục bạn không mở được')
-            ->assertSee('Cần quyền xem bài viết để chọn bài nguồn')->assertDontSee('Chưa có bài nào đủ dài để học');
+            ->assertSee('Cần quyền xem bài viết để chọn bài nguồn')->assertDontSee('Chưa có bài nào đủ dài để học')->assertDontSee('Chọn ít nhất một bài nguồn');
+        foreach (['', 'Bài'] as $words) {
+            $lw->call('posts', $words)->assertReturned(['posts' => [], 'more' => false, 'full' => false, 'none' => true]);
+        }
     });
     svsScreen($this->user, fn (Testable $lw) => $lw->assertSee('Chưa có bài nào đủ dài để học')->assertDontSee('Cần quyền xem bài viết để chọn bài nguồn'));
 });
