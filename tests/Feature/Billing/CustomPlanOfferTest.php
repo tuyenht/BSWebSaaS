@@ -148,6 +148,25 @@ it('promises no step that two dear features together would be refused at', funct
         ->and($offer->quote($choice)['figures']['next'])->toBeNull();
 });
 
+it('promises no step that completing a ready plan would be refused at', function (): void {
+    $choice = ['feature.intro' => 1, 'feature.news' => 1, 'feature.prod' => 1, 'feature.flow' => 1];
+    expect(cpoOffer()->quote($choice)['figures']['next'])->toBe(['tasks' => 5, 'bp' => 1200]);
+    DB::connection('pgsql_admin')->table('billing_item_costs')->insert(['item_id' => cpoItem('feature.flow'),
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'cost_vnd' => 239_400]);
+
+    expect(cpoOffer()->quote([...$choice, 'feature.svc' => 1, 'feature.proj' => 1])['refusal'])->not->toBeNull()
+        ->and(cpoOffer()->quote($choice)['figures']['next'])->toBeNull();
+});
+
+it('calls a ready plan the best price only while its features cost no less without it', function (): void {
+    $biz = [...CPO_CHOICE, 'feature.proj' => 1];
+    expect(cpoOffer()->quote($biz)['figures'])->toMatchArray(['price' => 299_000, 'best' => true]);
+    DB::connection('pgsql_admin')->table('billing_item_prices')->insert(['item_id' => cpoItem('plan.biz'),
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 420_000, 'yearly_months' => 10, 'apply_to' => 'renewal']);
+
+    expect(cpoOffer()->quote($biz)['figures'])->toMatchArray(['price' => 420_000, 'best' => false]);
+});
+
 it('knows every base of one page', function (): void {
     cpoCatalog(fn ($admin) => $admin->table('billing_item_grants')->where(['item_id' => cpoItem('feature.intro'), 'feature_key' => 'site.pages_max'])->update(['value' => '1']));
     $offer = cpoOffer();
@@ -174,7 +193,7 @@ it('names a feature by its short name when it refuses it', function (): void {
 it('tells the price beside the features one by one, the step reached and the next', function (): void {
     expect(cpoOffer()->quote(CPO_CHOICE)['figures'])->toBe([
         'price' => 349_000, 'retail' => 377_000, 'saved' => 28_000, 'tasks' => 2, 'step_bp' => 500, 'next' => ['tasks' => 3, 'bp' => 800],
-        'exact' => null, 'via' => null,
+        'exact' => null, 'best' => false, 'via' => null,
     ]);
 });
 

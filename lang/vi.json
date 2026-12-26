@@ -16302,6 +16302,7 @@
     "admin.nw.own_price": "Giá gói tùy chỉnh",
     "admin.nw.own_price_plan": "Giá gói",
     "admin.nw.own_hint_plan": "Đúng gói «:plan», đã là giá tốt nhất cho các việc này.",
+    "admin.nw.own_hint_plan_only": "Đúng gói «:plan».",
     "admin.nw.own_hint_via": "Phần trùng với gói «:plan» tính theo giá gói.",
     "admin.nw.own_hint_via_step": "Phần trùng với gói «:plan» tính theo giá gói, phần thêm giảm :rate%.",
     "admin.nw.own_hint_step": "Đang giảm :rate% vì bạn chọn :n việc.",

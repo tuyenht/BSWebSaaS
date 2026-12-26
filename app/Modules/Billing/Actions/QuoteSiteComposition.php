@@ -34,6 +34,8 @@ use App\Modules\Shared\Billing\TaxCode;
  *    commitment (the snapshot records none: the plan's price takes no commitment step);
  *  - a commitment is recorded only when it lowers the price: one whose discount the floor or the cap took
  *    away binds nobody, so the snapshot records none (and the subscription opened from it none);
+ *  - a plan sold by quote only is ordered in no way here: neither as that plan (a composition that is exactly
+ *    it is refused, telling so), nor as the plan another one is priced through;
  *  - otherwise the best price is the lowest of the retail total less the discount for n, and, for each
  *    open plan whose components it holds, that plan's price plus the features left over (their tiered
  *    amount counted from their first unit again) less the discount for their own tasks; each rounded
@@ -85,7 +87,7 @@ final class QuoteSiteComposition
         if ($plan['free']) {
             throw new QuoteRefused(QuoteRefused::FREE_PLAN, ['items' => [$plan['code']]]);
         }
-        if (! $plan['on_sale']) {
+        if (! $plan['on_sale'] || $plan['quote_only']) {
             throw new QuoteRefused(QuoteRefused::NOT_ON_SALE, ['items' => [$plan['code']]]);
         }
 
@@ -232,6 +234,10 @@ final class QuoteSiteComposition
         }
 
         foreach ($catalog->plans as $plan) {
+            if ($floorChecked && $plan['on_sale'] && ! $plan['free'] && $plan['quote_only'] && $plan['components'] === $want) {
+                // what a website holds already is only priced, never sold again: it is no refusal there
+                throw new QuoteRefused(QuoteRefused::QUOTE_ONLY, ['items' => [$plan['code']]]);
+            }
             if (self::sellable($plan) && $plan['components'] === $want) {
                 $vnd = $plan['price']['vnd'] ?? 0;
 
@@ -390,10 +396,14 @@ final class QuoteSiteComposition
         return $feature;
     }
 
-    /** @param  array{on_sale: bool, free: bool, price: array<string, mixed>|null}  $plan */
-    private static function sellable(array $plan): bool
+    /**
+     * Whether a ready plan is sold at its price, to whoever orders it.
+     *
+     * @param  array{on_sale: bool, quote_only: bool, free: bool, price: array<string, mixed>|null, ...}  $plan
+     */
+    public static function sellable(array $plan): bool
     {
-        return $plan['on_sale'] && ! $plan['free'] && $plan['price'] !== null;
+        return $plan['on_sale'] && ! $plan['quote_only'] && ! $plan['free'] && $plan['price'] !== null;
     }
 
     /**

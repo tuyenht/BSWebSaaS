@@ -791,7 +791,8 @@ it('asks again for the way into a paid website only while that website is still 
         $admin->table('sites')->where('id', DB::table('billing_checkouts')->where('ulid', $order)->value('site_id'))->update(['status' => $status]);
     });
     nwIn(fn () => $page->call('look')->assertSeeHtml('data-nw-end="paid"')->assertDontSee('Mở trang quản trị website mới'));
-    expect(str_contains($page->html(), 'data-nw-ask="30000"'))->toBe($asks);
+    // a website that stays paused is not asked for without end
+    expect(str_contains($page->html(), 'data-nw-ask="30000" data-nw-ask-most="20"'))->toBe($asks);
 })->with([['paused', true], ['suspended', false]]);
 
 it('says that the order was cancelled, with no way into its website', function (): void {
@@ -934,6 +935,30 @@ it('orders the plan put together at the total shown, and names it until it is pa
     nwWork($page->get('run'));
     nwIn(fn () => $page->call('look')->assertSee('Mua gói tùy chỉnh')->assertSee('Tin tức'));
     expect((int) DB::table('billing_checkouts')->sole()->amount_vnd)->toBe($quote['amount']);
+});
+
+it('names no other plan as the one a choice was started from when that one is on sale no more', function (): void {
+    nwOnSale('ind');
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('planCode', 'plan.biz')->set('choice.feature:proj', 0)->assertSet('own', true));
+    DB::connection('pgsql_admin')->table('plans')->where('key', 'biz')->update(['is_active' => false]);
+    CatalogSettings::bumpVersion();
+    nwIn(fn () => $page->call('next')->assertSet('step', 3)->assertSee('Gói tùy chỉnh')->assertDontSee('bắt đầu từ'));
+});
+
+it('reads the price list again when it changed between the two reads of one price', function (): void {
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('choice.feature:proj', 0));
+    $raised = false;
+    DB::listen(function ($query) use (&$raised): void {
+        if (! $raised && str_contains($query->sql, 't.fit from billing_items')) {
+            $raised = true;
+            DB::connection('pgsql_admin')->table('billing_item_prices')->insert(['item_id' => (int) DB::table('billing_items')->where('code', 'feature.news')->value('id'),
+                'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 139_000, 'apply_to' => 'renewal']);
+        }
+    });
+    nwIn(fn () => $page->call('next')->assertSet('step', 3)->assertSet('refusal', ''));
+    expect($raised)->toBeTrue()->and($page->get('quote')['amount'])->toBe(nwOwnTotal());
 });
 
 it('orders what the last step shows, whatever is ticked since', function (): void {
@@ -1144,23 +1169,20 @@ it('says the second unit in plain Chinese', function (): void {
     expect(__('admin.nw.own_per_second', ['unit' => __('admin.pricing_unit_lang', [], 'zh'), 'price' => '1'], 'zh'))->toBe('；从第二种语言起 1');
 });
 
-it('goes no further when the price list changes between the features and their order', function (): void {
+it('goes no further when the price list keeps changing between the features and their order', function (): void {
     $page = nwAtPlans($this->owner);
     nwIn(fn () => $page->set('choice.feature:proj', 0));
     $reads = 0;
     DB::listen(function (QueryExecuted $query) use (&$reads): void {
-        // the features are read, then the plan cards; the quote of the order reads the plans' features a second time
-        if (str_contains($query->sql, 'from "billing_plan_items"') && $query->connectionName !== 'pgsql_admin') {
+        // the names of what can be chosen are read last, before the order is priced: another price from then on, every time
+        if (str_contains($query->sql, 't.fit from billing_items')) {
             $reads++;
-        }
-        if ($reads === 1 && str_contains($query->sql, 't.fit from billing_items')) {
-            $reads = 100;
             DB::connection('pgsql_admin')->table('billing_item_prices')->insert(['item_id' => DB::table('billing_items')->where('code', 'feature.news')->value('id'),
-                'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 300_000, 'apply_to' => 'renewal']);
+                'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 200_000 + 50_000 * $reads, 'apply_to' => 'renewal']);
         }
     });
     nwIn(fn () => $page->call('next')->assertSet('step', 2)->assertSet('quote', [])->assertSet('refusal', PaidWebsiteRefused::ERROR));
-    expect($reads)->toBeGreaterThanOrEqual(100);
+    expect($reads)->toBeGreaterThanOrEqual(2);
 });
 
 it('tells a choice under the lowest price in words that name no cost', function (): void {

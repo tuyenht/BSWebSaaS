@@ -97,7 +97,7 @@ Quy ước chung cho mọi bảng dưới đây:
 | `scope` | varchar(8) CHECK IN (`site`,`account`) | gói và tính năng: `site`; gói AI: `account` (cộng dồn) |
 | `is_sold` | bool | «Đang bán» / «Ngừng bán» (với gói thì đồng bộ với `plans.is_active`, xem dưới) |
 | `is_coming_soon` | bool | «Sắp có» / «Sắp mở bán» |
-| `is_quote_only` | bool | dịch vụ báo giá riêng (chuyển nhà, biên dịch viên duyệt, bản chạy độc lập), gói Đại lý |
+| `is_quote_only` | bool | dịch vụ báo giá riêng (chuyển nhà, biên dịch viên duyệt, bản chạy độc lập), gói Đại lý. Gói có cờ này không đặt trực tuyến được: không bán như một gói, và một gói tùy chỉnh gồm nó thì tính theo từng tính năng, không đi qua giá gói |
 | `is_recommended` | bool | «Gợi ý chọn» trong từng nhóm loại × sổ (Action giữ đúng một) |
 | `is_included_everywhere` | bool | tính năng miễn phí ở mọi gói (§12.1) |
 | `composition_role` | varchar(16) NOT NULL DEFAULT `'other'` CHECK IN (`base`,`task`,`other`); chỉ `kind='feature'` được khác `other` | vai trò trong gói tùy chỉnh: `base` = nền website (đúng một), `task` = mỗi đơn vị là một «việc» khi tính bậc giảm, `other` = phần còn lại (§13.4 mục 8; migration 2126) |
