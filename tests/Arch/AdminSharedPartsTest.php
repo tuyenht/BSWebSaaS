@@ -114,6 +114,8 @@ const ADMIN_HAND_BUILT_PARTS = [
     // the role editor's three live lines its board draws inline: the note under a permission row, the
     // «Xem trước khi lưu» summary and the save bar's change count (each re-read as the draft changes)
     'roles/index.blade.php' => [0, 3, 0],
+    // the live box around the shared alert: it stays while the alert in it changes, so each change is read out
+    'settings/ai-voice.blade.php' => [0, 1, 0],
     // + the screen's error state
     'settings/domains-body.blade.php' => [0, 3, 0],
     // «Gói & mức dùng»: the skeleton card while the 30 days are read, and the board's one-line card with a

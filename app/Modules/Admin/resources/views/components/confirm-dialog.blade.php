@@ -71,7 +71,7 @@
 @endphp
 <div x-data="{{ $data }}" data-bs-modal
      x-effect="if (open) { document.body.style.overflow = 'hidden'; } else { unlock(); }"
-     @keydown.escape.window="open && {{ $cancelCall }}">
+     @keydown.escape.window="open && ({{ $cancelCall }})">
     <div x-show="open" x-cloak class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
         <div x-show="open" x-transition.opacity @click="{{ $cancelCall }}" class="absolute inset-0 bg-gray-900/45"></div>
 
