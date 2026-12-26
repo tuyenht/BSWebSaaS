@@ -83,8 +83,18 @@
      }">
         <span hidden x-ref="chosen" data-chosen="{{ json_encode($chosen, JSON_THROW_ON_ERROR) }}"></span>
 
+        @unless ($empty)
+            <div class="{{ $card }} flex items-center gap-3 px-4 py-3.5" wire:key="sv-use">
+                <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span id="sv-use-l" class="text-[calc(0.875rem+var(--user-text-boost))] font-semibold text-text-strong">{{ $say('use') }}</span>
+                    <span id="sv-use-h" class="text-caption leading-normal text-text-muted">{{ $say($on ? 'use_on' : 'use_off') }}</span>
+                </span>
+                <x-bs-admin::switch :checked="$on" :locked="$off" aria-labelledby="sv-use-l" aria-describedby="{{ $off ? 'sv-status' : 'sv-use-h' }}" wire:click="toggle" />
+            </div>
+        @endunless
+
         {{-- How it stands. The box stays while its words change, so each change is read out. --}}
-        <div id="sv-status" role="status" tabindex="-1" @class(['hidden' => $message === ''])>
+        <div id="sv-status" wire:key="sv-status" role="status" tabindex="-1" @class(['hidden' => $message === ''])>
             @if ($message !== '')
                 <x-bs-admin::alert :color="$tone[0]" role="none" :icon="$learning && ! $off ? null : $tone[1]" data-sv-message="{{ $off ? 'locked' : $state['state'] }}">
                     <span class="flex flex-wrap items-center gap-2.5">
@@ -116,14 +126,6 @@
                 @endunless
             </div>
         @else
-            <div class="{{ $card }} flex items-center gap-3 px-4 py-3.5" wire:key="sv-use">
-                <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span id="sv-use-l" class="text-[calc(0.875rem+var(--user-text-boost))] font-semibold text-text-strong">{{ $say('use') }}</span>
-                    <span id="sv-use-h" class="text-caption leading-normal text-text-muted">{{ $say($on ? 'use_on' : 'use_off') }}</span>
-                </span>
-                <x-bs-admin::switch :checked="$on" :locked="$off" aria-labelledby="sv-use-l" aria-describedby="{{ $off ? 'sv-status' : 'sv-use-h' }}" wire:click="toggle" />
-            </div>
-
             <section class="{{ $card }}" aria-labelledby="sv-notes-t" wire:key="sv-notes">
                 <div class="{{ $head }}">
                     <x-bs-admin::icon name="ri-sticky-note" class="size-ic shrink-0 text-primary-text" />
