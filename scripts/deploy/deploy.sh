@@ -51,7 +51,7 @@ load_profile() {
 }
 
 # ---------------------------------------------------------------- output, stops, traps
-MODE= CUR=- MIXED= LATE= RESUME= SCHEMA= MIGRATING= TICK= LOG= SELF= STATE= TS= SCHED_DOWN= HORIZON_DOWN=
+MODE= CUR=- MIXED= LATE= RESUME= SCHEMA= MIGRATING= TICK= LOG= SELF= STATE= TS= SCHED_DOWN= HORIZON_DOWN= PGB_BUSY=
 die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the full stop once
     if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then printf '!!!!! %s\n' "$*" >&2; exit 1; fi
     trap '' INT TERM HUP; trap - ERR
@@ -72,17 +72,26 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
     exit 1
 }
 sched_up() { # start the scheduler the reload stopped, once (die, or an exit that skips die); a failed start is
-    # said, never silent: nothing else would notice that scheduled work stopped until the next deploy
+    # said, never silent: nothing else would notice that scheduled work stopped until the next deploy. The stop comes
+    # first again: one cut off by Ctrl-C goes on inside Docker, and a start meanwhile would find the container still
+    # running and do nothing
     [ -n "$SCHED_DOWN" ] || return 0
     SCHED_DOWN=
+    docker stop "${PREFIX}scheduler" >/dev/null 2>&1 || true
     docker start "${PREFIX}scheduler" >/dev/null 2>&1 \
         || printf '!!!!! Lịch chạy nền (%sscheduler) đang dừng và chưa bật lại được: việc hẹn giờ không chạy. Nhắn AI ngay.\n' "$PREFIX" >&2 \
         || true   # never a failure of its own: inside the EXIT trap it would cut the log's last lines
 }
-horizon_up() { # the same for Horizon. The stop comes first again: one cut off by Ctrl-C goes on inside Docker, and a
-    # start meanwhile would find the container still running and do nothing
+horizon_up() { # the same for Horizon, after a restart of PgBouncer that was cut off is done over: that one goes on inside
+    # Docker too
     [ -n "$HORIZON_DOWN" ] || return 0
     HORIZON_DOWN=
+    if [ -n "$PGB_BUSY" ]; then
+        PGB_BUSY=
+        docker restart -t 2 "${PREFIX}pgbouncer" >/dev/null 2>&1 \
+            || printf '!!!!! KHÔNG khởi động lại được PgBouncer: chạy ngay docker restart %spgbouncer, rồi nhắn AI.\n' "$PREFIX" >&2 \
+            || true
+    fi
     docker stop -t 10 "${PREFIX}horizon" >/dev/null 2>&1 || true
     docker start "${PREFIX}horizon" >/dev/null 2>&1 \
         || printf '!!!!! Việc nền (%shorizon) đang dừng và chưa bật lại được: thư và việc xếp hàng không chạy. Nhắn AI ngay.\n' "$PREFIX" >&2 \
@@ -90,6 +99,7 @@ horizon_up() { # the same for Horizon. The stop comes first again: one cut off b
 }
 schema_stop() { # a stop while a flagged migration may have committed part of its change: drop the stale plans first
     local i c=
+    PGB_BUSY=   # restarted below
     if [ -n "$MIGRATING" ]; then
         printf '!!!!! Chờ container migrate dừng hẳn (tối đa 60 giây)...\n' >&2
         for i in $(seq 1 30); do [ -z "$(docker ps -q --filter "name=$COMPOSE_PROJECT-migrate-run")" ] && break; sleep 2; done
@@ -140,8 +150,9 @@ ops() { ( cd "$PROD" && docker compose --profile ops run --rm --no-deps migrate 
 pgb_drop() { # PgBouncer closes its server connections and the plans prepared on them (runbook Deploy 6).
     # -t 2: PgBouncer waits for its clients on SIGTERM and Octane workers never leave (10.3 s on prod, 04/11)
     echo "Khởi động lại PgBouncer: bỏ truy vấn đã chuẩn bị theo cấu trúc bảng cũ (khoảng 3 giây)"
+    PGB_BUSY=1
     docker restart -t 2 "${PREFIX}pgbouncer"
-    SCHEMA=
+    PGB_BUSY= SCHEMA=
 }
 horizon_down() { # stop Horizon, its workers ending the jobs they are in first
     local s=$SECONDS
@@ -172,7 +183,7 @@ tick_start() { # a line a minute while migrate runs: a long CREATE INDEX CONCURR
       while sleep 60 >/dev/null 2>&1; do
           n=$((n + 1))
           w=$(q "SELECT count(*) FILTER (WHERE wait_event_type = 'Lock')||' phiên chờ khóa, '||count(*) FILTER (WHERE state LIKE 'idle in transaction%')||' phiên idle in transaction' FROM pg_stat_activity" 2>&1 | tail -n 1)
-          printf '...  migrate vẫn đang chạy (%s phút; %s). Chỉ mục CONCURRENTLY đợi các giao dịch đang mở xong rồi tự đi tiếp: cứ để chạy. Quá 15 phút thì nhắn AI.%s\n' "$n" "$w" "${HORIZON_DOWN:+ Việc nền, kể cả thư có mã đăng nhập, chờ tới lúc đó.}"
+          printf '...  migrate vẫn đang chạy (%s phút; %s). Chỉ mục CONCURRENTLY đợi các giao dịch đang mở xong rồi tự đi tiếp: cứ để chạy. Quá 15 phút thì nhắn AI.%s\n' "$n" "$w" "${HORIZON_DOWN:+ Việc nền, kể cả thư có mã đăng nhập, chờ tới khi tệp này chạy xong.}"
       done ) &
     TICK=$!
 }

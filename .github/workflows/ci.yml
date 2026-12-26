@@ -405,11 +405,12 @@ jobs:
         run: scripts/ci-print-lane-logs.sh "$(((JOBS - 1) * PEST_LANES))"
 
   # The check name that existed before the split; branch protection may require it (deploy scripts read the run conclusion):
-  # it is green only when the static job and every Pest job are green. It skips under the same
+  # it is green only when the static job and every Pest job are green, and the deploy engine's suite where it runs. It
+  # skips under the same
   # condition the jobs above skip (documents only).
   guardrails:
     name: Guardrails (pint · phpstan · pest · migrate)
-    needs: [changes, static, pest]
+    needs: [changes, static, pest, deploy-engine]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -420,9 +421,10 @@ jobs:
         env:
           STATIC: ${{ needs.static.result }}
           PEST: ${{ needs.pest.result }}
+          ENGINE: ${{ needs.deploy-engine.result }}
         run: |
-          echo "static=${STATIC} pest=${PEST}"
-          [ "${STATIC}" = success ] && [ "${PEST}" = success ]
+          echo "static=${STATIC} pest=${PEST} deploy-engine=${ENGINE}"
+          [ "${STATIC}" = success ] && [ "${PEST}" = success ] && { [ "${ENGINE}" = success ] || [ "${ENGINE}" = skipped ]; }
 
   # The deploy engine against a fake server: stub docker, gh and pnpm, a made-up git history. No PHP, no database.
   deploy-engine:

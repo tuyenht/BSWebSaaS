@@ -515,7 +515,7 @@ A=$(line_of "MIGRATED 2100_01_01_000000_add_col"); R=$(line_of "restart -t 2 fak
 ok '[ -n "$A" ] && [ -n "$R" ] && [ -n "$B" ] && [ "$A" -lt "$R" ] && [ "$R" -lt "$B" ]' "PgBouncer restarted right after the column migration, before the index one ($A < $R < $B)"
 ok '[ -n "$H" ] && [ -n "$H2" ] && [ "$H" -lt "$A" ] && [ "$R" -lt "$H2" ] && [ "$H2" -lt "$B" ]' "Horizon is down from before the column migration until after its restart of PgBouncer, and up for the index one ($H < $A < $R < $H2 < $B)"
 ok '[ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 2 ]' "two PgBouncer restarts in all (after add_col, at the reload)"
-ok 'says "Dòng lỗi trong nhật ký app từ bước 0 tới lúc nạp lại" && says "$(TZ=Asia/Ho_Chi_Minh date "+%d/%m") giờ Việt Nam)"' "the count of step 8 names its moment as Vietnam time"
+ok 'says "Dòng lỗi trong nhật ký app từ bước 0 tới lúc nạp lại" && { says "$(TZ=Asia/Ho_Chi_Minh date "+%d/%m") giờ Việt Nam)" || says "$(TZ=Asia/Ho_Chi_Minh date -d "15 minutes ago" "+%d/%m") giờ Việt Nam)"; }' "the count of step 8 names its moment as Vietnam time"
 M=$(line_of "MIGRATED 2100_01_01_000100_add_idx"); G=$(line_of "pnpm run build")
 ok '[ "$M" -lt "$G" ]' "migrations ran before the code build"
 ok 'says "OK   lịch chạy thêm = products:purge-trash"' "schedule diff equals the declared job"
@@ -584,6 +584,7 @@ echo "== a migration that drops or changes a snapshot line needs SCHEMA_REMOVED_
 SH_REL=('DECLARED=(migration)' 'MIGRATIONS=(2400_01_01_000000_relax)' 'declare -gA MIG_OK=([2400_01_01_000000_relax]="test")')
 shplan() { ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?; }
 fresh "$FULL"; shplan
+ok 'grep -q "horizon dừng trong lúc chạy tệp có khởi động lại PgBouncer" "$PLAN" && grep -q "view:clear, dừng horizon (chờ việc đang chạy xong, tối đa 100 giây), khởi động lại PgBouncer, bật horizon, khởi động lại scheduler, view:clear" "$PLAN"' "the plan names the stop of Horizon around both restarts of PgBouncer"
 ok '[ "$RC" = 0 ] && ! grep -q "không có PGB_SKIP" "$PLAN"' "an index file with PGB_SKIP keeps no job waiting"
 release 'PGB_SKIP=()'; shplan
 ok '[ "$RC" = 0 ] && grep -q "LƯU Ý 2100_01_01_000100_add_idx có lệnh chỉ mục CONCURRENTLY và không có PGB_SKIP" "$PLAN" && ! grep -q "LƯU Ý 2100_01_01_000000_add_col" "$PLAN"' "the plan warns of an index file that would hold the queue while it builds"
@@ -671,13 +672,13 @@ ok '[ "$RC" = 0 ] && head_is "$FULL" && says "không giữ được giao diện 
 echo "== pre-reload one-off: a stop at the reload, then resume at 7"
 fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan fake:pre")" = 1 ]' "octane:reload fails after the pre-reload one-off applied"
-ok '[ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler")" -lt "$(line_of "docker start fake_deploy_scheduler")" ]' "a stop between the scheduler's stop and its restart starts it again"
+ok '[ "$(calls "docker stop fake_deploy_scheduler")" = 2 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler" 2)" -lt "$(line_of "docker start fake_deploy_scheduler")" ]' "a stop between the scheduler's stop and its restart starts it again"
 launch 7
 ok '[ "$RC" = 0 ] && says "Bỏ qua early: đã chạy" && [ "$(calls "artisan fake:pre")" = 1 ] && [ "$(calls "artisan fake:oneoff")" = 1 ]' "resume at 7 skips the marked pre-reload one-off and finishes"
 
 echo "== the scheduler after an exit that skips die"
 fresh "$FULL"; touch "$FAKE/exit-in-pre"; launch
-ok '[ "$RC" = 3 ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler")" -lt "$(line_of "docker start fake_deploy_scheduler")" ] && ! says "chưa bật lại được"' "an exit inside a pre-reload one-off starts the scheduler again, once (rc $RC)"
+ok '[ "$RC" = 3 ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 2 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler" 2)" -lt "$(line_of "docker start fake_deploy_scheduler")" ] && ! says "chưa bật lại được"' "an exit inside a pre-reload one-off starts the scheduler again, once (rc $RC)"
 fresh "$FULL"; touch "$FAKE/exit-in-pre" "$FAKE/fail-start"; launch
 ok '[ "$RC" = 3 ] && says "Lịch chạy nền (fake_deploy_scheduler) đang dừng và chưa bật lại được"' "a failed start on that exit is said in the log"
 fresh "$FULL"; touch "$FAKE/fail-reload-once" "$FAKE/fail-start"; launch
@@ -753,7 +754,7 @@ ok '[ "$RC" = 0 ] && head_is "$OLD"' "a rollback goes on without the log file"
 
 echo "== Horizon and PgBouncer at the reload"
 fresh "$FULL"; touch "$FAKE/fail-pgbouncer-at-reload"; launch
-ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "docker start fake_deploy_horizon")" = 2 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && ! says "chưa bật lại được"' "a restart of PgBouncer that fails while Horizon is down starts Horizon and the scheduler again"
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "docker start fake_deploy_horizon")" = 2 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 3 ] && [ "$(line_of "restart -t 2 fake_deploy_pgbouncer" 3)" -lt "$(line_of "docker start fake_deploy_horizon" 2)" ] && ! says "chưa bật lại được"' "a restart of PgBouncer that fails while Horizon is down is done over, then Horizon and the scheduler start again"
 touch "$FAKE/fail-start-horizon"; launch 7
 ok '[ "$RC" = 1 ] && says "Việc nền (fake_deploy_horizon) đang dừng và chưa bật lại được"' "a Horizon that does not start again is said"
 rm -f "$FAKE/fail-start-horizon"; launch 7

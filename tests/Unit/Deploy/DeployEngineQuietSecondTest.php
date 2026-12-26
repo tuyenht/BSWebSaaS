@@ -140,7 +140,7 @@ it('starts Horizon again when a run stops half-way, once, and says so when it ca
     $exit = $fails ? 1 : 0;
     $lines = deployEngineLines(<<<BASH
         set -Eeuo pipefail
-        PREFIX=test_ HORIZON_DOWN={$down} CALLS=\$(mktemp)
+        PREFIX=test_ PGB_BUSY= HORIZON_DOWN={$down} CALLS=\$(mktemp)
         docker() { echo "\$*" >> "\$CALLS"; [ "\$1" != start ] || return {$exit}; }
         {$function}
         horizon_up; horizon_up
@@ -161,7 +161,7 @@ it('starts Horizon and the scheduler again on an exit that skips the stop, also 
     $lines = deployEngineLines(<<<BASH
         CALLS=\$(mktemp); export CALLS
         ( set -Eeuo pipefail
-          PREFIX=test_ HORIZON_DOWN=1 SCHED_DOWN=1
+          PREFIX=test_ HORIZON_DOWN=1 SCHED_DOWN=1 PGB_BUSY=1
           docker() { echo "\$*" >> "\$CALLS"; if [ "\$1" = stop ]; then kill -TERM "\$BASHPID"; fi; }
           tick_stop() { :; }
           sleep 0 & TEE=\$!
@@ -173,8 +173,24 @@ it('starts Horizon and the scheduler again on an exit that skips the stop, also 
         cat "\$CALLS"; rm -f "\$CALLS"
         BASH);
 
-    expect($lines)->toBe(['exit 3', 'stop -t 10 test_horizon', 'start test_horizon', 'start test_scheduler']);
+    expect($lines)->toBe(['exit 3', 'restart -t 2 test_pgbouncer', 'stop -t 10 test_horizon', 'start test_horizon', 'stop test_scheduler', 'start test_scheduler']);
 });
+
+it('says once a minute that a migration runs, and that background work waits when Horizon is down', function (string $down, bool $said): void {
+    $function = deployEngineFunction('tick_start');
+    $lines = deployEngineLines(<<<BASH
+        set -Eeuo pipefail
+        HORIZON_DOWN={$down}
+        q() { echo '0 phiên chờ khóa'; }
+        sleep() { [ "\$n" -lt 1 ]; }
+        {$function}
+        tick_start; wait "\$TICK" || true
+        BASH);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0])->toContain('migrate vẫn đang chạy (1 phút; 0 phiên chờ khóa)')
+        ->and(str_contains($lines[0], 'Việc nền, kể cả thư có mã đăng nhập, chờ tới khi tệp này chạy xong.'))->toBe($said);
+})->with(['Horizon runs' => ['', false], 'Horizon is down' => ['1', true]]);
 
 it('counts the errors of the app log before the reload apart from those after it, without a word of the messages', function (int $start, int $wantedBefore): void {
     $functions = implode("\n", array_map(deployEngineFunction(...), ['log_since', 'log_before', 'log_errors']));
