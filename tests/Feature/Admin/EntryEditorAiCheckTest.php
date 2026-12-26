@@ -339,6 +339,23 @@ it('offers to put the title in again once another one is chosen', function (): v
     eackOn(fn () => $panel->set('titleAt', '1')->assertSeeHtml('data-aw-main="insert"'));
 });
 
+it('offers the title again when another one was chosen before the editor answered', function (): void {
+    $draft = eackDraft($this->user);
+    $titles = (new WrittenFinish(['Chọn khung nhà xưởng nhỏ', 'Khung cho nhà xưởng nhỏ'], 'Cách chọn khung cho nhà xưởng nhỏ, bền và vừa túi tiền.'))->toStorage();
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['finish' => json_encode($titles)]);
+    $panel = eackPanel($this->user);
+    eackCall($panel, 'goTo', 'check');
+    eackCall($panel, 'insert');
+    $sent = collect($panel->effects['dispatches'])->firstWhere('name', 'ai-writer-insert')['params'];
+    expect($sent['parts']['title']['at'])->toBe(0);
+    eackOn(fn () => $panel->set('titleAt', '1')->dispatch('ai-writer-inserted', no: $sent['no'], done: ['title', 'excerpt', 'body'], kept: [], same: [])
+        ->assertSeeHtml('data-aw-main="insert"'));
+
+    eackCall($panel, 'insert');
+    expect(collect($panel->effects['dispatches'])->firstWhere('name', 'ai-writer-insert')['params']['parts']['title']['at'])->toBe(1);
+    eackAnswer($panel, ['title'], same: ['excerpt', 'body'])->assertSeeHtml('data-aw-main="close"');
+});
+
 it('names the draft that is shown at every button that puts a part into the post', function (): void {
     eackDraft($this->user);
     $panel = eackPanel($this->user, ['filled' => ['title']]);

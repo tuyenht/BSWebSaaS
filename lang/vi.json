@@ -14287,6 +14287,7 @@
     "entries.write_ai.continue_draft": "Tiếp tục bản nháp",
     "entries.write_ai.start_over": "Bắt đầu bài mới",
     "entries.write_ai.see_plans": "Xem các gói",
+    "entries.write_ai.ask_plan": "Nhờ Chủ website nâng gói",
     "entries.write_ai.retry_price": "Thử lại · :price từ AI",
     "entries.write_ai.back_to_brief": "Quay lại đề bài",
     "entries.write_ai.stop": "Dừng",

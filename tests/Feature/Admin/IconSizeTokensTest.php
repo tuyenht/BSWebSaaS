@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Blade;
+use Symfony\Component\Finder\Finder;
 
 /*
  * Icon sizes that grow with the member's text size come from one set of tokens (`size-ic-sm`,
@@ -38,3 +39,19 @@ it('draws an icon at the size its caller names, and at 20px only when none is na
     'the text-size token' => ['size-ic-sm', 'size-ic-sm'],
     'a size in em' => ['size-[1.15em] shrink-0', 'size-[1.15em]'],
 ]);
+
+it('draws an icon for every name the admin writes out, not the sheet of paper an unknown name falls back to', function (): void {
+    preg_match_all("/^\s*'([a-z0-9-]+)'\s*=>/m", (string) file_get_contents(app_path('Modules/Admin/resources/views/components/icon.blade.php')), $known);
+    expect($known[1])->toContain('ri-mail-send', 'ri-fire', 'doc');
+    $unknown = [];
+    foreach (Finder::create()->files()->in(app_path('Modules'))->name('*.php') as $file) {
+        // a name given to the icon itself, wherever the view is
+        preg_match_all('/<x-bs-admin::icon\s[^>]*?(?<![:\w])name="([^"{]+)"/', $file->getContents(), $drawn);
+        // and in the admin any name written out: handed to a menu row, a button or a list. One that ends in a dash is finished by the code
+        preg_match_all('/[\'"](ri-[a-z0-9-]*[a-z0-9])[\'"]/', str_starts_with($file->getRelativePathname(), 'Admin/') ? $file->getContents() : '', $written);
+        foreach (array_diff(array_unique([...$drawn[1], ...$written[1]]), $known[1]) as $name) {
+            $unknown[] = $file->getRelativePathname().': '.$name;
+        }
+    }
+    expect($unknown)->toBe([]);
+});

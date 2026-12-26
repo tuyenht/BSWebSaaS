@@ -14287,6 +14287,7 @@
     "entries.write_ai.continue_draft": "Continue the draft",
     "entries.write_ai.start_over": "Start a new post",
     "entries.write_ai.see_plans": "See the plans",
+    "entries.write_ai.ask_plan": "Ask the website owner to upgrade",
     "entries.write_ai.retry_price": "Try again · :price AI words",
     "entries.write_ai.back_to_brief": "Back to the brief",
     "entries.write_ai.stop": "Stop",

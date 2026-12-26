@@ -14287,6 +14287,7 @@
     "entries.write_ai.continue_draft": "下書きを続ける",
     "entries.write_ai.start_over": "新しく始める",
     "entries.write_ai.see_plans": "プランを見る",
+    "entries.write_ai.ask_plan": "サイトのオーナーにアップグレードを依頼",
     "entries.write_ai.retry_price": "もう一度試す · :price AIワード",
     "entries.write_ai.back_to_brief": "依頼内容に戻る",
     "entries.write_ai.stop": "停止",
