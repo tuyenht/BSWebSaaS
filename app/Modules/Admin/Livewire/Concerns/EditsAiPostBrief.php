@@ -101,14 +101,14 @@ trait EditsAiPostBrief
         $this->form = AiPostBriefForm::read([...$form, 'samples' => in_array($ulid, $ticked, true) ? array_values(array_diff($ticked, [$ulid])) : [...$ticked, $ulid]]);
     }
 
-    /** Use the website's own notes on its manner for this post, or leave them; the website's setting stays as it is. */
+    /** Use the website's own manner of writing for this post, or leave it; the website's setting stays as it is. */
     public function toggleSiteVoice(): void
     {
         if (! $this->choosesVoice()) {
             return;
         }
         $form = AiPostBriefForm::read($this->form);
-        $on = self::siteVoice($form);
+        $on = $this->siteVoice($form);
         $this->form = $on === null ? $form : [...$form, 'site_voice' => ! $on];
     }
 
@@ -168,7 +168,7 @@ trait EditsAiPostBrief
         return AiPostBriefForm::brief(
             $form, $this->locale, $site['brand'], $about,
             $ticked === [] ? [] : app(AiVoiceSamples::class)->still($this->user(), $this->locale, $ticked),
-            self::siteVoice($form) === true,
+            $this->siteVoice($form) === true,
         );
     }
 
@@ -184,13 +184,14 @@ trait EditsAiPostBrief
     }
 
     /**
-     * Whether the website's notes count for this post: the person's choice, or the website's switch; null when it has none.
+     * Whether the website's manner of writing counts for this post: the person's choice, or the website's switch; null
+     * when it has none.
      *
      * @param  Form  $form
      */
-    private static function siteVoice(array $form): ?bool
+    private function siteVoice(array $form): ?bool
     {
-        $voice = app(AiSiteVoice::class)->current();
+        $voice = app(AiSiteVoice::class)->current($this->locale);
 
         return $voice === null ? null : ($form['site_voice'] ?? $voice['on']);
     }
@@ -217,7 +218,7 @@ trait EditsAiPostBrief
         $ticked = $this->ticked($form);
 
         return [
-            'site' => self::siteVoice($form),
+            'site' => $this->siteVoice($form),
             'samples' => array_map(static fn (array $post): array => [...$post, 'on' => in_array($post['ulid'], $ticked, true)], $choices),
         ];
     }

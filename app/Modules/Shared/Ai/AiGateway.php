@@ -13,6 +13,7 @@ use App\Modules\Shared\Ai\Editing\TextVerdict;
 use App\Modules\Shared\Ai\Writing\PostBrief;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostWriterException;
+use App\Modules\Shared\Ai\Writing\VoiceManner;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenOutline;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
@@ -21,6 +22,7 @@ use App\Modules\Shared\Contracts\PostWriter;
 use App\Modules\Shared\Contracts\SeoSuggester;
 use App\Modules\Shared\Contracts\TextEditor;
 use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Contracts\VoiceLearner;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\QueryException;
@@ -119,11 +121,11 @@ final readonly class AiGateway
     /** SQLSTATEs of a hold that waited too long for another part's (lock_timeout, statement_timeout). */
     private const array BUSY_STATES = ['55P03', '57014'];
 
-    public function __construct(private TextTranslator $translator, private AiUsageBook $book, private SeoSuggester $suggester, private PostWriter $writer, private TextEditor $editor) {}
+    public function __construct(private TextTranslator $translator, private AiUsageBook $book, private SeoSuggester $suggester, private PostWriter $writer, private TextEditor $editor, private VoiceLearner $learner) {}
 
     /**
      * Whether the job can run on this system (P0: translation and the Google title and description, while
-     * their provider has a key; writing a post, editing a text and checking one, while each is switched on as well).
+     * their provider has a key; writing a post, editing a text, checking one and learning a manner of writing, while each is switched on as well).
      */
     public static function enabled(AiTask $task): bool
     {
@@ -132,6 +134,7 @@ final readonly class AiGateway
             AiTask::SeoPair => AnthropicSeoSuggester::configured(),
             AiTask::WritePost => AnthropicPostWriter::configured(),
             AiTask::Rewrite, AiTask::Check => AnthropicTextEditor::configured($task),
+            AiTask::LearnVoice => AnthropicVoiceLearner::configured(),
             default => false,
         };
     }
@@ -396,6 +399,22 @@ final readonly class AiGateway
         self::slotOf(AiTask::Check, $slot);
 
         return $this->editor->check($request, $slot->usage);
+    }
+
+    /**
+     * How the website's posts are written (AiTask::LearnVoice, Shared\Contracts\VoiceLearner): choices of the closed
+     * list, never none. Free as checkText() is.
+     *
+     * @param  list<string>  $texts  the beginning of each post, plain text
+     * @return non-empty-list<VoiceManner>
+     *
+     * @throws PostWriterException
+     */
+    public function learnVoice(array $texts, string $language, AiSlot $slot): array
+    {
+        self::slotOf(AiTask::LearnVoice, $slot);
+
+        return $this->learner->learn($texts, $language, $slot->usage);
     }
 
     /** The most AI words an edit may cost, held before its call. */

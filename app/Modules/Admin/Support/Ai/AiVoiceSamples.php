@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Support\Entries\EntrySeoSource;
+use App\Modules\Admin\Support\Search\SearchContext;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\Writing\PostVoice;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SiteSearchWords;
+use App\Modules\Shared\Support\WordRange;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
@@ -22,8 +24,8 @@ use Illuminate\Support\Str;
  * The website's own posts the writer may learn a manner of writing from. Every read asks the same (open()): a
  * post visitors can read now, in the language of the text, no legal document, in a section the plan gives and the
  * member may view, and inside the member's categories when they are limited to some; none for a member who may not
- * see the list of posts, nor in a language visitors cannot open yet. A ulid the browser names that is not such a post, another website's included, is
- * left out without a word.
+ * see the list of posts, nor in a language visitors cannot open yet. A ulid the browser names that is not such a
+ * post, another website's included, is left out without a word.
  *
  * near() is one statement and reads no body. What it weighs is bounded however many posts the website has: among its
  * newest NEWEST posts by date, whatever their state, the first WINDOW on the website in a section open to the member,
@@ -33,16 +35,26 @@ use Illuminate\Support\Str;
  * website whose newest NEWEST posts are all closed to the member is offered those near the topic alone. Every table
  * names the website besides RLS. Runs in the website's context. Holds no state.
  *
+ * search() finds a title as Builder\EntryPicker does, in one statement that counts the words typed and one that reads
+ * the posts: those the rarest word names, or, when every word is too common to start from (SearchContext::GATHER) or
+ * none is typed, the newest SearchContext::SCAN the member may learn from. What the member may see is asked before that
+ * bound, so nobody else's newer posts use it up; a title of common words alone on a post older than those is not
+ * found. It reads the bodies of the few posts it gives, to count their words.
+ *
  * @phpstan-type Choice array{ulid: string, title: string, near: bool}
+ * @phpstan-type Post array{ulid: string, title: string, words: int, at: string, text: string}
  */
 final readonly class AiVoiceSamples
 {
-    /** The most of the topic's words looked for. */
+    /** The most words looked for, of a topic or of what is typed. */
     private const int WORDS = 10;
 
     private const int WINDOW = 200;
 
-    /** The most posts walked for the newest, and the most walked for one word of the topic: an index gives both in order. */
+    /** The most posts one search gives. */
+    public const int FOUND = 12;
+
+    /** Of near(): the most posts walked for the newest, and the most walked for one word of the topic: an index gives both in order. */
     private const int NEWEST = 2000;
 
     /** The words of the topic a title must share to be called near it; all of them when the topic has fewer. */
@@ -158,13 +170,117 @@ final readonly class AiVoiceSamples
     }
 
     /**
+     * Those of $ulids (AiSiteVoice::SOURCES at most) that may be learned from now, in their order, by ulid: the words
+     * of each, headings aside, when it came on the website (UTC, '' when unknown), and its first
+     * PostVoice::SAMPLE_WORDS words.
+     *
+     * @param  list<string>  $ulids
+     * @return array<string, Post>
+     */
+    public function posts(User $user, string $locale, array $ulids): array
+    {
+        return array_map($this->post(...), $this->read($user, $locale, $ulids, 'e.ulid, t.title, e.published_at, t.body', AiSiteVoice::SOURCES));
+    }
+
+    /**
+     * The posts to choose from, newest first: FOUND at most, and whether there are more. Each of the first WORDS words
+     * of $query has to begin a word of the title.
+     *
+     * @return array{posts: list<Post>, more: bool}
+     */
+    public function search(User $user, string $locale, string $query): array
+    {
+        $none = ['posts' => [], 'more' => false];
+        $words = array_slice(SiteSearchWords::sequence($query), 0, self::WORDS);
+        $open = $words === [] && trim($query) !== '' ? null : $this->open($user, $locale);
+        if ($open === null) {
+            return $none;
+        }
+        $site = $this->site->id();
+        $counts = $this->counts($words, $site, $locale);
+        if ($counts !== [] && min($counts) === 0) {
+            return $none;
+        }
+        [$named, $names] = ['', []];
+        if ($counts !== [] && ! SearchContext::walks($counts)) {
+            [$range, $values] = WordRange::of('w.word', $words[SearchContext::rarest($counts)]);
+            $named = " and e.id = any (array(select w.entry_id from entry_search_words w where w.site_id = ? and w.locale = ? and {$range} and w.weight = ?))";
+            $names = [$site, $locale, ...$values, SiteSearchWords::TITLE];
+        }
+        [$titled, $holds] = ['', []];
+        if ($words !== []) {
+            // the post's own words are read once, by its id, however many are typed
+            $all = [];
+            foreach ($words as $word) {
+                [$range, $values] = WordRange::of('w.word', $word);
+                $all[] = "bool_or({$range})";
+                $holds = [...$holds, ...$values];
+            }
+            $titled = ' where (select '.implode(' and ', $all).' from entry_search_words w where w.site_id = ? and w.entry_id = e.id and w.locale = ? and w.weight = ?)';
+            $holds = [...$holds, $site, $locale, SiteSearchWords::TITLE];
+        }
+        $rows = DB::select(
+            "{$open['with']} select e.ulid, e.title, e.published_at, e.body from (
+                select e.id, e.ulid, e.published_at, t.title, t.body
+                from entries e join entry_translations t on t.site_id = e.site_id and t.entry_id = e.id and t.locale = ?
+                where e.site_id = ?{$named} and {$open['where']}
+                order by e.published_at desc nulls last, e.id desc limit ?
+            ) e{$titled}
+            order by e.published_at desc nulls last, e.id desc limit ?",
+            [...$open['closed'], $locale, $site, ...$names, ...$open['own'], SearchContext::SCAN, ...$holds, self::FOUND + 1],
+        );
+        $posts = array_map(fn (mixed $row): array => $this->post((array) $row), array_slice(array_values($rows), 0, self::FOUND));
+
+        return ['posts' => $posts, 'more' => count($rows) > self::FOUND];
+    }
+
+    /**
+     * How many words of posts begin with each of $words, counted up to SearchContext::GATHER + 1.
+     *
+     * @param  list<string>  $words
+     * @return list<int>
+     */
+    private function counts(array $words, int $site, string $locale): array
+    {
+        $select = [];
+        $bindings = [];
+        foreach ($words as $i => $word) {
+            [$count, $values] = SearchContext::entryWordCount($word, $site, [$locale]);
+            $select[] = "{$count} as w{$i}";
+            $bindings = [...$bindings, ...$values];
+        }
+        $row = $select === [] ? [] : (array) DB::selectOne('select '.implode(', ', $select), $bindings);
+
+        return array_map(static fn (int $i): int => Cast::int($row["w{$i}"] ?? 0), array_keys($words));
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $row
+     * @return Post
+     */
+    private function post(array $row): array
+    {
+        $blocks = Cast::arr(Cast::arr(json_decode(Cast::string($row['body'] ?? null), true))['blocks'] ?? null);
+        $whole = $this->source->read('post', '', '', $blocks, PHP_INT_MAX)->body;
+
+        return [
+            'ulid' => Cast::string($row['ulid'] ?? null),
+            'title' => Cast::string($row['title'] ?? null),
+            'words' => trim($whole) === '' ? 0 : AiWordQuota::words([$whole]),
+            'at' => Cast::string($row['published_at'] ?? null),
+            'text' => $this->source->read('post', '', '', $blocks, PostVoice::SAMPLE_WORDS)->body,
+        ];
+    }
+
+    /**
      * @param  list<string>  $ulids
      * @param  literal-string  $columns
+     * @param  positive-int  $most
      * @return array<string, array<array-key, mixed>> by ulid, in the order asked
      */
-    private function read(User $user, string $locale, array $ulids, string $columns): array
+    private function read(User $user, string $locale, array $ulids, string $columns, int $most = PostVoice::SAMPLES): array
     {
-        [$named, $names] = self::named('e.ulid', $ulids);
+        [$named, $names] = self::named('e.ulid', $ulids, $most);
         $open = $names === [] ? null : $this->open($user, $locale);
         if ($open === null) {
             return [];
@@ -239,11 +355,12 @@ final readonly class AiVoiceSamples
      *
      * @param  literal-string  $column
      * @param  list<string>  $ulids
+     * @param  positive-int  $most
      * @return array{0: string, 1: list<string>}
      */
-    private static function named(string $column, array $ulids): array
+    private static function named(string $column, array $ulids, int $most = PostVoice::SAMPLES): array
     {
-        $ulids = array_slice(array_values(array_unique(array_filter($ulids, Str::isUlid(...)))), 0, PostVoice::SAMPLES);
+        $ulids = array_slice(array_values(array_unique(array_filter($ulids, Str::isUlid(...)))), 0, $most);
 
         return $ulids === [] ? ['false', []] : [$column.' in ('.implode(', ', array_fill(0, count($ulids), '?')).')', $ulids];
     }

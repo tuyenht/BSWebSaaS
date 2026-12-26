@@ -10,12 +10,13 @@ namespace App\Modules\Shared\Ai;
  * case, its contract and its tests; choosing the provider and model of a job is configuration (P0:
  * `.env` through config/bs-ai.php; P1: the platform console's tables).
  *
- * Translate, SeoPair, WritePost, Rewrite and Check (the last three switched off by default) are wired in P0
- * (AiGateway::enabled()); the others are named so the routes, the usage events and the console of later phases
+ * Translate, SeoPair, WritePost, Rewrite, Check and LearnVoice (the last four switched off by default) are wired in
+ * P0 (AiGateway::enabled()); the others are named so the routes, the usage events and the console of later phases
  * share one vocabulary.
  *
- * Check, the one question a text's quality check asks a model, has settings, slots and a pause of its own, but
- * no name in the ledgers: its calls are recorded as Rewrite's (recordedAs()).
+ * Check, the one question a text's quality check asks a model, and LearnVoice, the reading of a website's posts for
+ * their manner of writing, have settings, slots and a pause of their own, but no name in the ledgers: their calls are
+ * recorded as Rewrite's and WritePost's (recordedAs()).
  */
 enum AiTask: string
 {
@@ -24,6 +25,7 @@ enum AiTask: string
     case Label = 'label';
     case Rewrite = 'rewrite';
     case Check = 'check';
+    case LearnVoice = 'learn_voice';
     case EmailTemplate = 'email_template';
     case WritePost = 'write_post';
     case Research = 'research';
@@ -33,7 +35,7 @@ enum AiTask: string
     public function capability(): string
     {
         return match ($this) {
-            self::Translate, self::SeoPair, self::Label, self::Rewrite, self::Check, self::EmailTemplate => 'text',
+            self::Translate, self::SeoPair, self::Label, self::Rewrite, self::Check, self::LearnVoice, self::EmailTemplate => 'text',
             self::WritePost => 'text_long',
             self::Research => 'web_search',
             self::ImageGenerate => 'image_gen',
@@ -49,12 +51,16 @@ enum AiTask: string
     /** The job's name in the usage ledgers, one their CHECKs know. */
     public function recordedAs(): string
     {
-        return $this === self::Check ? self::Rewrite->value : $this->value;
+        return match ($this) {
+            self::Check => self::Rewrite->value,
+            self::LearnVoice => self::WritePost->value,
+            default => $this->value,
+        };
     }
 
-    /** Whether a part of this job may cost the customer nothing: a post's titles, the question of a check. */
+    /** Whether a part of this job may cost the customer nothing: a post's titles, the question of a check, a website's manner. */
     public function mayBeFree(): bool
     {
-        return $this === self::WritePost || $this === self::Check;
+        return in_array($this, [self::WritePost, self::Check, self::LearnVoice], true);
     }
 }

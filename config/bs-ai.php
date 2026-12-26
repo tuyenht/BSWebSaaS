@@ -229,6 +229,26 @@ return [
         ],
     ],
 
+    // Learning a website's manner of writing from its own posts (Shared\Ai\AnthropicVoiceLearner): choices from a
+    // closed list, made once and kept with the website's settings. Free for the customer, so it runs on the small
+    // model, a few times a day at most (Admin\Support\Ai\AiVoiceRuns); its cost is recorded in the ledger as
+    // `write_post`. Off until `enabled` is true, key or not. Optional environment names: AI_LEARN_VOICE_ENABLED,
+    // AI_LEARN_VOICE_PROVIDER, AI_LEARN_VOICE_MODEL, AI_LEARN_VOICE_TIMEOUT, AI_LEARN_VOICE_MAX_TOKENS,
+    // AI_LEARN_VOICE_CONCURRENT, AI_LEARN_VOICE_PLATFORM.
+    'learn_voice' => [
+        'enabled' => filter_var(env('AI_LEARN_VOICE_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'provider' => env('AI_LEARN_VOICE_PROVIDER', 'anthropic'),
+        'model' => env('AI_LEARN_VOICE_MODEL', 'claude-haiku-4-5'),
+
+        // one call and no repair, so the budget is the call's own time; asked in the background
+        'timeout' => (int) env('AI_LEARN_VOICE_TIMEOUT', 40),
+        'budget' => (int) env('AI_LEARN_VOICE_TIMEOUT', 40),
+        // one short code for each of ten fields
+        'max_tokens' => (int) env('AI_LEARN_VOICE_MAX_TOKENS', 600),
+        'concurrent' => (int) env('AI_LEARN_VOICE_CONCURRENT', 1),
+        'platform' => (int) env('AI_LEARN_VOICE_PLATFORM', 1),
+    ],
+
     // AI words one plan brings a month (Asia/Ho_Chi_Minh) when it names no number, and a customer with
     // no plan has (FeatureRegistry `ai.words_monthly`, pooled over the customer's websites: no website
     // override).

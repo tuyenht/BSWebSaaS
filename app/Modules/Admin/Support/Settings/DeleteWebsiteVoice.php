@@ -11,8 +11,8 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\Gate;
 
 /**
- * Deletes the website's manner of writing (AiSiteVoice): the row goes, the notes and the names of their source posts
- * with it. The posts written so far stay as they are; a draft still being written goes on without the notes. Leaves
+ * Deletes the website's manner of writing (AiSiteVoice): the row goes, the notes, the names of the source posts
+ * and what was learned from them with it, and a learning under way ends: it finds no row to write to. The posts written so far stay as they are; a draft still being written goes on without the notes. Leaves
  * an audit row, none when there was nothing to delete.
  */
 final readonly class DeleteWebsiteVoice

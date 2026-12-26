@@ -9,6 +9,7 @@ use App\Modules\Shared\Ai\AnthropicPostWriter;
 use App\Modules\Shared\Ai\AnthropicSeoSuggester;
 use App\Modules\Shared\Ai\AnthropicTextEditor;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
+use App\Modules\Shared\Ai\AnthropicVoiceLearner;
 use App\Modules\Shared\Ai\Console\AiEvalCommand;
 use App\Modules\Shared\Ai\CurrentWritingGuide;
 use App\Modules\Shared\Contracts\BotChallenge;
@@ -16,6 +17,7 @@ use App\Modules\Shared\Contracts\PostWriter;
 use App\Modules\Shared\Contracts\SeoSuggester;
 use App\Modules\Shared\Contracts\TextEditor;
 use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Contracts\VoiceLearner;
 use App\Modules\Shared\Support\BotCheck\AltchaChallenge;
 use App\Modules\Shared\Support\BotCheck\Console\BotCheckRatesCommand;
 use App\Modules\Shared\Support\BotCheck\NoChallenge;
@@ -72,6 +74,9 @@ final class SharedServiceProvider extends ServiceProvider
             edits: AnthropicTextEditor::configured(AiTask::Rewrite),
             checks: AnthropicTextEditor::configured(AiTask::Check),
         ));
+
+        // Learning a website's manner of writing, behind its own switch, decided at each resolve
+        $this->app->bind(VoiceLearner::class, static fn (): VoiceLearner => new AnthropicVoiceLearner(on: AnthropicVoiceLearner::configured()));
 
         // The house writing guide, read once per request or queued job by the first translation that
         // needs it; scoped, so it never outlives either (a guide set or cleared is seen at the next one).
