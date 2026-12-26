@@ -55,8 +55,7 @@
             @foreach (['lost' => 'admin.int.wh_key_lost', 'unsure' => 'admin.int.wh_key_unsure', 'wait' => 'admin.int.wh_key_wait', 'plan' => 'admin.int.tools_locked', 'none' => 'admin.int.wh_key_none', 'refused' => 'admin.int.wh_key_refused'] as $problem => $words)
                 <template x-if="problem === '{{ $problem }}'">
                     <x-bs-admin::alert color="danger" class="{{ $notice }} border-danger-text/25" data-int-webhook-key-problem="{{ $problem }}"><div class="{{ $lostLine }}">
-                        <x-bs-admin::icon :name="in_array($problem, ['lost', 'unsure'], true) ? 'ri-wifi-off' : 'ri-error-warning'" class="{{ $small }} text-danger-text" />
-                        <span class="min-w-0 flex-[1_1_11rem]">{{ __($words) }}</span>
+                        <span class="flex min-w-0 flex-[1_1_11rem] items-start gap-2"><x-bs-admin::icon :name="in_array($problem, ['lost', 'unsure'], true) ? 'ri-wifi-off' : 'ri-error-warning'" class="{{ $small }} mt-0.5 text-danger-text" /><span class="min-w-0">{{ __($words) }}</span></span>
                         @if (in_array($problem, ['lost', 'unsure', 'wait'], true))
                             <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="again()"><x-bs-admin::icon name="ri-restart" class="{{ $chipIcon }}" />{{ __('admin.int.wh_key_retry') }}</x-bs-admin::button>
                         @endif
@@ -66,8 +65,7 @@
             {{-- the part itself could not be downloaded: the buttons go and this line offers it again --}}
             <div data-bs-lazy-error>
                 <div class="mt-2 rounded-md border px-3 py-2 text-caption leading-normal text-text {{ $lostLine }} border-danger-text/25 bg-danger-soft">
-                    <x-bs-admin::icon name="ri-wifi-off" class="{{ $small }} text-danger-text" />
-                    <span class="min-w-0 flex-[1_1_11rem]">{{ __('admin.int.wh_key_lost') }}</span>
+                    <span class="flex min-w-0 flex-[1_1_11rem] items-start gap-2"><x-bs-admin::icon name="ri-wifi-off" class="{{ $small }} mt-0.5 text-danger-text" /><span class="min-w-0">{{ __('admin.int.wh_key_lost') }}</span></span>
                     <x-bs-admin::button size="sm" variant="outline" color="secondary" data-bs-lazy-retry><x-bs-admin::icon name="ri-restart" class="{{ $chipIcon }}" />{{ __('admin.int.wh_key_retry') }}</x-bs-admin::button>
                 </div>
             </div>
