@@ -1264,6 +1264,7 @@
     "admin.look_tab_color": "Màu sắc",
     "admin.look_tab_layout": "Bố cục & cỡ chữ",
     "admin.look_options": "Tùy chọn hiển thị",
+    "admin.look_topbar_scroll": "Thanh trên cùng khi cuộn",
     "admin.look_done": "Xong",
     "admin.look_reset_all": "Về mặc định cho mọi lựa chọn",
     "admin.theme_text_size_desc_platform": "Chỉ áp cho riêng bạn, trên mọi màn, và được nhớ cho lần sau.",

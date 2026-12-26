@@ -10,7 +10,7 @@
 @props(['axis', 'options', 'labelledby'])
 <div role="radiogroup" aria-labelledby="{{ $labelledby }}" {{ $attributes->merge(['class' => 'cz-switch']) }}>
     @foreach ($options as $value => $label)
-        <label class="cz-val">
+        <label class="cz-val hit-area-row">
             <input type="radio" name="ct-{{ $axis }}" value="{{ $value }}" class="sr-only"
                    :checked="$store.adminTheme.state.{{ $axis }} === '{{ $value }}'" @change="$store.adminTheme.set('{{ $axis }}', '{{ $value }}')">
             <span>{{ $label }}</span>

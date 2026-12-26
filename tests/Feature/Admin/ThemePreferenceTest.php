@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
@@ -320,6 +321,17 @@ it('puts the colours in one tab of the panel and the layout with the text size i
     expect($radios('cz-pane-color'))->toBe(['ct-scheme', 'ct-topbar', 'ct-sidebar', 'ct-sidebar_image'])
         ->and($radios('cz-pane-layout'))->toBe(['ct-layout', 'ct-sidebar_size', 'ct-layout_width', 'ct-position'])
         ->and($dom->querySelector('#cz-pane-layout [data-look-text-size]'))->not->toBeNull();
+
+    // the choices drawn side by side offer every value the axis has, each setting its own
+    foreach (['sidebar_size', 'layout_width', 'position'] as $axis) {
+        $values = [];
+        foreach ($dom->querySelectorAll("input[name=ct-{$axis}]") as $radio) {
+            $values[] = $value = (string) $radio->getAttribute('value');
+            expect($radio->getAttribute('@change'))->toBe("\$store.adminTheme.set('{$axis}', '{$value}')")
+                ->and($radio->getAttribute(':checked'))->toBe("\$store.adminTheme.state.{$axis} === '{$value}'");
+        }
+        expect($values)->toBe(AdminChromeResolver::FIELDS[$axis]);
+    }
 
     foreach (['color' => 'admin.look_tab_color', 'layout' => 'admin.look_tab_layout'] as $key => $words) {
         $tab = $dom->querySelector("[role=tablist] #cz-tab-{$key}[role=tab]");

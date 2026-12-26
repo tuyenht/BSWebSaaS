@@ -120,7 +120,7 @@
     align-items: center;
     justify-content: center;
     gap: 7px;
-    min-width: 0;
+    min-width: min-content;
     min-height: var(--spacing-control);
     padding: 4px 8px;
     border-radius: 7px;
@@ -133,9 +133,7 @@
 }
 
 .cz-tab > span {
-    min-width: 0;
     text-wrap: balance;
-    overflow-wrap: anywhere;
 }
 
 .cz-tab:hover {
@@ -146,7 +144,7 @@
     background: var(--color-surface);
     box-shadow:
         0 1px 3px rgb(20 22 30 / 0.16),
-        inset 0 0 0 1px color-mix(in srgb, var(--color-primary-text) 30%, transparent);
+        inset 0 0 0 1px var(--color-primary-text);
     font-weight: 600;
     color: var(--color-primary-text);
 }
@@ -316,6 +314,12 @@
     border-top: 1px solid var(--color-border);
 }
 
+/* what the values mean, under the whole line */
+.cz-row > .cz-d {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
 .cz-switch {
     display: flex;
     gap: 2px;
@@ -326,7 +330,7 @@
 }
 
 .cz-val {
-    position: relative;
+    --hit-gap: 2px;
     display: grid;
     flex: 1 1 auto;
     place-items: center;
@@ -358,7 +362,7 @@
     outline-offset: var(--focus-ring-offset);
 }
 
-@container (max-width: 23em) {
+@container (max-width: 26em) {
     .cz-row {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -397,28 +401,6 @@
     background: linear-gradient(90deg, #f4f5fa 50%, #0f1729 50%);
 }
 
-.cz-th[data-look^='layout_width:'] {
-    --w: 26%;
-    --bar: linear-gradient(#dfe3ea, #dfe3ea);
-    background:
-        var(--side) left top / var(--w) 100% no-repeat,
-        var(--bar) 32px 10px / 50px 4px no-repeat,
-        var(--bar) 32px 19px / 42px 4px no-repeat,
-        var(--bar) 32px 28px / 47px 4px no-repeat,
-        #fff;
-}
-
-/* boxed: the same page between two grey margins */
-.cz-th[data-look='layout_width:boxed'] {
-    background:
-        linear-gradient(#e6e8ef, #e6e8ef) left / 15px 100% no-repeat,
-        linear-gradient(#e6e8ef, #e6e8ef) right / 15px 100% no-repeat,
-        var(--side) 15px top / 22px 100% no-repeat,
-        var(--bar) 45px 10px / 30px 4px no-repeat,
-        var(--bar) 45px 19px / 24px 4px no-repeat,
-        #fff;
-}
-
 .cz-th[data-look='layout:vertical'] {
     background:
         linear-gradient(color-mix(in srgb, var(--color-primary) 72%, #0b1d45) 0 0) 0 0 / 30% 100% no-repeat,
@@ -448,33 +430,6 @@
 .cz-side:disabled > div {
     opacity: 0.4;
     pointer-events: none;
-}
-
-.cz-th[data-look='position:fixed'] {
-    background:
-        linear-gradient(#fff calc(100% - 3px), #d9dde5 0, #e4e6ec) top / 100% 20px no-repeat,
-        linear-gradient(#cfd4de, #cfd4de) 6px 25px / 66% 3px no-repeat,
-        linear-gradient(#dde1e8, #dde1e8) 6px 31px / 80% 3px no-repeat,
-        #f4f5fa;
-}
-
-/* scrolls away: a dashed edge under the bar */
-.cz-th[data-look='position:scrollable'] {
-    background:
-        repeating-linear-gradient(90deg, #cfd4de 0 4px, transparent 4px 7px) 0 17px / 100% 1px no-repeat,
-        linear-gradient(#eef1f5, #eef1f5) top / 100% 18px no-repeat,
-        linear-gradient(#cfd4de, #cfd4de) 6px 23px / 86% 3px no-repeat,
-        linear-gradient(#dde1e8, #dde1e8) 6px 29px / 70% 3px no-repeat,
-        linear-gradient(#dde1e8, #dde1e8) 6px 35px / 78% 3px no-repeat,
-        #f4f5fa;
-}
-
-.cz-th[data-look='sidebar_size:lg'] {
-    --w: 32%;
-}
-
-.cz-th[data-look='sidebar_size:sm'] {
-    --w: 14%;
 }
 
 .cz-th[data-look^='sidebar:'],
@@ -586,7 +541,35 @@
 }
 
 @media (any-pointer: coarse) {
-    .cz-btn {
+    .cz-btn,
+    .cz-tab {
         min-height: var(--spacing-hit);
+    }
+}
+
+/* Forced colours drop fills and shadows: the open tab and the chosen value take the system's own mark. */
+@media (forced-colors: active) {
+    .cz-tab[aria-selected='true'],
+    .cz-val:has(:checked) {
+        forced-color-adjust: none;
+        background: Highlight;
+        color: HighlightText;
+    }
+}
+
+/* A short window (a phone on its side, a page zoomed in a lot): head, tabs and foot scroll with the
+   choices instead of leaving them a slit. */
+@media (max-height: 30rem) {
+    .cz-panel {
+        overflow: hidden auto;
+    }
+
+    .cz-panel > * {
+        flex-shrink: 0;
+    }
+
+    .cz-body {
+        flex: none;
+        overflow: visible;
     }
 }

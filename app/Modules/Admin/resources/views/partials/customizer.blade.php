@@ -49,7 +49,7 @@
 
         @unless ($planeIsPlatform)
             <div class="cz-tabs" role="tablist" aria-labelledby="cz-h"
-                 x-on:keydown="if (! ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes($event.key)) return; $event.preventDefault(); const all = [...$el.querySelectorAll('[role=tab]')], at = all.indexOf($event.target), next = { Home: 0, End: all.length - 1 }[$event.key] ?? (at + 1) % all.length; all[next].focus(); all[next].click()">
+                 x-on:keydown="if ($event.altKey || $event.ctrlKey || $event.metaKey || ! ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes($event.key)) return; $event.preventDefault(); const all = [...$el.querySelectorAll('[role=tab]')], at = all.indexOf($event.target), next = { Home: 0, End: all.length - 1 }[$event.key] ?? (at + 1) % all.length; all[next].focus(); all[next].click()">
                 @foreach (['color' => ['ri-contrast-drop-2', 'admin.look_tab_color'], 'layout' => ['ri-layout-2', 'admin.look_tab_layout']] as $key => [$icon, $words])
                     <button type="button" role="tab" id="cz-tab-{{ $key }}" aria-controls="cz-pane-{{ $key }}" class="cz-tab"
                             :aria-selected="tab === '{{ $key }}' ? 'true' : 'false'" :tabindex="tab === '{{ $key }}' ? 0 : -1"
@@ -75,7 +75,7 @@
                     <h3 id="ct-fs-h" class="cz-h">{{ __('admin.account.text_size') }}</h3>
                     <p id="ct-fs-d" class="cz-d">{{ __($planeIsPlatform ? 'admin.theme_text_size_desc_platform' : 'admin.theme_text_size_desc') }}</p>
                     <div class="seg fs-four" role="radiogroup" aria-labelledby="ct-fs-h" aria-describedby="ct-fs-d"
-                         x-on:keydown="const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! step) return; const all = [...$el.querySelectorAll('[role=radio]')], next = all[(all.indexOf($event.target) + step + all.length) % all.length]; $event.preventDefault(); next.focus(); next.click()">
+                         x-on:keydown="const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! step || $event.altKey || $event.ctrlKey || $event.metaKey) return; const all = [...$el.querySelectorAll('[role=radio]')], next = all[(all.indexOf($event.target) + step + all.length) % all.length]; $event.preventDefault(); next.focus(); next.click()">
                         <template x-for="opt in @js([['md', __('admin.account.fs_md')], ['lg', __('admin.account.fs_lg')], ['xl', __('admin.account.fs_xl')], ['xxl', __('admin.account.fs_xxl')]])" :key="opt[0]">
                             <button type="button" role="radio" :data-size="opt[0]"
                                     :aria-checked="$store.adminTheme.state.text_size === opt[0] ? 'true' : 'false'"
@@ -102,7 +102,9 @@
                             <fieldset class="cz-side" :disabled="$store.adminTheme.sideHeld">
                                 <div class="cz-row">
                                     <span id="cz-size-h">{{ __('admin.aui.f_sidebar_size') }}</span>
-                                    <x-bs-admin::theme-switch axis="sidebar_size" labelledby="cz-size-h" :options="$named('sidebar_size', $fields['sidebar_size'])" />
+                                    <x-bs-admin::theme-switch axis="sidebar_size" labelledby="cz-size-h" aria-describedby="cz-size-d"
+                                                              :options="$named('sidebar_size', $fields['sidebar_size'])" />
+                                    <p id="cz-size-d" class="cz-d">{{ __('admin.aui.d_sidebar_size') }}</p>
                                 </div>
                             </fieldset>
                             <div class="cz-row">
@@ -110,7 +112,7 @@
                                 <x-bs-admin::theme-switch axis="layout_width" labelledby="cz-width-h" :options="$named('layout_width', $fields['layout_width'])" />
                             </div>
                             <div class="cz-row">
-                                <span id="cz-position-h">{{ __('admin.aui.f_topbar') }}</span>
+                                <span id="cz-position-h">{{ __('admin.look_topbar_scroll') }}</span>
                                 <x-bs-admin::theme-switch axis="position" labelledby="cz-position-h"
                                                           :options="['fixed' => __('admin.theme_fixed'), 'scrollable' => __('admin.aui.o.position.scrollable')]" />
                             </div>
