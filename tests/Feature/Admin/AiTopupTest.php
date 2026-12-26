@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Notifications\AiTopupDoneNotification;
 use App\Modules\Admin\Support\Ai\AskForMoreAi;
 use App\Modules\Admin\Support\NotificationLink;
@@ -556,3 +557,16 @@ it('leads the staff\'s bell to the request on the screen\'s list, only for those
     $this->actingAs(atStaff('billing'));
     expect(NotificationLink::for($notice))->toBeNull();
 });
+
+it('offers the switch of the «done» notice only to who also handles the billing', function (array $rights, bool $offered): void {
+    $user = atMember(1, $rights);
+
+    app(Tenancy::class)->enter(1, function () use ($user, $offered): void {
+        $page = Livewire::actingAs($user)->test(Account::class)->set('tab', 'prefs');
+        $label = __('admin.account.ntf_k_system_ai_topup_done');
+        $offered ? $page->assertSee($label) : $page->assertDontSee($label);
+    });
+})->with([
+    'settings only' => [['settings.manage'], false],
+    'settings and billing' => [['settings.manage', 'billing.manage'], true],
+]);
