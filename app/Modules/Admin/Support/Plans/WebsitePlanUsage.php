@@ -61,7 +61,7 @@ final readonly class WebsitePlanUsage
         }
         $bytes = $this->storage->usage();
         $share = MediaStorage::share($bytes['used'], $bytes['limit']);
-        $limits[] = self::row('storage', 'ri-image-2', max(0, $bytes['used']), $bytes['limit'], $share['pct'], $share['warn'], $share['over'], static fn (int $size): string => Bytes::ofPlan($size, max(0, $bytes['limit'])));
+        $limits[] = self::row('storage', 'ri-image-2', max(0, $bytes['used']), $bytes['limit'], $share['pct'], $share['warn'], $share['over'], $bytes['limit'] >= FeatureRegistry::LIMIT_MAX * 1024 * 1024, static fn (int $size): string => Bytes::ofPlan($size, max(0, $bytes['limit'])));
         $limits[] = self::count('locales', 'ri-translate-2', $site['locales'], $this->entitlement->localeLimit());
 
         $limits[] = self::count('domains', 'ri-links', $this->domains->used($siteId), $site['domains_max']);
@@ -130,14 +130,15 @@ final readonly class WebsitePlanUsage
     {
         $pct = $limit > 0 ? min(100, (int) floor($used * 100 / $limit)) : 100;
 
-        return self::row($key, $icon, $used, $limit, $pct, $pct >= MediaStorage::WARN_AT, $used >= $limit, PlanFeatureText::number(...));
+        return self::row($key, $icon, $used, $limit, $pct, $pct >= MediaStorage::WARN_AT, $used >= $limit, $limit >= FeatureRegistry::LIMIT_MAX, PlanFeatureText::number(...));
     }
 
     /**
+     * @param  bool  $any  the plan sets no limit: said in words
      * @param  callable(int): string  $format
      * @return array{key: string, icon: string, text: string, pct: int, state: 'none'|'low'|'full'|null}
      */
-    private static function row(string $key, string $icon, int $used, int $limit, int $pct, bool $low, bool $full, callable $format): array
+    private static function row(string $key, string $icon, int $used, int $limit, int $pct, bool $low, bool $full, bool $any, callable $format): array
     {
         $unused = $limit <= 0 && $used <= 0;
 
@@ -145,7 +146,7 @@ final readonly class WebsitePlanUsage
             'key' => $key,
             'icon' => $icon,
             // the real use, past the limit too; a dash only when the plan gives none and none is used
-            'text' => $unused ? '—' : $format($used).' / '.$format(max(0, $limit)),
+            'text' => $unused ? '—' : $format($used).' / '.($any ? Cast::string(__('admin.plans_value_unlimited')) : $format(max(0, $limit))),
             'pct' => $unused ? 0 : $pct,
             'state' => match (true) {
                 $limit <= 0 => 'none',

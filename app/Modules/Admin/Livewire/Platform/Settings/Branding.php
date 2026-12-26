@@ -18,6 +18,7 @@ use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use Livewire\Features\SupportEvents\Event;
 use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
@@ -107,6 +108,7 @@ final class Branding extends Component
     }
 
     /** @param  array<mixed>  $fileInfo */
+    #[Renderless]
     public function _startUpload(string $name, array $fileInfo, bool $isMultiple): void
     {
         $this->authorizeStaff();
@@ -121,7 +123,7 @@ final class Branding extends Component
     public function _finishUpload(string $name, mixed $tmpPath, bool $isMultiple, bool $append = true): void
     {
         $this->authorizeStaff();
-        abort_unless($name === 'logoFile' && ! $isMultiple, 403);
+        abort_unless($name === 'logoFile' && ! $isMultiple && is_countable($tmpPath) && count($tmpPath) === 1 && is_string(data_get($tmpPath, 0)), 403);
         $before = $this->logoFile;
         $this->uploadFinish($name, $tmpPath, $isMultiple, $append);
         if (! $before instanceof TemporaryUploadedFile) {
