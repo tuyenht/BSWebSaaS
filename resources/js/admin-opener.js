@@ -2,6 +2,11 @@
 // the one that has the focus as the dialog opens; when the page has none by then, the one that had it last.
 // A button that waits for the server is turned off meanwhile (wire:loading, a save bar's busy state), and the
 // browser drops its focus to <body> before the dialog it asked for opens.
+//
+// window.bsFocusBack(root, pick): called as that dialog closes, focuses what `pick` answers once the dialog's
+// focus trap (x-trap) has let go. Sooner does not hold: a trap still on pulls the focus back into the dialog,
+// and a trap that ends gives it, a timer later, to what had it as the trap started, which is a control of the
+// dialog when a screen focused one itself on open. The dialog then hides and the focus falls to <body>.
 
 /** @param {Document} doc */
 export function openerKeeper(doc) {
@@ -26,6 +31,32 @@ export function openerKeeper(doc) {
     };
 }
 
+/**
+ * Two timers: the trap ends in the microtasks after the close and sets its own timer there, so the second of
+ * these runs after it. The focus is left where it is when something outside the dialog took it meanwhile (a
+ * screen's own move, the next dialog); a dialog under this one that holds the opener takes the focus to its
+ * first control as this one closes, and that is no reason to leave it.
+ *
+ * @param {Document} doc
+ */
+export function focusBack(doc) {
+    return (root, pick) => {
+        setTimeout(() => setTimeout(() => {
+            const to = pick();
+            if (!to || !to.isConnected) {
+                return;
+            }
+            const at = doc.activeElement;
+            const moved = at && at !== doc.body && !root.contains(at);
+            if (moved && !at.closest('[aria-modal=true]')?.contains(to)) {
+                return;
+            }
+            to.focus();
+        }));
+    };
+}
+
 if (typeof document !== 'undefined') {
     window.bsOpener = openerKeeper(document);
+    window.bsFocusBack = focusBack(document);
 }
