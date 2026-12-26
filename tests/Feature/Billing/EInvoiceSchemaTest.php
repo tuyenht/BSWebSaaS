@@ -663,22 +663,6 @@ it('has no withdrawn original, none born withdrawn, and tells a withdrawal from 
         ->and(eiFailure(eiUpdate($id, ['status' => 'requested'])))->toBeNull();
 });
 
-/** Runs $method of the two migrations of the withdrawal, in their order (the other way round for down). */
-function eiWithdrawalMigrations(string $method): void
-{
-    $files = ['2144_01_01_000000_add_withdrawal_to_einvoices', '2144_01_01_000100_index_issued_and_withdrawn_einvoices'];
-    $default = DB::getDefaultConnection();
-    DB::setDefaultConnection('pgsql_admin');
-    try {
-        foreach ($method === 'down' ? array_reverse($files) : $files as $file) {
-            $migration = require database_path("migrations/{$file}.php");
-            $migration->withinTransaction ? DB::transaction(fn () => $migration->{$method}()) : $migration->{$method}();
-        }
-    } finally {
-        DB::setDefaultConnection($default);
-    }
-}
-
 it('takes the withdrawal back and adds it again over requests that failed before it', function (): void {
     $staff = eiUser('Kế toán A');
     $guard = fn (): string => (string) DB::connection('pgsql_admin')->scalar("select prosrc from pg_proc where proname = 'billing_einvoice_guard'");
