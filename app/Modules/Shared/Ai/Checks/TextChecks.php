@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai\Checks;
 
+use App\Modules\Shared\Ai\Content\FigureKind;
+use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Content\PostFigures;
 use App\Modules\Shared\Ai\Content\PostText;
 use App\Modules\Shared\Ai\Content\SeoPairLint;
+use App\Modules\Shared\Ai\Content\TranslationRules;
 use App\Modules\Shared\Support\OwnHostLinks;
 use App\Modules\Shared\Support\PlainText;
 
@@ -38,6 +41,22 @@ final class TextChecks
 
     /** So many sentences in a row of one length are a rhythm. */
     public const int RHYTHM_SENTENCES = 4;
+
+    /** The fewest words of a title that names a source and no mere subject («Bảng giá»: a Vietnamese word is two syllables, each counted as one)… */
+    private const int TITLE_WORDS = 2;
+
+    private const int TITLE_SYLLABLES = 3;
+
+    /** …and characters, in a language measured in them. */
+    private const int TITLE_CHARACTERS = 4;
+
+    /**
+     * A year in an address: a part of four digits, 1990 to 2099, at its start or end (two years there too), behind «nam» or beside «year».
+     * Anywhere else it is a number like any other («khoa-hoc-2000-tu-vung»); so is one before «nam» («2000 năm» is a
+     * length of time) and one behind a number of three digits or more («iso-9001-2015» is the name of a standard).
+     */
+    private const string YEAR = '/(?<![^\-_])(?<!\d{3}[\-_])(199\d|20\d\d)(?![^\-_])(?![\-_]nam(?![^\-_]))'
+        .'(?:(?=\z|[\-_](?:199\d|20\d\d)\z|[\-_]year(?![^\-_]))|(?<=\A\d{4}|(?<![^\-_])(?:nam|year)[\-_]\d{4}))/';
 
     /** @return list<CheckFinding> */
     public static function findings(CheckInput $input): array
@@ -89,6 +108,26 @@ final class TextChecks
         }
 
         return $count;
+    }
+
+    /**
+     * An address without its years and cut to ADDRESS_MOST characters between two words; «» when nothing is left.
+     * One that has nothing against it comes back as it is.
+     */
+    public static function shortAddress(string $address): string
+    {
+        while (self::address($address) !== []) {
+            $short = preg_replace(self::YEAR, '', $address, 1) ?? '';
+            $short = trim(preg_replace('/[\-_]{2,}/', '-', $short) ?? '', '-_');
+            if (mb_strlen($short) > self::ADDRESS_MOST) {
+                $head = mb_substr($short, 0, self::ADDRESS_MOST + 1);
+                $cut = mb_strrpos($head, '-');
+                $short = trim(mb_substr($head, 0, $cut === false || $cut === 0 ? self::ADDRESS_MOST : $cut), '-_');
+            }
+            $address = $short;
+        }
+
+        return $address;
     }
 
     /**
@@ -203,7 +242,7 @@ final class TextChecks
                 continue;
             }
             $length = $follows ? $measure->length($next->text) : 0;
-            if ($length < $measure->answerLeast() || $length > $measure->paragraphMost()) {
+            if (! $measure->isAnswer($length)) {
                 $findings[] = new CheckFinding(CheckCode::SectionWithoutAnswer, $i, [$measure->unit() => $length, 'least' => $measure->answerLeast(), 'most' => $measure->paragraphMost()]);
             }
         }
@@ -237,19 +276,14 @@ final class TextChecks
         return $findings;
     }
 
-    /**
-     * An address is short and holds no year: a part of four digits, 1990 to 2099, unless the part before it is
-     * a number of three digits or more («iso-9001-2015» is the name of a standard).
-     *
-     * @return list<CheckFinding>
-     */
+    /** @return list<CheckFinding> */
     private static function address(?string $address): array
     {
         $findings = [];
         if ($address !== null && ($length = mb_strlen($address)) > self::ADDRESS_MOST) {
             $findings[] = new CheckFinding(CheckCode::AddressTooLong, null, ['characters' => $length, 'most' => self::ADDRESS_MOST]);
         }
-        if ($address !== null && preg_match('/(?<![^\-_])(?<!\d{3}[\-_])(199\d|20\d\d)(?![^\-_])/', $address, $year) === 1) {
+        if ($address !== null && preg_match(self::YEAR, $address, $year) === 1) {
             $findings[] = new CheckFinding(CheckCode::AddressHoldsYear, null, ['year' => (int) $year[1]]);
         }
 
@@ -257,8 +291,10 @@ final class TextChecks
     }
 
     /**
-     * The passages with a figure the customer's material does not hold. Which figures they are is read by
-     * PostFigures::unsupported() from the same texts.
+     * The passages with a figure the customer's material does not hold, less those that name a source of the
+     * customer's by its title (namesSource). Which figures they are is read by PostFigures::unsupported() from the
+     * same texts. It names every certificate and standard: one that the material has or claims too is the customer's
+     * own (CertificateClaim). That one, and a figure a source is named for, are still to be read again.
      *
      * @return list<CheckFinding>
      */
@@ -267,13 +303,49 @@ final class TextChecks
         if ($input->material === null) {
             return [];
         }
+        $sources = array_map(TextMeasure::plain(...), array_filter($input->sources, static fn (string $title): bool => self::namesSource($title, $input->language)));
+        $material = CertificateClaim::lines($input->material);
+        $figures = PostFigures::unsupported($input->material, array_map(static fn (Passage $passage): string => $passage->text, $input->passages));
+        $names = [];
+        foreach ($figures as $figure) {
+            if (self::isCertificate($figure) && ! CertificateClaim::is($name = TextMeasure::plain($figure->words))) {
+                $names[$figure->place][] = $name;
+            }
+        }
         $count = [];
-        foreach (PostFigures::unsupported($input->material, array_map(static fn (Passage $passage): string => $passage->text, $input->passages)) as $figure) {
-            $count[$figure->place] = ($count[$figure->place] ?? 0) + 1;
+        foreach ($figures as $figure) {
+            $isGiven = self::isCertificate($figure)
+                && CertificateClaim::isGiven(TextMeasure::plain($figure->words), $names[$figure->place] ?? [], CertificateClaim::lines($input->passages[$figure->place]->text), $material);
+            if (! $isGiven) {
+                $count[$figure->place] = ($count[$figure->place] ?? 0) + 1;
+            }
         }
         ksort($count);
+        foreach ($sources === [] ? [] : array_keys($count) as $passage) {
+            $text = TextMeasure::plain($input->passages[$passage]->text);
+            if (array_any($sources, static fn (string $source): bool => TextMeasure::times($source, $text) > 0)) {
+                unset($count[$passage]);
+            }
+        }
 
         return array_map(static fn (int $passage, int $figures): CheckFinding => new CheckFinding(CheckCode::FigureWithoutSource, $passage, ['figures' => $figures]), array_keys($count), $count);
+    }
+
+    /** Whether the title of a link says something particular enough that a passage holding it names that source. */
+    public static function namesSource(string $title, string $language): bool
+    {
+        $measure = new TextMeasure($language);
+
+        return PlainText::hasVisible($title) && $measure->length(TextMeasure::plain($title)) >= match (true) {
+            $measure->inCharacters => self::TITLE_CHARACTERS,
+            TranslationRules::isVietnamese($language) => self::TITLE_SYLLABLES,
+            default => self::TITLE_WORDS,
+        };
+    }
+
+    private static function isCertificate(PostFigure $figure): bool
+    {
+        return $figure->kind === FigureKind::Certificate || $figure->kind === FigureKind::Standard;
     }
 
     /**

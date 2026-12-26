@@ -108,6 +108,12 @@ final readonly class AiEntryRights
         return $entryId !== null && $entry === null ? 'right' : $this->editRefusalOf($user, $entry, $types);
     }
 
+    /** editRefusal(), for the post a screen has read already (null: a post not saved yet). */
+    public function entryEditRefusal(User $user, ?Entry $entry): ?string
+    {
+        return $this->editRefusalOf($user, $entry, ['post']);
+    }
+
     /**
      * Why the category (its ulid) a form holds now, not stored yet, takes no text of the writer, as a sentence:
      * outside the person's categories, gone, the legal documents', or in a section the plan does not give. Null:
