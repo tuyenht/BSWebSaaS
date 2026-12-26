@@ -208,7 +208,7 @@
             </x-slot:footer>
 
             @if ($notice !== '' && ! $atField)
-                <x-bs-admin::alert color="warning" icon="ri-error-warning" data-aw-notice>{{ $problem !== null && $problem['row'] === null ? $problem['text'] : $notice }}</x-bs-admin::alert>
+                <x-bs-admin::alert :color="$told ? 'success' : 'warning'" :icon="$told ? 'ri-checkbox-circle' : 'ri-error-warning'" :role="$told ? 'status' : 'alert'" data-aw-notice>{{ $problem !== null && $problem['row'] === null ? $problem['text'] : $notice }}</x-bs-admin::alert>
             @endif
             @include('admin::livewire.entries.partials.ai-writer.card')
             @if ($isBrief && $seoKind)

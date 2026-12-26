@@ -8,11 +8,13 @@ use App\Modules\Admin\Livewire\Concerns\ChecksAiDraft;
 use App\Modules\Admin\Livewire\Concerns\EditsAiPostBrief;
 use App\Modules\Admin\Livewire\Concerns\EditsAiPostOutline;
 use App\Modules\Admin\Livewire\Concerns\WritesAiPost;
+use App\Modules\Admin\Support\Ai\AiEntryRights;
 use App\Modules\Admin\Support\Ai\AiPostBriefForm;
 use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\Ai\AiPostDraftStatus;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Ai\AiWordsShort;
+use App\Modules\Admin\Support\Plans\AskToUpgrade;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
@@ -136,6 +138,10 @@ class AiPostWriter extends Component
     #[Locked]
     public string $notice = '';
 
+    /** Whether the notice says that something was done, not that it was refused. */
+    #[Locked]
+    public bool $told = false;
+
     /** @var array{field: string, text: string, row: string|null}|null the field the notice is about */
     #[Locked]
     public ?array $problem = null;
@@ -208,6 +214,17 @@ class AiPostWriter extends Component
         $this->step = 'brief';
         $this->refused($this->user());
         $this->seedTopic();
+    }
+
+    /** «Nhờ Chủ website nâng gói»: AskToUpgrade says who may ask, how often, and whether anybody was told. */
+    public function askForPlan(): void
+    {
+        if (! $this->shown || $this->asks || $this->refusal !== 'plan') {
+            return;
+        }
+        $answer = app(AskToUpgrade::class)->ask($this->user(), AiEntryRights::FEATURE);
+        $this->say($answer['say']);
+        $this->told = $answer['sent'];
     }
 
     /** A step of the head: back to one passed, or forward again to the draft that is there. */
@@ -697,6 +714,7 @@ class AiPostWriter extends Component
     private function say(string $notice): void
     {
         $this->notice = $notice;
+        $this->told = false;
         $this->problem = null;
     }
 
