@@ -59,6 +59,7 @@ use App\Modules\Admin\Livewire\Settings\PlanUsage;
 use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\Users\Index as MembersIndex;
+use App\Modules\Admin\Livewire\Websites\Create as NewWebsitePage;
 use App\Modules\Admin\Livewire\WorkflowSettings;
 use App\Modules\Admin\Models\Ai\AiModelChannel;
 use App\Modules\Admin\Models\Ai\AiTaskRoute;
@@ -168,8 +169,13 @@ use App\Modules\Shared\Ai\Writing\PostTone;
 use App\Modules\Shared\Ai\Writing\VoiceManner;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
+use App\Modules\Shared\Billing\TransferInstructions;
+use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Http\SafeHttp;
+use App\Modules\Shared\Sites\PaidWebsiteOrder;
+use App\Modules\Shared\Sites\PaidWebsiteRefused;
+use App\Modules\Shared\Sites\PaidWebsiteRun;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Models\ContactClickDaily;
@@ -987,6 +993,44 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     foreach ($open as $name => [$tab, $component]) {
         $swapIn($name, 'pricing-'.$tab, 'admin.platform.pricing.index', $component);
     }
+
+    // «Tạo website mới»: ordering not open, the details, the plans, the confirmation, a refusal, a run under way
+    // and the order to pay
+    $newDb = DB::connection('pgsql_admin');
+    $newClosed = $newDb->table('plans')->where('is_active', false)->pluck('id')->all();
+    $newOwnerWas = $newDb->table('tenants')->where('id', 1)->value('owner_user_id');
+    $newDb->table('tenants')->where('id', 1)->update(['owner_user_id' => $owner->id]);
+    $newPage = function (string $name) use ($owner, $dir): void {
+        $this->flushSession();
+        file_put_contents($dir.'/'.$name.'.html', (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/websites/new')->assertOk()->getContent());
+    };
+    $newPage('new-website-closed');
+    $newDb->table('plans')->whereIn('id', $newClosed)->update(['is_active' => true]);
+    $newDb->table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => 'checkout_enabled'], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn', 'BSW')->save();
+    $newPage('new-website-1');
+    $newOrder = new PaidWebsiteOrder(website: (string) Str::ulid(), name: 'Chi nhánh Đà Nẵng', address: 'chi-nhanh-da-nang.'.config('tenancy.primary_base'), order: (string) Str::ulid(),
+        code: 'K7M2QX9P', cycle: 'monthly', labels: ['Website doanh nghiệp'], netVnd: 299_000, vatVnd: 29_900, amountVnd: 328_900, expiresAt: now()->addDays(7)->toImmutable(), late: false,
+        transfer: new TransferInstructions('970436', '0123456789', 'Công ty TNHH Bảo Sơn', 328_900, 'BSW K7M2QX9P'), qrText: 'x', qrSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h3v3H0zM6 0h3v3H6zM0 6h3v3H0z"/></svg>');
+    foreach (['new-website-2' => null, 'new-website-3' => null, 'new-website-refused' => PaidWebsiteRun::FAILED, 'new-website-running' => PaidWebsiteRun::MAKING, 'new-website-pay' => PaidWebsiteRun::DONE] as $name => $state) {
+        $starter = Mockery::mock(PaidWebsiteStarter::class);
+        $starter->allows('waiting')->andReturnUsing(static fn ($user, ?string $order = null): ?PaidWebsiteOrder => $order === null ? null : $newOrder);
+        $newRun = new PaidWebsiteRun((string) Str::ulid(), $state ?? PaidWebsiteRun::WAITING, $newOrder->order, $state === PaidWebsiteRun::FAILED ? PaidWebsiteRefused::ERROR : null);
+        $starter->allows('start')->andReturn($newRun);
+        $starter->allows('run')->andReturn($newRun);
+        app()->instance(PaidWebsiteStarter::class, $starter);
+        $drawn = app(Tenancy::class)->enter(1, function () use ($owner, $name, $state): Testable {
+            $page = Livewire::actingAs($owner->fresh() ?? $owner)->test(NewWebsitePage::class)->set('name', 'Chi nhánh Đà Nẵng')->call('next');
+            $page = $name === 'new-website-2' ? $page : $page->call('next')->set('company', true);
+
+            return $state === null ? $page : $page->call('press');
+        });
+        $swapIn($name, 'new-website-1', 'admin.websites.create', $drawn);
+    }
+    app()->forgetInstance(PaidWebsiteStarter::class);
+    $newDb->table('plans')->whereIn('id', $newClosed)->update(['is_active' => false]);
+    $newDb->table('platform_settings')->where('group_name', 'billing')->whereIn('key', ['checkout_enabled', TransferAccount::KEY])->delete();
+    $newDb->table('tenants')->where('id', 1)->update(['owner_user_id' => $newOwnerWas]);
 
     // «Xác nhận tiền đã về»: nothing waiting, the queue (due in days, today, late), nothing found, a member who
     // only reads, then what waits for staff, each dialog with its refusals, and what a recorded payment did

@@ -101,6 +101,7 @@ use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
 use App\Modules\Admin\Livewire\WebsiteAppearanceSettings;
+use App\Modules\Admin\Livewire\Websites\Create as NewWebsite;
 use App\Modules\Admin\Livewire\WorkflowSettings;
 use App\Modules\Admin\Navigation\SettingsMenu;
 use App\Modules\Admin\Support\Leads\LeadExportTicket;
@@ -535,6 +536,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         // CustomerBillingPolicy themselves and tell a member without `billing.manage` whom to ask for it.
         Route::get('/settings/billing', BillingSettings::class)->name('admin.billing.index');
         Route::get('/settings/billing/orders/{code}', BillingOrder::class)->where('code', '[A-Za-z0-9]{6,16}')->name('admin.billing.order');
+        // «Tạo website mới»: the account owner orders a further website on a paid plan. No `can:` here: the page asks
+        // CustomerBillingPolicy and who the account owner is by itself, and tells anyone else whom to ask.
+        Route::get('/websites/new', NewWebsite::class)->name('admin.websites.new');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');
