@@ -840,6 +840,7 @@ it('rolls back and builds again', function (): void {
     } finally {
         $run('up');
         customPlanSetsUp();
+        eiWithdrawalMigrations('up');
     }
 
     $c = coCatalog();

@@ -218,6 +218,7 @@ it('shows what customers on the plan will see, the invitation deciding how a loc
 
     Livewire::actingAs(peStaff('billing'))->test(Edit::class, ['key' => $plan->key])
         ->assertSee(__('admin.plans_f_domains_see_none'))
+        ->assertSeeHtml('placeholder="'.__('admin.plans_value_never').'"')->assertDontSeeHtml('999.999.999')
         ->assertSee(__('admin.plans_f_workflow_off'))
         ->assertSee(__('admin.plans_preview_locked'))
         ->call('pick', 'workflow.editorial', 'on')

@@ -1,4 +1,5 @@
 @php
+    use App\Modules\Tenancy\Registry\FeatureRegistry;
     use Illuminate\Support\Js;
     use Illuminate\Support\Number;
 
@@ -225,7 +226,7 @@
                                         @php
                                             $price = $p['free'] || $p['price'] === 0 ? __('admin.psites.wz_plan_free')
                                                 : ($p['price'] === null ? null : __('admin.psites.wz_plan_price', ['price' => $num($p['price'])]));
-                                            $line = implode(' · ', array_filter([$price, __('admin.psites.wz_plan_sites', ['n' => $num($p['sites'])])]));
+                                            $line = implode(' · ', array_filter([$price, $p['sites'] >= FeatureRegistry::LIMIT_MAX ? __('admin.psites.wz_plan_sites_any') : __('admin.psites.wz_plan_sites', ['n' => $num($p['sites'])])]));
                                         @endphp
                                         <button type="button" role="radio" class="{{ $opt }} {{ ($newPlan === $p['key']) ? $optOn : $optOff }}" aria-checked="{{ $newPlan === $p['key'] ? 'true' : 'false' }}" wire:key="wz-plan-{{ $p['key'] }}" wire:click="pickPlan({{ Js::from($p['key']) }})">
                                             <span><b class="{{ $optName }}">{{ $p['name'] }}</b><span class="{{ $optSub }}">{{ $line }}</span></span>

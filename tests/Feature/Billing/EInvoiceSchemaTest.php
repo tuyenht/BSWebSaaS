@@ -598,6 +598,96 @@ it('keeps who issued an invoice, unless that account is gone', function (): void
         ->toBe(['issued_by' => null, 'status' => 'issued', 'number' => 1]);
 });
 
+it('records who withdrew a replacement or an adjustment, why and, by its own clock, when, and keeps the three', function (): void {
+    $staff = eiUser('Kế toán A');
+    $other = eiUser('Kế toán B');
+    $paid = eiCheckout();
+    $original = eiRequest($paid)();
+    eiUpdate($original, eiIssued(1))();
+    $id = eiRequest($paid, eiAdjustment($original))();
+    $withdraw = ['status' => 'failed', 'withdrawn_by' => $staff, 'withdrawn_reason' => 'Nhập nhầm'];
+
+    // with the person and the reason, in the move to failed, and never the app's own time
+    expect(eiMessage(eiUpdate($id, ['status' => 'failed', 'withdrawn_reason' => 'Nhập nhầm'])))->toContain('names who made it')
+        ->and(eiMessage(eiUpdate($id, ['status' => 'failed', 'withdrawn_by' => $staff])))->toContain('einvoices_withdrawn_check')
+        ->and(eiMessage(eiUpdate($id, [...$withdraw, 'withdrawn_reason' => " \n"])))->toContain('einvoices_withdrawn_reason_check')
+        ->and(eiFailure(eiUpdate($id, [...$withdraw, 'withdrawn_reason' => str_repeat('a', 501)])))->toBe('22001')
+        ->and(eiMessage(eiUpdate($id, ['withdrawn_by' => $staff, 'withdrawn_reason' => 'Nhập nhầm'])))->toContain('only when one is made')
+        ->and(eiMessage(eiUpdate($id, ['withdrawn_by' => $staff])))->toContain('keeps who withdrew it')
+        ->and(eiMessage(eiUpdate($id, ['status' => 'failed', 'withdrawn_at' => now()], admin: true)))->toContain('only when one is made')
+        ->and(eiFailure(eiUpdate($id, [...$withdraw, 'withdrawn_at' => now()])))->toBe('42501');
+    eiUpdate($id, [...$withdraw, 'withdrawn_at' => '2020-01-01 00:00:00+00'], admin: true)();
+    expect((array) DB::table('einvoices')->where('id', $id)->first(['status', 'withdrawn_by', 'withdrawn_reason']))->toBe($withdraw)
+        ->and(DB::scalar("select withdrawn_at between now() - interval '1 minute' and clock_timestamp() from einvoices where id = ?", [$id]))->toBeTrue();
+
+    // never changed after, by any writer, nor asked for again
+    $kept = function () use ($id, $other): void {
+        foreach ([['withdrawn_reason' => 'Khác'], ['withdrawn_reason' => null, 'withdrawn_at' => null], ['withdrawn_at' => now()]] as $change) {
+            expect(eiMessage(eiUpdate($id, $change, admin: true)))->toContain('only when one is made');
+        }
+        foreach ([$other, null] as $by) {
+            expect(eiMessage(eiUpdate($id, ['withdrawn_by' => $by])))->toContain('keeps who withdrew it');
+        }
+    };
+    $kept();
+    expect(eiMessage(eiUpdate($id, ['status' => 'requested'])))->toContain('was withdrawn, it is not asked for again');
+
+    // recorded as issued after all, it still says so; the person is cleared only once that account is gone
+    eiUpdate($id, eiIssued(2, ['issued_by' => $other]))();
+    $kept();
+    DB::connection('pgsql_admin')->table('users')->where('id', $staff)->delete();
+    expect((array) DB::table('einvoices')->where('id', $id)->first(['status', 'withdrawn_by', 'withdrawn_reason', 'issued_by']))
+        ->toBe(['status' => 'issued', 'withdrawn_by' => null, 'withdrawn_reason' => 'Nhập nhầm', 'issued_by' => $other]);
+});
+
+it('has no withdrawn original, none born withdrawn, and tells a withdrawal from an issuer\'s failure', function (): void {
+    $staff = eiUser('Kế toán A');
+    $paid = eiCheckout();
+    $original = eiRequest($paid)();
+    $said = ['withdrawn_by' => $staff, 'withdrawn_reason' => 'Nhập nhầm'];
+    expect(eiMessage(eiUpdate($original, ['status' => 'failed', ...$said])))->toContain('only when one is made')
+        ->and(eiMessage(eiRequest(eiCheckout(), $said)))->toContain('born not withdrawn')
+        ->and(eiMessage(eiRequest(eiCheckout(), ['withdrawn_at' => now()])))->toContain('born not withdrawn');
+    // the CHECK holds where the guard is switched off
+    $planted = fn () => DB::connection('pgsql_admin')->transaction(function ($admin) use ($original, $said): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('einvoices')->where('id', $original)->update(['withdrawn_at' => now(), ...$said]);
+    });
+    expect(eiMessage($planted))->toContain('einvoices_withdrawn_original_check');
+
+    eiUpdate($original, eiIssued(1))();
+    $id = eiRequest($paid, eiAdjustment($original))();
+    eiUpdate($id, ['status' => 'failed'])();
+    expect(DB::table('einvoices')->where('id', $id)->value('withdrawn_at'))->toBeNull()
+        ->and(eiMessage(eiUpdate($id, $said)))->toContain('only when one is made')                              // not claimed later
+        ->and(eiFailure(eiUpdate($id, ['status' => 'requested'])))->toBeNull();
+});
+
+it('takes the withdrawal back and adds it again over requests that failed before it', function (): void {
+    $staff = eiUser('Kế toán A');
+    $guard = fn (): string => (string) DB::connection('pgsql_admin')->scalar("select prosrc from pg_proc where proname = 'billing_einvoice_guard'");
+    $now = $guard();
+    $paid = eiCheckout();
+    $original = eiRequest($paid)();
+    eiUpdate($original, eiIssued(1))();
+    try {
+        eiWithdrawalMigrations('down');
+        // the body its own migration wrote, but for the indent of the file
+        $words = fn (string $text): string => (string) preg_replace('/\s+/', ' ', $text);
+        expect($words((string) file_get_contents(database_path('migrations/2123_01_01_000000_create_einvoices.php'))))->toContain($words($guard()))
+            ->and(DB::connection('pgsql_admin')->table('information_schema.columns')->where('table_name', 'einvoices')->where('column_name', 'like', 'withdrawn%')->count())->toBe(0);
+        $before = eiRequest($paid, eiAdjustment($original))();
+        eiUpdate($before, ['status' => 'failed'])();
+    } finally {
+        eiWithdrawalMigrations('up');
+    }
+    $id = eiRequest($paid, eiAdjustment($original))();
+    eiUpdate($id, ['status' => 'failed', 'withdrawn_by' => $staff, 'withdrawn_reason' => 'Nhập nhầm'])();
+    expect($guard())->toBe($now)
+        ->and(DB::table('einvoices')->whereNotNull('withdrawn_at')->pluck('id')->all())->toBe([$id])
+        ->and((int) DB::connection('pgsql_admin')->scalar("select count(*) from pg_constraint where conrelid = 'einvoices'::regclass and not convalidated"))->toBe(0);
+});
+
 it('adds the invoices of one checkout one after the other', function (): void {
     $paid = eiCheckout();
     $original = eiRequest($paid)();
@@ -684,6 +774,8 @@ it('lists the invoices to issue, requested then failed, oldest first, in index o
         ->and($plan)->not->toContain('Sort')                                                              // read in index order
         ->and($admin->table('pg_indexes')->where('tablename', 'einvoices')->orderBy('indexname')->pluck('indexdef', 'indexname')->all())->toBe([
             'einvoices_checkout_index' => 'CREATE INDEX einvoices_checkout_index ON public.einvoices USING btree (checkout_id, id)',
+            'einvoices_issued_index' => "CREATE INDEX einvoices_issued_index ON public.einvoices USING btree (issued_at DESC, id DESC) WHERE ((status)::text = 'issued'::text)",
+            'einvoices_issued_number_index' => "CREATE INDEX einvoices_issued_number_index ON public.einvoices USING btree (number) WHERE ((status)::text = 'issued'::text)",
             'einvoices_number_unique' => 'CREATE UNIQUE INDEX einvoices_number_unique ON public.einvoices USING btree (provider, series, number)',
             'einvoices_one_original' => "CREATE UNIQUE INDEX einvoices_one_original ON public.einvoices USING btree (checkout_id) WHERE ((kind)::text = 'original'::text)",
             'einvoices_one_replacement' => "CREATE UNIQUE INDEX einvoices_one_replacement ON public.einvoices USING btree (replaces_id) WHERE (((kind)::text = 'replacement'::text) AND ((status)::text <> 'failed'::text))",
@@ -692,6 +784,7 @@ it('lists the invoices to issue, requested then failed, oldest first, in index o
             'einvoices_queue_index' => "CREATE INDEX einvoices_queue_index ON public.einvoices USING btree (status DESC, created_at, id) WHERE ((status)::text = ANY ((ARRAY['requested'::character varying, 'failed'::character varying])::text[]))",
             'einvoices_replaces_index' => 'CREATE INDEX einvoices_replaces_index ON public.einvoices USING btree (replaces_id) WHERE (replaces_id IS NOT NULL)',
             'einvoices_ulid_unique' => 'CREATE UNIQUE INDEX einvoices_ulid_unique ON public.einvoices USING btree (ulid)',
+            'einvoices_withdrawn_index' => "CREATE INDEX einvoices_withdrawn_index ON public.einvoices USING btree (withdrawn_at DESC, id DESC) WHERE (((status)::text = 'failed'::text) AND (withdrawn_at IS NOT NULL))",
         ]);
 });
 
@@ -717,6 +810,7 @@ it('keeps a checkout while it has an invoice, and an invoice while another repla
         'corrected_by -> users' => 'n',
         'issued_by -> users' => 'n',
         'replaces_id -> einvoices' => 'r',
+        'withdrawn_by -> users' => 'n',
     ])
         ->and(eiFailure(fn () => $admin->table('billing_checkouts')->where('id', $paid)->delete()))->toBe('23503')
         ->and(eiFailure(fn () => $admin->table('einvoices')->where('id', $original)->delete()))->toBe('23503')
@@ -742,7 +836,7 @@ it('lets the app request and issue invoices, never delete one', function (): voi
             where grantee = 'app_user' and table_name = 'einvoices' and privilege_type = 'UPDATE' order by column_name
             SQL))->pluck('column_name')->all())->toBe([
             'buyer_snapshot', 'corrected_by', 'issued_at', 'issued_by', 'lookup_code', 'lookup_url', 'number', 'provider_ref', 'series',
-            'status', 'updated_at', 'xml_key',
+            'status', 'updated_at', 'withdrawn_by', 'withdrawn_reason', 'xml_key',
         ])
         ->and(collect($admin->select(<<<'SQL'
             select privilege_type from information_schema.table_privileges
@@ -794,6 +888,7 @@ it('rolls back and builds again', function (): void {
         expect($objects())->toBe([0, 0]);
     } finally {
         $run('up');
+        eiWithdrawalMigrations('up');
     }
 
     $paid = eiCheckout();

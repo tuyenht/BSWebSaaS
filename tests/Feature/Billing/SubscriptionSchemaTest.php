@@ -590,6 +590,7 @@ it('rolls back and builds again', function (): void {
     } finally {
         $run('up');
         customPlanSetsUp();
+        eiWithdrawalMigrations('up');
         // the columns added to subscriptions since, dropped with the table
         DB::setDefaultConnection('pgsql_admin');
         try {
