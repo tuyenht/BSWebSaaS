@@ -207,6 +207,21 @@ it('lets a library address decide over the id sent with it', function (): void {
     });
 });
 
+it('takes no contact icon drawn as an SVG into a text, by its id or its address', function (string $road): void {
+    [$icon, $address] = poIn(1, function (): array {
+        $icon = StorefrontCards::media('bieu-tuong');
+        $icon->update(['mime' => 'image/svg+xml']);
+
+        return [$icon, e(app(EntryProseBody::class)->editorUrl($icon->storage_key))];
+    });
+    foreach (['data-media-id="'.$icon->id.'"', 'src="'.$address.'"'] as $named) {
+        expect(poIn(1, fn (): array => app(EntryProseBody::class)->forStorage('<p>Ảnh</p><img '.$named.' alt="">')))->toMatchArray(['foreign' => 1]);
+    }
+
+    $result = poSave($road, '<p>Ảnh</p><img data-media-id="'.$icon->id.'" alt="">', $this->member);
+    expect($result['refused'])->toBeTrue()->and($result['stored'])->toBeIn([null, '<p>Cũ</p>']);
+})->with('save roads');
+
 it('counts each picture that is not this website\'s once', function (): void {
     poIn(1, function (): void {
         $html = '<img data-media-id="'.$this->own->id.'" alt=""><img data-media-id="'.$this->foreign.'" alt="">'

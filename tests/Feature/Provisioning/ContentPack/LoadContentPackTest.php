@@ -722,9 +722,10 @@ it('puts an SVG, which is only ever a contact icon, in no place of a pack: not t
     });
     cpCategoryFields($this->folder, ['cover' => ['media' => 'about'], 'description' => ['vi' => 'Tin tức của chúng tôi.']]);
 
+    [, $plan] = ContentPacks::run();
     [$exit, $output] = ContentPacks::load();
-    expect($exit)->toBe(0, $output)
-        ->and($output)->toContain('the image is left out.')->toContain('the category keeps its live picture.')
+    expect($plan)->toContain('the image is left out.')->toContain('the category keeps its live picture.')
+        ->and($exit)->toBe(0, $output)
         ->and(cpCategoryIntro($this->siteId)['cover'])->toBeNull();
     ContentPacks::in($this->siteId, function (): void {
         $home = Entry::query()->whereKey(SiteRoute::query()->where('path', '/')->value('entry_id'))->firstOrFail()->translationFor('vi');

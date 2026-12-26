@@ -38,7 +38,7 @@ it('takes the plain exports of common drawing tools', function (string $svg, arr
 </svg>', [100, 50]],
     'width and height only' => ['<svg xmlns="http://www.w3.org/2000/svg" width="64.4px" height="32"><desc>Biểu tượng &amp; tên</desc><path d="M0 0"/></svg>', [64, 32]],
     'keywords other tools write' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" zoomAndPan="magnify" baseProfile="tiny" shape-rendering="geometricPrecision" aria-hidden="true" focusable="false" aria-labelledby="t" overflow="visible" display="inline" visibility="visible" color-rendering="auto" image-rendering="auto" text-rendering="auto" color-interpolation="sRGB" aria-describedby="t" data-old_color="#fff">
-<title id="t">A</title><path d="M0 0" fill="" vector-effect="non-scaling-stroke"/><linearGradient id="g" spreadMethod="pad"/></svg>', [24, 24]],
+<title id="t">A</title><path d="M0 0" fill="" vector-effect="none"/><linearGradient id="g" spreadMethod="pad"/></svg>', [24, 24]],
     'gradients named in the language of the tool' => [svgiFile('<linearGradient id="未命名的渐变_5"/><linearGradient id="Màu_1"/><path d="M0 0" fill="url(#未命名的渐变_5)"/><path d="M0 0" fill="url(#Màu_1)" stroke="url(#Màu-2)"/>'), [24, 24]],
     'drawn ten times larger and scaled back, as tracing tools do' => ['<svg version="1.0" xmlns="http://www.w3.org/2000/svg" width="1280pt" height="640pt" viewBox="0 0 1280 640" preserveAspectRatio="xMidYMid meet"><g transform="translate(0,640) scale(0.1,-0.1)" fill="#000000" stroke="none"><path d="M6400 5120 c-352 -23 -651 -104 -950 -255 l12800 0z"/></g></svg>', [1280, 640]],
     'arcs with their flags against the next number' => [svgiFile('<path d="'.str_repeat('M2 2a2 2 0 012-2 2 2 0 1110.5 1A2 2 0 0114 2', 200).'"/>'), [24, 24]],
@@ -50,6 +50,15 @@ it('takes the plain exports of common drawing tools', function (string $svg, arr
     'a very small picture' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0.2 20"><path d="M0 0"/></svg>', [1, 20]],
     'a very large picture' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 9000"><path d="M0 0"/></svg>', [90, 4096]],
 ]);
+
+it('reads a file of nothing but spaces between two numbers at once', function (): void {
+    foreach (['transform="scale(1'.str_repeat(' ', 49_000).'x)"', 'd="M0 0A1'.str_repeat(' ', 49_000).'x"', 'transform="'.str_repeat(' ', 49_000).'x"', 'fill="'.str_repeat(' ', 49_000).'(x"',
+        'stroke-width="1'.str_repeat(' ', 49_000).'x"', 'transform="scale(1)'.str_repeat(' ', 49_000).'x"'] as $attribute) {
+        $from = hrtime(true);
+        SvgIconCheck::size(svgiFile("<path $attribute/>"));
+        expect((hrtime(true) - $from) / 1e6)->toBeLessThan(200);
+    }
+});
 
 it('refuses anything that is not on its lists', function (string $svg): void {
     expect(SvgIconCheck::size($svg))->toBeNull();
@@ -127,6 +136,14 @@ it('refuses anything that is not on its lists', function (string $svg): void {
         'rotate(1 1 1 1)', 'skewX()', 'skewY(1 1)', 'matrix(1 0 0 1 0)', 'matrix(1 0 0 1 0 0 0)', 'scaleX(1)', 'Scale(1)', 'scale(1px)', 'scale(1'] as $transform) {
         yield "transform $transform" => [svgiFile('<g transform="'.$transform.'"/>')];
     }
+    yield 'a skew near its limit after a tiny scale' => [svgiFile('<g transform="scale(1e-9)"><path transform="skewX(89.99999999)" d="M0 0h9v9z"/></g>')];
+    yield 'a skew by three quarters of a turn' => [svgiFile('<path transform="skewX(270)" d="M0 0h1"/>')];
+    yield 'a scale below what browsers keep' => [svgiFile('<path transform="scale(.71e-45)scale(1e15)scale(1e15)scale(1.4e15)" d="M0 0h1"/>')];
+    yield 'a line width left out at a great scale' => [svgiFile('<path transform="scale(24001)" d="M0 0h.1"/>')];
+    yield 'a skew over 80 degrees' => [svgiFile('<path transform="skewY(-81)" d="M0 0h1"/>')];
+    yield 'a shift hidden by tiny scales' => [svgiFile('<path transform="scale(1e-30)scale(1e-30)translate(9e38)" d="M0 0h1"/>')];
+    yield 'a drawing hidden by a tiny scale' => [svgiFile('<g transform="scale(1e-30)scale(1e30)"><path d="M0 0h1"/></g>')];
+    yield 'a line that ignores the scale' => [svgiFile('<path transform="scale(.000001)" vector-effect="non-scaling-stroke" stroke-width="900000" d="M0 0h1"/>')];
     yield 'matrices that stretch with a turn between' => [svgiFile('<path transform="'.str_repeat('matrix(.98 .98 .02 -.02 0 0)rotate(-45)', 45).'" d="M0 0H1"/>')];
     yield 'unknown transform' => [svgiFile('<g transform="calc(1)"/>')];
     yield 'web address in an id' => [svgiFile('<g id="https://evil.test"/>')];
@@ -184,6 +201,8 @@ it('refuses anything that is not on its lists', function (string $svg): void {
     }
     yield 'a thread for a view box' => ['<svg '.SVGI_NS.' width="24" height="24" viewBox="0 0 24 2401"><path d="M0 0"/></svg>'];
     yield 'a thread for a size' => ['<svg '.SVGI_NS.' width="1" height="1000000" viewBox="0 0 24 24" preserveAspectRatio="xMidYMid slice"><path d="M0 0"/></svg>'];
+    yield 'a thread in millimetres' => ['<svg '.SVGI_NS.' width="1mm" height="101mm" viewBox="0 0 24 24"><path d="M0 0"/></svg>'];
+    yield 'a size in two units' => ['<svg '.SVGI_NS.' width="24" height="24in" viewBox="0 0 24 24"><path d="M0 0"/></svg>'];
     yield 'no size' => ['<svg '.SVGI_NS.'><path d="M0 0"/></svg>'];
     yield 'width only' => ['<svg '.SVGI_NS.' width="24"><path d="M0 0"/></svg>'];
     yield 'nothing wide beside a view box' => [svgiFile(root: 'width="0" height="24"')];
@@ -211,14 +230,26 @@ it('holds the limits of the drawing exactly: how far a shape reaches, and what c
         ->and($takes('<g transform="scale(100)"><path transform="scale(-2 1)" d="M0 0H-120"/></g>'))->toBeTrue()
         ->and($takes('<g transform="scale(100)"><path transform="scale(-2 1)" d="M0 0H-121"/></g>'))->toBeFalse();
 
+    // a long picture is enlarged where it fills a square: by the ratio of its size, and by that of its view box
+    $long = static fn (string $size, string $box, string $to): bool => SvgIconCheck::size('<svg '.SVGI_NS." $size viewBox=\"0 0 $box\"><path d=\"M0 0H$to\"/></svg>") !== null;
+    expect($long('width="1cm" height="10cm"', '24 24', '2400'))->toBeTrue()->and($long('width="1cm" height="10cm"', '24 24', '2401'))->toBeFalse()
+        ->and($long('', '240 24', '2400'))->toBeTrue()->and($long('', '24 240', '2401'))->toBeFalse()
+        ->and($long('width="10" height="1"', '240 24', '240'))->toBeTrue()->and($long('width="10" height="1"', '240 24', '241'))->toBeFalse();
+
     $clip = static fn (string $inside): string => '<clipPath id="a">'.$inside.'</clipPath>';
     $path = static fn (int $length): string => '<path d="'.str_pad('M0 0', $length).'"/>';
-    expect($takes($clip(str_repeat('<circle r="1"/>', 25)).$clip(str_repeat('<circle r="1"/>', 25))))->toBeTrue()
-        ->and($takes($clip(str_repeat('<circle r="1"/>', 25)).$clip(str_repeat('<circle r="1"/>', 26))))->toBeFalse()
+    expect($takes(str_repeat($clip('<circle r="1"/>'), 50)))->toBeTrue()
+        ->and($takes(str_repeat($clip('<circle r="1"/>'), 51)))->toBeFalse()
+        // two shapes in one clip path are joined, at a cost that has no measure
+        ->and($takes($clip('<circle r="1"/><circle r="1"/>')))->toBeFalse()
+        ->and($takes($clip('<g><circle r="1"/><circle r="1"/></g>')))->toBeFalse()
         ->and($takes($clip($path(2_000)).$clip('<g>'.$path(2_000).'</g>')))->toBeTrue()
         ->and($takes($clip($path(2_000)).$clip('<g>'.$path(2_001).'</g>')))->toBeFalse()
-        ->and($takes($clip('<circle r="1"/>').str_repeat('<g clip-path="url(#a)"/>', 100)))->toBeTrue()
-        ->and($takes($clip('<circle r="1"/>').str_repeat('<g clip-path="url(#a)"/>', 101)))->toBeFalse()
+        // one shape counts for 40 beside its characters: 500 uses of it, or 5 of 4,000 characters less that
+        ->and($takes($clip('<circle r="1"/>').str_repeat('<g clip-path="url(#a)"/>', 500)))->toBeTrue()
+        ->and($takes($clip('<circle r="1"/>').str_repeat('<g clip-path="url(#a)"/>', 501)))->toBeFalse()
+        ->and($takes($clip('<path d="'.str_pad('M0 0', 3_960, 'h1').'"/>').str_repeat('<g clip-path="url(#a)"/>', 5)))->toBeTrue()
+        ->and($takes($clip('<path d="'.str_pad('M0 0', 3_960, 'h1').'"/>').str_repeat('<g clip-path="url(#a)"/>', 6)))->toBeFalse()
         ->and($takes($clip('<polygon points="'.str_repeat('1 ', 2_001).'"/>')))->toBeFalse();
 });
 

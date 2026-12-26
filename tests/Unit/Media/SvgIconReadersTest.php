@@ -25,7 +25,6 @@ it('takes a picture through the rule that leaves SVG out, on every screen and in
         'Modules/Admin/Livewire/EmailSettings.php' => 1, // the stored logo
         'Modules/Admin/Livewire/SeoSettings.php' => 1, // the stored share image
         'Modules/Admin/Livewire/WebsiteAppearanceSettings.php' => 1, // the stored brand images
-        'Modules/Admin/Support/Settings/BranchList.php' => 1, // the stored branch pictures
         'Modules/Media/Models/Media.php' => 1, // the rule itself
         'Modules/Provisioning/ContentPack/Planner.php' => 2, // what the website holds now
     ]);

@@ -245,7 +245,7 @@ final class BranchList
     private static function visibleImages(array $ids): array
     {
         $visible = [];
-        foreach (Media::withTrashed()->whereIn('id', array_values(array_unique($ids)))->where('mime', 'like', 'image/%')->pluck('id') as $id) {
+        foreach (Media::withTrashed()->whereIn('id', array_values(array_unique($ids)))->pictures()->pluck('id') as $id) {
             $visible[] = Cast::int($id);
         }
 
