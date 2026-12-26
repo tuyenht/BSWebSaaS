@@ -39,10 +39,16 @@ use Illuminate\Support\Str;
  * the posts: those the rarest word names, or, when every word is too common to start from (SearchContext::GATHER) or
  * none is typed, the newest SearchContext::SCAN the member may learn from. What the member may see is asked before that
  * bound, so nobody else's newer posts use it up; a title of common words alone on a post older than those is not
- * found. It reads the bodies of the few posts it gives, to count their words.
+ * found. It reads the bodies of the few posts it gives, to count their words. Going on from the last post shown costs
+ * one statement more, which reads that post by the same rules: the bound then counts from it, and one that is no such
+ * post any more ends the list.
+ *
+ * gone() is the one read of posts that may not be learned from: why, for those a website named before, and the title
+ * for a member who sees that post in the list of posts or in its Trash.
  *
  * @phpstan-type Choice array{ulid: string, title: string, near: bool}
  * @phpstan-type Post array{ulid: string, title: string, words: int, at: string, text: string}
+ * @phpstan-type Gone array{reason: 'taken_off'|'deleted'|'closed'|'unseen', title: string}
  */
 final readonly class AiVoiceSamples
 {
@@ -65,6 +71,9 @@ final readonly class AiVoiceSamples
         and (e.published_at is null or e.published_at <= now()) and (e.expires_at is null or e.expires_at > now())
         and not exists (select 1 from entry_taxonomies filed where filed.site_id = e.site_id and filed.entry_id = e.id
             and filed.position = 0 and filed.taxonomy_id = any (array(select id from closed)))";
+
+    /** The post `e` is in one of the member's own categories. */
+    private const string OWN = 'exists (select 1 from entry_taxonomies own where own.site_id = ? and own.entry_id = e.id and own.position = 0 and own.taxonomy_id = any (?::bigint[]))';
 
     public function __construct(
         private CurrentSite $site,
@@ -183,12 +192,56 @@ final readonly class AiVoiceSamples
     }
 
     /**
+     * Why those of $ulids (AiSiteVoice::SOURCES at most) that may not be learned from may not, by ulid: `unseen`, the
+     * member may see no posts at all; `closed`, they may not open it where it is now; `deleted`, also for one this
+     * website does not have; else `taken_off`. The title is '' unless the member sees that post in the list of posts, or, deleted, in its Trash.
+     *
+     * @param  list<string>  $ulids
+     * @return array<string, Gone>
+     */
+    public function gone(User $user, string $locale, array $ulids): array
+    {
+        [$named, $names] = self::named('e.ulid', $ulids, AiSiteVoice::SOURCES);
+        if ($names === []) {
+            return [];
+        }
+        if (! $user->can('entries.view')) {
+            return array_fill_keys($names, ['reason' => 'unseen', 'title' => '']);
+        }
+        $gone = array_fill_keys($names, ['reason' => 'deleted', 'title' => '']);
+        $closed = $this->closed($user);
+        $own = $this->own($user);
+        foreach (DB::select(
+            "{$closed['with']} select e.ulid, e.author_id, t.title, case when e.deleted_at is null then 0 else 1 end as deleted,
+                case when exists (select 1 from entry_taxonomies filed where filed.site_id = e.site_id and filed.entry_id = e.id
+                    and filed.position = 0 and filed.taxonomy_id = any (array(select id from closed)))".($own === [] ? '' : ' or not '.self::OWN)." then 1 else 0 end as shut
+            from entries e left join entry_translations t on t.site_id = e.site_id and t.entry_id = e.id and t.locale = ?
+            where e.site_id = ? and e.type = 'post' and {$named}",
+            [...$closed['bindings'], ...$own, $locale, $this->site->id(), ...$names],
+        ) as $row) {
+            $row = (array) $row;
+            $deleted = Cast::int($row['deleted'] ?? null) === 1;
+            $reason = match (true) {
+                Cast::int($row['shut'] ?? null) === 1 => 'closed',
+                $deleted => 'deleted',
+                default => 'taken_off',
+            };
+            // the Trash: everyone's for who may remove any post, their own for who may remove only theirs
+            $seen = $reason !== 'closed' && (! $deleted || $user->can('entries.delete.any')
+                || ($user->can('entries.delete.own') && Cast::int($row['author_id'] ?? null) === (int) $user->id));
+            $gone[Cast::string($row['ulid'] ?? null)] = ['reason' => $reason, 'title' => $seen ? Cast::string($row['title'] ?? null) : ''];
+        }
+
+        return $gone;
+    }
+
+    /**
      * The posts to choose from, newest first: FOUND at most, and whether there are more. Each of the first WORDS words
-     * of $query has to begin a word of the title.
+     * of $query has to begin a word of the title. $after, the ulid of the last post shown: those that come after it.
      *
      * @return array{posts: list<Post>, more: bool}
      */
-    public function search(User $user, string $locale, string $query): array
+    public function search(User $user, string $locale, string $query, string $after = ''): array
     {
         $none = ['posts' => [], 'more' => false];
         $words = array_slice(SiteSearchWords::sequence($query), 0, self::WORDS);
@@ -197,6 +250,17 @@ final readonly class AiVoiceSamples
             return $none;
         }
         $site = $this->site->id();
+        [$next, $from] = ['', []];
+        if ($after !== '') {
+            $last = array_values($this->read($user, $locale, [$after], 'e.ulid, e.id, e.published_at'))[0] ?? null;
+            if ($last === null) {
+                return $none;
+            }
+            [$next, $from] = ($last['published_at'] ?? null) === null
+                ? [' and e.published_at is null and e.id < ?', [$last['id'] ?? 0]]
+                : [' and (e.published_at < ?::timestamptz or (e.published_at = ?::timestamptz and e.id < ?) or e.published_at is null)',
+                    [$last['published_at'], $last['published_at'], $last['id'] ?? 0]];
+        }
         $counts = $this->counts($words, $site, $locale);
         if ($counts !== [] && min($counts) === 0) {
             return $none;
@@ -223,11 +287,11 @@ final readonly class AiVoiceSamples
             "{$open['with']} select e.ulid, e.title, e.published_at, e.body from (
                 select e.id, e.ulid, e.published_at, t.title, t.body
                 from entries e join entry_translations t on t.site_id = e.site_id and t.entry_id = e.id and t.locale = ?
-                where e.site_id = ?{$named} and {$open['where']}
+                where e.site_id = ?{$named}{$next} and {$open['where']}
                 order by e.published_at desc nulls last, e.id desc limit ?
             ) e{$titled}
             order by e.published_at desc nulls last, e.id desc limit ?",
-            [...$open['closed'], $locale, $site, ...$names, ...$open['own'], SearchContext::SCAN, ...$holds, self::FOUND + 1],
+            [...$open['closed'], $locale, $site, ...$names, ...$from, ...$open['own'], SearchContext::SCAN, ...$holds, self::FOUND + 1],
         );
         $posts = array_map(fn (mixed $row): array => $this->post((array) $row), array_slice(array_values($rows), 0, self::FOUND));
 
@@ -306,9 +370,8 @@ final readonly class AiVoiceSamples
     }
 
     /**
-     * What every read asks: `with` names the categories closed to the member (`closed`: those of the sections, with
-     * what lies under them, the website's tree read once as in SectionResolver::categoriesIn()), `where` is the
-     * condition on the post `e` and its text `t`; `closed` and `own` are their bindings. Null for a member who may see
+     * What every read asks: `with` names the categories closed to the member (closed()), `where` is the condition on
+     * the post `e` and its text `t`; `closed` and `own` are their bindings. Null for a member who may see
      * no list of posts and for a language visitors cannot open. A post in no section is a plain post: `entries.view`
      * answers for it.
      *
@@ -319,12 +382,42 @@ final readonly class AiVoiceSamples
         if (! $user->can('entries.view') || ! $this->locales->isPublic($locale)) {
             return null;
         }
+        $closed = $this->closed($user);
+        $own = $this->own($user);
+
+        return [
+            'with' => $closed['with'],
+            'closed' => $closed['bindings'],
+            'where' => self::LIVE." and t.status = 'published'".($own === [] ? '' : ' and '.self::OWN),
+            'own' => $own,
+        ];
+    }
+
+    /**
+     * What OWN is asked with; empty for a member limited to no category.
+     *
+     * @return list<int|string>
+     */
+    private function own(User $user): array
+    {
+        $allowed = $this->scopes->allowedTaxonomyIds($user);
+
+        return $allowed === null ? [] : [$this->site->id(), '{'.implode(',', $allowed).'}'];
+    }
+
+    /**
+     * The categories closed to the member as `closed`: those of the sections, with what lies under them, the website's
+     * tree read once as in SectionResolver::categoriesIn().
+     *
+     * @return array{with: string, bindings: list<int|string>}
+     */
+    private function closed(User $user): array
+    {
         $prefixes = array_values(array_filter(
             array_unique(array_filter(array_column(ModuleCatalog::all(), 'permission_prefix'), is_string(...))),
             static fn (string $prefix): bool => $user->can($prefix.'.view'),
         ));
         $site = $this->site->id();
-        $allowed = $this->scopes->allowedTaxonomyIds($user);
 
         return [
             'with' => 'with recursive tree as materialized (
@@ -338,15 +431,12 @@ final readonly class AiVoiceSamples
                     select below.id from closed join tree below on below.parent_id = closed.id
                         where not exists (select 1 from content_section_categories own where own.site_id = ? and own.taxonomy_id = below.id)
                 )',
-            'closed' => [
+            'bindings' => [
                 $site, $site,
                 json_encode([LegalDocumentSection::KEY, ...$this->plan->closedSections()], JSON_THROW_ON_ERROR),
                 json_encode($prefixes, JSON_THROW_ON_ERROR),
                 $site,
             ],
-            'where' => self::LIVE." and t.status = 'published'".($allowed === null ? ''
-                : ' and exists (select 1 from entry_taxonomies own where own.site_id = ? and own.entry_id = e.id and own.position = 0 and own.taxonomy_id = any (?::bigint[]))'),
-            'own' => $allowed === null ? [] : [$site, '{'.implode(',', $allowed).'}'],
         ];
     }
 

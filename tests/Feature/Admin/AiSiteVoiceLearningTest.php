@@ -770,7 +770,7 @@ it('tells the screen how the manner stands', function (): void {
         ->and($state()['message'])->toContain('AI viết theo giọng mặc định')->not->toContain('văn phong cũ');
 
     svlOn(fn () => Entry::query()->where('ulid', $one)->firstOrFail()->update(['status' => 'draft']));
-    expect($state()['sources'][0])->toBe(['ulid' => $one, 'title' => '', 'words' => 0, 'day' => '', 'usable' => false, 'long' => false]);
+    expect($state()['sources'][0])->toBe(['ulid' => $one, 'title' => 'Bài một', 'words' => 0, 'day' => '', 'usable' => false, 'long' => false, 'gone' => 'taken_off']);
 });
 
 it('has a sentence for every code in every language', function (string $locale): void {

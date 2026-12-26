@@ -3,6 +3,7 @@
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Livewire\Livewire;
 
 /*
@@ -31,7 +32,10 @@ function udAdmin(): User
     return $admin->fresh();
 }
 
-it('renders the dialog on a section that passes its change count, named after that section', function (string $path, string $label): void {
+it('renders the dialog on a section that passes its change count, named after that section', function (string $path, string $label, ?Closure $given = null): void {
+    if ($given instanceof Closure) {
+        $given();
+    }
     $html = $this->actingAs(udAdmin())->get('http://a.test'.$path)->assertOk()
         ->assertSee('data-bs-lazy="bsUnsaved"', false)
         ->assertSee('data-unsaved-count="0"', false)
@@ -55,6 +59,10 @@ it('renders the dialog on a section that passes its change count, named after th
     'integrations' => ['/admin/settings/integrations', 'Tích hợp & Theo dõi'],
     'admin panel appearance' => ['/admin/settings/admin-ui', 'Giao diện trang quản trị'],
     'catalog' => ['/admin/settings/catalog', 'Sản phẩm'],
+    // with something stored the page is there whether AI may write or not
+    'brand writing style' => ['/admin/settings/ai-voice', 'Văn phong thương hiệu', fn () => app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(
+        ['group_name' => 'ai', 'key' => 'voice', 'value' => ['on' => true, 'notes' => ['Câu ngắn.'], 'from' => []]],
+    ))],
     'email' => ['/admin/settings/email', 'Email'],
     'quick sign-in' => ['/admin/settings/social', 'Đăng nhập nhanh'],
 ]);
