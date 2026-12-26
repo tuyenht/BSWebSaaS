@@ -48,6 +48,9 @@ final class PaidWebsiteRefused extends RuntimeException
 
     public const string PLAN_NOT_ON_SALE = 'plan_not_on_sale';
 
+    /** The plan the customer put together cannot be sold as it is. */
+    public const string COMPOSITION = 'composition';
+
     /** The price is no longer the one shown. */
     public const string TOTAL_CHANGED = 'total_changed';
 
@@ -63,8 +66,8 @@ final class PaidWebsiteRefused extends RuntimeException
     /** @var list<string> */
     public const array REASONS = [
         self::SUPPORT_SESSION, self::NOT_ALLOWED, self::OWNER_ONLY, self::NO_OWNER, self::CHECKOUT_OFF, self::WAITING, self::OVER_LIMIT,
-        self::RUNNING, self::DETAILS, self::ADDRESS_INVALID, self::ADDRESS_TAKEN, self::PLAN_NOT_ON_SALE, self::TOTAL_CHANGED,
-        self::BUYER, self::UNAVAILABLE, self::ERROR,
+        self::RUNNING, self::DETAILS, self::ADDRESS_INVALID, self::ADDRESS_TAKEN, self::PLAN_NOT_ON_SALE, self::COMPOSITION,
+        self::TOTAL_CHANGED, self::BUYER, self::UNAVAILABLE, self::ERROR,
     ];
 
     public function __construct(public readonly string $reason, ?Throwable $previous = null)

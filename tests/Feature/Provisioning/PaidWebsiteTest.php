@@ -442,6 +442,134 @@ describe('the press', function (): void {
     });
 });
 
+/** News and services on a website of several pages: no ready plan. */
+const PW_COMPOSED = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1];
+
+/**
+ * A press for a plan the customer put together, at $shown or at its total now.
+ *
+ * @param  array<array-key, mixed>  $features
+ * @return array<string, mixed>
+ */
+function pwComposed(array $features = PW_COMPOSED, ?int $shown = null): array
+{
+    return ['planCode' => '', 'composition' => $features,
+        'shownVnd' => $shown ?? app(QuoteSiteComposition::class)->composition($features)->totals['amount']];
+}
+
+describe('a plan the customer put together', function (): void {
+    it('is one of the two, and paid by the month', function (array $with, string $reason): void {
+        expect(fn () => pwWebsite($with))->toThrow(PaidWebsiteRefused::class, $reason);
+    })->with([
+        'beside a ready plan' => [['composition' => PW_COMPOSED], PaidWebsiteRefused::COMPOSITION],
+        'for a year' => [['planCode' => '', 'composition' => PW_COMPOSED, 'cycle' => 'yearly'], PaidWebsiteRefused::COMPOSITION],
+        'neither' => [['planCode' => ''], PaidWebsiteRefused::PLAN_NOT_ON_SALE],
+    ]);
+
+    it('is ordered at the total shown, as the custom plan with its features', function (): void {
+        $run = pwPress($this->owner, pwComposed())->ulid;
+        expect(pwJob($run)->composition)->toBe(PW_COMPOSED)->and(pwJob($run)->planCode)->toBe('');
+        pwWork(pwJob($run));
+
+        $order = pwRead($this->owner, $run)?->order;
+        $row = DB::table('billing_checkouts')->where('ulid', $order)->first();
+        $plan = DB::table('subscriptions as s')->join('billing_items as i', 'i.id', '=', 's.item_id')->where('s.site_id', pwSite()?->id)->get(['s.status', 'i.code', 'i.is_composition']);
+        // 377 000 less 5 % for two tasks, down to 349 000, and 10 % tax
+        expect((int) $row?->amount_vnd)->toBe(383_900)
+            ->and($row?->status)->toBe('open')
+            ->and($plan)->toHaveCount(1)
+            ->and($plan[0]->is_composition)->toBeTrue()
+            ->and($plan[0]->status)->toBe('pending')
+            ->and(DB::table('billing_checkout_lines as l')->join('billing_items as i', 'i.id', '=', 'l.item_id')->where('l.checkout_id', $row?->id)->orderBy('i.code')->pluck('l.quantity', 'i.code')->all())
+            ->toBe(PW_COMPOSED)
+            ->and(pwWaiting($this->owner)?->amountVnd)->toBe(383_900);
+    });
+
+    it('is ordered as the ready plan when it is exactly one', function (): void {
+        $run = pwPress($this->owner, pwComposed([...PW_COMPOSED, 'feature.proj' => 1], pwTotal()))->ulid;
+        pwWork(pwJob($run));
+
+        pwExpectOneOfEach((string) pwRead($this->owner, $run)?->order);
+        expect(DB::table('subscriptions as s')->join('billing_items as i', 'i.id', '=', 's.item_id')->where('s.site_id', pwSite()?->id)->pluck('i.code')->all())->toBe(['plan.biz']);
+    });
+
+    it('is refused in words when it cannot be sold as asked', function (array $features): void {
+        expect(pwRefusal($this->owner, pwComposed($features, 383_900)))->toBe(PaidWebsiteRefused::COMPOSITION);
+        Queue::assertNotPushed(MakePaidWebsite::class);
+    })->with([
+        'an unknown code' => [['feature.intro' => 1, 'feature.nope' => 1]],
+        'a plan among the features' => [['feature.intro' => 1, 'plan.biz' => 1]],
+        'a list, not codes' => [['feature.intro', 'feature.news']],
+        'one in every plan already' => [['feature.intro' => 1, 'feature.seo' => 1]],
+        'one not sold yet' => [['feature.intro' => 1, 'feature.vb' => 1]],
+        'more than an order takes' => [['feature.intro' => 1, 'feature.lang' => 21]],
+        'more than there is use for' => [['feature.intro' => 1, 'feature.news' => 2]],
+        'none' => [['feature.intro' => 1, 'feature.news' => 0]],
+        'less than none' => [['feature.intro' => 1, 'feature.lang' => -1]],
+        'a number as text' => [['feature.intro' => 1, 'feature.news' => '1']],
+        'a list as a quantity' => [['feature.intro' => 1, 'feature.news' => [1]]],
+        'no website base' => [['feature.news' => 1]],
+        'two bases' => [['feature.intro' => 1, 'feature.lp' => 1]],
+        'one page with what needs several' => [['feature.lp' => 1, 'feature.news' => 1]],
+    ]);
+
+    it('is refused at another total, and while the catalog has no custom plan', function (): void {
+        $composed = pwComposed();
+        expect(pwRefusal($this->owner, pwComposed(shown: 383_899)))->toBe(PaidWebsiteRefused::TOTAL_CHANGED);
+
+        $custom = DB::connection('pgsql_admin')->table('billing_items')->where('is_composition', true);
+        $custom->delete();
+        expect(pwRefusal($this->owner, $composed))->toBe(PaidWebsiteRefused::COMPOSITION)
+            ->and(pwRefusal($this->owner, pwComposed([...PW_COMPOSED, 'feature.proj' => 1])))->toBeNull();
+    });
+
+    it('is asked again by the job, which makes nothing at another price or for a feature sold no more', function (Closure $change, string $reason): void {
+        $run = pwPress($this->owner, pwComposed())->ulid;
+        $change();
+        pwWork(pwJob($run));
+
+        expect(pwRead($this->owner, $run))->toEqual(new PaidWebsiteRun($run, PaidWebsiteRun::FAILED, null, $reason))
+            ->and(pwSite())->toBeNull();
+    })->with([
+        'another price' => [fn () => DB::connection('pgsql_admin')->table('billing_item_prices')->insert([
+            'item_id' => DB::table('billing_items')->where('code', 'feature.news')->value('id'),
+            'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 199_000, 'apply_to' => 'renewal',
+        ]), PaidWebsiteRefused::TOTAL_CHANGED],
+        'sold no more' => [fn () => DB::connection('pgsql_admin')->table('billing_items')->where('code', 'feature.news')->update(['is_sold' => false]), PaidWebsiteRefused::COMPOSITION],
+    ]);
+
+    it('gives the same run whatever the order it was put together in, and refuses another composition meanwhile', function (): void {
+        $first = pwPress($this->owner, pwComposed());
+
+        expect(pwPress($this->owner, pwComposed(array_reverse(PW_COMPOSED, true)))->ulid)->toBe($first->ulid)
+            // same total asked, other features
+            ->and(pwRefusal($this->owner, pwComposed(['feature.intro' => 1, 'feature.news' => 1, 'feature.proj' => 1])))->toBe(PaidWebsiteRefused::RUNNING)
+            ->and(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::RUNNING);
+        Queue::assertPushed(MakePaidWebsite::class, 1);
+    });
+
+    it('is refused to a member who is not the owner, and in a support session', function (): void {
+        expect(pwRefusal(blockLibraryUser(1, 'payer', ['billing.manage']), pwComposed()))->toBe(PaidWebsiteRefused::OWNER_ONLY);
+        pwSupport($this->owner);
+        expect(pwRefusal($this->owner, pwComposed()))->toBe(PaidWebsiteRefused::SUPPORT_SESSION);
+        Queue::assertNotPushed(MakePaidWebsite::class);
+    });
+
+    it('leaves a job queued before plans were put together a ready plan\'s', function (): void {
+        $run = pwPress($this->owner)->ulid;
+        $written = serialize(pwJob($run));
+        $old = preg_replace_callback('/^O:(\d+):"([^"]+)":(\d+):/', fn (array $m): string => 'O:'.$m[1].':"'.$m[2].'":'.((int) $m[3] - 1).':',
+            str_replace('s:11:"composition";a:0:{}', '', $written));
+        expect($old)->not->toContain('composition');
+
+        $job = unserialize((string) $old);
+        assert($job instanceof MakePaidWebsite);
+        expect($job->composition)->toBe([]);
+        pwWork($job);
+        pwExpectOneOfEach((string) pwRead($this->owner, $run)?->order);
+    });
+});
+
 describe('the run', function (): void {
     it('is told only to those who may read what its customer pays', function (): void {
         $other = pwOtherOwner();
@@ -1078,4 +1206,14 @@ it('refuses an order at another total than the one shown, leaving nothing', func
     expect(fn () => $open(pwTotal() + 1))->toThrow(CheckoutRefused::class, CheckoutRefused::TOTAL_CHANGED)
         ->and(DB::table('subscriptions')->count() + DB::table('billing_checkouts')->count())->toBe(0)
         ->and($open(pwTotal())->amountVnd)->toBe(pwTotal());
+});
+
+it('refuses the order of a plan put together at another total than the one shown, leaving nothing', function (): void {
+    DB::table('billing_accounts')->insert(['tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => PW_CUSTOMER, 'buyer_kind' => 'person',
+        'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test']);
+    $open = fn (int $shown) => app(OpenCheckout::class)->composition($this->owner, 'SITEA000000000000000000001', PW_COMPOSED, null, 'monthly', 'https://a.test/admin', shownVnd: $shown);
+
+    expect(fn () => $open(383_901))->toThrow(CheckoutRefused::class, CheckoutRefused::TOTAL_CHANGED)
+        ->and(DB::table('subscriptions')->count() + DB::table('billing_checkouts')->count())->toBe(0)
+        ->and($open(383_900)->amountVnd)->toBe(383_900);
 });

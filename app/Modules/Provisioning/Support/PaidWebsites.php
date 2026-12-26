@@ -96,7 +96,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             throw new PaidWebsiteRefused(PaidWebsiteRefused::DETAILS);
         }
         $hostname = self::hostname($website->hostname);
-        $this->price->assertShown($website->planCode, $website->cycle, $website->shownVnd);
+        $this->price->assertShown($website->planCode, $website->cycle, $website->shownVnd, $website->composition);
         SaveBillingAccount::buyer($customer['ulid'], $website->buyer);
 
         $lock = Cache::lock('paid-website:press:'.$customer['ulid'], 15);
@@ -180,7 +180,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     {
         // a keyed digest: the invoice details never reach the record, and cannot be guessed from it
         $asked = hash_hmac('sha256', json_encode([$actor->getKey(), $name, $hostname, $website->locale, $website->planCode, $website->cycle,
-            $website->shownVnd, $website->buyer], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
+            $website->shownVnd, $website->buyer, ...($website->composition === [] ? [] : [$website->composition])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
 
         $before = $this->runs->current($customer['ulid']);
         $site = $this->unpaid($customer['id'], $hostname);
@@ -231,6 +231,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             shownVnd: $website->shownVnd,
             buyer: $website->buyer,
             language: app()->getLocale(),
+            composition: $website->composition,
         );
         $this->runs->start($run, $customer['ulid'], $job->site, $hostname, $asked);
         DB::afterRollBack(fn () => $this->runs->undo($customer['ulid'], $run, $before['run'] ?? null));

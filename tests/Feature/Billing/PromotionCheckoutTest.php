@@ -264,6 +264,17 @@ it('refuses a code that would sell a plan below its AI cost, or whose AI cost is
     Log::shouldHaveReceived('warning')->once();
 });
 
+it('compares the total a buyer was shown for a custom plan after the promotion', function (): void {
+    pcoPromotion(benefits: [['item' => null, 'percent_bp' => 2_000]]);
+    $staff = pcoStaff();
+    $open = fn (int $shown): OpenedCheckout => app(OpenCheckout::class)->composition($staff, PCO_SITE, PCO_FEATURES, null, 'monthly', PCO_RETURN, promotionCode: 'CHAOHE', shownVnd: $shown);
+
+    // 349 000 less 69 800, and 10 % tax; the total before the promotion is not what was shown
+    expect(fn () => $open(383_900))->toThrow(CheckoutRefused::class, CheckoutRefused::TOTAL_CHANGED)
+        ->and(DB::table('billing_checkouts')->count())->toBe(0)
+        ->and($open(307_120)->amountVnd)->toBe(307_120);
+});
+
 it('discounts a custom plan once over all its features, holds them undiscounted, and renews them at the full price', function (): void {
     $promotion = pcoPromotion(benefits: [['item' => null, 'percent_bp' => 2_000]]);
     $staff = pcoStaff();
