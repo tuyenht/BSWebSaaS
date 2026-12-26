@@ -130,8 +130,10 @@ trait ChecksAiDraft
         if ($answer['ok']) {
             $this->leftOut = [];
             $this->unapplied = '';
-        } elseif ($answer['code'] === 'unapplied') {
-            $this->bring();
+        } elseif ($answer['code'] === 'unapplied' && $this->bring()) {
+            $this->say(Cast::string(__('entries.ai_check.fixed_now')));
+
+            return;
         }
         $this->say($answer['ok'] ? '' : AiDraftCheck::sentence($answer['code'], $price['most']));
     }
@@ -222,32 +224,34 @@ trait ChecksAiDraft
 
     /**
      * Put the paid texts of a run at rest into the draft. A run or a draft that moved on in between is read again once;
-     * any other refusal is kept, and the texts with it.
+     * any other refusal is kept, and the texts with it. True once they are in: the draft is another one than was drawn.
      */
-    private function bring(): void
+    private function bring(): bool
     {
         $this->brought = true;
         if (! $this->isAtDraft()) {
-            return;
+            return false;
         }
         $this->unapplied = '';
         for ($try = 0; $try < 2; $try++) {
             $fixes = $this->checkView()['fixes'] ?? null;
             if ($fixes === null || $fixes['to_apply'] === 0 || self::isRunning($fixes['status']) || $this->seen === null) {
-                return;
+                return false;
             }
             $done = $this->checks()->apply($this->user(), $this->seen['ulid'], $fixes['saw']);
             $this->reread();
             if ($done['ok']) {
                 $this->leftOut = self::whys($done);
 
-                return;
+                return true;
             }
             $this->unapplied = $done['code'];
             if ($done['code'] !== 'changed') {
-                return;
+                return false;
             }
         }
+
+        return false;
     }
 
     /**
@@ -281,15 +285,19 @@ trait ChecksAiDraft
         return $fixes === null || (! $fixes['coming'] && ! self::isRunning($fixes['status']));
     }
 
-    /** Whether the draft holds all that was paid for it, so that it may go into the post; if not, why is said. */
+    /**
+     * Whether the draft holds all that was paid for it, so that it may go into the post; if not, why is said. Texts that
+     * come in only now were never on the screen: they are drawn first, and the next press puts them into the post.
+     */
     private function isBrought(): bool
     {
         if (! $this->isFinished()) {
             return true;
         }
-        $this->bring();
+        $moved = $this->bring();
         $fixes = $this->checkView()['fixes'] ?? null;
         $why = match (true) {
+            $moved => Cast::string(__('entries.ai_check.fixed_now')),
             $fixes === null => '',
             self::isRunning($fixes['status']) => Cast::string(__('entries.ai_check.insert_running')),
             $fixes['coming'] => Cast::string(__('entries.ai_check.insert_coming')),

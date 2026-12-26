@@ -58,7 +58,11 @@ trait WritesAiPost
     #[Locked]
     public bool $inPage = false;
 
-    /** @var array{no: int, parts: list<string>, all: bool, shut: bool}|null what the editor was asked to put in and has not answered yet; all: every part the draft holds */
+    /** @var list<string> parts the person decided on and the editor carried out: put in, in the page already, or left as the page has it */
+    #[Locked]
+    public array $settled = [];
+
+    /** @var array{no: int, parts: list<string>, offered: list<string>, all: bool, shut: bool}|null what the editor was asked to put in and has not answered yet; offered: the parts it was decided about, skipped ones too; all: every part the draft holds */
     #[Locked]
     public ?array $handed = null;
 
@@ -70,6 +74,7 @@ trait WritesAiPost
     {
         if ($this->seen !== null) {
             $this->take($this->drafts()->stop($this->user(), $this->seen['ulid'], $this->seen['run']));
+            $this->bring();   // a rewrite nobody had begun leaves a finished draft: a fix may have ended just before it
             // the text under way at the stop still comes in, and is looked for a little longer
             $this->settling = $this->seen !== null && $this->seen['status'] === AiPostDraftStatus::Stopped->value ? self::SETTLE_POLLS : 0;
         }
@@ -115,7 +120,7 @@ trait WritesAiPost
 
             return;
         }
-        $this->handOver($draft, array_fill_keys($parts, 'replace'), $this->marks, $shut);
+        $this->handOver($draft, array_fill_keys($parts, 'replace'), $parts, $this->marks, $shut);
     }
 
     /**
@@ -131,7 +136,8 @@ trait WritesAiPost
             return;
         }
         $put = [];
-        foreach (array_intersect($parts, self::held($draft)) as $part) {
+        $parts = array_values(array_intersect($parts, self::held($draft)));
+        foreach ($parts as $part) {
             $how = match (true) {
                 $mode === 'replace' || ! in_array($part, $this->filled, true) => 'replace',
                 $mode === 'append' && $part === 'body' => 'append',
@@ -146,7 +152,7 @@ trait WritesAiPost
 
             return;
         }
-        $this->handOver($draft, $put, $marks, $shut);
+        $this->handOver($draft, $put, $parts, $marks, $shut);
     }
 
     /** «Đóng và bỏ bản nháp»: the draft the person was shown is cleared for good, and the panel closes. */
@@ -184,6 +190,7 @@ trait WritesAiPost
         $this->inserted = array_values(array_intersect(self::PARTS, [...$this->inserted, ...$done]));
         $left = array_values(array_diff($handed['parts'], $done, $kept, $same));
         $this->inPage = $handed['all'] && $same === $handed['parts'];
+        $this->settled = array_values(array_intersect(self::PARTS, [...$this->settled, ...array_diff($handed['offered'], $kept, $left)]));
         $this->say(implode(' ', array_filter([
             $kept === [] ? '' : Cast::string(__('entries.write_ai.insert_kept', ['parts' => self::partNames($kept)])),
             $same === [] ? '' : Cast::string(__('entries.write_ai.insert_same', ['parts' => self::partNames($same)])),
@@ -200,21 +207,23 @@ trait WritesAiPost
     {
         $this->inPage = false;
         $this->inserted = array_values(array_filter($this->inserted, static fn (string $in): bool => $in !== $part));
+        $this->settled = array_values(array_filter($this->settled, static fn (string $in): bool => $in !== $part));
     }
 
     /**
      * @param  DraftView  $draft
      * @param  array<string, string>  $put  how each part goes in: replace · append
+     * @param  list<string>  $offered  the parts the person decided about, those to skip too
      * @param  array<string, string>  $marks  what the fields held when the person decided
      */
-    private function handOver(array $draft, array $put, array $marks, bool $shut): void
+    private function handOver(array $draft, array $put, array $offered, array $marks, bool $shut): void
     {
         $parts = [];
         foreach ($put as $part => $mode) {
             $parts[$part] = ['mode' => $mode] + ($part === 'title' ? ['at' => $this->chosenTitle($draft)] : []);
         }
         $this->say('');
-        $this->handed = ['no' => ++$this->handNo, 'parts' => array_keys($parts), 'all' => array_diff(self::held($draft), array_keys($parts)) === [], 'shut' => $shut];
+        $this->handed = ['no' => ++$this->handNo, 'parts' => array_keys($parts), 'offered' => $offered, 'all' => array_diff(self::held($draft), array_keys($parts)) === [], 'shut' => $shut];
         $this->dispatch('ai-writer-insert', no: $this->handNo, draft: AiPostDrafts::state($draft), parts: $parts, saw: array_intersect_key($marks, $parts));
     }
 
@@ -232,9 +241,20 @@ trait WritesAiPost
         return match ($this->step) {
             'brief' => 'start',
             'outline' => 'write',
-            'check' => $this->handed === null && ($this->inserted !== [] || $this->inPage) ? 'close' : 'insert',
+            'check' => $this->isAllIn() ? 'close' : 'insert',
             default => $this->isFinished() && $this->checked !== null ? 'check' : 'insert',
         };
+    }
+
+    /** Whether something went into the post, or was there, and no part that is ticked still waits to go. */
+    private function isAllIn(): bool
+    {
+        if ($this->handed !== null || ($this->inserted === [] && ! $this->inPage)) {
+            return false;
+        }
+        $draft = $this->draft();
+
+        return $draft !== null && $this->settled !== [] && array_diff(array_intersect(self::held($draft), $this->picked()), $this->settled) === [];
     }
 
     /**

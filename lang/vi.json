@@ -15825,6 +15825,7 @@
     "entries.ai_check.put_again": "Thử đưa vào lại",
     "entries.ai_check.insert_running": "AI đang sửa bản nháp nên chưa chèn. Chờ sửa xong hoặc bấm Dừng rồi chèn lại.",
     "entries.ai_check.insert_coming": "Phần AI đang viết dở sắp về nên chưa chèn. Chờ một lát rồi chèn lại.",
+    "entries.ai_check.fixed_now": "AI vừa sửa xong bản nháp. Xem lại chỗ đã sửa rồi bấm lần nữa.",
     "entries.ai_check.close_fixing": "Đóng trợ lý khi AI đang sửa?",
     "entries.ai_check.close_fixing_text": "Bản nháp vẫn được sửa tiếp và vẫn dùng từ AI. Mở lại trợ lý là xem được.",
     "entries.ai_check.close_coming": "Đóng trợ lý khi phần cuối chưa viết xong?",

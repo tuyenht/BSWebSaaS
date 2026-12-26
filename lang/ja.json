@@ -15825,6 +15825,7 @@
     "entries.ai_check.put_again": "もう一度入れてみる",
     "entries.ai_check.insert_running": "AI が下書きを修正中のため、挿入していません。完了を待つか「停止」を押してから、もう一度挿入してください。",
     "entries.ai_check.insert_coming": "AI が書きかけの部分がまもなく届くため、挿入していません。少し待ってから、もう一度挿入してください。",
+    "entries.ai_check.fixed_now": "AI が下書きの修正を終えたところです。変更箇所を確認してから、もう一度押してください。",
     "entries.ai_check.close_fixing": "AI の修正中にアシスタントを閉じますか？",
     "entries.ai_check.close_fixing_text": "下書きの修正は続き、AIワードも使われます。アシスタントを開き直すと確認できます。",
     "entries.ai_check.close_coming": "最後の部分が書き終わる前にアシスタントを閉じますか？",

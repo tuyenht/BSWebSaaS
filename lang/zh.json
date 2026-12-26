@@ -15825,6 +15825,7 @@
     "entries.ai_check.put_again": "重试放入",
     "entries.ai_check.insert_running": "AI 正在修改草稿，因此未插入。请等待完成或点击“停止”后再插入。",
     "entries.ai_check.insert_coming": "AI 正在撰写的部分即将返回，因此未插入。请稍候再插入。",
+    "entries.ai_check.fixed_now": "AI 刚刚修改完草稿。请查看修改之处，然后再点一次。",
     "entries.ai_check.close_fixing": "AI 正在修改，要关闭助手吗？",
     "entries.ai_check.close_fixing_text": "草稿会继续修改并使用 AI 字。重新打开助手即可查看。",
     "entries.ai_check.close_coming": "最后一部分尚未写完，要关闭助手吗？",

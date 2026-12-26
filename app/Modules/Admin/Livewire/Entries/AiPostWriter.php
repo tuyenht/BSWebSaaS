@@ -528,6 +528,7 @@ class AiPostWriter extends Component
             // another run may hold other texts: none of them was handed over yet, and no question is about them
             $this->inserted = [];
             $this->inPage = false;
+            $this->settled = [];
             $this->handed = null;
             $this->closeQuestion();
         }
@@ -606,6 +607,7 @@ class AiPostWriter extends Component
         $this->settling = 0;
         $this->inserted = [];
         $this->inPage = false;
+        $this->settled = [];
         $this->handed = null;
         $this->dropCheck();
         $this->closeQuestion();

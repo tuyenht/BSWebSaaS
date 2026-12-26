@@ -15825,6 +15825,7 @@
     "entries.ai_check.put_again": "Try to put them in again",
     "entries.ai_check.insert_running": "AI is fixing the draft, so nothing was inserted. Wait until it finishes, or press Stop, then insert again.",
     "entries.ai_check.insert_coming": "The part the AI was writing is still on its way, so nothing was inserted. Wait a moment, then insert again.",
+    "entries.ai_check.fixed_now": "AI has just finished fixing the draft. Look at what was changed, then press again.",
     "entries.ai_check.close_fixing": "Close the assistant while AI is fixing?",
     "entries.ai_check.close_fixing_text": "The draft goes on being fixed and still uses AI words. Open the assistant again to see it.",
     "entries.ai_check.close_coming": "Close the assistant before the last part is finished?",

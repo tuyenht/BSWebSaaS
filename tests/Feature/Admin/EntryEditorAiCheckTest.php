@@ -190,11 +190,13 @@ beforeEach(function (): void {
 
 it('opens the checks of a finished draft by the main button, and asks the free question once for a text', function (): void {
     eackDraft($this->user);
-    $panel = eackPanel($this->user)->assertSeeHtml('data-aw-main="check"')->assertSeeHtml('data-aw-lines')->assertSee(__('entries.ai_check.skip'));
+    $panel = eackPanel($this->user)->assertSeeHtml('data-aw-main="check"')->assertSeeHtml('data-aw-lines data-aw-keep tabindex="-1"')->assertSeeHtml('data-aw-keep tabindex="-1" data-aw-line="')->assertSee(__('entries.ai_check.skip'));
     Queue::assertNotPushed(EditTextStep::class);
 
     eackCall($panel, 'openCheck', $panel->get('seen'))->assertSet('step', 'check')->assertSeeHtml('data-aw-score')
-        ->assertSeeHtml('data-aw-criterion="intent" data-aw-is="looking"')->assertSeeHtml('wire:poll')->assertSeeHtml('data-aw-main="insert"');
+        ->assertSeeHtml('data-aw-criterion="intent" data-aw-is="looking"')->assertSeeHtml('wire:poll')->assertSeeHtml('data-aw-main="insert"')
+        // where the keyboard focus goes back to once a pressed button is gone
+        ->assertSeeHtml('data-aw-score data-aw-keep tabindex="-1"')->assertSeeHtml('data-aw-keep tabindex="-1" data-aw-criterion="intent"');
     Queue::assertPushed(EditTextStep::class, 1);
     eackWork();
     eackCall($panel, 'poll')->assertSeeHtml('data-aw-criterion="intent" data-aw-is="ok"')->assertDontSeeHtml('wire:poll');
@@ -245,6 +247,35 @@ it('starts a fix at the price drawn on its button, and once for a double press',
     eackCall($panel, 'fix', 'short_sentences', $mark)->assertSeeHtml('data-aw-fixes="run"')->assertSet('notice', '');
     eackCall($panel, 'fix', 'short_sentences', $mark)->assertSet('notice', '');
     Queue::assertPushed(EditTextStep::class, 1);
+});
+
+it('draws the texts of a fix that ended in another tab before a new one may start', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    $other = eackPanel($this->user);
+    eackPress($other, 'fix', 'short_sentences');
+    eackWork();
+    $jobs = Queue::pushed(EditTextStep::class)->count();
+    eackPress($panel, 'fix', 'short_sentences')->assertSet('notice', __('entries.ai_check.fixed_now'))->assertSeeHtml('data-aw-fixes="done"');
+    expect(eackTexts()[0])->toStartWith('mới')->and(Queue::pushed(EditTextStep::class)->count())->toBe($jobs);
+});
+
+it('goes on offering to put in the ticked parts that are not in the post yet', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user, ['filled' => ['excerpt']]);
+    $put = function (array $done) use ($panel): void {
+        $sent = collect($panel->effects['dispatches'])->firstWhere('name', 'ai-writer-insert')['params'];
+        eackOn(fn () => $panel->dispatch('ai-writer-inserted', no: $sent['no'], done: $done, kept: [], same: []));
+    };
+    eackCall($panel, 'insert', 'title');
+    $put(['title']);
+    eackCall($panel, 'goTo', 'check')->assertSeeHtml('data-aw-main="insert"');
+    // a line of the person's own that they chose to keep is decided on too
+    eackCall($panel, 'insert')->assertSet('ask', 'conflict');
+    eackCall($panel, 'resolve', 'skip');
+    $put(['title', 'body']);
+    $panel->assertSet('inserted', ['title', 'body'])->assertSeeHtml('data-aw-main="close"');
+    eackOn(fn () => $panel->dispatch('ai-writer-undone', part: 'body')->assertSeeHtml('data-aw-main="insert"'));
 });
 
 it('starts nothing at a price that is no longer the one drawn, without a mark, or by a name nobody offered', function (): void {
@@ -359,7 +390,9 @@ it('puts nothing into the post while a fix runs, and the fixed draft after it', 
     eackCall($panel, 'insert')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.ai_check.insert_running'));
 
     eackWork();
-    // the press itself brings the texts first, and hands over the draft they made
+    // the press brings the texts into the draft; they are seen first, and the next press hands them over
+    eackCall($panel, 'insert', '', true)->assertNotDispatched('ai-writer-insert')->assertSet('shown', true)
+        ->assertSet('notice', __('entries.ai_check.fixed_now'))->assertSeeHtml('data-aw-fixes="done"');
     eackCall($panel, 'insert')->assertDispatched('ai-writer-insert', fn (string $name, array $sent): bool => $sent['draft']['run'] === DB::connection('pgsql_admin')->table('ai_post_drafts')->value('run'));
     expect(eackTexts()[0])->toStartWith('mới');
 });
@@ -447,7 +480,7 @@ it('takes the closing question back when the fix ends without a text and the par
     eackCall($panel, 'poll')->assertSet('shown', true)->assertSet('ask', '')->assertSeeHtml('data-aw-fixes="failed"')->assertSeeHtml('data-aw-main="close"');
 });
 
-it('brings the texts of a fix that ended just before a row was written anew, once that row is there', function (): void {
+it('brings the texts of a fix that ended just before a row was written anew, once that row is there or given up', function (string $way): void {
     $draft = eackDraft($this->user);
     $panel = eackPanel($this->user);
     eackPress($panel, 'fix', 'short_sentences');
@@ -455,10 +488,16 @@ it('brings the texts of a fix that ended just before a row was written anew, onc
     eackCall($panel, 'rewrite', 1, $panel->get('seen'));
     expect($panel->get('seen')['status'])->not->toBe('done')->and(eackTexts()[0])->not->toStartWith('mới');
 
+    if ($way === 'stop') {   // before a worker took the row
+        eackCall($panel, 'stop')->assertDontSeeHtml('data-aw-waiting');
+        expect($panel->get('seen')['status'])->toBe('done')->and(eackTexts()[0])->toStartWith('mới');
+
+        return;
+    }
     DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['status' => 'done', 'step' => 'finish', 'step_started_at' => null]);
     eackCall($panel, 'poll')->assertDontSeeHtml('data-aw-waiting');
     expect(eackTexts()[0])->toStartWith('mới');
-});
+})->with(['written', 'stop']);
 
 it('keeps the paid texts on the screen when they may not go in, and out of the post until they are let go', function (): void {
     eackDraft($this->user);
