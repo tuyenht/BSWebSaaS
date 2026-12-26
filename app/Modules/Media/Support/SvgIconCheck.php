@@ -425,7 +425,7 @@ final class SvgIconCheck
                 return null;
             }
         }
-        $unlike = count($said) === 2 && $box !== null ? ($said[0] * $box[1]) / ($said[1] * $box[0]) : 1.0;
+        $unlike = count($said) === 2 && $box !== null ? ($said[0] / $said[1]) / ($box[0] / $box[1]) : 1.0;
 
         return $drawn === null ? null : [self::side($drawn[0]), self::side($drawn[1]), min($box ?? $drawn) / max($unlike, 1 / $unlike)];
     }

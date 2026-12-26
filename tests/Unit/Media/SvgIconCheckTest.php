@@ -237,6 +237,8 @@ it('holds the limits of the drawing exactly: how far a shape reaches, and what c
         ->and($long('width="10" height="1"', '24 240', '240'))->toBeTrue()->and($long('width="10" height="1"', '24 240', '241'))->toBeFalse()
         ->and($long('width="100" height="10"', '240 24', '24000'))->toBeTrue()->and($long('', '240 24', '24000'))->toBeTrue()
         ->and($long('width="100"', '240 24', '24000'))->toBeTrue()->and($long('width="100" height="10"', '240 24', '24001'))->toBeFalse();
+    // sides so small that their product is nothing
+    expect($long('width="1e-200" height="1e-200"', '1e-200 1e-200', '1'))->toBeFalse()->and($long('width="1e-320" height="1e-320"', '1e-320 1e-320', '1'))->toBeFalse();
     // the limits of the numbers
     expect($takes('<path transform="skewX(80)" d="M0 0h1"/>'))->toBeTrue()->and($takes('<path transform="skewX(80.1)" d="M0 0h1"/>'))->toBeFalse()
         ->and($takes('<linearGradient x1="1000000"/>'))->toBeTrue()->and($takes('<linearGradient x1="1000001"/>'))->toBeFalse()
