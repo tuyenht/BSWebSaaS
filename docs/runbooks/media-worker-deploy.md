@@ -76,6 +76,12 @@ Each image then asked at the new width is one more unique transformation of the 
 long as a page kept by a browser, a search engine or Cloudflare may still ask for it. When in doubt leave
 it in: a width nobody asks for costs nothing.
 
+**Another quality** (`AVIF_QUALITY`): compare real pictures first, without a deploy, on a host whose zone has image
+transformations on: `https://<media host>/cdn-cgi/image/width=768,quality=<n>,format=avif,fit=scale-down/<key>`.
+After the deploy new visitors get the new pictures at once: the Worker runs on every request and asks for
+the new quality, which Cloudflare keeps apart from the old one. A browser that already holds a picture keeps
+it, up to a year. The quota (step 4) is not touched: neither the quality nor the format counts.
+
 ### Old folders of a moved website (`vars.LEGACY_PREFIXES` in `wrangler.jsonc`)
 Files a website filed before website codes (`an-vinh/…`, `co-khi-chinh-xac-an-vinh/library/…`) are
 copied under its code by `media:rekey-site` (`{code}/{file}`, the file = the old key's last segment);
@@ -111,8 +117,8 @@ through this one Worker, so the limits are shared by all sites:
 - Workers Free: 100,000 requests a day (resets 00:00 UTC). Past it the route answers error 1027 —
   the route is *fail closed*, and *fail open* would not help, since nothing stands behind the `AAAA 100::`.
   Measured 07–14/11 with one demo site: 133–15,227 requests a day.
-- Image Transformations Free: 5,000 unique transformations a calendar month (image + width; the format
-  is not counted). Past it, sizes already cached keep working and a new size answers 9422, which the
+- Image Transformations Free: 5,000 unique transformations a calendar month (image + width; neither the
+  format nor the quality is counted, Cloudflare's pricing page, read 26/12/2026). Past it, sizes already cached keep working and a new size answers 9422, which the
   Worker turns into the raw master.
 - Both need the paid plans before the platform carries many sites; that is the owner's decision.
 
