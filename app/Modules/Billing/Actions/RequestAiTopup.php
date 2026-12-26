@@ -22,8 +22,8 @@ use LogicException;
 
 /**
  * «Liên hệ để mua thêm»: a member asks the platform for more AI words or images for the CURRENT website.
- * Allowed to whoever may read the website's requests (AiTopupRequests::authorize(): settings.manage there, never
- * platform staff without a role on it), and never in a support session: nobody asks in a customer's name.
+ * Allowed to whoever may read the website's requests (AiTopupRequests::authorize(): settings.manage and the billing
+ * there, never platform staff without a role on it), and never in a support session: nobody asks in a customer's name.
  *
  * One request per website and kind is open at a time: asking again while it is open gives that one back,
  * writes nothing and tells nobody. Two presses at once are settled by the partial UNIQUE index: the insert

@@ -126,10 +126,9 @@ trait EditsPendingChange
     public const string REFUSAL_REFOCUS = 'opener: null, left: false, init() { this.opener = window.bsOpener?.(this.$root) ?? document.activeElement; }, '
         // back() runs once: on the close (the dialog is only hidden then) or when the dialog leaves the page
         .'destroy() { this.back(); }, '
-        .'back() { if (this.left) { return; } this.left = true; const opener = this.opener; setTimeout(() => { '
+        .'back() { if (this.left) { return; } this.left = true; const opener = this.opener; '
         .'const shown = (el) => el instanceof HTMLElement && el !== document.body && el.isConnected && el.getClientRects().length > 0; '
-        .'if (shown(document.activeElement)) { return; } '
-        .'[opener, ...["[data-change-band] [data-change-act]:not([aria-disabled])", "[data-guide=main]", "[data-guide=main-b]", "[data-guide=more]"].flatMap((q) => [...document.querySelectorAll(q)])].find(shown)?.focus(); }); }';
+        .'window.bsFocusBack?.(this.$root, () => [opener, ...["[data-change-band] [data-change-act]:not([aria-disabled])", "[data-guide=main]", "[data-guide=main-b]", "[data-guide=more]"].flatMap((q) => [...document.querySelectorAll(q)])].find(shown)); }';
 
     /** The move this request makes on the change, naming the dialog: save, submit, apply, approve, discard; null for a move the board draws no dialog for (return, a middle step). */
     private ?string $changeAct = 'save';

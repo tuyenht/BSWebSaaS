@@ -41,8 +41,8 @@ final readonly class AiTopupRequests
 
     /**
      * May $member read and send this website's requests? The website's own people who may open «Gói & mức dùng»
-     * there; not platform staff without a role on the website, whom the gate may let through (a super admin
-     * passes every one).
+     * there and handle its billing (CustomerBillingPolicy), for more words are paid for; not platform staff without
+     * a role on the website, whom the gate may let through (a super admin passes every one).
      *
      * @throws AuthorizationException
      */
@@ -53,7 +53,9 @@ final readonly class AiTopupRequests
             || $this->lock->outsideStaff($member, $this->site->id())) {
             throw new AuthorizationException;
         }
-        Gate::forUser($member)->authorize(RequestAiTopup::PERMISSION);
+        $gate = Gate::forUser($member);
+        $gate->authorize(RequestAiTopup::PERMISSION);
+        $gate->authorize('view', CustomerBilling::class);
     }
 
     /**

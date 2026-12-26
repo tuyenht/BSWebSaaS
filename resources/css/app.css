@@ -688,9 +688,12 @@
 
 /* Tailwind 4's preflight resets <button> to cursor:default; every enabled button in the
    admin performs an action, so restore the pointer affordance globally (disabled ones
-   keep the default cursor). Sits outside all layers so it wins over preflight. */
-button:not(:disabled) {
-    cursor: pointer;
+   keep the default cursor). In the base layer, after preflight, so that a button which names its own
+   cursor (locked, dragging, busy) keeps it. */
+@layer base {
+    button:not(:disabled) {
+        cursor: pointer;
+    }
 }
 
 /* Rich-editor video embed (VideoEmbed::html) — responsive 16:9 (or the 4:3 / 1:1 modifier)
