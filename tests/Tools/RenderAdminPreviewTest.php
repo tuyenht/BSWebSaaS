@@ -1102,7 +1102,6 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'payments-invoices-issue-errors' => $entered('1C26 TBS-XYZ12345', now('Asia/Ho_Chi_Minh')->addHour()->format('Y-m-d\TH:i'))->assertHasErrors(['series', 'issuedAt', 'lookupUrl']),
         'payments-invoices-withdraw' => $queue()->call('openWithdraw', $adjusted)->call('withdraw')->assertHasErrors('reason'),
         'payments-invoices-not-found' => $queue()->set('group', PaymentsInvoices::ISSUED)->set('search', '00009999')->assertSee(__('admin.payments.inv_search_clear')),
-        'payments-invoices-withdrawn' => $queue()->call('openWithdraw', $adjusted)->set('reason', 'Nhập nhầm, trùng với yêu cầu tăng trước đó.')->call('withdraw')->set('group', PaymentsInvoices::WITHDRAWN)->assertSee('Nhập nhầm'),
         'payments-invoices-fill' => $row('openFill')->call('fillLookup')->assertSet('failure.reason', 'nothing_to_fill'),
         'payments-invoices-correct' => $row('openCorrect')->call('correct')->assertSet('failure.reason', 'nothing_to_correct'),
         'payments-invoices-adjust' => $row('openAdjust')->set('direction', 'up')->set('net', '100.000')->call('adjust')->assertHasErrors('vat'),
@@ -1113,6 +1112,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     ] as $name => $component) {
         $swapIn($name, 'payments-invoices', 'admin.platform.payments.invoices', $component);
     }
+    // read as a page of its own: the menu of its row can be opened in the picture
+    $queue()->call('openWithdraw', $adjusted)->set('reason', 'Nhập nhầm, trùng với yêu cầu tăng trước đó.')->call('withdraw')->assertSet('withdrawing', false);
+    $payments('payments-invoices-withdrawn', $top, '?tab=invoices&group=withdrawn');
 
     // «Khuyến mại»: the list, one waiting for this super admin above the ceiling, one running (its «Dừng» dialog is in
     // the page, with a use), and the form for chosen customers with a search open and its fields refused, swapped into its page
