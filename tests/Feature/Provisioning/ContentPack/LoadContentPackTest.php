@@ -714,12 +714,23 @@ it('stores the pack\'s brand logo as the site profile\'s picture, and plans it u
     expect(ContentPacks::verdict($edited, 'setting:general.brand'))->toBe('skip:edited');
 });
 
-it('never makes the website\'s logo of an SVG, which is only ever a contact icon', function (): void {
-    ContentPacks::in($this->siteId, fn () => StorefrontCards::media('logo')->update(['mime' => 'image/svg+xml']));
+it('puts an SVG, which is only ever a contact icon, in no place of a pack: not the logo, a page or a category', function (): void {
+    ContentPacks::in($this->siteId, function (): void {
+        foreach (['logo', 'about'] as $slot) {
+            StorefrontCards::media($slot)->update(['mime' => 'image/svg+xml']);
+        }
+    });
+    cpCategoryFields($this->folder, ['cover' => ['media' => 'about'], 'description' => ['vi' => 'Tin tức của chúng tôi.']]);
 
     [$exit, $output] = ContentPacks::load();
     expect($exit)->toBe(0, $output)
-        ->and(ContentPacks::in($this->siteId, fn () => SiteProfile::query()->value('logo_media_id')))->toBeNull();
+        ->and($output)->toContain('the image is left out.')->toContain('the category keeps its live picture.')
+        ->and(cpCategoryIntro($this->siteId)['cover'])->toBeNull();
+    ContentPacks::in($this->siteId, function (): void {
+        $home = Entry::query()->whereKey(SiteRoute::query()->where('path', '/')->value('entry_id'))->firstOrFail()->translationFor('vi');
+        expect(SiteProfile::query()->value('logo_media_id'))->toBeNull()
+            ->and($home?->body['blocks'][0]['props'])->not->toHaveKey('image_url');
+    });
 });
 
 it('stores the pack\'s logo on a dark background as the site profile\'s picture too, and plans it unchanged whether the profile or an older address holds it', function (): void {

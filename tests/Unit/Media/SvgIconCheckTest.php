@@ -44,7 +44,11 @@ it('takes the plain exports of common drawing tools', function (string $svg, arr
     'arcs with their flags against the next number' => [svgiFile('<path d="'.str_repeat('M2 2a2 2 0 012-2 2 2 0 1110.5 1A2 2 0 0114 2', 200).'"/>'), [24, 24]],
     'one long path' => [svgiFile('<path d="M0 0'.str_repeat('c.5.25-.5 1 .75-.5', 2_600).'"/>'), [24, 24]],
     'a dozen clipped frames' => [svgiFile(str_repeat('<g clip-path="url(#a)"/><clipPath id="a" clipPathUnits="userSpaceOnUse"><rect width="24" height="24"/></clipPath>', 12)), [24, 24]],
-    'very small and very large pictures' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0.2 9000"><path d="M0 0"/></svg>', [1, 4096]],
+    'transforms glued, spaced and with old exponents' => [svgiFile('<g transform=" matrix(1-1 .5.5,0 , 0)  , scale (2)rotate(6.123e-017 1 1)translate(1)skewX(5) "><path transform="" d="M0 0h1"/></g>'), [24, 24]],
+    'one long path of many parts' => [svgiFile('<path d="'.str_repeat('M2 2c9 9 9 9 9 9z', 2_500).'"/>'), [24, 24]],
+    'pixels said on a shape' => [svgiFile('<g stroke-width=" 2px "><path stroke-width="1pt"/><rect x="1px" y="12." width="4 " height="4"/></g><linearGradient id="a" x1="0%" x2="1in"/>'), [24, 24]],
+    'a very small picture' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0.2 20"><path d="M0 0"/></svg>', [1, 20]],
+    'a very large picture' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 9000"><path d="M0 0"/></svg>', [90, 4096]],
 ]);
 
 it('refuses anything that is not on its lists', function (string $svg): void {
@@ -102,7 +106,7 @@ it('refuses anything that is not on its lists', function (string $svg): void {
     yield 'address where a word belongs' => [svgiFile('<path display="url(#a)" d="M0 0"/>')];
     yield 'comment opened in a label' => [svgiFile(root: 'aria-label="a/*b"')];
     yield 'tag in a comment before the picture' => ['<!-- <a> -->'.svgiFile()];
-    // each of these keeps a browser busy for seconds in a few kilobytes
+    // each of these reaches too far, or could: a few kilobytes of such curves keep a browser busy for seconds
     $curve = '<path stroke="red" fill="none" d="M0 0C20 9 9 20 24 24"/>';
     foreach (['curve far outside' => '<path d="M0 0C20000000 9000000 9000000 20000000 24000000 24000000"/>', 'far outside by an exponent' => '<path d="M0 0C2e7 9e6 9e6 2e7 24 24"/>',
         'far outside in small steps' => '<path d="M0 0'.str_repeat('c900 0 900 900 0 900', 20).'"/>', 'far outside by arcs' => '<path d="M0 0A9e6 9e6 0 0 1 24 24"/>', 'large circle' => '<circle r="1e7" cx="1e7"/>', 'wide points' => '<polyline points="0 0 1e7 1e7"/>',
@@ -110,12 +114,20 @@ it('refuses anything that is not on its lists', function (string $svg): void {
         'scale' => '<g transform="scale(1e6)">'.$curve.'</g>', 'nested scales' => str_repeat('<g transform="scale(10)">', 6).$curve.str_repeat('</g>', 6), 'scale beside another' => '<g transform="scale(1000) translate(1) scale(9)">'.$curve.'</g>',
         'matrix' => '<path transform="matrix(1 0 1e6 1 0 0)" d="M0 0V24"/>', 'skew' => '<path transform="skewX(89.9999)" d="M0 0V24"/>', 'shift' => '<path transform="translate(0 1e6)" d="M0 0V24"/>', 'scaled shift' => '<g transform="scale(900)"><path transform="translate(90)" d="M0 0"/></g>',
         'turn around a far point' => '<path transform="rotate(90 1e6 0)" d="M0 0"/>', 'picture in the picture' => '<svg viewBox="0 0 .001 .001">'.$curve.'</svg>', 'large clip path' => '<clipPath id="a"><circle r="1e7"/></clipPath>',
-        'clip path used at a scale' => '<clipPath id="a"><circle r="2000"/></clipPath><g transform="scale(100)"><path clip-path="url(#a)" d="M0 0"/></g>', 'clip path measured by its user' => '<clipPath id="a" clipPathUnits="objectBoundingBox"/>',
+        'clip path used at a scale' => '<clipPath id="a"><circle r="2000"/></clipPath><g transform="scale(100)"><path clip-path="url(#a)" d="M0 0"/></g>', 'numbers past what browsers keep' => '<path d="M0 0H1e-100"/>', 'digits without end' => '<path d="M0 0H.'.str_repeat('0', 30).'1"/>',
+        'inches on a circle' => '<circle r="20in"/>', 'em on a circle' => '<circle r="20em"/>', 'share of the picture on a shape' => '<rect width="90%" height="9"/>', 'wide line in inches' => '<g stroke-width="4in"/>',
+        'arcs with endless digits' => '<path d="M0 0A9 9 0 0 1 9 9 '.str_repeat('2', 400).'"/>', 'steps after a new start' => '<path d="M0 0h1M0 0'.str_repeat('h900', 30).'"/>', 'clip path measured by its user' => '<clipPath id="a" clipPathUnits="objectBoundingBox"/>',
     ] as $name => $inside) {
         yield "drawing: $name" => [svgiFile($inside)];
     }
     yield 'drawing: tiny view box' => ['<svg '.SVGI_NS.' viewBox="0 0 .00001 .00001">'.$curve.'</svg>'];
     yield 'drawing: tiny size without a view box' => ['<svg '.SVGI_NS.' width=".00001" height="24">'.$curve.'</svg>'];
+    // a browser drops a transform it cannot read and draws at full size
+    foreach (['scale()', 'scale(1 1 1)', 'scale(.1.)', 'scale(.1,)', 'scale(,.1)', 'scale(.1,,.1)', 'scale(.1),', ',scale(.1)', 'scale(.1),,scale(.1)', 'scale(1e-300)', 'scale(1.)', 'translate()', 'translate(1 1 1)', 'rotate()', 'rotate(1 1)',
+        'rotate(1 1 1 1)', 'skewX()', 'skewY(1 1)', 'matrix(1 0 0 1 0)', 'matrix(1 0 0 1 0 0 0)', 'scaleX(1)', 'Scale(1)', 'scale(1px)', 'scale(1'] as $transform) {
+        yield "transform $transform" => [svgiFile('<g transform="'.$transform.'"/>')];
+    }
+    yield 'matrices that stretch with a turn between' => [svgiFile('<path transform="'.str_repeat('matrix(.98 .98 .02 -.02 0 0)rotate(-45)', 45).'" d="M0 0H1"/>')];
     yield 'unknown transform' => [svgiFile('<g transform="calc(1)"/>')];
     yield 'web address in an id' => [svgiFile('<g id="https://evil.test"/>')];
     yield 'script address in a label' => [svgiFile(root: 'aria-label="JavaScript:alert(1)"')];
@@ -164,12 +176,14 @@ it('refuses anything that is not on its lists', function (string $svg): void {
     yield 'png before' => ["\x89PNG\r\n\x1A\n".$svg];
     yield 'gif before' => ['GIF89a'.$svg];
 
-    foreach (['0 0 0 24', '0 0 24 0', '0 0 -1 24', '0 0 NaN 24', '0 0 Infinity 24', '0 0 1e999 24', '0 0 1e9 24', '1e9 0 24 24', '0 1e9 24 24', '0 0 24', '0 0 24 24 24', '', 'none', '0,,0,24,24', '0 0 24px 24px', '0 0 0x18 24'] as $box) {
+    foreach (['0 0 0 24', '0 0 24 0', '0 0 -1 24', '0 0 NaN 24', '0 0 Infinity 24', '0 0 1e999 24', '0 0 1e9 24', '1e9 0 24 24', '0 1e9 24 24', '0 0 24', '0 0 24 24 24', '', 'none', '0,,0,24,24', '0 0 1000000. 1000000.', '0 0 .'.str_repeat('0', 28).'1e129 24', '0 0 1e+100 24', '0 0 1'.str_repeat('0', 30).'e-29 24', '0 0 24px 24px', '0 0 0x18 24'] as $box) {
         yield "viewBox [$box]" => ['<svg '.SVGI_NS.' viewBox="'.$box.'" width="24" height="24"><path d="M0 0"/></svg>'];
     }
-    foreach ([['0', '24'], ['-1', '24'], ['24', 'NaN'], ['1e999', '24'], ['24', '1e9'], ['24', ''], ['100%', '100%'], ['2em', '2em'], ['24 24', '24'], ['auto', 'auto']] as [$w, $h]) {
+    foreach ([['0', '24'], ['-1', '24'], ['24', 'NaN'], ['1e999', '24'], ['24', '1e9'], ['24', ''], ['100%', '100%'], ['2em', '2em'], ['24 24', '24'], ['1000000.', '1000000.'], ['auto', 'auto']] as [$w, $h]) {
         yield "size only [$w] [$h]" => ['<svg '.SVGI_NS.' width="'.$w.'" height="'.$h.'"><path d="M0 0"/></svg>'];
     }
+    yield 'a thread for a view box' => ['<svg '.SVGI_NS.' width="24" height="24" viewBox="0 0 24 2401"><path d="M0 0"/></svg>'];
+    yield 'a thread for a size' => ['<svg '.SVGI_NS.' width="1" height="1000000" viewBox="0 0 24 24" preserveAspectRatio="xMidYMid slice"><path d="M0 0"/></svg>'];
     yield 'no size' => ['<svg '.SVGI_NS.'><path d="M0 0"/></svg>'];
     yield 'width only' => ['<svg '.SVGI_NS.' width="24"><path d="M0 0"/></svg>'];
     yield 'nothing wide beside a view box' => [svgiFile(root: 'width="0" height="24"')];
@@ -203,6 +217,8 @@ it('holds the limits of the drawing exactly: how far a shape reaches, and what c
         ->and($takes($clip(str_repeat('<circle r="1"/>', 25)).$clip(str_repeat('<circle r="1"/>', 26))))->toBeFalse()
         ->and($takes($clip($path(2_000)).$clip('<g>'.$path(2_000).'</g>')))->toBeTrue()
         ->and($takes($clip($path(2_000)).$clip('<g>'.$path(2_001).'</g>')))->toBeFalse()
+        ->and($takes($clip('<circle r="1"/>').str_repeat('<g clip-path="url(#a)"/>', 100)))->toBeTrue()
+        ->and($takes($clip('<circle r="1"/>').str_repeat('<g clip-path="url(#a)"/>', 101)))->toBeFalse()
         ->and($takes($clip('<polygon points="'.str_repeat('1 ', 2_001).'"/>')))->toBeFalse();
 });
 

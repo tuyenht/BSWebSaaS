@@ -26,7 +26,9 @@ use ValueError;
  * nothing.
  *
  * The icon is drawn on every page of a website, so a small file must not cost a browser seconds: no dashes,
- * no curve or line width far larger than the picture (REACH), little drawing inside clip paths.
+ * no curve or line width far larger than the picture (REACH), little drawing inside clip paths. That is
+ * measured on what a browser reads, so a number, unit or transform it would drop or read in its own way
+ * refuses the file instead of being counted.
  */
 final class SvgIconCheck
 {
@@ -48,8 +50,14 @@ final class SvgIconCheck
 
     private const int CLIP_CHARACTERS = 4_000;
 
+    /** How many elements of a file may be cut by a clip path. */
+    private const int CLIP_USES = 100;
+
     /** The largest number a size or a view box may hold, either sign. */
     private const float MAX_NUMBER = 1_000_000.0;
+
+    /** How many times longer one side of the picture may be than the other: a page that sets one side draws the other by it. */
+    private const float MAX_RATIO = 100.0;
 
     /** The largest width or height recorded for a picture. */
     private const int MAX_SIDE = 4096;
@@ -96,7 +104,17 @@ final class SvgIconCheck
     /** Attributes that only name things. */
     private const array NAMES = ['id', 'class', 'role', 'aria-label', 'aria-labelledby', 'aria-describedby'];
 
-    private const string NUMBER = '[+\-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+\-]?\d+)?';
+    /** A number as browsers read it: a dot has a digit behind it. No part is ever given back, so no text is slow to match. */
+    private const string NUMBER = '[+\-]?(?:\d++(?:\.\d++)?+|\.\d++)(?:[eE][+\-]?\d++)?+';
+
+    /** What may stand between two numbers, or two transforms. */
+    private const string BETWEEN = '\s*,?\s*';
+
+    /** One transform with as many numbers as it takes: a browser drops the whole list for any other count. */
+    private const string TRANSFORM = '(?:matrix\s*\(\s*'.self::NUMBER.'(?:'.self::BETWEEN.self::NUMBER.'){5}'
+        .'|(?:translate|scale)\s*\(\s*'.self::NUMBER.'(?:'.self::BETWEEN.self::NUMBER.')?'
+        .'|rotate\s*\(\s*'.self::NUMBER.'(?:(?:'.self::BETWEEN.self::NUMBER.'){2})?'
+        .'|skew[XY]\s*\(\s*'.self::NUMBER.')\s*\)';
 
     /**
      * The picture's width and height when the file is taken; null when it is refused.
@@ -153,7 +171,7 @@ final class SvgIconCheck
             }
         }
 
-        $elements = $clipShapes = $clipCharacters = 0;
+        $elements = $clipShapes = $clipCharacters = $clipUses = 0;
         // how far the shapes of a clip path reach, and the largest scale and shift of an element that uses one
         $clipReach = $useScale = $useShift = 0.0;
         // the widest line named anywhere, and the largest scale a shape is drawn at
@@ -169,21 +187,23 @@ final class SvgIconCheck
             }
             $clipping = $clipping || $name === 'clipPath';
             // a clip path that names another one would let a short file multiply its own drawing
-            if ($clipping && $element->hasAttribute('clip-path')) {
+            $clipped = $element->hasAttribute('clip-path');
+            if ($clipped && ($clipping || ++$clipUses > self::CLIP_USES)) {
                 return false;
             }
+            $shape = in_array($name, self::SHAPES, true);
             foreach ($element->attributes as $attribute) {
-                if (! self::attribute($attribute)) {
+                if (! self::attribute($attribute) || (($attribute->localName === 'stroke-width' || ($shape && in_array($attribute->localName, self::PLACES, true))) && ! self::pixels($attribute->value))) {
                     return false;
                 }
             }
             [$scale, $shift] = self::moved((string) $element->getAttribute('transform'), $scale, $shift);
             $line = max($line, 0.0, ...self::numbers((string) $element->getAttribute('stroke-width')));
-            if ($element->hasAttribute('clip-path')) {
+            if ($clipped) {
                 $useScale = max($useScale, $scale);
                 $useShift = max($useShift, $shift);
             }
-            if (in_array($name, self::SHAPES, true)) {
+            if ($shape) {
                 $shapeScale = max($shapeScale, $scale);
                 $far = $shift + $scale * self::extent($element);
                 if ($clipping) {
@@ -211,8 +231,8 @@ final class SvgIconCheck
     }
 
     /**
-     * The scale and shift inside an element: never less than what its transform makes of them. A turn
-     * changes no length.
+     * The scale and shift inside an element, at least what its transform makes of them along one axis. A
+     * turn changes no length, and a matrix stretches none more than the root of its squares.
      *
      * @return array{0: float, 1: float}
      */
@@ -222,7 +242,7 @@ final class SvgIconCheck
         foreach ($steps as [, $what, $inside]) {
             $n = [...self::numbers($inside), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
             [$grows, $moves] = match ($what) {
-                'matrix' => [max($n[0] + $n[2], $n[1] + $n[3]), max($n[4], $n[5])],
+                'matrix' => [hypot(hypot($n[0], $n[1]), hypot($n[2], $n[3])), max($n[4], $n[5])],
                 'scale' => [max($n[0], $n[1]), 0.0],
                 'translate' => [1.0, max($n[0], $n[1])],
                 'rotate' => [1.0, 2 * max($n[1], $n[2])],
@@ -235,7 +255,11 @@ final class SvgIconCheck
         return [$scale, $shift];
     }
 
-    /** How far from the origin a shape can reach, before any transform: never less than it does. */
+    /**
+     * How far from the origin the numbers of a shape can take it, before any transform. Two curves go
+     * further than their numbers say: a chain of `T`, and an arc whose radii are too small and so are
+     * enlarged. Neither is slow to draw, as the places they join are counted.
+     */
     private static function extent(Element $shape): float
     {
         $far = 0.0;
@@ -244,24 +268,44 @@ final class SvgIconCheck
             $far += $numbers === [] ? 0.0 : max($numbers);
         }
 
-        // a capital command names places, a small one steps from the last place
-        $place = $steps = 0.0;
+        // a capital command names places, a small one steps from the last place; a capital M starts afresh
+        $place = $steps = $most = 0.0;
         preg_match_all('~([a-df-zA-DF-Z])([^a-df-zA-DF-Z]*)~', (string) $shape->getAttribute('d'), $commands, PREG_SET_ORDER);
         foreach ($commands as [, $command, $inside]) {
             if ($command === 'a' || $command === 'A') {
                 // the two flags of an arc may be written against the number behind them: «0 012-2»
                 $n = '('.self::NUMBER.')[\s,]*';
-                $inside = (string) preg_replace("~{$n}{$n}{$n}[01][\s,]*[01][\s,]*{$n}{$n}~", '$1 $2 $4 $5 ', $inside);
+                $inside = preg_replace("~{$n}{$n}{$n}[01][\s,]*[01][\s,]*{$n}{$n}~", '$1 $2 $4 $5 ', $inside);
+                if ($inside === null) {
+                    return INF;
+                }
             }
+            $steps = $command === 'M' ? 0.0 : $steps;
             $numbers = self::numbers($inside);
             if ($numbers !== [] && ctype_lower($command)) {
                 $steps += array_sum($numbers);
+                $most = max($most, $steps);
             } elseif ($numbers !== []) {
                 $place = max($place, ...$numbers);
             }
         }
 
-        return $far + $place + $steps;
+        return $far + $place + $most;
+    }
+
+    /** Lengths in the picture's own measure, or in points, a third more: an inch or an `em` is many times the number before it. */
+    private static function pixels(string $value): bool
+    {
+        return preg_match('~\A[\d\s.,eE+\-]*(?:px|pt)?\s*\z~', $value) === 1;
+    }
+
+    /**
+     * A number whose power of ten has three digits or that has 30 digits in a row: past what browsers
+     * keep, where some drop it and others do not.
+     */
+    private static function extreme(string $value): bool
+    {
+        return preg_match('~[eE][+\-]?0*+[1-9]\d{2}|\d{30}~', $value) !== 0;
     }
 
     /** @return list<float> every number in the text, without its sign */
@@ -302,9 +346,9 @@ final class SvgIconCheck
         return match (true) {
             // «objectBoundingBox» would scale a clip path by the shape that uses it
             $name === 'clipPathUnits' => $value === 'userSpaceOnUse',
-            in_array($name, self::PLAIN, true) => preg_match('~\A[\w\s.,%#+\-]*\z~', $value) === 1,
+            in_array($name, self::PLAIN, true) => ! self::extreme($value) && preg_match('~\A[\w\s.,%#+\-]*\z~', $value) === 1,
             in_array($name, self::COLORS, true) => preg_match('~\A\s*(?:|#?[A-Za-z0-9\-]+|(?:rgb|hsl)a?\([\d\s.,%/+\-a-z]*\))\s*\z~', $value) === 1,
-            in_array($name, self::TRANSFORMS, true) => preg_match('~\A[\s,]*(?:(?:matrix|translate|scale|rotate|skewX|skewY)\s*\([\d\s.,eE+\-]*\)[\s,]*)*\z~', $value) === 1,
+            in_array($name, self::TRANSFORMS, true) => ! self::extreme($value) && preg_match('~\A\s*(?:'.self::TRANSFORM.'(?:'.self::BETWEEN.self::TRANSFORM.')*+)?\s*\z~', $value) === 1,
             in_array($name, self::KEYWORDS, true) => preg_match('~\A[A-Za-z\-]+\z~', $value) === 1,
             // no dashes: a very short one cuts a small file into millions of strokes
             in_array($name, ['clip-path', 'stroke-dasharray'], true) => $value === 'none',
@@ -346,6 +390,11 @@ final class SvgIconCheck
             }
         }
         $drawn = count($sides) === 2 ? $sides : $box;
+        foreach ([$drawn, $box] as $pair) {
+            if ($pair !== null && max($pair) > min($pair) * self::MAX_RATIO) {
+                return null;
+            }
+        }
 
         return $drawn === null ? null : [self::side($drawn[0]), self::side($drawn[1]), min($box ?? $drawn)];
     }
