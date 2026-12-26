@@ -1,5 +1,5 @@
 // The "Nút liên hệ nổi" screen's script (resources/js/admin-floating-contact.js) in a DOM without a
-// browser: the browser's own check of a channel's icon picture (PNG or WebP, at most 50 KB), what each
+// browser: the browser's own check of a channel's icon picture (SVG, PNG or WebP, at most 50 KB), what each
 // answer of the library's upload becomes (its own reason when the page words it), the hand-over to the page, and when the preview may open
 // the dial or the "Thêm" sheet again after a redraw (only when it still shows a channel).
 // (resources/js/admin-floating-contact-icon.js holds the picture's part, loaded on first use.)
@@ -22,12 +22,14 @@ const { reopenable } = screen;
 const file = (type, size, name = 'logo') => new File([new Uint8Array(size)], name, { type });
 const reply = (status, body) => async () => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
-test('lets a PNG or a WebP of at most 50 KB go, and names why anything else is refused', () => {
+test('lets a PNG, a WebP or an SVG of at most 50 KB go, and names why anything else is refused', () => {
     assert.equal(ICON_MAX_BYTES, 51200);
     assert.equal(iconRefusal(file('image/png', 51200)), null);
     assert.equal(iconRefusal(file('image/webp', 10)), null);
+    assert.equal(iconRefusal(file('image/svg+xml', 51200)), null);
+    assert.equal(iconRefusal(file('image/svg+xml', 51201)), 'size');
     assert.equal(iconRefusal(file('image/png', 51201)), 'size');
-    for (const type of ['image/jpeg', 'image/gif', 'image/svg+xml', 'application/x-php']) {
+    for (const type of ['image/jpeg', 'image/gif', 'image/avif', 'application/x-php']) {
         assert.equal(iconRefusal(file(type, 10)), 'type', type);
     }
     assert.equal(iconRefusal(null), null);
@@ -52,6 +54,7 @@ test('posts the file to the library with the page token and reads the picture ba
     assert.equal(sent[1].method, 'POST');
     assert.equal(sent[1].headers['X-CSRF-TOKEN'], 'tok-1');
     assert.equal(sent[1].body.get('file').name, 'a.png');
+    assert.equal(sent[1].body.get('purpose'), 'contact_icon');
 
     const f = file('image/png', 10);
     assert.deepEqual(await uploadIcon(f, '/u', { token: 't', fetchFn: reply(403, {}) }), { error: 'denied' });
@@ -60,6 +63,7 @@ test('posts the file to the library with the page token and reads the picture ba
     // The library's own reason travels when the page has its own sentence for it; any other stays 'rejected'.
     assert.deepEqual(await uploadIcon(f, '/u', { token: 't', fetchFn: reply(422, { message: 'x', reason: 'in_trash' }) }), { error: 'in_trash' });
     assert.deepEqual(await uploadIcon(f, '/u', { token: 't', fetchFn: reply(422, { message: 'x', reason: 'unsupported_type' }) }), { error: 'unsupported_type' });
+    assert.deepEqual(await uploadIcon(f, '/u', { token: 't', fetchFn: reply(422, { message: 'x', reason: 'svg_refused' }) }), { error: 'svg_refused' });
     assert.deepEqual(await uploadIcon(f, '/u', { token: 't', fetchFn: reply(422, { message: 'x', reason: 'storage_failed' }) }), { error: 'rejected' });
     assert.deepEqual(await uploadIcon(f, '/u', { token: 't', fetchFn: reply(422, { message: 'x', reason: ['in_trash'] }) }), { error: 'rejected' });
     assert.deepEqual(await uploadIcon(f, '/u', { token: 't', fetchFn: async () => ({ status: 422, ok: false, json: async () => { throw new SyntaxError('html'); } }) }), { error: 'rejected' });

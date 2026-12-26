@@ -16,10 +16,11 @@ use Illuminate\Support\Str;
  * a media library picture's ulid (never a URL or a raw id), turned here into its public address.
  * One query for every picture of the setting, through the site's media scope (BelongsToSite, an
  * explicit site_id, RLS underneath), and none at all when no channel has one. A picture in the trash,
- * of another site, or no longer a PNG or WebP of at most 50 KB resolves to nothing, so the channel
+ * of another site, or no longer an SVG, PNG or WebP of at most 50 KB resolves to nothing, so the channel
  * keeps its glyph and the page never shows a broken image.
  *
- * The address is the stored master (no width transform: the file is at most 50 KB).
+ * The address is the stored master (no width transform: the file is at most 50 KB). An SVG is drawn as
+ * any picture, through <img>: its content is never read or printed here.
  */
 final readonly class ContactIconImages
 {
@@ -53,7 +54,7 @@ final readonly class ContactIconImages
 
     /**
      * Why each picture cannot be a channel's icon: `missing` (no such picture in this site's library),
-     * `type` (not a PNG or WebP by its content) or `size` (larger than 50 KB). One query; a usable
+     * `type` (not an SVG, PNG or WebP by its stored type) or `size` (larger than 50 KB). One query; a usable
      * picture is left out.
      *
      * @param  list<string>  $ulids
@@ -96,7 +97,7 @@ final readonly class ContactIconImages
     }
 
     /**
-     * The usable pictures (PNG or WebP, at most 50 KB) among the ulids, keyed by ulid.
+     * The usable pictures (SVG, PNG or WebP, at most 50 KB) among the ulids, keyed by ulid.
      *
      * @param  list<string>  $ulids
      * @return array<string, Media>

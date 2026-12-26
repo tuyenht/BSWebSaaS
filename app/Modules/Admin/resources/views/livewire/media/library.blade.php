@@ -90,7 +90,7 @@
         ? __('media.lib.foot_range', ['from' => $num($firstN), 'to' => $num($firstN + $rows->count() - 1), 'n' => $num($totals['n'])])
         : __('media.lib.foot_n', ['n' => $num($totals['n'])]);
     $foot .= ($trash ? __('media.lib.foot_in_trash') : '').' · '.Bytes::size($totals['bytes']);
-    $extOf = fn ($m): string => strtoupper(match ($m->mime) { 'image/jpeg' => 'jpg', 'application/pdf' => 'pdf', default => \Illuminate\Support\Str::after($m->mime, '/') });
+    $extOf = fn ($m): string => strtoupper($m->extLabel());
     // a PDF shows its page count where a picture shows its size; uncounted (yet) = «—», never a guess
     $dims = fn ($m): string => $m->width ? $m->width.' × '.$m->height
         : (($pages = $m->pageCount()) !== null ? trans_choice('media.lib.pages', $pages, ['n' => number_format($pages, 0, ',', '.')]) : '—');

@@ -558,7 +558,7 @@ it('counts each «Loại tệp», «Định dạng» and «Tình trạng» choic
         $page->set('tally', true);
         expect($page->viewData('groupCounts'))->toBe([
             'kinds' => ['img' => 3, 'pdf' => 1],
-            'formats' => ['jpg' => 1, 'png' => 1, 'webp' => 1, 'gif' => 0, 'pdf' => 1],
+            'formats' => ['jpg' => 1, 'png' => 1, 'webp' => 1, 'gif' => 0, 'svg' => 0, 'pdf' => 1],
             'uses' => ['used' => 1, 'unused' => 3],
         ]);
 
@@ -566,7 +566,7 @@ it('counts each «Loại tệp», «Định dạng» and «Tình trạng» choic
         $page->call('setFolder', 'cong-trinh')->set('formats', ['png']);
         expect($page->viewData('groupCounts'))->toBe([
             'kinds' => ['img' => 1, 'pdf' => 0],
-            'formats' => ['jpg' => 1, 'png' => 1, 'webp' => 0, 'gif' => 0, 'pdf' => 1],
+            'formats' => ['jpg' => 1, 'png' => 1, 'webp' => 0, 'gif' => 0, 'svg' => 0, 'pdf' => 1],
             'uses' => ['used' => 1, 'unused' => 0],
         ]);
         // shown beside each choice in the Filter sheet; a choice with no file under the other conditions is not offered
@@ -580,7 +580,7 @@ it('counts each «Loại tệp», «Định dạng» and «Tình trạng» choic
         $page->set('formats', [])->call('setFolder', '~trash');
         expect($page->viewData('groupCounts'))->toBe([
             'kinds' => ['img' => 1, 'pdf' => 0],
-            'formats' => ['jpg' => 0, 'png' => 0, 'webp' => 0, 'gif' => 1, 'pdf' => 0],
+            'formats' => ['jpg' => 0, 'png' => 0, 'webp' => 0, 'gif' => 1, 'svg' => 0, 'pdf' => 0],
         ]);
 
         $page->set('tally', false);

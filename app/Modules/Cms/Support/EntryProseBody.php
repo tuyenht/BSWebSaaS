@@ -307,7 +307,7 @@ readonly class EntryProseBody
             }
         }
 
-        return $keys === [] ? [] : Media::withTrashed()->whereIn('storage_key', array_keys($keys))->pluck('id', 'storage_key')->all();
+        return $keys === [] ? [] : Media::withTrashed()->choosable()->whereIn('storage_key', array_keys($keys))->pluck('id', 'storage_key')->all();
     }
 
     /**
@@ -382,7 +382,7 @@ readonly class EntryProseBody
         }
 
         return $known + ($unknown === [] ? [] : array_fill_keys(
-            array_map(Cast::int(...), Media::withTrashed()->whereIn('id', array_keys($unknown))->pluck('id')->all()),
+            array_map(Cast::int(...), Media::withTrashed()->choosable()->whereIn('id', array_keys($unknown))->pluck('id')->all()),
             true,
         ));
     }

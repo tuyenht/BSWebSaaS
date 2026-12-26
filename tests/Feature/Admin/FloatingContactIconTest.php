@@ -1,9 +1,21 @@
 <?php
 
+use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\FloatingContactSettings;
+use App\Modules\Admin\Livewire\Media\Library;
+use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Admin\Support\MediaLibraryDirectory;
 use App\Modules\Admin\Support\MediaUsageLocator;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
+use App\Modules\Admin\Support\Settings\SetBrandImages;
+use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
+use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Actions\PresignMediaUpload;
+use App\Modules\Media\Actions\RegisterMediaUpload;
+use App\Modules\Media\Actions\ReplaceMedia;
+use App\Modules\Media\Actions\UploadMedia;
+use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -12,14 +24,16 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
 
 /*
  * A floating-contact channel's own icon picture: the browser uploads the file to the site's media
  * library through the library's own upload (magic-byte sniffing, the dangerous-file block), then the
- * page keeps the picture's ulid in the channel — only a PNG or WebP of at most 50 KB of this site's
+ * page keeps the picture's ulid in the channel — only an SVG, PNG or WebP of at most 50 KB of this site's
  * library — and the storefront draws it as an <img> covering the disc in the round buttons, the bar
  * and the "Thêm" sheet. A picture removed from the library later leaves the channel's glyph.
  */
@@ -34,6 +48,9 @@ beforeEach(function (): void {
     Storage::fake('r2');
     $this->withoutMiddleware(PreventRequestForgery::class);
 });
+
+/** A plain logo, written with a declaration, a comment and a last line break: bytes a rewrite would change. */
+const FCI_SVG = '<?xml version="1.0" encoding="UTF-8"?>'."\n".'<!-- logo --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 24"><path fill="#0084ff" d="M0 0h32v24H0z"/></svg>'."\n";
 
 function fciAdmin(int $siteId = 1): User
 {
@@ -56,6 +73,7 @@ function fciBytes(string $kind): string
         // Exactly 50 KB (51 200 bytes), and one byte more.
         'png50k' => str_pad((string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true), 51_200, "\0"),
         'png50k1' => str_pad((string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true), 51_201, "\0"),
+        'svg-plain' => FCI_SVG,
         'svg' => '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><script>alert(1)</script></svg>',
         default => '<?php echo "x";',
     };
@@ -65,12 +83,12 @@ function fciBytes(string $kind): string
  * Upload through the library's own endpoint, as the screen's script does; the response. A real temp
  * file (not UploadedFile::fake(), which reports a type from the name) so the library sniffs the content.
  */
-function fciUpload(User $admin, string $name, string $kind): TestResponse
+function fciUpload(User $admin, string $name, string $kind, array $data = ['purpose' => 'contact_icon']): TestResponse
 {
     $path = (string) tempnam(sys_get_temp_dir(), 'fci');
     file_put_contents($path, fciBytes($kind));
 
-    return test()->actingAs($admin)->post('http://a.test/admin/media/upload', ['file' => new UploadedFile($path, $name, null, null, true)], ['Accept' => 'application/json']);
+    return test()->actingAs($admin)->post('http://a.test/admin/media/upload', $data + ['file' => new UploadedFile($path, $name, null, null, true)], ['Accept' => 'application/json']);
 }
 
 /** A library picture of the site, made directly (no upload). */
@@ -146,7 +164,7 @@ it('takes a PNG and a WebP under 50 KB uploaded to the library as channel icons,
         $lw->call('useIcon', 'zalo', $png)->assertSet('toast', 'Đã dùng biểu tượng riêng')->assertSet('toastTone', 'success');
         $lw->call('useIcon', 'phone', $webp)
             ->assertSee('Đổi ảnh khác')->assertSee('Dùng mặc định')
-            ->assertSee('PNG hoặc WebP · ảnh vuông · tối đa 50 KB. Ảnh riêng phủ kín nút tròn, ví dụ logo chính thức của kênh.');
+            ->assertSee('SVG, PNG hoặc WebP · ảnh vuông · tối đa 50 KB. Ảnh riêng phủ kín nút tròn, ví dụ logo chính thức của kênh.');
         // The preview frame prints the site's own partial with the picture before anything is saved.
         expect($lw->html())->toContain('sf-fc__img');
         $lw->call('save')->assertHasNoErrors();
@@ -189,7 +207,7 @@ it('refuses a picture larger than 50 KB with the plain message', function (): vo
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(FloatingContactSettings::class)
         ->call('useIcon', 'zalo', $big)
-        ->assertSet('toast', 'Ảnh lớn hơn 50 KB — hãy nén ảnh')->assertSet('toastTone', 'error')
+        ->assertSet('toast', 'Ảnh lớn hơn 50 KB — hãy nén ảnh hoặc dùng SVG')->assertSet('toastTone', 'error')
         ->assertSet('channels.1.img', ''));
 });
 
@@ -202,7 +220,7 @@ it('takes a picture of exactly 50 KB and refuses one byte more, on the server', 
     app(Tenancy::class)->enter(1, function () use ($admin, $edge, $over): void {
         Livewire::actingAs($admin)->test(FloatingContactSettings::class)
             ->call('useIcon', 'zalo', $edge)->assertSet('toastTone', 'success')->assertSet('channels.1.img', $edge)
-            ->call('useIcon', 'phone', $over)->assertSet('toast', 'Ảnh lớn hơn 50 KB — hãy nén ảnh')->assertSet('toastTone', 'error')
+            ->call('useIcon', 'phone', $over)->assertSet('toast', 'Ảnh lớn hơn 50 KB — hãy nén ảnh hoặc dùng SVG')->assertSet('toastTone', 'error')
             ->assertSet('channels.0.img', '');
     });
 });
@@ -311,14 +329,14 @@ it('opens a channel’s “Tùy chỉnh nút” group from its icon disc: the co
             ->and(preg_replace('/\s+/u', ' ', $group->textContent))->toContain(
                 'Màu nút', 'Màu quá nhạt tự đậm lên để biểu tượng luôn rõ',
                 'Chữ trên nút', 'Hiện khi rê chuột (máy tính) và dưới nút ở thanh dưới · để trống dùng chữ mặc định',
-                'Biểu tượng', 'Tải biểu tượng riêng', 'PNG hoặc WebP · ảnh vuông · tối đa 50 KB.', 'Xong',
+                'Biểu tượng', 'Tải biểu tượng riêng', 'SVG, PNG hoặc WebP · ảnh vuông · tối đa 50 KB.', 'Xong',
             );
         // The channel's default colour (chosen), seven colours, a colour of one's own; the hover label; the upload.
         expect($xp->query('.//button[@aria-pressed]', $group)->length)->toBe(8)
             ->and($xp->query('.//button[@aria-pressed="true"]/@aria-label', $group)->item(0)?->nodeValue)->toBe('Màu mặc định của kênh')
             ->and($xp->query('.//input[@type="color"][@aria-label="Chọn màu tùy chọn"]', $group)->length)->toBe(1)
             ->and($xp->query('.//input[@aria-label="Nhãn khi di chuột của Zalo"][@placeholder="Mặc định: Zalo"]', $group)->length)->toBe(1)
-            ->and($xp->query('.//input[@type="file"][@accept="image/png,image/webp"]', $group)->length)->toBe(1);
+            ->and($xp->query('.//input[@type="file"][@accept="image/svg+xml,image/png,image/webp"]', $group)->length)->toBe(1);
 
         // A custom channel keeps its icon grid and the "mã Remix Icon" field in its row, outside its group.
         $own = $xp->query('//*[@id="fc-ico-p-c1"]')->item(0);
@@ -339,11 +357,11 @@ it('refuses a JPEG and a GIF as an icon, whatever the file is called', function 
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(FloatingContactSettings::class)
         ->call('useIcon', 'zalo', $ulid)
-        ->assertSet('toast', 'Chỉ nhận ảnh PNG hoặc WebP')->assertSet('toastTone', 'error')
+        ->assertSet('toast', 'Chỉ nhận ảnh SVG, PNG hoặc WebP')->assertSet('toastTone', 'error')
         ->assertSet('channels.1.img', ''));
 })->with([['logo.jpg', 'jpg'], ['logo.gif', 'gif'], ['logo-doi-ten.png', 'jpg']]);
 
-it('never lets a script renamed .png or an SVG into the library', function (string $name, string $kind): void {
+it('never lets a script, renamed .png or inside an SVG, into the library', function (string $name, string $kind): void {
     $admin = fciAdmin();
     fciUpload($admin, $name, $kind)->assertStatus(422);
 
@@ -405,13 +423,14 @@ it('tells the member in plain words when the browser refused the file or the upl
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(FloatingContactSettings::class)
         ->call('iconRefused', $reason)->assertSet('toast', $message)->assertSet('toastTone', 'error'));
 })->with([
-    ['type', 'Chỉ nhận ảnh PNG hoặc WebP'],
-    ['size', 'Ảnh lớn hơn 50 KB — hãy nén ảnh'],
+    ['type', 'Chỉ nhận ảnh SVG, PNG hoặc WebP'],
+    ['size', 'Ảnh lớn hơn 50 KB — hãy nén ảnh hoặc dùng SVG'],
     ['denied', 'Tài khoản của bạn chưa được thêm ảnh vào thư viện ảnh — hãy nhờ quản trị website cấp quyền.'],
-    ['rejected', 'Thư viện ảnh không nhận tệp này — hãy chọn ảnh PNG hoặc WebP khác.'],
+    ['rejected', 'Thư viện ảnh không nhận tệp này — hãy chọn ảnh SVG, PNG hoặc WebP khác.'],
     ['in_trash', 'Tệp này đang nằm trong Thùng rác — nhờ người có quyền xóa (Quản trị) khôi phục.'],
-    ['unsupported_type', 'Chỉ nhận ảnh PNG hoặc WebP'],
-    ['image_too_large', 'Ảnh lớn hơn 50 KB — hãy nén ảnh'],
+    ['unsupported_type', 'Chỉ nhận ảnh SVG, PNG hoặc WebP'],
+    ['svg_refused', 'Ảnh SVG này có phần hệ thống không nhận (ví dụ chữ, hiệu ứng, ảnh lồng, mã hoặc kiểu CSS). Hãy xuất lại thành SVG đơn giản, hoặc dùng PNG.'],
+    ['image_too_large', 'Ảnh lớn hơn 50 KB — hãy nén ảnh hoặc dùng SVG'],
     ['upload', 'Chưa tải được ảnh lên — hãy kiểm tra mạng rồi thử lại.'],
     ['<b>bất kỳ</b>', 'Chưa tải được ảnh lên — hãy kiểm tra mạng rồi thử lại.'],
 ]);
@@ -430,3 +449,179 @@ it('refuses the icon actions to a user who lost the settings permission', functi
     });
     expect(fciStored())->toBeNull();
 })->with([['useIcon', ['zalo', ':pic']], ['clearIcon', ['zalo']], ['iconRefused', ['type']]]);
+
+it('takes a plain SVG as a channel’s icon, kept byte for byte and drawn on the website as a picture of its size', function (): void {
+    $admin = fciAdmin();
+    $ulid = fciUpload($admin, 'Logo Zalo.SVG', 'svg-plain')->assertOk()->json('ulid');
+
+    $media = app(Tenancy::class)->enter(1, fn () => Media::query()->where('ulid', $ulid)->firstOrFail());
+    expect($media->mime)->toBe('image/svg+xml')->and($media->storage_key)->toEndWith('.svg')
+        ->and($media->hash)->toBe(hash('sha256', FCI_SVG))->and($media->size)->toBe(strlen(FCI_SVG))
+        ->and([$media->width, $media->height])->toBe([32, 24])->and($media->created_by)->toBe($admin->id)
+        ->and(Storage::disk('r2')->get($media->storage_key))->toBe(FCI_SVG);
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $ulid): void {
+        $lw = Livewire::actingAs($admin)->test(FloatingContactSettings::class)->call('toggleEnabled')->set('channels.1.value', '0912345678')
+            ->call('useIcon', 'zalo', $ulid)->assertSet('toastTone', 'success')->assertSet('channels.1.img', $ulid);
+        expect($lw->html())->not->toContain('M0 0h32v24H0z');
+        $lw->call('save')->assertHasNoErrors();
+    });
+
+    $html = $this->get('http://a.test/')->assertOk()->getContent();
+    expect($html)->toContain('<img class="sf-fc__img" src="'.e(app(MediaUrlResolver::class)->url($media->storage_key)).'" alt="" width="32" height="24"')
+        ->not->toContain('M0 0h32v24H0z');
+});
+
+it('takes an SVG only when the upload says it is a contact icon', function (): void {
+    $admin = fciAdmin();
+    fciUpload($admin, 'logo.svg', 'svg-plain', [])->assertStatus(422);
+    foreach (['library', '', 'CONTACT_ICON', ['contact_icon']] as $purpose) {
+        fciUpload($admin, 'logo.svg', 'svg-plain', ['purpose' => $purpose])->assertStatus(422);
+        fciUpload($admin, 'logo.png', 'png', ['purpose' => $purpose])->assertStatus(422);
+    }
+    // every other way in reads this list, and the library's own upload in two steps takes no word of a purpose
+    expect(UploadMedia::MIME_EXT)->not->toHaveKey('image/svg+xml');
+    $this->actingAs($admin)->post('http://a.test/admin/media/presign', ['filename' => 'logo.svg', 'mime' => 'image/svg+xml', 'size' => 200, 'purpose' => 'contact_icon'], ['Accept' => 'application/json'])
+        ->assertStatus(422)->assertJson(['reason' => 'unsupported_type']);
+
+    expect(app(Tenancy::class)->enter(1, fn () => Media::query()->withTrashed()->count()))->toBe(0)
+        ->and(Storage::disk('r2')->allFiles())->toBe([]);
+});
+
+it('registers no SVG put straight into storage, nor puts one in the place of another file', function (): void {
+    $siteId = 1;
+    $svg = fciMedia($siteId, 'bieu-tuong', 'image/svg+xml');
+    $png = fciMedia($siteId, 'anh');
+    app(Tenancy::class)->enter($siteId, function () use ($siteId, $svg, $png): void {
+        $put = static function (string $bytes) use ($siteId): string {
+            $key = "uploads/tmp/{$siteId}/".Str::ulid().'.png';
+            Storage::disk('r2')->put($key, $bytes);
+            Cache::put(PresignMediaUpload::ownershipKey($key), $siteId, 600);
+
+            return $key;
+        };
+        $reason = static function (Closure $try): string {
+            try {
+                $try();
+            } catch (MediaRejectedException $e) {
+                return $e->reason;
+            }
+
+            return 'taken';
+        };
+        expect($reason(fn () => app(RegisterMediaUpload::class)->handle($put(FCI_SVG), 'logo.svg', null)))->toBe('unsupported_type')
+            ->and($reason(fn () => app(ReplaceMedia::class)->handle(Media::query()->whereKey($png->id), $put(FCI_SVG))))->toBe('unsupported_type')
+            ->and($reason(fn () => app(ReplaceMedia::class)->handle(Media::query()->whereKey($svg->id), $put(fciBytes('png')))))->toBe('replace_group')
+            ->and($svg->refresh()->mime)->toBe('image/svg+xml');
+    });
+});
+
+it('asks for the right to the settings screen before it takes a contact icon, and for the library’s own', function (array $rights, string $kind): void {
+    $member = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($member, 'some-role', $rights));
+
+    fciUpload($member->fresh(), $kind === 'png' ? 'logo.png' : 'logo.svg', $kind)->assertForbidden();
+    expect(app(Tenancy::class)->enter(1, fn () => Media::query()->count()))->toBe(0);
+})->with([[['media.view', 'media.upload']], [['media.view', 'settings.manage']]])->with(['svg-plain', 'png']);
+
+it('says why an SVG was not taken, and stores nothing', function (string $name, string $bytes, ?string $reason): void {
+    $admin = fciAdmin();
+    $path = (string) tempnam(sys_get_temp_dir(), 'fci');
+    file_put_contents($path, $bytes);
+    $answer = $this->actingAs($admin)->post('http://a.test/admin/media/upload', ['purpose' => 'contact_icon', 'file' => new UploadedFile($path, $name, null, null, true)], ['Accept' => 'application/json'])->assertStatus(422);
+
+    expect($answer->json('reason'))->toBe($reason)
+        ->and(app(Tenancy::class)->enter(1, fn () => Media::query()->count()))->toBe(0)
+        ->and(Storage::disk('r2')->allFiles())->toBe([]);
+})->with([
+    'a script inside' => ['logo.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><script>alert(1)</script></svg>', 'svg_refused'],
+    'a page with a picture inside' => ['logo.svg', '<!doctype html><html><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/></body></html>', 'svg_refused'],
+    'compressed' => ['logo.svg', (string) gzencode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>'), 'svg_refused'],
+    'one byte past 50 KB' => ['logo.svg', str_pad('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>', 51_201), 'too_large'],
+    'another name' => ['logo.php', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>', null],
+]);
+
+it('goes by the content: a PNG named .svg is a PNG, and a picture’s first bytes before an SVG make no SVG', function (): void {
+    $admin = fciAdmin();
+    $ulid = fciUpload($admin, 'logo.svg', 'png')->assertOk()->json('ulid');
+    $media = app(Tenancy::class)->enter(1, fn () => Media::query()->where('ulid', $ulid)->firstOrFail());
+    expect($media->mime)->toBe('image/png')->and($media->storage_key)->toEndWith('.png');
+
+    $path = (string) tempnam(sys_get_temp_dir(), 'fci');
+    file_put_contents($path, 'GIF89a'.FCI_SVG);
+    $this->actingAs($admin)->post('http://a.test/admin/media/upload', ['purpose' => 'contact_icon', 'file' => new UploadedFile($path, 'logo.svg', null, null, true)], ['Accept' => 'application/json'])->assertOk();
+    // the library takes it as what its first bytes say, a GIF, which is no icon
+    expect(app(Tenancy::class)->enter(1, fn () => Media::query()->orderByDesc('id')->value('mime')))->toBe('image/gif');
+});
+
+it('keeps one copy of the same SVG, takes it back out of the Trash only for someone who may, and one per website', function (): void {
+    $admin = fciAdmin();
+    $first = fciUpload($admin, 'logo.svg', 'svg-plain')->assertOk()->json('ulid');
+    expect(fciUpload($admin, 'logo-2.svg', 'svg-plain')->assertOk()->json('ulid'))->toBe($first);
+
+    app(Tenancy::class)->enter(1, fn () => Media::query()->where('ulid', $first)->firstOrFail()->delete());
+    fciUpload($admin, 'logo.svg', 'svg-plain')->assertStatus(422)->assertJson(['reason' => 'in_trash']);
+
+    app(TeamContext::class)->forget();
+    $other = fciMedia(2, 'svg-site-b', 'image/svg+xml');
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(FloatingContactSettings::class)
+        ->call('useIcon', 'zalo', $other->ulid)->assertSet('toastTone', 'error')->assertSet('channels.1.img', ''));
+});
+
+it('offers an SVG icon in no other picker and takes it for no other picture, even when named by hand', function (): void {
+    $admin = fciAdmin();
+    $svg = fciMedia(1, 'bieu-tuong', 'image/svg+xml');
+    $png = fciMedia(1, 'anh');
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $svg, $png): void {
+        $lw = Livewire::actingAs($admin)->test(SeoSettings::class)->call('openImagePicker');
+        $state = $lw->instance()->mediaPickerState();
+        expect($state['page']->pluck('id')->all())->toBe([$png->id])->and($state['total'])->toBe(1)->and($state['formats'])->toBe(['png']);
+        $lw->call('togglePickerItem', $svg->id)->assertSet('pickerSelected', [])
+            ->call('pickImage', $svg->id)->assertSet('shareKey', '')
+            ->call('pickImage', $png->id)->assertSet('shareKey', $png->storage_key);
+
+        expect(Media::query()->pictures()->pluck('id')->all())->toBe([$png->id]);
+        foreach (['logo', 'favicon', 'og_image'] as $slot) {
+            expect(fn () => app(SetBrandImages::class)->handle([$slot => $svg->storage_key]))->toThrow(SettingsChangeRejected::class);
+        }
+        app(SetBrandImages::class)->handle(['logo' => $png->storage_key]); // the same call takes a PNG
+    });
+});
+
+it('keeps an SVG icon out of a page, a product and a share image that name it by its row', function (): void {
+    enableCatalog();
+    $admin = fciAdmin();
+    $svg = fciMedia(1, 'bieu-tuong', 'image/svg+xml');
+    $png = fciMedia(1, 'anh');
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $svg, $png): void {
+        $named = fn (int $id): array => app(EntryContentWriter::class)->withoutMissingMedia(['blocks' => [], 'og_image_id' => $id, 'cover_media_id' => $id, 'meta' => []]);
+        [$content, $dropped] = $named($svg->id);
+        expect([$content['og_image_id'], $content['cover_media_id'], $dropped])->toBe([null, null, 2]);
+        [$content, $dropped] = $named($png->id);
+        expect([$content['og_image_id'], $content['cover_media_id'], $dropped])->toBe([$png->id, $png->id, 0]);
+
+        grantRole($admin, 'shop-keeper', ['catalog.view', 'catalog.manage', 'media.view']);
+        $save = fn (int $id) => Livewire::actingAs($admin->fresh())->test(ProductEditor::class)
+            ->set('name', 'Sản phẩm')->set('slug', 'san-pham')->set('imageMediaIds', [$id])->call('save');
+        $save($svg->id)->assertHasErrors(['imageMediaIds.0' => 'exists']);
+        $save($png->id)->assertHasNoErrors(['imageMediaIds.0']);
+    });
+});
+
+it('shows an SVG icon in the library as a picture of its own format, which nothing replaces', function (): void {
+    $admin = fciAdmin();
+    app(Tenancy::class)->enter(1, fn () => grantRole($admin, 'library-keeper', ['media.view', 'media.upload', 'media.delete.any']));
+    $svg = fciMedia(1, 'bieu-tuong', 'image/svg+xml');
+    $png = fciMedia(1, 'anh');
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $svg, $png): void {
+        $lw = Livewire::actingAs($admin->fresh())->test(Library::class)->assertDontSee('SVG+XML');
+        $lw->set('formats', ['svg'])->assertSeeHtml($svg->ulid)->assertSee('SVG');
+        $directory = app(MediaLibraryDirectory::class);
+        expect($directory->formatCounts(Media::query()))->toMatchArray(['svg' => 1, 'png' => 1]);
+        $lw->set('formats', [])->call('openPickerDetail', $png->ulid)->assertSeeHtml('bsMediaReplace')
+            ->call('openPickerDetail', $svg->ulid)->assertDontSeeHtml('bsMediaReplace');
+    });
+});

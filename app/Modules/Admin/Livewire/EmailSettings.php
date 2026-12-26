@@ -704,7 +704,7 @@ final class EmailSettings extends Component
         $changed = array_flip($this->unsavedFields());
         $logoId = null;
         if (isset($changed['logoKey']) && $this->logoKey !== '') {
-            $logoId = Media::query()->where('storage_key', $this->logoKey)->where('mime', 'like', 'image/%')->value('id');
+            $logoId = Media::query()->where('storage_key', $this->logoKey)->pictures()->value('id');
             if (! is_int($logoId)) {
                 $this->addError('logoKey', __('admin.em_logo_gone'));
 

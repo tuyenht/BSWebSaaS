@@ -39,6 +39,7 @@ final class MediaLibraryDirectory
         'png' => ['image/png'],
         'webp' => ['image/webp'],
         'gif' => ['image/gif'],
+        'svg' => ['image/svg+xml'],
         'pdf' => ['application/pdf'],
     ];
 
