@@ -472,6 +472,10 @@ it('refuses a reference to an uploaded file it did not sign', function (): void 
     plgPage()->call('_finishUpload', 'logoFile', ['00000000:other.png'], false)->assertForbidden();
 });
 
+it('refuses an upload that names no file, or more than one', function (mixed $files): void {
+    plgPage()->call('_finishUpload', 'logoFile', $files, false)->assertForbidden();
+})->with(['none' => [[]], 'two' => [['a:b', 'c:d']], 'not a list' => ['a:b'], 'nothing' => [null]]);
+
 it('takes the file at the console\'s upload address, at most 1 MB, and gives no uploaded file an address', function (): void {
     FileUploadConfiguration::storage();
     $url = plgUrl(URL::temporarySignedRoute('livewire.upload-file', now()->addMinutes(5), [], false));

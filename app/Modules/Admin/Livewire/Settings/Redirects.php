@@ -417,7 +417,7 @@ final class Redirects extends Component
     public function _finishUpload(string $name, mixed $tmpPath, bool $isMultiple, bool $append = true): void
     {
         $this->authorized();
-        abort_unless($name === 'csvFile' && ! $isMultiple, 403);
+        abort_unless($name === 'csvFile' && ! $isMultiple && is_array($tmpPath) && array_keys($tmpPath) === [0], 403);
         $before = $this->csvFile;
         $this->uploadFinish($name, $tmpPath, $isMultiple, $append);
         if ($before instanceof TemporaryUploadedFile && $before->getFilename() !== $this->csvFileName()) {
