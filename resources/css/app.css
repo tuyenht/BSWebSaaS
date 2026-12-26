@@ -435,6 +435,7 @@
             forced-color-adjust: none;
             background: Highlight !important;
             color: HighlightText !important;
+            outline-color: CanvasText !important;
         }
     }
 
