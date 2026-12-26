@@ -16,6 +16,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 
@@ -367,6 +368,16 @@ it('refuses a hand value for the languages bought: only what the customer pays f
 
     // nor taken away by hand: a value the paid plan wrote stays
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'locales.extra', 'value' => 1, 'reason' => 'Gói website khách đã mua']));
+
+    // so both buttons of that row are locked, and say why when pressed; the row of what is given stays open
+    $html = html_entity_decode(Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->html(), ENT_QUOTES);
+    $start = (int) strpos($html, 'wire:key="sf-locales.extra"');
+    $row = substr($html, $start, (int) strpos($html, 'wire:key="sf-', $start + 10) - $start);
+    expect(substr_count($row, 'aria-disabled="true"'))->toBe(2)
+        ->and($row)->not->toContain('wire:click=')
+        ->and(substr_count($row, (string) Js::from(__('admin.psites.feat_err_bought_only'))))->toBe(2)
+        ->and($html)->toContain('wire:click="edit(\'locales.gift\')"');
+
     Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->call('clear', 'locales.extra');
 
     expect(sftState('locales.extra'))->toBe([1, 1])

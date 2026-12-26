@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\Platform\Plans\Index;
+use App\Modules\Admin\Support\Customers\PlanChangePreview;
 use App\Modules\Admin\Support\Plans\PlanCatalog;
 use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -80,7 +81,7 @@ it('sends a guest to the platform login and refuses a website member', function 
     $this->actingAs($member)->get("http://{$host}/plans")->assertForbidden();
 });
 
-it('leaves the free trial\'s restrictions off every plan card\'s short line until they have words of their own', function (): void {
+it('leaves the free trial\'s restrictions off every plan card\'s short line', function (): void {
     $trialKeys = ['seo.indexable', 'trial.entries_max', 'trial.products_max', 'trial.form_submissions_monthly', 'trial.ads_after_days', 'trial.footer_notice', 'trial.readonly'];
     // a plan granting the trial's values, and one granting none of them (each at its default: indexable, 999.999.999, off)
     plPlan('Dùng thử', true, ['workflow.editorial' => true, 'seo.indexable' => false, 'trial.entries_max' => 30, 'trial.products_max' => 30,
@@ -649,4 +650,24 @@ it('says in plain words why a plan its sales catalog does not allow yet cannot g
         ->assertSet('toastTone', 'error');
 
     expect($plan->fresh()->is_active)->toBeFalse();
+});
+
+it('names every feature in the reader\'s language', function (string $locale): void {
+    app()->setLocale($locale);
+    foreach (array_keys(FeatureRegistry::listed()) as $key) {
+        // the registry's own name is Vietnamese: a feature without words would show it in any language
+        expect(PlanFeatureText::name($key))->not->toBe(FeatureRegistry::all()[$key]['name'], $key);
+    }
+})->with(['en', 'ja', 'zh']);
+
+it('says that a limit is not limited instead of the number that stands for it', function (): void {
+    app()->setLocale('vi');
+    $max = FeatureRegistry::LIMIT_MAX;
+    expect(PlanFeatureText::value('site.pages_max', $max))->toBe('Không giới hạn')
+        ->and(PlanFeatureText::value('trial.ads_after_days', $max))->toBe('Không bao giờ')
+        ->and(PlanFeatureText::value('site.pages_max', $max - 1))->toBe('999.999.998')
+        ->and(PlanFeatureText::sees('sites.max', $max))->toBe(PlanFeatureText::name('sites.max').': Không giới hạn')
+        ->and(PlanFeatureText::short('sites.max', $max))->toBe(PlanFeatureText::name('sites.max').': Không giới hạn')
+        ->and(PlanChangePreview::format('media.storage_mb', $max))->toBe('Không giới hạn')
+        ->and(PlanChangePreview::format('sites.max', 3))->toBe('3');
 });

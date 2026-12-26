@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Customers;
 
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Admin\Support\Sites\SiteUsage;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -177,7 +178,8 @@ final readonly class PlanChangePreview
             return $value ? __('admin.customers_value_yes') : __('admin.customers_value_no');
         }
 
-        return $key === 'media.storage_mb' ? __('admin.customers_value_mb', ['n' => self::num((int) $value)]) : self::num((int) $value);
+        return PlanFeatureText::noLimit($key, (int) $value)
+            ?? ($key === 'media.storage_mb' ? __('admin.customers_value_mb', ['n' => self::num((int) $value)]) : self::num((int) $value));
     }
 
     private static function num(int $n): string

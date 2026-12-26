@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Plans;
 
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Support\Number;
 
@@ -30,12 +31,35 @@ final class PlanFeatureText
         'mail.platform_daily' => 'mail',
         'permalinks.custom' => 'permalinks',
         'ai.write_post' => 'write_post',
+        'ai.words_monthly' => 'ai_words',
+        'ai.translation_first_words' => 'ai_first_words',
+        'redirects.external' => 'redirects_external',
+        'tracking.server_side' => 'tracking_server',
+        'ai.images_monthly' => 'ai_images',
+        'site.pages_max' => 'pages',
+        'sections.news' => 'sec_news',
+        'sections.services' => 'sec_services',
+        'sections.projects' => 'sec_projects',
+        'sections.jobs' => 'sec_jobs',
+        'sections.documents' => 'sec_documents',
+        'sections.legal_documents' => 'sec_legal',
+        'module.catalog' => 'mod_catalog',
+        'module.contacts' => 'mod_contacts',
+        'contact.floating' => 'contact_floating',
+        'tracking.integrations' => 'integrations',
+        'forms.attachments' => 'attachments',
+        'seo.indexable' => 'indexable',
+        'trial.entries_max' => 'trial_entries',
+        'trial.products_max' => 'trial_products',
+        'trial.form_submissions_monthly' => 'trial_forms',
+        'trial.ads_after_days' => 'trial_ads',
+        'trial.footer_notice' => 'trial_footer',
+        'trial.readonly' => 'trial_readonly',
     ];
 
     /**
-     * Features the plan list's short line leaves out until they have words of their own (owner list row 154):
-     * the free trial's restrictions, whose bare name or 999.999.999 would read as a perk on every plan card.
-     * They still show, under their registry name, where the plan screens list every feature as a row.
+     * Features the plan list's short line leaves out: the free trial's restrictions, which would read as a
+     * perk on every plan card. They still show where the plan screens list every feature as a row.
      */
     private const array NOT_ON_SHORT_LINE = [
         'seo.indexable', 'trial.entries_max', 'trial.products_max', 'trial.form_submissions_monthly',
@@ -92,7 +116,7 @@ final class PlanFeatureText
             return __($value === true ? 'admin.plans_yes' : 'admin.plans_no');
         }
 
-        return trim(self::number((int) $value).' '.self::unit($key));
+        return self::noLimit($key, (int) $value) ?? trim(self::number((int) $value).' '.self::unit($key));
     }
 
     /** The plan list's short line for one feature, or null for a switch that is off or a feature left off that line. */
@@ -104,6 +128,11 @@ final class PlanFeatureText
 
         if (! self::isLimit($key)) {
             return $value === true ? (self::word($key, 'short') ?? self::name($key)) : null;
+        }
+
+        $none = self::noLimit($key, (int) $value);
+        if ($none !== null) {
+            return self::name($key).': '.$none;
         }
 
         return self::word($key, 'short', ['n' => self::number((int) $value)]) ?? self::value($key, $value);
@@ -123,7 +152,15 @@ final class PlanFeatureText
             }
         }
 
-        return self::word($key, 'see', ['n' => self::number((int) $value)]) ?? self::name($key).': '.self::value($key, $value);
+        $see = self::noLimit($key, (int) $value) === null ? self::word($key, 'see', ['n' => self::number((int) $value)]) : null;
+
+        return $see ?? self::name($key).': '.self::value($key, $value);
+    }
+
+    /** The word for the largest number a limit takes, which stands for having none; null for any other number. */
+    public static function noLimit(string $key, int $value): ?string
+    {
+        return $value === FeatureRegistry::LIMIT_MAX ? Cast::string(__($key === 'trial.ads_after_days' ? 'admin.plans_value_never' : 'admin.plans_value_unlimited')) : null;
     }
 
     public static function number(int $n): string
