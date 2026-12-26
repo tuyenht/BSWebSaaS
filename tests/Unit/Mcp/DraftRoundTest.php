@@ -186,6 +186,34 @@ it('makes one more language of an item named in the call or not, without its cov
         ->and(mcpDraftCodes($round)[3])->toBe('translation_missing');
 });
 
+it('sends the application to the first language when that one was refused in the same call', function (): void {
+    $round = mcpDraftRound([['old_id' => 1], ['old_id' => 2, 'locale' => 'en', 'translation_of' => 1], ['old_id' => 3, 'locale' => 'en', 'translation_of' => 60]], [mcpDraftOld(1), mcpDraftOld(2), mcpDraftOld(3)], [60 => 'https://cu.example/goc/']);
+    $refused = static fn (int $at, ImportProblem $why): ImportItemResult => new ImportItemResult($at, 'x', ImportOutcome::Failed, 'Câu', code: $why);
+    $rows = $round->reported(new ImportReport(true, null, [$refused(1, ImportProblem::FieldsInvalid), $refused(2, ImportProblem::TranslationMissing), $refused(3, ImportProblem::TranslationMissing)]))->answer(true, 'vi')['items'];
+
+    expect($rows[1]['next'])->toContain('is in this call and was not made')
+        ->and($rows[2]['next'])->toBe('import the item named by translation_of or translation_of_url first, then this one.');
+});
+
+it('sends the application to the first language that was held back before anything was sent', function (): void {
+    $rows = mcpDraftRound([['old_id' => 1], ['old_id' => 2, 'locale' => 'en', 'translation_of' => 1]], [mcpDraftOld(1, ['parentId' => 51]), mcpDraftOld(2)])
+        ->reported(new ImportReport(true, null, [new ImportItemResult(1, 'x', ImportOutcome::Failed, 'Câu', code: ImportProblem::TranslationMissing)]))->answer(true, 'vi')['items'];
+
+    expect($rows[0]['code'])->toBe('parent_missing')
+        ->and($rows[1]['next'])->toContain('is in this call and was not made');
+});
+
+it('sends the application to the first language of a typed item too, and only when that one was refused', function (ImportOutcome $first, ImportProblem $why, string $next): void {
+    $typed = ['kind' => 'page', 'title' => 'A', 'html' => 'x'];
+    $round = mcpDraftRound([['old_url' => 'https://cu.example/a', 'locale' => 'vi'] + $typed, ['old_url' => 'https://cu.example/en/a', 'locale' => 'en', 'translation_of_url' => 'http://www.cu.example/a/'] + $typed], []);
+    $results = [new ImportItemResult(1, 'x', $first, 'Câu', code: $why), new ImportItemResult(2, 'x', ImportOutcome::Failed, 'Câu', code: ImportProblem::TranslationMissing)];
+
+    expect($round->reported(new ImportReport(true, null, $results))->answer(true, 'vi')['items'][1]['next'])->toContain($next);
+})->with([
+    'refused' => [ImportOutcome::Failed, ImportProblem::FieldsInvalid, 'is in this call and was not made'],
+    'here from before' => [ImportOutcome::Skipped, ImportProblem::AlreadyHere, 'import the item named by'],
+]);
+
 it('asks only for the addresses the call does not hold', function (): void {
     $items = new WpItems([mcpDraftOld(1, ['parentId' => 2]), mcpDraftOld(2, ['parentId' => 9]), mcpDraftOld(3, ['parentId' => 9]), mcpDraftOld(4, ['parentId' => 10])]);
     $requests = mcpDraftAsk([['old_id' => 1, 'locale' => 'vi'], ['old_id' => 2, 'locale' => 'vi'], ['old_id' => 3, 'locale' => 'vi'], ['old_id' => 4, 'locale' => 'en', 'translation_of' => 8], ['old_id' => 5, 'locale' => 'en', 'translation_of' => 11]]);
@@ -503,6 +531,8 @@ it('shortens an excerpt WordPress cut itself at a word, and says so when words w
     'a short one' => ['Một hai ba, […]', 'Một hai ba…', false],
     'the longest that fits' => [str_repeat('a', 254).' […]', str_repeat('a', 254).'…', false],
     'the mark alone' => ['[…]', '', false],
+    'a theme that marks the cut with «…» alone' => [str_repeat('nghiêng ', 55).'…', str_repeat('nghiêng ', 30).'nghiêng…', true],
+    'a theme that marks the cut with three dots' => [str_repeat('nghiêng ', 55).'... ', str_repeat('nghiêng ', 30).'nghiêng…', true],
 ]);
 
 it('leaves an excerpt a person wrote, or that is sent, as it is', function (?string $sent, string $old): void {
@@ -510,7 +540,7 @@ it('leaves an excerpt a person wrote, or that is sent, as it is', function (?str
     $row = $round->reported(new ImportReport(true, null, [new ImportItemResult(1, 'x', ImportOutcome::Created)]))->answer(true, 'vi')['items'][0];
 
     expect($round->batch()[0]->excerpt)->toBe($sent ?? $old)->and($row)->not->toHaveKey('excerpt_shortened');
-})->with(['written' => [null, str_repeat('nghiêng ', 40).'hết…'], 'sent' => [str_repeat('nghiêng ', 40).'[…]', str_repeat('khác ', 80).'[…]'], 'sent empty' => ['', str_repeat('khác ', 80).'[…]']]);
+})->with(['written' => [null, str_repeat('nghiêng ', 40).'hết.'], 'written, open at its end' => [null, 'Còn nữa ...'], 'written, as long as fits' => [null, str_repeat('a', 254).'…'], 'sent' => [str_repeat('nghiêng ', 40).'[…]', str_repeat('khác ', 80).'[…]'], 'sent empty' => ['', str_repeat('khác ', 80).'[…]']]);
 
 it('has a next step for every problem a page or post can have', function (): void {
     $files = [ImportProblem::FileInTrash, ImportProblem::TypeRefused, ImportProblem::TooLarge, ImportProblem::NotFound, ImportProblem::FetchFailed, ImportProblem::StorageFull];
