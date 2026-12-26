@@ -52,7 +52,7 @@
                     <x-bs-admin::alert :color="$tone" role="note" class="{{ $notice }} {{ $tone === 'success' ? 'border-success-text/25' : 'border-warning-text/25' }}" data-int-webhook-key-said="{{ $said }}"><span class="flex items-start gap-2"><x-bs-admin::icon :name="$sign" class="{{ $small }} mt-0.5 {{ $tone === 'success' ? 'text-success-text' : 'text-warning-text' }}" /><span class="min-w-0">{{ $keyWords['news'][$said] }}</span></span></x-bs-admin::alert>
                 </template>
             @endforeach
-            @foreach (['lost' => 'admin.int.wh_key_lost', 'unsure' => 'admin.int.wh_key_unsure', 'wait' => 'admin.int.wh_key_wait', 'plan' => 'admin.int.tools_locked', 'none' => 'admin.int.wh_key_none'] as $problem => $words)
+            @foreach (['lost' => 'admin.int.wh_key_lost', 'unsure' => 'admin.int.wh_key_unsure', 'wait' => 'admin.int.wh_key_wait', 'plan' => 'admin.int.tools_locked', 'none' => 'admin.int.wh_key_none', 'refused' => 'admin.int.wh_key_refused'] as $problem => $words)
                 <template x-if="problem === '{{ $problem }}'">
                     <x-bs-admin::alert color="danger" class="{{ $notice }} border-danger-text/25" data-int-webhook-key-problem="{{ $problem }}"><div class="{{ $lostLine }}">
                         <x-bs-admin::icon :name="in_array($problem, ['lost', 'unsure'], true) ? 'ri-wifi-off' : 'ri-error-warning'" class="{{ $small }} text-danger-text" />

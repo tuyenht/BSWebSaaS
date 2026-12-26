@@ -21,7 +21,7 @@ function part({ refuse = [] } = {}) {
     const calls = [];
     const pasted = [];
     let intercept = null;
-    let watch = null;
+    const watch = {};
     let stopped = false;
     const send = (name) => () => {
         const hooks = {};
@@ -64,12 +64,12 @@ function part({ refuse = [] } = {}) {
     Object.assign(it, {
         $wire: wire,
         $refs: { code: el('code'), say: el('span'), show: el('button'), copy: el('button'), renew: el('button') },
-        $watch: (name, f) => { watch = f; },
+        $watch: (name, f) => { watch[name] = f; },
         $nextTick: (f) => { it.$refs.code.textContent = it.text(); f(); },
     });
     it.init();
 
-    return { it, calls, pasted, wire, fold: () => watch(null), act: (name, params = []) => intercept({ action: { name, params }, onError() {}, onFailure() {} }), stopped: () => stopped };
+    return { it, calls, pasted, wire, fold: () => watch.open(null), end: (now) => { wire.webhookKeyEnd = now; watch['$wire.webhookKeyEnd'](now); }, act: (name, params = []) => intercept({ action: { name, params }, onError() {}, onFailure() {} }), stopped: () => stopped };
 }
 
 async function shown(options) {
@@ -120,16 +120,37 @@ test('leaving the page, folding the group, a save and the webhook’s own switch
     assert.equal(p.it.key, KEY);
 });
 
-test('a save forgets «Đã chép»: a new address has another key', async () => {
+test('another key ends what was said about the old one; the reminder of a renewal stays', async () => {
     const p = part();
     p.it.copy();
     p.calls[0].answer({ key: KEY });
     await tick();
     assert.equal(p.it.said, 'copied');
-    p.act('toggle', ['ga4']);
-    assert.equal(p.it.said, 'copied');
     p.act('save');
+    assert.equal(p.it.said, 'copied', 'a save of something else keeps the key');
+    p.end('2be7');
     assert.equal(p.it.said, '');
+    p.it.show();
+    p.calls[1].offline();
+    await tick();
+    p.end('77aa');
+    assert.equal(p.it.problem, ''); assert.equal(p.it.failed, '');
+    assert.equal(p.it.said, '');
+    p.it.renew();
+    p.end('0f0f');
+    p.calls[2].answer({ renewed: true });
+    await tick();
+    p.act('save');
+    assert.equal(p.it.said, 'renewed');
+    // nobody answered the renewal; a later answer of the page brings the new end
+    p.it.renew();
+    p.calls[3].offline();
+    await tick();
+    p.act('save');
+    assert.equal(p.it.problem, 'unsure', 'still not known');
+    p.end('1c1c');
+    assert.equal(p.it.problem, '');
+    assert.equal(p.it.said, 'renewed');
 });
 
 test('«Ẩn» while the key is being copied hides it and lets the copy finish', async () => {
@@ -184,6 +205,18 @@ test('a browser that refuses to copy gets the key shown and selected', async () 
     assert.equal(dom.window.getSelection().toString(), KEY);
 });
 
+test('a browser that refuses to copy does not bring back a key hidden meanwhile', async () => {
+    const p = part({ refuse: ['write', 'writeText'] });
+    p.it.copy();
+    p.it.mask();
+    p.calls[0].answer({ key: KEY });
+    await tick();
+    assert.equal(p.it.key, '');
+    assert.equal(p.it.said, '');
+    assert.equal(p.it.problem, 'refused');
+    assert.equal(p.it.busy, '');
+});
+
 test('a lost or refused call says so once under the key, and «Thử lại» repeats that action', async () => {
     const p = part();
     p.it.copy();
@@ -221,6 +254,9 @@ test('a lost or refused call says so once under the key, and «Thử lại» rep
     assert.equal(p.it.problem, 'unsure');
     p.it.again();
     assert.equal(p.calls[7].name, 'renewWebhookKey');
+    assert.equal(p.calls[7].error(200), true, 'an answer that is none');
+    await tick();
+    assert.equal(p.it.problem, 'unsure');
 });
 
 test('a renewal asks first, masks the old key and shows only the new end', async () => {

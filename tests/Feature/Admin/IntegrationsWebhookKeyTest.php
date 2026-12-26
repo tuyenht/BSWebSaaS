@@ -300,7 +300,7 @@ it('gives and renews nothing once the website is no longer open', function (): v
 it('has its words in all four languages', function (): void {
     $catalog = app(AuditCatalog::class);
     foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
-        foreach (['title', 'about', 'none', 'masked', 'full', 'show', 'hide', 'copy', 'renew', 'until', 'copied', 'renewed', 'lost', 'unsure', 'retry', 'wait', 'manual', 'logged', 'ask', 'ask_line'] as $word) {
+        foreach (['title', 'about', 'none', 'masked', 'full', 'show', 'hide', 'copy', 'renew', 'until', 'copied', 'renewed', 'lost', 'unsure', 'refused', 'retry', 'wait', 'manual', 'logged', 'ask', 'ask_line'] as $word) {
             expect(Lang::has('admin.int.wh_key_'.$word, $locale, false))->toBeTrue("{$locale}: {$word}");
         }
         foreach (['shown', 'copied', 'renewed'] as $done) {

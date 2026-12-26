@@ -14,10 +14,11 @@ window.Alpine.data('bsWebhookKey', (words) => ({
     key: '',
     busy: '', // '' · 'show' · 'copy' · 'renew'
     said: '', // '' · 'copied' · 'renewed' · 'manual'
-    problem: '', // '' · 'lost' · 'unsure' · 'wait' · 'plan' · 'none'
+    problem: '', // '' · 'lost' · 'unsure' · 'wait' · 'plan' · 'none' · 'refused'
     failed: '', // the action «Thử lại» repeats
     ask: null,
     turn: 0,
+    hid: false, // «Ẩn» was pressed since the last action began
     why: {},
     stop: null,
 
@@ -30,10 +31,17 @@ window.Alpine.data('bsWebhookKey', (words) => ({
                 this.clear();
             }
         });
+        // another key came: what was said was about the old one. A renewal nobody answered, or a new address, made it.
+        this.$watch('$wire.webhookKeyEnd', (end) => {
+            const unsure = this.problem === 'unsure';
+            this.problem = this.failed = '';
+            if (this.said === 'copied' || (unsure && end)) {
+                this.said = unsure ? 'renewed' : '';
+            }
+        });
         this.stop = this.$wire.$intercept(({ action, onError, onFailure }) => {
             if (MASKS.includes(action.name) || (action.name === 'toggle' && action.params?.[0] === 'webhook')) {
                 this.clear();
-                this.said = ''; // a new address has a key of its own: what was said is about the old one
             }
             if (!Object.values(METHODS).includes(action.name)) {
                 return;
@@ -41,11 +49,11 @@ window.Alpine.data('bsWebhookKey', (words) => ({
             onFailure(() => {
                 this.why[action.name] = 'lost';
             });
-            // a server that failed or asks to wait is said under the key, so Livewire's own box stays away; any
-            // other refusal (a closed website, a right taken away, an ended session) is the page's own to tell
+            // a server that failed, sent no real answer or asks to wait is said under the key, so Livewire's own box
+            // stays away; any other refusal (a closed website, a right taken away, an ended session) is the page's own
             onError(({ response, preventDefault }) => {
                 const wait = response?.status === 429;
-                if (wait || response?.status >= 500) {
+                if (wait || response?.status >= 500 || response?.status < 300) {
                     this.why[action.name] = wait ? 'wait' : 'lost';
                     preventDefault();
                 } else {
@@ -88,6 +96,7 @@ window.Alpine.data('bsWebhookKey', (words) => ({
     // «Ẩn»: a copy still on its way goes on. The text is written at once, not with Alpine's next update:
     // Livewire copies the page for the Back button right after.
     mask() {
+        this.hid = true;
         const shown = this.key !== '';
         this.key = '';
         if (this.said === 'manual') {
@@ -111,6 +120,7 @@ window.Alpine.data('bsWebhookKey', (words) => ({
     start(kind) {
         this.said = this.problem = this.failed = '';
         this.busy = kind;
+        this.hid = false;
 
         return ++this.turn;
     },
@@ -181,6 +191,10 @@ window.Alpine.data('bsWebhookKey', (words) => ({
         if (ok) {
             this.said = 'copied';
 
+            return;
+        }
+        if (this.hid) {
+            this.problem = 'refused'; // just hidden: it does not come back by itself
             return;
         }
         this.key = answer.key;
