@@ -1684,9 +1684,12 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $awWriter = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($awWriter, 'writer-preview', ['entries.view', 'entries.create', 'entries.edit.any']));
     $awShot('plan-ask', 'data-aw-ask-plan', then: static fn (Testable $screen): Testable => $screen->call('askForPlan')->assertSet('told', true), by: $awWriter);
-    // the screens after this one have the members and the bell they had
-    DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $awWriter->id)->delete();
+    // the screens after this one have the members, the log and the bell they had
+    DB::connection('pgsql_admin')->table('audit_logs')->where('actor_id', $awWriter->id)->delete();
+    DB::connection('pgsql_admin')->table('model_has_roles')->where('model_type', User::class)->where('model_id', $awWriter->id)->delete();
+    DB::connection('pgsql_admin')->table('roles')->where('site_id', 1)->where('name', 'writer-preview')->delete();
     DB::connection('pgsql_admin')->table('site_notifications')->where('kind', AskToUpgrade::KIND)->delete();
+    DB::connection('pgsql_admin')->table('users')->where('id', $awWriter->id)->delete();
     $awShot('outline', 'data-aw-row', AiPostDraftStatus::Outlined);
     $awShot('writing', 'data-aw-state="writing"', AiPostDraftStatus::Writing, 2);
     $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);
