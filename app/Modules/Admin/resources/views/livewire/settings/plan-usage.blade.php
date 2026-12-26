@@ -24,7 +24,14 @@
         'text' => ($wordsStand && $key !== 'plan' ? __('admin.pu.fail_words_ok').' ' : '').__('admin.pu.fail_again'), 'retry' => "load('{$key}')"];
     $plansListed = is_array($sold) && $sold['plans'] !== [];
     // asking for a plan is writing or calling support: with no way to reach it, nothing sends the reader to the table
-    $plansOpen = $plansListed && $sold['open'] && $contact !== '';
+    $plansOffered = $plansListed && $sold['open'] && $contact !== '';
+    // a website with no plan is led to the plans instead: words are bought on top of one
+    $wordsOffered = $aiOn && ($plan === false || $plan['name'] !== null);
+    // only who handles the billing is led to a plan or to more words; anyone else is told whom to ask
+    $plansOpen = $mayBuy && $plansOffered;
+    // said once on the page: by the notice of a website with no plan, else in the words card, else on its own
+    $noticeAsks = ! $mayBuy && $plansOffered && in_array($notice, ['none', 'none_words'], true);
+    $askBilling = ! $mayBuy && ! $noticeAsks && ($plansOffered || $wordsOffered);
     // read out once the blocks after the first paint, or the one asked for again, are there; a block that
     // could not be read speaks for itself (its card is an alert)
     $live = $loaded && ! in_array(false, [$plan, $words, $spent, $latest, $sold], true) ? __('admin.pu.live_loaded') : '';
@@ -51,7 +58,7 @@
 
             @if ($notice === 'none' || $notice === 'none_words')
                 @include('admin::livewire.settings.partials.plan-usage-notice', ['key' => 'none', 'tone' => 'info', 'icon' => 'ri-vip-crown', 'title' => __('admin.pu.none_title'),
-                    'text' => ($notice === 'none_words' ? __('admin.pu.none_words').' ' : '').($plansOpen ? __('admin.pu.none_pick') : __('admin.pu.more')),
+                    'text' => ($notice === 'none_words' ? __('admin.pu.none_words').' ' : '').__($plansOpen ? 'admin.pu.none_pick' : ($noticeAsks ? 'admin.pu.ask_billing' : 'admin.pu.more')),
                     'href' => $plansOpen ? '#pu-plans' : $contact, 'label' => $plansOpen ? __('admin.pu.none_see') : __('admin.pu.contact')])
             @elseif ($notice === 'over')
                 @include('admin::livewire.settings.partials.plan-usage-notice', ['key' => 'over', 'tone' => 'danger', 'icon' => 'ri-error-warning', 'title' => __('admin.pu.over_title'), 'text' => __('admin.pu.over_text'), 'href' => $contact, 'label' => __('admin.pu.contact')])
@@ -160,12 +167,17 @@
                         <div class="mt-auto flex flex-wrap gap-2 border-t border-border px-4 py-3">
                             <x-bs-admin::button variant="outline" color="neutral" href="#pu-plans" title="{{ __('admin.pu.upgrade_tip') }}" data-pu-upgrade>{{ __('admin.pu.upgrade') }}</x-bs-admin::button>
                         </div>
+                    @elseif ($askBilling)
+                        <p data-pu-ask-billing class="m-0 mt-auto border-t border-border px-4 py-3 text-small text-text">{{ __('admin.pu.ask_billing') }}</p>
                     @endif
                 </section>
             @endif
 
-            {{-- a website with no plan is led to the plans instead: words are bought on top of one --}}
-            @if ($aiOn && ($plan === false || $plan['name'] !== null))
+            @if ($askBilling && ! $wordsStand)
+                <p data-pu-ask-billing class="{{ $card }} m-0 px-4 py-3 text-small text-text">{{ __('admin.pu.ask_billing') }}</p>
+            @endif
+
+            @if ($mayBuy && $wordsOffered)
                 @livewire(\App\Modules\Admin\Livewire\Settings\MoreAiWords::class, [], key('pu-more'))
             @endif
 
@@ -290,8 +302,8 @@
                                         <span>{{ __('admin.pu.sold_images', ['n' => $x['images']]) }}</span>
                                     @endif
                                 </div>
-                                {{-- the reader's own plan: no price, for the list price is a new buyer's and this customer may pay another --}}
-                                @if (! $x['current'])
+                                {{-- the reader's own plan: no price unless it is the free one, for the list price is a new buyer's and this customer may pay another --}}
+                                @if (! $x['current'] || $x['free'])
                                 <div class="flex min-w-0 flex-col gap-0.5 @[32.5rem]:text-end">
                                     @if ($x['free'])
                                         <span class="text-body font-semibold text-text">0 ₫</span>
@@ -304,11 +316,13 @@
                                         @endif
                                     @endif
                                 </div>
+                                @endif
+                                @if (! $x['current'])
                                 <div class="min-w-0 @[32.5rem]:col-span-2 @[56.25rem]:col-span-1">{{ $x['fit'] }}</div>
                                 <div class="flex min-w-0 @[32.5rem]:col-span-2 @[56.25rem]:col-span-1 @[56.25rem]:justify-end">
                                     @if ($x['soon'])
                                         <span class="{{ $chip }} {{ $tone['mute'] }}" title="{{ __('admin.pu.sold_soon_tip') }}">{{ __('admin.pu.sold_soon') }}</span>
-                                    @elseif (! $x['free'] && $contact !== '')
+                                    @elseif ($mayBuy && ! $x['free'] && $contact !== '')
                                         <x-bs-admin::button variant="outline" color="neutral" :href="$contact" aria-label="{{ __('admin.pu.contact') }}: {{ $x['name'] }}" data-pu-ask>{{ __('admin.pu.contact') }}</x-bs-admin::button>
                                     @endif
                                 </div>
