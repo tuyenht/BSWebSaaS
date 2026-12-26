@@ -14287,6 +14287,7 @@
     "entries.write_ai.continue_draft": "继续草稿",
     "entries.write_ai.start_over": "开始新文章",
     "entries.write_ai.see_plans": "查看套餐",
+    "entries.write_ai.ask_plan": "请网站所有者升级套餐",
     "entries.write_ai.retry_price": "重试 · :price AI 字数",
     "entries.write_ai.back_to_brief": "返回写作要求",
     "entries.write_ai.stop": "停止",

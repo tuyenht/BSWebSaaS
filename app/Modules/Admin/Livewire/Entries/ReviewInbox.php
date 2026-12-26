@@ -1106,7 +1106,7 @@ final class ReviewInbox extends Component
             $options[] = ['value' => $key, 'label' => $label, 'count' => $tally[$key] ?? 0];
         }
 
-        return [['key' => 'type', 'label' => __('admin.inbox.type_label'), 'icon' => 'ri-folder-2-line', 'model' => 'sectionFilter', 'value' => $this->activeSection(), 'default' => '', 'keep_empty' => true, 'options' => $options]];
+        return [['key' => 'type', 'label' => __('admin.inbox.type_label'), 'icon' => 'ri-folder-2', 'model' => 'sectionFilter', 'value' => $this->activeSection(), 'default' => '', 'keep_empty' => true, 'options' => $options]];
     }
 
     /**
