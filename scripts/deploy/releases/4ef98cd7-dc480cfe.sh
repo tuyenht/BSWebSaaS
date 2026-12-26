@@ -39,7 +39,8 @@
 # Rollback to 4ef98cd7 (code only), possible at any time; the rollback itself removes nothing. Prices and tiers saved meanwhile stay
 #   and are still charged; the old screen does not show the tiers. A price saved there keeps them, and one below a tier is
 #   refused. A pricing page still open from the new code has to be loaded again after a rollback: tiers changed on it and not yet
-#   saved are left out by the old code, which stores the price alone and says it saved.
+#   saved are left out by the old code. It stores what else was changed there, a price for one, and says it saved; with tiers
+#   alone changed it stores nothing and says nothing.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What the
 #   releases before this one add, and what is not shown without them, is in the headers of their files.
@@ -322,8 +323,8 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       1. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
     echo "       3. menu tài khoản, «Giao diện», «Bố cục & cỡ chữ»: nhớ cỡ đang dùng, chọn một cỡ khác cỡ mặc định (nút «Về mặc định» mới hiện), ngắt mạng, bấm «Về mặc định» ngay dưới các cỡ chữ: hiện câu «Chưa về mặc định được…». Bật mạng, bấm lại: cỡ chữ về mặc định. Trước đó tự chọn cỡ riêng thì chọn lại cỡ ấy. Đừng bấm nút cùng tên ở chân bảng: nút đó bỏ mọi lựa chọn giao diện của tài khoản"
-    echo "       4. quản trị nền tảng, «Giá & bán hàng», «Giá tính năng», bằng tài khoản được sửa giá: tính năng bán theo đơn vị hiện các bậc giá hoặc «Một giá cho mọi …». Bấm «Bậc giá» (hay «Thêm bậc giá») để xem bảng, rồi bấm «Hủy». ĐỪNG bấm «Lưu» của trang khi chỉ thử: đó là giá thật"
-    echo "       5. mở một câu hỏi xác nhận ở danh sách bài viết, rồi bấm nút Quay lại của trình duyệt: trang trước hiện đúng, không ô nào tự được chọn"
+    echo "       4. quản trị nền tảng, «Giá & bán hàng», «Giá tính năng», bằng tài khoản được sửa giá: tính năng bán theo đơn vị hiện các bậc giá hoặc «Một giá cho mọi …». Bấm «Bậc giá» (hay «Thêm bậc giá», «Sửa bậc giá») để xem bảng, rồi bấm «Hủy». ĐỪNG bấm «Lưu» của trang khi chỉ thử: đó là giá thật"
+    echo "       5. vẫn màn đó, mở từ menu bên trái: bấm «Bậc giá» (hay «Thêm bậc giá») cho bảng hiện ra, rồi bấm nút Quay lại của trình duyệt: trang xem trước đó hiện đúng, không nút nào tự được chọn. Bước này không lưu gì"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
@@ -337,7 +338,7 @@ release_rollback() { # after the engine has put 4ef98cd7 back
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; bản này không đổi gì trong đó."
     note "Giá và bậc giá đã lưu vẫn còn và vẫn được tính tiền; màn «Giá tính năng» cũ chỉ không hiện bậc giá."
-    note "Ai đang mở sẵn trang quản trị thì tải lại trang đó. Nhất là màn «Giá & bán hàng»: bậc giá sửa dở ở trang mở từ bản mới sẽ KHÔNG được lưu, dù màn báo đã lưu."
+    note "Ai đang mở sẵn trang quản trị thì tải lại trang đó. Nhất là màn «Giá & bán hàng»: bậc giá sửa dở ở trang mở từ bản mới sẽ KHÔNG được lưu, kể cả khi màn báo đã lưu."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi xa hơn 4ef98cd7 thì đọc đầu các tệp khai báo của những bản đó trước."
     note "Lên lại: chạy dòng tmux với $forward."
 }
