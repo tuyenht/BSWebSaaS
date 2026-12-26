@@ -105,7 +105,8 @@ trait TranslatesContactLabels
 
             return [];
         }
-        $this->aiRun = ['todo' => $plan['codes'], 'done' => [], 'rest' => [], 'why' => '', 'labels' => 0, 'words' => 0, 'long' => 0, 'missed' => 0];
+        // the labels not sent again are told with the run: they are still blank after it
+        $this->aiRun = ['todo' => $plan['codes'], 'done' => [], 'rest' => [], 'why' => '', 'labels' => 0, 'words' => 0, 'long' => $plan['long'], 'missed' => 0];
 
         return $plan['codes'];
     }
@@ -259,7 +260,7 @@ trait TranslatesContactLabels
     }
 
     /**
-     * @param  array{codes: list<string>, labels: int, words: int, why: string|null, none: bool}  $plan
+     * @param  array{codes: list<string>, labels: int, words: int, long: int, why: string|null, none: bool}  $plan
      * @return array{label: string, why: string|null, tip: string}
      */
     private function aiButton(string $label, array $plan): array
@@ -275,11 +276,12 @@ trait TranslatesContactLabels
     /**
      * What a run into $targets takes: the languages with a label to fill (one call each at most), how many
      * labels, how many words together, and why it may not run (null: it may; one that only puts in the
-     * platform's own words needs none left). `none`: there is nothing to fill.
+     * platform's own words needs none left). `none`: there is nothing to fill. `long`: how many labels are left
+     * to the member, their translation having come back too long.
      *
      * @param  list<string>  $targets
      * @param  array<int|string, array{key: string, on: bool, value: string, color: string, icon: string, name: string, tips: array<string, string>, img: string}>  $rows
-     * @return array{codes: list<string>, labels: int, words: int, why: string|null, none: bool}
+     * @return array{codes: list<string>, labels: int, words: int, long: int, why: string|null, none: bool}
      */
     private function aiPlan(array $targets, array $rows): array
     {
@@ -311,7 +313,7 @@ trait TranslatesContactLabels
             default => null,
         };
 
-        return ['codes' => $codes, 'labels' => $labels, 'words' => $words, 'why' => $why, 'none' => $codes === []];
+        return ['codes' => $codes, 'labels' => $labels, 'words' => $words, 'long' => $long, 'why' => $why, 'none' => $codes === []];
     }
 
     /**

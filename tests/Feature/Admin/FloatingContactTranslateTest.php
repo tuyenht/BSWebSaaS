@@ -244,11 +244,16 @@ it('does not send a label again whose translation was too long, until its text c
             ->and(app(AiGateway::class)->pausedFor(AiTask::Translate, 1))->toBe(0)
             ->and(fctrTag($c->html(), 'data-fc-translate'))->toContain('aria-disabled="true"')->toContain('dài quá 40 ký tự');
         Cache::store()->flushLocks();   // a language's slot is let go when its request commits: here the test is one transaction
+        // another label is filled: the one left out is still told
+        $c->set('channels.'.fctrIndex($c, 'phone').'.tips.en', '');
+        fctrPress($c);
+        expect($c->get('toast'))->toContain('Đã dịch 1 nhãn')->toContain('2 nhãn AI dịch ra dài quá 40 ký tự');
+        Cache::store()->flushLocks();
         $c->set('channels.'.fctrIndex($c, 'zalo').'.tips.vi', 'Nhắn Zalo');
         fctrPress($c);
         expect(fctrTips($c, 'zalo'))->toEqual(['vi' => 'Nhắn Zalo', 'en' => 'T: Nhắn Zalo', 'ja' => 'T: Nhắn Zalo']);
     });
-    expect($GLOBALS['fctr_asked'])->toHaveCount(4);
+    expect($GLOBALS['fctr_asked'])->toHaveCount(5);
 });
 
 it('runs every language of one press by itself, each with its own call, charge and record', function (): void {
