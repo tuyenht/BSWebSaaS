@@ -8841,6 +8841,7 @@
     "admin.int.wh_key_copied": "Key copied. Paste it into the signing key field of the receiving software.",
     "admin.int.wh_key_renewed": "New key made; the old key has stopped. Press “Copy”, then paste the new key into the receiving software; until then, it may refuse what is sent to it.",
     "admin.int.wh_key_lost": "Could not get the key. Check your internet connection and try again.",
+    "admin.int.wh_key_unsure": "The connection was lost, so it is not clear whether the new key was made. The old key may have stopped. Press “Try again” to make a new key, then copy it to the receiving software.",
     "admin.int.wh_key_retry": "Try again",
     "admin.int.wh_key_wait": "You have pressed several times just now. Wait a minute, then try again.",
     "admin.int.wh_key_manual": "The browser did not allow copying automatically. The key is selected — press Ctrl+C (computer) or touch and hold, then choose Copy (phone).",

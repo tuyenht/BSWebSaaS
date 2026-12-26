@@ -12,10 +12,12 @@ use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Lang;
+use Illuminate\Testing\TestResponse;
 use Livewire\Attributes\Authorize;
 use Livewire\Attributes\Renderless;
 use Livewire\Features\SupportTesting\Testable;
@@ -240,43 +242,65 @@ it('follows the address once it is saved, not while it is typed', function (): v
     });
 });
 
-it('locks the row for a save of the address and for a renewal', function (): void {
+it('waits for a write of the same row before it saves the address or renews the key', function (Closure $write): void {
     iwkHook();
     $this->actingAs(iwkAdmin());
-    foreach ([fn ($box) => $box->renewWebhookKey(), fn ($box) => $box->saveWebhook(true, 'https://crm.example.org/new')] as $write) {
-        $sql = app(Tenancy::class)->enter(1, function () use ($write): array {
-            DB::connection((new SiteIntegration)->getConnectionName())->flushQueryLog();
-            DB::connection((new SiteIntegration)->getConnectionName())->enableQueryLog();
-            $write(app(SiteIntegrations::class));
-
-            return array_column(DB::connection((new SiteIntegration)->getConnectionName())->getQueryLog(), 'query');
+    $other = DB::connection('pgsql_admin');
+    $other->beginTransaction();
+    try {
+        $other->table('site_integrations')->where('provider', 'webhook')->lockForUpdate()->get(['id']);
+        app(Tenancy::class)->enter(1, function () use ($write): void {
+            DB::connection((new SiteIntegration)->getConnectionName())->statement("set local lock_timeout = '200ms'");
+            expect(fn () => $write(app(SiteIntegrations::class)))->toThrow(QueryException::class, 'for update');
         });
-        $reads = array_values(array_filter($sql, fn (string $q): bool => str_starts_with($q, 'select') && str_contains($q, 'from "site_integrations"')));
-        expect($reads)->toHaveCount(1)->and($reads[0])->toEndWith('for update');
+    } finally {
+        $other->rollBack();
     }
-});
+    expect(iwkStored())->toMatchArray(['url' => IWK_URL, 'key' => IWK_KEY]);
+})->with([
+    'renewal' => [fn (SiteIntegrations $box) => $box->renewWebhookKey()],
+    'save' => [fn (SiteIntegrations $box) => $box->saveWebhook(true, 'https://crm.example.org/new')],
+]);
 
-it('answers over HTTP with nothing a cache may keep', function (): void {
-    iwkHook();
-    $this->app->make('config')->set('app.locale', 'vi');
-    $admin = iwkAdmin();
-    $html = $this->actingAs($admin)->get('http://a.test/admin/settings/integrations')->assertOk()->assertDontSee(IWK_KEY)->getContent();
+/** Opens the page over HTTP, then returns what sends one call of it as the browser does. */
+function iwkOpenTab(): Closure
+{
+    config(['app.locale' => 'vi']);
+    $html = test()->actingAs(iwkAdmin())->get('http://a.test/admin/settings/integrations')->assertOk()->assertDontSee(IWK_KEY)->getContent();
     preg_match_all('/wire:snapshot="([^"]+)"/', (string) $html, $found);
     $snapshot = collect($found[1])->map(fn (string $s): string => html_entity_decode($s, ENT_QUOTES))->first(fn (string $s): bool => str_contains($s, 'webhookKeyEnd'));
     preg_match('/data-update-uri="([^"]+)"/', (string) $html, $uri);
-    $answer = $this->withHeaders(['X-Livewire' => '1'])->postJson(str_starts_with($uri[1], 'http') ? $uri[1] : 'http://a.test'.$uri[1], [
-        'components' => [['snapshot' => $snapshot, 'updates' => (object) [], 'calls' => [['method' => 'showWebhookKey', 'params' => [], 'path' => '']]]],
-    ])->assertOk();
+
+    return fn (string $method): TestResponse => test()->withHeaders(['X-Livewire' => '1'])->postJson(str_starts_with($uri[1], 'http') ? $uri[1] : 'http://a.test'.$uri[1], [
+        'components' => [['snapshot' => $snapshot, 'updates' => (object) [], 'calls' => [['method' => $method, 'params' => [], 'path' => '']]]],
+    ]);
+}
+
+it('answers over HTTP with nothing a cache may keep', function (): void {
+    iwkHook();
+    $answer = iwkOpenTab()('showWebhookKey')->assertOk();
     expect($answer->json('components.0.effects.returns.0.key'))->toBe(IWK_KEY)
         ->and($answer->json('components.0.snapshot'))->not->toContain(IWK_KEY)
         ->and($answer->headers->hasCacheControlDirective('private'))->toBeTrue()
         ->and($answer->headers->hasCacheControlDirective('no-store'))->toBeTrue();
 });
 
+it('gives and renews nothing once the website is no longer open', function (): void {
+    iwkHook();
+    $call = iwkOpenTab();
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+    Cache::flush();
+    foreach (['showWebhookKey', 'copyWebhookKey', 'renewWebhookKey'] as $method) {
+        expect((string) $call($method)->assertForbidden()->getContent())->not->toContain(IWK_KEY);
+    }
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'active']);
+    expect(iwkStored()['key'])->toBe(IWK_KEY)->and(iwkAudits())->toBe([]);
+});
+
 it('has its words in all four languages', function (): void {
     $catalog = app(AuditCatalog::class);
     foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
-        foreach (['title', 'about', 'none', 'masked', 'full', 'show', 'hide', 'copy', 'renew', 'until', 'copied', 'renewed', 'lost', 'retry', 'wait', 'manual', 'logged', 'ask', 'ask_line'] as $word) {
+        foreach (['title', 'about', 'none', 'masked', 'full', 'show', 'hide', 'copy', 'renew', 'until', 'copied', 'renewed', 'lost', 'unsure', 'retry', 'wait', 'manual', 'logged', 'ask', 'ask_line'] as $word) {
             expect(Lang::has('admin.int.wh_key_'.$word, $locale, false))->toBeTrue("{$locale}: {$word}");
         }
         foreach (['shown', 'copied', 'renewed'] as $done) {

@@ -32,7 +32,7 @@
                       class="min-w-0 flex-[1_1_min(100%,16rem)] {{ $keyBox }}">{{ $masked.$webhookKeyEnd }}</code>
                 <div class="flex flex-wrap items-center gap-2" data-bs-lazy-wait>
                     {{-- one button for both, so the focus stays on it when its word changes --}}
-                    <x-bs-admin::button size="sm" variant="outline" color="secondary" x-ref="show" x-on:click="key === '' ? show() : clear()" x-bind:aria-disabled="busy !== '' && key === '' ? 'true' : 'false'">
+                    <x-bs-admin::button size="sm" variant="outline" color="secondary" x-ref="show" x-on:click="key === '' ? show() : mask()" x-bind:aria-disabled="busy !== '' && key === '' ? 'true' : 'false'">
                         <span class="inline-flex items-center gap-1.5" x-show="key === ''"><x-bs-admin::icon name="ri-eye" class="{{ $chipIcon }}" />{{ __('admin.int.wh_key_show') }}</span>
                         <span class="inline-flex items-center gap-1.5" x-show="key !== ''" x-cloak><x-bs-admin::icon name="ri-eye-off" class="{{ $chipIcon }}" />{{ __('admin.int.wh_key_hide') }}</span>
                     </x-bs-admin::button>
@@ -52,12 +52,12 @@
                     <x-bs-admin::alert :color="$tone" role="note" class="{{ $notice }} {{ $tone === 'success' ? 'border-success-text/25' : 'border-warning-text/25' }}" data-int-webhook-key-said="{{ $said }}"><span class="flex items-start gap-2"><x-bs-admin::icon :name="$sign" class="{{ $small }} mt-0.5 {{ $tone === 'success' ? 'text-success-text' : 'text-warning-text' }}" /><span class="min-w-0">{{ $keyWords['news'][$said] }}</span></span></x-bs-admin::alert>
                 </template>
             @endforeach
-            @foreach (['lost' => 'admin.int.wh_key_lost', 'wait' => 'admin.int.wh_key_wait', 'plan' => 'admin.int.tools_locked', 'none' => 'admin.int.wh_key_none'] as $problem => $words)
+            @foreach (['lost' => 'admin.int.wh_key_lost', 'unsure' => 'admin.int.wh_key_unsure', 'wait' => 'admin.int.wh_key_wait', 'plan' => 'admin.int.tools_locked', 'none' => 'admin.int.wh_key_none'] as $problem => $words)
                 <template x-if="problem === '{{ $problem }}'">
                     <x-bs-admin::alert color="danger" class="{{ $notice }} border-danger-text/25" data-int-webhook-key-problem="{{ $problem }}"><div class="{{ $lostLine }}">
-                        <x-bs-admin::icon :name="$problem === 'lost' ? 'ri-wifi-off' : 'ri-error-warning'" class="{{ $small }} text-danger-text" />
+                        <x-bs-admin::icon :name="in_array($problem, ['lost', 'unsure'], true) ? 'ri-wifi-off' : 'ri-error-warning'" class="{{ $small }} text-danger-text" />
                         <span class="min-w-0 flex-[1_1_11rem]">{{ __($words) }}</span>
-                        @if (in_array($problem, ['lost', 'wait'], true))
+                        @if (in_array($problem, ['lost', 'unsure', 'wait'], true))
                             <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="again()"><x-bs-admin::icon name="ri-restart" class="{{ $chipIcon }}" />{{ __('admin.int.wh_key_retry') }}</x-bs-admin::button>
                         @endif
                     </div></x-bs-admin::alert>

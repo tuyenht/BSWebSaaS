@@ -8841,6 +8841,7 @@
     "admin.int.wh_key_copied": "Đã chép khóa. Dán vào ô khóa ký của phần mềm nhận.",
     "admin.int.wh_key_renewed": "Đã làm khóa mới, khóa cũ đã dừng. Bấm «Chép» rồi dán khóa mới vào phần mềm nhận; tới lúc đó, tin gửi sang có thể bị phần mềm ấy từ chối.",
     "admin.int.wh_key_lost": "Không lấy được khóa. Kiểm tra kết nối mạng rồi thử lại.",
+    "admin.int.wh_key_unsure": "Mất kết nối giữa chừng nên chưa rõ khóa mới đã được làm hay chưa. Khóa cũ có thể đã dừng. Bấm «Thử lại» để làm khóa mới, rồi chép sang phần mềm nhận.",
     "admin.int.wh_key_retry": "Thử lại",
     "admin.int.wh_key_wait": "Bạn vừa bấm nhiều lần. Hãy đợi một phút rồi thử lại.",
     "admin.int.wh_key_manual": "Trình duyệt chưa cho chép tự động. Khóa đã được bôi đen — bấm Ctrl+C (máy tính) hoặc chạm giữ rồi chọn Sao chép (điện thoại).",

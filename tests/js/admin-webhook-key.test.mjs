@@ -120,6 +120,31 @@ test('leaving the page, folding the group, a save and the webhook’s own switch
     assert.equal(p.it.key, KEY);
 });
 
+test('a save forgets «Đã chép»: a new address has another key', async () => {
+    const p = part();
+    p.it.copy();
+    p.calls[0].answer({ key: KEY });
+    await tick();
+    assert.equal(p.it.said, 'copied');
+    p.act('toggle', ['ga4']);
+    assert.equal(p.it.said, 'copied');
+    p.act('save');
+    assert.equal(p.it.said, '');
+});
+
+test('«Ẩn» while the key is being copied hides it and lets the copy finish', async () => {
+    const p = await shown();
+    p.it.copy();
+    p.it.mask();
+    assert.equal(p.it.key, '');
+    p.calls[1].answer({ key: KEY });
+    await tick();
+    assert.deepEqual(p.pasted, [KEY]);
+    assert.equal(p.it.said, 'copied');
+    assert.equal(p.it.key, '');
+    assert.equal(p.it.busy, '');
+});
+
 test('an answer that comes after the group was folded or the part went away is dropped', async () => {
     for (const way of [(p) => p.fold(), (p) => p.it.destroy()]) {
         for (const kind of ['show', 'copy']) {
@@ -181,10 +206,21 @@ test('a lost or refused call says so once under the key, and «Thử lại» rep
     await tick();
     assert.equal(p.it.problem, 'none');
     p.it.show();
-    p.calls[4].error(403, { 'X-Bs-Site-Closed': 'owner' });
+    assert.equal(p.calls[4].error(403, { 'X-Bs-Site-Closed': 'owner' }), false, 'left to the page’s own box');
     await tick();
-    assert.equal(p.it.problem, '', 'the page’s own box says it');
+    assert.equal(p.it.problem, '');
     assert.equal(p.it.busy, '');
+    p.it.show();
+    assert.equal(p.calls[5].error(403), false, 'a right taken away is no lost connection');
+    await tick();
+    assert.equal(p.it.problem, '');
+    // a renewal may have been done although its answer never came
+    p.it.renew();
+    p.calls[6].offline();
+    await tick();
+    assert.equal(p.it.problem, 'unsure');
+    p.it.again();
+    assert.equal(p.calls[7].name, 'renewWebhookKey');
 });
 
 test('a renewal asks first, masks the old key and shows only the new end', async () => {

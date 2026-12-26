@@ -14,7 +14,7 @@ window.Alpine.data('bsWebhookKey', (words) => ({
     key: '',
     busy: '', // '' · 'show' · 'copy' · 'renew'
     said: '', // '' · 'copied' · 'renewed' · 'manual'
-    problem: '', // '' · 'lost' · 'wait' · 'plan' · 'none'
+    problem: '', // '' · 'lost' · 'unsure' · 'wait' · 'plan' · 'none'
     failed: '', // the action «Thử lại» repeats
     ask: null,
     turn: 0,
@@ -33,6 +33,7 @@ window.Alpine.data('bsWebhookKey', (words) => ({
         this.stop = this.$wire.$intercept(({ action, onError, onFailure }) => {
             if (MASKS.includes(action.name) || (action.name === 'toggle' && action.params?.[0] === 'webhook')) {
                 this.clear();
+                this.said = ''; // a new address has a key of its own: what was said is about the old one
             }
             if (!Object.values(METHODS).includes(action.name)) {
                 return;
@@ -40,11 +41,16 @@ window.Alpine.data('bsWebhookKey', (words) => ({
             onFailure(() => {
                 this.why[action.name] = 'lost';
             });
-            // said under the key, so Livewire's own box stays away; a closed website has the page's own box
+            // a server that failed or asks to wait is said under the key, so Livewire's own box stays away; any
+            // other refusal (a closed website, a right taken away, an ended session) is the page's own to tell
             onError(({ response, preventDefault }) => {
-                const closed = response?.status === 403 && response.headers?.get('X-Bs-Site-Closed');
-                this.why[action.name] = closed ? 'dropped' : response?.status === 429 ? 'wait' : 'lost';
-                preventDefault();
+                const wait = response?.status === 429;
+                if (wait || response?.status >= 500) {
+                    this.why[action.name] = wait ? 'wait' : 'lost';
+                    preventDefault();
+                } else {
+                    this.why[action.name] = 'dropped';
+                }
             });
         });
     },
@@ -70,17 +76,22 @@ window.Alpine.data('bsWebhookKey', (words) => ({
         return words.news[this.said] || '';
     },
 
-    // Masks the key and drops an answer still on its way (a renewal goes on: its key has changed). The text is
-    // written at once, not with Alpine's next update: Livewire copies the page for the Back button right after.
+    // Masks the key and drops an answer still on its way (a renewal goes on: its key has changed).
     clear() {
+        if (this.busy !== 'renew') {
+            this.busy = '';
+            this.turn++;
+        }
+        this.mask();
+    },
+
+    // «Ẩn»: a copy still on its way goes on. The text is written at once, not with Alpine's next update:
+    // Livewire copies the page for the Back button right after.
+    mask() {
         const shown = this.key !== '';
         this.key = '';
         if (this.said === 'manual') {
             this.said = '';
-        }
-        if (this.busy !== 'renew') {
-            this.busy = '';
-            this.turn++;
         }
         this.forget();
         if (shown && this.$refs.code) {
@@ -127,7 +138,8 @@ window.Alpine.data('bsWebhookKey', (words) => ({
         if (answer !== DROPPED) {
             this.busy = '';
             if (answer.problem !== 'dropped') {
-                this.problem = answer.problem;
+                // the old key may have stopped although the answer never came
+                this.problem = kind === 'renew' && answer.problem === 'lost' ? 'unsure' : answer.problem;
                 this.failed = kind;
             }
         }
