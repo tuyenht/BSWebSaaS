@@ -11,7 +11,7 @@
 # While it goes up:
 #   Between the change of the files in step 5 and the reload in step 7, about half a minute, a worker of the old code may read
 #   a class or a view of the new one for the first time: a page or an action of the admin screens, a form, the website's
-#   search page, a sign-up, abuse report or price page of the platform, or a background job may then answer with an error; in
+#   search page, a sign-up, abuse report, data deletion or price page of the platform, or a background job may then answer with an error; in
 #   the last second or two before the reload any page may, and so may a request that arrives in the second the workers start
 #   again. Done again after the reload, it works.
 #
@@ -19,8 +19,8 @@
 #   smaller than and what follows it («Dung sai <5 mm») is no longer cut off (#2446); no text of production is changed.
 #
 # What the people of a website see:
-#   - Every checkbox and radio of the admin has one size and one colour (#2440), but for those drawn in another shape: the row
-#     boxes of the lists, the box of the two-step sign-in.
+#   - Every checkbox and radio of the admin has one size and one colour (#2440), but for those drawn in a shape of their own,
+#     among them the row boxes of the lists, the rights of a role and the box of the two-step sign-in.
 #   - The arrow keys move between the choices of every group of drawn choices, «Kiểu xem» of the media library among them;
 #     Enter or Space chooses (#2443).
 #   - Words counted for AI: words after a sign smaller than now count, in the price shown and the charge alike (#2446). A part of
@@ -218,7 +218,7 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
         note "!! $REL_BACK"
         note "Bước 4 không có gì để làm: bản này không đổi cơ sở dữ liệu"
         note "Phần ảnh nhẹ hơn (#2445) chạy ở Cloudflare, bản này không đưa lên: anh chạy lệnh riêng, trước hay sau đều được"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): ai mở một màn quản trị, đăng bài, dịch bằng AI, gửi biểu mẫu hay làm việc khác trong trang quản trị, hoặc tìm kiếm trên website, đăng ký, báo vi phạm, xem trang giá của nền tảng, có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại và giây máy chủ chạy lại, trang nào cũng có thể lỗi. Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): ai mở một màn quản trị, đăng bài, dịch bằng AI, gửi biểu mẫu hay làm việc khác trong trang quản trị, hoặc tìm kiếm trên website, đăng ký, báo vi phạm, xem trang giá hay trang xoá dữ liệu của nền tảng, có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại và giây máy chủ chạy lại, trang nào cũng có thể lỗi. Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
     fi
@@ -330,7 +330,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
     echo "       3. quản trị nền tảng, «Cài đặt nền tảng» › «Thương hiệu trắng», giao diện sáng: chọn một màu khác, thanh bên và nút Lưu đổi màu ngay. Không bấm Lưu; tải lại trang (đồng ý rời đi khi được hỏi) thì về màu cũ"
     echo "       4. thư viện ảnh, «Kiểu xem»: bấm Tab tới đó, bấm phím mũi tên thì khung đang trỏ sang kiểu bên cạnh, bấm Enter thì đổi kiểu"
-    echo "       5. danh sách bài viết trên máy tính, nút «Cột»: các ô chọn cùng một cỡ, một màu; bỏ chọn một cột thì cột đó ẩn, chọn lại thì hiện"
+    echo "       5. danh sách bài viết trên máy tính, nút «Cột»: các ô chọn cùng một cỡ; ô bấm được cùng một màu, ô của cột bắt buộc thì xám; bỏ chọn một cột thì cột đó ẩn, chọn lại thì hiện"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
