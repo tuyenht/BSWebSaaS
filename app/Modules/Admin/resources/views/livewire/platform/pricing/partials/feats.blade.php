@@ -48,7 +48,8 @@
                 <p class="{{ $sub }}">{{ $g['sub'] }}</p>
             @endif
         </div>
-        <x-bs-admin::table>
+        {{-- the board's least width (.gb-tblw > .gb-tbl): on a phone the table scrolls in its frame, its prices stay whole --}}
+        <x-bs-admin::table class="min-w-170">
             <caption class="sr-only">{{ __('admin.pricing_ft_caption', ['group' => $g['title']]) }}</caption>
             <thead><tr>
                 <th scope="col">{{ __('admin.pricing_ft_col_name') }}</th>
@@ -113,7 +114,7 @@
                                 <span class="inline-flex items-center gap-2">
                                     <x-bs-admin::switch :checked="$featSold[$key] ?? false"
                                         aria-label="{{ __('admin.pricing_ft_sold_aria', ['name' => $name]) }}" :disabled="$ro" wire:click="toggleFeatSold({{ \Illuminate\Support\Js::from($code) }})" />
-                                    <span class="{{ $sub }}">{{ ($featSold[$key] ?? false) ? __('admin.pricing_ft_sold_on') : __('admin.pricing_ft_sold_off') }}</span>
+                                    <span class="{{ $sub }} whitespace-nowrap">{{ ($featSold[$key] ?? false) ? __('admin.pricing_ft_sold_on') : __('admin.pricing_ft_sold_off') }}</span>
                                 </span>
                             @endif
                         </td>
