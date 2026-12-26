@@ -1190,12 +1190,12 @@ final class Index extends Component
             $floor = $board[$code]['floor'] ?? 0;
             $tiers = $this->featTiers[$key] ?? [];
             $tiersEdited = $tiers !== ($savedTiers[$key] ?? []);
-            $edited = $tiersEdited || $typed !== Cast::string($saved[$key] ?? '');
+            $edited = $tiersEdited || $price !== MoneyInput::parse(Cast::string($saved[$key] ?? ''));
             if (($edited || ($this->featSold[$key] ?? false)) && ($price === null || $price < max(1000, $floor) || $price % 1000 !== 0
                 || self::tierAbove($tiers, $price) !== null)) {
                 $errors['feats'][] = $code;
-            } elseif ($edited && self::tierFault($tiers, $price, $floor) !== null) {
-                // a tier applied when the price or the floor was another
+            } elseif ($tiersEdited ? self::tierFault($tiers, $price, $floor) !== null : ($edited && array_filter($tiers, fn (array $t): bool => $t['vnd'] < $floor) !== [])) {
+                // a tier applied when the price or the floor was another, or kept while the floor rose above it
                 $errors['feats'][] = $code;
             }
         }
@@ -1481,8 +1481,8 @@ final class Index extends Component
 
     /**
      * The names of the rows changed here that someone else saved since this page read them: for each
-     * field changed on the page, the catalog must still hold what the page read. Tiers changed here also
-     * need the price they were set against, and a price changed here must not be below a tier set meanwhile.
+     * field changed on the page, the catalog must still hold what the page read. A feature's price
+     * and its tiers are one price row: with either changed here, neither may have changed there.
      *
      * @param  array<string, Item>  $board
      * @return list<string>
@@ -1511,9 +1511,8 @@ final class Index extends Component
             if (! array_key_exists($key, $tiers) || ! array_key_exists($key, $prices)) {
                 continue;
             }
-            $price = $this->featPrice[$key] ?? '';
-            if ($typed !== $tiers[$key] ? ($now['featPrice'][$key] ?? null) !== $prices[$key]
-                : $price !== $prices[$key] && self::tierAbove($now['featTiers'][$key] ?? [], MoneyInput::parse($price)) !== null) {
+            if (($typed !== $tiers[$key] || ($this->featPrice[$key] ?? '') !== $prices[$key])
+                && (($now['featPrice'][$key] ?? null) !== $prices[$key] || ($now['featTiers'][$key] ?? []) !== $tiers[$key])) {
                 $clash(self::c($key));
             }
         }

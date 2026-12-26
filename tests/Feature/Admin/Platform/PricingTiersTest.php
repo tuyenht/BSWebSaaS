@@ -184,11 +184,8 @@ it('keeps the tiers of the row when only the price changes, and writes nothing w
     prTierPage($staff)->set('featPrice.'.PRT_KEY, '199.000')->call('save');
     expect(prTierRows())->toHaveCount(1);
 
-    // a colleague changes the tiers after this page read them: a price saved alone keeps the colleague's
-    $page = prTierPage($staff);
-    app(SchedulePrice::class)->handle($staff, PRT_LANG, ['price_vnd' => 199000, 'tiers' => [[2, 139000]]]);
-    $page->set('featPrice.'.PRT_KEY, '180000')->call('save')->assertSet('toast', __('admin.pricing_toast_saved'));
-    expect(prTierRows()[2])->toBe([180000, [[2, 139000]]]);
+    prTierPage($staff)->set('featPrice.'.PRT_KEY, '180000')->call('save')->assertSet('toast', __('admin.pricing_toast_saved'));
+    expect(prTierRows()[1])->toBe([180000, [[2, 149000]]]);
 });
 
 it('drops what was typed in the dialog when it closes without «Áp dụng», and the draft with «Bỏ thay đổi»', function (): void {
@@ -375,15 +372,34 @@ it('refuses tiers set against a price a colleague changed meanwhile, also once t
     expect(prTierRows()[2])->toBe([180000, [[2, 129000]]]);
 });
 
-it('refuses a price below a tier a colleague set meanwhile, and keeps a tier it is not below', function (int $tier, bool $clash): void {
+it('refuses a price set beside tiers a colleague changed meanwhile, and saves it once they are shown', function (array $tiers): void {
     $staff = prTierStaff();
     prTierFeature($staff);
-    $page = prTierPage($staff)->set('featPrice.'.PRT_KEY, '150000');
-    app(SchedulePrice::class)->handle($staff, PRT_LANG, ['price_vnd' => 199000, 'tiers' => [[2, $tier]]]);
+    $page = prTierPage($staff)->set('featPrice.'.PRT_KEY, '189000');
+    app(SchedulePrice::class)->handle($staff, PRT_LANG, ['price_vnd' => 199000, 'tiers' => $tiers]);
 
-    $page->call('save')->assertSet('toast', $clash ? __('admin.pricing_err_conflict', ['list' => 'Thêm ngôn ngữ']) : __('admin.pricing_toast_saved'));
-    expect(array_slice(prTierRows(), 2))->toBe($clash ? [] : [[150000, [[2, $tier]]]]);
-})->with(['below it' => [180000, true], 'not below it' => [139000, false]]);
+    $page->call('save')->assertSet('toast', __('admin.pricing_err_conflict', ['list' => 'Thêm ngôn ngữ']));
+    expect(prTierRows())->toHaveCount(2);
+
+    // read again: the typed price stays, beside the tiers it is saved with
+    $page->call('retry')->assertSet('featPrice.'.PRT_KEY, '189000')
+        ->assertSet('featTiers.'.PRT_KEY, array_map(fn (array $t): array => ['from' => $t[0], 'vnd' => $t[1]], $tiers))
+        ->call('save')->assertSet('toast', __('admin.pricing_toast_saved'));
+    expect(prTierRows()[2])->toBe([189000, $tiers]);
+})->with(['a cheaper tier' => [[[2, 139000]]], 'no tier left' => [[]]]);
+
+it('takes a second change from the same page after a save', function (): void {
+    $staff = prTierStaff();
+    prTierFeature($staff);
+
+    prTierPage($staff)->call('openTiers', PRT_LANG)->set('tdRows.0.vnd', '129000')->call('applyTiers')->call('save')
+        ->assertSet('toast', __('admin.pricing_toast_saved'))
+        ->set('featPrice.'.PRT_KEY, '189000')->call('save')
+        ->assertSet('toast', __('admin.pricing_toast_saved'))
+        // the same amount typed another way is no change
+        ->set('featPrice.'.PRT_KEY, '189.000')->call('save');
+    expect(array_slice(prTierRows(), 1))->toBe([[199000, [[2, 129000]]], [189000, [[2, 129000]]]]);
+});
 
 it('says nothing when «Áp dụng» changes nothing, and counts a feature with tiers and no unit word in units', function (): void {
     $staff = prTierStaff();
