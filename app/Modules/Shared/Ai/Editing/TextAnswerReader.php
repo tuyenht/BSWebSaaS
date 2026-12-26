@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai\Editing;
 
 use App\Modules\Shared\Ai\AiWords;
+use App\Modules\Shared\Ai\Checks\TextMeasure;
 use App\Modules\Shared\Ai\Content\PostAnswerReader;
 use App\Modules\Shared\Ai\Content\PostReading;
 use App\Modules\Shared\Ai\Content\PostText;
@@ -15,7 +16,7 @@ use App\Modules\Shared\Support\PlainText;
  * Reads what a text editor's provider answered, trusting none of it. An edit: the exact shape; a passage nobody
  * asked for is dropped; a new text has the tags of its source and no other, holds no mark, link or address the
  * request does not, is in the language asked, names no AI service, is of a sensible length, by itself and with
- * all the others, and keeps the source's figures where the instruction says so. A text that fails fails alone.
+ * all the others (a short answer: as long as its check asks), and keeps the source's figures where the instruction says so. A text that fails fails alone.
  * Figures the request does not hold, and those of the source that are gone, are listed beside the text; so is
  * every day, month or quarter in words that came or went, which is refused only in a date changed beyond doubt. A
  * verdict: closed codes and known numbers only. Deterministic, no AI. Pure and stateless.
@@ -33,9 +34,6 @@ final class TextAnswerReader
     private const int SLACK = 40;
 
     private const int SHORT = 20;
-
-    /** The most words of a short answer: over the 60 it is asked for, under what a paragraph would be. */
-    private const int ANSWER = 90;
 
     /**
      * @param  list<int>  $numbers  the passages asked for in this call
@@ -73,6 +71,11 @@ final class TextAnswerReader
         $words = 0;
         $over = [];
         $most = (int) ($request->most() * self::MOST) + self::SLACK;
+        $measure = new TextMeasure($request->language);
+        if ($request->instruction === EditInstruction::ShortAnswer && $measure->inCharacters) {
+            // a sign is a word there: the longest answer its check takes, under every heading
+            $most = max($most, count($asked) * $measure->paragraphMost());
+        }
         foreach ($numbers as $number) {
             $texts = $given[$number] ?? [];
             $passage = $asked[$number] ?? null;
@@ -207,6 +210,7 @@ final class TextAnswerReader
         if (count($texts) > $instruction->mostTexts()) {
             return 'has '.count($texts).' texts: write at most '.$instruction->mostTexts().'.';
         }
+        $measure = new TextMeasure($request->language);
         $added = [];
         $total = 0;
         foreach ($texts as $fields) {
@@ -221,10 +225,11 @@ final class TextAnswerReader
             }
             $flaw = PostText::flaw($fields['text'], $known);
             $total += AiWords::count([$text]);
+            $length = $measure->length($text);
             $problem = match (true) {
                 ! PlainText::hasVisible($text) => 'has an empty text.',
                 $flaw !== null => "holds {$flaw}: plain text only.",
-                $instruction === EditInstruction::ShortAnswer && $total > self::ANSWER => "has {$total} words: write 20 to 60.",
+                $instruction === EditInstruction::ShortAnswer && ! $measure->isAnswer($length) => "has {$length} {$measure->unit()}: write {$measure->answerLeast()} to {$measure->paragraphMost()}.",
                 $total > $request->words * self::MOST + self::SLACK => "has {$total} words: write about {$request->words} in all.",
                 default => self::said($request, $text, $known),
             };

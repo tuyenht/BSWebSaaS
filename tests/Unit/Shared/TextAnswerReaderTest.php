@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Shared\Ai\AiWords;
+use App\Modules\Shared\Ai\Checks\TextMeasure;
 use App\Modules\Shared\Ai\Editing\CallVerdict;
 use App\Modules\Shared\Ai\Editing\CheckRequest;
 use App\Modules\Shared\Ai\Editing\EditedPassage;
@@ -221,6 +222,25 @@ it('adds one short answer under a heading, and no more headings than were asked'
         ->and(array_keys($reading->problems))->toBe([2])
         ->and($reading->unchanged)->toBe([3, 4, 5]);
 });
+
+it('takes a short answer only of the length its check asks for', function (string $language, string $sign, int $least, int $most): void {
+    $measure = new TextMeasure($language);
+    $request = tarRequest([new Passage(1, $sign, PassageKind::Heading)], EditInstruction::ShortAnswer, words: 60, language: $language);
+    $of = static fn (int $length): ?string => tarAdd($request, [[1, 'text', trim(str_repeat($sign.($measure->inCharacters ? '' : ' '), $length))]])->problems[1] ?? null;
+
+    expect([$measure->answerLeast(), $measure->paragraphMost()])->toBe([$least, $most])
+        ->and($of($least - 1))->toContain("write {$least} to {$most}")->and($of($least))->toBeNull()
+        ->and($of($most))->toBeNull()->and($of($most + 1))->toContain("write {$least} to {$most}");
+})->with([['vi', 'thép', 20, 60], ['ja', 'の', 50, 160], ['zh', '的', 50, 160]]);
+
+it('takes every short answer of a call that is within the length asked, however many headings it is for', function (string $language, string $sign, int $headings): void {
+    $measure = new TextMeasure($language);
+    $request = tarRequest(array_map(static fn (int $i): Passage => new Passage($i, $sign, PassageKind::Heading), range(1, $headings)), EditInstruction::ShortAnswer, words: 60 * $headings, language: $language);
+    $answer = trim(str_repeat($sign.($measure->inCharacters ? '' : ' '), $measure->paragraphMost()));
+    $reading = tarAdd($request, array_map(static fn (int $i): array => [$i, 'text', $answer], range(1, $headings)));
+
+    expect($reading->problems)->toBe([])->and($reading->edits)->toHaveCount($headings);
+})->with([['vi', 'thép', 6], ['ja', 'の', 1], ['ja', 'の', 6], ['zh', '的', 13], ['ko', '가', 6]]);
 
 it('counts the words that may be paid for: the passages asked for, or the words wanted when they are more', function (): void {
     $text = 'Một hai ba bốn <strong>năm</strong>.';

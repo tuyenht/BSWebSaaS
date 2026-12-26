@@ -6,10 +6,12 @@ namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Jobs\WritePostStep;
 use App\Modules\Admin\Models\AiPostDraft;
+use App\Modules\Admin\Models\AiTextRun;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\Content\PostFigure;
+use App\Modules\Shared\Ai\Content\PostFigures;
 use App\Modules\Shared\Ai\Writing\PostBlock;
 use App\Modules\Shared\Ai\Writing\PostBrief;
 use App\Modules\Shared\Ai\Writing\PostBriefLimits;
@@ -17,6 +19,7 @@ use App\Modules\Shared\Ai\Writing\PostBriefProblem;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostOutlineRow;
 use App\Modules\Shared\Ai\Writing\PostStorageException;
+use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -39,7 +42,8 @@ use Throwable;
  *    for review). It is asked again before every step, and the post's form asks the same before it takes the
  *    text in: words are never spent on a text the form would refuse. Stopping and clearing one's own draft are
  *    always allowed.
- *  - One draft of a person is written at a time on a website.
+ *  - One draft of a person is written at a time on a website, and none while a run edits its texts (AiTextRuns): the
+ *    new texts would find no place in rows written anew.
  *  - Every change is made in one transaction under two locks, in this order: one per person and website, then
  *    the draft's row. It names the draft and the run the person was looking at; when another tab has changed
  *    the draft since, or put another in its place, nothing is done and the answer says so. No website or
@@ -234,6 +238,9 @@ final readonly class AiPostDrafts
             if ($draft?->isBusy() === true || $this->writesAnother($user, $draft)) {
                 return self::refuse(self::sentence('one'), $draft === null ? null : $this->view($draft));
             }
+            if ($draft !== null && self::isBeingEdited($draft)) {
+                return self::refuse(self::sentence('editing'), $this->view($draft));
+            }
             $short = $this->short(self::outlineWords());
             if ($short !== null) {
                 return self::refuse($short, $draft === null ? null : $this->view($draft));
@@ -348,6 +355,97 @@ final readonly class AiPostDrafts
         });
     }
 
+    /**
+     * Change the texts of a finished draft (isFinished), under the draft's own lock: $make is given the draft and its
+     * rows and answers the rows and the excerpt as they are to be (null: as they are). What it answers is stored in the
+     * same transaction, so what $make itself stores stands or falls with it, and it may lock only what comes behind
+     * the draft's row. The figures to read again are read anew for a row that changed. A text that stays as it was
+     * changes nothing; any other makes a new run of the draft. No word is charged. May the person: the caller asks.
+     *
+     * @param  callable(AiPostDraft, list<array{heading: string, blocks: list<PostBlock>}>): array{rows?: list<array{heading: string, blocks: list<PostBlock>}>|null, excerpt?: string|null}  $make
+     * @return string '' when it is done, else a code: `gone` (also for what is no ulid), `one` (it is being written), `unfinished`, `unreadable`
+     */
+    public function applyChanges(User $user, string $ulid, callable $make): string
+    {
+        if (! Str::isUlid($ulid)) {
+            return 'gone';
+        }
+
+        return $this->alone($user, function () use ($user, $ulid, $make): string {
+            $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->lockForUpdate()->first();
+            if ($draft === null || $draft->isBusy()) {
+                return $draft === null ? 'gone' : 'one';
+            }
+            try {
+                if (! self::isFinished($draft)) {
+                    return 'unfinished';
+                }
+                $was = self::rowsOf($draft);
+                $outline = $draft->postOutline();
+                $finish = $draft->writtenFinish();
+                $material = self::material($draft->postBrief(), $outline);
+            } catch (PostStorageException $e) {
+                report($e);
+
+                return 'unreadable';
+            }
+            $made = $make($draft, $was);
+            $sections = $draft->sections;
+            $rows = $outline->rows ?? [];
+            $values = [];
+            foreach ($made['rows'] ?? [] as $i => $row) {
+                if (! isset($rows[$i], $was[$i]) || serialize($row) === serialize($was[$i])) {
+                    continue;
+                }
+                $old = $rows[$i];
+                // the words that count as the customer's own stay those they wrote
+                $rows[$i] = new PostOutlineRow($row['heading'], $old->question, $old->points, $old->words, $old->extra, $old->own);
+                $texts = array_map(static fn (PostBlock $block): string => implode("\n", $block->texts()), $row['blocks']);
+                $sections[$i] = (new WrittenSection($row['blocks'], PostFigures::unsupported($material, $texts)))->toStorage();
+                $values = ['sections' => $sections, 'outline' => (new PostOutline($rows))->toStorage()];
+            }
+            $excerpt = $made['excerpt'] ?? null;
+            if ($finish !== null && $excerpt !== null && $excerpt !== $finish->excerpt) {
+                $values['finish'] = (new WrittenFinish($finish->titles, $excerpt, PostFigures::unsupported($material, [...$finish->titles, $excerpt])))->toStorage();
+            }
+            if ($values !== []) {
+                $draft->put([...$values, 'run' => $draft->run + 1]);
+            }
+
+            return '';
+        });
+    }
+
+    /**
+     * Whether every row, the titles and the excerpt are written and no step runs.
+     *
+     * @throws PostStorageException
+     */
+    public static function isFinished(AiPostDraft $draft): bool
+    {
+        return ! $draft->isBusy() && $draft->postOutline() !== null && $draft->nextStep() === null;
+    }
+
+    /**
+     * The rows of a finished draft, as its passages are read (AiTextSource::draft).
+     *
+     * @return list<array{heading: string, blocks: list<PostBlock>}>
+     *
+     * @throws PostStorageException
+     */
+    public static function rowsOf(AiPostDraft $draft): array
+    {
+        $sections = $draft->writtenSections();
+
+        return array_map(static fn (PostOutlineRow $row, int $i): array => ['heading' => $row->heading, 'blocks' => $sections[$i]->blocks ?? []], $draft->postOutline()->rows ?? [], array_keys($draft->postOutline()->rows ?? []));
+    }
+
+    /** All a figure of the post may come from: what the customer gave, and their own words in the outline. */
+    public static function material(PostBrief $brief, ?PostOutline $outline): string
+    {
+        return $brief->material()."\n".($outline?->ownText() ?? '');
+    }
+
     /** The sentence of a code: of a refusal, or of what stopped a draft (`ai_post_drafts.error_code`). */
     public static function sentence(string $code): string
     {
@@ -436,14 +534,15 @@ final readonly class AiPostDrafts
 
     /**
      * Queue $step of a draft that rests: refused when the person may not, when a draft of theirs is being
-     * written, or when the words left do not cover what this starts.
+     * written, when a run edits the texts of this one, or when the words left do not cover what this starts.
      *
      * @return Result
      */
     private function go(User $user, AiPostDraft $draft, ?string $step): array
     {
         $why = $this->refusal($user, $draft->entry_id, $draft->locale)
-            ?? ($draft->isBusy() || $this->writesAnother($user, $draft) ? 'one' : null);
+            ?? ($draft->isBusy() || $this->writesAnother($user, $draft) ? 'one' : null)
+            ?? (self::isBeingEdited($draft) ? 'editing' : null);
         if ($why !== null) {
             return self::refuse(self::sentence($why), $this->view($draft));
         }
@@ -473,7 +572,8 @@ final readonly class AiPostDrafts
 
     /**
      * $do with the person's own draft $ulid, its row locked, when it is still at $run and, where $saw is given,
-     * still in that state: a step that came back after a stop changes the draft within its run.
+     * still in that state: a step that came back after a stop changes the draft within its run. A text that is no
+     * ulid names no draft, and the database is not asked.
      *
      * @param  callable(AiPostDraft): Result  $do
      * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw
@@ -481,6 +581,10 @@ final readonly class AiPostDrafts
      */
     private function change(User $user, string $ulid, int $run, callable $do, ?array $saw = null): array
     {
+        if (! Str::isUlid($ulid)) {
+            return $this->changed(null, null);
+        }
+
         return $this->alone($user, function () use ($user, $ulid, $run, $do, $saw): array {
             $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->lockForUpdate()->first();
             if ($draft?->run !== $run || ($saw !== null && ! self::isAt($saw, $this->view($draft)))) {
@@ -529,6 +633,16 @@ final readonly class AiPostDrafts
             ->contains(static fn (AiPostDraft $other): bool => $other->isBusy());
     }
 
+    /**
+     * Whether a run that edits the draft's texts waits or runs, and has not died. Asked behind the lock of the draft's
+     * row, which the start of such a run takes too.
+     */
+    private static function isBeingEdited(AiPostDraft $draft): bool
+    {
+        return AiTextRun::query()->where('user_id', $draft->user_id)->whereNull('entry_id')->where('draft_id', $draft->id)->where('draft_ulid', $draft->ulid)
+            ->where('locale', $draft->locale)->where('kind', AiTextRun::EDIT)->first(['id', 'kind', 'status', 'step_started_at'])?->isBusy() === true;
+    }
+
     /** The sentence when fewer than $words AI words are left; null when there are enough. */
     private function short(int $words): ?string
     {
@@ -571,6 +685,16 @@ final readonly class AiPostDrafts
     public static function state(array $view): array
     {
         return ['ulid' => $view['ulid'], 'run' => $view['run'], 'status' => $view['status'], 'words_charged' => $view['words_charged']];
+    }
+
+    /**
+     * The state() of the draft as it is stored.
+     *
+     * @return array{ulid: string, run: int, status: string, words_charged: int}
+     */
+    public static function stateOf(AiPostDraft $draft): array
+    {
+        return self::state(['ulid' => $draft->ulid, 'run' => $draft->run, 'status' => $draft->status->value, 'words_charged' => $draft->words_charged]);
     }
 
     /**

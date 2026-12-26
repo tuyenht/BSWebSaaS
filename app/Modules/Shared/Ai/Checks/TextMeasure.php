@@ -67,6 +67,12 @@ final readonly class TextMeasure
         return $this->limit(self::ANSWER);
     }
 
+    /** Whether a text of this length is a short answer. */
+    public function isAnswer(int $length): bool
+    {
+        return $length >= $this->answerLeast() && $length <= $this->paragraphMost();
+    }
+
     public function rhythmLeast(): int
     {
         return $this->limit(self::RHYTHM);

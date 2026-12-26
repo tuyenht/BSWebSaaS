@@ -33,6 +33,10 @@ final class CheckScore
         CheckCode::EvenRhythm->value => 1,
         CheckCode::TooFewPictures->value => 1,
         CheckCode::CoverWithoutDescription->value => 1,
+        CheckCode::QuestionUnanswered->value => 2,
+        CheckCode::PassageStrays->value => 1,
+        CheckCode::CallGeneral->value => 1,
+        CheckCode::CallMissing->value => 1,
     ];
 
     public static function points(CheckCode $code): int
@@ -47,7 +51,7 @@ final class CheckScore
     }
 
     /**
-     * The score of each criterion, from the findings that belong to it.
+     * The score of each criterion read by code, from the findings that belong to it.
      *
      * @param  list<CheckFinding>  $findings
      * @return array<string, int> CheckCriterion value => 0 to 10
@@ -56,9 +60,20 @@ final class CheckScore
     {
         $scores = [];
         foreach (CheckCriterion::cases() as $criterion) {
-            $scores[$criterion->value] = self::of(array_values(array_filter($findings, static fn (CheckFinding $finding): bool => in_array($finding->code, $criterion->codes(), true))));
+            if ($criterion->isReadByCode()) {
+                $scores[$criterion->value] = self::of(self::ofCriterion($criterion, $findings));
+            }
         }
 
         return $scores;
+    }
+
+    /**
+     * @param  list<CheckFinding>  $findings
+     * @return list<CheckFinding>
+     */
+    public static function ofCriterion(CheckCriterion $criterion, array $findings): array
+    {
+        return array_values(array_filter($findings, static fn (CheckFinding $finding): bool => in_array($finding->code, $criterion->codes(), true)));
     }
 }

@@ -14,6 +14,7 @@ use App\Modules\Shared\Ai\Checks\Passage;
 use App\Modules\Shared\Ai\Editing\CheckRequest;
 use App\Modules\Shared\Ai\Editing\EditInstruction;
 use App\Modules\Shared\Ai\Editing\EditLimits;
+use App\Modules\Shared\Ai\Editing\EditRequestFault;
 use App\Modules\Shared\Ai\Editing\EditText;
 use App\Modules\Shared\Ai\Writing\PostStorageException;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -28,7 +29,8 @@ use Throwable;
  * The one door to what AI does in the background to a text that is there already: a run of jobs over a post, a
  * page or a draft of the panel (start), or the one question of its quality check (check); stopping it, running a
  * job again, keeping a new text or giving the old one back, and taking the kept ones for the form. The calls
- * themselves are Admin\Jobs\EditTextStep, one part each. Nothing here writes to an entry or a draft.
+ * themselves are Admin\Jobs\EditTextStep, one part each. Nothing here writes to an entry or a draft: what settle()
+ * answers for a draft is stored by its caller.
  *
  *  - Price: price() before, `most` in the state. Each part holds its most words before its call and is charged,
  *    in the transaction that stores its texts, for the words of exactly those texts. A text left unchanged, one
@@ -121,13 +123,15 @@ final readonly class AiTextRuns
     /**
      * Start the jobs on the text as the form holds it now. The run takes the place of the text's run before it:
      * $saw is the state() the person has before them (null: they saw none), so texts paid for are never cleared
-     * unseen.
+     * unseen. $draftWas: the AiPostDrafts::stateOf() the draft $source was read at; one that moved on
+     * since answers `changed`, a row that landed after its stop too, which leaves the run as it is.
      *
      * @param  list<AiTextJob>  $jobs
      * @param  mixed  $saw  as the browser sends it
+     * @param  array{ulid: string, run: int, status: string, words_charged: int}|null  $draftWas
      * @return Result
      */
-    public function start(User $user, AiTextSubject $subject, AiTextSource $source, array $jobs, mixed $saw = null): array
+    public function start(User $user, AiTextSubject $subject, AiTextSource $source, array $jobs, mixed $saw = null, ?array $draftWas = null): array
     {
         $why = $this->refusal($user, $subject);
         if ($why !== null) {
@@ -143,7 +147,7 @@ final readonly class AiTextRuns
             $stored[] = ['key' => $key, 'ask' => $jobs[$i]->toStorage(), 'parts' => array_map(self::waiting(...), $plan['parts']), 'too_long' => self::placesOf($passages, $plan['too_long'])];
         }
 
-        return $stored === [] ? self::refuse('nothing') : $this->begin($user, $subject, AiTextRun::EDIT, $source, $stored, $saw);
+        return $stored === [] ? self::refuse('nothing') : $this->begin($user, $subject, AiTextRun::EDIT, $source, $stored, $saw, $draftWas);
     }
 
     /**
@@ -162,8 +166,9 @@ final readonly class AiTextRuns
             return self::refuse($why);
         }
         $ask = ['questions' => $questions, 'material' => $material];
-        if (self::checkRequest($source->passages($this->passages), $ask, $subject->locale)->fault(EditLimits::configured(AiTask::Check)) !== null) {
-            return self::refuse('refused');
+        $why = self::checkFault($source->passages($this->passages), $ask, $subject->locale);
+        if ($why !== null) {
+            return self::refuse($why);
         }
         $part = self::waiting(['read' => [], 'change' => [], 'words' => 0, 'held' => 0]);
 
@@ -206,14 +211,15 @@ final readonly class AiTextRuns
 
     /**
      * Run what failed or was left again: of the job $key, or of every job. What came in stands, a part that found
-     * nothing too, so the day's limit of those is not asked here; that of the questions is.
+     * nothing too, so the day's limit of those is not asked here; that of the questions is. No draft is edited while
+     * it is being written (`one`).
      *
      * @return Result
      */
     public function again(User $user, string $ulid, int $run, ?string $key = null): array
     {
         return $this->change($user, $ulid, $run, function (AiTextRun $row) use ($user, $key): array {
-            $why = $this->refusal($user, $row->subject(), $row->task()) ?? ($row->isBusy() || $this->anotherRuns($user, $row->kind, $row) ? 'one' : null) ?? ($row->kind === AiTextRun::CHECK ? $this->tooOften($row->subject(), $row->kind) : null);
+            $why = $this->refusal($user, $row->subject(), $row->task()) ?? ($row->isBusy() || $this->anotherRuns($user, $row->kind, $row) || self::isOverWriting($row) ? 'one' : null) ?? ($row->kind === AiTextRun::CHECK ? $this->tooOften($row->subject(), $row->kind) : null);
             if ($why !== null) {
                 return self::refuse($why, $this->view($row));
             }
@@ -298,6 +304,82 @@ final readonly class AiTextRuns
     }
 
     /**
+     * What the person has over the draft, which the caller has found theirs to edit: the run of each kind as the
+     * screen shows it (view) and as it is stored, by kind. One read. One over a draft started over since says
+     * `changed` and names no text of that one.
+     *
+     * @return array<string, array{view: View, row: AiTextRun, gone: bool}>
+     */
+    public function overDraft(User $user, AiPostDraft $draft): array
+    {
+        $runs = [];
+        foreach (AiTextRun::query()->where('user_id', $user->id)->whereNull('entry_id')->where('draft_id', $draft->id)->where('locale', $draft->locale)->get() as $row) {
+            $gone = $row->draft_ulid !== $draft->ulid;
+            $runs[$row->kind] = ['view' => $this->view($row, $gone), 'row' => $row, 'gone' => $gone];
+        }
+
+        return $runs;
+    }
+
+    /**
+     * The draft's text $now with the kept texts of its run put in that never went in before, or those of the job $job
+     * alone, once more too; with $kept false, those of $job taken back where they still stand. A text that went in is
+     * marked so: the draft may be written anew above or below it, and only the person asks for it again. A job named
+     * is marked kept or given back, whatever becomes of each text. `put`,
+     * the keys of the changes made; `there`, those the text holds already; `left`, those not touched because their
+     * passage was changed since, or for another reason (as take()), and with $kept false only such as had gone in. The
+     * rows are the caller's to store, in the same transaction and under the draft's own lock: the run's row is locked
+     * here, behind it.
+     *
+     * @param  mixed  $saw  the state() of the run the person looks at
+     * @return array{ok: bool, code: string, source: AiTextSource, put: list<string>, there: list<string>, left: list<array{key: string, why: string}>}
+     */
+    public function settle(User $user, AiPostDraft $draft, AiTextSource $now, mixed $saw, ?string $job = null, bool $kept = true): array
+    {
+        $no = static fn (string $code): array => ['ok' => false, 'code' => $code, 'source' => $now, 'put' => [], 'there' => [], 'left' => []];
+        if (! AiPostDraft::keepOn($draft->id, $draft->ulid)) {
+            return $no('changed');
+        }
+        $row = AiTextRun::query()->where('user_id', $user->id)->where('draft_id', $draft->id)->where('draft_ulid', $draft->ulid)
+            ->where('locale', $draft->locale)->where('kind', AiTextRun::EDIT)->lockForUpdate()->first();
+        if ($row === null || ! AiPostDrafts::isAt($saw, $this->view($row))) {
+            return $no('changed');
+        }
+        if ($row->isBusy()) {
+            return $no('one');
+        }
+        $results = array_map(static fn (array $change): array => $change['job'] === $job ? [...$change, 'kept' => $kept] : $change, $row->results);
+        if ($job === null ? ! $kept : ! in_array($job, array_column($results, 'job'), true)) {
+            return $no('nothing');
+        }
+        try {
+            $source = AiTextSource::fromStorage($row->source);
+        } catch (PostStorageException $e) {
+            report($e);
+
+            return $no('unreadable');
+        }
+        $placing = AiTextPlacing::of($this->passages, $source, $now);
+        $done = $kept ? $placing->put(AiTextPlacing::asked($results, $job)) : $placing->giveBack($source, $results, (string) $job);
+        if (isset($done['put'])) {
+            foreach ([...$done['put'], ...$done['there']] as $key) {
+                $results[(int) $key]['applied'] = true;
+            }
+        }
+        if ($results !== $row->results) {
+            $row->put(['results' => $results]);
+        }
+        if (isset($done['put'])) {
+            return ['ok' => true, 'code' => '', ...$done];
+        }
+
+        // a text that never went in was let go: its passage did not change after the edit
+        $left = array_values(array_filter($done['left'], static fn (string $key): bool => $results[(int) $key]['applied'] ?? false));
+
+        return ['ok' => true, 'code' => '', 'source' => $done['source'], 'put' => $done['back'], 'there' => [], 'left' => array_map(static fn (string $key): array => ['key' => $key, 'why' => 'changed'], $left)];
+    }
+
+    /**
      * What tells one state of a run from the next; it may go through the browser and come back as $saw.
      *
      * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}  $view
@@ -357,18 +439,42 @@ final readonly class AiTextRuns
     }
 
     /**
+     * Why the question cannot be asked of the text: `too_long` for one call, `refused` for any other fault; null when
+     * it can.
+     *
+     * @param  list<Passage>  $passages
+     * @param  array<string, mixed>  $ask
+     */
+    public static function checkFault(array $passages, array $ask, string $locale): ?string
+    {
+        $limits = EditLimits::configured(AiTask::Check);
+        $request = self::checkRequest($passages, $ask, $locale);
+        $fault = $request->fault($limits);
+
+        return match (true) {
+            $fault === null => null,
+            $fault === EditRequestFault::TooLong, $fault === EditRequestFault::Passages && count($request->passages) > $limits->passages => 'too_long',
+            default => 'refused',
+        };
+    }
+
+    /**
      * @param  list<Job>  $jobs
+     * @param  array{ulid: string, run: int, status: string, words_charged: int}|null  $draftWas
      * @return Result
      */
-    private function begin(User $user, AiTextSubject $subject, string $kind, AiTextSource $source, array $jobs, mixed $saw): array
+    private function begin(User $user, AiTextSubject $subject, string $kind, AiTextSource $source, array $jobs, mixed $saw, ?array $draftWas = null): array
     {
         $text = $source->toStorage();
         if (! AiPostDrafts::storable([$text, $jobs])) {
             return self::refuse('refused');
         }
 
-        return $this->alone($user, function () use ($user, $subject, $kind, $text, $jobs, $saw): array {
-            if (! self::keepsDraft($subject)) {
+        return $this->alone($user, function () use ($user, $subject, $kind, $text, $jobs, $saw, $draftWas): array {
+            // keepsDraft() locks the draft: its state is read behind that lock
+            $isKept = self::keepsDraft($subject);
+            $draft = $isKept && $draftWas !== null ? AiPostDraft::query()->whereKey($subject->draftId)->first(['id', 'ulid', 'run', 'status', 'words_charged']) : null;
+            if (! $isKept || ($draftWas !== null && ! AiPostDrafts::isAt($draftWas, $draft === null ? null : AiPostDrafts::stateOf($draft)))) {
                 return self::refuse('changed');
             }
             $row = $this->find($user, $subject, $kind, lock: true);
@@ -473,6 +579,13 @@ final readonly class AiTextRuns
             ->when($row !== null, static fn ($query) => $query->whereKeyNot($row?->id))
             ->get(['id', 'kind', 'status', 'step_started_at'])
             ->contains(static fn (AiTextRun $other): bool => $other->isBusy());
+    }
+
+    /** Whether the run edits a draft that is being written: its row is locked by then (keepsDraft). */
+    private static function isOverWriting(AiTextRun $row): bool
+    {
+        return $row->kind === AiTextRun::EDIT && $row->draft_id !== null
+            && AiPostDraft::query()->whereKey($row->draft_id)->first(['id', 'status', 'step_started_at'])?->isBusy() === true;
     }
 
     /** Whether the person may still see and settle what was made of the text: its own rights only. */
