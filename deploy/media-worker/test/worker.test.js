@@ -389,6 +389,28 @@ test('a listed width is drawn at that width, any other is refused before a trans
   }
 });
 
+test('an avif names its quality, a webp and a jpeg are left at the default of the service', async () => {
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (_url, init) => {
+    asked.push(init.cf.image);
+    return new Response('IMG', { headers: { 'Content-Type': `image/${init.cf.image.format}` } });
+  };
+  try {
+    const e = env({ 'a/library/x-1a2b.jpg': 'x' });
+    for (const accept of ['image/avif,image/webp,*/*', 'image/webp,*/*', '*/*']) {
+      assert.equal((await get('/a/library/x-1a2b.jpg?w=768', e, { Accept: accept })).status, 200, accept);
+    }
+    assert.deepEqual(asked, [
+      { width: 768, format: 'avif', fit: 'scale-down', quality: 80 },
+      { width: 768, format: 'webp', fit: 'scale-down' },
+      { width: 768, format: 'jpeg', fit: 'scale-down' },
+    ]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('key rules', () => {
   assert.equal(publicKey('a/../b.jpg'), null);
   assert.equal(publicKey('a//b.jpg'), null);

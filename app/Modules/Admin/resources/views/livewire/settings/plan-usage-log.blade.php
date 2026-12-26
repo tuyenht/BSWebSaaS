@@ -18,11 +18,9 @@
                     <span>{{ __('admin.pu.log_back') }}</span>
                 </x-bs-admin::button>
             </div>
-            <div role="radiogroup" aria-label="{{ __('admin.pu.log_filter') }}" class="flex flex-wrap gap-2 border-b border-border px-4 py-3"
-                 x-data="{ step(el, by) { const r = [...$root.querySelectorAll('[role=radio]')]; r[(r.indexOf(el) + by + r.length) % r.length].focus() } }">
+            <div role="radiogroup" aria-label="{{ __('admin.pu.log_filter') }}" class="flex flex-wrap gap-2 border-b border-border px-4 py-3">
                 @foreach (['', ...$kinds] as $kind)
                     <button type="button" role="radio" aria-checked="{{ $picked === $kind ? 'true' : 'false' }}" tabindex="{{ $picked === $kind ? '0' : '-1' }}" data-pu-pick="{{ $kind }}"
-                            x-on:keydown.right.prevent="step($el, 1)" x-on:keydown.down.prevent="step($el, 1)" x-on:keydown.left.prevent="step($el, -1)" x-on:keydown.up.prevent="step($el, -1)"
                             wire:click="pick({{ Js::from($kind) }})"
                             @class([$pill, 'border-primary-text bg-primary-soft font-semibold text-primary-text' => $picked === $kind, 'border-border-strong bg-surface font-medium text-text hover:bg-surface-hover' => $picked !== $kind])>{{ $kind === '' ? __('admin.pu.log_all') : __('admin.pu.kind.'.$kind) }}</button>
                 @endforeach
