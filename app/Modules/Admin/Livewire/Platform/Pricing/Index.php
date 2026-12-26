@@ -18,6 +18,7 @@ use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
@@ -58,6 +59,11 @@ use Throwable;
  * takes what the new read holds. The dialog does the same with its own copy (`dlgWas`), and «Hủy lịch
  * này» cancels only the change the page showed.
  *
+ * A feature sold by the unit also has price tiers («Bậc giá»: from unit N on, each unit at the tier's price).
+ * Their dialog changes the page's draft only; «Lưu» writes them with the feature's price in one new price
+ * row, and names them to the catalog only when this page changed them, so a price saved alone keeps the
+ * tiers its row has.
+ *
  * Every public method checks the member first (the livewire/update endpoint skips route middleware): a
  * write needs platform.billing.manage, checked again by each Action; staff with platform.tenants.view
  * read the page only. The browser may set only the fields the page shows, as strings of the shape each
@@ -68,7 +74,9 @@ use Throwable;
  * @phpstan-type Pack array{name: string, fit: string, comps: array<string, int>, aiW: string, aiI: string, rec: bool, sold: bool, price: string}
  * @phpstan-type Cell array{name: string, fit: string, ben: string, approve: bool}
  * @phpstan-type DialogCopy array{name?: string, price?: ?int, ym?: ?int}
- * @phpstan-type Copy array{featPrice: array<string, string>, featSold: array<string, bool>, packs: array<string, Pack>, addSold: array<string, bool>, addRec: array<string, bool>, addBook: array<string, string>, tr: array<string, array<string, Cell>>}
+ * @phpstan-type Tier array{from: int, vnd: int|null}
+ * @phpstan-type TierCalc array{code: string, name: string, unit: string, price: int, rows: list<array{from: ?int, vnd: ?int, fromErr: string, vndErr: string}>, errs: int, example: array{0: string, 1: string}|null}
+ * @phpstan-type Copy array{featPrice: array<string, string>, featTiers: array<string, list<Tier>>, featSold: array<string, bool>, packs: array<string, Pack>, addSold: array<string, bool>, addRec: array<string, bool>, addBook: array<string, string>, tr: array<string, array<string, Cell>>}
  */
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
@@ -107,9 +115,17 @@ final class Index extends Component
     /** @var array<string, string> feature code → its monthly price as typed */
     public array $featPrice = [];
 
+    /** @var array<string, list<Tier>> feature code → its price tiers as applied in the draft; only a feature sold by the unit has a key */
+    #[Locked]
+    public array $featTiers = [];
+
     /** @var array<string, bool> feature code → «Đang bán lẻ» */
     #[Locked]
     public array $featSold = [];
+
+    /** @var array<string, string> feature code → why the catalog refused it at the last «Lưu», shown on its row */
+    #[Locked]
+    public array $ftFail = [];
 
     /** @var array<string, Pack> plan code (or "new") → the plan as edited */
     public array $packs = [];
@@ -184,6 +200,19 @@ final class Index extends Component
     #[Locked]
     public array $dlgWas = [];
 
+    // ---- the «Bậc giá» dialog of a feature ----
+    public bool $tdOpen = false;
+
+    #[Locked]
+    public string $tdKey = '';
+
+    /** @var list<array{from: string, vnd: string}> the tiers as typed; a row is added or removed only through the methods */
+    public array $tdRows = [];
+
+    /** Whether the dialog shows what is wrong with its fields: after «Áp dụng», or opened on a tier to put right. */
+    #[Locked]
+    public bool $tdTried = false;
+
     /** @var array<string, mixed> what the page loaded (a Copy), to tell what changed */
     #[Locked]
     public array $saved = [];
@@ -230,12 +259,19 @@ final class Index extends Component
             $property === 'tab' => is_string($value) && in_array($value, self::TABS, true),
             in_array($property, ['dlgName', 'dlgN', 'dlgPrice', 'dlgYm', 'dlgFrom'], true) => is_string($value) && mb_strlen($value) <= 200,
             $property === 'dlgMode' => in_array($value, ['renewal', 'new_only'], true),
-            $property === 'dlgOpen' => is_bool($value),
+            in_array($property, ['dlgOpen', 'tdOpen'], true) => is_bool($value),
+            preg_match('/^tdRows\.(\d)\.(?:from|vnd)\z/', $property, $m) === 1 => isset($this->tdRows[(int) $m[1]]) && is_string($value) && mb_strlen($value) <= 200,
             default => $this->typedField($property, $value),
         };
         if (! $ok) {
             throw new AuthorizationException;
         }
+    }
+
+    /** A feature's price typed again: why its last save was refused is no longer about what the row says. */
+    public function updatedFeatPrice(mixed $value, ?string $key = null): void
+    {
+        unset($this->ftFail[$key ?? '']);
     }
 
     public function setTab(string $tab): void
@@ -263,6 +299,80 @@ final class Index extends Component
         if (array_key_exists($key, $this->featSold)) {
             $this->featSold[$key] = ! $this->featSold[$key];
         }
+    }
+
+    /**
+     * The «Bậc giá» dialog of a feature sold by the unit, on the draft's tiers. With a tier dearer than the
+     * unit price as typed, it opens on that tier's price, marked wrong.
+     */
+    public function openTiers(string $code): void
+    {
+        $this->operator();
+        $key = self::k($code);
+        $item = $this->board()[self::c($key)] ?? null;
+        abort_if($item === null || PricingBoard::unit($item) === null || ! array_key_exists($key, $this->featTiers), 404);
+
+        $tiers = $this->featTiers[$key];
+        $above = self::tierAbove($tiers, MoneyInput::parse($this->featPrice[$key] ?? ''));
+        $this->tdKey = $key;
+        $this->tdRows = self::typedTiers($tiers);
+        $this->tdTried = $above !== null;
+        $this->tdOpen = true;
+        if ($tiers !== []) {
+            $this->focusTier($above === null ? 'gb-td-f0' : 'gb-td-v'.$above);
+        }
+    }
+
+    /** «Thêm bậc giá» in the dialog: a row from the unit after the last one's, up to PriceTiers::MAX_TIERS. */
+    public function addTier(): void
+    {
+        $this->operator();
+        $n = count($this->tdRows);
+        if (! array_key_exists($this->tdKey, $this->featTiers) || $n >= PriceTiers::MAX_TIERS) {
+            return;
+        }
+        $last = $n === 0 ? 1 : (MoneyInput::parse($this->tdRows[$n - 1]['from']) ?? $n + 1);
+        $this->tdRows[] = ['from' => (string) ($last + 1), 'vnd' => ''];
+        $this->focusTier('gb-td-v'.$n);
+    }
+
+    /** The bin of a row. The focus goes to the row that takes its place, the last one, or «Thêm bậc giá». */
+    public function removeTier(int $i): void
+    {
+        $this->operator();
+        if (! isset($this->tdRows[$i])) {
+            return;
+        }
+        $rows = $this->tdRows;
+        unset($rows[$i]);
+        $this->tdRows = array_values($rows);
+        $this->focusTier($this->tdRows === [] ? 'gb-td-add' : 'gb-td-rm'.min($i, count($this->tdRows) - 1));
+    }
+
+    /** «Áp dụng»: the tiers go to the page's draft, written with the price by «Lưu»; a wrong field keeps the dialog open. */
+    public function applyTiers(): void
+    {
+        $this->operator();
+        $calc = $this->tierCalc($this->board());
+        if ($calc === null) {
+            $this->tdOpen = false;
+
+            return;
+        }
+        $tiers = [];
+        foreach ($calc['rows'] as $i => $row) {
+            if ($row['fromErr'] !== '' || $row['vndErr'] !== '' || $row['from'] === null || $row['vnd'] === null) {
+                $this->tdTried = true;
+                $this->focusTier(($row['fromErr'] !== '' ? 'gb-td-f' : 'gb-td-v').$i);
+
+                return;
+            }
+            $tiers[] = ['from' => $row['from'], 'vnd' => $row['vnd']];
+        }
+        $this->featTiers[$this->tdKey] = $tiers;
+        unset($this->ftFail[$this->tdKey]);
+        $this->tdOpen = false;
+        $this->say(Cast::string(__('admin.pricing_toast_tiers', ['name' => $calc['name']])));
     }
 
     public function pickPack(string $code): void
@@ -380,6 +490,7 @@ final class Index extends Component
         $actor = $this->operator();
         $parts = $this->dirtyParts();
         $this->pkFail = '';
+        $this->ftFail = [];
         if (array_filter($parts) === []) {
             return;
         }
@@ -426,6 +537,10 @@ final class Index extends Component
                 // a refusal of a plan's features: shown on the plan as well, in «Dựng gói»
                 $plans = Cast::strings($e->details['plans'] ?? [$e->details['plan'] ?? $this->writing]);
                 $this->failOnPlan($text, $plans[0] ?? $this->writing);
+            } elseif (array_key_exists(self::k($this->writing), $this->featPrice)) {
+                // a refusal of a feature: shown on its row as well, in «Giá tính năng»
+                $this->ftFail = [self::k($this->writing) => $text];
+                $this->tab = 'feats';
             }
             $this->say($text, 'error');
 
@@ -685,6 +800,7 @@ final class Index extends Component
             'dirty' => $failed ? [] : array_keys(array_filter($this->dirtyParts())),
             'packErrors' => $failed ? [] : $this->batchErrors($board, $calcs),
             'dlg' => $this->dlgOpen && ! $failed ? $this->dialogCalc($board) : null,
+            'td' => $this->tdKey !== '' && ! $failed ? $this->tierCalc($board) : null,
             'today' => $this->today(),
             'noticeDays' => CatalogSettings::noticeDays(),
         ]);
@@ -722,7 +838,7 @@ final class Index extends Component
      */
     private static function copyOf(array $board): array
     {
-        $featPrice = $featSold = $addSold = $addRec = $addBook = $packs = [];
+        $featPrice = $featTiers = $featSold = $addSold = $addRec = $addBook = $packs = [];
         $tr = array_fill_keys(PricingBoard::LOCALES, []);
         foreach ($board as $code => $item) {
             // the working copy is keyed without dots, so a wire:model path can name an item
@@ -730,6 +846,9 @@ final class Index extends Component
             if ($item['kind'] === 'feature') {
                 $featPrice[$key] = $item['price'] === null ? '' : (string) $item['price'];
                 $featSold[$key] = $item['sold'];
+                if (PricingBoard::unit($item) !== null) {
+                    $featTiers[$key] = $item['tiers'];
+                }
             } elseif ($item['kind'] === 'ai_pack') {
                 $addSold[$key] = $item['sold'];
                 $addRec[$key] = $item['recommended'];
@@ -750,7 +869,7 @@ final class Index extends Component
             }
         }
 
-        return compact('featPrice', 'featSold', 'packs', 'addSold', 'addRec', 'addBook', 'tr');
+        return compact('featPrice', 'featTiers', 'featSold', 'packs', 'addSold', 'addRec', 'addBook', 'tr');
     }
 
     /**
@@ -767,6 +886,8 @@ final class Index extends Component
         }
         $this->saved = $base;
         $this->featPrice = $copy['featPrice'];
+        $this->featTiers = $copy['featTiers'];
+        $this->ftFail = [];
         $this->featSold = $copy['featSold'];
         $this->packs = $copy['packs'];
         $this->addSold = $copy['addSold'];
@@ -795,8 +916,10 @@ final class Index extends Component
     {
         /** @var Copy $was */
         $was = $this->saved;
+        $was += ['featTiers' => []]; // a page opened before the tiers were part of its copy
         $shown = $base = $fresh;
         [$shown['featPrice'], $base['featPrice']] = self::rebaseFlat($fresh['featPrice'], $this->featPrice, $was['featPrice']);
+        [$shown['featTiers'], $base['featTiers']] = self::rebaseFlat($fresh['featTiers'], $this->featTiers, $was['featTiers']);
         [$shown['featSold'], $base['featSold']] = self::rebaseFlat($fresh['featSold'], $this->featSold, $was['featSold']);
         [$shown['addSold'], $base['addSold']] = self::rebaseFlat($fresh['addSold'], $this->addSold, $was['addSold']);
         [$shown['addRec'], $base['addRec']] = self::rebaseFlat($fresh['addRec'], $this->addRec, $was['addRec']);
@@ -911,7 +1034,7 @@ final class Index extends Component
         $codes = [];
         $shared = [];
         $recOn = [];
-        foreach (['featPrice', 'featSold', 'addSold', 'addRec'] as $part) {
+        foreach (['featPrice', 'featTiers', 'featSold', 'addSold', 'addRec'] as $part) {
             $was = $this->savedOf($part);
             foreach (Cast::arr($this->{$part}) as $key => $value) {
                 if (! array_key_exists($key, $was) || $was[$key] !== $value) {
@@ -1013,7 +1136,7 @@ final class Index extends Component
         }
 
         return [
-            'ft' => $this->featPrice != $this->savedOf('featPrice') || $this->featSold != $this->savedOf('featSold'),
+            'ft' => $this->featPrice != $this->savedOf('featPrice') || $this->featTiers !== $this->savedOf('featTiers') || $this->featSold != $this->savedOf('featSold'),
             'pk' => $this->packs != $this->savedOf('packs'),
             'add' => $this->addSold != $this->savedOf('addSold') || $this->addRec != $this->savedOf('addRec'),
             'tr' => $this->tr != $this->savedOf('tr'),
@@ -1022,8 +1145,8 @@ final class Index extends Component
 
     /**
      * The errors the board shows before a save: a plan's list (name, price, retail, cost) keyed by its code,
-     * and "feats" for a feature price that is not a whole amount, too large, under its floor or not a
-     * whole thousand.
+     * and "feats" for a feature price that is not a whole amount, too large, under its floor, not a whole
+     * thousand or below one of its tiers, and for tiers changed here that break a rule of their dialog.
      *
      * @param  array<string, Item>  $board
      * @param  array<string, array{errs: list<string>}>|null  $calcs  the plans' packCalc, when already made
@@ -1033,6 +1156,7 @@ final class Index extends Component
     {
         $errors = [];
         $saved = $this->savedOf('featPrice');
+        $savedTiers = $this->savedOf('featTiers');
         foreach ($this->featPrice as $key => $typed) {
             $code = self::c($key);
             if (! isset($board[$code]) || $board[$code]['everywhere']) {
@@ -1046,8 +1170,14 @@ final class Index extends Component
             // board ftBad: a feature on sale whose price is under its floor or not a whole thousand
             $price = MoneyInput::parse($typed);
             $floor = $board[$code]['floor'] ?? 0;
-            $edited = $typed !== Cast::string($saved[$key] ?? '');
-            if (($edited || ($this->featSold[$key] ?? false)) && ($price === null || $price < max(1000, $floor) || $price % 1000 !== 0)) {
+            $tiers = $this->featTiers[$key] ?? [];
+            $tiersEdited = $tiers !== ($savedTiers[$key] ?? []);
+            $edited = $tiersEdited || $typed !== Cast::string($saved[$key] ?? '');
+            if (($edited || ($this->featSold[$key] ?? false)) && ($price === null || $price < max(1000, $floor) || $price % 1000 !== 0
+                || self::tierAbove($tiers, $price) !== null)) {
+                $errors['feats'][] = $code;
+            } elseif ($tiersEdited && $price !== null && array_filter(self::tierRows(self::typedTiers($tiers), $price, $floor, ''), fn (array $r): bool => $r['fromErr'] !== '' || $r['vndErr'] !== '') !== []) {
+                // a tier applied when the price or the floor was another
                 $errors['feats'][] = $code;
             }
         }
@@ -1192,6 +1322,128 @@ final class Index extends Component
     }
 
     /**
+     * The board's tierCalc: the rows of the «Bậc giá» dialog as numbers, what is wrong with each field, and an
+     * example sum once every row is right. Null when no feature sold by the unit is open.
+     *
+     * @param  array<string, Item>  $board
+     * @return TierCalc|null
+     */
+    private function tierCalc(array $board): ?array
+    {
+        $code = self::c($this->tdKey);
+        $item = $board[$code] ?? null;
+        $unit = $item === null ? null : PricingBoard::unit($item);
+        if ($item === null || $unit === null || ! array_key_exists($this->tdKey, $this->featTiers) || count($this->tdRows) > PriceTiers::MAX_TIERS) {
+            return null;
+        }
+        $price = MoneyInput::problem($this->featPrice[$this->tdKey] ?? '') === null ? (MoneyInput::parse($this->featPrice[$this->tdKey] ?? '') ?? 0) : 0;
+        $rows = self::tierRows($this->tdRows, $price, $item['floor'] ?? 0, $unit);
+        $errs = count(array_filter($rows, fn (array $r): bool => $r['fromErr'] !== '' || $r['vndErr'] !== ''));
+
+        return ['code' => $code, 'name' => PricingBoard::name($item), 'unit' => $unit, 'price' => $price, 'rows' => $rows, 'errs' => $errs,
+            'example' => $errs > 0 ? null : self::tierExample($rows, $price, $unit)];
+    }
+
+    /**
+     * The rows of a list of tiers read as numbers, each with the words for what is wrong with it, by the rules
+     * the catalog keeps (SchedulePrice): the first tier from unit 2, each later one from a larger unit, up to
+     * MAX_UNITS; its price a whole amount, a whole thousand, not above the unit price, not under the floor.
+     *
+     * @param  list<array{from: string, vnd: string}>  $typed
+     * @return list<array{from: ?int, vnd: ?int, fromErr: string, vndErr: string}>
+     */
+    private static function tierRows(array $typed, int $price, int $floor, string $unit): array
+    {
+        $rows = [];
+        $prev = 1;
+        foreach ($typed as $row) {
+            $from = MoneyInput::parse($row['from']);
+            $vnd = MoneyInput::parse($row['vnd']);
+            $problem = MoneyInput::problem($row['vnd']);
+            $fromErr = match (true) {
+                MoneyInput::problem($row['from'], SchedulePrice::MAX_UNITS) === 'max' => __('admin.pricing_err_count_max', ['max' => Number::format(SchedulePrice::MAX_UNITS, locale: app()->getLocale())]),
+                $from !== null && $from > $prev => '',
+                $prev === 1 => __('admin.pricing_td_err_first', ['unit' => $unit]),
+                default => __('admin.pricing_td_err_after', ['n' => Number::format($prev, locale: app()->getLocale())]),
+            };
+            $vndErr = match (true) {
+                $problem !== null => self::moneyText($problem),
+                $vnd === null => __('admin.pricing_td_err_price'),
+                $vnd % 1000 !== 0 => __('admin.pricing_td_err_round'),
+                $vnd > $price => __('admin.pricing_td_err_above', ['price' => self::money($price)]),
+                $vnd < $floor => __('admin.pricing_err_floor_feature', ['floor' => self::money($floor)]),
+                default => '',
+            };
+            $rows[] = ['from' => $from, 'vnd' => $vnd, 'fromErr' => Cast::string($fromErr), 'vndErr' => Cast::string($vndErr)];
+            $prev = $fromErr === '' && $from !== null ? $from : $prev;
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Tiers of the draft as the dialog's rows hold them.
+     *
+     * @param  list<Tier>  $tiers
+     * @return list<array{from: string, vnd: string}>
+     */
+    private static function typedTiers(array $tiers): array
+    {
+        return array_map(fn (array $t): array => ['from' => (string) $t['from'], 'vnd' => $t['vnd'] === null ? '' : (string) $t['vnd']], $tiers);
+    }
+
+    /**
+     * «Ví dụ 3 ngôn ngữ / tháng: 199.000 + 2 × 149.000 = 497.000 ₫», for one unit past the last tier's first;
+     * the unit price alone without tiers. The sum is the catalog's own (PriceTiers::amount).
+     *
+     * @param  list<array{from: ?int, vnd: ?int, fromErr: string, vndErr: string}>  $rows  with nothing wrong
+     * @return array{0: string, 1: string} the label and the sum
+     */
+    private static function tierExample(array $rows, int $price, string $unit): array
+    {
+        if ($rows === []) {
+            return [Cast::string(__('admin.pricing_td_each', ['unit' => $unit])), self::money($price)];
+        }
+        $num = fn (int $n): string => (string) Number::format($n, locale: app()->getLocale());
+        $part = fn (int $units, int $vnd): string => $units === 1 ? $num($vnd) : $num($units).' × '.$num($vnd);
+        $tiers = $parts = [];
+        $from = 1;
+        $band = $price;
+        foreach ($rows as $row) {
+            $tiers[] = ['from' => (int) $row['from'], 'vnd' => (int) $row['vnd']];
+            $parts[] = $part((int) $row['from'] - $from, $band);
+            [$from, $band] = [(int) $row['from'], (int) $row['vnd']];
+        }
+        $parts[] = $part(2, $band);
+
+        return [Cast::string(__('admin.pricing_td_example', ['n' => $num($from + 1), 'unit' => $unit])),
+            implode(' + ', $parts).' = '.self::money((int) PriceTiers::amount($price, $tiers, $from + 1))];
+    }
+
+    /**
+     * The first of a feature's tiers dearer than its unit price (the catalog refuses it), by its place in the
+     * list; null when there is none, or no price to compare with.
+     *
+     * @param  list<Tier>  $tiers
+     */
+    public static function tierAbove(array $tiers, ?int $price): ?int
+    {
+        foreach ($tiers as $i => $tier) {
+            if ($price !== null && $tier['vnd'] !== null && $tier['vnd'] > $price) {
+                return $i;
+            }
+        }
+
+        return null;
+    }
+
+    /** Puts the cursor in a field of the «Bậc giá» dialog once it is drawn (the dialog's own listener). */
+    private function focusTier(string $id): void
+    {
+        $this->dispatch('gb-td-focus', id: $id);
+    }
+
+    /**
      * The names of the rows changed here that someone else saved since this page read them: for each
      * field changed on the page, the catalog must still hold what the page read.
      *
@@ -1206,7 +1458,7 @@ final class Index extends Component
             $names[$code] = isset($board[$code]) ? PricingBoard::name($board[$code]) : $code;
         };
 
-        foreach (['featPrice', 'featSold', 'addSold', 'addRec'] as $part) {
+        foreach (['featPrice', 'featTiers', 'featSold', 'addSold', 'addRec'] as $part) {
             $was = $this->savedOf($part);
             foreach (Cast::arr($this->{$part}) as $key => $typed) {
                 if (array_key_exists($key, $was) && $typed !== $was[$key]
@@ -1253,21 +1505,33 @@ final class Index extends Component
 
     // ------------------------------------------------------------------ writes of the batch
 
-    /** @param  array<string, Item>  $board */
+    /**
+     * A feature's price and tiers changed here go into one new price row. The one not changed here is the
+     * catalog's own: the price as read again under the lock, the tiers as the row replaced has them
+     * (SchedulePrice keeps them when none are given).
+     *
+     * @param  array<string, Item>  $board
+     */
     private function saveFeatures(User $actor, array $board): void
     {
         $prices = $this->savedOf('featPrice');
+        $savedTiers = $this->savedOf('featTiers');
         $sold = $this->savedOf('featSold');
         foreach ($this->featPrice as $key => $typed) {
             $code = self::c($key);
-            if (! isset($board[$code]) || $board[$code]['everywhere'] || $typed === Cast::string($prices[$key] ?? '')) {
+            if (! isset($board[$code]) || $board[$code]['everywhere']) {
                 continue;
             }
-            $price = MoneyInput::parse($typed);
-            if ($price !== null) {
-                $this->writing = $code;
-                app(SchedulePrice::class)->handle($actor, $code, ['price_vnd' => $price, 'effective_from' => null]);
+            $price = $typed === Cast::string($prices[$key] ?? '') ? $board[$code]['price'] : MoneyInput::parse($typed);
+            $tiers = $this->featTiers[$key] ?? [];
+            $tiersChanged = $tiers !== ($savedTiers[$key] ?? []);
+            // the same amount typed another way («199.000» over «199000») changes nothing
+            if ($price === null || ($price === $board[$code]['price'] && ! $tiersChanged)) {
+                continue;
             }
+            $this->writing = $code;
+            app(SchedulePrice::class)->handle($actor, $code, ['price_vnd' => $price, 'effective_from' => null]
+                + ($tiersChanged ? ['tiers' => array_map(fn (array $t): array => [$t['from'], $t['vnd']], $tiers)] : []));
         }
         foreach ($this->featSold as $key => $on) {
             $code = self::c($key);
@@ -1526,16 +1790,19 @@ final class Index extends Component
             fn (string $c): string => isset($board[$c]) ? PricingBoard::name($board[$c]) : $c, Cast::strings($codes)));
         // the item the refused write was about: a plan's price has its own floor text
         $plan = str_starts_with($this->writing, 'plan.');
+        // a feature's price starts at once and has no date, schedule or «Chỉ khách mua mới» on this page to point to
+        $feature = ($board[$this->writing]['kind'] ?? null) === 'feature';
         $text = match ($e->reason) {
-            'below_floor' => __($plan ? 'admin.pricing_err_floor_plan' : 'admin.pricing_err_floor', ['floor' => self::money(Cast::int($d['floor_vnd'] ?? 0))]),
+            'below_floor' => __($plan ? 'admin.pricing_err_floor_plan' : ($feature ? 'admin.pricing_err_floor_feature' : 'admin.pricing_err_floor'), ['floor' => self::money(Cast::int($d['floor_vnd'] ?? 0))]),
             'not_below_retail' => __('admin.pricing_err_retail', ['retail' => self::money(Cast::int($d['retail_vnd'] ?? 0))]),
-            'notice' => __('admin.pricing_err_notice', ['days' => Cast::int($d['days'] ?? CatalogSettings::noticeDays()),
+            'invalid' => __(($d['field'] ?? null) === 'tiers' ? 'admin.pricing_err_tiers' : 'admin.pricing_err_other'),
+            'notice' => __($feature ? 'admin.pricing_err_notice_feature' : 'admin.pricing_err_notice', ['days' => Cast::int($d['days'] ?? CatalogSettings::noticeDays()),
                 'date' => self::noticeDate(Cast::string($d['earliest'] ?? ''))]),
             'past' => __('admin.pricing_err_from'),
             'name_required' => __('admin.pricing_pk_err_name'),
             'name_too_long', 'fit_too_long' => __('admin.pricing_err_too_long', ['max' => Cast::int($d['max'] ?? self::NAME_MAX)]),
             'benefits_count' => __('admin.pricing_tr_ben_err'),
-            'schedule_pending' => __('admin.pricing_err_schedule_pending'),
+            'schedule_pending' => __($feature ? 'admin.pricing_err_pending_feature' : 'admin.pricing_err_schedule_pending'),
             // another price of the item starting at that very instant: someone saved it meanwhile
             'same_moment' => __('admin.pricing_err_same_moment', ['list' => $names([$this->writing])]),
             'plan_not_composed' => __('admin.pricing_err_not_composed', ['plan' => $names([$d['plan'] ?? $this->writing])]),

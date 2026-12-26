@@ -962,6 +962,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $open = [
         'pricing-dialog-plan' => ['prices', Livewire::actingAs($top)->withQueryParams(['tab' => 'prices'])->test(PricingIndex::class)->call('openPlanPrice', $planCode)],
         'pricing-dialog-addon' => ['addons', Livewire::actingAs($top)->withQueryParams(['tab' => 'addons'])->test(PricingIndex::class)->call('openAddon', $packCode)],
+        'pricing-dialog-tiers' => ['feats', Livewire::actingAs($top)->test(PricingIndex::class)->call('openTiers', 'feature.lang')],
+        // a price typed below the tier: the row's chip, and the dialog on the tier to put right
+        'pricing-dialog-tiers-below' => ['feats', Livewire::actingAs($top)->test(PricingIndex::class)->set('featPrice.feature:lang', '120000')->call('openTiers', 'feature.lang')],
     ];
     // after a call the component is drawn without its snapshot, and without one its dialogs do not open in a browser
     $swapIn = function (string $name, string $base, string $key, Testable $component) use ($dir): void {
