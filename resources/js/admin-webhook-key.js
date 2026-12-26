@@ -18,7 +18,6 @@ window.Alpine.data('bsWebhookKey', (words) => ({
     failed: '', // the action «Thử lại» repeats
     ask: null,
     turn: 0,
-    hid: false, // «Ẩn» was pressed since the last action began
     why: {},
     stop: null,
 
@@ -33,8 +32,13 @@ window.Alpine.data('bsWebhookKey', (words) => ({
         });
         // another key came: what was said was about the old one. A renewal nobody answered, or a new address, made it.
         this.$watch('$wire.webhookKeyEnd', (end) => {
+            if (this.key.slice(-4) !== end) {
+                this.mask();
+            }
             const unsure = this.problem === 'unsure';
-            this.problem = this.failed = '';
+            if (end) {
+                this.problem = this.failed = '';
+            }
             if (this.said === 'copied' || (unsure && end)) {
                 this.said = unsure ? 'renewed' : '';
             }
@@ -58,6 +62,7 @@ window.Alpine.data('bsWebhookKey', (words) => ({
                     preventDefault();
                 } else {
                     this.why[action.name] = 'dropped';
+                    this.clear();
                 }
             });
         });
@@ -96,7 +101,6 @@ window.Alpine.data('bsWebhookKey', (words) => ({
     // «Ẩn»: a copy still on its way goes on. The text is written at once, not with Alpine's next update:
     // Livewire copies the page for the Back button right after.
     mask() {
-        this.hid = true;
         const shown = this.key !== '';
         this.key = '';
         if (this.said === 'manual') {
@@ -120,7 +124,6 @@ window.Alpine.data('bsWebhookKey', (words) => ({
     start(kind) {
         this.said = this.problem = this.failed = '';
         this.busy = kind;
-        this.hid = false;
 
         return ++this.turn;
     },
@@ -193,8 +196,8 @@ window.Alpine.data('bsWebhookKey', (words) => ({
 
             return;
         }
-        if (this.hid) {
-            this.problem = 'refused'; // just hidden: it does not come back by itself
+        if (!this.key) {
+            this.problem = 'refused'; // only «Hiện» brings the key onto the screen
             return;
         }
         this.key = answer.key;

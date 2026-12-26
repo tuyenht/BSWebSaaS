@@ -8837,7 +8837,7 @@
     "admin.int.wh_key_show": "Show",
     "admin.int.wh_key_hide": "Hide",
     "admin.int.wh_key_copy": "Copy",
-    "admin.int.wh_key_refused": "The browser did not allow the copy. Press “Show”, then copy the key yourself.",
+    "admin.int.wh_key_refused": "The browser did not allow copying automatically. Press “Show”, then copy the key yourself.",
     "admin.int.wh_key_renew": "Make a new key",
     "admin.int.wh_key_until": "The key shows only until you press “Hide”, close this section or leave the page.",
     "admin.int.wh_key_copied": "Key copied. Paste it into the signing key field of the receiving software.",

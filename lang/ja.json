@@ -8837,7 +8837,7 @@
     "admin.int.wh_key_show": "表示",
     "admin.int.wh_key_hide": "隠す",
     "admin.int.wh_key_copy": "コピー",
-    "admin.int.wh_key_refused": "ブラウザーがコピーを許可しませんでした。「表示」を押して、キーを手動でコピーしてください。",
+    "admin.int.wh_key_refused": "ブラウザーが自動コピーを許可しませんでした。「表示」を押して、キーを手動でコピーしてください。",
     "admin.int.wh_key_renew": "新しいキーを作成",
     "admin.int.wh_key_until": "キーは「隠す」を押すか、この項目を閉じるか、ページを離れるまで表示されます。",
     "admin.int.wh_key_copied": "キーをコピーしました。受信側ソフトウェアの署名キー欄に貼り付けてください。",

@@ -363,7 +363,7 @@ final class IntegrationsSettings extends Component
             return ['problem' => 'none'];
         }
         $this->webhookKeyEnd = $end;
-        Audit::record('settings.integrations.webhook_key_renewed');
+        Audit::recordOrFail('settings.integrations.webhook_key_renewed');   // an entry that fails takes the renewal back
 
         return ['renewed' => true];
     }
@@ -377,10 +377,12 @@ final class IntegrationsSettings extends Component
         }
         $key = app(SiteIntegrations::class)->webhook()['key'] ?? null;
         if ($key === null) {
+            $this->webhookKeyEnd = '';   // another member took the address away
+
             return ['problem' => 'none'];
         }
         $this->webhookKeyEnd = substr($key, -4);   // another member may have renewed it since the page opened
-        Audit::record($action);
+        Audit::recordOrFail($action);   // the page says every look is written down: no entry, no key
 
         return ['key' => $key];
     }
@@ -389,12 +391,8 @@ final class IntegrationsSettings extends Component
     private function tooManyKeyCalls(string $kind, int $most): bool
     {
         $counter = 'webhook-key-'.$kind.':'.app(CurrentSite::class)->id().':'.(int) auth()->id();
-        if (RateLimiter::tooManyAttempts($counter, $most)) {
-            return true;
-        }
-        RateLimiter::hit($counter, 60);
 
-        return false;
+        return RateLimiter::increment($counter, 60) > $most;
     }
 
     /**

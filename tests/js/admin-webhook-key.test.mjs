@@ -195,26 +195,38 @@ test('«Chép» writes the key and keeps it masked, with the plain write as the 
     }
 });
 
-test('a browser that refuses to copy gets the key shown and selected', async () => {
-    const p = part({ refuse: ['write', 'writeText'] });
+test('a browser that refuses to copy: a shown key is selected, a masked one stays masked', async () => {
+    const p = await shown({ refuse: ['write', 'writeText'] });
     p.it.copy();
-    p.calls[0].answer({ key: KEY });
+    p.calls[1].answer({ key: KEY });
     await tick();
     assert.equal(p.it.said, 'manual'); assert.equal(p.it.news(), 'chép tay');
     assert.equal(p.it.key, KEY);
     assert.equal(dom.window.getSelection().toString(), KEY);
+    const q = part({ refuse: ['write', 'writeText'] });
+    q.it.copy();
+    q.calls[0].answer({ key: KEY });
+    await tick();
+    assert.equal(q.it.key, '');
+    assert.equal(q.it.said, '');
+    assert.equal(q.it.problem, 'refused');
+    assert.equal(q.it.busy, '');
 });
 
-test('a browser that refuses to copy does not bring back a key hidden meanwhile', async () => {
-    const p = part({ refuse: ['write', 'writeText'] });
+test('a key another member has replaced is masked, and a refusal of the page masks it too', async () => {
+    const p = await shown();
     p.it.copy();
-    p.it.mask();
-    p.calls[0].answer({ key: KEY });
+    p.end('2be7');
+    p.calls[1].answer({ key: 'b2'.repeat(30) + '2be7' });
     await tick();
     assert.equal(p.it.key, '');
-    assert.equal(p.it.said, '');
-    assert.equal(p.it.problem, 'refused');
-    assert.equal(p.it.busy, '');
+    assert.equal(p.it.said, 'copied');
+    const q = await shown();
+    q.it.copy();
+    q.calls[1].error(403);
+    await tick();
+    assert.equal(q.it.key, '');
+    assert.equal(q.it.busy, '');
 });
 
 test('a lost or refused call says so once under the key, and «Thử lại» repeats that action', async () => {

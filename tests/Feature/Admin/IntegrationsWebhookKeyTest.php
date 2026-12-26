@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Admin\Support\AuditCatalog;
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
@@ -242,6 +243,15 @@ it('follows the address once it is saved, not while it is typed', function (): v
     });
 });
 
+it('forgets the last characters when another member has taken the address away', function (): void {
+    iwkHook();
+    iwkPage(function (Testable $page): void {
+        $page->assertSet('webhookKeyEnd', '9c41');
+        SiteIntegration::query()->where('provider', 'webhook')->delete();
+        $page->call('showWebhookKey')->assertReturned(['problem' => 'none'])->assertSet('webhookKeyEnd', '');
+    });
+});
+
 it('waits for a write of the same row before it saves the address or renews the key', function (Closure $write): void {
     iwkHook();
     $this->actingAs(iwkAdmin());
@@ -283,6 +293,29 @@ it('answers over HTTP with nothing a cache may keep', function (): void {
         ->and($answer->json('components.0.snapshot'))->not->toContain(IWK_KEY)
         ->and($answer->headers->hasCacheControlDirective('private'))->toBeTrue()
         ->and($answer->headers->hasCacheControlDirective('no-store'))->toBeTrue();
+});
+
+it('gives no key and renews none when the activity log cannot be written', function (): void {
+    iwkHook();
+    $call = iwkOpenTab();
+    // the log refuses the entry (the service is final: swap the facade's object)
+    Audit::swap(new class
+    {
+        public function recordOrFail(): never
+        {
+            throw new RuntimeException('audit down');
+        }
+
+        /** @param  array<int, mixed>  $args */
+        public function __call(string $method, array $args): mixed
+        {
+            return null;
+        }
+    });
+    foreach (['showWebhookKey', 'copyWebhookKey', 'renewWebhookKey'] as $method) {
+        expect((string) $call($method)->assertStatus(500)->getContent())->not->toContain(IWK_KEY);
+    }
+    expect(iwkStored()['key'])->toBe(IWK_KEY);
 });
 
 it('gives and renews nothing once the website is no longer open', function (): void {
