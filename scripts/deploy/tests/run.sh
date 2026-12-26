@@ -700,6 +700,9 @@ fresh "$FULL"; launch
 ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0" && says "từ bước 0 tới lúc nạp lại: 0"' "lines from before the run are not counted"
 fresh "$FULL"; echo '[2026-01-02 00:00:00] production.ERROR: no database for someone@example.test' > "$FAKE/log-on-migrate"; touch "$FAKE/fail-reload-once"; launch; launch 0
 ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0" && says "từ bước 0 tới lúc nạp lại: 2" && ! says "no database for"' "errors logged during the migrations are counted apart, also after a resume from step 0"
+ok '! says "chỉ đếm phần còn lại"' "a whole log carries no word about a part"
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; : > "$PROD/storage/logs/laravel.log"; launch 7
+ok '[ "$RC" = 0 ] && says "từ bước 0 tới lúc nạp lại: 0" && says "chỉ đếm phần còn lại"' "a log emptied before the reload: the count says that it is a part"
 fresh "$FULL"; touch "$FAKE/log-emptied-on-reload"; launch
 ok '[ "$RC" = 0 ] && says "đã bị làm rỗng sau lúc nạp lại" && ! says "từ bước 0 tới lúc nạp lại:"' "a log emptied at the reload gives no count of what came before"
 fresh "$FULL"; echo "stderr=? debug" > "$FAKE/log-channel"; launch

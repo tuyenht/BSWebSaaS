@@ -367,7 +367,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
     echo "       3. «Nút liên hệ nổi» trên website dùng để thử, có từ hai ngôn ngữ: chọn một ngôn ngữ phụ, xoá nhãn của một kênh đang bật, bấm «Dịch bản …» (màn hẹp ghi «Dịch»; có thể tốn vài từ AI; nút mờ thì xem lý do ghi ở nút): nhãn hiện trong ô, kèm câu nói đã dịch mấy nhãn. Bấm «Bỏ thay đổi» thì nhãn cũ trở lại"
     echo "       4. «Tích hợp & Theo dõi», «Thông báo cookie» trên website đó: dịch bằng AI vẫn chạy như trước. Bỏ thay đổi sau khi xem"
-    echo "       5. «Thư viện ảnh & tệp» trên máy tính, một ảnh đang dùng trong một bài nháp: chọn chuyển vào Thùng rác, thấy câu hỏi, bấm phím Esc: câu hỏi đóng lại, ảnh còn nguyên"
+    echo "       5. bằng tài khoản Chủ website, «Thư viện ảnh & tệp» trên máy tính, một ảnh đang dùng trong một bài nháp: chọn chuyển vào Thùng rác, thấy câu hỏi, bấm phím Esc: câu hỏi đóng lại, ảnh còn nguyên"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"

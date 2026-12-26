@@ -957,6 +957,7 @@ s8() {
         case "$x" in
             0) x=$(log_errors <<< "$log") || die "không lọc được nhật ký app"
                echo "Dòng lỗi trong nhật ký app từ bước 0 tới lúc nạp lại: $(grep -c . <<< "$x" || true)"
+               [ "$(cat "$STATE/log-from")" -ge "$(cat "$STATE/log-start")" ] || note "nhật ký bị làm rỗng trước lúc nạp lại: số trên chỉ đếm phần còn lại"
                tail -n 5 <<< "$x" ;;
             2) echo "Nhật ký app đã bị làm rỗng sau lúc nạp lại: không đếm được dòng lỗi của phần trước đó" ;;
             *) die "không đọc được phần nhật ký app trước lúc nạp lại" ;;

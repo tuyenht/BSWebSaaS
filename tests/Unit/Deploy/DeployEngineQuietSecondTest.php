@@ -77,14 +77,15 @@ it('waits before each try of a migration that restarts PgBouncer, and never betw
     'without one' => ['0', ['lock timeout', 'migrated']],
 ]);
 
-it('starts the scheduler again only after PgBouncer has been restarted', function (): void {
+it('starts the scheduler again only after PgBouncer, and says when a minute began meanwhile', function (string $end, array $said): void {
     $function = deployEngineFunction('reload');
     $lines = deployEngineLines(<<<BASH
         set -Eeuo pipefail
         STATE=\$(mktemp -d) PROD=\$STATE PREFIX=test_ SCHED_DOWN= ONEOFFS_PRE=()
         git() { echo target; }; serving() { echo target; }; art() { :; }; wait_up() { :; }; edge_purge() { :; }
         restart_needed() { return 0; }
-        docker() { echo "\$1 \$2"; }; note() { :; }
+        docker() { echo "\$1 \$2"; }; note() { echo "note \$*"; }
+        date() { case "\$1" in -u) echo now ;; *) if [ -e "\$STATE/asked" ]; then echo {$end}; else : > "\$STATE/asked"; echo 13:59; fi ;; esac; }
         pgb_drop() { echo "pgbouncer, scheduler down: \${SCHED_DOWN:-no}"; }
         {$function}
         reload
@@ -93,8 +94,14 @@ it('starts the scheduler again only after PgBouncer has been restarted', functio
         BASH);
 
     // the first stop prints nothing: its output is thrown away
-    expect($lines)->toBe(['restart test_horizon', 'pgbouncer, scheduler down: 1', 'restart test_scheduler', 'left down: no']);
-});
+    expect(array_values(array_filter($lines, static fn (string $line): bool => ! str_starts_with($line, 'note '))))
+        ->toBe(['restart test_horizon', 'pgbouncer, scheduler down: 1', 'restart test_scheduler', 'left down: no'])
+        ->and(array_map(static fn (string $line): string => mb_substr($line, 0, 42), array_values(array_filter($lines, static fn (string $line): bool => str_starts_with($line, 'note ')))))
+        ->toBe($said);
+})->with([
+    'within one minute' => ['13:59', []],
+    'across the hour' => ['14:00', ['note Lịch chạy nền dừng từ 13:59 tới 14:00']],
+]);
 
 it('counts the errors of the app log before the reload apart from those after it, without a word of the messages', function (int $start, int $wantedBefore): void {
     $functions = implode("\n", array_map(deployEngineFunction(...), ['log_since', 'log_before', 'log_errors']));
