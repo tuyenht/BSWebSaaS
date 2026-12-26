@@ -82,6 +82,7 @@ compose_migrate() { # docker compose --profile ops run --rm --no-deps [-v DIR:/d
                 if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$FAKE/lockfail-$m"; echo "SQLSTATE[55P03]: Lock not available: 7 ERROR: canceling statement due to lock timeout"; exit 1; fi
                 [ ! -e "$FAKE/fail-$m" ] || { echo "SQLSTATE[42P01]: boom"; exit 1; }
                 echo "$m" >> "$FAKE/migrations.txt"; echo "MIGRATED $m" >> "$FAKE/calls.log"
+                [ ! -e "$FAKE/log-on-migrate" ] || cat "$FAKE/log-on-migrate" >> "$FAKE_PROD/storage/logs/laravel.log"
                 [ ! -f "$FAKE/catalog-add-$m" ] || cat "$FAKE/catalog-add-$m" >> "$FAKE/catalog.txt"
                 if [ -f "$FAKE/catalog-del-$m" ]; then grep -vxF -f "$FAKE/catalog-del-$m" "$FAKE/catalog.txt" > "$FAKE/catalog.tmp"; mv "$FAKE/catalog.tmp" "$FAKE/catalog.txt"; fi
                 [ ! -d "$FAKE/after-$m" ] || cp "$FAKE/after-$m"/* "$FAKE"/   # e.g. a page code that changes with this migration

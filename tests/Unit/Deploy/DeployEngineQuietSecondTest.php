@@ -34,6 +34,7 @@ it('starts a migration only while the scheduled commands of the minute are done 
     $function = deployEngineFunction('quiet_second');
     $lines = deployEngineLines(<<<BASH
         set -Eeuo pipefail
+        QUIET_FROM=8 QUIET_TO=40
         date() { echo {$second}; }
         sleep() { echo "sleep \$1"; }
         {$function}
@@ -83,7 +84,7 @@ it('starts the scheduler again only after PgBouncer has been restarted', functio
         STATE=\$(mktemp -d) PROD=\$STATE PREFIX=test_ SCHED_DOWN= ONEOFFS_PRE=()
         git() { echo target; }; serving() { echo target; }; art() { :; }; wait_up() { :; }; edge_purge() { :; }
         restart_needed() { return 0; }
-        docker() { echo "\$1 \$2"; }
+        docker() { echo "\$1 \$2"; }; note() { :; }
         pgb_drop() { echo "pgbouncer, scheduler down: \${SCHED_DOWN:-no}"; }
         {$function}
         reload
@@ -118,5 +119,5 @@ it('counts the errors of the app log before the reload apart from those after it
         ->and(end($lines))->toBe('[2026-01-01 00:01:00] production.ERROR');
 })->with([
     'from the size noted at the start' => [0, 1],
-    'a log emptied since the start is read from its beginning' => [999999, 2],
+    'a log emptied between the start and the reload is read from its beginning' => [999999, 2],
 ]);

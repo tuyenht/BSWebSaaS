@@ -309,7 +309,7 @@ fresh() { # fresh <target>: a new fake prod at OLD, its fake DB files, profile a
     printf '/bai-1\n/bai-2\n' > "$FAKE/pages"; echo 404 > "$FAKE/code_bai-1"   # release_pages keeps the first that opens
     cat > "$S/profile" <<EOF
 PROD=$PROD PREFIX=fake_deploy_ COMPOSE_PROJECT=fake-deploy BK=$S/bk SECRETS=$S/secret.env DEPLOY_RUNS=$RUNS
-REPO=t/t IMAGE=fake:img MIN_DISK_GB=0 LOCK_RETRY_SLEEP=0 STUB_BIN=$STUB
+REPO=t/t IMAGE=fake:img MIN_DISK_GB=0 LOCK_RETRY_SLEEP=0 QUIET_FROM=0 QUIET_TO=59 STUB_BIN=$STUB
 EOF
     release
 }
@@ -523,8 +523,8 @@ O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:relo
 ok '[ -n "$O" ] && [ -n "$V2" ] && [ -n "$V3" ] && [ -n "$C" ] && [ "$(calls "artisan optimize$")" = 0 ] && [ "$L" -lt "$V2" ] && [ "$V2" -lt "$V3" ] && [ "$V3" -lt "$C" ]' "no compiled view crosses the reload: optimize skips views, view:clear right after octane:reload, view:clear + view:cache at the end ($O; $L < $V2 < $V3 < $C)"
 L=$(line_of "artisan octane:reload"); E=$(line_of "artisan storefront:purge-edge --all")
 ok '[ -n "$E" ] && [ "$L" -lt "$E" ] && [ "$(calls "artisan storefront:purge-edge --all")" = 1 ]' "the edge purge is queued once, after the reload ($L < $E)"
-S1=$(line_of "docker stop fake_deploy_scheduler"); V1=$(line_of "artisan view:clear"); O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:reload"); R=$(line_of "docker restart fake_deploy_horizon fake_deploy_scheduler")
-ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$S1" -lt "$O" ] && [ "$O" -lt "$V1" ] && [ "$V1" -lt "$L" ] && [ "$L" -lt "$R" ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started by the restart after the reload; the views the old workers draw go only right before it ($S1 < $O < $V1 < $L < $R)"
+S1=$(line_of "docker stop fake_deploy_scheduler"); V1=$(line_of "artisan view:clear"); O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:reload"); R=$(line_of "docker restart fake_deploy_scheduler"); H=$(line_of "docker restart fake_deploy_horizon"); K=$(line_of "restart -t 2 fake_deploy_pgbouncer" 2)
+ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$S1" -lt "$O" ] && [ "$O" -lt "$V1" ] && [ "$V1" -lt "$L" ] && [ "$L" -lt "$H" ] && [ "$H" -lt "$K" ] && [ "$K" -lt "$R" ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started after Horizon and PgBouncer, after the reload; the views the old workers draw go only right before it ($S1 < $O < $V1 < $L < $H < $K < $R)"
 ok '[ "$(calls "VIEWS held")" = 1 ]' "the compiled views of the serving code are kept in use when the new files land"
 ok '! says "Bỏ qua xoá trang lưu ở Cloudflare"' "a long command list (the writer cut off by an early reader) does not make the purge look missing"
 ok '[ -s "$PROD/public/build/assets/served-before.css" ] && [ -s "$PROD/public/build/assets/storefront.css-${FULL:0:7}" ]' "the previous build's files stay beside the new build"
@@ -697,7 +697,11 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "mật khẩu superuser"'
 fresh "$FULL"; printf '[2026-01-02 00:00:00] production.ERROR: no mail for someone@example.test\n[2026-01-02 00:00:00] production.WARNING: w\n' > "$FAKE/log-on-reload"; launch
 ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 1" && says "[2026-01-02 00:00:00] production.ERROR" && ! says "no mail for"' "another error is counted and shown by time and level only, and does not stop the run"
 fresh "$FULL"; launch
-ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0"' "lines from before the run are not counted"
+ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0" && says "từ bước 0 tới lúc nạp lại: 0"' "lines from before the run are not counted"
+fresh "$FULL"; echo '[2026-01-02 00:00:00] production.ERROR: no database for someone@example.test' > "$FAKE/log-on-migrate"; touch "$FAKE/fail-reload-once"; launch; launch 0
+ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0" && says "từ bước 0 tới lúc nạp lại: 2" && ! says "no database for"' "errors logged during the migrations are counted apart, also after a resume from step 0"
+fresh "$FULL"; touch "$FAKE/log-emptied-on-reload"; launch
+ok '[ "$RC" = 0 ] && says "đã bị làm rỗng sau lúc nạp lại" && ! says "từ bước 0 tới lúc nạp lại:"' "a log emptied at the reload gives no count of what came before"
 fresh "$FULL"; echo "stderr=? debug" > "$FAKE/log-channel"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 0)" && head_is "$OLD"' "an app that logs elsewhere stops the run before anything changes"
 fresh "$FULL"; echo "single=/app/storage/logs/laravel.log critical" > "$FAKE/log-channel"; launch
@@ -837,7 +841,7 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan rbac:sync"
 launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ]' "a rollback after a half-done sync still syncs back to the old list"
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
-ok '[ "$RC" = 0 ] && grep -q "octane:reload, view:clear, khởi động lại horizon + scheduler, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi octane:reload lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
+ok '[ "$RC" = 0 ] && grep -q "octane:reload, view:clear, khởi động lại horizon rồi scheduler, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi octane:reload lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
 fresh "$ENVK"; launch
 ok '[ "$RC" = 1 ] && says "thiếu khóa mới: NEW_KEY"' "a new env key missing on prod stops"
 fresh "$ENVK"; release 'ENV_DEFAULT_OK=(NEW_KEY)'; launch

@@ -33,7 +33,7 @@ load_profile() {
         PROD=$PROD_PATH PREFIX=$PROD_PREFIX COMPOSE_PROJECT=bsweb-prod
         BK=/opt/bswebsaas/db-backups SECRETS=/opt/bswebsaas/secrets/db-admin.env
         DEPLOY_RUNS=/opt/bswebsaas/dev/plans/reports/deploy-runs
-        REPO=tuyenht/BSWebSaaS IMAGE=bsweb/app:prod MIN_DISK_GB=5 LOCK_RETRY_SLEEP=20
+        REPO=tuyenht/BSWebSaaS IMAGE=bsweb/app:prod MIN_DISK_GB=5 LOCK_RETRY_SLEEP=20 QUIET_FROM=8 QUIET_TO=40
     else
         # a test profile: its own prefix, its own checkout, stub commands only
         # shellcheck disable=SC1090
@@ -131,10 +131,11 @@ pgb_drop() { # PgBouncer closes its server connections and the plans prepared on
 quiet_second() { # The scheduler starts its commands in the first second of a minute, and most end within a few: a PgBouncer
     # restart just then makes them fail, and one that runs once an hour or once a day has no next minute to make up for it.
     # Asked BEFORE a flagged migration, never between it and its restart: the old code must not meet stale plans for longer.
-    # From second 40 the container's start, a 5 s lock wait and the restart still end before the next minute.
+    # From second 40 the container's start, a 5 s lock wait and the restart of a short migration still end before the next
+    # minute; a longer one may meet it, and step 8 then shows what failed.
     local s w=0
     s=$((10#$(date +%S)))
-    if [ "$s" -lt 8 ]; then w=$((8 - s)); elif [ "$s" -gt 40 ]; then w=$((68 - s)); fi
+    if [ "$s" -lt "$QUIET_FROM" ]; then w=$((QUIET_FROM - s)); elif [ "$s" -gt "$QUIET_TO" ]; then w=$((60 + QUIET_FROM - s)); fi
     [ "$w" = 0 ] || { echo "Chờ $w giây để lịch chạy nền của phút này xong rồi mới đổi bảng"; sleep "$w"; }
 }
 tick_start() { # a line a minute while migrate runs: a long CREATE INDEX CONCURRENTLY wait must not look like a hang
@@ -459,9 +460,10 @@ stage() { # stage <name>…: exactly those files of TARGET, byte for byte, into 
 run_migrate() { # run_migrate <name> <restart 0|1>: one file; lock timeout or deadlock (40P01) → retry (3 tries, 20 s apart);
     # a flagged file restarts PgBouncer after EVERY attempt, failed ones included (it may have committed a step)
     local try rc out=$STATE/migrate-out
-    MIGRATING=1; tick_start
+    tick_start
     for try in 1 2 3; do
         if [ "$2" != 0 ]; then quiet_second; SCHEMA=plans; fi
+        MIGRATING=1   # after the wait: a stop in it has started nothing
         rc=0
         ops_mig php artisan migrate --database=pgsql_admin --force --path=/deploy-migrations --realpath 2>&1 | tee "$out" || rc=$?
         MIGRATING=
@@ -470,7 +472,6 @@ run_migrate() { # run_migrate <name> <restart 0|1>: one file; lock timeout or de
         grep -qiE 'lock timeout|55P03|deadlock detected|40P01' "$out" || { rm -f "$out"; die "migrate $1 lỗi (không phải hết giờ chờ khóa hay kẹt khóa); xem log"; }
         [ "$try" -lt 3 ] || { rm -f "$out"; die "migrate $1 chưa lấy được khóa bảng (hết giờ chờ hoặc kẹt khóa) sau 3 lần"; }
         echo "Chưa lấy được khóa bảng hoặc bị kẹt khóa (lần $try); thử lại sau $LOCK_RETRY_SLEEP giây"; sleep "$LOCK_RETRY_SLEEP"
-        MIGRATING=1
     done
     tick_stop; rm -f "$out"
 }
@@ -523,7 +524,7 @@ s0() {
     # a run stopped halfway may have left no config cache; step 8 asks again and then insists
     if [ "$head" = "$OLD" ]; then log_channel || note "chưa có cấu hình lưu sẵn của app: bước 8 kiểm nơi ghi nhật ký"; fi
     # kept across a resume: step 8 also counts what went wrong before the reload
-    [ -s "$STATE/log-start" ] || stat -c %s "$PROD/storage/logs/laravel.log" > "$STATE/log-start" 2>/dev/null || rm -f "$STATE/log-start"
+    [ -s "$STATE/log-start" ] || stat -c %s "$PROD/storage/logs/laravel.log" > "$STATE/log-start" 2>/dev/null || echo 0 > "$STATE/log-start"
     runs=$(gh run list -R "$REPO" --workflow ci.yml --commit "$TARGET" --json event,status,conclusion) || die "không đọc được CI trên GitHub (gh)"
     x=$(printf '%s' "$runs" | jq -r 'if length > 0 and all(.status == "completed" and .conclusion == "success") and any(.event == "schedule" or .event == "workflow_dispatch") then "xanh" else "chưa" end')
     expect "CI đầy đủ trên ${TARGET:0:8}" "$x" "xanh"
@@ -796,9 +797,10 @@ log_since() { # the bytes the log gained since step 7
     [ "$size" -ge "$from" ] || from=0   # emptied or rotated since: all of it is new
     tail -c "+$((from + 1))" "$f"
 }
-log_before() { # the bytes the log gained from the release's first step to the reload of step 7
-    local start end
-    start=$(cat "$STATE/log-start") && end=$(cat "$STATE/log-from") || return 1
+log_before() { # the bytes the log gained from the release's first step to the reload of step 7; 2 when they are gone
+    local start end size
+    start=$(cat "$STATE/log-start") && end=$(cat "$STATE/log-from") && size=$(stat -c %s "$PROD/storage/logs/laravel.log") || return 1
+    [ "$size" -ge "$end" ] || return 2   # emptied since the reload: a count of nothing would read as no error
     [ "$end" -ge "$start" ] || start=0
     head -c "$end" "$PROD/storage/logs/laravel.log" | tail -c "+$((start + 1))"
 }
@@ -806,13 +808,15 @@ log_errors() { # stdin: a part of the app log; prints time and level only, since
     LC_ALL=C sed -nE 's/^(\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] (production|laravel)\.(ERROR|CRITICAL|ALERT|EMERGENCY)):.*/\1/p'
 }
 reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_PRE between optimize and octane:reload
-    local k
+    local k minute
     date -u +%FT%TZ > "$STATE/t7"
     stat -c %s "$PROD/storage/logs/laravel.log" > "$STATE/log-from" 2>/dev/null || echo 0 > "$STATE/log-from"   # never stops a rollback
     # The scheduler starts a fresh artisan process every minute, which boots from the cache files cleared and
     # rewritten below: one started in between found the route cache gone (release 33). It stays stopped until
     # the restart after octane:reload (die starts it on a stop in between). A task it was running is cut off
-    # here instead of at that restart, so no run is lost that the restart would not have cut anyway.
+    # here instead of at that restart. A run due at a minute that begins meanwhile is lost: said below, since no log
+    # line shows it. A wait for a quiet minute would keep the old workers beside the new files for longer.
+    minute=$(date +%H:%M)
     SCHED_DOWN=1
     docker stop "${PREFIX}scheduler" >/dev/null
     # No compiled view crosses the reload. The admin components compile (Blaze) into calls only the code that
@@ -837,6 +841,7 @@ reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_
     if restart_needed; then pgb_drop; fi
     docker restart "${PREFIX}scheduler"   # after PgBouncer: a command it starts at once finds its database
     SCHED_DOWN=
+    [ "$(date +%H:%M)" = "$minute" ] || note "Lịch chạy nền dừng từ $minute tới $(date +%H:%M:%S): việc hẹn vào đầu phút ở giữa không chạy (việc mỗi phút chạy lại ở phút sau; việc mỗi giờ hay mỗi ngày thì nhắn AI xem)"
     wait_up
     art view:clear
     art view:cache
@@ -948,10 +953,14 @@ s8() {
     tail -n 5 <<< "$x"
     # what a restart of PgBouncer in step 4 made fail lies before the reload: said apart, or the count above hides it
     if [ -s "$STATE/log-start" ]; then
-        log=$(log_before) || die "không đọc được phần nhật ký app trước lúc nạp lại"
-        x=$(log_errors <<< "$log") || die "không lọc được nhật ký app"
-        echo "Dòng lỗi trong nhật ký app từ bước 0 tới lúc nạp lại: $(grep -c . <<< "$x" || true)"
-        tail -n 5 <<< "$x"
+        x=0; log=$(log_before) || x=$?
+        case "$x" in
+            0) x=$(log_errors <<< "$log") || die "không lọc được nhật ký app"
+               echo "Dòng lỗi trong nhật ký app từ bước 0 tới lúc nạp lại: $(grep -c . <<< "$x" || true)"
+               tail -n 5 <<< "$x" ;;
+            2) echo "Nhật ký app đã bị làm rỗng sau lúc nạp lại: không đếm được dòng lỗi của phần trước đó" ;;
+            *) die "không đọc được phần nhật ký app trước lúc nạp lại" ;;
+        esac
     fi
     echo "     (nội dung: $PROD/storage/logs/laravel.log, giờ UTC)"
 }
