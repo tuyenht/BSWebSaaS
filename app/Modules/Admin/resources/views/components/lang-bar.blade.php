@@ -29,6 +29,9 @@
     // ngôn ngữ» and «Còn N từ AI»). A version AI made and nobody saved since is `ai` («AI vừa dịch — chưa
     // kiểm»): its line says so, and $aiLines (the report of that translation) follow it.
     //
+    // The `fill` slot goes first in the panel's foot, before «Quản lý ngôn ngữ» (board 01 «Nút liên hệ nổi»:
+    // «Dịch N bản còn thiếu»); it needs $manage, which draws that foot.
+    //
     // The `under` slot is a line of the page's own between the bar's row and the line under it.
     //
     // $busy: the page runs «Dịch sang N ngôn ngữ» / «Dịch bản X» (board 07): its Alpine scope holds `aiPending`,
@@ -168,6 +171,7 @@
                     @if ($manage !== null)
                         <x-slot:foot>
                             <div class="lb-pf">
+                                {{ $fill ?? '' }}
                                 <a href="{{ $manage }}" wire:navigate class="lb-manage">
                                     <x-bs-admin::icon name="ri-settings-3" class="{{ $glyph }}" />
                                     <span>{{ __('admin.lb.manage') }}</span>

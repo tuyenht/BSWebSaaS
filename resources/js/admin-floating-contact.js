@@ -3,7 +3,8 @@
 //   only (admin-floating-contact-icon.js), so other admin pages carry none of it;
 // - reopenable: after a redraw of the preview frame, the dial or the "Thêm" sheet left open is opened
 //   again only when the new frame's one still shows a channel (a sheet whose every cell fits on the
-//   bar is empty).
+//   bar is empty);
+// - translate: a run of «Dịch», one request per language, until the server says none is left.
 
 /** Whether a popover of the redrawn preview (the dial or the "Thêm" sheet) has a channel to show. */
 export function reopenable(el, view) {
@@ -30,6 +31,25 @@ export async function pickIcon(event, wire, ...rest) {
     return pick(event, wire, ...rest);
 }
 
+/**
+ * «Dịch» into one language ($to), or into every one with a blank label (null). The server keeps the run and
+ * says what became of it; the page only asks for the next language while the answer gets shorter. Rejects
+ * when an answer is lost, so the caller can say that words may have been used.
+ */
+export async function translate(wire, to) {
+    let left = await wire.translateStart(to);
+    while (Array.isArray(left) && left.length > 0) {
+        const next = await wire.translateNext();
+        if (!Array.isArray(next)) {
+            throw new Error('no answer');
+        }
+        if (next.length >= left.length) {
+            return;
+        }
+        left = next;
+    }
+}
+
 if (typeof window !== 'undefined') {
-    window.bsFloatingContact = { pickIcon, reopenable };
+    window.bsFloatingContact = { pickIcon, reopenable, translate };
 }

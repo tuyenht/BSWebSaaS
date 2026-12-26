@@ -126,3 +126,43 @@ test('the screen loads the picture code on first use and passes the pick through
     await screen.pickIcon({ target: { files: [file('image/gif', 10)], value: 'x' } }, wire, 'zalo', '/u', { busy: false });
     assert.deepEqual(calls, [['iconRefused', 'type']]);
 });
+
+/** A page whose server answers each call with the next of `answers` (an Error rejects). */
+const translator = (answers) => {
+    const calls = [];
+    const answer = async () => {
+        const next = answers.shift();
+        if (next instanceof Error) {
+            throw next;
+        }
+        return next;
+    };
+
+    return { calls, translateStart: (to) => (calls.push(['start', to]), answer()), translateNext: () => (calls.push(['next']), answer()) };
+};
+
+test('asks for one language after another until the server says none is left', async () => {
+    const wire = translator([['en', 'ja'], ['ja'], []]);
+    await screen.translate(wire, null);
+    assert.deepEqual(wire.calls, [['start', null], ['next'], ['next']]);
+});
+
+test('sends no language after a run the server refused', async () => {
+    const wire = translator([[]]);
+    await screen.translate(wire, 'en');
+    assert.deepEqual(wire.calls, [['start', 'en']]);
+});
+
+test('stops when the list of languages no longer gets shorter', async () => {
+    const wire = translator([['en'], ['en'], ['en']]);
+    await screen.translate(wire, null);
+    assert.equal(wire.calls.length, 2);
+});
+
+test('rejects when an answer is lost, and asks for nothing more', async () => {
+    for (const lost of [new Error('offline'), undefined]) {
+        const wire = translator([['en', 'ja'], lost, []]);
+        await assert.rejects(screen.translate(wire, null));
+        assert.equal(wire.calls.length, 2);
+    }
+});
