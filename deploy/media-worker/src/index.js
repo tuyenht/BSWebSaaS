@@ -23,6 +23,10 @@ import { legacyPrefixes, legacyTarget, publicKey, typeOf } from './keys.js';
 // Every width of the app's config/media.php `widths` must be here. A new one goes live here first: the
 // app may ask for it only once the deployed Worker answers it, else the image is a 400.
 const ALLOWED_WIDTHS = new Set([320, 640, 768, 960, 1280, 1600, 2048]);
+// How much of a picture an AVIF keeps, of 100; Cloudflare's own default is 85. At 80 seven real pictures of
+// a website (people, machines, a drawing) were 24 to 32% lighter at w=768 and looked the same side by side
+// at twice their size; at 75 skin and grass already lose their grain. WebP and JPEG stay at the default.
+const AVIF_QUALITY = 80;
 const CACHE_CONTROL = 'public, max-age=31536000, immutable';
 // A transform that failed (a usage limit reached, a Cloudflare fault) is served the master for a few
 // minutes only, so a browser asks again for the small image instead of keeping the large one for a year.
@@ -93,7 +97,7 @@ export default {
     const format = pickFormat(request.headers.get('Accept') || '');
     const originUrl = `${url.origin}${ORIGIN_PREFIX}${encodeURIComponent(key)}`;
     const resp = await fetch(originUrl, {
-      cf: { image: { width, format, fit: 'scale-down' } },
+      cf: { image: { width, format, fit: 'scale-down', ...(format === 'avif' ? { quality: AVIF_QUALITY } : {}) } },
     });
     // A failed transform answers an error status or `Cf-Resized: err=…`; the master then stands in,
     // briefly. A working one does not always carry Cf-Resized on this subrequest (measured 14/11/2026:

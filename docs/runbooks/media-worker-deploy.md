@@ -76,6 +76,13 @@ Each image then asked at the new width is one more unique transformation of the 
 long as a page kept by a browser, a search engine or Cloudflare may still ask for it. When in doubt leave
 it in: a width nobody asks for costs nothing.
 
+**Another quality** (`AVIF_QUALITY`): compare real pictures first, without a deploy, on a host whose zone has image
+transformations on: `https://<media host>/cdn-cgi/image/width=768,quality=<n>,format=avif,fit=scale-down/<key>`.
+After the deploy new visitors get the new pictures at once: the Worker runs on every request and asks for
+the new quality, which Cloudflare keeps apart from the old one. A browser that already holds a picture keeps
+it, up to a year. Each picture is transformed once more at each width, so the month of the change uses more of
+the quota (step 4).
+
 ### Old folders of a moved website (`vars.LEGACY_PREFIXES` in `wrangler.jsonc`)
 Files a website filed before website codes (`an-vinh/…`, `co-khi-chinh-xac-an-vinh/library/…`) are
 copied under its code by `media:rekey-site` (`{code}/{file}`, the file = the old key's last segment);
