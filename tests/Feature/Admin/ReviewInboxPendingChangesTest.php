@@ -127,6 +127,7 @@ it('lists a sent change for its approver with «So sánh», «Trả lại» and 
             ->assertSeeHtml('data-chg-view')
             ->assertSeeHtml('data-chg-return')
             ->assertSeeHtml('data-chg-approve')
+            ->assertSeeHtml('wire:target="openChange"') // a close request must not turn the opener off
             ->assertDontSeeHtml('data-chg-why');
 
         // «So sánh»: the new title over what visitors see.
