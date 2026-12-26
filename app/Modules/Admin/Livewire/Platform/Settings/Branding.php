@@ -123,7 +123,7 @@ final class Branding extends Component
     public function _finishUpload(string $name, mixed $tmpPath, bool $isMultiple, bool $append = true): void
     {
         $this->authorizeStaff();
-        abort_unless($name === 'logoFile' && ! $isMultiple && is_array($tmpPath) && array_keys($tmpPath) === [0], 403);
+        abort_unless($name === 'logoFile' && ! $isMultiple && is_countable($tmpPath) && count($tmpPath) === 1, 403);
         $before = $this->logoFile;
         $this->uploadFinish($name, $tmpPath, $isMultiple, $append);
         if (! $before instanceof TemporaryUploadedFile) {
