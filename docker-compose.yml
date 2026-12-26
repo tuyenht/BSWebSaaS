@@ -109,7 +109,7 @@ services:
 
   pgbouncer:
     # PgBouncer 1.26.1, pinned by digest: `:latest` would move on the next pull.
-    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+    image: edoburu/pgbouncer:v1.26.2-p0@sha256:001ba8507c02529935f25116d7ca678b95a1112c7b1d8b682f6d986b8c76f28c
     container_name: bsweb_dev_pgbouncer
     restart: unless-stopped
     environment:
