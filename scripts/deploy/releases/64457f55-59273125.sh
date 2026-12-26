@@ -17,13 +17,14 @@
 #   composer.lock or pnpm-lock.yaml.
 #
 # While it goes up:
-#   PgBouncer restarts in step 4 and once more in step 7, right after the reload, about 3 seconds each: a page or a background
-#     job may answer with an error meanwhile.
+#   PgBouncer restarts in step 4, after each try of the first migration (one, at most three when a table is busy), and once
+#     more in step 7, within about half a minute after the reload; about 3 seconds each: a page or a background job may answer
+#     with an error meanwhile.
 #   Between the change of the files in step 5 and the reload in step 7, about half a minute, a worker of the old code may read
 #   a class or a view of the new one for the first time: a page or an action of the admin screens, a form, the website's
 #   search page, a sign-up, abuse report, data deletion or price page of the platform, or a background job may then answer with an error; in
 #   the last second or two before the reload any page may, and so may a request that arrives in the second the workers start
-#   again. Done again a few seconds after the reload, it works.
+#   again. Done again when step 7 has ended, it works.
 #
 # What visitors of a website see: the same pages.
 #
@@ -36,8 +37,7 @@
 #   - «Tích hợp & theo dõi»: a plan without sending events from the server shows that switch locked, with the reason; one
 #     that is on can still be switched off (#2461). The server refused it before as well.
 #   - Closing a dialog with Esc puts the keyboard focus back where it was (#2459).
-#   - On «Gói & mức dùng», what a plan does not limit is said in words, «Không giới hạn», and a feature has its name in the
-#     language of the reader there, in notices and in requests for a higher plan (#2455).
+#   - On «Gói & mức dùng», what a plan does not limit is said in words, «Không giới hạn» (#2455).
 #   - The file of redirects is taken one at a time, as the screen always sent it (#2454).
 #
 # What the platform's staff see on the console:
@@ -47,6 +47,8 @@
 #   - Plans: every feature has a name in four languages, and «no limit» is said in words (#2455).
 #   - A website's features: «Sửa» and «Bỏ ghi đè» are locked on what the customer bought (the server refused before as well);
 #     a request for more AI words says when the asker has no account any more or the customer is suspended (#2451).
+#   - A tab of «Thương hiệu trắng» left open since before the release is to be loaded again before «Lưu»: saved as it is, it
+#     takes away a logo another super admin has set meanwhile.
 #   - No temporary upload has a preview address any more (config/livewire.php, #2448); no screen used one.
 #
 # Switched off, and it stays off:
@@ -219,7 +221,7 @@ rel_switches() { # rel_switches <what a stop says>: parts of the platform that a
     done
 }
 rel_before() { # steps 0 and 5, while the old code serves: a stop here leaves the website as it was
-    local s old='Website vẫn chạy bản cũ, chưa đổi gì. Nhắn AI: anh quyết tắt rồi chạy lại từ bước này, hay làm tệp khai báo cho lúc nó bật'
+    local s old='Website vẫn chạy bản cũ (bước 4 xong rồi thì bảng hóa đơn đã có thêm cột, bản cũ vẫn dùng được). Nhắn AI: anh quyết tắt rồi chạy lại từ bước này, hay làm tệp khai báo cho lúc nó bật'
     rel_switches "$old"
     # names only, never a value. The file is read itself, since a line added after the last reload is not in the
     # configuration the old code runs on, and step 7 would switch it on
@@ -255,7 +257,7 @@ rel_counts() { # rel_counts <what rel_lists wrote>: the same as numbers, "/ 24; 
 release_guard() { # lines in the plan; then before step 5 while the old code is still there
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
-        note "Bước 4 thêm ba cột trống, bốn điều kiện và ba chỉ mục cho bảng hóa đơn của nền tảng (lúc soạn bản này chưa có hóa đơn nào), rồi khởi động lại PgBouncer; bước 7 khởi động lại nó thêm một lần ngay sau khi nạp lại. Mỗi lần khoảng 3 giây, trong lúc đó một trang có thể báo lỗi, đợi vài giây rồi tải lại là được. Không sửa hay xoá dữ liệu nào"
+        note "Bước 4 thêm ba cột trống, bốn điều kiện và ba chỉ mục cho bảng hóa đơn của nền tảng (lúc soạn bản này chưa có hóa đơn nào), rồi khởi động lại PgBouncer (bảng đang bận thì thử lại, nhiều nhất ba lần); bước 7 khởi động lại nó thêm một lần, trong khoảng nửa phút sau khi nạp lại. Mỗi lần khoảng 3 giây, trong lúc đó một trang có thể báo lỗi, đợi vài giây rồi tải lại là được. Không sửa hay xoá dữ liệu nào"
         note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): ai mở một màn quản trị, đăng bài, dịch bằng AI, gửi biểu mẫu hay làm việc khác trong trang quản trị, hoặc tìm kiếm trên website, đăng ký, báo vi phạm, xem trang giá hay trang xoá dữ liệu của nền tảng, có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại và giây máy chủ chạy lại, trang nào cũng có thể lỗi. Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
