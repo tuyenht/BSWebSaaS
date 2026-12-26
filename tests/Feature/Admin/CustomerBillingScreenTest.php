@@ -499,6 +499,7 @@ it('saves nothing for who stopped being the account owner, or lost the right, be
 
 it('says of a save never answered, or answered too long ago, only what the stored details tell', function (?array $stored, bool $later, ?string $says, int $after): void {
     Queue::fake();
+    $this->freezeSecond(); // the waits below are counted to the second
     cbsSwitchOn();
     $owner = cbsOwner();
     $row = ['tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'ref-1', 'updated_at' => now()->subDay()];
@@ -540,6 +541,7 @@ it('tells a save that broke once the details were stored as saved', function ():
 
 it('gives up a save never answered, and a job that comes later than that saves nothing', function (): void {
     Queue::fake();
+    $this->freezeSecond(); // the waits below are counted to the second
     cbsSwitchOn();
     cbsPage(cbsOwner(), function (Testable $page): void {
         $page->set('tab', 'buyer')->set('form', CBS_COMPANY)->call('save');
