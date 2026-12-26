@@ -1265,6 +1265,7 @@
     "admin.look_compact_hint": "Gọn: chỉ còn biểu tượng.",
     "admin.look_done": "Xong",
     "admin.look_reset_all": "Về mặc định cho mọi lựa chọn",
+    "admin.look_reset_failed": "Chưa về mặc định được. Bạn kiểm tra mạng rồi thử lại; nếu vẫn vậy, hãy tải lại trang.",
     "admin.look_side_note": "Thanh bên chỉ có ở kiểu menu Dọc và 2 cột.",
     "admin.look_topbar": "Màu thanh trên cùng",
     "admin.look_topbar_auto": "Tự động: đậm trên điện thoại, sáng trên máy tính.",

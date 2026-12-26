@@ -1265,6 +1265,7 @@
     "admin.look_compact_hint": "コンパクト：アイコンのみ。",
     "admin.look_done": "完了",
     "admin.look_reset_all": "既定に戻す（すべての項目）",
+    "admin.look_reset_failed": "既定に戻せませんでした。接続を確認してもう一度お試しください。直らない場合は、ページを再読み込みしてください。",
     "admin.look_side_note": "サイドバーがあるのは「縦」と「2列」のメニューだけです。",
     "admin.look_topbar": "上部バーの色",
     "admin.look_topbar_auto": "自動：スマートフォンではダーク、パソコンではライト。",

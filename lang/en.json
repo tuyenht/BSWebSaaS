@@ -1265,6 +1265,7 @@
     "admin.look_compact_hint": "Compact: icons only.",
     "admin.look_done": "Done",
     "admin.look_reset_all": "Back to default for every choice",
+    "admin.look_reset_failed": "Could not go back to the default. Check your connection and try again; if it still fails, reload the page.",
     "admin.look_side_note": "Only the Vertical and Two columns menus have a sidebar.",
     "admin.look_topbar": "Top bar colour",
     "admin.look_topbar_auto": "Automatic: dark on phones, light on computers.",

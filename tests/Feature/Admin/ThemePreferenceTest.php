@@ -296,6 +296,9 @@ it('draws the four text sizes and the looks as cards in the panel, telling it th
         ->toContain('x-show="$store.adminTheme.textSizeDiffers"', '<meta name="bs-text-size" data-site="lg" data-own="0">')
         // two buttons read «Về mặc định»: the one under the size is described by its heading, the footer's says more
         ->toContain('aria-describedby="ct-fs-h"', 'aria-label="'.e(__('admin.look_reset_all')).'"')
+        // a reset the server did not take says so in the panel, in a region that is read out
+        ->toMatch('/role="alert"[^>]*>\s*<template x-if="\$store\.adminTheme\.resetFailed">/')
+        ->toContain(e(__('admin.look_reset_failed')))
         // the account menu names a size other than the usual one, never whose choice it is
         ->and(Str::betweenFirst($html, 'data-look-meta', '</span>'))->toContain('state.text_size')->not->toContain('ownTextSize');
 
