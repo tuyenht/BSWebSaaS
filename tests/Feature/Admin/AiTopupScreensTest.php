@@ -90,6 +90,12 @@ function atsList(User $staff): Testable
     return Livewire::actingAs($staff)->test(Requests::class);
 }
 
+/** The row of request $ulid in the list's $html. */
+function atsRow(string $html, string $ulid): string
+{
+    return Str::before(Str::after($html, 'id="ai-rq-'.$ulid.'"'), '</li>');
+}
+
 /** The next statement on the requests that holds $part fails, as when the server is gone. */
 function atsBreak(string $part): Closure
 {
@@ -233,6 +239,35 @@ it('gives the staff every fact of a request', function (): void {
         ->assertSee('Mở hồ sơ khách')->assertDontSee('chưa đọc được');
 });
 
+it('says when the account that asked is gone, and keeps the dash for one without a name', function (): void {
+    $gone = atsAsk(atsMember());
+    $nameless = atsAsk(atsMember('Vũ Hưng', 2), 2);
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('users')->where('name', 'Vũ Hưng')->update(['name' => '']);
+    $admin->table('ai_topup_requests')->where('ulid', $gone)->update(['requested_by' => null]);
+
+    $html = atsList(atsStaff())->html();
+    expect(atsRow($html, $gone))->toContain('<span>Người gửi: Tài khoản đã xóa</span>')->not->toContain('không còn là thành viên')
+        ->and(atsRow($html, $nameless))->toContain('<span>Người gửi: —</span>');
+});
+
+it('says that the customer is suspended, in one line with the website\'s own state first, and changes no button', function (): void {
+    $ulid = atsAsk(atsMember());
+    $staff = atsStaff();
+    $admin = DB::connection('pgsql_admin');
+    $row = fn (): string => atsRow(atsList($staff)->html(), $ulid);
+    expect($row())->not->toContain('Khách đang tạm ngưng.')->toContain('Nhận xử lý');
+
+    $admin->table('tenants')->where('id', 1)->update(['status' => 'suspended']);
+    expect($row())->toContain('Khách đang tạm ngưng.')->toContain('Nhận xử lý')->toContain('Mở hồ sơ khách');
+
+    // one line a row: what the row said before still wins
+    $admin->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+    expect($row())->toContain('Website đang tạm ngưng.')->not->toContain('Khách đang tạm ngưng.');
+    $admin->table('tenants')->where('id', 1)->update(['deleted_at' => now()]);
+    expect($row())->toContain('Khách đã đóng tài khoản.')->not->toContain('đang tạm ngưng.');
+});
+
 it('reads what is left as the customer\'s own page does, and says when it cannot', function (): void {
     atsAsk(atsMember());
     $left = (int) DB::table('ai_topup_requests')->value('left_when_sent');
@@ -264,8 +299,7 @@ it('counts what each customer has left now from its own use and what it bought',
 
     $page = atsList(atsStaff());
     foreach ([[$first, 1, 1000, 460], [$second, 2, 300, 290]] as [$ulid, $site, $sent, $now]) {
-        $row = Str::before(Str::after($page->html(), 'id="ai-rq-'.$ulid.'"'), '</li>');
-        expect($row)->toContain('Lúc gửi còn '.number_format($sent, 0, ',', '.').' từ')->toContain("Hiện còn {$now} từ")
+        expect(atsRow($page->html(), $ulid))->toContain('Lúc gửi còn '.number_format($sent, 0, ',', '.').' từ')->toContain("Hiện còn {$now} từ")
             // the figure the customer's own page and the AI jobs go by
             ->and(app(Tenancy::class)->enter($site, fn (): int => app(AiBookMeter::class)->pool('words')['left']))->toBe($now);
     }
