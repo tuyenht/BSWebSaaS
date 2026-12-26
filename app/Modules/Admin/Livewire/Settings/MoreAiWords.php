@@ -26,8 +26,9 @@ use Throwable;
  * «Mua thêm dung lượng» on «Gói & mức dùng» while a website cannot pay online: the card and the dialog «Liên hệ để
  * mua thêm», where a member asks the platform for more AI words.
  *
- * settings.manage on every request. The card is drawn only for the website's own people (AiTopupRequests), and what
- * was asked before is read once the dialog is open. While a request is open the dialog shows it and sends none.
+ * settings.manage on every request. The card is drawn, the dialog opened and a request sent only for the website's
+ * own people who handle its billing (AiTopupRequests), and what was asked before is read once the dialog is open.
+ * While a request is open the dialog shows it and sends none.
  *
  * @phpstan-import-type OwnAiTopup from AiTopupRequests
  */
@@ -124,7 +125,7 @@ final class MoreAiWords extends Component
         return [$open, $before];
     }
 
-    /** Not platform staff without a role on the website, whom the gate may let through. */
+    /** Who handles the website's billing; not platform staff without a role on it, whom the gate may let through. */
     private function mayAsk(): bool
     {
         try {

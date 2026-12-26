@@ -728,7 +728,7 @@ it('says why a website with no plan has no words, and keeps the meter when it do
     pusSold('Doanh nghiệp', 290_000);
     $admin->table('sites')->where('tenant_id', 1)->update(['plan_id' => null]);
     $admin->table('tenants')->where('id', 1)->update(['plan_id' => null]);
-    $member = pusMember();
+    $member = pusOwner();
 
     config(['bs-ai.words_monthly' => 0]);
     $html = pusHtml($member);
@@ -817,7 +817,7 @@ it('lists the plans on sale at their public price, month by month or a year ahea
     pusSold('Đặt hàng', 590_000, active: false, soon: true, order: 4);
     pusSold('Đã ngừng bán', 111_000, active: false, order: 5);
     pusSold('Chưa có giá', null, order: 6);
-    $rows = pusTexts($html = pusHtml(pusMember()), '[data-pu-sold]');
+    $rows = pusTexts($html = pusHtml(pusOwner()), '[data-pu-sold]');
 
     expect($rows)->toHaveCount(4)
         ->and($rows[0])->toBe('Dùng thử 20.000 từ AI mỗi tháng 0 ₫ không cần thẻ Hợp với Dùng thử')
@@ -833,7 +833,7 @@ it('lists the plans on sale at their public price, month by month or a year ahea
 });
 
 it('offers no year ahead when no plan sells one, and no table when no plan is on sale', function (): void {
-    $member = pusMember();
+    $member = pusOwner();
     expect(pusHtml($member))->not->toContain('data-pu-plans')->not->toContain('data-pu-upgrade');
 
     // a plan not on sale yet is listed, and nothing sends the reader there to choose
@@ -990,7 +990,7 @@ it('compares the 30 days with this website’s own plan, not with what all the c
     'fits only the two together' => [1500, null],
 ]);
 
-it('prints no price on the customer’s own plan, where a new buyer’s price may differ from what it pays', function (): void {
+it('prints no price on the customer’s own plan unless it is the free one, where a new buyer’s price may differ from what it pays', function (): void {
     $admin = DB::connection('pgsql_admin');
     $own = (int) $admin->table('sites')->where('id', 1)->value('plan_id');
     pusSold('Khởi nghiệp', 290_000, plan: $own);
@@ -1006,7 +1006,7 @@ it('prints no price on the customer’s own plan, where a new buyer’s price ma
 
     $trial = pusSold('Dùng thử', null, free: true, order: 1);
     $admin->table('sites')->where('id', 1)->update(['plan_id' => $trial]);
-    expect(pusTexts(pusHtml($member), '[data-pu-sold]'))->toContain('Dùng thử Gói hiện tại 20.000 từ AI mỗi tháng');
+    expect(pusTexts(pusHtml($member), '[data-pu-sold]'))->toContain('Dùng thử Gói hiện tại 20.000 từ AI mỗi tháng 0 ₫ không cần thẻ');
 });
 
 it('counts only the words that can still be translated when a title and description would be refused', function (): void {
@@ -1057,12 +1057,61 @@ it('gives the customer’s plan one name everywhere, on sale or not: the approve
     expect($names()[0])->toBe('Riêng plan');
 });
 
+it('leads only who handles the billing to another plan or to more words, and tells anyone else whom to ask', function (): void {
+    $ask = 'Nhờ người quản lý thanh toán của website nâng gói hoặc mua thêm từ AI.';
+    pusSold('Doanh nghiệp', 290_000);
+    $shown = static fn (string $html): array => array_values(array_filter(
+        ['data-pu-upgrade', 'data-pu-buy', 'data-pu-ask-more', 'data-pu-ask', 'data-pu-ask-billing'],
+        static fn (string $mark): bool => pusText($html, "[{$mark}]") !== null,
+    ));
+
+    expect($shown(pusHtml(pusOwner())))->toBe(['data-pu-upgrade', 'data-pu-buy', 'data-pu-ask-more', 'data-pu-ask']);
+
+    $member = pusMember();
+    $html = pusHtml($member);
+    expect($shown($html))->toBe(['data-pu-ask-billing'])
+        ->and(pusText($html, '[data-pu-words] [data-pu-ask-billing]'))->toBe($ask)
+        // the plans and their prices stay, and so does the way to support
+        ->and(pusText($html, '[data-pu-sold]'))->toContain('290.000 ₫ mỗi tháng')->toEndWith('Hợp với Doanh nghiệp')
+        ->and(pusText($html, '[data-pu-contact]'))->toBe('Liên hệ hỗ trợ');
+
+    // no plan and no words: the notice led to the table of plans
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('sites')->where('tenant_id', 1)->update(['plan_id' => null]);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    config(['bs-ai.words_monthly' => 0]);
+    $html = pusHtml($member);
+    expect(pusText($html, '[data-pu-notice="none"]'))->toEndWith($ask.' Liên hệ hỗ trợ')
+        ->and($html)->not->toContain('href="#pu-plans"');
+});
+
+it('tells once whom to ask where the words card is not drawn or the notice says it already', function (Closure $given, string $has, string $where): void {
+    $ask = 'Nhờ người quản lý thanh toán của website nâng gói hoặc mua thêm từ AI.';
+    pusSold('Doanh nghiệp', 290_000);
+    [$owner, $member] = [pusOwner(), pusMember()];
+    $given();
+
+    $html = pusHtml($member);
+    expect($html)->toContain($has)
+        ->and(substr_count($html, $ask))->toBe(1)
+        ->and(pusText($html, $where))->toContain($ask)
+        ->and(pusHtml($owner))->not->toContain($ask);
+})->with([
+    'no AI job is set up' => [fn () => config(['ai.providers.anthropic.key' => null]), 'data-pu-plans', '[data-pu-ask-billing]'],
+    'the words cannot be read' => [fn () => app()->bind(AiBookMeter::class, fn (): array => DB::select('select 1 / 0')), 'data-pu-notice="failed-words"', '[data-pu-ask-billing]'],
+    'no plan, and words all the same' => [function (): void {
+        DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->update(['plan_id' => null]);
+        DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+        config(['bs-ai.words_monthly' => 700]);
+    }, 'data-pu-words="ok"', '[data-pu-notice="none"]'],
+]);
+
 it('sends nobody to the plan table when the only other plan is the free one, or support cannot be reached', function (): void {
     $admin = DB::connection('pgsql_admin');
     $own = (int) $admin->table('sites')->where('id', 1)->value('plan_id');
     pusSold('Khởi nghiệp', 290_000, plan: $own);
     pusSold('Dùng thử', null, free: true, order: 1);
-    $member = pusMember();
+    $member = pusOwner();
     expect(pusHtml($member))->toContain('data-pu-plans')->not->toContain('data-pu-upgrade');
 
     $admin->table('sites')->where('tenant_id', 1)->update(['plan_id' => null]);
