@@ -433,6 +433,10 @@ it('takes a finished upload, its error or its removal for its own file field onl
         foreach ([
             ['_finishUpload', 'search', [$signed], false],
             ['_finishUpload', 'csvFile', [$signed], true],
+            ['_finishUpload', 'csvFile', [], false],
+            ['_finishUpload', 'csvFile', [$signed, $signed], false],
+            ['_finishUpload', 'csvFile', ['x' => $signed], false],
+            ['_finishUpload', 'csvFile', [null], false],
             ['_uploadErrored', 'search', null, false],
             ['_removeUpload', 'search', 'x.csv'],
         ] as $call) {
