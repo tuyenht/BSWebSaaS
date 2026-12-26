@@ -10,9 +10,10 @@ use JsonException;
 use Throwable;
 
 /**
- * What the platform calls itself and how customers reach it: its name, its tagline and the support
- * e-mail, phone and Zalo. The one reader of these values. Staff set them on the console («Cài đặt ›
- * Thông tin»); they are kept in one platform-wide row (platform_settings, group `brand`, key `config`)
+ * What the platform calls itself, how customers reach it and how its admin looks: its name, its
+ * tagline, the support e-mail, phone and Zalo, the admin's brand colour and the footer's «Phát triển
+ * bởi» line. The one reader of these values. Staff set them on the console («Cài đặt › Thông tin» and
+ * «Thương hiệu trắng»); they are kept in one platform-wide row (platform_settings, group `brand`, key `config`)
  * that holds only the fields staff changed, and a field that is not there follows the server's
  * configuration (config/admin.php `brand`, config/support.php).
  *
@@ -36,6 +37,9 @@ final class PlatformBrand
 
     /** The stored fields. */
     public const array FIELDS = ['name', 'tagline', 'support_email', 'support_phone', 'support_zalo'];
+
+    /** The stored fields of the admin's look. `built_by_show` is '1' or '0'. */
+    public const array LOOK = ['color', 'built_by_show', 'built_by_name'];
 
     /** The fields whose blank means "not shown"; blank in any other is "the server's value". */
     public const array CHANNELS = ['support_email', 'support_phone', 'support_zalo'];
@@ -107,6 +111,22 @@ final class PlatformBrand
         return self::filled($this->row(), 'support_email') ?? self::resolve([])['support_email'];
     }
 
+    /** The key of the admin's brand colour; one the table does not hold is the caller's to replace (AdminBrandColor). */
+    public function color(): string
+    {
+        return self::resolveLook($this->row())['color'];
+    }
+
+    public function showsBuiltBy(): bool
+    {
+        return self::resolveLook($this->row())['built_by_show'] === '1';
+    }
+
+    public function builtByName(): string
+    {
+        return self::resolveLook($this->row())['built_by_name'];
+    }
+
     /**
      * From here on this unit of work asks only the cache, then the configuration: for a page drawn
      * because the database does not answer, or while it must be left alone.
@@ -156,6 +176,23 @@ final class PlatformBrand
                 ?? trim(Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))),
             'support_phone' => self::text($row, 'support_phone') ?? trim(Cast::string(config('support.phone'))),
             'support_zalo' => self::text($row, 'support_zalo') ?? trim(Cast::string(config('support.zalo'))),
+        ];
+    }
+
+    /**
+     * resolve() for the fields of the admin's look.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array{color: string, built_by_show: string, built_by_name: string}
+     */
+    public static function resolveLook(array $row): array
+    {
+        $show = $row['built_by_show'] ?? null;
+
+        return [
+            'color' => self::filled($row, 'color') ?? Cast::string(config('admin.brand.color')),
+            'built_by_show' => $show === '1' || $show === '0' ? $show : (config('admin.brand.built_by.show') ? '1' : '0'),
+            'built_by_name' => self::filled($row, 'built_by_name') ?? trim(Cast::string(config('admin.brand.built_by.name'))),
         ];
     }
 

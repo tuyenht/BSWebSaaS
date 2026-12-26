@@ -300,13 +300,6 @@
     overflow-wrap: anywhere;
 }
 
-.ped-cr input {
-    flex: none;
-    width: 1.125rem;
-    height: 1.125rem;
-    accent-color: var(--color-primary-text);
-}
-
 .ped-cr input:disabled + span {
     cursor: default;
 }

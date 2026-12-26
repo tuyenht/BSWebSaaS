@@ -356,7 +356,7 @@
                     @foreach ($choices as $role)
                         @php $fixed = ! in_array($role->name, $grantable, true); $rid = 'members-pn-role-'.substr(md5($role->name), 0, 10); @endphp
                         <x-bs-admin::option-row as="div">
-                            <input id="{{ $rid }}" type="checkbox" value="{{ $role->name }}" wire:model.live="panelRoles" @disabled($fixed)>
+                            <input id="{{ $rid }}" type="checkbox" class="tick-box" value="{{ $role->name }}" wire:model.live="panelRoles" @disabled($fixed)>
                             <span class="flex min-w-0 flex-col items-start">
                                 <label for="{{ $rid }}" @class(['flex flex-col', 'cursor-pointer' => ! $fixed, 'cursor-not-allowed' => $fixed])>
                                     <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
@@ -441,7 +441,7 @@
                     <legend class="sr-only">{{ __('admin.members.col_roles') }}</legend>
                     @foreach ($assignable as $role)
                         <x-bs-admin::option-row>
-                            <input type="checkbox" value="{{ $role->name }}" wire:model.live="panelRoles">
+                            <input type="checkbox" class="tick-box" value="{{ $role->name }}" wire:model.live="panelRoles">
                             <span class="flex min-w-0 flex-col">
                                 <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
                                 <span class="text-small text-text-muted">{{ $describe($role) }}</span>
@@ -510,7 +510,7 @@
                         @foreach ($assignable as $role)
                             @php $rid = 'members-inv-role-'.substr(md5($role->name), 0, 10); @endphp
                             <x-bs-admin::option-row as="div">
-                                <input id="{{ $rid }}" type="checkbox" value="{{ $role->name }}" wire:model.live="inviteRoles">
+                                <input id="{{ $rid }}" type="checkbox" class="tick-box" value="{{ $role->name }}" wire:model.live="inviteRoles">
                                 <span class="flex min-w-0 flex-col items-start">
                                     <label for="{{ $rid }}" class="flex cursor-pointer flex-col">
                                         <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>

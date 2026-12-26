@@ -15,7 +15,7 @@
     @foreach ($fpOptions as $fpOption)
         @php $fpImplied = $fpEmpty && $fpOption['key'] === $fpValue; @endphp
         <label class="flex min-h-control min-w-0 any-pointer-coarse:min-h-hit cursor-pointer items-center gap-2.5 rounded-md border border-border-input bg-surface px-3 py-1.5 has-checked:border-primary-text has-checked:bg-surface-muted has-focus-visible:outline-2 has-focus-visible:outline-primary-text" wire:key="fp-{{ $i }}-{{ $fpOption['key'] }}{{ $fpImplied ? '-implied' : '' }}">
-            <input type="radio" name="{{ $fpId }}-choice" value="{{ $fpOption['key'] }}" @if ($fpImplied) checked @else wire:model.live="blocks.{{ $i }}.props.form_key" @endif class="shrink-0">
+            <input type="radio" name="{{ $fpId }}-choice" value="{{ $fpOption['key'] }}" @if ($fpImplied) checked @else wire:model.live="blocks.{{ $i }}.props.form_key" @endif class="tick-box">
             <span class="flex min-w-0 flex-col [overflow-wrap:anywhere]">
                 <span class="text-body font-semibold text-text-strong">{{ $fpOption['name'] }}</span>
                 <span class="text-caption text-text-muted">{{ __('entries.pick_form_fields', ['n' => $fpOption['fields']]) }}</span>

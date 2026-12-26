@@ -304,7 +304,7 @@ final readonly class SignupWebsiteController
         $page = response()->view('signup::'.$view, $values + [
             'base' => SiteWizard::base(),
             'brand' => app(PlatformBrand::class)->name(),
-            'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
+            'brandTokens' => AdminBrandColor::cssVariables(app(PlatformBrand::class)->color()),
             // the header of step 4 has no «Đã có tài khoản? Đăng nhập»
             'signInUrl' => null,
             'turnstileKey' => null,

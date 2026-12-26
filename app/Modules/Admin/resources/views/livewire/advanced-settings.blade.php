@@ -357,7 +357,7 @@
                 <li>{{ __('admin.adv.cd.ask_break') }}</li>
             </ul>
             <label class="flex min-h-hit cursor-pointer items-start gap-2.5 py-2 font-medium text-text-strong">
-                <input type="checkbox" x-model="ack" class="mt-0.5 size-[1.125rem] shrink-0 accent-[var(--color-primary)]" data-adv-ack>
+                <input type="checkbox" x-model="ack" class="tick-box mt-0.5" data-adv-ack>
                 <span>{{ __('admin.adv.cd.ask_ack') }}</span>
             </label>
             <x-slot:footer>

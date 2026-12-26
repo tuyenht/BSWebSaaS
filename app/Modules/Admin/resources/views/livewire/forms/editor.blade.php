@@ -174,7 +174,7 @@
                                                     @foreach (array_values(array_unique([...$fileKinds, $f['accept']])) as $acc)
                                                         @php $accOn = $f['accept'] === $acc; @endphp
                                                         <label @class(['flex min-h-hit cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2.5', 'border-border-strong' => ! $accOn, 'border-primary-text bg-[color-mix(in_srgb,var(--color-primary-text)_6%,transparent)]' => $accOn])>
-                                                            <input type="radio" name="bm-a-{{ $key }}" value="{{ $acc }}" class="mt-0.5 size-4.5 shrink-0 accent-primary-text" wire:model.live="fields.{{ $i }}.accept" @disabled($translating)>
+                                                            <input type="radio" name="bm-a-{{ $key }}" value="{{ $acc }}" class="tick-box mt-0.5" wire:model.live="fields.{{ $i }}.accept" @disabled($translating)>
                                                             <span class="flex min-w-0 flex-col gap-1 text-body text-text-strong [overflow-wrap:anywhere]">
                                                                 <span>{{ __('form_builder.file_kind.'.$acc) }}</span>
                                                                 @if ($accOn)
@@ -239,7 +239,7 @@
                                             </div>
                                         @endif
                                         <label class="flex min-h-hit cursor-pointer items-center gap-2.5 text-body text-text">
-                                            <input type="checkbox" class="size-4 shrink-0 accent-primary-text" wire:model.live="fields.{{ $i }}.required" @disabled($translating)>
+                                            <input type="checkbox" class="tick-box" wire:model.live="fields.{{ $i }}.required" @disabled($translating)>
                                             <span>{{ __('form_builder.required_check') }}</span>
                                         </label>
                                         <x-bs-admin::button size="sm" variant="outline" color="danger" class="self-start" wire:click="removeField({{ Js::from($key) }})" :disabled="$translating">
@@ -298,7 +298,7 @@
                         <div class="flex flex-col gap-2">
                             @foreach ([[false, 'after_msg', 'after_msg_hint'], [true, 'after_page', 'after_page_hint']] as [$mode, $optLabel, $optHint])
                                 <label @class(['flex min-h-hit items-start gap-2.5 rounded-md border px-3 py-2.5', 'cursor-pointer' => ! $translating, 'border-border-strong' => $afterPage !== $mode, 'border-primary-text bg-[color-mix(in_srgb,var(--color-primary-text)_6%,transparent)]' => $afterPage === $mode])>
-                                    <input type="radio" name="bm-after" class="mt-0.5 size-4.5 shrink-0 accent-primary-text" @checked($afterPage === $mode) wire:click="$set('afterPage', {{ $mode ? 'true' : 'false' }})" @disabled($translating)>
+                                    <input type="radio" name="bm-after" class="tick-box mt-0.5" @checked($afterPage === $mode) wire:click="$set('afterPage', {{ $mode ? 'true' : 'false' }})" @disabled($translating)>
                                     <span class="flex min-w-0 flex-col gap-1 text-body text-text-strong [overflow-wrap:anywhere]">
                                         <span>{{ __('form_builder.'.$optLabel) }}</span>
                                         <small class="text-small text-text-muted">{{ __('form_builder.'.$optHint) }}</small>

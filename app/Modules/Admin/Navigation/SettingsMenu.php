@@ -148,6 +148,7 @@ final class SettingsMenu
         return [
             self::group('platform', [
                 self::item('system-info', 'platform.settings.general', 'admin.system_info', 'ri-information-2'),
+                self::item('branding', 'platform.settings.branding', 'admin.system_branding', 'ri-palette'),
             ]),
             self::group('ops', [
                 self::item('system-email', 'platform.settings.email', 'admin.system_email', 'ri-mail-send'),

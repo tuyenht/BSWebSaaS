@@ -560,7 +560,7 @@
                                     <legend class="mb-1.5 p-0 text-small font-semibold text-text-strong">{{ $u('band_from') }}</legend>
                                     @foreach (['default' => [$u('band_opt_def'), null], 'own' => [$u('band_opt_own'), $u('band_opt_own_s')], 'none' => [$u('band_opt_none'), $u('band_opt_none_s')]] as $mode => [$label, $sub])
                                         <label class="flex min-h-hit cursor-pointer items-start gap-2.5 rounded border border-border-strong px-3 py-2.5 has-[:checked]:border-primary-text has-[:checked]:bg-[color-mix(in_srgb,var(--color-primary-text)_6%,transparent)]">
-                                            <input type="radio" name="cm-b-{{ $bandSlot }}" value="{{ $mode }}" class="mt-0.5 size-4.5 shrink-0 accent-primary-text" x-model="pan.d.bands['{{ $bandSlot }}']" />
+                                            <input type="radio" name="cm-b-{{ $bandSlot }}" value="{{ $mode }}" class="tick-box mt-0.5" x-model="pan.d.bands['{{ $bandSlot }}']" />
                                             <span class="min-w-0 text-body text-text [overflow-wrap:anywhere]">{{ $label }}<span class="block text-small text-text-muted" @if ($sub === null) x-text="pan ? bandView('{{ $bandSlot }}').defSub : ''" @endif>{{ $sub }}</span></span>
                                         </label>
                                     @endforeach
@@ -620,7 +620,7 @@
                             <template x-for="o in g.options" :key="o.key || 'top'">
                                 <label class="flex min-h-hit cursor-pointer items-start gap-3 rounded border border-border px-3 py-2 has-[:checked]:border-primary-text has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-70"
                                     x-bind:style="'padding-left:' + (12 + Math.max(0, o.level - 1) * 16) + 'px'">
-                                    <input type="radio" name="cm-mv" class="mt-1" x-bind:disabled="!o.ok" x-bind:checked="mv.to && mv.to.key === o.key" x-on:change="mvPick(o, g)" />
+                                    <input type="radio" name="cm-mv" class="tick-box mt-0.5" x-bind:disabled="!o.ok" x-bind:checked="mv.to && mv.to.key === o.key" x-on:change="mvPick(o, g)" />
                                     <span class="flex min-w-0 flex-col"><span class="font-semibold text-text-strong [overflow-wrap:anywhere]" x-text="o.key === null ? {{ $j($u('mv_top')) }} : (o.root ? fill({{ $j($u('mv_under')) }}, { section: g.label }) : o.name)"></span><span class="text-small text-text-muted" x-text="mvSub(o)"></span></span>
                                 </label>
                             </template>
@@ -645,14 +645,14 @@
                         <template x-if="!del.merge && del.p && del.p.children > 0">
                             <fieldset class="flex flex-col gap-2 rounded border border-border p-3">
                                 <legend class="px-1 text-small font-semibold text-text-strong" x-text="fill({{ $j($u('n_kids')) }}, { n: del.p.children })"></legend>
-                                <label class="flex min-h-hit items-start gap-3"><input type="radio" name="cm-dk" class="mt-1" x-bind:checked="del.children === 'lift'" x-on:change="delPick('children', 'lift')" /><span>{{ $u('kids_up') }}<span class="block text-small text-text-muted" x-text="fill({{ $j($u('kids_up_sub')) }}, { parent: del.parentName ? '&quot;' + del.parentName + '&quot;' : {{ $j($u('outer')) }}, noun: {{ $j($products ? $u('noun_products_cap') : $u('noun_posts_cap')) }} })"></span></span></label>
-                                <label class="flex min-h-hit items-start gap-3"><input type="radio" name="cm-dk" class="mt-1" x-bind:checked="del.children === 'delete'" x-on:change="delPick('children', 'delete')" /><span>{{ $u('kids_del') }}<span class="block text-small text-text-muted" x-text="fill({{ $j($u('kids_del_sub')) }}, { n: Math.max(0, branch(del.k).length - 1), noun: {{ $j($noun) }} })"></span></span></label>
+                                <label class="flex min-h-hit items-start gap-3"><input type="radio" name="cm-dk" class="tick-box mt-0.5" x-bind:checked="del.children === 'lift'" x-on:change="delPick('children', 'lift')" /><span>{{ $u('kids_up') }}<span class="block text-small text-text-muted" x-text="fill({{ $j($u('kids_up_sub')) }}, { parent: del.parentName ? '&quot;' + del.parentName + '&quot;' : {{ $j($u('outer')) }}, noun: {{ $j($products ? $u('noun_products_cap') : $u('noun_posts_cap')) }} })"></span></span></label>
+                                <label class="flex min-h-hit items-start gap-3"><input type="radio" name="cm-dk" class="tick-box mt-0.5" x-bind:checked="del.children === 'delete'" x-on:change="delPick('children', 'delete')" /><span>{{ $u('kids_del') }}<span class="block text-small text-text-muted" x-text="fill({{ $j($u('kids_del_sub')) }}, { n: Math.max(0, branch(del.k).length - 1), noun: {{ $j($noun) }} })"></span></span></label>
                             </fieldset>
                         </template>
                         <template x-if="delAsksPlace">
                             <fieldset class="flex flex-col gap-2 rounded border border-border p-3">
                                 <legend class="px-1 text-small font-semibold text-text-strong" x-text="delLegend"></legend>
-                                <label class="flex min-h-hit items-start gap-3"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="delMove" x-on:change="delPick('items', 'reassign')" /><span>{{ $u('items_move') }}<span class="block text-small text-text-muted" x-text="del.merge ? fill({{ $j($u('items_move_merge')) }}, { name: del.name }) : {{ $j($u('items_move_sub')) }}"></span></span></label>
+                                <label class="flex min-h-hit items-start gap-3"><input type="radio" name="cm-di" class="tick-box mt-0.5" x-bind:checked="delMove" x-on:change="delPick('items', 'reassign')" /><span>{{ $u('items_move') }}<span class="block text-small text-text-muted" x-text="del.merge ? fill({{ $j($u('items_move_merge')) }}, { name: del.name }) : {{ $j($u('items_move_sub')) }}"></span></span></label>
                                 <div x-show="delMove" class="ps-7">
                                     <select id="cm-dt" x-model="del.target" x-on:change="delLoad()" aria-label="{{ $u('items_move') }}" class="field w-full rounded border border-border-input bg-surface-muted px-3">
                                         <option value="">{{ $u('pick_cat') }}</option>
@@ -665,7 +665,7 @@
                                     </select>
                                 </div>
                                 <template x-if="!del.merge">
-                                    <label class="flex min-h-hit items-start gap-3" x-bind:class="del.p.governed || del.p.kindRequired || del.p.limitedMembers ? 'opacity-70' : ''"><input type="radio" name="cm-di" class="mt-1" x-bind:checked="!delMove" x-bind:disabled="del.p.governed || del.p.kindRequired || del.p.limitedMembers > 0" x-on:change="delPick('items', 'detach')" /><span>{{ $u('items_detach') }}<span class="block text-small text-text-muted"
+                                    <label class="flex min-h-hit items-start gap-3" x-bind:class="del.p.governed || del.p.kindRequired || del.p.limitedMembers ? 'opacity-70' : ''"><input type="radio" name="cm-di" class="tick-box mt-0.5" x-bind:checked="!delMove" x-bind:disabled="del.p.governed || del.p.kindRequired || del.p.limitedMembers > 0" x-on:change="delPick('items', 'detach')" /><span>{{ $u('items_detach') }}<span class="block text-small text-text-muted"
                                         x-text="del.p.limitedMembers ? fill({{ $j($u('detach_scoped')) }}, { n: del.p.limitedMembers }) : del.p.kindRequired ? {{ $j($kindWhy) }} : del.p.governed ? {{ $j($u('detach_gov', ['section' => $label])) }} : {{ $j($products ? $u('detach_sub_products') : $u('detach_sub_posts')) }}"></span></span></label>
                                 </template>
                                 <p x-show="delGovNote" role="note" class="text-small text-text-muted">{{ $words('reason_workflow_governed') }}</p>

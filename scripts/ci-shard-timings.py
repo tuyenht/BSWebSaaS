@@ -7,7 +7,8 @@ cannot give, so the times come from CI instead: the per-test durations the shard
 summed per class and averaged over the runs given (runner speed varies from run to run).
 
 Usage: python3 scripts/ci-shard-timings.py <run-id> [<run-id> ...]
-Take full runs on main (nightly or `gh workflow run ci.yml --ref main`) that passed.
+Take full runs that passed on main (nightly or `gh workflow run ci.yml --ref main`), or on a pull
+request up to date with it; a class only that pull request has is then one line too many, which Pest ignores.
 Needs `gh` signed in. Classes added after the file was written are dealt out in turn by Pest,
 which prints a WARN that the file is out of date: rerun this script then.
 """
