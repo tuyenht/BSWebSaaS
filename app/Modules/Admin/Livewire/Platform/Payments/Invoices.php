@@ -397,7 +397,10 @@ final class Invoices extends Component
         $this->done('inv_done_fill', ['number' => $row === null ? '' : OrderText::invoiceNumber($row['number'])]);
     }
 
-    /** «Lưu thông tin đã sửa». */
+    /**
+     * «Lưu thông tin đã sửa». A lookup value the invoice has is changed, never emptied; one typed where it had none, and
+     * nothing else changed, only fills it in, which leaves the one correction unused.
+     */
     public function correct(): void
     {
         $user = $this->writer();
@@ -411,10 +414,40 @@ final class Invoices extends Component
             fn (): ?string => InvoiceDesk::lookupCode($this->lookupCode),
             fn (): ?string => InvoiceDesk::lookupUrl($this->lookupUrl),
         ]);
+        $row = app(InvoiceRecords::class)->invoice($user, $this->invoice);
+        foreach (['lookupCode' => 'lookup_code', 'lookupUrl' => 'lookup_url'] as $field => $column) {
+            if (($row[$column] ?? null) !== null && InvoiceDesk::blank($this->{$field})) {
+                $this->addError($field, __('admin.payments.inv_lookup_kept'));
+            }
+        }
+        if ($row !== null && $this->errors()->isEmpty() && $this->fillsOnly($row)) {
+            $code = $row['lookup_code'] === null ? $this->lookupCode : null;
+            $url = $row['lookup_url'] === null ? $this->lookupUrl : null;
+            if ($this->attempt(fn () => app(FillInvoiceLookup::class)->handle($user, $this->invoice, $code, $url))) {
+                $this->done('inv_done_fill', ['number' => OrderText::invoiceNumber($row['number'])]);
+            }
+
+            return;
+        }
         if (! $this->attempt(fn () => app(CorrectIssuedInvoice::class)->handle($user, $this->invoice, $this->series, $this->number, $this->lookupCode, $this->lookupUrl))) {
             return;
         }
         $this->done('inv_done_correct', ['number' => OrderText::invoiceNumber(InvoiceDesk::number($this->number)), 'series' => InvoiceDesk::series($this->series)]);
+    }
+
+    /**
+     * Whether the boxes of a correction, each of which could be read, differ from the invoice only by a lookup value it had none of.
+     *
+     * @param  array{series: string, number: int, lookup_code: string|null, lookup_url: string|null, ...}  $row
+     */
+    private function fillsOnly(array $row): bool
+    {
+        $code = InvoiceDesk::lookupCode($this->lookupCode);
+        $url = InvoiceDesk::lookupUrl($this->lookupUrl);
+
+        return InvoiceDesk::series($this->series) === $row['series'] && InvoiceDesk::number($this->number) === $row['number']
+            && in_array($row['lookup_code'], [null, $code], true) && in_array($row['lookup_url'], [null, $url], true)
+            && ($code !== $row['lookup_code'] || $url !== $row['lookup_url']);
     }
 
     /** «Lưu thông tin»: the buyer of this one invoice. */
@@ -470,7 +503,8 @@ final class Invoices extends Component
         if (! $this->attempt(fn () => app(RequestAdjustment::class)->handle($user, $ulid, $sign * (int) $net, $sign * (int) $vat, null, $this->note))) {
             return;
         }
-        $this->done('inv_done_adjust', ['number' => $row === null ? '' : OrderText::invoiceNumber($row['number'])]);
+        // the request is made out to the buyer the invoice has: another one is typed on the request itself
+        $this->done($sign === 0 ? 'inv_done_adjust_info' : 'inv_done_adjust', ['number' => $row === null ? '' : OrderText::invoiceNumber($row['number'])]);
     }
 
     /** «Gửi yêu cầu» of a replacement. */

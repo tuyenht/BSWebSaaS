@@ -1060,7 +1060,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
 
         return $ulid;
     };
-    foreach (['C8VJ4MRT', 'T6PW2KXN', 'Y9HD5ZBA'] as $code) {
+    foreach (['C8VJ4MRT', 'T6PW2KXN', 'Y9HD5ZBA', 'Q5RB8MZH'] as $code) {
         $order = DB::transaction(function () use ($service, $code): int {
             $checkout = (int) DB::table('billing_checkouts')->insertGetId(['ulid' => (string) Str::ulid(), 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
                 'net_vnd' => 2_400_000, 'vat_vnd' => 240_000, 'amount_vnd' => 2_640_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(7)]);
@@ -1085,12 +1085,21 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $queue = fn (): Testable => Livewire::actingAs($top)->test(PaymentsInvoices::class);
     $entered = fn (string $series, string $at): Testable => $queue()->call('openIssue', $waiting)->set('series', $series)->set('number', '00001301')
         ->set('issuedAt', $at)->set('lookupUrl', $series === '1C26TBS' ? '' : 'http://tracuu.bkav.test')->call('record');
+    // the dialogs of an issued invoice: one with no lookup value, no adjustment and no replacement yet
+    $plain = $invoice('Q5RB8MZH', 30, buyer: 'Nguyễn Minh Thư');
+    app(RecordInvoiceIssued::class)->handle($top, $plain, '1C26TBS', 1233, CarbonImmutable::now());
+    $row = fn (string $open): Testable => $queue()->set('group', PaymentsInvoices::ISSUED)->call($open, $plain);
     foreach ([
         'payments-invoices-issue' => $queue()->call('openIssue', $adjusted)->assertSet('issuing', true),
         'payments-invoices-issue-errors' => $entered('1C26 TBS-XYZ12345', now('Asia/Ho_Chi_Minh')->addHour()->format('Y-m-d\TH:i'))->assertHasErrors(['series', 'issuedAt', 'lookupUrl']),
         'payments-invoices-withdraw' => $queue()->call('openWithdraw', $adjusted)->call('withdraw')->assertHasErrors('reason'),
         'payments-invoices-not-found' => $queue()->set('group', PaymentsInvoices::ISSUED)->set('search', '00009999')->assertSee(__('admin.payments.inv_search_clear')),
         'payments-invoices-withdrawn' => $queue()->call('openWithdraw', $adjusted)->set('reason', 'Nhập nhầm, trùng với yêu cầu tăng trước đó.')->call('withdraw')->set('group', PaymentsInvoices::WITHDRAWN)->assertSee('Nhập nhầm'),
+        'payments-invoices-fill' => $row('openFill')->call('fillLookup')->assertSet('failure.reason', 'nothing_to_fill'),
+        'payments-invoices-correct' => $row('openCorrect')->call('correct')->assertSet('failure.reason', 'nothing_to_correct'),
+        'payments-invoices-adjust' => $row('openAdjust')->set('direction', 'up')->set('net', '100.000')->call('adjust')->assertHasErrors('vat'),
+        'payments-invoices-replace' => $row('openReplace')->assertSet('replacing', true),
+        'payments-invoices-buyer' => $queue()->call('openBuyer', $waiting)->set('buyer.buyer_kind', 'company')->set('buyer.tax_code', '010123456')->call('saveBuyer')->assertHasErrors('buyer.tax_code'),
         'payments-invoices-recorded' => $entered('1C26TBS', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'))->assertSet('issuing', false),
     ] as $name => $component) {
         $swapIn($name, 'payments-invoices', 'admin.platform.payments.invoices', $component);

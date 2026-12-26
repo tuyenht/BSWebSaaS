@@ -794,12 +794,30 @@ it('puts right once what was typed for an issued invoice, the four boxes filled 
         ->set('series', '1C26TBS-XYZ12345')->set('number', '0')->set('lookupCode', 'a b')->set('lookupUrl', 'http://x')->call('correct')
         ->assertHasErrors(['series', 'number', 'lookupCode', 'lookupUrl'])->assertDispatched('payments-focus', id: 'inv-series');
     expect((int) DB::table('einvoices')->where('ulid', $ulid)->value('number'))->toBe(1234);
-    $page->set('series', '1c26 tbs')->set('number', '00001243')->set('lookupCode', 'BK7Q2M9XZ')->set('lookupUrl', '')->call('correct')->assertHasNoErrors()->assertSet('correcting', false)
+    $page->set('series', '1c26 tbs')->set('number', '00001243')->set('lookupCode', 'BK7Q2M9XZ')->set('lookupUrl', '')->call('correct')
+        ->assertHasErrors('lookupUrl')->assertSee(__('admin.payments.inv_lookup_kept'))->assertSet('correcting', true)
+        ->set('lookupUrl', 'https://tracuu.bkav.test/1')->call('correct')->assertHasNoErrors()->assertSet('correcting', false)
         ->assertDispatched('bs-toast', text: 'Đã lưu thông tin đã sửa của hóa đơn 00001243 (ký hiệu 1C26TBS).')->assertSee(['00001243', 'đã sửa một lần'])->call('correct')->assertNotDispatched('bs-toast');
     $row = DB::table('einvoices')->where('ulid', $ulid)->first();
     expect([$row->series, (int) $row->number, $row->lookup_url, $row->corrected_by])->toBe(['1C26TBS', 1243, 'https://tracuu.bkav.test/1', $staff->id]);
 
     $late->call('correct')->assertSet('correcting', true)->assertSet('failure.reason', 'already_corrected')->assertSet('number', '1299')->assertSee(__('billing.invoice.refusal.already_corrected'));
+});
+
+it('takes a lookup value typed where the invoice had none as filled in, the one correction still unused', function (): void {
+    $staff = pivStaff();
+    $ulid = pivGiven($staff, 'K7M2QX9P', 1234, null, 'https://tracuu.bkav.test/1');
+    $page = pivGroup($staff, Invoices::ISSUED)->call('openCorrect', $ulid)->assertSet('lookupCode', '');
+    $page->set('lookupCode', 'BK7Q2M9XZ')->call('correct')->assertHasNoErrors()->assertSet('correcting', false)
+        ->assertDispatched('bs-toast', text: 'Đã lưu mã tra cứu của hóa đơn 00001234.');
+    $row = DB::table('einvoices')->where('ulid', $ulid)->first();
+    expect([$row->lookup_code, $row->lookup_url, $row->corrected_at])->toBe(['BK7Q2M9XZ', 'https://tracuu.bkav.test/1', null]);
+
+    // typed together with a change of what the invoice had, it is part of the correction
+    $both = pivGiven($staff, 'H4TR8WNA', 1235);
+    pivGroup($staff, Invoices::ISSUED)->call('openCorrect', $both)->set('number', '1236')->set('lookupCode', 'BK1')->call('correct')->assertHasNoErrors();
+    $row = DB::table('einvoices')->where('ulid', $both)->first();
+    expect([(int) $row->number, $row->lookup_code, $row->corrected_by])->toBe([1236, 'BK1', $staff->id]);
 });
 
 it('puts right the buyer of an invoice that waits, by the fields and reasons of the customer\'s form', function (string $status): void {
@@ -848,7 +866,7 @@ it('requests an adjustment whose sign is that of the direction chosen, and none 
     $page = pivGroup($staff, Invoices::ISSUED)->call('loadMore')->assertViewHas('count', 0)->call('openAdjust', $ulid)->assertSet('adjusting', true)->assertSet('direction', 'up')
         ->assertSee(['Yêu cầu hóa đơn điều chỉnh · 1C26TBS 00001234', 'Tăng số tiền', 'Giảm số tiền', 'Chỉ sửa thông tin người mua (số tiền bằng 0)'])
         ->set('direction', $direction)->set('net', $typed[0])->set('vat', $typed[1])->set('note', '  Sửa   đơn giá ')->call('adjust')->assertHasNoErrors()->assertSet('adjusting', false)
-        ->assertDispatched('bs-toast', text: 'Đã yêu cầu hóa đơn điều chỉnh cho 00001234. Yêu cầu nằm ở «Chờ xuất».')->assertDispatched('payments-focus', id: 'inv-more-card-'.$ulid)
+        ->assertDispatched('bs-toast', text: __($direction === 'info' ? 'admin.payments.inv_done_adjust_info' : 'admin.payments.inv_done_adjust', ['number' => '00001234']))->assertDispatched('payments-focus', id: 'inv-more-card-'.$ulid)
         ->assertViewHas('count', 1)->assertSet('pages', 2)->assertSet('group', Invoices::ISSUED)
         // a second press finds no dialog open
         ->call('adjust')->assertNotDispatched('bs-toast');
