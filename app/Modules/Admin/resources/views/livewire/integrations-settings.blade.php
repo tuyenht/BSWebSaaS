@@ -423,7 +423,7 @@
                                     <p class="mt-1 text-caption leading-normal text-text-muted">{{ __('admin.int.server_desc') }}</p>
                                 </div>
                                 <x-bs-admin::switch :checked="$serverSide" :wire:click="$serverLocked ? null : 'toggleServerSide'" data-jump-focus
-                                    :aria-disabled="$serverLocked ? 'true' : null" :aria-describedby="$serverLocked ? 'int-server-lock' : null"
+                                    class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" :aria-disabled="$serverLocked ? 'true' : null" :aria-describedby="$serverLocked ? 'int-server-lock' : null"
                                     aria-label="{{ __('admin.int.server_title') }}" title="{{ __('admin.int.server_title') }}" />
                             </div>
                             @if ($serverLocked)

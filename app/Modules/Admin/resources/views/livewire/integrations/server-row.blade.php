@@ -31,7 +31,7 @@
             </div>
         </div>
         <x-bs-admin::switch :checked="$serverSide" :wire:click="$serverLocked ? null : 'toggleServerSide'"
-            :aria-disabled="$serverLocked ? 'true' : null" :aria-describedby="$serverLocked ? 'int-server-row-lock' : null"
+            class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" :aria-disabled="$serverLocked ? 'true' : null" :aria-describedby="$serverLocked ? 'int-server-row-lock' : null"
             aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" />
     </div>
     @if ($serverLocked)

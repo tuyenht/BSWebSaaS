@@ -777,7 +777,7 @@ final class IntegrationsSettings extends Component
             ! $over => null,
             $pixelKb > 0 && $kb - $pixelKb <= 30 => (string) __('admin.int.cwv_over_ads'),
             $heavyNow > 0 => (string) __('admin.int.cwv_over_click', ['kb' => $heavyNow]),
-            ! $this->serverSide && $serverSavings > 0 => (string) __('admin.int.cwv_over_server', ['kb' => max(1, $serverSavings - 8)]),
+            ! $this->serverSide && $serverSavings > 0 && $this->planAllowsServer() => (string) __('admin.int.cwv_over_server', ['kb' => max(1, $serverSavings - 8)]),
             default => (string) __('admin.int.cwv_over_fc'),
         };
 

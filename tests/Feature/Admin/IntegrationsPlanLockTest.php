@@ -104,6 +104,16 @@ function iplOwnServer(int $siteId, bool $on): void
     app()->forgetScopedInstances();
 }
 
+/** The page's strip for a plan without the tools. */
+function iplStrip(string $html): string
+{
+    $from = (int) strpos($html, 'data-state="plan-paused"');
+    $to = strpos($html, e(__('admin.int.hero_title')), $from);
+    expect($from)->toBeGreaterThan(0)->and($to)->toBeGreaterThan($from);
+
+    return substr($html, $from, (int) $to - $from);
+}
+
 /** The switch on the page that names $reason as its explanation. */
 function iplServerSwitch(string $html, string $reason): string
 {
@@ -572,7 +582,9 @@ it('offers the higher plan to the owner while the platform invites upgrades, and
     app(Tenancy::class)->enter(1, function () use ($owner, $admin, $invites): void {
         $page = Livewire::actingAs($owner)->test(IntegrationsSettings::class)
             ->assertSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-plan-ask');
-        $invites ? $page->assertSeeHtml('data-plan-lock-cta') : $page->assertDontSeeHtml('data-plan-lock-cta');
+        // the strip's own button; the locked server switch under it, tested below, has one too
+        expect(substr_count(iplStrip($page->html()), 'data-plan-lock-cta'))->toBe($invites ? 1 : 0)
+            ->and($page->html())->toContain('data-server-lock');
 
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->assertSeeHtml('data-state="plan-paused"')->assertSeeHtml('data-plan-ask')->assertDontSeeHtml('data-plan-lock-cta');
@@ -602,6 +614,24 @@ it('locks the server switch on a plan with the tools but not the sending from th
 
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->assertSeeHtml('data-server-ask')->assertSee('Muốn bật, nhờ chủ website nâng gói.')->assertDontSeeHtml('data-plan-lock-cta');
+    });
+})->with([true, false]);
+
+it('advises the server switch for a heavy page only on a plan that has it', function (bool $has): void {
+    iplOwn(1, true);
+    iplOwnServer(1, $has);
+    $admin = iplAdmin(1);
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $has): void {
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class);
+        foreach (['ga4', 'gads', 'linkedin', 'x_ads', 'reddit', 'pinterest', 'snapchat'] as $tool) {
+            $page->call('toggle', $tool);
+        }
+        $board = $page->viewData('board');
+        $server = explode(':kb', trans('admin.int.cwv_over_server'))[0];
+        expect($board['kb'])->toBeGreaterThan(30);
+        $has ? expect($board['hint'])->toStartWith($server)->not->toBe(__('admin.int.cwv_over_fc'))
+            : expect($board['hint'])->toBe(__('admin.int.cwv_over_fc'));
     });
 })->with([true, false]);
 
