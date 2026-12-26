@@ -29,7 +29,7 @@ function rollbackWithMarks(array $marks, bool $permissionRelease = true, bool $s
         set -Eeuo pipefail
         STATE={$state} PROD=/nowhere PREFIX=test_ OLD=old TARGET=target MIXED= PENDING= MIGRATIONS=()
         git() { case "\$*" in *rev-parse*) echo target ;; esac; }
-        docker() { :; }; build() { return {$build}; }; reload() { :; }; wait_up() { :; }; pending() { :; }; need_state() { :; }
+        docker() { :; }; build() { return {$build}; }; reload() { :; }; horizon_again() { :; }; wait_up() { :; }; pending() { :; }; need_state() { :; }
         hold_views() { :; }; drop_mixed_views() { :; }; drop_mixed_warn() { :; }
         expect() { :; }; code() { echo 200; }; die() { echo "\$*" >&2; exit 1; }
         has_class() { return {$permission}; }
