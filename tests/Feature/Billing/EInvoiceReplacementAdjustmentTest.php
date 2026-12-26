@@ -339,12 +339,13 @@ it('replaces an issued invoice once, never once it is adjusted, and adjusts only
     $originalNumber = (int) DB::table('einvoices')->where('ulid', $original)->value('number');
     $replace = app(RequestReplacement::class);
 
-    $replacement = $replace->handle($staff, $original, ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh@anvinh.test']);
+    $replacement = $replace->handle($staff, $original, ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh@anvinh.test'], '  Sai   tên người mua ');
 
     expect(DB::table('einvoices')->where('ulid', $replacement)->first(['kind', 'status', 'adjust_net_vnd']))->toEqual((object) ['kind' => 'replacement', 'status' => 'requested', 'adjust_net_vnd' => null])
         ->and($this->issuer->requests()[0])->toMatchObject(['einvoiceUlid' => $replacement, 'kind' => EInvoiceKind::Replacement, 'replacesNumber' => $originalNumber, 'adjustNetVnd' => null])
         ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.invoice.replacement_requested')->value('meta'), true))
-        ->toMatchArray(['invoice' => $replacement, 'replaces' => $original, 'buyer_fields' => ['buyer_name', 'invoice_email']])
+        ->toMatchArray(['invoice' => $replacement, 'replaces' => $original, 'buyer_fields' => ['buyer_name', 'invoice_email'], 'note' => 'Sai tên người mua'])
+        ->and(riaRefusal(fn () => $replace->handle($staff, $original, null, str_repeat('a', 501))))->toBe(InvoiceRefused::NOTE_TOO_LONG)
         // one live replacement per invoice; nothing is asked of a replacement not issued yet
         ->and(riaRefusal(fn () => $replace->handle($staff, $original)))->toBe(InvoiceRefused::ALREADY_REPLACED)
         ->and(riaRefusal(fn () => $replace->handle($staff, $replacement)))->toBe(InvoiceRefused::NOT_ISSUED)

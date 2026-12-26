@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Platform\Payments;
 
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
+use App\Modules\Admin\Support\Billing\BuyerForm;
 use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\RequestOriginalAfterAccountFix;
 use App\Modules\Billing\Actions\ResolveAttention;
@@ -331,10 +332,7 @@ final class Index extends Component
         if ($row['kind'] !== 'buyer_details') {
             return;
         }
-        $stored = app(BillingAccounts::class)->find($user, $row['tenant']);
-        foreach (SaveBillingAccount::FIELDS as $field) {
-            $this->buyer[$field] = $stored[$field] ?? ($field === 'buyer_kind' ? 'person' : '');
-        }
+        $this->buyer = BuyerForm::filled(app(BillingAccounts::class)->find($user, $row['tenant']));
         try {
             SaveBillingAccount::buyer($row['tenant'], $this->buyer);
             $this->unreadable = false;
@@ -371,9 +369,11 @@ final class Index extends Component
             return;
         }
         $this->clearFailure();
+        $input = BuyerForm::sent($this->buyer, app(BillingAccounts::class)->find($user, $row['tenant']),
+            static fn (array $input): mixed => SaveBillingAccount::buyer($row['tenant'], $input));
 
         try {
-            app(SaveBillingAccount::class)->handle($user, $row['tenant'], $this->typedBuyer($user, $row['tenant']));
+            app(SaveBillingAccount::class)->handle($user, $row['tenant'], $input);
         } catch (AuthorizationException) {
             abort(403);
         } catch (ValidationException $e) {
@@ -626,37 +626,6 @@ final class Index extends Component
         }
         $this->refused($e->reason, $e->text());
         $this->focusFirstError();
-    }
-
-    /**
-     * What is saved for the customer. A person's invoice needs no tax code or address and the form does not ask for
-     * them: those of a company are left out, and those stored for a person are kept while they can be read.
-     *
-     * @return array<string, string|null>
-     */
-    private function typedBuyer(User $user, string $tenant): array
-    {
-        $input = [];
-        foreach (SaveBillingAccount::FIELDS as $field) {
-            $value = $this->buyer[$field] ?? null;
-            $input[$field] = is_string($value) ? $value : null;
-        }
-        if ($input['buyer_kind'] === 'company') {
-            return $input;
-        }
-        $stored = app(BillingAccounts::class)->find($user, $tenant);
-        $kept = $stored !== null && $stored['buyer_kind'] === 'person' ? $stored : null;
-        $input['tax_code'] = $kept['tax_code'] ?? null;
-        $input['address'] = $kept['address'] ?? null;
-        try {
-            SaveBillingAccount::buyer($tenant, $input);
-        } catch (ValidationException $e) {
-            foreach (['tax_code', 'address'] as $field) {
-                $input[$field] = $e->validator->errors()->has($field) ? null : $input[$field];
-            }
-        }
-
-        return $input;
     }
 
     /** The time typed in the date field, in UTC; null, with the reason under the field, when it cannot be read or is still to come. */
