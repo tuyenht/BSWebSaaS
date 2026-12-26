@@ -123,13 +123,15 @@ final readonly class AiTextRuns
     /**
      * Start the jobs on the text as the form holds it now. The run takes the place of the text's run before it:
      * $saw is the state() the person has before them (null: they saw none), so texts paid for are never cleared
-     * unseen. $draftRun: the run of the draft $source was read at; one that moved on since answers `changed`.
+     * unseen. $draftWas: the AiPostDrafts::stateOf() the draft $source was read at; one that moved on
+     * since answers `changed`, a row that landed after its stop too, which leaves the run as it is.
      *
      * @param  list<AiTextJob>  $jobs
      * @param  mixed  $saw  as the browser sends it
+     * @param  array{ulid: string, run: int, status: string, words_charged: int}|null  $draftWas
      * @return Result
      */
-    public function start(User $user, AiTextSubject $subject, AiTextSource $source, array $jobs, mixed $saw = null, ?int $draftRun = null): array
+    public function start(User $user, AiTextSubject $subject, AiTextSource $source, array $jobs, mixed $saw = null, ?array $draftWas = null): array
     {
         $why = $this->refusal($user, $subject);
         if ($why !== null) {
@@ -145,7 +147,7 @@ final readonly class AiTextRuns
             $stored[] = ['key' => $key, 'ask' => $jobs[$i]->toStorage(), 'parts' => array_map(self::waiting(...), $plan['parts']), 'too_long' => self::placesOf($passages, $plan['too_long'])];
         }
 
-        return $stored === [] ? self::refuse('nothing') : $this->begin($user, $subject, AiTextRun::EDIT, $source, $stored, $saw, $draftRun);
+        return $stored === [] ? self::refuse('nothing') : $this->begin($user, $subject, AiTextRun::EDIT, $source, $stored, $saw, $draftWas);
     }
 
     /**
@@ -453,18 +455,21 @@ final readonly class AiTextRuns
 
     /**
      * @param  list<Job>  $jobs
+     * @param  array{ulid: string, run: int, status: string, words_charged: int}|null  $draftWas
      * @return Result
      */
-    private function begin(User $user, AiTextSubject $subject, string $kind, AiTextSource $source, array $jobs, mixed $saw, ?int $draftRun = null): array
+    private function begin(User $user, AiTextSubject $subject, string $kind, AiTextSource $source, array $jobs, mixed $saw, ?array $draftWas = null): array
     {
         $text = $source->toStorage();
         if (! AiPostDrafts::storable([$text, $jobs])) {
             return self::refuse('refused');
         }
 
-        return $this->alone($user, function () use ($user, $subject, $kind, $text, $jobs, $saw, $draftRun): array {
-            // keepsDraft() locks the draft: its run is read behind that lock
-            if (! self::keepsDraft($subject) || ($draftRun !== null && AiPostDraft::query()->whereKey($subject->draftId)->value('run') !== $draftRun)) {
+        return $this->alone($user, function () use ($user, $subject, $kind, $text, $jobs, $saw, $draftWas): array {
+            // keepsDraft() locks the draft: its state is read behind that lock
+            $isKept = self::keepsDraft($subject);
+            $draft = $isKept && $draftWas !== null ? AiPostDraft::query()->whereKey($subject->draftId)->first(['id', 'ulid', 'run', 'status', 'words_charged']) : null;
+            if (! $isKept || ($draftWas !== null && ! AiPostDrafts::isAt($draftWas, $draft === null ? null : AiPostDrafts::stateOf($draft)))) {
                 return self::refuse('changed');
             }
             $row = $this->find($user, $subject, $kind, lock: true);

@@ -6,6 +6,7 @@ use App\Modules\Admin\Jobs\EditTextStep;
 use App\Modules\Admin\Models\AiPostDraft;
 use App\Modules\Admin\Support\Ai\AiDraftCheck;
 use App\Modules\Admin\Support\Ai\AiDraftForm;
+use App\Modules\Admin\Support\Ai\AiTextOffer;
 use App\Modules\Admin\Support\Ai\AiTextRuns;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
@@ -597,20 +598,21 @@ it('reads a run stored without the mark as one whose texts never went in', funct
     expect(adckView($this->user, $draft)['fixes']['to_apply'])->toBe(1);
 });
 
-it('starts nothing when the draft moved on after it was read', function (): void {
+it('starts nothing when the draft moved on after it was read, in a new run or, a stopped row that came in, in the same', function (array $stored): void {
     $draft = adckDraft($this->user);
     $view = adckView($this->user, $draft);
     $moved = false;
-    DB::listen(static function ($query) use ($draft, &$moved): void {
+    DB::listen(static function ($query) use ($draft, $stored, &$moved): void {
         if (! $moved && str_contains($query->sql, 'pg_advisory_xact_lock')) {
             $moved = true;
             adckRewriteRow($draft, 0, ['Chữ vừa đổi ở nơi khác.']);
+            DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update($stored === [] ? ['run' => $draft->run + 1] : ['run' => $draft->run, ...$stored]);
         }
     });
 
     expect(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, $view['all']['keys'], $view['all']['most']))['code'])->toBe('changed')
         ->and($moved)->toBeTrue()->and(DB::connection('pgsql_admin')->table('ai_text_runs')->count())->toBe(0);
-});
+})->with(['a new run' => [[]], 'the words charged' => [['words_charged' => 4321]], 'the status' => [['status' => 'stopped']]]);
 
 it('takes no point for a certificate the customer named, and still lists it to be read again', function (): void {
     $view = adckView($this->user, adckDraft($this->user, [[ADCK_GOOD, 'Xưởng đạt ISO 9001:2015 từ lâu.']], notes: 'Xưởng chúng tôi đạt ISO 9001:2015.'));
@@ -723,7 +725,13 @@ it('has a sentence in every language for every code an answer or a view holds', 
     foreach ([...AiDraftCheck::CODES, ...AiTextRuns::CODES, ...$rights, ...array_column(PassageRefusal::cases(), 'value')] as $code) {
         expect(adckOn(fn (): string => AiDraftCheck::sentence($code)))->not->toBe('')->not->toMatch('/\bentries\.|err_/', $code);
     }
-    expect(AiDraftCheck::sentence(''))->toBe('');
+    expect(AiDraftCheck::sentence(''))->toBe('')
+        // no choice of jobs is offered here, and a passage somebody changed is no old state of the screen
+        ->and(AiDraftCheck::sentence('too_long'))->not->toBe(AiTextOffer::sentence('too_long', 'post'))
+        ->and(AiDraftCheck::sentence('nothing'))->not->toBe(AiTextOffer::sentence('nothing', 'post'))
+        ->and(array_unique([AiDraftCheck::sentence('changed'), $left = AiDraftCheck::leftSentence('changed'), $undone = AiDraftCheck::leftSentence('changed', undone: true)]))->toHaveCount(3)
+        ->and($left.$undone)->not->toContain('entries.')
+        ->and(AiDraftCheck::leftSentence('missing'))->toBe(AiDraftCheck::sentence('missing'));
 })->with(['vi', 'en', 'ja', 'zh']);
 
 it('calls a text too long only when it is, and any other fault by its own name', function (): void {

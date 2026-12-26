@@ -371,14 +371,14 @@ it('takes the years out of an address and cuts it between two words', function (
 it('takes a figure for sourced where its own passage names a link of the customer by its title', function (): void {
     $found = static fn (array $sources): array => array_column(checkFound(new CheckInput('vi', [checkPassage('Theo Báo Cáo Kho Bãi, kho rộng 734 mét.'), checkPassage('Mái dài 52 mét.')], material: 'Kho.', sources: $sources), CheckCode::FigureWithoutSource), 'passage');
 
-    expect($found([]))->toBe([0, 1])->and($found(['Báo cáo kho bãi']))->toBe([1])->and($found(['Báo cáo', ' ']))->toBe([1])->and($found(['Bảng giá']))->toBe([0, 1])
+    expect($found([]))->toBe([0, 1])->and($found(['Báo cáo kho bãi']))->toBe([1])->and($found(['Báo cáo kho', ' ']))->toBe([1])->and($found(['Bảng giá']))->toBe([0, 1])
         // a mere subject names no source, and half a word is no word
-        ->and($found(['Kho']))->toBe([0, 1])->and($found(['cáo kho bã']))->toBe([0, 1]);
+        ->and($found(['Kho']))->toBe([0, 1])->and($found(['Báo cáo']))->toBe([0, 1])->and($found(['cáo kho bã']))->toBe([0, 1]);
 });
 
 it('tells the title of a source from a mere subject', function (string $title, string $language, bool $names): void {
     expect(TextChecks::namesSource($title, $language))->toBe($names);
-})->with([['Kho', 'vi', false], [' ', 'vi', false], ['Báo cáo', 'vi', true], ['倉庫', 'ja', false], ['倉庫白書2025', 'ja', true], ['仓库', 'zh', false], ['仓储报告', 'zh', true]]);
+})->with([['Kho', 'vi', false], [' ', 'vi', false], ['Dịch vụ', 'vi', false], ['Bảng giá', 'vi-VN', false], ['Báo cáo kho', 'vi', true], ['Warehouse', 'en', false], ['Warehouse report', 'en', true], ['倉庫', 'ja', false], ['倉庫白書2025', 'ja', true], ['仓库', 'zh', false], ['仓储报告', 'zh', true]]);
 
 it('does not ask for the source of a certificate the customer named', function (string $material, string $text, bool $asks): void {
     $found = checkFound(new CheckInput('vi', [checkPassage($text)], material: $material), CheckCode::FigureWithoutSource);
@@ -392,6 +392,41 @@ it('does not ask for the source of a certificate the customer named', function (
     'none named' => ['Xưởng cơ khí.', 'Xưởng đã được chứng nhận.', true],
     'a product code' => ['Thép SUS304.', 'Dùng thép SUS304.', false],
     'a figure beside it' => ['Xưởng đạt ISO 9001:2015.', 'Xưởng đạt ISO 9001:2015, rộng 734 mét.', true],
+]);
+
+it('takes a claim of a certificate for given only in the same words, for the same thing, and not denied', function (string $language, string $material, string $text, bool $asks): void {
+    $found = checkFound(new CheckInput($language, [checkPassage($text)], material: $material), CheckCode::FigureWithoutSource);
+
+    expect($found !== [])->toBe($asks);
+})->with([
+    'the same words' => ['vi', 'Xưởng được chứng nhận an toàn, có 20 thợ.', 'Gạo của xưởng được chứng nhận an toàn.', false],
+    'for no thing said' => ['vi', "Kho rộng\nSản phẩm được chứng nhận hữu cơ.", 'Sản phẩm đã được chứng nhận.', false],
+    'there is none' => ['vi', 'Chưa có chứng nhận nào.', 'Sản phẩm đã được chứng nhận.', true],
+    'the same words, denied' => ['vi', 'Xưởng chưa được chứng nhận.', 'Xưởng được chứng nhận.', true],
+    'denied by two words' => ['vi', 'Xưởng chưa có giấy chứng nhận an toàn.', 'Xưởng có giấy chứng nhận an toàn.', true],
+    'denied once, given once' => ['vi', 'Kho không được chứng nhận. Xưởng được chứng nhận.', 'Xưởng được chứng nhận.', false],
+    'denied in another line' => ['vi', "Giao hàng tận nơi: không\nĐược chứng nhận an toàn", 'Xưởng được chứng nhận an toàn.', false],
+    'denied in both' => ['vi', 'Xưởng chưa được chứng nhận.', 'Xưởng chưa được chứng nhận.', false],
+    'denied in the text alone' => ['vi', 'Xưởng được chứng nhận.', 'Xưởng chưa được chứng nhận.', true],
+    'a paper of origin' => ['vi', 'Có giấy chứng nhận xuất xứ.', 'Được chứng nhận an toàn bởi Bộ Y tế.', true],
+    'another thing' => ['vi', 'Được chứng nhận an toàn lao động.', 'Được chứng nhận an toàn thực phẩm.', true],
+    'one of two given' => ['vi', 'Được chứng nhận hữu cơ.', 'Được chứng nhận hữu cơ. Được chứng nhận an toàn.', true],
+    'a name further on' => ['vi', 'Có chứng nhận ISO 9001:2015.', 'Được chứng nhận hệ thống quản lý chất lượng ISO 9001:2015.', false],
+    'a name of something else' => ['vi', 'Đạt ISO 9001:2015, có giấy chứng nhận xuất xứ.', 'Được chứng nhận an toàn và đạt ISO 9001:2015.', true],
+    'a name that no claim is made of' => ['vi', 'Làm theo quy trình HACCP.', 'Được chứng nhận HACCP.', true],
+    'English' => ['en', 'We are certified.', 'We are certified.', false],
+    'English, denied' => ['en', 'The shop is not certified.', 'A certified shop.', true],
+    'English, denied by a short form' => ['en', "We don't have a fire certificate.", 'Ask for our fire certificate.', true],
+    'English, another thing' => ['en', 'We hold a fire certificate.', 'We hold a safety certificate.', true],
+    'English, the same thing' => ['en', 'We hold a fire certificate.', 'Ask for our fire certificate.', false],
+    'English, a name before' => ['en', 'We have a HACCP certificate.', 'We are HACCP certified.', false],
+    'Japanese' => ['ja', '当社は有機認証を取得しています。', '有機認証を取得した工場です。', false],
+    'Japanese, another thing' => ['ja', '当社は有機認証を取得しています。', '安全認証を取得した工場です。', true],
+    'Japanese, denied behind it' => ['ja', '有機認証は取得していません。', '有機認証を取得した工場です。', true],
+    'Japanese, a name' => ['ja', 'ISO 9001認証を取得。', 'ISO 9001の認証を取得した工場です。', false],
+    'Chinese' => ['zh', '工厂已通过安全认证。', '我们已通过安全认证。', false],
+    'Chinese, another thing' => ['zh', '工厂已通过有机认证。', '我们已通过安全认证。', true],
+    'Chinese, denied' => ['zh', '工厂尚未通过安全认证。', '我们通过安全认证。', true],
 ]);
 
 it('gives a criterion no score by code when only the model reads it', function (): void {

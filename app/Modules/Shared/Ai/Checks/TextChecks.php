@@ -9,6 +9,7 @@ use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Content\PostFigures;
 use App\Modules\Shared\Ai\Content\PostText;
 use App\Modules\Shared\Ai\Content\SeoPairLint;
+use App\Modules\Shared\Ai\Content\TranslationRules;
 use App\Modules\Shared\Support\OwnHostLinks;
 use App\Modules\Shared\Support\PlainText;
 
@@ -41,11 +42,13 @@ final class TextChecks
     /** So many sentences in a row of one length are a rhythm. */
     public const int RHYTHM_SENTENCES = 4;
 
-    /** The fewest words, and characters in a language measured in them, of a title that names a source and no mere subject. */
-    private const array TITLE = [2, 4];
+    /** The fewest words of a title that names a source and no mere subject («Bảng giá»: a Vietnamese word is two syllables, each counted as one)… */
+    private const int TITLE_WORDS = 2;
 
-    /** A claim of a certificate that names none: one stands for the other however each is put. */
-    private const string CLAIM = '/chứng (?:nhận|chỉ)|certif|認証|认证|認證/u';
+    private const int TITLE_SYLLABLES = 3;
+
+    /** …and characters, in a language measured in them. */
+    private const int TITLE_CHARACTERS = 4;
 
     /**
      * A year in an address: a part of four digits, 1990 to 2099, at its start or end (two years there too), behind «nam» or beside «year».
@@ -290,8 +293,9 @@ final class TextChecks
     /**
      * The passages with a figure the customer's material does not hold, less those that name a source of the
      * customer's by its title (namesSource). Which figures they are is read by PostFigures::unsupported() from the
-     * same texts. It names every certificate and standard: one whose name stands in the material has its source.
-     * That one, and a figure a source is named for, are still to be read again.
+     * same texts. It names every certificate and standard: one whose name stands in the material has its source, and
+     * so has a claim without a name that the material makes in the same words (CertificateClaim). That one, and a
+     * figure a source is named for, are still to be read again.
      *
      * @return list<CheckFinding>
      */
@@ -302,9 +306,20 @@ final class TextChecks
         }
         $sources = array_map(TextMeasure::plain(...), array_filter($input->sources, static fn (string $title): bool => self::namesSource($title, $input->language)));
         $material = TextMeasure::plain($input->material);
+        $figures = PostFigures::unsupported($input->material, array_map(static fn (Passage $passage): string => $passage->text, $input->passages));
+        $names = [];
+        foreach ($figures as $figure) {
+            if (self::isCertificate($figure) && ! CertificateClaim::is($name = TextMeasure::plain($figure->words))) {
+                $names[$figure->place][] = $name;
+            }
+        }
         $count = [];
-        foreach (PostFigures::unsupported($input->material, array_map(static fn (Passage $passage): string => $passage->text, $input->passages)) as $figure) {
-            if (! self::isGivenName($figure, $material)) {
+        foreach ($figures as $figure) {
+            $words = TextMeasure::plain($figure->words);
+            $isGiven = self::isCertificate($figure) && (CertificateClaim::is($words)
+                ? CertificateClaim::isGiven($words, $input->passages[$figure->place]->text, $names[$figure->place] ?? [], $input->material)
+                : TextMeasure::times($words, $material) > 0);
+            if (! $isGiven) {
                 $count[$figure->place] = ($count[$figure->place] ?? 0) + 1;
             }
         }
@@ -324,18 +339,16 @@ final class TextChecks
     {
         $measure = new TextMeasure($language);
 
-        return PlainText::hasVisible($title) && $measure->length(TextMeasure::plain($title)) >= self::TITLE[$measure->inCharacters ? 1 : 0];
+        return PlainText::hasVisible($title) && $measure->length(TextMeasure::plain($title)) >= match (true) {
+            $measure->inCharacters => self::TITLE_CHARACTERS,
+            TranslationRules::isVietnamese($language) => self::TITLE_SYLLABLES,
+            default => self::TITLE_WORDS,
+        };
     }
 
-    /** Whether the figure is a certificate or standard whose name, or for one without a name whose claim, stands in the material, plain(). */
-    private static function isGivenName(PostFigure $figure, string $material): bool
+    private static function isCertificate(PostFigure $figure): bool
     {
-        if ($figure->kind !== FigureKind::Certificate && $figure->kind !== FigureKind::Standard) {
-            return false;
-        }
-        $name = TextMeasure::plain($figure->words);
-
-        return TextMeasure::times($name, $material) > 0 || (preg_match(self::CLAIM, $name) === 1 && preg_match(self::CLAIM, $material) === 1);
+        return $figure->kind === FigureKind::Certificate || $figure->kind === FigureKind::Standard;
     }
 
     /**

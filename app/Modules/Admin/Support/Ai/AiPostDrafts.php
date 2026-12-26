@@ -663,6 +663,16 @@ final readonly class AiPostDrafts
     }
 
     /**
+     * The state() of the draft as it is stored.
+     *
+     * @return array{ulid: string, run: int, status: string, words_charged: int}
+     */
+    public static function stateOf(AiPostDraft $draft): array
+    {
+        return self::state(['ulid' => $draft->ulid, 'run' => $draft->run, 'status' => $draft->status->value, 'words_charged' => $draft->words_charged]);
+    }
+
+    /**
      * Whether $saw, a state() that may have come through the browser, names $view as it stands, part by part and
      * whatever their order; null names no draft.
      *

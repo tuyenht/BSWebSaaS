@@ -71,6 +71,11 @@ final class TextAnswerReader
         $words = 0;
         $over = [];
         $most = (int) ($request->most() * self::MOST) + self::SLACK;
+        $measure = new TextMeasure($request->language);
+        if ($request->instruction === EditInstruction::ShortAnswer && $measure->inCharacters) {
+            // a sign is a word there: the longest answer its check takes, under every heading
+            $most = max($most, count($asked) * $measure->paragraphMost());
+        }
         foreach ($numbers as $number) {
             $texts = $given[$number] ?? [];
             $passage = $asked[$number] ?? null;

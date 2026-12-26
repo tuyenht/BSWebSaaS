@@ -85,11 +85,12 @@ final readonly class AiDraftCheck
     /**
      * The codes with a sentence of their own here, whoever answers them; any other is one of AiTextOffer::sentence. Of
      * this class alone: the draft is not written to its end, the texts of the last run are not in the draft yet, the
-     * price is no longer the one the person saw, there is no such draft, the post's address may be known already. The
-     * last eight are why a text was not put in (PassageRefusal).
+     * price is no longer the one the person saw, there is no such draft, the post's address may be known already. Of
+     * `too_long` and `nothing` those of the upgrade box speak of a choice of jobs, and there is none here. The last
+     * eight are why a text was not put in (PassageRefusal); of its `changed` see leftSentence().
      */
     public const array CODES = [
-        'unfinished', 'unapplied', 'price', 'gone', 'published', 'room', 'changed', 'repeats', 'unreadable',
+        'unfinished', 'unapplied', 'price', 'gone', 'published', 'room', 'changed', 'repeats', 'unreadable', 'too_long', 'nothing',
         'missing', 'twice', 'fixed', 'blank', 'links', 'not_text', 'malformed', 'too_large',
     ];
 
@@ -264,7 +265,7 @@ final readonly class AiDraftCheck
         if ($this->runs->price($read['source'], array_values($jobs), $draft->locale)['most'] > $most) {
             return self::no('price');
         }
-        $started = $this->runs->start($user, self::subject($draft), $read['source'], array_values($jobs), $saw, $draft->run);
+        $started = $this->runs->start($user, self::subject($draft), $read['source'], array_values($jobs), $saw, AiPostDrafts::stateOf($draft));
 
         return ['ok' => $started['ok'], 'code' => $started['code'], 'run' => $started['run']];
     }
@@ -372,6 +373,15 @@ final readonly class AiDraftCheck
             in_array($code, self::CODES, true) => self::word('err_'.$code),
             default => AiTextOffer::sentence($code, 'post', $need),
         };
+    }
+
+    /**
+     * The sentence of a `why` in `left` of apply(), or of undo() with $undone. `changed` says there that the passage
+     * is another one now, not that the person looks at an old state.
+     */
+    public static function leftSentence(string $why, bool $undone = false): string
+    {
+        return $why === 'changed' ? self::word($undone ? 'left_undone' : 'left_changed') : self::sentence($why);
     }
 
     /** @return Applied */
