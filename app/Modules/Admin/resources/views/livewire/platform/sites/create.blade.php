@@ -18,8 +18,6 @@
     $optIcon = 'size-[calc(1.25rem+var(--user-text-boost))] shrink-0 text-primary-text';
     $optName = 'block font-semibold text-text-strong [overflow-wrap:anywhere]';
     $optSub = 'block text-small text-text-muted';
-    // ← → ↑ ↓ move between the choices of a group (as x-bs-admin::choice-cards does)
-    $arrows = 'x-data="{ step(d) { const all = [...$el.querySelectorAll(\'[role=radio]\')], i = all.indexOf(document.activeElement); all[(i + d + all.length) % all.length]?.focus(); } }" x-on:keydown.right.prevent="step(1)" x-on:keydown.down.prevent="step(1)" x-on:keydown.left.prevent="step(-1)" x-on:keydown.up.prevent="step(-1)"';
     $labels = array_map(fn (int $i): string => __('admin.psites.wz_step_'.$i), range(1, 6));
     $running = $stopped !== null;
     $host = fn (): string => mb_strtolower(trim($sub)).'.'.$base;
@@ -160,7 +158,7 @@
                         @if ($step === 1)
                             <h2 class="{{ $h2 }}" tabindex="-1" data-wz-focus>{{ __('admin.psites.wz_kh_h') }}</h2>
                             {{-- only the choices the member may make: an existing customer (platform.tenants.view), a new one (platform.billing.manage) --}}
-                            <div role="radiogroup" aria-label="{{ $labels[0] }}" class="grid grid-cols-1 gap-2 @min-[35rem]/wn:grid-cols-2" {!! $arrows !!}>
+                            <div role="radiogroup" aria-label="{{ $labels[0] }}" class="grid grid-cols-1 gap-2 @min-[35rem]/wn:grid-cols-2">
                                 @if ($canPick)
                                     <button type="button" role="radio" class="{{ $opt }} {{ ($khMode === 'old') ? $optOn : $optOff }}" aria-checked="{{ $khMode === 'old' ? 'true' : 'false' }}" wire:click="pickMode('old')">
                                         <x-bs-admin::icon name="ri-building-2" class="{{ $optIcon }}" />
@@ -181,7 +179,7 @@
                                     <p class="{{ $why }}"><x-bs-admin::icon name="ri-information" class="{{ $whyIcon }}" /><span>{{ __('admin.psites.wz_kh_none') }}</span></p>
                                 @else
                                     <div role="radiogroup" aria-label="{{ __('admin.psites.wz_kh_pick') }}" @if (isset($wzErr['kh'])) aria-invalid="true" aria-describedby="wn-kh-e" @endif
-                                         class="flex max-h-[17.5rem] flex-col overflow-auto rounded-md border border-border" {!! $arrows !!}>
+                                         class="flex max-h-[17.5rem] flex-col overflow-auto rounded-md border border-border">
                                         @foreach ($customers as $c)
                                             @php $sel = $kh === $c['ulid']; @endphp
                                             <button type="button" role="radio" aria-checked="{{ $sel ? 'true' : 'false' }}" wire:key="wz-kh-{{ $c['ulid'] }}" wire:click="pickCustomer({{ Js::from($c['ulid']) }})"
@@ -222,7 +220,7 @@
                                     </div>
                                 </div>
                                 <div class="{{ $lab }} mb-0" id="wn-npl">{{ __('admin.psites.wz_plan') }} {!! $req !!}</div>
-                                <div role="radiogroup" aria-labelledby="wn-npl" class="grid grid-cols-1 gap-2 @min-[35rem]/wn:grid-cols-2" {!! $arrows !!}>
+                                <div role="radiogroup" aria-labelledby="wn-npl" class="grid grid-cols-1 gap-2 @min-[35rem]/wn:grid-cols-2">
                                     @foreach ($plans as $p)
                                         @php
                                             $price = $p['free'] || $p['price'] === 0 ? __('admin.psites.wz_plan_free')
@@ -240,7 +238,7 @@
                             @endif
                         @elseif ($step === 2)
                             <h2 class="{{ $h2 }}" tabindex="-1" data-wz-focus>{{ $labels[1] }}</h2>
-                            <div role="radiogroup" aria-label="{{ $labels[1] }}" class="grid grid-cols-1 gap-2" {!! $arrows !!}>
+                            <div role="radiogroup" aria-label="{{ $labels[1] }}" class="grid grid-cols-1 gap-2">
                                 @foreach ($types as $t)
                                     <button type="button" role="radio" class="{{ $opt }} {{ ($type === $t['key']) ? $optOn : $optOff }}" aria-checked="{{ $type === $t['key'] ? 'true' : 'false' }}" wire:key="wz-type-{{ $t['key'] }}" wire:click="pickType({{ Js::from($t['key']) }})">
                                         <x-bs-admin::icon name="ri-building" class="{{ $optIcon }}" />
@@ -283,7 +281,7 @@
                             </div>
                         @elseif ($step === 4)
                             <h2 class="{{ $h2 }}" tabindex="-1" data-wz-focus>{{ __('admin.psites.wz_lang_h') }}</h2>
-                            <div role="radiogroup" aria-label="{{ __('admin.psites.wz_lang_h') }}" class="grid grid-cols-1 gap-2 @min-[35rem]/wn:grid-cols-2" {!! $arrows !!}>
+                            <div role="radiogroup" aria-label="{{ __('admin.psites.wz_lang_h') }}" class="grid grid-cols-1 gap-2 @min-[35rem]/wn:grid-cols-2">
                                 @foreach ($langs as $code => $langName)
                                     <button type="button" role="radio" class="{{ $opt }} {{ ($lang === $code) ? $optOn : $optOff }}" aria-checked="{{ $lang === $code ? 'true' : 'false' }}" wire:key="wz-lang-{{ $code }}" wire:click="pickLang({{ Js::from($code) }})">
                                         <span><b class="{{ $optName }}" lang="{{ $code }}">{{ $langName }}</b><span class="{{ $optSub }}">{{ strtoupper($code) }}</span></span>
