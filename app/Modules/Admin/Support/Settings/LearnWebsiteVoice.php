@@ -19,8 +19,8 @@ use Illuminate\Support\Str;
 /**
  * Names the website's source posts and starts learning its manner of writing from them (Admin\Jobs\LearnSiteVoice).
  * One at a time per website, AiVoiceRuns::A_DAY a day. A post too short refuses the start, naming it, before any AI
- * is asked. What was learned before stays in use until the new choices are there. The website's first learning
- * makes the row, switched on. The start leaves an audit line of its own: the job, where nobody is signed in, can name
+ * is asked. What was learned before stays in use until the new choices are there. A learning on a
+ * website with nothing to follow yet switches the voice on. The start leaves an audit line of its own: the job, where nobody is signed in, can name
  * the member alone, never the support staff who acted for them.
  */
 final readonly class LearnWebsiteVoice
@@ -55,11 +55,13 @@ final readonly class LearnWebsiteVoice
             if ($open === []) {
                 throw new SettingsChangeRejected($named === [] ? 'posts_none' : 'post_gone', AiSiteVoice::KEY);
             }
+            // with nothing the AI could follow yet, a switch left off by an earlier voice does not hold for this one
+            $fresh = AiSiteVoice::notes($was) === [] && AiSiteVoice::learned($was) === null && AiSiteVoice::run($was) === null;
             $this->runs->count();
             $read = count($open);
             LearnSiteVoice::send($this->site->id(), $id);
 
-            return [...['on' => true, 'notes' => [], 'made_at' => null, 'made_by' => null], ...($was ?? []), 'from' => $named, 'run' => [
+            return [...['on' => true, 'notes' => [], 'made_at' => null, 'made_by' => null], ...($was ?? []), ...($fresh ? ['on' => true] : []), 'from' => $named, 'run' => [
                 'id' => $id, 'state' => AiSiteVoice::LEARNING, 'at' => CarbonImmutable::now()->toIso8601String(), 'by' => $user->id, 'posts' => array_keys($open),
             ]];
         });

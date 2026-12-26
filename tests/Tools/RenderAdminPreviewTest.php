@@ -51,6 +51,7 @@ use App\Modules\Admin\Livewire\Platform\Staff\Index as PlatformStaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Admin\Livewire\Settings\AiVoice;
 use App\Modules\Admin\Livewire\Settings\Billing as CustomerBillingPage;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
@@ -164,6 +165,7 @@ use App\Modules\Shared\Ai\Writing\PostLength;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostOutlineRow;
 use App\Modules\Shared\Ai\Writing\PostTone;
+use App\Modules\Shared\Ai\Writing\VoiceManner;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Contracts\SecretBox;
@@ -2416,6 +2418,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         });
     }
 
+    renderBrandVoicePreview($dir, $owner);
+
     // "Google & mạng xã hội" with long default texts and a custom robots.txt (the Google
     // preview shows where it cuts), and again with the "hide from Google" question open.
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'seo', 'key' => 'config'], ['value' => [
@@ -3908,6 +3912,75 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line
     expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(255);
 });
+
+/** «Văn phong thương hiệu» of website 1 in its states, each to its file; its posts, its row and the switch go back as they were. */
+function renderBrandVoicePreview(string $dir, User $owner): void
+{
+    $had = [];
+    foreach (['ai.providers.anthropic.key', 'bs-ai.write_post.enabled', 'bs-ai.learn_voice.enabled'] as $key) {
+        $had[$key] = config($key);
+    }
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'bs-ai.write_post.enabled' => true, 'bs-ai.learn_voice.enabled' => true]);
+    $features = DB::connection('pgsql_admin')->table('site_features');
+    $feature = (clone $features)->where(['site_id' => 1, 'feature_key' => 'ai.write_post'])->value('value');
+    (clone $features)->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
+    cache()->flush();
+    $made = [];
+    $post = function (string $title, int $words, string $status = 'published') use (&$made): string {
+        return app(Tenancy::class)->enter(1, function () use ($title, $words, $status, &$made): string {
+            $entry = Entry::query()->create(['type' => 'post', 'status' => $status, 'published_at' => now()->subDays(count($made) + 1), 'meta' => []]);
+            $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'van-phong-mau-'.(count($made) + 1), 'status' => 'published',
+                'body' => ['blocks' => [['type' => 'richtext', 'props' => ['paragraphs' => [trim(str_repeat('chữ ', $words))]]]]]]);
+            $made[] = $entry->id;
+
+            return $entry->ulid;
+        });
+    };
+    $three = [$post('5 dấu hiệu nước nhà bạn nhiễm phèn', 1240), $post('Câu chuyện khách hàng — quán cà phê Đo Đo', 860), $post('Hướng dẫn thay lõi lọc tại nhà', 1050)];
+    $off = $post('Bảng giá lắp đặt cũ', 700, 'draft');
+    $post('Thông báo lịch nghỉ Tết Dương lịch', 180);
+    $row = ['on' => true, 'notes' => ['Xưng «chúng tôi», gọi khách là «anh/chị».', 'Câu ngắn, mỗi đoạn một ý; có ví dụ thật của công ty.', 'Không dùng «tốt nhất», «hàng đầu».'], 'from' => $three,
+        'made_at' => null, 'made_by' => null, 'learned' => ['at' => now()->toIso8601String(), 'posts' => 3, 'manner' => [VoiceManner::ListsOften->value]]];
+    $states = [
+        '' => $row,
+        '-none' => null,
+        '-learning' => [...$row, 'run' => ['id' => (string) Str::ulid(), 'state' => 'learning', 'at' => now()->toIso8601String(), 'by' => $owner->id, 'posts' => $three]],
+        '-gone' => [...$row, 'from' => [$three[0], $off, $three[1], (string) Str::ulid()]],
+        '-picker' => $row,
+    ];
+    foreach ($states as $name => $value) {
+        app(Tenancy::class)->enter(1, function () use ($value): void {
+            SiteSetting::query()->where('group_name', 'ai')->where('key', 'voice')->delete();
+            if ($value !== null) {
+                SiteSetting::query()->create(['group_name' => 'ai', 'key' => 'voice', 'value' => $value]);
+            }
+        });
+        test()->flushSession();
+        $html = (string) test()->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/ai-voice')->assertOk()->getContent();
+        expect($html)->toContain('data-ai-voice', $value === null ? 'id="sv-start"' : 'id="sv-relearn"');
+        if ($name === '-picker') {
+            // the list comes with a request of the browser: a still picture gets its rows here
+            $list = app(Tenancy::class)->enter(1, function () use ($owner): array {
+                test()->actingAs($owner);
+
+                return Livewire::test(AiVoice::class)->instance()->posts();
+            });
+            $start = "pk: false, mode: 'load', q: '', list: [], sel: []";
+            expect($html)->toContain($start);
+            $html = str_replace($start, "pk: true, mode: 'list', q: '', list: ".e(json_encode($list['posts'])).', sel: '.e(json_encode($three)), $html);
+        }
+        file_put_contents($dir.'/settings-ai-voice'.$name.'.html', $html);
+    }
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        SiteSetting::query()->where('group_name', 'ai')->where('key', 'voice')->delete();
+        Entry::withTrashed()->whereIn('id', $made)->get()->each->forceDelete();
+    });
+    $feature === null
+        ? (clone $features)->where(['site_id' => 1, 'feature_key' => 'ai.write_post'])->delete()
+        : (clone $features)->where(['site_id' => 1, 'feature_key' => 'ai.write_post'])->update(['value' => $feature]);
+    config($had);
+    cache()->flush();
+}
 
 /** Orders, invoices and the switch of website 1 for «Thanh toán & hóa đơn», each state to its file; the tables are left empty. */
 function renderCustomerBillingPreview(string $dir, User $owner, User $member): void

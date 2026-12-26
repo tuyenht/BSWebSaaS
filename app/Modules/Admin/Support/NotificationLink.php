@@ -66,6 +66,9 @@ final class NotificationLink
             // who sent the request opened that page to do so; the right may have been taken from them since
             'system.ai_topup_done' => Gate::allows('settings.manage')
                 ? self::to(route('admin.settings.plan-usage', absolute: false).'#pu-words', 'plan') : null,
+            // whoever started the learning may have lost the right to the page since
+            'system.ai_voice_learned' => Gate::allows('settings.manage')
+                ? self::to(route('admin.settings.ai-voice', absolute: false), 'voice') : null,
             // the request on the AI screen's list, once the screen has it and the reader may open it
             'ai.topup_requested' => ($request = self::ulid($data['request'] ?? null)) !== null && self::opensAiRequests()
                 ? self::to(route('platform.ai.index', ['tab' => AiConsoleAccess::REQUESTS, 'yeu-cau' => $request], false), 'ai_topup') : null,

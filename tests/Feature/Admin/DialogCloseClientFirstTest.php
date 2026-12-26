@@ -105,14 +105,14 @@ it('hides a question in the browser before its cancel reaches the server, and sh
     expect($html)->toContain("flag: \$wire.entangle('asking').live, shut: false, get open() { return !! this.flag && ! this.shut; }")
         ->toContain("this.\$watch('flag', (v) => { if (v) { this.shut = false; } })")
         ->toContain('dismiss() { this.shut = true; this.$wire.cancelAsk().catch(() => { this.shut = false; }); }')
-        ->toContain('x-show="open"', 'x-trap="$drawn(open)"', '@keydown.escape.window="open && dismiss()"', '@click="dismiss()"', 'x-on:click="dismiss()"')
+        ->toContain('x-show="open"', 'x-trap="$drawn(open)"', '@keydown.escape.window="open && (dismiss())"', '@click="dismiss()"', 'x-on:click="dismiss()"')
         ->not->toContain('wire:click="cancelAsk"');
 });
 
 it('keeps a browser-state question as it was', function (): void {
     $html = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog state="ask" confirm="askOk()" cancel="askNo()"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
 
-    expect($html)->toContain('@keydown.escape.window="open && askNo()"', '@click="askNo()"')
+    expect($html)->toContain('@keydown.escape.window="open && (askNo())"', '@click="askNo()"')
         ->not->toContain('dismiss()');
 });
 

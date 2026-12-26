@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Navigation;
 
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\SiteOwner;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Billing\Policies\CustomerBillingPolicy;
@@ -188,9 +189,14 @@ final class SettingsMenu
             self::item('admin-ui', 'admin.settings.admin-ui', 'admin.admin_ui', 'ri-layout-4'),
             self::item('langs', 'admin.settings.languages', 'admin.lng.title', 'ri-translate-2'),
         ] : []);
+        // Văn phong thương hiệu while the website may have AI write its posts; the page itself stays while it is
+        // open, so that what is stored can be deleted. The refusal asks the switch first, without a query.
+        $voice = $manage && ($active === 'ai-voice' || app(AiPostDrafts::class)->siteRefusal() === null);
+
         $groups[] = self::group('content', $manage ? [
             self::item('permalinks', 'admin.settings.permalinks', 'admin.pl.title', 'ri-links'),
             self::item('catalog', 'admin.settings.catalog', 'admin.catalog_settings', 'ri-box-3'),
+            $voice ? self::item('ai-voice', 'admin.settings.ai-voice', 'admin.voice.title', 'ri-quill-pen') : null,
         ] : []);
         $groups[] = self::group('marketing', $manage ? [
             self::item('seo', 'admin.settings.seo', 'admin.seoset.title', 'ri-search-eye'),
