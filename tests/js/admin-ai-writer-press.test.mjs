@@ -13,7 +13,8 @@ function panel() {
 
     return { $wire, data };
 }
-const on = (extra) => ({ target: { closest: () => ({}) }, ...extra });
+const here = { closest: () => ({}) };
+const on = (extra) => ({ target: here, ...extra });
 const down = on({ type: 'pointerdown', button: 0 });
 const key = (name, extra = {}) => on({ type: 'keydown', key: name, repeat: false, ...extra });
 
@@ -55,6 +56,39 @@ test('a new press is not forgotten with the release of the one before', (t) => {
     t.mock.timers.tick(400);
     data.release('pointer'); // its click comes as it comes up
     assert.equal(data.drawn().run, 2);
+});
+
+test('a held Enter presses nothing the focus came to meanwhile', () => {
+    const { $wire, data } = panel();
+    const stopped = [];
+    const enter = (extra) => key('Enter', { preventDefault: () => stopped.push('held'), ...extra });
+    data.aim(enter());
+    data.aim(enter({ repeat: true }));
+    assert.deepEqual(stopped, []);
+    // the question it answered is gone, and the focus is back on the button that asked it
+    $wire.seen = { run: 2 };
+    const back = { target: { closest: () => ({}) } };
+    data.aim(enter({ repeat: true, ...back }));
+    data.aim(enter({ repeat: true, ...back }));
+    assert.deepEqual(stopped, ['held', 'held']);
+    // pressed anew there, it is a press like any other
+    data.aim(enter(back));
+    data.aim(enter({ repeat: true, ...back }));
+    assert.equal(stopped.length, 2);
+    assert.equal(data.drawn().run, 2);
+});
+
+test('a press on the checks names the prices shown as it goes down', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { $wire, data } = panel();
+    assert.equal(data.drawnCheck(), null); // nothing drawn yet
+    $wire.checked = { mark: 'old' };
+    data.aim(down);
+    $wire.checked.mark = 'new';
+    data.release('pointer');
+    assert.equal(data.drawnCheck(), 'old');
+    t.mock.timers.tick(400);
+    assert.equal(data.drawnCheck(), 'new');
 });
 
 test('another press meanwhile does not renew the one that is held', () => {
@@ -267,17 +301,49 @@ test('a refusal that comes after the panel closed is said on the page', async (t
     assert.deepEqual([said, data.seoSaid], [['no words'], '']);
 });
 
-test('the main key presses the button of this kind, never the step of a post', () => {
-    assert.match(root, /\$wire\.seoOnly \? \$root\.querySelector\('\[data-aw-seo-main\]'\)\?\.click\(\) : \$wire\.runStep\(drawn\(\)\)/);
+test('the main key presses the button of this kind, and names the button it was pressed at', () => {
+    assert.match(root, /\$wire\.seoOnly \? \$root\.querySelector\('\[data-aw-seo-main\]'\)\?\.click\(\) : \$wire\.runStep\(drawn\(\), \$root\.querySelector\('\[data-aw-main\]'\)\?\.dataset\.awMain \?\? null\)/);
 });
 
-test('closing asks about texts nobody put in, and not when the page holds them', (t) => {
+test('closing asks about texts nobody put in, not when the page holds them, and always while a fix runs', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    for (const [state, asked] of [[{}, true], [{ inserted: ['title'] }, false], [{ inPage: true }, false], [{ step: 'outline' }, false]]) {
+    for (const [state, asked] of [[{}, true], [{ inserted: ['title'] }, false], [{ inPage: true }, false], [{ step: 'outline' }, false], [{ step: 'check', inserted: ['title'], checked: { busy: '' } }, false], [{ step: 'check', inserted: ['title'], checked: { busy: 'run' } }, true],
+        [{ step: 'check', done: true }, false], [{ step: 'check', done: true, checked: { busy: 'run' } }, true]]) {
         const { $wire, data } = panel();
+        // the main button says «Xong» once nothing that is ticked is left to put in
+        data.$root = { querySelector: (what) => (what === '[data-aw-main=close]' && state.done ? {} : null) };
         Object.assign($wire, { step: 'draft', asks: false, inserted: [], inPage: false, ask: '', ...state });
         assert.equal(data.leaving(), asked);
         t.mock.timers.tick(1);
         assert.equal($wire.ask, asked ? 'close' : '');
     }
+});
+
+test('a redraw that takes the pressed button away leaves the focus at its row, never on a button there', (t) => {
+    assert.ok(root.includes('x-on:click.capture="keep($event.target)"'));
+    assert.ok(root.includes('x-on:focusin="keep($event.target); land()"'));
+    const went = [];
+    const step = { focus: () => went.push('step') };
+    const paid = { focus: () => went.push('paid') };
+    const row = { isConnected: true, querySelector: () => paid, focus: () => went.push('row') };
+    const at = (found) => ({ closest: (what) => (what === '[data-aw-keep]' ? found : null) });
+    const body = at(null);
+    const before = globalThis.document;
+    globalThis.document = { body, activeElement: body };
+    t.after(() => { globalThis.document = before; });
+    const { $wire, data } = panel();
+    Object.assign($wire, { shown: true, ask: '' });
+    data.$root = { querySelector: () => step };
+
+    data.keep(at(row));
+    data.refocus();
+    row.isConnected = false; // the row went too
+    data.refocus();
+    row.isConnected = true;
+    data.keep(at(null)); // pressed outside every row since
+    data.refocus();
+    data.keep(at(row));
+    globalThis.document.activeElement = at(null); // the focus is somewhere: left alone
+    data.refocus();
+    assert.deepEqual(went, ['row', 'step', 'step']);
 });

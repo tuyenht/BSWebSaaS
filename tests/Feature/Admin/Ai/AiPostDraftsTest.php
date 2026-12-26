@@ -766,6 +766,42 @@ it('shows a draft that waited longer than a step is put back for as one to conti
         ->and($this->writer->asked)->toBe(['outline', 'row 1', 'row 2', 'row 0', 'finish'])->and(apdUsed())->toBe(660);
 });
 
+it('gives up a step no worker took until the draft read as died: nothing is asked or charged, and it can be continued', function (): void {
+    $draft = apdOutlined($this->user);
+    apdWrite($this->user, $draft);
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->update(['step_started_at' => now()->subSeconds(WritePostStep::WAIT_SECONDS + AiGateway::lockSeconds(AiTask::WritePost) + 5)]);
+    apdWork();
+    expect(apdRow())->toMatchObject(['status' => 'failed', 'error_code' => 'fault', 'sections' => '[]', 'words_charged' => 120])
+        ->and($this->writer->asked)->toBe(['outline'])->and(apdUsed())->toBe(120)
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
+
+    apdWrite($this->user, apdView($this->user));
+    apdWork();
+    expect(apdView($this->user)['status'])->toBe('done')->and(apdUsed())->toBe(660);
+});
+
+it('remembers of a stopped row since when it was written until it came in, and nothing of one that only waited', function (): void {
+    $draft = apdOutlined($this->user);
+    apdWrite($this->user, $draft);
+    apdWork();
+    $stop = function (): ?string {
+        apdOn(fn (AiPostDrafts $d): array => $d->stop($this->user, apdRow()->ulid, apdRow()->run));
+
+        return apdRow()->step_started_at;
+    };
+    $again = fn (): array => apdOn(fn (AiPostDrafts $d): array => $d->rewriteRow($this->user, $draft['ulid'], apdRow()->run, 1));
+    $again();
+    expect($stop())->toBeNull();
+    apdWork();
+    $since = null;
+    $this->writer->during = function () use ($stop, &$since): void {
+        $since = $stop();
+    };
+    $again();
+    apdWork();
+    expect($since)->not->toBeNull()->and(apdRow())->toMatchObject(['status' => 'done', 'step_started_at' => null]);
+});
+
 it('refuses to start without the plan, the right, or for a page and a legal document', function (): void {
     $start = fn (User $user, ?int $entry = null): string => apdOn(fn (AiPostDrafts $d): array => $d->start($user, apdBrief(), $entry))['message'];
     $page = app(Tenancy::class)->enter(1, fn (): int => Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []])->id);

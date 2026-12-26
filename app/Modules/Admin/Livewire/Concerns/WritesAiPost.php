@@ -11,7 +11,7 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 
 /**
- * The draft step of the writing panel: stopping, going on, writing one row anew, choosing what goes into the
+ * The draft of the writing panel, at its own step and at its check: stopping, going on, writing one row anew, choosing what goes into the
  * post, and clearing the draft. Each names the draft and the run the person was shown, and what spends words the
  * state it was pressed at ($at, AiPostWriter::mayStart()); AiPostDrafts asks who may and what is left of the words.
  *
@@ -58,7 +58,11 @@ trait WritesAiPost
     #[Locked]
     public bool $inPage = false;
 
-    /** @var array{no: int, parts: list<string>, all: bool, shut: bool}|null what the editor was asked to put in and has not answered yet; all: every part the draft holds */
+    /** @var array<string, bool> the parts the person decided on and nothing is left to do about; true: the page holds the draft's text, false: it was left as the page has it */
+    #[Locked]
+    public array $settled = [];
+
+    /** @var array{no: int, parts: list<string>, offered: list<string>, all: bool, shut: bool}|null what the editor was asked to put in and has not answered yet; offered: the parts it was decided about, skipped ones too; all: every part the draft holds */
     #[Locked]
     public ?array $handed = null;
 
@@ -70,6 +74,7 @@ trait WritesAiPost
     {
         if ($this->seen !== null) {
             $this->take($this->drafts()->stop($this->user(), $this->seen['ulid'], $this->seen['run']));
+            $this->bring();   // a rewrite nobody had begun leaves a finished draft: a fix may have ended just before it
             // the text under way at the stop still comes in, and is looked for a little longer
             $this->settling = $this->seen !== null && $this->seen['status'] === AiPostDraftStatus::Stopped->value ? self::SETTLE_POLLS : 0;
         }
@@ -93,11 +98,17 @@ trait WritesAiPost
         }
     }
 
-    /** Hand over one part, or the parts ticked when none is named. */
-    public function insert(string $part = '', bool $shut = false): void
+    /** Another title was chosen: it is not the one the page holds. */
+    public function updatedTitleAt(): void
+    {
+        unset($this->settled['title']);
+    }
+
+    /** Hand over one part, or the parts ticked when none is named. $at: the state drawn as the button was pressed. */
+    public function insert(string $part = '', bool $shut = false, mixed $at = null): void
     {
         $this->closeQuestion();
-        $draft = $this->restingDraft();
+        $draft = $this->isPressed($at) ? $this->restingDraft() : null;
         if ($draft === null) {
             return;
         }
@@ -115,23 +126,25 @@ trait WritesAiPost
 
             return;
         }
-        $this->handOver($draft, array_fill_keys($parts, 'replace'), $this->marks, $shut);
+        $this->handOver($draft, array_fill_keys($parts, 'replace'), $parts, $this->marks, $shut);
     }
 
     /**
      * The answer about parts the post already holds. replace: they take the place of what is there. append: the
      * body goes under what is there, a line already filled stays. skip: only what is still empty is filled.
+     * $at: the state drawn as the answer was pressed.
      */
-    public function resolve(string $mode): void
+    public function resolve(string $mode, mixed $at = null): void
     {
         [$parts, $marks, $shut] = [$this->asked, $this->askedAt, $this->thenShut];
         $this->closeQuestion();
-        $draft = $this->restingDraft();
+        $draft = $this->isPressed($at) ? $this->restingDraft() : null;
         if ($draft === null || $parts === [] || ! in_array($mode, ['replace', 'append', 'skip'], true)) {
             return;
         }
         $put = [];
-        foreach (array_intersect($parts, self::held($draft)) as $part) {
+        $parts = array_values(array_intersect($parts, self::held($draft)));
+        foreach ($parts as $part) {
             $how = match (true) {
                 $mode === 'replace' || ! in_array($part, $this->filled, true) => 'replace',
                 $mode === 'append' && $part === 'body' => 'append',
@@ -142,18 +155,19 @@ trait WritesAiPost
             }
         }
         if ($put === []) {
+            $this->settled += array_fill_keys($parts, false);
             $this->say(Cast::string(__('entries.write_ai.insert_none')));
 
             return;
         }
-        $this->handOver($draft, $put, $marks, $shut);
+        $this->handOver($draft, $put, $parts, $marks, $shut);
     }
 
     /** «Đóng và bỏ bản nháp»: the draft the person was shown is cleared for good, and the panel closes. */
     public function discard(): void
     {
         $this->closeQuestion();
-        if ($this->step !== 'draft' || $this->seen === null) {
+        if (! in_array($this->step, self::DRAFT_STEPS, true) || $this->seen === null) {
             return;
         }
         $result = $this->drafts()->discard($this->user(), $this->seen['ulid'], $this->seen['run']);
@@ -184,6 +198,10 @@ trait WritesAiPost
         $this->inserted = array_values(array_intersect(self::PARTS, [...$this->inserted, ...$done]));
         $left = array_values(array_diff($handed['parts'], $done, $kept, $same));
         $this->inPage = $handed['all'] && $same === $handed['parts'];
+        $this->settled = array_diff_key(
+            [...$this->settled, ...array_fill_keys([...$done, ...$same], true)] + array_fill_keys($handed['offered'], false),
+            array_flip([...$kept, ...$left]),
+        );
         $this->say(implode(' ', array_filter([
             $kept === [] ? '' : Cast::string(__('entries.write_ai.insert_kept', ['parts' => self::partNames($kept)])),
             $same === [] ? '' : Cast::string(__('entries.write_ai.insert_same', ['parts' => self::partNames($same)])),
@@ -200,21 +218,23 @@ trait WritesAiPost
     {
         $this->inPage = false;
         $this->inserted = array_values(array_filter($this->inserted, static fn (string $in): bool => $in !== $part));
+        $this->settled = array_filter($this->settled, static fn (string $in): bool => $in !== $part, ARRAY_FILTER_USE_KEY);
     }
 
     /**
      * @param  DraftView  $draft
      * @param  array<string, string>  $put  how each part goes in: replace · append
+     * @param  list<string>  $offered  the parts the person decided about, those to skip too
      * @param  array<string, string>  $marks  what the fields held when the person decided
      */
-    private function handOver(array $draft, array $put, array $marks, bool $shut): void
+    private function handOver(array $draft, array $put, array $offered, array $marks, bool $shut): void
     {
         $parts = [];
         foreach ($put as $part => $mode) {
             $parts[$part] = ['mode' => $mode] + ($part === 'title' ? ['at' => $this->chosenTitle($draft)] : []);
         }
         $this->say('');
-        $this->handed = ['no' => ++$this->handNo, 'parts' => array_keys($parts), 'all' => array_diff(self::held($draft), array_keys($parts)) === [], 'shut' => $shut];
+        $this->handed = ['no' => ++$this->handNo, 'parts' => array_keys($parts), 'offered' => $offered, 'all' => array_diff(self::held($draft), array_keys($parts)) === [], 'shut' => $shut];
         $this->dispatch('ai-writer-insert', no: $this->handNo, draft: AiPostDrafts::state($draft), parts: $parts, saw: array_intersect_key($marks, $parts));
     }
 
@@ -225,17 +245,61 @@ trait WritesAiPost
     }
 
     /**
+     * What the main button does now: start · write · check (a finished draft) · insert · close (the parts are in).
+     */
+    private function mainAct(): string
+    {
+        return match ($this->step) {
+            'brief' => 'start',
+            'outline' => 'write',
+            'check' => $this->isAllIn() ? 'close' : 'insert',
+            default => $this->isFinished() && $this->checked !== null ? 'check' : 'insert',
+        };
+    }
+
+    /** Whether something of the draft is in the post, and no part that is ticked still waits to go. */
+    private function isAllIn(): bool
+    {
+        if ($this->handed !== null || ! in_array(true, $this->settled, true)) {
+            return false;
+        }
+        $draft = $this->draft();
+
+        return $draft !== null && array_diff(array_intersect(self::held($draft), $this->picked()), array_keys($this->settled)) === [];
+    }
+
+    /**
+     * Whether a press was made at the draft shown now. The browser holds a press back while another one is under way and
+     * sends it after that one, over a draft the person has not seen; null: a call that names no state.
+     */
+    private function isPressed(mixed $at): bool
+    {
+        if ($at === null || $this->isShown($at)) {
+            return true;
+        }
+        $this->say(AiPostDrafts::sentence(AiPostDrafts::parted(is_array($at) ? $at : null, $this->seen)));
+
+        return false;
+    }
+
+    /**
      * The draft read again, when it rests and is still the one the person was shown; else null, and what is
-     * there now is shown with its sentence.
+     * there now is shown with its sentence. The paid texts of a fix go into it first: they are the person's own, so the
+     * draft they make is the one handed over. While one is still made, nothing is.
      *
      * @return DraftView|null
      */
     private function restingDraft(): ?array
     {
-        $seen = $this->seen;
-        if (! $this->shown || $this->asks || $this->step !== 'draft' || $seen === null || $this->isActive()) {
+        if (! $this->shown || $this->asks || ! in_array($this->step, self::DRAFT_STEPS, true) || $this->isActive()) {
             return null;
         }
+        $seen = $this->seen;
+        $draft = $this->draft();
+        if ($draft === null || $this->seen !== $seen || ! $this->isBrought()) {
+            return null;
+        }
+        $seen = $this->seen;
         $draft = $this->draft();
 
         return $draft !== null && $this->seen === $seen ? $draft : null;
