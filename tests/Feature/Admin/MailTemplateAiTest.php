@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Models\MailTemplate;
+use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Ai\MailTemplateAiRun;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Mail\MailTemplateDefaults;
@@ -312,6 +313,18 @@ it('keeps a subject that is rightly the same in both languages', function (strin
     'an address' => ['Hotline {hotline} – hotro.baoson.example.com'],
     'a word both languages use' => ['Newsletter'],
 ]);
+
+it('keeps and charges the whole of a subject that holds a sign smaller than', function (): void {
+    $to = 'Orders <5 million of {customer_name}';
+    mtAiOn(answer: fn (array $t): array => [$to, mtAiAnswer($t[1])]);
+    mtAiOpen(function (Testable $c) use ($to): void {
+        mtAiPut(subject: 'Đơn hàng <5 triệu của {customer_name}');
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => true, 'message' => ''])
+            ->and(mtAiCopy('contact', 'en')->subject)->toBe($to)
+            ->and(mtAiUsed())->toBe(AiWordQuota::words(['Đơn hàng <5 triệu của {customer_name}', MT_AI_BODY]))
+            ->and(AiWordQuota::words(['Đơn hàng <5 triệu của {customer_name}']))->toBe(6);
+    });
+});
 
 it('keeps each link\'s own address when the translation orders the sentence differently', function (): void {
     mtAiOn(answer: fn (array $t): array => [mtAiAnswer($t[0]), '<p>Visit <a href="https://example.com/b">the website</a> or <a href="https://example.com/a">your account</a></p>']);

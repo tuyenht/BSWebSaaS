@@ -11,6 +11,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Storefront\Support\ListPage;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
@@ -274,7 +275,7 @@ final readonly class SearchPage
     /** A short description as plain text on one line, cut to TEXT_MAX (a product's is HTML). */
     private static function plain(string $text): string
     {
-        $text = html_entity_decode(strip_tags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = html_entity_decode(PlainText::withoutTags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = trim((string) preg_replace('/\s+/u', ' ', $text));
 
         return mb_strlen($text) > self::TEXT_MAX ? rtrim(mb_substr($text, 0, self::TEXT_MAX - 1)).'…' : $text;
