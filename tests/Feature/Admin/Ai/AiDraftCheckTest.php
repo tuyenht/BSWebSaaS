@@ -420,6 +420,7 @@ function adckStored(AiPostDraft $draft): object
 function adckPress(User $user, AiPostDraft $draft, string $press): array
 {
     return adckOn(function () use ($user, $draft, $press): array {
+        config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'bs-ai.write_post.enabled' => true]);
         $drafts = app(AiPostDrafts::class);
         $view = $drafts->open($user, null, 'vi');
         $stored = AiPostDraft::query()->findOrFail($draft->id);
