@@ -109,7 +109,7 @@ final class InvoiceRefused extends RuntimeException
 
     public const string NOT_WITHDRAWABLE = 'not_withdrawable';
 
-    /** The request was withdrawn: its buyer is not changed (CorrectInvoiceBuyer), nor its number recorded by whoever did not say they know (RecordInvoiceIssued). */
+    /** The request was withdrawn: its buyer is not changed (CorrectInvoiceBuyer), nor its number recorded (RecordInvoiceIssued), by whoever did not say they know. */
     public const string WITHDRAWN = 'withdrawn';
 
     /** What the person was shown of the invoice is not what it holds now (InvoiceSeen). */

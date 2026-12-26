@@ -45,7 +45,7 @@ use Livewire\Component;
  * and the requests staff withdrew, both newest first (InvoiceRecords).
  * Staff issue one by hand on Bkav and record its series and number here, ask again for an original that failed,
  * or withdraw a replacement or an adjustment that will not be issued; one withdrawn that Bkav issued after all is
- * recorded from the withdrawn ones. The buyer of one that waits is put right (CorrectInvoiceBuyer). Of an issued one
+ * recorded from the withdrawn ones. The buyer of one not issued is put right (CorrectInvoiceBuyer). Of an issued one
  * staff fill in the lookup values left out (FillInvoiceLookup), put right once what they typed (CorrectIssuedInvoice),
  * or request an adjustment or a replacement (RequestAdjustment, RequestReplacement), which then waits in the first
  * group; what is refused for an invoice is locked in its menu with the reason (InvoiceRecords).
@@ -174,7 +174,7 @@ final class Invoices extends Component
     #[Locked]
     public int $resultSeq = 0;
 
-    /** Whoever enters the number knows that this request was withdrawn (the dialog said so, or it was opened from the withdrawn ones): the next press records the invoice all the same. */
+    /** Whoever enters the number or the buyer knows that this request was withdrawn (the dialog said so, or it was opened from the withdrawn ones): the next press saves all the same. */
     #[Locked]
     public bool $toldWithdrawn = false;
 
@@ -360,13 +360,14 @@ final class Invoices extends Component
         $this->replacing = $this->issuedFor($ulid, 'replace') !== null;
     }
 
-    /** «Sửa người mua»: the buyer this invoice, not issued yet, is made out to. */
+    /** «Sửa người mua»: the buyer this invoice, not issued yet, is made out to; of one withdrawn, only from the withdrawn ones. */
     public function openBuyer(string $ulid): void
     {
         $user = $this->writer();
         $row = app(InvoiceQueue::class)->invoice($user, $ulid);
         $this->resetDialog();
-        if ($row !== null && self::withdrawn($row)) {
+        $known = $row !== null && self::withdrawn($row) && $this->group === self::WITHDRAWN;
+        if ($row !== null && self::withdrawn($row) && ! $known) {
             $this->say('info', 'ri-refresh', __('admin.payments.inv_withdrawn_already'));
 
             return;
@@ -380,6 +381,7 @@ final class Invoices extends Component
         $this->buyer = BuyerForm::filled($buyer);
         $this->seen = InvoiceSeen::buyer($buyer);
         $this->invoice = $ulid;
+        $this->toldWithdrawn = $known;
         $this->rebuying = true;
     }
 
@@ -390,7 +392,7 @@ final class Invoices extends Component
         $this->reader();
         if ($this->buyer !== []) {
             $this->clearFailure();
-            $this->rebuying = false;
+            $this->rebuying = $this->toldWithdrawn = false;
             $this->invoice = $this->seen = '';
             $this->buyer = [];
         }
@@ -482,7 +484,7 @@ final class Invoices extends Component
         $changed = [];
         if (! $this->attempt(function () use ($user, $ulid, &$changed): void {
             $changed = app(CorrectInvoiceBuyer::class)->handle($user, $ulid, BuyerForm::sent($this->buyer, app(InvoiceQueue::class)->buyer($user, $ulid),
-                static fn (array $input): mixed => InvoiceDesk::typedBuyer($ulid, $input)), $this->seen);
+                static fn (array $input): mixed => InvoiceDesk::typedBuyer($ulid, $input)), $this->seen, $this->toldWithdrawn);
         })) {
             return;
         }
@@ -565,7 +567,7 @@ final class Invoices extends Component
         $user = $this->reader();
         $this->group = in_array($this->group, self::GROUPS, true) ? $this->group : self::WAITING;
         $this->search = mb_substr($this->search, 0, self::SEARCH_MAX);
-        $data = ['rows' => [], 'more' => false, 'cut' => false, 'open' => null, 'record' => null, 'buyerNow' => '', 'count' => null];
+        $data = ['rows' => [], 'more' => false, 'cut' => false, 'open' => null, 'record' => null, 'buyerMore' => '', 'count' => null];
         $failed = false;
 
         try {
@@ -589,7 +591,7 @@ final class Invoices extends Component
                     'cut' => $next !== null && $this->pages >= PaymentDesk::PAGES_MAX,
                     'open' => $open === null ? null : self::line($open, $now),
                     'record' => $record === null ? null : self::issuedLine($record),
-                    'buyerNow' => $this->issuing && $open !== null && $this->failure['reason'] === InvoiceRefused::CHANGED ? self::buyerLine($queue->buyer($user, $this->invoice)) : '',
+                    'buyerMore' => $this->issuing && $open !== null ? self::buyerLine($queue->buyer($user, $this->invoice)) : '',
                     // how many wait, on the first group's tab
                     'count' => $queue->count($user),
                 ];
@@ -599,6 +601,10 @@ final class Invoices extends Component
                 report($e);
             }
             $failed = true;
+            if ($this->issuing) {
+                // the dialog could not show the buyer: the next press shows it before anything is recorded
+                $this->seen = '';
+            }
         }
 
         return view('admin::livewire.platform.payments.invoices', $data + [
@@ -926,7 +932,7 @@ final class Invoices extends Component
         $this->failure = ['reason' => $e->reason, 'text' => match (true) {
             // of these two the dialog knows more than the Action: where to go now, and which press comes next
             $this->rebuying && $e->reason === InvoiceRefused::WITHDRAWN => __('admin.payments.inv_withdrawn_already'),
-            $this->issuing && $e->reason === InvoiceRefused::CHANGED => __('admin.payments.inv_buyer_changed'),
+            $this->issuing && $e->reason === InvoiceRefused::CHANGED => __($this->toldWithdrawn ? 'admin.payments.inv_buyer_changed_withdrawn' : 'admin.payments.inv_buyer_changed'),
             default => $e->text(),
         }];
         // someone else may have recorded or withdrawn it meanwhile

@@ -13524,6 +13524,7 @@
     "admin.payments.inv_withdraw_check_waiting": "撤回前请在 Bkav 上确认这张发票尚未开具。如果已开具，请不要撤回，先咨询会计再继续。",
     "admin.payments.inv_withdrawn_already": "该申请已被撤回，因此不再显示在列表中。如果发票已在 Bkav 上开具，请打开“已撤回”分组，点按“输入发票号码”进行补录。",
     "admin.payments.inv_buyer_changed": "此窗口打开期间，这张发票的买方已被更改。请与 Bkav 上的发票核对：如果与此处显示的买方一致，请再按一次“登记为已开具”；如果不一致，请关闭此窗口，先修改买方。",
+    "admin.payments.inv_buyer_changed_withdrawn": "此窗口打开期间，这张发票的买方已被更改。请与 Bkav 上的发票核对：如果与此处显示的买方一致，请再按一次“登记为已开具”；如果不一致，请关闭此窗口，打开“已撤回”，先修改买方。",
     "admin.payments.inv_result_issued": "订单 :code 的发票 :number（代码 :series）已登记为已开具。发票邮件正在发送给客户。",
     "admin.payments.inv_result_issued_no_mail": "订单 :code 的发票 :number（代码 :series）已登记为已开具。未能向客户发送发票邮件。",
     "admin.payments.inv_result_reissued": "已重新申请开具订单 :code 的发票。",

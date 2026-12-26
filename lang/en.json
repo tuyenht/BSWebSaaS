@@ -13524,6 +13524,7 @@
     "admin.payments.inv_withdraw_check_waiting": "Before withdrawing, check on Bkav that this invoice has not been issued there. If it has, do not withdraw it: ask the accountant before going on.",
     "admin.payments.inv_withdrawn_already": "This request has been withdrawn, so it is no longer in the list. If the invoice was already issued on Bkav, open the group “Withdrawn” and press “Enter invoice number” to record it.",
     "admin.payments.inv_buyer_changed": "The buyer on this invoice was changed while this window was open. Compare it with the invoice on Bkav: if it is made out to the buyer shown here, press “Record as issued” again; if not, close this window and correct the buyer first.",
+    "admin.payments.inv_buyer_changed_withdrawn": "The buyer on this invoice was changed while this window was open. Compare it with the invoice on Bkav: if it is made out to the buyer shown here, press “Record as issued” again; if not, close this window, open “Withdrawn” and correct the buyer there first.",
     "admin.payments.inv_result_issued": "Invoice :number (series :series) of order :code is recorded as issued. The invoice e-mail is on its way to the customer.",
     "admin.payments.inv_result_issued_no_mail": "Invoice :number (series :series) of order :code is recorded as issued. The invoice e-mail to the customer could not be sent.",
     "admin.payments.inv_result_reissued": "The invoice of order :code is requested again.",

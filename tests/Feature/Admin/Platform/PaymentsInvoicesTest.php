@@ -895,7 +895,7 @@ it('saves a buyer only over the one its dialog opened on', function (): void {
 it('tells who enters the number once that the buyer was changed, shows the new one, and records at the next press', function (): void {
     $staff = pivStaff();
     $ulid = pivInvoice(pivOrder('K7M2QX9P'));
-    $page = pivTyped($staff, $ulid)->assertSee('Công ty TNHH An Vinh')->assertDontSee('ketoan@anvinh.test');
+    $page = pivTyped($staff, $ulid)->assertSee('Công ty TNHH An Vinh')->assertDontSee('0101234567');
     $said = __('admin.payments.inv_buyer_changed');
     $company = ['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Số 8 Lê Văn Lương, Hà Nội', 'invoice_email' => 'ketoan@anvinh.test'];
     app(CorrectInvoiceBuyer::class)->handle(pivStaff(), $ulid, $company);
@@ -922,8 +922,15 @@ it('tells who enters the number of a request withdrawn of both: the withdrawal, 
     app(WithdrawInvoiceRequest::class)->handle($staff, $ulid, 'Nhập nhầm');
 
     $page->call('record')->assertSet('failure.text', __('billing.invoice.refusal.withdrawn'));
-    pivTold($page->call('record')->assertSet('issuing', true), __('admin.payments.inv_buyer_changed'))->assertSee('Trần Thị Bình');
+    pivTold($page->call('record')->assertSet('issuing', true), __('admin.payments.inv_buyer_changed_withdrawn'))->assertSee(['Trần Thị Bình', 'mở nhóm «Đã rút» và sửa người mua trước']);
     expect(pivStatus($ulid))->toBe('failed');
+
+    // Bkav has the buyer of before: put right from those withdrawn, and the dialog still open tells of it again
+    $buyer = fn (): string => (string) DB::table('einvoices')->where('ulid', $ulid)->value('buyer_snapshot');
+    pivGroup($staff, Invoices::WITHDRAWN)->assertSeeHtml("openBuyer('{$ulid}')")->call('openBuyer', $ulid)->assertSet('rebuying', true)->assertSet('buyer.buyer_name', 'Trần Thị Bình')
+        ->set('buyer.buyer_name', 'Nguyễn Văn An')->call('saveBuyer')->assertHasNoErrors()->assertSet('rebuying', false)->assertSet('toldWithdrawn', false);
+    expect($buyer())->toContain('Nguyễn Văn An')->and(pivStatus($ulid))->toBe('failed');
+    pivTold($page->call('record')->assertSet('issuing', true), __('admin.payments.inv_buyer_changed_withdrawn'))->assertSee('Nguyễn Văn An');
     $page->call('record')->assertHasNoErrors()->assertSet('issuing', false);
     expect(pivStatus($ulid))->toBe('issued');
 
@@ -932,6 +939,30 @@ it('tells who enters the number of a request withdrawn of both: the withdrawal, 
     app(WithdrawInvoiceRequest::class)->handle($staff, $again, 'Nhập nhầm');
     pivGroup($staff, Invoices::WITHDRAWN)->call('openIssue', $again)->set('series', '1C26TBS')->set('number', '1302')->set('issuedAt', pivNow())->call('record')->assertHasNoErrors()->assertSet('issuing', false);
     expect(pivStatus($again))->toBe('issued');
+});
+
+it('shows the whole buyer beside the number to enter, and records nothing for a buyer it could not show', function (): void {
+    $staff = pivStaff();
+    $ulid = pivInvoice(pivOrder('K7M2QX9P'));
+    $company = ['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Số 8 Lê Văn Lương, Hà Nội', 'invoice_email' => 'ketoan@anvinh.test'];
+    app(CorrectInvoiceBuyer::class)->handle($staff, $ulid, $company);
+    $page = pivTyped($staff, $ulid)->assertSee(['Công ty TNHH An Vinh', '0101234567', 'Số 8 Lê Văn Lương, Hà Nội', 'ketoan@anvinh.test']);
+    app(CorrectInvoiceBuyer::class)->handle($staff, $ulid, ['tax_code' => '0101234568'] + $company);
+
+    // told of the change while the list cannot be read: the new buyer is not on the screen, so it is told again
+    $slow = true;
+    DB::beforeExecuting(function (string $sql) use (&$slow): void {
+        if ($slow && str_contains($sql, 'count(*)') && str_contains($sql, 'einvoices')) {
+            DB::statement('SET LOCAL statement_timeout = 1');
+            DB::select('select pg_sleep(1)');
+        }
+    });
+    pivTold($page->call('record')->assertSet('issuing', true), __('admin.payments.inv_buyer_changed'))->assertSet('seen', '')->assertDontSee('0101234568');
+    $slow = false;
+    pivTold($page->call('record')->assertSet('issuing', true), __('admin.payments.inv_buyer_changed'))->assertSee('0101234568');
+    expect(pivStatus($ulid))->toBe('requested');
+    $page->call('record')->assertHasNoErrors()->assertSet('issuing', false);
+    expect(pivStatus($ulid))->toBe('issued');
 });
 
 it('puts right the buyer of an invoice that waits, by the fields and reasons of the customer\'s form', function (string $status): void {

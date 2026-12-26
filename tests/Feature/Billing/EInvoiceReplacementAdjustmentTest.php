@@ -486,11 +486,11 @@ it('withdraws only a replacement or an adjustment still requested, and only with
         ->and(DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->count())->toBe(1);
 });
 
-it('puts right the buyer of a replacement or an adjustment that waits, never of one withdrawn', function (bool $replaces): void {
+it('puts right the buyer of a replacement or an adjustment that waits, and of one withdrawn only for who says they know', function (bool $replaces): void {
     $staff = riaStaff();
     [, $original] = riaIssued($staff);
     $ulid = $replaces ? app(RequestReplacement::class)->handle($staff, $original) : riaAdjust($staff, $original, -20_000, -2_000);
-    $fix = fn (string $name, ?string $seen = null): array => app(CorrectInvoiceBuyer::class)->handle($staff, $ulid, ['buyer_kind' => 'person', 'buyer_name' => $name, 'invoice_email' => 'an@anvinh.test'], $seen);
+    $fix = fn (string $name, ?string $seen = null, bool $known = false): array => app(CorrectInvoiceBuyer::class)->handle($staff, $ulid, ['buyer_kind' => 'person', 'buyer_name' => $name, 'invoice_email' => 'an@anvinh.test'], $seen, $known);
     expect($fix('Trần Thị Bình'))->toBe(['buyer_name']);
     riaWithdraw($staff, $ulid);
 
@@ -499,6 +499,11 @@ it('puts right the buyer of a replacement or an adjustment that waits, never of 
         ->and(riaRefusal(fn () => $fix('Lê Thị Chi', InvoiceSeen::buyer(null))))->toBe(InvoiceRefused::WITHDRAWN)
         ->and(json_decode((string) DB::table('einvoices')->where('ulid', $ulid)->value('buyer_snapshot'), true)['buyer_name'])->toBe('Trần Thị Bình')
         ->and(DB::table('audit_logs')->where('action', 'billing.invoice.buyer_corrected')->count())->toBe(1);
+
+    expect(riaRefusal(fn () => $fix('Lê Thị Chi', InvoiceSeen::buyer(null), true)))->toBe(InvoiceRefused::CHANGED)
+        ->and($fix('Lê Thị Chi', null, true))->toBe(['buyer_name']);
+    riaRecord($staff, $ulid);
+    expect(riaRefusal(fn () => $fix('Trần Thị Bình', null, true)))->toBe(InvoiceRefused::BUYER_FROZEN);
 })->with(['a replacement' => [true], 'an adjustment' => [false]]);
 
 it('refuses a second identical adjustment while the first is still requested', function (): void {
