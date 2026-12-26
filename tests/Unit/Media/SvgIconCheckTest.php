@@ -245,6 +245,9 @@ it('holds the limits of the drawing exactly: how far a shape reaches, and what c
     $within = static fn (string $transform, string $r): bool => $takes('<g transform="'.$transform.'"><clipPath id="a"><circle r="'.$r.'"/></clipPath></g><path clip-path="url(#a)" d="M0 0h1"/>');
     expect($within('scale(.001)', '24000'))->toBeTrue()->and($within('scale(.001)', '24001'))->toBeFalse()
         ->and($within('scale(100)', '24000'))->toBeTrue()->and($within('translate(24000)', '24000'))->toBeTrue();
+    // its own transform counts
+    $own = static fn (string $r): bool => $takes('<clipPath id="a" transform="scale(10)"><circle r="'.$r.'"/></clipPath><path clip-path="url(#a)" d="M0 0h1"/>');
+    expect($own('2400'))->toBeTrue()->and($own('2401'))->toBeFalse();
     // the limits of the numbers
     expect($takes('<path transform="skewX(80)" d="M0 0h1"/>'))->toBeTrue()->and($takes('<path transform="skewX(80.1)" d="M0 0h1"/>'))->toBeFalse()
         ->and($takes('<linearGradient x1="1000000"/>'))->toBeTrue()->and($takes('<linearGradient x1="1000001"/>'))->toBeFalse()
