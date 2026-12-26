@@ -56,7 +56,7 @@ function atrOn(string $connection, Closure $work, ?int $site = null): mixed
 function atrMember(): User
 {
     $user = User::factory()->create();
-    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'manager', ['settings.manage']));
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'manager', ['settings.manage', 'billing.manage']));
     app(TeamContext::class)->forget();
 
     return $user;

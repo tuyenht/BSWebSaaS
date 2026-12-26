@@ -29,6 +29,9 @@
     $wordsOffered = $aiOn && ($plan === false || $plan['name'] !== null);
     // only who handles the billing is led to a plan or to more words; anyone else is told whom to ask
     $plansOpen = $mayBuy && $plansOffered;
+    // said once on the page: by the notice of a website with no plan, else in the words card, else on its own
+    $noticeAsks = ! $mayBuy && $plansOffered && in_array($notice, ['none', 'none_words'], true);
+    $askBilling = ! $mayBuy && ! $noticeAsks && ($plansOffered || $wordsOffered);
     // read out once the blocks after the first paint, or the one asked for again, are there; a block that
     // could not be read speaks for itself (its card is an alert)
     $live = $loaded && ! in_array(false, [$plan, $words, $spent, $latest, $sold], true) ? __('admin.pu.live_loaded') : '';
@@ -55,7 +58,7 @@
 
             @if ($notice === 'none' || $notice === 'none_words')
                 @include('admin::livewire.settings.partials.plan-usage-notice', ['key' => 'none', 'tone' => 'info', 'icon' => 'ri-vip-crown', 'title' => __('admin.pu.none_title'),
-                    'text' => ($notice === 'none_words' ? __('admin.pu.none_words').' ' : '').__($plansOpen ? 'admin.pu.none_pick' : ($plansOffered ? 'admin.pu.ask_billing' : 'admin.pu.more')),
+                    'text' => ($notice === 'none_words' ? __('admin.pu.none_words').' ' : '').__($plansOpen ? 'admin.pu.none_pick' : ($noticeAsks ? 'admin.pu.ask_billing' : 'admin.pu.more')),
                     'href' => $plansOpen ? '#pu-plans' : $contact, 'label' => $plansOpen ? __('admin.pu.none_see') : __('admin.pu.contact')])
             @elseif ($notice === 'over')
                 @include('admin::livewire.settings.partials.plan-usage-notice', ['key' => 'over', 'tone' => 'danger', 'icon' => 'ri-error-warning', 'title' => __('admin.pu.over_title'), 'text' => __('admin.pu.over_text'), 'href' => $contact, 'label' => __('admin.pu.contact')])
@@ -164,10 +167,14 @@
                         <div class="mt-auto flex flex-wrap gap-2 border-t border-border px-4 py-3">
                             <x-bs-admin::button variant="outline" color="neutral" href="#pu-plans" title="{{ __('admin.pu.upgrade_tip') }}" data-pu-upgrade>{{ __('admin.pu.upgrade') }}</x-bs-admin::button>
                         </div>
-                    @elseif (! $mayBuy && ($plansOffered || $wordsOffered))
+                    @elseif ($askBilling)
                         <p data-pu-ask-billing class="m-0 mt-auto border-t border-border px-4 py-3 text-small text-text">{{ __('admin.pu.ask_billing') }}</p>
                     @endif
                 </section>
+            @endif
+
+            @if ($askBilling && ! $wordsStand)
+                <p data-pu-ask-billing class="{{ $card }} m-0 px-4 py-3 text-small text-text">{{ __('admin.pu.ask_billing') }}</p>
             @endif
 
             @if ($mayBuy && $wordsOffered)

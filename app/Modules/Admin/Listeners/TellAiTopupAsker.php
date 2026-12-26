@@ -18,7 +18,7 @@ use Throwable;
 
 /**
  * Tells whoever asked for more AI words or images what came of it: the bell of the website they asked on, and
- * a mail, each as they chose (NotificationPreferences). Once they may not send such a request there any more, or
+ * a mail, each as they chose (NotificationPreferences). Once they may not open «Gói & mức dùng» there any more, or
  * have no account, the website's people who may are told instead, by the bell alone, in a sentence that does
  * not call the request theirs. The request is closed by now, so what cannot be sent is reported and never
  * answers the staff with an error; a bell that fails does not hold the mail back.
@@ -65,7 +65,7 @@ final readonly class TellAiTopupAsker
     }
 
     /**
-     * May $asker still read the answer: a role on the website, and the right that sending asks for. Called in
+     * May $asker still read the answer: a role on the website, and the right to open «Gói & mức dùng». Called in
      * the website's context. Asked of a copy: roles read here must not travel with $asker into the queued mail.
      */
     public static function mayRead(User $asker, int $siteId): bool

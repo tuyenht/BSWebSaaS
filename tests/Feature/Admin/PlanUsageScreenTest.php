@@ -1076,6 +1076,27 @@ it('leads only who handles the billing to another plan or to more words, and tel
         ->and($html)->not->toContain('href="#pu-plans"');
 });
 
+it('tells once whom to ask where the words card is not drawn or the notice says it already', function (Closure $given, string $has, string $where): void {
+    $ask = 'Nhờ người quản lý thanh toán của website nâng gói hoặc mua thêm từ AI.';
+    pusSold('Doanh nghiệp', 290_000);
+    [$owner, $member] = [pusOwner(), pusMember()];
+    $given();
+
+    $html = pusHtml($member);
+    expect($html)->toContain($has)
+        ->and(substr_count($html, $ask))->toBe(1)
+        ->and(pusText($html, $where))->toContain($ask)
+        ->and(pusHtml($owner))->not->toContain($ask);
+})->with([
+    'no AI job is set up' => [fn () => config(['ai.providers.anthropic.key' => null]), 'data-pu-plans', '[data-pu-ask-billing]'],
+    'the words cannot be read' => [fn () => app()->bind(AiBookMeter::class, fn (): array => DB::select('select 1 / 0')), 'data-pu-notice="failed-words"', '[data-pu-ask-billing]'],
+    'no plan, and words all the same' => [function (): void {
+        DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->update(['plan_id' => null]);
+        DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+        config(['bs-ai.words_monthly' => 700]);
+    }, 'data-pu-words="ok"', '[data-pu-notice="none"]'],
+]);
+
 it('sends nobody to the plan table when the only other plan is the free one, or support cannot be reached', function (): void {
     $admin = DB::connection('pgsql_admin');
     $own = (int) $admin->table('sites')->where('id', 1)->value('plan_id');

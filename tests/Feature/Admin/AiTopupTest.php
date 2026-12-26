@@ -45,8 +45,8 @@ beforeEach(function (): void {
     Queue::fake();
 });
 
-/** @param  list<string>  $permissions */
-function atMember(int $site = 1, array $permissions = ['settings.manage'], array $with = []): User
+/** @param  list<string>  $permissions a member who may ask handles the website's settings and its billing */
+function atMember(int $site = 1, array $permissions = ['settings.manage', 'billing.manage'], array $with = []): User
 {
     $user = User::factory()->create($with);
     app(Tenancy::class)->enter($site, fn () => grantRole($user, 'role-'.md5(implode($permissions)), $permissions));
@@ -126,6 +126,24 @@ it('is asked only by whoever may open the plan page of this website', function (
         ->and(fn () => atAsk($other, 1))->toThrow(AuthorizationException::class)
         ->and(fn () => app(Tenancy::class)->enter(1, fn () => app(RequestAiTopup::class)->handle($writer, AiTopupKind::Words, null, 0)))->toThrow(AuthorizationException::class)
         ->and(DB::table('ai_topup_requests')->count())->toBe(0);
+});
+
+it('is neither asked nor read by a member who does not handle the website\'s billing', function (): void {
+    atAsk(atMember(), message: 'Của A');
+    $admin = atMember(1, ['settings.manage']);
+    $payer = atMember(1, ['billing.manage']);
+
+    foreach ([$admin, $payer] as $refused) {
+        foreach ([
+            fn (): array => app(AskForMoreAi::class)->ask($refused, AiTopupKind::Images),
+            fn (): array => app(RequestAiTopup::class)->handle($refused, AiTopupKind::Images, null, 0),
+            fn (): ?array => app(AiTopupRequests::class)->open($refused, AiTopupKind::Words),
+            fn (): array => app(AiTopupRequests::class)->recent($refused),
+        ] as $call) {
+            expect(fn () => app(Tenancy::class)->enter(1, $call))->toThrow(AuthorizationException::class);
+        }
+    }
+    expect(DB::table('ai_topup_requests')->pluck('kind')->all())->toBe(['words']);
 });
 
 it('is not asked by platform staff without a role on the website, whatever the gate lets them do', function (): void {
@@ -400,7 +418,7 @@ it('says how many other requests for the same thing the customer has open, and w
 });
 
 it('sends each channel as the asker chose', function (bool $bell, bool $mail): void {
-    $asker = atMember(1, ['settings.manage'], ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => $bell, 'mail' => $mail]]]]);
+    $asker = atMember(with: ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => $bell, 'mail' => $mail]]]]);
     app(CloseAiTopupRequest::class)->handle(atStaff(), atAsk($asker)['request']['ulid'], 'Xong');
 
     expect(atBells('site_notifications'))->toHaveCount((int) $bell)->and(atMails())->toBe((int) $mail);
