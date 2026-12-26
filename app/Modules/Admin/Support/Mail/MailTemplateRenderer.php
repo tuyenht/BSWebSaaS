@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Mail;
 
 use App\Modules\Admin\Support\MailBrand;
 use App\Modules\Admin\Support\MailButton;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Theming\ReadableColor;
 use DOMDocument;
@@ -33,7 +34,7 @@ final class MailTemplateRenderer
     /** A typed subject as stored: tags and line breaks dropped, spaces collapsed. */
     public static function plainSubject(string $subject): string
     {
-        $plain = strip_tags(preg_replace('/<br\s*\/?>/i', ' ', $subject) ?? '');
+        $plain = PlainText::withoutTags(preg_replace('/<br\s*\/?>/i', ' ', $subject) ?? '');
 
         return trim(preg_replace('/[\s\p{Cc}\p{Zl}\p{Zp}]+/u', ' ', $plain) ?? '');
     }
