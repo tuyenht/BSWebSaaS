@@ -91,7 +91,7 @@ final readonly class EntrySeoSource
     {
         $value = mb_scrub($value, 'UTF-8');
 
-        return PlainText::label(PlainText::hasMarkup($value) ? strip_tags($value) : $value);
+        return PlainText::label(PlainText::hasMarkup($value) ? PlainText::withoutTags($value) : $value);
     }
 
     /** The beginning of a line that counts at most $words words. */

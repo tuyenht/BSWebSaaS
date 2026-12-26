@@ -257,7 +257,10 @@ it('fills the variables after cleaning: a link only with a web address, every ot
     // the subject is plain text: no tags, no line breaks, at most 200 characters
     expect($r->subject("Xin chào {customer_name}\n<i>nhé</i>", ['{customer_name}' => '<b>An</b>']))
         ->toBe('Xin chào <b>An</b> nhé')   // the wording's tags go; a value is shown as typed
-        ->and(mb_strlen($r->subject('Chào {customer_name}', ['{customer_name}' => str_repeat('ă', 400)])))->toBe(200);
+        ->and(mb_strlen($r->subject('Chào {customer_name}', ['{customer_name}' => str_repeat('ă', 400)])))->toBe(200)
+        // a sign smaller than is text: nothing after it is lost, as stored and as sent
+        ->and(MailTemplateRenderer::plainSubject('Đơn hàng <5 triệu của {customer_name}'))->toBe('Đơn hàng <5 triệu của {customer_name}')
+        ->and($r->subject('Đơn hàng <5 triệu của {customer_name}', ['{customer_name}' => 'An']))->toBe('Đơn hàng <5 triệu của An');
 });
 
 it('answers 403 to a member without the Email page\'s permission', function (): void {
