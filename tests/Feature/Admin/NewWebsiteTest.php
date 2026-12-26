@@ -6,9 +6,11 @@ use App\Modules\Admin\Support\PricePageContent;
 use App\Modules\Admin\Support\Sites\NewWebsiteAddress;
 use App\Modules\Admin\Support\Sites\NewWebsitePlans;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\QuoteSiteComposition;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
+use App\Modules\Billing\Support\CustomPlanOffer;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -180,7 +182,8 @@ it('tells a member who may not order whom to ask, and does nothing for them', fu
     $this->owner->forceFill(['name' => 'Nguyễn Văn Hòa'])->save();
     $page = nwOpen($member);
     nwIn(fn () => $page->assertSee('Bạn chưa được tạo website mới')->assertSee('Nguyễn Văn Hòa')->assertDontSee('Lĩnh vực')
-        ->set('name', 'Chi nhánh')->call('next')->call('press')->call('discard')->call('again')->call('another')->call('reload')->call('editBuyer')->call('back')->call('look')->assertSet('step', 1)->assertSet('editing', false));
+        ->set('name', 'Chi nhánh')->call('next')->call('press')->call('discard')->call('again')->call('another')->call('reload')->call('editBuyer')->call('back')->call('look')->set('choice', ['feature:news' => 1])->call('takeTip')->call('asPlan')
+        ->assertSet('step', 1)->assertSet('editing', false)->assertSet('own', false));
     Queue::assertNothingPushed();
 })->with(['member', 'delegate']);
 
@@ -256,7 +259,7 @@ it('tells each refusal at the press and keeps what was entered', function (strin
 })->with([
     [PaidWebsiteRefused::SUPPORT_SESSION, 3], [PaidWebsiteRefused::NOT_ALLOWED, 3], [PaidWebsiteRefused::OWNER_ONLY, 3], [PaidWebsiteRefused::NO_OWNER, 3],
     [PaidWebsiteRefused::CHECKOUT_OFF, 3], [PaidWebsiteRefused::WAITING, 3], [PaidWebsiteRefused::OVER_LIMIT, 3], [PaidWebsiteRefused::RUNNING, 3],
-    [PaidWebsiteRefused::DETAILS, 1], [PaidWebsiteRefused::ADDRESS_INVALID, 1], [PaidWebsiteRefused::ADDRESS_TAKEN, 1], [PaidWebsiteRefused::PLAN_NOT_ON_SALE, 2],
+    [PaidWebsiteRefused::DETAILS, 1], [PaidWebsiteRefused::ADDRESS_INVALID, 1], [PaidWebsiteRefused::ADDRESS_TAKEN, 1], [PaidWebsiteRefused::PLAN_NOT_ON_SALE, 2], [PaidWebsiteRefused::COMPOSITION, 2],
     [PaidWebsiteRefused::TOTAL_CHANGED, 3], [PaidWebsiteRefused::BUYER, 3], [PaidWebsiteRefused::UNAVAILABLE, 3], [PaidWebsiteRefused::ERROR, 3],
 ]);
 
@@ -317,7 +320,7 @@ it('keeps the browser from writing the step, the price or the order', function (
     $page = nwOpen($this->owner);
     nwIn(fn () => $page->set($property, $value));
 })->with([['step', 3], ['quote', ['amount' => 1]], ['quote.amount', 1], ['order', 'x'], ['refusal', 'error'], ['made', true], ['companyKnown', true], ['editing', true],
-    ['state', 'done'], ['buyerUnread', false], ['buyerSeen', 'x'], ['buyerSent', 'x'], ['orderUnread', false], ['addressTyped', true], ['website', 'x'], ['pressed', 'x'], ['ran', 'x'], ['plansOpen', true]])->throws(CannotUpdateLockedPropertyException::class);
+    ['state', 'done'], ['buyerUnread', false], ['buyerSeen', 'x'], ['buyerSent', 'x'], ['orderUnread', false], ['addressTyped', true], ['website', 'x'], ['pressed', 'x'], ['ran', 'x'], ['plansOpen', true], ['own', true], ['quote.features', ['feature.news' => 1]]])->throws(CannotUpdateLockedPropertyException::class);
 
 it('puts anything forged back in shape', function (): void {
     $page = nwOpen($this->owner);
@@ -723,7 +726,7 @@ it('holds no row number, and asks only while the page is looked at', function ()
             expect($page->get($p->getName()))->not->toBeInt()->not->toBe((string) $site);
         }
     }
-    expect(array_keys($page->get('quote')))->toBe(['plan', 'cycle', 'name', 'net', 'vat', 'amount', 'rate'])
+    expect(array_keys($page->get('quote')))->toBe(['plan', 'features', 'cycle', 'name', 'lines', 'net', 'vat', 'amount', 'rate'])
         ->and($page->html())->toContain('document.hidden')->toContain('navigator.onLine');
 });
 
@@ -811,4 +814,200 @@ it('keeps the order on the screen when a run that is not there is named', functi
     $page = nwOrdered($this->owner);
     $order = $page->get('order');
     nwIn(fn () => $page->set('run', (string) Str::ulid())->assertSet('order', $order)->assertSeeHtml('data-nw-standing="waiting"'));
+});
+
+/** The page on the plans, plan.biz picked. */
+function nwAtPlans(User $user): Testable
+{
+    $page = nwOpen($user);
+
+    return nwIn(fn (): Testable => $page->set('name', 'Chi nhánh Đà Nẵng')->call('next')->set('planCode', 'plan.biz')->assertSet('step', 2));
+}
+
+/** plan.biz without its projects: what the page asks for, and what that costs. */
+const NW_OWN = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1];
+
+function nwOwnTotal(): int
+{
+    return app(QuoteSiteComposition::class)->composition(NW_OWN)->totals['amount'];
+}
+
+/** The page on its last step with NW_OWN in place of plan.biz. */
+function nwOwnAtConfirm(User $user): Testable
+{
+    $page = nwAtPlans($user);
+
+    return nwIn(fn (): Testable => $page->set('choice.feature:proj', 0)->assertSet('own', true)->call('next')->assertSet('step', 3)
+        ->set('company', true)->set('companyName', 'Công ty TNHH An Vinh')->set('companyTax', '0101234567')
+        ->set('companyAddress', 'Số 1 Tràng Tiền, Hà Nội')->set('companyEmail', 'ketoan@anvinh.test'));
+}
+
+it('starts from the features of the plan picked, and of the next one picked', function (): void {
+    nwOnSale('ind', 'lpk');
+    $page = nwAtPlans($this->owner);
+    $of = fn (string $plan): array => array_filter($page->get('choice'));
+    $offer = nwIn(fn (): CustomPlanOffer => CustomPlanOffer::read('vi'));
+    $form = fn (string $plan): array => collect($offer->startFrom($plan))->mapWithKeys(fn (int $n, string $code): array => [str_replace('.', ':', $code) => $n])->all();
+
+    expect($of('plan.biz'))->toEqualCanonicalizing($form('plan.biz'))->and($page->get('own'))->toBeFalse();
+    nwIn(fn () => $page->assertSee('Tùy chỉnh gói')->assertSee('Đúng gói «Website doanh nghiệp, tổ chức»')->assertSee('từ ngôn ngữ thứ hai')->assertDontSee('Về đúng gói'));
+
+    // a plan picked together with a tick, whichever comes first, starts from that plan
+    nwIn(fn () => $page->update(updates: ['choice.feature:lang' => 2, 'planCode' => 'plan.ind'])->assertSet('own', false));
+    expect($of('plan.ind'))->toEqual($form('plan.ind'));
+    nwIn(fn () => $page->update(updates: ['planCode' => 'plan.biz', 'choice.feature:lang' => 2])->assertSet('own', false));
+    expect($of('plan.biz'))->toEqual($form('plan.biz'));
+});
+
+it('prices what is added or left out, and goes back to the plan', function (): void {
+    $page = nwAtPlans($this->owner);
+    $quote = nwIn(fn (): array => CustomPlanOffer::read('vi')->quote(NW_OWN));
+    nwIn(fn () => $page->set('choice.feature:proj', 0)->assertSet('own', true)->assertSee('Giá gói tùy chỉnh')
+        ->assertSee(OrderText::inline($quote['figures']['price']))->assertSee(OrderText::inline($quote['figures']['retail']))->assertSee('−'.OrderText::inline($quote['figures']['saved']))
+        ->assertSee('Đang giảm 5% vì bạn chọn 2 việc.')->assertSee('Chọn thêm 1 việc nữa để được giảm 8%.')
+        ->assertSee('Rẻ hơn '.OrderText::inline($quote['tip']['saved']).' mà còn có thêm'));
+    expect($page->viewData('foot'))->toBe('Gói tùy chỉnh · '.OrderText::inline($quote['figures']['price']).'/tháng');
+
+    nwIn(fn () => $page->call('asPlan')->assertSet('own', false)->assertSet('choice.feature:proj', 1)->assertDontSee('Về đúng gói')->assertDispatched('nw-focus', at: '[data-nw-custom]'));
+    expect($page->viewData('foot'))->toContain('Website doanh nghiệp, tổ chức');
+});
+
+it('takes the features of the tip, and is then the ready plan that has them', function (): void {
+    nwOnSale('ind');
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('planCode', 'plan.ind')->set('choice', ['feature:intro' => 1, 'feature:news' => 1, 'feature:svc' => 1])->assertSet('own', true)
+        ->call('takeTip')->assertSet('own', false)->assertSet('planCode', 'plan.biz')->assertDontSee('Lấy thêm các việc này')
+        ->call('next')->assertSet('quote.plan', 'plan.biz')->assertSet('quote.features', []));
+});
+
+it('takes no year with a plan of the customer’s own, says that it changed it, and offers it again with the plan', function (): void {
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('cycle', 'yearly')->assertSee('Trả năm · tính')->set('choice.feature:proj', 0)
+        ->assertSet('cycle', 'monthly')->assertSee('đã chuyển từ trả năm sang trả hằng tháng')->assertDontSee('Trả năm · tính')
+        ->set('cycle', 'yearly')->assertSet('cycle', 'monthly')->call('next')->assertSet('quote.cycle', 'monthly')
+        ->call('back')->call('asPlan')->assertSee('Trả năm · tính'));
+});
+
+it('turns a one-page plan into a website of several pages when a feature needs them', function (): void {
+    nwOnSale('lpk');
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('planCode', 'plan.lpk')->assertSee('Gói một trang.')->assertSee('cần website nhiều trang')->assertDontSeeHtml('data-nw-feature="feature:pg10"')
+        ->set('choice.feature:news', 1)->assertSee('đã chuyển loại website')->assertDontSee('Gói một trang.')->assertSeeHtml('data-nw-feature="feature:pg10"'));
+    expect(array_filter($page->get('choice')))->toEqual(['feature:intro' => 1, 'feature:news' => 1]);
+});
+
+it('orders the plan put together at the total shown, and names it until it is paid', function (): void {
+    $page = nwOwnAtConfirm($this->owner);
+    $quote = $page->get('quote');
+    expect($quote['amount'])->toBe(nwOwnTotal())->and($quote['name'])->toBe('Gói tùy chỉnh')->and($quote['plan'])->toBe('');
+    // the features one by one, less the reduction, are the price before tax
+    $sum = array_sum(array_map(fn (array $line): int => (str_starts_with($line[1], '−') ? -1 : 1) * (int) preg_replace('/\D/', '', $line[1]), $quote['lines']));
+    expect($sum)->toBe($quote['net']);
+    nwIn(fn () => $page->assertSee('Gói tùy chỉnh, bắt đầu từ «Website doanh nghiệp, tổ chức»')->assertSee('Tin tức')->assertSee('Giảm 5% khi chọn 2 việc')
+        ->assertSeeHtml('data-nw-total>'.OrderText::vnd($quote['amount']))->call('press')->assertSet('refusal', ''));
+
+    $job = nwJob();
+    expect($job->composition)->toBe(NW_OWN)->and($job->planCode)->toBe('')->and($job->cycle)->toBe('monthly')->and($job->shownVnd)->toBe($quote['amount']);
+    nwWork($page->get('run'));
+    nwIn(fn () => $page->call('look')->assertSee('Mua gói tùy chỉnh')->assertSee('Tin tức'));
+    expect((int) DB::table('billing_checkouts')->sole()->amount_vnd)->toBe($quote['amount']);
+});
+
+it('orders what the last step shows, whatever is ticked since', function (): void {
+    $page = nwOwnAtConfirm($this->owner);
+    nwIn(fn () => $page->set('choice', ['feature:intro' => 1, 'feature:lang' => 9])->set('planCode', 'plan.ind')->call('press')->assertSet('refusal', ''));
+    expect(nwJob()->composition)->toBe(NW_OWN)->and(nwJob()->shownVnd)->toBe($page->get('quote')['amount']);
+});
+
+it('shows the new price of a plan put together when it changed, and orders at it on the next press', function (): void {
+    $page = nwOwnAtConfirm($this->owner);
+    $seen = $page->get('quote')['amount'];
+    $news = DB::table('billing_items')->where('code', 'feature.news')->value('id');
+    DB::connection('pgsql_admin')->table('billing_item_prices')->insert(['item_id' => $news, 'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 300_000, 'apply_to' => 'renewal']);
+    CatalogSettings::bumpVersion();
+    nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::TOTAL_CHANGED)->assertSet('step', 3)->assertSee('Giá vừa thay đổi.'));
+    Queue::assertNothingPushed();
+    expect($page->get('quote')['amount'])->toBe(nwOwnTotal())->not->toBe($seen);
+
+    nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
+    expect(nwJob()->shownVnd)->toBe(nwOwnTotal());
+});
+
+it('puts forged features and numbers back in shape', function (mixed $choice, array $kept): void {
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('choice', $choice));
+    expect(array_filter($page->get('choice')))->toEqual($kept);
+})->with([
+    'more than the most' => [['feature:intro' => 1, 'feature:lang' => 999, 'feature:news' => 7], ['feature:intro' => 1, 'feature:lang' => 20, 'feature:news' => 1]],
+    'no such feature, no such number' => [['feature:intro' => 1, 'feature:news' => 1, 'x' => 1, 'plan:biz' => 1, 'feature:svc' => '1', 'feature:lang' => -3, 'feature:gb' => 1.5, 'feature:jobs' => ['x']], ['feature:intro' => 1, 'feature:news' => 1]],
+    'nothing of it' => ['x', ['feature:intro' => 1, 'feature:news' => 1, 'feature:proj' => 1, 'feature:svc' => 1]],
+]);
+
+it('refuses what cannot be bought at the features, in words, and goes no further', function (): void {
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('choice', ['feature:news' => 1])->assertSee('Mỗi gói website có đúng một nền website')->assertDontSee('Giá gói tùy chỉnh')
+        ->call('next')->assertSet('step', 2)->assertSet('quote', [])->assertDispatched('nw-focus', at: '[data-nw-notice]')->assertSeeHtml('data-nw-refusal="composition"'));
+    expect(substr_count($page->html(), 'data-nw-refusal='))->toBe(1);
+    nwIn(fn () => $page->call('asPlan')->assertSet('refusal', '')->call('next')->assertSet('step', 3));
+});
+
+it('comes back to the features when the plan put together was refused at the press', function (): void {
+    $page = nwOwnAtConfirm($this->owner);
+    DB::connection('pgsql_admin')->table('billing_items')->where('code', 'feature.news')->update(['is_sold' => false]);
+    CatalogSettings::bumpVersion();
+    nwIn(fn () => $page->call('press')->assertSet('step', 2)->assertSet('refusal', PaidWebsiteRefused::COMPOSITION)->assertSet('own', true)
+        ->assertSee(__('provisioning.paid_website.composition'))->assertSet('companyTax', '0101234567')->assertDispatched('nw-focus', at: '[data-nw-notice]'));
+    Queue::assertNothingPushed();
+});
+
+it('is as without the features while no custom plan can be sold, and names no setting of the platform', function (Closure $without): void {
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('choice.feature:proj', 0)->assertSet('own', true));
+    $without();
+    CatalogSettings::bumpVersion();
+    nwIn(fn () => $page->call('next')->assertSet('step', 2)->assertSet('own', false)->assertSet('refusal', PaidWebsiteRefused::COMPOSITION)
+        ->assertSeeHtml('data-nw-notice')->assertDontSeeHtml('data-nw-block')->assertDontSee('chi phí')
+        ->call('next')->assertSet('quote.plan', 'plan.biz'));
+})->with([
+    'no custom plan' => [fn () => DB::connection('pgsql_admin')->table('billing_items')->where('is_composition', true)->delete()],
+    'no AI costing' => [fn () => DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'billing')->where('key', 'ai_costing')->delete()],
+]);
+
+it('says so of a plan on sale that cannot be customized', function (): void {
+    $item = DB::table('billing_items')->where('code', 'plan.biz')->value('id');
+    DB::connection('pgsql_admin')->table('billing_plan_items')->where('plan_item_id', $item)->delete();
+    CatalogSettings::bumpVersion();
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->assertSeeHtml('data-nw-fixed')->assertDontSeeHtml('data-nw-feature=')->set('choice.feature:news', 1)->assertSet('own', false));
+});
+
+it('keeps no cost and no catalog in what the browser holds, and asks no more queries for more features', function (): void {
+    $count = function (): int {
+        $page = nwAtPlans($this->owner);
+        nwIn(fn () => $page->set('choice.feature:proj', 0));
+
+        return nwIn(function () use ($page): int {
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            $page->set('choice.feature:lang', 1);
+            $n = count(DB::getQueryLog());
+            DB::disableQueryLog();
+            expect(json_encode($page->snapshot))->not->toContain('cost')->not->toContain('floor')
+                ->and(strip_tags($page->html()))->not->toContain('feature.')->not->toContain('feature:');
+
+            return $n;
+        });
+    };
+    $few = $count();
+    DB::connection('pgsql_admin')->table('billing_items')->where('kind', 'feature')->update(['is_coming_soon' => false, 'is_sold' => true]);
+    CatalogSettings::bumpVersion();
+    expect($count())->toBe($few);
+});
+
+it('waits for the price before going on, and keeps the keyboard on a button at its limit', function (): void {
+    $page = nwAtPlans($this->owner);
+    $html = $page->html();
+    expect($html)->toContain('x-bind:disabled="waits"')->toContain('this.price(500)')
+        ->and(preg_match('/<button[^>]*aria-label="Bớt: Thêm ngôn ngữ"[^>]*>/u', $html, $less))->toBe(1)
+        ->and($less[0])->toContain('aria-disabled="true"')->not->toMatch('/\sdisabled[\s>=]/');
 });

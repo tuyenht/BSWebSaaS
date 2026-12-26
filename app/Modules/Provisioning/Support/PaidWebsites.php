@@ -156,6 +156,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             // website was made to be paid for, never was, and is not stopped by staff
             renewable: ! self::isOpen($waiting) && CheckoutSwitch::enabled() && $site['address'] !== null
                 && DomainName::isPlatformSubdomain($site['address']) && $this->unpaid($this->customer()['id'], $site['address']) === $site['ulid'],
+            title: $o['title'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
         );
     }

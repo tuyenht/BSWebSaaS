@@ -38,7 +38,7 @@
             @endif
             <dl class="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-body">
                 <dt class="text-text-muted">{{ __('admin.nw.code') }}</dt><dd class="m-0 font-mono font-semibold text-text-strong">{{ $due->code }}</dd>
-                <dt class="text-text-muted">{{ __('admin.nw.buys') }}</dt><dd class="m-0 font-semibold text-text-strong [overflow-wrap:anywhere]">{{ implode(', ', $due->labels) }}</dd>
+                <dt class="text-text-muted">{{ __('admin.nw.buys') }}</dt><dd class="m-0 font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $due->title }}@if (count($due->labels) > 1)<br><span class="text-small font-normal text-text-muted">{{ implode(', ', $due->labels) }}</span>@endif</dd>
                 @if ($transfer === [])
                     <dt class="text-text-muted">{{ __('admin.bl.to.amount') }}</dt><dd class="m-0 whitespace-nowrap font-semibold tabular-nums text-text-strong" data-nw-amount>{{ OrderText::vnd($due->amountVnd) }}</dd>
                 @endif

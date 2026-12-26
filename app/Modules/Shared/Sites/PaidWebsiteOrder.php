@@ -23,6 +23,7 @@ final readonly class PaidWebsiteOrder
      * @param  CarbonImmutable|null  $lateUntil  the end of the days a transfer sent in time still counts
      * @param  bool  $renewable  a new order for this same website is taken now, in place of this one
      * @param  list<string>  $labels  what is bought, line by line
+     * @param  string  $title  what the order buys, in one line, as the website's own page of it says it
      */
     public function __construct(
         public string $website,
@@ -41,6 +42,7 @@ final readonly class PaidWebsiteOrder
         public string $standing,
         public ?CarbonImmutable $lateUntil,
         public bool $renewable,
+        public string $title,
         public ?TransferInstructions $transfer = null,
         public ?string $qrText = null,
         public ?string $qrSvg = null,

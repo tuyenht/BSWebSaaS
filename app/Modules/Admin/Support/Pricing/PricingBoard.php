@@ -89,9 +89,15 @@ final readonly class PricingBoard
      */
     public static function unit(array $item): ?string
     {
-        $unit = $item['kind'] === 'feature' && ! $item['everywhere'] ? (self::UNITS[$item['code']] ?? ($item['tiers'] === [] ? null : 'other')) : null;
+        $counted = $item['kind'] === 'feature' && ! $item['everywhere'] && (isset(self::UNITS[$item['code']]) || $item['tiers'] !== []);
 
-        return $unit === null ? null : Cast::string(__('admin.pricing_unit_'.$unit));
+        return $counted ? self::unitWord($item['code']) : null;
+    }
+
+    /** The word for one unit of feature $code, which is sold by the unit. */
+    public static function unitWord(string $code): string
+    {
+        return Cast::string(__('admin.pricing_unit_'.(self::UNITS[mb_strtolower($code)] ?? 'other')));
     }
 
     public function canView(mixed $user): bool

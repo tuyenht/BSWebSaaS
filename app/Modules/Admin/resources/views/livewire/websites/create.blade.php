@@ -10,7 +10,32 @@
     $form = $mode === 'form';
 @endphp
 <div class="@container/nw mx-auto flex w-full max-w-[70rem] min-w-0 flex-col gap-4" data-nw-mode="{{ $mode }}"
-     x-data="{ go(at) { setTimeout(() => { const t = $el.querySelector(at); t?.focus(); t?.scrollIntoView({ block: 'nearest' }); }, 30); } }"
+     x-data="{
+         go(at) { setTimeout(() => { const t = $el.querySelector(at); t?.focus(); t?.scrollIntoView({ block: 'nearest' }); }, 30); },
+         {{-- what is ticked shows at once and is sent once the customer pauses; until its price is back, nobody goes on --}}
+         waits: false,
+         timer: null,
+         held(key) { return this.$wire.choice?.[key] ?? 0 },
+         step(el, by) {
+             const of = el.closest('[data-nw-feature]').dataset, n = this.held(of.nwFeature) + by;
+             if (n < 0 || n > Number(of.max)) { return }
+             this.tick(el, n);
+             this.$refs.count.textContent = of.name + ': ' + n;
+         },
+         tick(el, n) {
+             this.$wire.choice = { ...this.$wire.choice, [el.closest('[data-nw-feature]').dataset.nwFeature]: n };
+             this.waits = true;
+             this.price(500);
+         },
+         price(after) {
+             clearTimeout(this.timer);
+             const mine = this.timer = setTimeout(() => this.$wire.$refresh().then(
+                 () => { if (mine === this.timer) { this.waits = false } },
+                 () => { if (mine === this.timer) { this.price(4000) } },
+             ), after);
+         },
+         destroy() { clearTimeout(this.timer) },
+     }"
      x-on:nw-focus.window="go($event.detail.at)">
     <div class="min-w-0">
         <h1 class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.nw.title') }}</h1>
@@ -111,8 +136,9 @@
 
         <div class="{{ $card }} relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 p-4">
             {{-- read out by the live line, which holds the same words --}}
-            <span class="min-w-0 text-small text-text-muted [overflow-wrap:anywhere]" aria-hidden="true">@foreach (explode(' · ', $foot) as $part)@if (! $loop->first) · @endif<span @class(['whitespace-nowrap' => ! $loop->first])>{{ $part }}</span>@endforeach</span>
-            <x-bs-admin::sr-live>{{ $foot }}</x-bs-admin::sr-live>
+            <span class="min-w-0 text-small text-text-muted [overflow-wrap:anywhere]" aria-hidden="true" x-show="! waits">@foreach (explode(' · ', $foot) as $part)@if (! $loop->first) · @endif<span @class(['whitespace-nowrap' => ! $loop->first])>{{ $part }}</span>@endforeach</span>
+            <span class="text-small text-text-muted" x-show="waits" style="display: none">{{ __('admin.nw.own_counting') }}</span>
+            <x-bs-admin::sr-live>{{ $custom !== null && $custom['own'] ? $custom['live'] : $foot }}</x-bs-admin::sr-live>
             <div class="flex flex-wrap gap-2">
                 @if ($step > 1)
                     <x-bs-admin::button variant="outline" color="secondary" wire:click="back" wire:loading.attr="disabled" wire:target="press"><x-bs-admin::icon name="ri-arrow-left" class="size-ic shrink-0" /> {{ __('admin.back') }}</x-bs-admin::button>
@@ -121,7 +147,7 @@
                 @if ($step === 3)
                     <x-bs-admin::button color="primary" wire:click="press" wire:loading.attr="disabled" wire:target="press,back" data-nw-press>{{ __('admin.nw.press') }}</x-bs-admin::button>
                 @else
-                    <x-bs-admin::button color="primary" wire:click="next" wire:loading.attr="disabled" wire:target="next,back">{{ __($step === 1 ? 'admin.nw.next_plan' : 'admin.nw.next') }} <x-bs-admin::icon name="ri-arrow-right" class="size-ic shrink-0" /></x-bs-admin::button>
+                    <x-bs-admin::button color="primary" wire:click="next" x-bind:disabled="waits" wire:loading.attr="disabled" wire:target="next,back,planCode,cycle,asPlan,takeTip" data-nw-next>{{ __($step === 1 ? 'admin.nw.next_plan' : 'admin.nw.next') }} <x-bs-admin::icon name="ri-arrow-right" class="size-ic shrink-0" /></x-bs-admin::button>
                 @endif
             </div>
         </div>
