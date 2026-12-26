@@ -72,8 +72,11 @@ function svlMember(array $can = ['settings.manage', 'entries.view'], string $rol
     return $user;
 }
 
-/** One request, of $user when given: $do in website $site, nothing kept after it. */
-function svlOn(Closure $do, ?User $user = null, int $site = 1): mixed
+/**
+ * One request, of $user when given: $do in website $site, nothing kept after it. $during a job (another process on a
+ * server) what the job holds is left alone, so whatever the job remembers of before it still remembers.
+ */
+function svlOn(Closure $do, ?User $user = null, int $site = 1, bool $during = false): mixed
 {
     try {
         return app(Tenancy::class)->enter($site, static function () use ($do, $user): mixed {
@@ -83,8 +86,10 @@ function svlOn(Closure $do, ?User $user = null, int $site = 1): mixed
         });
     } finally {
         auth()->logout();
-        app(TeamContext::class)->forget();
-        app()->forgetScopedInstances();
+        if (! $during) {
+            app(TeamContext::class)->forget();
+            app()->forgetScopedInstances();
+        }
     }
 }
 
@@ -345,7 +350,7 @@ it('writes nothing for a run that ended while the AI was asked, and records what
     $job = svlJob();
     $seen = null;
     $this->learner->during = function () use ($meanwhile, $run, $post, &$seen): void {
-        svlOn(fn () => $meanwhile($run, $post), $this->user);
+        svlOn(fn () => $meanwhile($run, $post), $this->user, during: true);
         $seen = svlRow();
     };
     svlRun($job);
@@ -368,7 +373,7 @@ it('writes nothing for a run that ended while the AI was asked, and records what
 it('loses neither what a person saves during the call nor what it learned', function (): void {
     $post = svlPost('Bài một');
     svlLearn($this->user, [$post]);
-    $this->learner->during = fn () => svlOn(fn () => app(SetWebsiteVoice::class)->handle(false, ['Câu ngắn.']), $this->user);
+    $this->learner->during = fn () => svlOn(fn () => app(SetWebsiteVoice::class)->handle(false, ['Câu ngắn.']), $this->user, during: true);
     svlRun(svlJob());
 
     expect(svlRow())->toMatchArray(['on' => false, 'notes' => ['Câu ngắn.'], 'from' => [$post], 'made_by' => $this->user->id])
@@ -412,7 +417,7 @@ it('learns from the posts that are left when one was taken down', function (): v
 
 it('keeps nothing of an answer when the right went away during the call', function (): void {
     svlLearn($this->user, [svlPost('Bài một')]);
-    $this->learner->during = fn () => svlOn(fn () => $this->user->fresh()->syncRoles([]));
+    $this->learner->during = fn () => svlOn(fn () => $this->user->fresh()->syncRoles([]), during: true);
     svlRun(svlJob());
 
     expect(svlRow())->not->toHaveKey('learned')
