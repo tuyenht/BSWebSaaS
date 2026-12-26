@@ -137,6 +137,10 @@ branch t-unknown; w weird/thing.txt x; w app/Modules/X/Foo.php '<?php // 2'; git
 branch t-sched; w routes/console.php "<?php
 Schedule::command('audit:months')->daily();
 Schedule::command('x:new')->daily();"; git -C "$SRC" add -A && gitc -m sched; SCHED=$(git -C "$SRC" rev-parse HEAD)
+branch t-sched2; w routes/console.php "<?php
+Schedule::command('audit:months')->daily();
+Schedule::command('xa')->daily();
+Schedule::command('x:b')->daily();"; git -C "$SRC" add -A && gitc -m sched2; SCHED2=$(git -C "$SRC" rev-parse HEAD)
 branch t-env; w config/app.php "<?php return ['name' => env('APP_NAME', 'x'), 'k' => env('NEW_KEY', 'd')];"; git -C "$SRC" add -A && gitc -m env; ENVK=$(git -C "$SRC" rev-parse HEAD)
 branch t-env2; w config/app.php "<?php return ['name' => env('APP_NAME', 'x'), 'k' => env('A_NEW', 'd'), 'l' => env('AZ_NEW', 'd')];"; git -C "$SRC" add -A && gitc -m env2; ENVK2=$(git -C "$SRC" rev-parse HEAD)
 branch t-worker; w deploy/media-worker/src/index.js "export default {};"; git -C "$SRC" add -A && gitc -m worker; WORKER=$(git -C "$SRC" rev-parse HEAD)
@@ -579,6 +583,10 @@ ok '[ "$RC" = 0 ] && says "===== XONG" && says "OK   migration mới nhất đã
 echo "== a migration that drops or changes a snapshot line needs SCHEMA_REMOVED_OK (or its reason) before anything runs"
 SH_REL=('DECLARED=(migration)' 'MIGRATIONS=(2400_01_01_000000_relax)' 'declare -gA MIG_OK=([2400_01_01_000000_relax]="test")')
 shplan() { ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?; }
+fresh "$FULL"; shplan
+ok '[ "$RC" = 0 ] && ! grep -q "không có PGB_SKIP" "$PLAN"' "an index file with PGB_SKIP keeps no job waiting"
+release 'PGB_SKIP=()'; shplan
+ok '[ "$RC" = 0 ] && grep -q "LƯU Ý 2100_01_01_000100_add_idx tạo chỉ mục CONCURRENTLY và không có PGB_SKIP" "$PLAN" && ! grep -q "LƯU Ý 2100_01_01_000000_add_col" "$PLAN"' "the plan warns of an index file that would hold the queue while it builds"
 fresh "$SHRINK"; release "${SH_REL[@]}"; shplan
 ok '[ "$RC" = 1 ] && grep -q "SCHEMA_REMOVED_OK trống" "$PLAN" && grep -q "2400_01_01_000000_relax" "$PLAN"' "a ->change() in up() with SCHEMA_REMOVED_OK empty stops the plan"
 release "${SH_REL[@]}"; launch
@@ -755,8 +763,8 @@ echo "== the lists compared are sorted one way, whatever the language of the mac
 if locale -a 2>/dev/null | grep -ixE 'en_US\.utf-?8' >/dev/null; then
     fresh "$ENVK2"; release 'ENV_DEFAULT_OK=(A_NEW)'; ( export LC_ALL=en_US.UTF-8; shplan )
     ok 'grep -qE "code đọc: AZ_NEW A_NEW" "$PLAN" && grep -q "chưa có: AZ_NEW (" "$PLAN" && ! grep -q "comm:" "$PLAN"' "the plan under en_US names the one new setting that is not accepted"
-    eval "$(sed -n '/^sched_names()/,/^}/p' "$SRC/scripts/deploy/deploy.sh")"
-    ok '[ "$(printf "artisan xa\nartisan x:b\n" | ( export LC_ALL=en_US.UTF-8; sched_names ) | paste -sd" " -)" = "x:b xa" ]' "the scheduled jobs are listed in the order they are compared in"
+    fresh "$SCHED2"; release 'DECLARED=(schedule)' 'SCHEDULE_ADDED=(xa x:b)'; ( export LC_ALL=en_US.UTF-8; launch; exit "$RC" ); RC=$?
+    ok '[ "$RC" = 0 ]' "a run under en_US compares the scheduled jobs in one order"
 else echo "  (no en_US here: not checked)"
 fi
 
@@ -772,6 +780,13 @@ ok '[ "$(calls "restart -t 2 fake_deploy_pgbouncer")" -ge 1 ] && [ "$(calls "doc
 rm -f "$FAKE/fail-2100_01_01_000000_add_col"; launch 4
 ok '[ "$RC" = 0 ] && head_is "$FULL"' "resume at step 4 finishes"
 ok '[ "$(calls "MIGRATED 2100_01_01_000000_add_col")" = 1 ]' "each migration ran once"
+
+echo "== a column migration already recorded when step 4 is resumed (the run was killed before its mark)"
+fresh "$FULL"; touch "$FAKE/fail-2100_01_01_000100_add_idx"; launch
+rm -f "$FAKE/fail-2100_01_01_000100_add_idx" "$RUNS/${OLD:0:7}-${FULL:0:8}/mig-2100_01_01_000000_add_col"; touch "$FAKE/fail-stop-horizon"; launch 4
+ok '[ "$RC" = 1 ] && says "đã được ghi" && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 2 ] && [ "$(line_of "restart -t 2 fake_deploy_pgbouncer" 2)" -lt "$(line_of "docker start fake_deploy_horizon" 2)" ]' "a stop while Horizon ends its jobs restarts PgBouncer, then starts Horizon"
+rm -f "$FAKE/fail-stop-horizon"; launch 4
+ok '[ "$RC" = 0 ] && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 4 ] && [ "$(calls "MIGRATED 2100_01_01_000000_add_col")" = 1 ]' "the next resume restarts PgBouncer for it once more and finishes"
 
 echo "== stop in step 6, resume at 6"
 fresh "$FULL"; served; touch "$FAKE/fail-build-once"; launch

@@ -675,7 +675,8 @@ s4() {
         stage "$m"
         pending ops_mig --path=/deploy-migrations --realpath
         if [ -z "$PENDING" ]; then
-            echo "$m đã được ghi (lần trước dừng sau khi chạy xong)"; [ "$r" = 0 ] || horizon_again pgb
+            echo "$m đã được ghi (lần trước dừng sau khi chạy xong)"
+            if [ "$r" != 0 ]; then SCHEMA=plans; horizon_again pgb; fi   # a stop in the wait restarts PgBouncer itself
         else
             expect "chờ chạy" "$PENDING" "$m"
             case " $(cat "$STATE/flags-$m") " in *" concurrent "*)
@@ -1072,6 +1073,12 @@ mode_plan() { # git only, on the dev repo; prod is never touched (docker/gh/ssh/
     if [ "${#MIGRATIONS[@]}" -gt 0 ]; then
         note "3 kiểm chỉ đọc: chờ = ${#MIGRATIONS[@]} tệp mới, idle in transaction, chụp cấu trúc bảng"
         note "4 migrate từng tệp (code cũ vẫn phục vụ; horizon dừng trong lúc chạy tệp có khởi động lại PgBouncer; tệp không khởi động lại PgBouncer không được đổi cột), rồi so cấu trúc bảng (bớt/đổi = đúng SCHEMA_REMOVED_OK), mọi trang của bước 0 như trước trên code cũ"
+        for m in "${MIGRATIONS[@]}"; do
+            [ -z "${PGB_SKIP[$m]:-}" ] || continue
+            case " ${FLAGS[$m]// /  } " in *" table "*" concurrent "*)   # two spaces: each pattern takes its own
+                echo "LƯU Ý $m tạo chỉ mục CONCURRENTLY và không có PGB_SKIP: việc nền, kể cả thư có mã đăng nhập, chờ tới khi nó chạy xong (tệp chỉ tạo chỉ mục thì ghi PGB_SKIP)" ;;
+            esac
+        done
     else note "3–4 không có migration (chỉ kiểm không còn chờ)"; fi
     note "5 giữ giao diện đã dịch sẵn cho worker cũ, đổi code + composer install · 6 pnpm install + build ($(wc -w <<< "$VITE") input), rồi đặt lại cạnh bản mới tệp CSS/JS của mọi bản build đã phục vụ trong $ASSET_KEEP_DAYS ngày (trang lưu ở Cloudflare hay tab đang mở vẫn đủ giao diện); build lỗi thì trả lại tệp và manifest đang phục vụ rồi dừng"
     note "7 dừng lịch chạy nền, optimize (trừ view),${ONEOFFS_PRE[*]:+ một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): ${ONEOFFS_PRE[*]},} view:clear, octane:reload, view:clear, $(if restart_needed_plan; then echo "dừng horizon (chờ việc đang chạy xong, tối đa $HORIZON_GRACE giây), khởi động lại PgBouncer, bật horizon, khởi động lại scheduler"; else echo "khởi động lại scheduler, dừng horizon (chờ việc đang chạy xong, tối đa $HORIZON_GRACE giây) rồi bật lại"; fi), view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare$(case " $CLASSES " in *" permission "*) echo ', rbac:sync rồi octane:reload và dừng, bật horizon lần nữa' ;; esac)$(case " $CLASSES " in *" sanitizer "*) echo ", resanitize ${RESANITIZE}" ;; esac)${ONEOFFS[*]:+, một lần: ${ONEOFFS[*]}}"

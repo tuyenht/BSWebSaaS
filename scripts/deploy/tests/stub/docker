@@ -98,7 +98,7 @@ case "$1" in
     restart)
         if [ -e "$FAKE/fail-pgbouncer-at-reload" ] && [ "${*: -1}" = fake_deploy_pgbouncer ] && grep -q "artisan octane:reload" "$FAKE/calls.log"; then rm -f "$FAKE/fail-pgbouncer-at-reload"; exit 1; fi
         [ ! -e "$FAKE/fail-restart" ] || exit 1; exit 0 ;;
-    stop) exit 0 ;;
+    stop) case "$*" in *"-t 100 "*horizon) [ ! -e "$FAKE/fail-stop-horizon" ] || exit 1 ;; esac; exit 0 ;;
     start) case "${*: -1}" in *horizon) [ ! -e "$FAKE/fail-start-horizon" ] || exit 1 ;; *) [ ! -e "$FAKE/fail-start" ] || exit 1 ;; esac; exit 0 ;;
     logs) n=${*: -1}; [ ! -e "$FAKE/logs-fail" ] || { echo "error from daemon"; exit 1; }; cat "$FAKE/logs-$n" 2>/dev/null; cat "$FAKE/logs-err-$n" >&2 2>/dev/null; exit 0 ;;
     compose) shift; compose_migrate "$@" ;;
