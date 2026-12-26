@@ -17,6 +17,7 @@ use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -295,7 +296,7 @@ final readonly class MailTemplateAiRun
         $texts['body'] = MailTemplateRenderer::exposeLinks($texts['body'], $links);
         $source['body'] = MailTemplateRenderer::exposeLinks($source['body'], $links);
         foreach ($sent as $field) {
-            if (self::marks($texts[$field]) !== self::marks($source[$field]) || preg_match('/[\p{L}\p{N}]/u', strip_tags($texts[$field])) !== 1) {
+            if (self::marks($texts[$field]) !== self::marks($source[$field]) || preg_match('/[\p{L}\p{N}]/u', PlainText::withoutTags($texts[$field])) !== 1) {
                 return null;
             }
         }
@@ -340,7 +341,7 @@ final readonly class MailTemplateAiRun
      */
     private static function marks(string $text): array
     {
-        $words = strip_tags($text);
+        $words = PlainText::withoutTags($text);
         preg_match_all('/\{[a-z][a-z0-9_]*\}/i', $words, $vars);
         $braces = (string) preg_replace(['/\{[a-z][a-z0-9_]*\}/i', '/[^{}]+/'], '', $words);
         preg_match_all('/\bhref="([^"]*)"/i', $text, $links);
