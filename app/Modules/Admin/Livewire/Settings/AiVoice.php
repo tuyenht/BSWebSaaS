@@ -37,8 +37,8 @@ use Livewire\Component;
  *
  * The form keeps what it read (`saved`) beside what it shows. Every draw takes over what somebody else changed
  * meanwhile, except in a part changed here: an act that would write over such a change is refused once, and says so.
- * The browser sets none of the properties; the ulids it names go through AiVoiceRuns::choose() before anything is
- * kept, and the page holds no title but those AiVoiceScreen gives this member.
+ * The browser sets none of the properties but the note being typed; the ulids it names go through
+ * AiVoiceRuns::choose() before anything is kept, and the page holds no title but those AiVoiceScreen gives this member.
  *
  * @phpstan-type Form array{on: bool, notes: list<string>, sources: list<string>}
  */
@@ -68,6 +68,9 @@ final class AiVoice extends Component
     /** The form was opened on a website that has no manner of writing yet. */
     #[Locked]
     public bool $writing = false;
+
+    /** A note being typed, not on the form yet: a change like the others, taken along by a save. */
+    public string $draft = '';
 
     /** What is wrong with the notes, as a sentence. */
     #[Locked]
@@ -121,6 +124,7 @@ final class AiVoice extends Component
             return false;
         }
         $this->notes[] = $text;
+        $this->draft = '';
 
         return true;
     }
@@ -144,6 +148,9 @@ final class AiVoice extends Component
 
     public function save(): bool
     {
+        if (PlainText::hasVisible($this->draft) && ! $this->addNote($this->draft) && $this->noteError !== '') {
+            return false;
+        }
         $refusal = $this->attempt(function (array $now): void {
             app(SetWebsiteVoice::class)->handle(
                 $this->on === $this->saved['on'] ? $now['on'] : $this->on,
@@ -298,7 +305,8 @@ final class AiVoice extends Component
             'usable' => $usable,
             'gone' => count($sources) - $usable,
             'chosen' => array_column(array_filter($sources, static fn (array $post): bool => $post['usable'] && $post['long']), 'ulid'),
-            'max' => ['notes' => AiSiteVoice::NOTES, 'chars' => AiSiteVoice::NOTE_CHARS, 'posts' => AiSiteVoice::SOURCES, 'words' => AiSiteVoice::SOURCE_WORDS],
+            'max' => ['notes' => AiSiteVoice::NOTES, 'chars' => AiSiteVoice::NOTE_CHARS, 'posts' => AiSiteVoice::SOURCES, 'words' => AiSiteVoice::SOURCE_WORDS, 'listed' => self::LISTED],
+            'sees' => Gate::allows('entries.view'),
         ]);
         $view->title(self::text('title'));
 
@@ -386,6 +394,7 @@ final class AiVoice extends Component
 
     private function load(): void
     {
+        $this->draft = '';
         $this->saved = $this->stored();
         ['on' => $this->on, 'notes' => $this->notes, 'sources' => $this->sources] = $this->saved;
     }
@@ -412,10 +421,10 @@ final class AiVoice extends Component
         return ['on' => $none || $on, 'notes' => $notes, 'sources' => $sources];
     }
 
-    /** How many things differ from what is stored: the switch, each note and each post added or taken out. */
+    /** How many things differ from what is stored: the switch, a note being typed, each note and each post added or taken out. */
     private function changes(): int
     {
-        $count = $this->on === $this->saved['on'] ? 0 : 1;
+        $count = ($this->on === $this->saved['on'] ? 0 : 1) + (PlainText::hasVisible($this->draft) ? 1 : 0);
         foreach ([[$this->notes, $this->saved['notes']], [$this->sources, $this->saved['sources']]] as [$now, $was]) {
             // the same ones in another order are one change
             $count += $now === $was ? 0 : max(1, count(array_diff($now, $was)) + count(array_diff($was, $now)));

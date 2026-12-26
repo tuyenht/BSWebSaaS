@@ -23,17 +23,19 @@
     $relearnOff = $off || $why !== null;
 @endphp
 <x-bs-admin::settings-shell active="ai-voice" card="none" :unsaved="$off ? 0 : $changes" :invalid="$noteError !== '' ? 1 : 0">
-    <div class="flex max-w-220 flex-col gap-4" data-unsaved-skip data-ai-voice x-data="{
-        draft: '', working: false, ask: null,
+    <div class="flex max-w-220 flex-col gap-4" data-ai-voice x-data="{
+        typed: '', working: false, ask: null,
         pk: false, mode: 'load', q: '', list: [], sel: [], more: false, full: false, none: false, moreBusy: false, err: '', sending: false, seq: 0,
         max: @js($max['posts']),
         at(...ids) { setTimeout(() => { for (const id of ids) { const el = document.getElementById(id); if (el) { el.focus(); return; } } }, 60); },
         async once(act) { if (this.working) { return; } this.working = true; try { return await act(); } finally { this.working = false; } },
+        get draft() { return $wire.draft ?? ''; },
         async notes() { if (! document.getElementById('sv-note')) { await $wire.write(); } this.at('sv-note'); },
         async add() {
-            const typed = this.draft;
-            if (typed.trim() === '') { return; }
-            await this.once(async () => { if (await $wire.addNote(typed) && this.draft === typed) { this.draft = ''; } });
+            const sent = this.typed = this.draft;
+            if (sent.trim() === '') { return; }
+            // the answer empties the field: what was typed on meanwhile is put back
+            await this.once(async () => { if (await $wire.addNote(sent) && this.typed !== sent) { $wire.draft = this.typed; } });
             document.getElementById('sv-note')?.focus();
         },
         async drop(el, kind, other, act) {
@@ -45,7 +47,13 @@
         async again() { await this.once(() => $wire.relearn()); },
         async halt(run) { await this.once(() => $wire.stop(run)); this.at('sv-relearn', 'sv-start'); },
         asks() { this.ask = { title: @js($say('delete_ask')), ok: @js($say('delete_ok')), danger: true }; },
-        async wipe() { this.ask = null; if (await this.once(() => $wire.delete())) { this.at('sv-start', 'sv-status'); } },
+        keep() { if (! this.working) { this.ask = null; } },
+        async wipe() {
+            if (this.working) { return; }
+            let gone = false;
+            try { gone = await this.once(() => $wire.delete()); } finally { this.ask = null; }
+            if (gone) { this.at('sv-start', 'sv-status'); }
+        },
         open() { this.sel = JSON.parse(this.$refs.chosen.dataset.chosen); this.q = ''; this.err = ''; this.pk = true; this.load(); },
         async load(after = '') {
             const my = ++this.seq, had = after === '' ? [] : this.list;
@@ -74,7 +82,7 @@
             if (! this.pk) { return ''; }
             if (this.mode === 'load') { return @js($say('pick_loading')); }
             if (this.mode === 'error') { return @js($say('pick_error')); }
-            if (this.none) { return @js($say('pick_none')); }
+            if (this.none) { return @js($say($sees ? 'pick_none' : 'pick_barred')); }
             if (this.list.length === 0) { return this.noHit; }
             return this.sel.length >= this.max ? @js($say('pick_full', ['max' => $max['posts']])) : this.count;
         },
@@ -150,9 +158,9 @@
                     @unless ($off)
                         <div class="flex flex-wrap gap-2">
                             {{-- Enter adds the note; while an input method composes a word it only ends the word --}}
-                            <input id="sv-note" type="text" x-model="draft" maxlength="{{ $max['chars'] }}" autocomplete="off" aria-label="{{ $say('note_new') }}" placeholder="{{ $say('note_ph') }}"
+                            <input id="sv-note" type="text" wire:model="draft" x-on:input="typed = $el.value" maxlength="{{ $max['chars'] }}" autocomplete="off" aria-label="{{ $say('note_new') }}" placeholder="{{ $say('note_ph') }}"
                                    aria-invalid="{{ $noteError !== '' ? 'true' : 'false' }}" aria-describedby="{{ $noteError !== '' ? 'sv-note-err ' : '' }}sv-notes-h sv-notes-n"
-                                   x-on:keydown.enter="if (! $event.isComposing) { $event.preventDefault(); add(); }"
+                                   x-on:keydown.enter="if (! $event.isComposing && $event.keyCode !== 229) { $event.preventDefault(); add(); }"
                                    class="field min-w-0 flex-1 basis-55 rounded-md border bg-surface px-2.5 text-text placeholder:text-placeholder {{ $noteError !== '' ? 'border-danger-text' : 'border-border-input' }}">
                             <x-bs-admin::button variant="outline" color="secondary" aria-disabled="true" x-bind:aria-disabled="draft.trim() === '' ? 'true' : 'false'" x-on:click="add()"><x-bs-admin::icon name="ri-add" class="size-ic" />{{ $say('note_add') }}</x-bs-admin::button>
                         </div>
@@ -179,7 +187,7 @@
                                 <li wire:key="sv-s-{{ $post['ulid'] }}" data-sv-source="{{ $post['usable'] ? 'usable' : 'gone' }}" @class([$row, 'border-border' => $post['usable'], 'border-dashed border-border-strong bg-warning/10' => ! $post['usable']])>
                                     <x-bs-admin::icon :name="$post['usable'] ? 'ri-file-text' : 'ri-error-warning'" class="size-ic shrink-0 {{ $post['usable'] ? 'text-text-muted' : 'text-warning-text' }}" />
                                     <span class="flex min-w-0 flex-1 flex-col leading-normal [overflow-wrap:anywhere]">
-                                        <span class="text-body {{ $post['usable'] ? 'text-text-strong' : 'text-text-muted' }}">{{ $post['title'] }}@unless ($post['usable']) <x-bs-admin::badge color="warning">{{ $say('source_unusable') }}</x-bs-admin::badge>@endunless</span>
+                                        <span class="text-body {{ $post['usable'] ? 'text-text-strong' : 'text-text-muted' }}">{{ $post['title'] }}@if ($sees && ! $post['usable']) <x-bs-admin::badge color="warning">{{ $say('source_unusable') }}</x-bs-admin::badge>@endif</span>
                                         <span class="text-caption text-text-muted">{{ $post['meta'] }}</span>
                                     </span>
                                     @unless ($off)
@@ -190,7 +198,7 @@
                             @endforeach
                         </ul>
                     @endif
-                    @if ($gone > 0 && ! $off)
+                    @if ($gone > 0 && $sees && ! $off)
                         <x-bs-admin::alert color="warning" role="none" icon="ri-error-warning">{{ $usable > 0 ? $say('gone_note', ['n' => $gone, 'left' => $usable]) : $say('gone_note_all', ['n' => $gone]) }}</x-bs-admin::alert>
                     @endif
                     @unless ($off)
@@ -219,7 +227,7 @@
         @endif
 
         <div wire:key="sv-ask">
-            <x-bs-admin::confirm-dialog state="ask" confirm="wipe()" cancel="ask = null" :cancel-label="$say('delete_keep')">
+            <x-bs-admin::confirm-dialog state="ask" confirm="wipe()" cancel="keep()" busy="working" :cancel-label="$say('delete_keep')">
                 <x-bs-admin::confirm-line>{{ $say('delete_lines') }}</x-bs-admin::confirm-line>
             </x-bs-admin::confirm-dialog>
         </div>
@@ -255,8 +263,8 @@
                         <template x-if="mode === 'list' && none">
                             <div class="flex flex-col items-center gap-2 px-3 py-6 text-center text-body leading-relaxed text-text-muted">
                                 <x-bs-admin::icon name="ri-file-search" class="size-[calc(1.5rem+var(--user-text-boost))]" />
-                                <b class="text-text-strong">{{ $say('pick_none') }}</b>
-                                <span class="max-w-100">{{ $say('pick_none_text', ['words' => $max['words']]) }}</span>
+                                <b class="text-text-strong">{{ $say($sees ? 'pick_none' : 'pick_barred') }}</b>
+                                <span class="max-w-100">{{ $say($sees ? 'pick_none_text' : 'pick_barred_text', ['words' => $max['words']]) }}</span>
                                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="pk = false; notes()"><x-bs-admin::icon name="ri-sticky-note" class="size-ic" />{{ $say('write_notes') }}</x-bs-admin::button>
                             </div>
                         </template>
@@ -285,12 +293,12 @@
                                 <template x-if="more">
                                     <x-bs-admin::button variant="outline" color="secondary" class="my-1.5 self-center" x-bind:aria-disabled="moreBusy ? 'true' : 'false'" x-on:click="if (! moreBusy) { load(list[list.length - 1].ulid); }"><x-bs-admin::icon name="ri-arrow-down" class="size-ic" />{{ $say('pick_more') }}</x-bs-admin::button>
                                 </template>
-                                <template x-if="full"><p class="m-0 px-2 py-2 text-caption text-text-muted">{{ $say('pick_capped', ['max' => \App\Modules\Admin\Livewire\Settings\AiVoice::LISTED]) }}</p></template>
+                                <template x-if="full"><p class="m-0 px-2 py-2 text-caption text-text-muted" x-text="q.trim() === '' ? @js($say('pick_capped', ['max' => $max['listed']])) : @js($say('pick_capped_q', ['max' => $max['listed']]))"></p></template>
                             </div>
                         </template>
                     </div>
                     <x-slot:footer>
-                        <span class="min-w-0 flex-1 basis-40 self-center text-caption text-text-muted" x-text="mode === 'list' ? count : ''"></span>
+                        <span class="min-w-0 text-caption text-text-muted min-[600px]:flex-1 min-[600px]:basis-40 min-[600px]:self-center" x-text="mode === 'list' ? count : ''"></span>
                         <x-bs-admin::button variant="outline" color="secondary" x-on:click="pk = false">{{ __('admin.cancel') }}</x-bs-admin::button>
                         <x-bs-admin::button x-bind:aria-disabled="sel.length === 0 || sending ? 'true' : 'false'" x-bind:aria-busy="sending ? 'true' : 'false'" x-on:click="take()"><x-bs-admin::icon name="ri-check" class="size-ic" /><span x-text="sel.length === 0 ? @js($say('pick_use_none')) : @js($say('pick_use')).replace(':n', sel.length)">{{ $say('pick_use_none') }}</span></x-bs-admin::button>
                     </x-slot:footer>

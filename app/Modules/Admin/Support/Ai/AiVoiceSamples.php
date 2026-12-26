@@ -48,7 +48,7 @@ use Illuminate\Support\Str;
  *
  * @phpstan-type Choice array{ulid: string, title: string, near: bool}
  * @phpstan-type Post array{ulid: string, title: string, words: int, at: string, text: string}
- * @phpstan-type Gone array{reason: 'taken_off'|'deleted'|'closed', title: string}
+ * @phpstan-type Gone array{reason: 'taken_off'|'deleted'|'closed'|'unseen', title: string}
  */
 final readonly class AiVoiceSamples
 {
@@ -192,9 +192,9 @@ final readonly class AiVoiceSamples
     }
 
     /**
-     * Why those of $ulids (AiSiteVoice::SOURCES at most) that may not be learned from may not, by ulid: `closed`, the
-     * member may not open it where it is now; `deleted`, also for one this website does not have; else `taken_off`. The
-     * title is '' unless the member sees that post in the list of posts, or, deleted, in its Trash.
+     * Why those of $ulids (AiSiteVoice::SOURCES at most) that may not be learned from may not, by ulid: `unseen`, the
+     * member may see no posts at all; `closed`, they may not open it where it is now; `deleted`, also for one this
+     * website does not have; else `taken_off`. The title is '' unless the member sees that post in the list of posts, or, deleted, in its Trash.
      *
      * @param  list<string>  $ulids
      * @return array<string, Gone>
@@ -206,7 +206,7 @@ final readonly class AiVoiceSamples
             return [];
         }
         if (! $user->can('entries.view')) {
-            return array_fill_keys($names, ['reason' => 'closed', 'title' => '']);
+            return array_fill_keys($names, ['reason' => 'unseen', 'title' => '']);
         }
         $gone = array_fill_keys($names, ['reason' => 'deleted', 'title' => '']);
         $closed = $this->closed($user);

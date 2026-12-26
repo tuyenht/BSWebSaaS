@@ -272,6 +272,47 @@ it('keeps everything typed when the save is refused, and says why at the notes',
     expect(svsRow())->toMatchArray(['on' => false, 'notes' => ['Câu ngắn.']]);
 });
 
+it('counts a note still being typed as a change, and takes it along with a save', function (): void {
+    svsStore(['notes' => ['Câu ngắn.']]);
+    svsScreen($this->user, function (Testable $lw): void {
+        $lw->set('draft', '   ')->assertViewHas('changes', 0)->set('draft', 'Xưng «chúng tôi».')->assertViewHas('changes', 1);
+        $lw->call('save')->assertReturned(true)->assertSet('draft', '')->assertViewHas('changes', 0);
+        expect(svsNow()['notes'])->toBe(['Câu ngắn.', 'Xưng «chúng tôi».']);
+
+        // one the form cannot take holds the save, and stays in the field
+        $lw->set('draft', $long = str_repeat('ă', 121))->call('toggle')->call('save')->assertReturned(false)
+            ->assertSee('Mỗi ghi chú tối đa 120 ký tự')->assertSet('draft', $long);
+        expect(svsNow()['on'])->toBeTrue();
+
+        // one that is there already adds nothing
+        $lw->set('draft', 'Câu ngắn.')->call('save')->assertReturned(true)->assertSet('draft', '')->assertCount('notes', 2);
+        $lw->set('draft', 'Nữa.')->call('resetChanges')->assertSet('draft', '')->assertViewHas('changes', 0);
+        $lw->set('draft', 'Nữa.')->call('addNote', 'Nữa.')->assertReturned(true)->assertSet('draft', '')->assertViewHas('changes', 1);
+    });
+    expect(svsRow())->toMatchArray(['on' => false, 'notes' => ['Câu ngắn.', 'Xưng «chúng tôi».']]);
+});
+
+it('switches the voice on with a learning where nothing could be followed yet, and only there', function (array $row, bool $on): void {
+    $post = svsPost('Bài một');
+    svsStore(['on' => false, ...$row]);
+    svsScreen($this->user, function (Testable $lw) use ($post, $on): void {
+        $lw->call('usePosts', [$post])->assertReturned('')->assertSet('on', $on);
+    });
+    expect(svsRow()['on'])->toBe($on);
+})->with(['nothing yet' => [['notes' => []], true], 'notes, switched off' => [['notes' => ['Câu ngắn.']], false]]);
+
+it('says to a member who may not see posts that this is why there are none', function (): void {
+    $post = svsPost('Bài một');
+    svsStore(['from' => [$post], 'learned' => svsLearned()]);
+    $only = svsMember(['settings.manage'], 'settings-svs');
+    svsScreen($only, function (Testable $lw): void {
+        $lw->assertSee('Bạn chưa có quyền xem bài viết nên không mở được bài này.')->assertDontSee('Bài một')
+            ->assertDontSee('không còn dùng được')->assertDontSee('Không còn dùng được')->assertDontSee('mục bạn không mở được')
+            ->assertSee('Cần quyền xem bài viết để chọn bài nguồn')->assertDontSee('Chưa có bài nào đủ dài để học');
+    });
+    svsScreen($this->user, fn (Testable $lw) => $lw->assertSee('Chưa có bài nào đủ dài để học')->assertDontSee('Cần quyền xem bài viết để chọn bài nguồn'));
+});
+
 it('takes a source out as an unsaved change, and says when five are chosen', function (): void {
     $posts = array_map(static fn (int $i): string => svsPost('Bài số '.$i), range(1, 5));
     svsStore(['from' => $posts, 'learned' => svsLearned()]);
@@ -384,7 +425,7 @@ it('says why a source is no longer usable, with its title for a member who sees 
     expect($read($this->user))->toBe([['taken_off', 'Bài đã gỡ'], ['deleted', ''], ['closed', ''], ['deleted', '']])
         ->and($read(svsMember(['settings.manage', 'entries.view', 'entries.delete.any'], 'remover-svs')))->toBe([['taken_off', 'Bài đã gỡ'], ['deleted', 'Bài đã xóa'], ['closed', ''], ['deleted', '']])
         ->and($read(svsMember(['settings.manage', 'entries.view', 'forms.view'], 'reader-svs'))[2])->toBe(['', 'Bài mật'])
-        ->and($read(svsMember(['settings.manage'], 'settings-svs')))->toBe(array_fill(0, 4, ['closed', '']));
+        ->and($read(svsMember(['settings.manage'], 'settings-svs')))->toBe(array_fill(0, 4, ['unseen', '']));
 
     // who may remove only their own posts sees only those in the Trash
     $own = svsMember(['settings.manage', 'entries.view', 'entries.delete.own'], 'author-svs');

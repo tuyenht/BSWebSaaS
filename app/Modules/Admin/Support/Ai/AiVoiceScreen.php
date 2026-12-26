@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\Gate;
  * @phpstan-import-type Post from AiVoiceSamples
  * @phpstan-import-type Gone from AiVoiceSamples
  *
- * @phpstan-type Source array{ulid: string, title: string, words: int, day: string, usable: bool, long: bool, gone: ''|'taken_off'|'deleted'|'closed'}
+ * @phpstan-type Source array{ulid: string, title: string, words: int, day: string, usable: bool, long: bool, gone: ''|'taken_off'|'deleted'|'closed'|'unseen'}
  * @phpstan-type State array{state: 'none'|'on'|'off'|'learning'|'failed', on: bool, notes: list<string>, sources: list<Source>, run: string, posts: int, reason: string, post: string, learned: array{posts: int, day: string}|null, left: int, message: string}
  * @phpstan-type Found array{posts: list<array{ulid: string, title: string, words: int, day: string, long: bool, chosen: bool}>, more: bool}
  */
