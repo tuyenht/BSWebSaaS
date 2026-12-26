@@ -55,6 +55,19 @@ final readonly class PricingBoard
         'feature.export' => false,
     ];
 
+    /**
+     * What one unit of a feature sold by the unit is, as the board states it (ai-quota.js, `unit`): the last
+     * part of its text key (admin.pricing_unit_*). The catalog holds no unit for a feature. The change that adds
+     * a feature sold by the unit sets its line here; one that has tiers and no line is counted in «đơn vị».
+     */
+    private const array UNITS = [
+        'feature.lang' => 'lang',
+        'feature.pg10' => 'pages',
+        'feature.dom' => 'domain',
+        'feature.gb' => 'gb',
+        'feature.usr' => 'accounts',
+    ];
+
     /** «giá vốn AI × 1,5» (§12.2), as CatalogPriceFloor counts it. */
     private const int AI_MARKUP_NUM = 3;
 
@@ -66,6 +79,19 @@ final readonly class PricingBoard
     public static function runs(string $code): ?bool
     {
         return self::RUNS[$code] ?? null;
+    }
+
+    /**
+     * The word for one unit of a feature sold by the unit; null for an item with no price tiers to set here
+     * (a feature sold once, one in every plan, anything that is not a feature).
+     *
+     * @param  array{code: string, kind: string, everywhere: bool, tiers: list<array{from: int, vnd: int|null}>, ...}  $item
+     */
+    public static function unit(array $item): ?string
+    {
+        $unit = $item['kind'] === 'feature' && ! $item['everywhere'] ? (self::UNITS[$item['code']] ?? ($item['tiers'] === [] ? null : 'other')) : null;
+
+        return $unit === null ? null : Cast::string(__('admin.pricing_unit_'.$unit));
     }
 
     public function canView(mixed $user): bool

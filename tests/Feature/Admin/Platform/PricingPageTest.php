@@ -1146,7 +1146,8 @@ it('says in the board\'s words that a feature price saved alone is below a tier 
     Livewire::actingAs($staff)->test(Index::class)
         ->set('featPrice.'.Index::k($c['feature']), '30000')
         ->call('save')
-        ->assertSet('toast', __('admin.pricing_err_below_tier', ['from' => 2, 'tier' => Index::money(40000)]))
-        ->assertSet('toastTone', 'error');
+        ->assertSet('toast', __('admin.pricing_block_feats', ['n' => 1]))
+        ->assertSet('toastTone', 'error')
+        ->assertSee(__('admin.pricing_err_below_tier', ['from' => 2, 'tier' => Index::money(40000)]));
     expect(prPrices($c['feature']))->toBe([50000, 50000]);
 });

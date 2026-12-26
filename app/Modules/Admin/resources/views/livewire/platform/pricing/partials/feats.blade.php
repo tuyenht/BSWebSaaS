@@ -68,6 +68,11 @@
                         $shape = MoneyInput::problem($featPrice[$key] ?? '');
                         $cost = $f['cost'];
                         $floor = $f['floor'] ?? 0;
+                        // a feature sold by the unit: its price tiers, and the first one the price typed is below
+                        $unit = isset($featTiers[$key]) ? PricingBoard::unit($f) : null;
+                        $tiers = $unit === null ? [] : $featTiers[$key];
+                        $above = Index::tierAbove($tiers, $price);
+                        $tierBtn = __($above !== null ? 'admin.pricing_td_fix' : ($tiers === [] ? 'admin.pricing_td_add' : 'admin.pricing_td_open'));
                         if ($f['everywhere']) {
                             [$k, $l, $s] = ['info', __('admin.pricing_ft_free_all'), $cost ? __('admin.pricing_ft_free_cost', ['cost' => Index::money($cost)]) : __('admin.pricing_ft_free_nocost')];
                         } elseif ($price === null || $price === 0) {
@@ -76,6 +81,8 @@
                             [$k, $l, $s] = ['bad', __('admin.pricing_ft_below_cost'), __('admin.pricing_ft_need', ['floor' => Index::money($floor)])];
                         } elseif ($price % 1000 !== 0) {
                             [$k, $l, $s] = ['bad', __('admin.pricing_ft_not_round'), ''];
+                        } elseif ($above !== null) {
+                            [$k, $l, $s] = ['bad', __('admin.pricing_ft_below_tier'), __('admin.pricing_err_below_tier', ['from' => $tiers[$above]['from'], 'tier' => Index::money((int) $tiers[$above]['vnd'])])];
                         } else {
                             [$k, $l, $s] = ['ok', __('admin.pricing_ft_above_cost'), __('admin.pricing_ft_margin', ['m' => Index::money($price - (int) $cost)])];
                         }
@@ -93,17 +100,39 @@
                                 <span class="inline-flex items-center gap-1.5">
                                     <input type="text" inputmode="numeric" wire:model.live.blur="featPrice.{{ $key }}" @readonly($ro)
                                         aria-label="{{ __('admin.pricing_ft_price_aria', ['name' => $name]) }}" aria-invalid="{{ isset($bad[$code]) || $shape !== null ? 'true' : 'false' }}"
-                                        @if ($shape !== null) aria-describedby="gb-ft-e-{{ $key }}" @endif
+                                        @if ($shape !== null) aria-describedby="gb-ft-e-{{ $key }}" @elseif ($above !== null && $s !== '') aria-describedby="gb-ft-s-{{ $key }}" @endif
                                         class="field {{ $inputBox }} w-[8.5rem] shrink-0 text-right tabular-nums">
                                     <span aria-hidden="true">₫</span>
                                 </span>
                                 @if ($shape !== null)
                                     <x-bs-admin::field-error id="gb-ft-e-{{ $key }}" class="mt-1 justify-end text-left">{{ Index::moneyText($shape) }}</x-bs-admin::field-error>
                                 @endif
+                                @if ($unit !== null)
+                                    {{-- board .gb-tiers: the price from a unit on, and the way to change it --}}
+                                    <div class="mt-1.5 flex flex-col items-end gap-1">
+                                        @if ($tiers === [])
+                                            <small class="{{ $sub }}">{{ __('admin.pricing_td_one_price', ['unit' => $unit]) }}</small>
+                                        @else
+                                            <ul class="m-0 list-none p-0 text-right text-caption text-text-muted" aria-label="{{ __('admin.pricing_td_open') }}: {{ $name }}">
+                                                @foreach ($tiers as $t)
+                                                    <li>{{ __('admin.pricing_td_from', ['unit' => $unit, 'n' => \Illuminate\Support\Number::format($t['from'], locale: app()->getLocale())]) }} <b class="tabular-nums text-text">{{ Index::money((int) $t['vnd']) }}</b></li>
+                                                @endforeach
+                                            </ul>
+                                        @endif
+                                        @if (! $ro)
+                                            <x-bs-admin::button size="sm" variant="ghost" color="primary" aria-label="{{ $tierBtn }}: {{ $name }}" wire:click="openTiers({{ \Illuminate\Support\Js::from($code) }})">
+                                                <x-bs-admin::icon name="ri-stack" class="size-4" />{{ $tierBtn }}
+                                            </x-bs-admin::button>
+                                        @endif
+                                    </div>
+                                @endif
+                                @if (isset($ftFail[$key]))
+                                    <x-bs-admin::field-error class="mt-1 justify-end text-left">{{ $ftFail[$key] }}</x-bs-admin::field-error>
+                                @endif
                             @endif
                         </td>
                         <td class="text-right tabular-nums">{{ $cost === null ? '—' : Index::money($cost) }}</td>
-                        <td><x-bs-admin::badge soft :color="$tone[$k]">{{ $l }}</x-bs-admin::badge>@if ($s !== '')<br><small class="{{ $sub }} tabular-nums">{{ $s }}</small>@endif</td>
+                        <td><x-bs-admin::badge soft :color="$tone[$k]">{{ $l }}</x-bs-admin::badge>@if ($s !== '')<br><small id="gb-ft-s-{{ $key }}" class="{{ $sub }} tabular-nums">{{ $s }}</small>@endif</td>
                         <td class="text-right tabular-nums">{{ $f['everywhere'] ? __('admin.pricing_ft_all_plans') : __('admin.pricing_ft_n_plans', ['n' => $usedIn[$code] ?? 0]) }}</td>
                         <td>
                             @if ($f['soon'] || $runs === false)
