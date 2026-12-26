@@ -581,6 +581,19 @@ it('keeps the form as typed when the details cannot be saved, and reports no wor
     expect(DB::table('billing_accounts')->value('buyer_name'))->toBe('Nguyễn Văn An');
 });
 
+it('keeps the form as typed when the details it is held against cannot be read', function (): void {
+    $staff = pyrStaff();
+    $key = pyrNoInvoice($staff);
+    pyrAccount();
+    Exceptions::fake();
+    $page = Livewire::actingAs($staff)->test(Index::class)->call('openBuyer', $key)->set('buyer.buyer_name', 'Nguyễn Văn Bình');
+    pyrFaultAt('select "a"."buyer_kind"', pyrRule());
+    $page->call('saveBuyer')->assertSet('buyerOpen', true)->assertSet('buyer.buyer_name', 'Nguyễn Văn Bình')
+        ->assertSee(__('admin.payments.buyer_not_saved'))->assertDispatched('payments-focus', id: 'pay-failure');
+    Exceptions::assertReported(fn (RuntimeException $e): bool => ! str_contains((string) $e, 'Nguyễn') && $e->getPrevious() === null);
+    expect(DB::table('billing_accounts')->value('buyer_name'))->toBe('Nguyễn Văn An');
+});
+
 it('says so when the customer went to the trash meanwhile', function (): void {
     $staff = pyrStaff();
     $key = pyrNoInvoice($staff);

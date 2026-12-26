@@ -24,7 +24,8 @@ use Illuminate\Validation\ValidationException;
  * 2123's guard holds each of these under the order's lock; its refusals become these reasons
  * (InvoiceLocks::refusal). Staff only (platform.billing.manage), never in a support session. Locks: the
  * order, then the invoice (InvoiceLocks). One Audit line names the person and which buyer fields changed,
- * never their values; the issuer is asked after the commit.
+ * never their values, and the note staff may give (why it is replaced), kept there only: 2123 has no column for
+ * it. The issuer is asked after the commit.
  */
 final readonly class RequestReplacement
 {
@@ -32,25 +33,27 @@ final readonly class RequestReplacement
 
     /**
      * @param  array<string, mixed>|null  $buyer  the buyer put right (buyer_kind, buyer_name, tax_code, address, invoice_email); null keeps that of the invoice replaced
+     * @param  string|null  $note  why the invoice is replaced (at most ConfirmPayment::NOTE_MAX characters)
      * @return string the replacement's ulid
      *
      * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws ValidationException a buyer field refused, with its reason
-     * @throws InvoiceRefused invoice_not_found · not_issued · adjusts_adjustment · adjusted · already_replaced
+     * @throws InvoiceRefused invoice_not_found · note_too_long · not_issued · adjusts_adjustment · adjusted · already_replaced
      */
-    public function handle(User $actor, string $invoiceUlid, ?array $buyer = null): string
+    public function handle(User $actor, string $invoiceUlid, ?array $buyer = null, ?string $note = null): string
     {
         $this->support->forbid();
         $this->access->authorize($actor);
+        $note = InvoiceDesk::note($note);
         $typed = $buyer === null ? null : InvoiceDesk::typedBuyer($invoiceUlid, $buyer);
         $provider = $this->issuer->provider();
 
-        $ulid = InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $typed, $provider): string {
+        $ulid = InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $typed, $note, $provider): string {
             $of = $locks->invoice($invoiceUlid) ?? throw new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND);
             [$snapshot, $changed] = InvoiceDesk::buyerOf($of, $typed);
             $replacement = $locks->request($of, 'replacement', $snapshot, $provider);
             InvoiceDesk::audit($actor, 'billing.invoice.replacement_requested', [
-                'invoice' => $replacement, 'replaces' => $invoiceUlid, 'code' => InvoiceDesk::code(Cast::int($of->checkout_id)), 'buyer_fields' => $changed,
+                'invoice' => $replacement, 'replaces' => $invoiceUlid, 'code' => InvoiceDesk::code(Cast::int($of->checkout_id)), 'buyer_fields' => $changed, 'note' => $note,
             ]);
 
             return $replacement;
