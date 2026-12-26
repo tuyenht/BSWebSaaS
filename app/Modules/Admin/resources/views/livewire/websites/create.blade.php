@@ -23,7 +23,7 @@
     </div>
 
     @if ($mode === 'gate')
-        <x-bs-admin::state-card state="noperm" align="start" :title="__('admin.nw.gate_title')">
+        <x-bs-admin::state-card state="noperm" align="start" :title="__('admin.nw.gate_title')" tabindex="-1" data-nw-gate>
             <p class="m-0 max-w-[62ch] text-body">
                 @if (in_array($gate, ['support_session', 'no_owner'], true))
                     {{ __('provisioning.paid_website.'.$gate) }}

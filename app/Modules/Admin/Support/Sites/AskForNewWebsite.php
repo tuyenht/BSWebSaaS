@@ -98,11 +98,12 @@ final readonly class AskForNewWebsite
                 'auditable_type' => User::class,
                 'auditable_id' => $asker->getKey(),
             ]);
+            // the mail is sent for no website: the owner's language, this website's when they chose none, is read here
             (new NewWebsiteRequestedNotification(
                 SitePersonName::actorFacts($asker, $this->site->id()),
                 Cast::string(DB::table('sites')->where('id', $this->site->id())->value('name')),
                 $this->opensFor($owner) ? route('admin.websites.new') : null,
-            ))->tellAfterCommit($owner);
+            ))->locale($owner->preferredLocale() ?? app()->getLocale())->tellAfterCommit($owner);
 
             return true;
         });

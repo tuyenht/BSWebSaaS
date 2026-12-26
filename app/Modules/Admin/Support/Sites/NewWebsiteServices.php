@@ -12,10 +12,12 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 /**
@@ -23,8 +25,9 @@ use Throwable;
  * quote of those ticked. It is no part of the order: ticks change no price, and a request that cannot be
  * sent takes nothing back.
  *
- * One request per run: the run's reference is claimed in the cache before the mail is queued, and that claim
- * is what tells the order page that it was sent.
+ * It leaves once the press is saved, so a press that is undone asks for nothing. The same services for the same
+ * website are asked for once in CLAIM_HOURS, whatever the run; a run is marked once its request is on its way,
+ * and that mark is what the order page speaks from.
  *
  * @phpstan-import-type ServiceRow from PublicPriceList
  */
@@ -33,7 +36,7 @@ final readonly class NewWebsiteServices
     /** The audit code of a request (AuditCatalog). */
     public const string ACTION = 'settings.new_website.services_asked';
 
-    /** Longer than a run is followed. */
+    /** How long the same is not asked for again; longer than a run is followed. */
     private const int CLAIM_HOURS = 48;
 
     /**
@@ -60,7 +63,7 @@ final readonly class NewWebsiteServices
         return array_column(array_filter($rows, static fn (array $row): bool => in_array($row['code'], $codes, true)), 'name', 'code');
     }
 
-    /** Whether the request of run $run was sent. */
+    /** Whether what was ticked with run $run was asked for. */
     public static function sent(string $run): bool
     {
         try {
@@ -73,75 +76,69 @@ final readonly class NewWebsiteServices
     }
 
     /**
-     * Ask for a quote of $codes for the website named $website at $host, ordered by run $run. $before is what
-     * this returned last on the same page: the same website and services asked again, by a new run, send
-     * nothing. Returns what to pass next time, $before when nothing was sent.
+     * Ask for a quote of $codes for the website named $website at $host, ordered by run $run. Never throws: the
+     * order stands whatever comes of this.
      *
-     * @param  list<string>  $codes
+     * @param  list<string>  $codes  those the price list does not offer now are left out
      */
-    public function ask(User $asker, string $run, string $website, string $host, array $codes, string $before): string
+    public function ask(User $asker, string $run, string $website, string $host, array $codes): void
     {
         if ($codes === []) {
-            return $before;
+            return;
         }
+        try {
+            // the names as the team that reads the mail has them; in a savepoint: a read that fails here leaves
+            // the request's transaction usable
+            $chosen = DB::transaction(static fn (): array => self::chosen(self::rows(NewWebsitePlans::priceList(ServiceQuoteRequestedNotification::language())), $codes));
+            if ($chosen === []) {
+                return;
+            }
+            $site = Cast::int(app(CurrentSite::class)->id());
+            $mail = new ServiceQuoteRequestedNotification(Cast::string($asker->name), $asker->hasNoAddress() ? '' : $asker->email, $website, $host, array_values($chosen));
+        } catch (Throwable $e) {
+            self::unsent($e);
+
+            return;
+        }
+        DB::afterCommit(static fn () => self::send($site, $run, $host, array_keys($chosen), $mail));
+    }
+
+    /** @param  list<string>  $codes */
+    private static function send(int $site, string $run, string $host, array $codes, ServiceQuoteRequestedNotification $mail): void
+    {
         try {
             $sorted = $codes;
             sort($sorted);
-            $asked = hash('sha256', json_encode([$host, $sorted], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
-            // an earlier run of this page asked for exactly this
-            if ($asked === $before) {
-                Cache::add(self::key($run), true, now()->addHours(self::CLAIM_HOURS));
+            $claim = self::key(hash('sha256', $site.'|'.$host.'|'.implode(',', $sorted)));
+            $until = now()->addHours(self::CLAIM_HOURS);
+            if (Cache::add($claim, true, $until)) {
+                $sent = false;
+                try {
+                    $sent = RateLimiter::attempt('new-website-services:'.$site, Cast::int(config('support.help_requests_per_hour'), 3), static function () use ($mail): bool {
+                        Notification::route('mail', app(PlatformBrand::class)->helpMailbox())->notify($mail);
 
-                return $before;
+                        return true;
+                    }, 3600) === true;
+                } finally {
+                    if (! $sent) {
+                        Cache::forget($claim);
+                    }
+                }
+                if (! $sent) {
+                    return;
+                }
+                rescue(static fn () => app(Tenancy::class)->enter($site, static fn () => Audit::record(self::ACTION, ['site_id' => $site, 'meta' => ['services' => $codes]])));
             }
-            if (! Cache::add(self::key($run), true, now()->addHours(self::CLAIM_HOURS))) {
-                return $before;
-            }
-            try {
-                // in a savepoint: a read that fails here leaves the request's transaction usable
-                $sentCodes = DB::transaction(fn (): array => $this->mail($asker, $website, $host, $codes));
-            } catch (Throwable $e) {
-                Cache::forget(self::key($run));
-
-                throw $e;
-            }
-            if ($sentCodes === []) {
-                Cache::forget(self::key($run));
-
-                return $before;
-            }
+            Cache::put(self::key($run), true, $until);
         } catch (Throwable $e) {
-            // the class alone: a message may carry an address
-            Log::warning('A request for a quote of services was not sent.', ['exception' => $e::class]);
-
-            return $before;
+            self::unsent($e);
         }
-        Audit::record(self::ACTION, ['site_id' => app(CurrentSite::class)->id(), 'meta' => ['services' => $sentCodes]]);
-
-        return $asked;
     }
 
-    /**
-     * @param  list<string>  $codes
-     * @return list<string> the codes asked for; none when none of $codes is offered now, and then nothing is sent
-     */
-    private function mail(User $asker, string $website, string $host, array $codes): array
+    /** The class alone: a message may carry an address. */
+    private static function unsent(Throwable $e): void
     {
-        // the names as the team that reads the mail has them
-        $locale = ServiceQuoteRequestedNotification::language();
-        $chosen = self::chosen(self::rows(NewWebsitePlans::priceList($locale)), $codes);
-        if ($chosen === []) {
-            return [];
-        }
-        Notification::route('mail', app(PlatformBrand::class)->helpMailbox())->notify(new ServiceQuoteRequestedNotification(
-            Cast::string($asker->name),
-            $asker->hasNoAddress() ? '' : $asker->email,
-            $website,
-            $host,
-            array_values($chosen),
-        ));
-
-        return array_keys($chosen);
+        Log::warning('A request for a quote of services was not sent.', ['exception' => $e::class]);
     }
 
     /**
@@ -159,12 +156,18 @@ final readonly class NewWebsiteServices
         }
         $money = OrderText::vnd($service['price']);
 
-        return ($service['from'] ? Cast::string(__('price_page.from', ['price' => $money])) : $money)
-            .Cast::string(__($service['recurrence'] === 'monthly' ? 'admin.nw.svc_monthly' : 'price_page.once'));
+        $said = $service['from'] ? Cast::string(__('price_page.from', ['price' => $money])) : $money;
+
+        return match (true) {
+            $service['recurrence'] !== 'monthly' => $said.Cast::string(__('price_page.once')),
+            // a price by the piece, not a fee per month: the price list does not say it is monthly either
+            $service['from'] => $said,
+            default => $said.Cast::string(__('admin.nw.svc_monthly')),
+        };
     }
 
-    private static function key(string $run): string
+    private static function key(string $of): string
     {
-        return 'new-website-services:'.$run;
+        return 'new-website-services:'.$of;
     }
 }

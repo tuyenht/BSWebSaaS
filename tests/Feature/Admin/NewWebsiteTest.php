@@ -19,6 +19,7 @@ use App\Modules\Billing\Support\CustomPlanOffer;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Provisioning\Jobs\MakePaidWebsite;
 use App\Modules\Provisioning\Support\PaidWebsiteRuns;
 use App\Modules\Rbac\Context\TeamContext;
@@ -1275,7 +1276,8 @@ it('offers the services of the price list under the features, each with its pric
     nwIn(fn () => $page->assertSee('Dịch vụ thêm')->assertSee('không cộng vào tiền gói')->assertSee('Chi tiết từng dịch vụ xem ở Bảng giá.')->assertSeeHtml('target="_blank"')
         ->assertSeeHtml('data-nw-service="service.write"')->assertSee('Viết 10 bài giới thiệu ban đầu')->assertSee('1.490.000 ₫ · một lần')
         ->assertSee('Tên miền')->assertSee('Báo giá theo yêu cầu')
-        ->assertSee('Từ ')->assertSee(' · hằng tháng'));
+        // a price by the piece is not told as a fee per month
+        ->assertSee('Từ ')->assertDontSee('₫ · hằng tháng'));
     // one not sold yet tells no price
     preg_match('~data-nw-service="service\.adsetup".*?</label>~s', $page->html(), $soon);
     expect($soon[0] ?? '')->toContain('sắp có')->not->toContain('₫');
@@ -1359,10 +1361,44 @@ it('says nothing was requested on an order made without a tick', function (): vo
 it('sends no request when the press is refused', function (): void {
     Notification::fake();
     $page = nwWithServices($this->owner);
-    nwSwitch(false);
-    nwIn(fn () => $page->call('press'));
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    $starter->allows('start')->andThrow(new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_TAKEN));
+    $starter->allows('waiting')->andReturnNull();
+    app()->instance(PaidWebsiteStarter::class, $starter);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::ADDRESS_TAKEN));
     Notification::assertNothingSent();
     expect(nwAudited(NewWebsiteServices::ACTION))->toBe([]);
+});
+
+it('sends the request once the press is saved, and none of a press that was undone', function (): void {
+    Notification::fake();
+    $page = nwWithServices($this->owner);
+    $undone = null;
+    try {
+        nwIn(function () use ($page, &$undone): never {
+            $page->call('press')->assertSet('refusal', '');
+            $undone = $page->get('run');
+            expect(nwQuoteMails())->toBe([]);
+            throw new RuntimeException('the request ended in a fault');
+        });
+    } catch (RuntimeException $e) {
+        expect($e->getMessage())->toBe('the request ended in a fault');
+    }
+    expect(nwQuoteMails())->toBe([])->and(NewWebsiteServices::sent($undone))->toBeFalse()->and(nwAudited(NewWebsiteServices::ACTION))->toBe([]);
+
+    $again = nwWithServices($this->owner);
+    nwIn(fn () => $again->call('press')->assertSet('refusal', ''));
+    expect(nwQuoteMails())->toHaveCount(1)->and(nwAudited(NewWebsiteServices::ACTION))->toHaveCount(1);
+});
+
+it('sends what another copy of the page ticked too, up to the hourly limit of the website', function (): void {
+    Notification::fake();
+    config(['support.help_requests_per_hour' => 2]);
+    $pages = array_map(fn (array $codes): Testable => nwWithServices($this->owner, $codes), [['service.write'], ['service.domain'], NW_SERVICES]);
+    foreach ($pages as $page) {
+        nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
+    }
+    expect(nwQuoteMails())->toBe([['Viết 10 bài giới thiệu ban đầu'], ['Tên miền']])->and(nwAudited(NewWebsiteServices::ACTION))->toHaveCount(2);
 });
 
 it('keeps the order when the request cannot be queued, says nothing was sent and logs no personal data', function (): void {
@@ -1492,7 +1528,9 @@ it('gives no button, and sends nothing for a forged call, where no request belon
         }),
     };
     $page = nwOpen($member);
-    nwIn(fn () => $page->assertDontSee('Gửi đề nghị cho')->assertDontSeeHtml('wire:click="askOwner"')->call('askOwner')->assertNotDispatched('bs-toast'));
+    nwIn(fn () => $page->assertDontSee('Gửi đề nghị cho')->assertDontSeeHtml('wire:click="askOwner"')->call('askOwner')
+        // the button may have been drawn before this changed: the press is answered in words
+        ->assertDispatched('bs-toast', text: 'Hiện chưa gửi được đề nghị.', tone: 'warn')->assertDispatched('nw-focus', at: '[data-nw-gate]')->assertSeeHtml('data-nw-gate'));
     Notification::assertNotSentTo($this->owner, NewWebsiteRequestedNotification::class);
     expect(nwAudited(AskForNewWebsite::ACTION))->toBe([]);
 })->with(['ordering off', 'owner without an address', 'no owner', 'the owner without the right', 'platform staff without a role here']);
@@ -1515,6 +1553,19 @@ it('sends the owner no request in a support session, nor from the owner who may 
     nwIn(fn () => $page->assertDontSee('Gửi đề nghị cho')->call('askOwner'));
     Notification::assertNothingSent();
 });
+
+it('writes the owner in their language, in the website’s own when they chose none', function (?string $saved, string $locale): void {
+    Notification::fake();
+    $member = nwRefused();
+    if ($saved !== null) {
+        UserPreferences::set($this->owner, ['locale'], $saved);
+    }
+    DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->update(['is_default' => false]);
+    DB::connection('pgsql_admin')->table('site_locales')->updateOrInsert(['site_id' => 1, 'locale' => 'en'], ['is_default' => true, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    $page = nwOpen($member);
+    nwIn(fn () => $page->call('askOwner'));
+    Notification::assertSentTo($this->owner, NewWebsiteRequestedNotification::class, fn (NewWebsiteRequestedNotification $n): bool => $n->locale === $locale);
+})->with([[null, 'en'], ['ja', 'ja']]);
 
 it('takes the lock of the person on the website before it reads whether they asked', function (): void {
     Notification::fake();

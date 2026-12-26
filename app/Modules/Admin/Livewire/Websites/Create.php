@@ -211,10 +211,6 @@ final class Create extends Component
     #[Locked]
     public string $buyerSent = '';
 
-    /** The website and services last asked to be quoted from this page (NewWebsiteServices::ask). */
-    #[Locked]
-    public string $servicesAsked = '';
-
     /** Whether an order waits could not be read: nothing is entered until it is. */
     #[Locked]
     public bool $orderUnread = false;
@@ -446,9 +442,9 @@ final class Create extends Component
         $this->buyerSent = self::digest(self::asStored(Cast::string($this->customer()['ulid']), $buyer));
         $this->pressed = self::text($this->address);
         $this->run = $run->ulid;
-        $this->servicesAsked = app(NewWebsiteServices::class)->ask($user, $run->ulid,
+        app(NewWebsiteServices::class)->ask($user, $run->ulid,
             $this->website !== '' ? $this->website : Str::squish(self::text($this->name)),
-            NewWebsiteAddress::host(self::text($this->address)), $this->tickedServices(), $this->servicesAsked);
+            NewWebsiteAddress::host(self::text($this->address)), $this->tickedServices());
         $this->follow(true);
         $this->dispatch('nw-focus', at: '[data-nw-focus]');
     }
@@ -461,6 +457,13 @@ final class Create extends Component
             return;
         }
         $customer = $this->customer();
+        if ($asking->owner($user, $customer['owner']) === null) {
+            // the button was drawn before this changed, and goes away with this answer
+            $this->dispatch('bs-toast', text: __('admin.nw.ask_not_now'), tone: 'warn');
+            $this->dispatch('nw-focus', at: '[data-nw-gate]');
+
+            return;
+        }
         if ($asking->ask($user, $customer['owner'])) {
             $this->dispatch('bs-toast', text: __('admin.nw.ask_toast', ['owner' => self::ownerName($customer['owner_name'])]));
         }
