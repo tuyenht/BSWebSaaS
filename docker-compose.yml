@@ -73,6 +73,9 @@ services:
     container_name: bsweb_dev_scheduler
     restart: unless-stopped
     command: php artisan schedule:work
+    # schedule:work is PID 1 here; a runInBackground task's process is orphaned to it when schedule:run
+    # exits, and php never reaps it (one zombie a minute). A tiny init as PID 1 reaps them.
+    init: true
     volumes:
       - ./:/app
     env_file:
@@ -133,8 +136,8 @@ services:
         condition: service_healthy
 
   valkey:
-    # Valkey 8.1.12, pinned like PostgreSQL: a moving tag is rebuilt in place.
-    image: valkey/valkey:8.1.12-alpine@sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc
+    # Valkey 8.1.13, pinned like PostgreSQL: a moving tag is rebuilt in place.
+    image: valkey/valkey:8.1.13-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
     container_name: bsweb_dev_valkey
     restart: unless-stopped
     command: valkey-server --save 60 1 --appendonly no
