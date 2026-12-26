@@ -427,25 +427,20 @@ it('asks the same number of queries whatever the number of plans on sale', funct
 });
 
 it('stays usable when something it needs cannot be read, names it, and reads it again on asking', function (string $table, string $words): void {
-    $broken = true;
-    DB::listen(function ($query) use (&$broken, $table): void {
-        if ($broken && str_contains($query->sql, $table)) {
-            throw new RuntimeException('The plans cannot be read.');
-        }
-    });
+    $mend = nwBreak($table);
     $page = nwOpen($this->owner);
     nwIn(fn () => $page->assertSee($words)->assertSee('Thử lại')->call('press'));
-    $broken = false;
+    $mend();
     nwIn(fn () => $page->call('reload')->assertSee('Lĩnh vực'));
 })->with([['billing_item_translations', 'Chưa tải được các gói'], ['billing_accounts', 'Chưa đọc được thông tin xuất hóa đơn đã lưu'], ['subscriptions', 'Chưa đọc được đơn đang chờ thanh toán']]);
 
-/** Every read of $table fails until the closure returned is called. */
+/** Every read of $table fails in the database itself, spoiling the transaction it is in, until the closure returned is called. */
 function nwBreak(string $table): Closure
 {
     $broken = true;
-    DB::listen(function ($query) use (&$broken, $table): void {
-        if ($broken && str_contains($query->sql, $table)) {
-            throw new RuntimeException('It cannot be read.');
+    DB::connection()->beforeExecuting(function (string $sql) use (&$broken, $table): void {
+        if ($broken && str_contains($sql, $table)) {
+            DB::select('select 1 / 0');
         }
     });
 
@@ -532,6 +527,10 @@ it('says that the stored company is replaced when the order goes to a person', f
     $page = nwOpen($this->owner);
     nwIn(fn () => $page->set('name', 'Chi nhánh')->call('next')->call('next')->assertDontSeeHtml('data-nw-replaces')->set('company', false)->assertSeeHtml('data-nw-replaces')->call('editBuyer'));
     expect($page->html())->toMatch('/id="nw-person"[^>]*\srequired/')->toMatch('/id="nw-person-email"[^>]*\srequired/');
+    nwIn(fn () => $page->set('company', true)->call('editBuyer'));
+    foreach (['nw-company', 'nw-tax', 'nw-company-address', 'nw-company-email'] as $field) {
+        expect($page->html())->toMatch('/id="'.$field.'"[^>]*\srequired/');
+    }
 });
 
 it('sends nothing when the stored invoice details cannot be read at the press, and keeps what was typed', function (): void {
@@ -606,6 +605,40 @@ it('says which address goes on with the website after a run that failed', functi
     nwIn(fn () => $again->assertSet('step', 1)->assertSee('Hãy nhập lại đúng địa chỉ đã dùng lần đó')->assertSeeHtml('data-nw-address-note')->assertDontSee('Bấm lại'));
 });
 
+it('does not tell the words of an earlier run for a press that failed since', function (): void {
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->call('press'));
+    app(PaidWebsiteRuns::class)->fail($page->get('run'), PaidWebsiteRefused::ERROR);
+    nwIn(fn () => $page->call('look')->assertSee('Chưa tạo xong website')->call('back')->call('back')->set('address', 'cho-khac')->call('next')->call('next')->assertSet('step', 3));
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    $starter->allows('start')->andThrow(new PaidWebsiteRefused(PaidWebsiteRefused::ERROR));
+    app()->instance(PaidWebsiteStarter::class, $starter);
+    nwIn(fn () => $page->call('press')->assertSee('nên chưa gửi gì')->assertDontSee('Chưa tạo xong website')->assertDontSee('đúng địa chỉ chi-nhanh-da-nang.platform.test')
+        ->call('back')->call('back')->assertSeeHtml('data-nw-address-note'));
+});
+
+it('notes the earlier address too when the run ended because another order waits', function (): void {
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->call('press'));
+    app(PaidWebsiteRuns::class)->fail($page->get('run'), PaidWebsiteRefused::WAITING);
+    nwIn(fn () => $page->call('look')->call('back')->call('back')->set('address', 'cho-khac')
+        ->assertSee('Lần trước có thể đã tạo website ở địa chỉ chi-nhanh-da-nang.platform.test'));
+});
+
+it('keeps following the run when it cannot be read once', function (): void {
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->call('press'));
+    $run = $page->get('run');
+    $starter = app(PaidWebsiteStarter::class);
+    $broken = Mockery::mock(PaidWebsiteStarter::class);
+    $broken->allows('run')->andThrow(new RuntimeException('It cannot be read.'));
+    app()->instance(PaidWebsiteStarter::class, $broken);
+    nwIn(fn () => $page->call('look')->assertSet('run', $run)->assertSet('refusal', ''));
+    app()->instance(PaidWebsiteStarter::class, $starter);
+    nwWork($run);
+    nwIn(fn () => $page->call('look')->assertSee('Đã tạo website «Chi nhánh Đà Nẵng»'));
+});
+
 it('says nothing was sent when the press itself failed', function (): void {
     $page = nwAtConfirm($this->owner);
     $starter = Mockery::mock(PaidWebsiteStarter::class);
@@ -630,7 +663,7 @@ it('gives back what was typed once the order that stood in the way is over', fun
     $order = nwOrdered($this->owner)->get('order');
     nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::WAITING)->assertSet('order', $order)->assertSee('Chưa mở được đơn')->assertSee('Chi nhánh Đà Nẵng'));
     CheckoutCancellation::run(null, $order, 'billing.checkout.cancelled');
-    nwIn(fn () => $page->call('look')->assertSee('Đơn này không còn chờ thanh toán')->call('another')->assertSet('step', 3)->assertSet('refusal', '')
+    nwIn(fn () => $page->call('look')->assertSee('Đơn này không còn chờ thanh toán')->assertSeeHtml('wire:click="another"')->call('another')->assertSet('step', 3)->assertSet('refusal', '')
         ->assertSet('name', 'Website thứ hai')->assertSet('companyName', 'Công ty TNHH An Vinh')->assertSee('Thanh toán bằng chuyển khoản'));
 });
 

@@ -83,7 +83,7 @@ final class Create extends Component
 
     /** The reasons a run ends with that leave no website of this customer at its address. */
     private const array NOTHING_MADE = [PaidWebsiteRefused::ADDRESS_TAKEN, PaidWebsiteRefused::ADDRESS_INVALID, PaidWebsiteRefused::DETAILS,
-        PaidWebsiteRefused::OVER_LIMIT, PaidWebsiteRefused::WAITING];
+        PaidWebsiteRefused::OVER_LIMIT];
 
     /** The run under way or done (a ulid), or nothing. */
     #[Url(as: 'run', history: false, except: '')]
@@ -134,6 +134,10 @@ final class Create extends Component
     /** The address of the last run that failed after it may have made its website: nothing when it is not known here, null when none did. */
     #[Locked]
     public ?string $ran = null;
+
+    /** The ERROR told now is how that run ended, not a price or a press that failed since: only then does a press go on with its website. */
+    #[Locked]
+    public bool $unfinished = false;
 
     /** A plan was on sale when the plans were last read: the first step, which shows none, does not read them again. */
     #[Locked]
@@ -609,6 +613,7 @@ final class Create extends Component
         });
         if (! $quote instanceof Quote) {
             $this->refusal = $refused ?? PaidWebsiteRefused::ERROR;
+            $this->unfinished = false;
             $this->dispatch('nw-focus', at: '[data-nw-notice]');
 
             return false;
@@ -669,12 +674,14 @@ final class Create extends Component
             $this->companyKnown = ($stored['buyer_kind'] ?? null) === 'company';
         }
         $this->refuse($reason);
+        $this->unfinished = $reason === PaidWebsiteRefused::ERROR;
     }
 
     /** Nothing payable was made, for $reason: what was entered stays, and the step where it can be put right opens. */
     private function refuse(string $reason): void
     {
         $this->refusal = $reason;
+        $this->unfinished = false;
         $focus = '[data-nw-notice]';
         switch ($reason) {
             case PaidWebsiteRefused::DETAILS:
@@ -726,7 +733,7 @@ final class Create extends Component
      * The invoice details to send, as the server asks for them; null, with the reason told, when the stored ones
      * cannot be read now or are not the ones this page showed: these are shown in their place. A person's stored
      * tax code and address go along as they are: this page does not show them, and leaving them out would empty
-     * them on the later invoices.
+     * them on the later invoices. Compared here only: the run stores what was sent a moment later, as the newest.
      *
      * @return Buyer|null
      */
@@ -866,13 +873,13 @@ final class Create extends Component
             $this->refusal === PaidWebsiteRefused::TOTAL_CHANGED && $this->step === 3 => Cast::string(__('admin.nw.price_changed_text')),
             $this->refusal !== PaidWebsiteRefused::ERROR => (new PaidWebsiteRefused($this->refusal))->text(),
             // only a run may have left its website half done; only its own address goes on with it
-            $this->ran === null => Cast::string(__('admin.nw.error_nothing')),
+            ! $this->unfinished, $this->ran === null => Cast::string(__('admin.nw.error_nothing')),
             $this->ran === '' => Cast::string(__('admin.nw.error_enter')),
             default => Cast::string(__('admin.nw.error_same', ['host' => NewWebsiteAddress::host($this->ran)])),
         };
         [$color, $icon, $title, $does] = match ($this->refusal) {
             PaidWebsiteRefused::ADDRESS_TAKEN, PaidWebsiteRefused::ADDRESS_INVALID, PaidWebsiteRefused::DETAILS => ['danger', 'ri-error-warning', 'not_made', null],
-            PaidWebsiteRefused::ERROR => ['danger', 'ri-error-warning', $this->ran === null ? 'not_made' : 'not_finished', 'press'],
+            PaidWebsiteRefused::ERROR => ['danger', 'ri-error-warning', $this->unfinished ? 'not_finished' : 'not_made', 'press'],
             self::BUYER_CHANGED => ['warning', 'ri-information', 'buyer_changed', null],
             PaidWebsiteRefused::RUNNING => ['warning', 'ri-time', 'not_made', 'press'],
             PaidWebsiteRefused::BUYER, PaidWebsiteRefused::OVER_LIMIT => ['warning', 'ri-information', 'not_made', null],

@@ -70,7 +70,7 @@
     @elseif ($mode === 'over')
         <x-bs-admin::state-card state="empty" icon="ri-check" align="start" :title="__('admin.nw.over_title')" tabindex="-1" data-nw-focus>
             <p>{{ __('admin.nw.over_text') }}</p>
-            <x-slot:actions><x-bs-admin::button variant="outline" color="secondary" wire:click="discard">{{ __('admin.nw.another') }}</x-bs-admin::button></x-slot:actions>
+            <x-slot:actions><x-bs-admin::button variant="outline" color="secondary" wire:click="another">{{ __('admin.nw.another') }}</x-bs-admin::button></x-slot:actions>
         </x-bs-admin::state-card>
     @elseif ($mode === 'order')
         @include('admin::livewire.websites.partials.pay')
