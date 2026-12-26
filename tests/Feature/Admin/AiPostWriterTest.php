@@ -466,6 +466,8 @@ it('puts nothing into the post at a main key pressed at an outline that was writ
     awpOn(fn () => $panel->call('poll')->assertSet('step', 'draft'));
 
     awpOn(fn () => $panel->call('runStep', $pressed)->assertNotDispatched('ai-writer-insert')->assertSet('inserted', [])->assertNotSet('notice', ''));
+    // the main key of a finished draft opens its checks; there it puts the parts into the post
+    awpOn(fn () => $panel->call('runStep', $panel->get('seen'))->assertNotDispatched('ai-writer-insert')->assertSet('step', 'check'));
     awpOn(fn () => $panel->call('runStep', $panel->get('seen'))->assertDispatched('ai-writer-insert'));
 });
 

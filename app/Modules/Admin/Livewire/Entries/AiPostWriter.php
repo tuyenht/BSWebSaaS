@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Entries;
 
+use App\Modules\Admin\Livewire\Concerns\ChecksAiDraft;
 use App\Modules\Admin\Livewire\Concerns\EditsAiPostBrief;
 use App\Modules\Admin\Livewire\Concerns\EditsAiPostOutline;
 use App\Modules\Admin\Livewire\Concerns\WritesAiPost;
@@ -24,7 +25,7 @@ use Livewire\Attributes\Reactive;
 use Livewire\Component;
 
 /**
- * The panel of «Trợ lý viết bài» for one post and language: the brief, the outline, the draft. Every read and
+ * The panel of «Trợ lý viết bài» for one post and language: the brief, the outline, the draft, its check. Every read and
  * write goes through AiPostDrafts, which asks who may in each call; nothing here changes a post.
  *
  *  - The host mounts it at the first press on its button ($atOnce: it opens as it comes into the page) and keeps
@@ -48,6 +49,7 @@ use Livewire\Component;
  */
 class AiPostWriter extends Component
 {
+    use ChecksAiDraft;
     use EditsAiPostBrief;
     use EditsAiPostOutline;
     use WritesAiPost;
@@ -89,7 +91,7 @@ class AiPostWriter extends Component
 
     public bool $shown = false;
 
-    /** brief · outline · draft */
+    /** brief · outline · draft · check (a finished draft only) */
     #[Locked]
     public string $step = 'brief';
 
@@ -165,6 +167,7 @@ class AiPostWriter extends Component
                 $this->askAbout($view);
             } elseif ($this->step !== 'brief') {
                 $this->show($view);
+                $this->bring();
             }
 
             return;
@@ -220,6 +223,8 @@ class AiPostWriter extends Component
             return;
         }
         if ($step !== 'brief') {
+            $this->unasked = '';
+            $this->step = $step === 'check' ? 'check' : 'draft';   // show() takes it from here
             $this->reload();
             if ($step === 'outline' && $this->canEditOutline()) {
                 $this->step = 'outline';
@@ -274,16 +279,21 @@ class AiPostWriter extends Component
     /**
      * ⌘/Ctrl + Enter: the main button of the step. A new outline over a draft that was written, and of which nothing
      * went into the post, is started by the button only: it stands under the card that says the draft is dropped.
+     * $main: what the main button did as the keys went down; one that does something else by now is not pressed.
      */
-    public function runStep(mixed $at = null): void
+    public function runStep(mixed $at = null, mixed $main = null): void
     {
         match (true) {
             ! $this->shown || $this->asks || $this->seoOnly || $this->refusal !== '' || $this->ask !== '' => null,
             $this->step === 'brief' && $this->seen !== null && $this->inserted === [] && $this->draftStep() === 'draft' => null,
             $this->step === 'brief' => $this->start($at),
             $this->step === 'outline' => $this->write($at),
-            $this->isActive() => null,
-            $this->isShown($at) => $this->insert(),
+            $this->isActive(), is_string($main) && $main !== $this->mainAct() => null,
+            $this->isShown($at) => match ($this->mainAct()) {
+                'check' => $this->openCheck($at),
+                'close' => $this->shut(),
+                default => $this->insert(),
+            },
             default => $this->say(AiPostDrafts::sentence(AiPostDrafts::parted(is_array($at) ? $at : null, $this->seen))),
         };
     }
@@ -292,6 +302,11 @@ class AiPostWriter extends Component
     public function poll(): void
     {
         $seen = $this->seen;
+        if ($this->isWatching()) {
+            $this->pollCheck();
+
+            return;
+        }
         if ($seen === null || ! $this->shown || $this->asks || $this->step === 'brief' || (! $this->isActive() && $this->settling < 1)) {
             $this->skipRender();
 
@@ -341,7 +356,12 @@ class AiPostWriter extends Component
             $this->forget();
             $this->say(AiPostDrafts::sentence('gone'));
         }
-        if ($draft === null || $this->step !== 'draft' || ! in_array($this->ask, ['close', 'conflict'], true) || ($this->ask === 'conflict' && $this->asked === [])) {
+        $check = $draft === null ? ['check' => null] : $this->checkData();
+        if ($this->step === 'check' && $check['check'] === null) {
+            $this->step = 'draft';   // nothing to check: the draft is shown as it is
+        }
+        $atDraft = $draft !== null && in_array($this->step, self::DRAFT_STEPS, true);
+        if (! $atDraft || ! in_array($this->ask, ['close', 'conflict'], true) || ($this->ask === 'conflict' && $this->asked === [])) {
             $this->closeQuestion();
         }
         $this->form = AiPostBriefForm::read($this->form);
@@ -355,7 +375,7 @@ class AiPostWriter extends Component
             'left' => $state['left'],
             'reachable' => $this->reachable(),
             'active' => $this->isActive(),
-            'polls' => ($this->isActive() || $this->settling > 0) && ! $this->asks && $this->step !== 'brief',
+            'polls' => ($this->isActive() || $this->settling > 0 || $this->isWatching()) && ! $this->asks && $this->step !== 'brief',
             'outlinePrice' => AiPostDrafts::outlineWords(),
             'busy' => $this->queued >= self::BUSY_AFTER,
             'mayBuy' => $mayBuy,
@@ -363,7 +383,7 @@ class AiPostWriter extends Component
             ...($this->step === 'brief' ? $this->briefData() : []),
             ...($this->seoOnly ? $this->seoData($state['left']) : []),
             ...($this->step === 'outline' ? $this->outlineData() : []),
-            ...($this->step === 'draft' && $draft !== null ? $this->draftData($draft, $state['left']) : []),
+            ...($atDraft ? [...$this->draftData($draft, $state['left']), ...$check, 'mainAct' => $this->mainAct()] : []),
         ]);
     }
 
@@ -459,7 +479,11 @@ class AiPostWriter extends Component
             $this->titleAt = '0';
         }
         if (! $sameStep) {
-            $this->step = $view['rows'] === [] || $view['status'] === AiPostDraftStatus::Outlined->value ? 'outline' : 'draft';
+            $this->step = match (true) {
+                $view['rows'] === [], $view['status'] === AiPostDraftStatus::Outlined->value => 'outline',
+                $this->step === 'check' && $view['status'] === AiPostDraftStatus::Done->value => 'check',
+                default => 'draft',
+            };
         }
         if ($this->rows === [] || ($moved && ! $sameRows)) {
             $this->loadRows($view['rows']);
@@ -476,6 +500,7 @@ class AiPostWriter extends Component
     {
         $this->saw($view);
         $this->loadRows([]);
+        $this->dropCheck();
         $this->closeQuestion();
         $this->fresh = false;
         $this->asks = true;
@@ -487,7 +512,11 @@ class AiPostWriter extends Component
     {
         $this->draft = $view;
         $state = AiPostDrafts::state($view);
+        if ($state['ulid'] !== ($this->seen['ulid'] ?? null)) {
+            $this->dropCheck();
+        }
         if ($state !== $this->seen) {
+            $this->forgetCheck();
             $this->queued = 0;
             $this->settling = 0;
             $this->ownSince = $state['run'];
@@ -559,6 +588,7 @@ class AiPostWriter extends Component
             return;
         }
         $this->show($view);
+        $this->bring();
     }
 
     /** There is no draft any more: back to the brief, with what was typed. */
@@ -574,6 +604,7 @@ class AiPostWriter extends Component
         $this->inserted = [];
         $this->inPage = false;
         $this->handed = null;
+        $this->dropCheck();
         $this->closeQuestion();
         $this->step = 'brief';
         $this->loadRows([]);
@@ -639,7 +670,7 @@ class AiPostWriter extends Component
         return match ($this->step) {
             'brief' => ['brief', $this->draftStep()],
             'outline' => $rest ? ['brief', 'outline'] : ['outline'],
-            default => ! $rest ? ['draft'] : ($this->canEditOutline() ? ['brief', 'outline', 'draft'] : ['brief', 'draft']),
+            default => ! $rest ? ['draft'] : ['brief', ...($this->canEditOutline() ? ['outline'] : []), 'draft', ...($this->isFinished() ? ['check'] : [])],
         };
     }
 

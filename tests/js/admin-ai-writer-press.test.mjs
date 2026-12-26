@@ -57,6 +57,19 @@ test('a new press is not forgotten with the release of the one before', (t) => {
     assert.equal(data.drawn().run, 2);
 });
 
+test('a press on the checks names the prices shown as it goes down', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { $wire, data } = panel();
+    assert.equal(data.drawnCheck(), null); // nothing drawn yet
+    $wire.checked = { mark: 'old' };
+    data.aim(down);
+    $wire.checked.mark = 'new';
+    data.release('pointer');
+    assert.equal(data.drawnCheck(), 'old');
+    t.mock.timers.tick(400);
+    assert.equal(data.drawnCheck(), 'new');
+});
+
 test('another press meanwhile does not renew the one that is held', () => {
     const { $wire, data } = panel();
     data.aim(down);
@@ -267,8 +280,8 @@ test('a refusal that comes after the panel closed is said on the page', async (t
     assert.deepEqual([said, data.seoSaid], [['no words'], '']);
 });
 
-test('the main key presses the button of this kind, never the step of a post', () => {
-    assert.match(root, /\$wire\.seoOnly \? \$root\.querySelector\('\[data-aw-seo-main\]'\)\?\.click\(\) : \$wire\.runStep\(drawn\(\)\)/);
+test('the main key presses the button of this kind, and names the button it was pressed at', () => {
+    assert.match(root, /\$wire\.seoOnly \? \$root\.querySelector\('\[data-aw-seo-main\]'\)\?\.click\(\) : \$wire\.runStep\(drawn\(\), \$root\.querySelector\('\[data-aw-main\]'\)\?\.dataset\.awMain \?\? null\)/);
 });
 
 test('closing asks about texts nobody put in, and not when the page holds them', (t) => {

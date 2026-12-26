@@ -11,7 +11,7 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 
 /**
- * The draft step of the writing panel: stopping, going on, writing one row anew, choosing what goes into the
+ * The draft of the writing panel, at its own step and at its check: stopping, going on, writing one row anew, choosing what goes into the
  * post, and clearing the draft. Each names the draft and the run the person was shown, and what spends words the
  * state it was pressed at ($at, AiPostWriter::mayStart()); AiPostDrafts asks who may and what is left of the words.
  *
@@ -153,7 +153,7 @@ trait WritesAiPost
     public function discard(): void
     {
         $this->closeQuestion();
-        if ($this->step !== 'draft' || $this->seen === null) {
+        if (! in_array($this->step, self::DRAFT_STEPS, true) || $this->seen === null) {
             return;
         }
         $result = $this->drafts()->discard($this->user(), $this->seen['ulid'], $this->seen['run']);
@@ -225,17 +225,36 @@ trait WritesAiPost
     }
 
     /**
+     * What the main button does now: start · write · check (a finished draft) · insert · close (the parts are in).
+     */
+    private function mainAct(): string
+    {
+        return match ($this->step) {
+            'brief' => 'start',
+            'outline' => 'write',
+            'check' => $this->handed === null && ($this->inserted !== [] || $this->inPage) ? 'close' : 'insert',
+            default => $this->isFinished() && $this->checked !== null ? 'check' : 'insert',
+        };
+    }
+
+    /**
      * The draft read again, when it rests and is still the one the person was shown; else null, and what is
-     * there now is shown with its sentence.
+     * there now is shown with its sentence. The paid texts of a fix go into it first: they are the person's own, so the
+     * draft they make is the one handed over. While one is still made, nothing is.
      *
      * @return DraftView|null
      */
     private function restingDraft(): ?array
     {
-        $seen = $this->seen;
-        if (! $this->shown || $this->asks || $this->step !== 'draft' || $seen === null || $this->isActive()) {
+        if (! $this->shown || $this->asks || ! in_array($this->step, self::DRAFT_STEPS, true) || $this->isActive()) {
             return null;
         }
+        $seen = $this->seen;
+        $draft = $this->draft();
+        if ($draft === null || $this->seen !== $seen || ! $this->isBrought()) {
+            return null;
+        }
+        $seen = $this->seen;
         $draft = $this->draft();
 
         return $draft !== null && $this->seen === $seen ? $draft : null;

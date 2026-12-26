@@ -68,7 +68,7 @@ use Illuminate\Support\Str;
  * @phpstan-type Found array{code: string, passage: string|null, row: string, text: string, numbers: array<string, int|float>}
  * @phpstan-type Fix array{by: string, key: string, most: int, why: string, label: string, tip: string}
  * @phpstan-type Changed array{key: string, was: string, now: string, stands: bool, kept: bool, to_read: list<string>, lost: list<string>}
- * @phpstan-type Check array{key: string, label: string, term: string, state: string, score: int|null, was: int|null, said: string, found: list<Found>, fix: Fix, job: array{state: string, error: string, charged: int}|null, changes: list<Changed>}
+ * @phpstan-type Check array{key: string, label: string, term: string, state: string, score: int|null, was: int|null, said: string, found: list<Found>, fix: Fix, job: array{state: string, error: string, charged: int}|null, work: string, changes: list<Changed>}
  * @phpstan-type All array{keys: list<string>, most: int}
  * @phpstan-type Reading array{state: string, error: string, may_ask: bool, why: string, saw: array{ulid: string, run: int, status: string, words_charged: int}|null}
  * @phpstan-type Run array{saw: array{ulid: string, run: int, status: string, words_charged: int}, status: string, error: string, words_charged: int, coming: bool, to_apply: int, left: list<string>}
@@ -190,6 +190,7 @@ final readonly class AiDraftCheck
                 'found' => array_map(static fn (CheckFinding $finding): array => self::found($finding, $read), $found),
                 'fix' => ! $low || $waits !== null ? self::noFix() : $this->fix($key, $by === null ? null : $jobs[$by->value] ?? null, $read, $form),
                 'job' => $job === null ? null : ['state' => $job['state'], 'error' => $job['error'], 'charged' => $job['charged']],
+                'work' => (string) $by?->value,   // whose texts `changes` are, for apply() and undo()
                 'changes' => $mine,
             ];
         };
