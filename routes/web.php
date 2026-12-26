@@ -75,6 +75,7 @@ use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PromotionEdit;
 use App\Modules\Admin\Livewire\Platform\Promotions\Index as PromotionsIndex;
 use App\Modules\Admin\Livewire\Platform\Promotions\Show as PromotionShow;
 use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
+use App\Modules\Admin\Livewire\Platform\Settings\Branding as PlatformBrandingSettings;
 use App\Modules\Admin\Livewire\Platform\Settings\General as PlatformGeneralSettings;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
@@ -342,6 +343,7 @@ Route::domain((string) config('tenancy.platform_host'))
 
         // «Thông tin»: the platform's name, tagline and support channels (super_admin only, checked by the component on every request).
         Route::get('/settings/general', PlatformGeneralSettings::class)->name('platform.settings.general');
+        Route::get('/settings/branding', PlatformBrandingSettings::class)->name('platform.settings.branding');
         Route::get('/settings/email', EmailSettings::class)->defaults('scope', 'platform')->name('platform.settings.email');
         // The platform's shared Google/Facebook sign-in apps (super_admin only, checked by the component on every request).
         Route::get('/settings/social', SocialSettings::class)->defaults('scope', 'platform')->name('platform.settings.social');

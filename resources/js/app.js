@@ -78,6 +78,8 @@ import './admin-nav.js';
 import './admin-menu-layouts.js';
 // The settings frame's section menu: its search box and the phone list page (Alpine.data 'bsSetNav').
 import './admin-settings-nav.js';
+// the brand colour: one block per page change, and its preview on the console
+import './admin-brand.js';
 // A button that brings a switch further down the page into view and focuses it (window.bsShowSwitch).
 import './admin-show-switch.js';
 
