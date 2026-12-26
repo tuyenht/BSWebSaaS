@@ -30,10 +30,13 @@
                 <a href="https://developers.google.com/tag-platform/tag-manager/server-side" target="_blank" rel="noopener" class="ml-1.5 inline-flex items-center gap-1 font-semibold text-primary-text">{{ __('admin.int.learn') }}<x-bs-admin::icon name="ri-external-link" class="{{ $small }}" /></a>
             </div>
         </div>
-        <x-bs-admin::switch :checked="$serverSide" wire:click="toggleServerSide"
+        <x-bs-admin::switch :checked="$serverSide" wire:click="toggleServerSide" :locked="$serverLocked"
+            :aria-describedby="$serverLocked ? 'int-server-row-lock' : null"
             aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" />
     </div>
-    @if ($serverSide && $paused)
+    @if ($serverLocked)
+        @include('admin::livewire.integrations.server-lock', ['id' => 'int-server-row-lock'])
+    @elseif ($serverSide && $paused)
         <div class="mt-3 flex flex-col items-start gap-2.5 border-t border-dashed border-border pt-3">
             @include('admin::livewire.integrations.paused-chip')
             @include('admin::livewire.integrations.paused-status')
