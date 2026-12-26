@@ -1011,6 +1011,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $newPage('new-website-1');
     $newOrder = new PaidWebsiteOrder(website: (string) Str::ulid(), name: 'Chi nhánh Đà Nẵng', address: 'chi-nhanh-da-nang.'.config('tenancy.primary_base'), order: (string) Str::ulid(),
         code: 'K7M2QX9P', cycle: 'monthly', labels: ['Website doanh nghiệp'], netVnd: 299_000, vatVnd: 29_900, amountVnd: 328_900, expiresAt: now()->addDays(7)->toImmutable(), late: false,
+        websiteOpen: true, standing: 'waiting', lateUntil: now()->addDays(14)->toImmutable(), renewable: false,
         transfer: new TransferInstructions('970436', '0123456789', 'Công ty TNHH Bảo Sơn', 328_900, 'BSW K7M2QX9P'), qrText: 'x', qrSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h3v3H0zM6 0h3v3H6zM0 6h3v3H0z"/></svg>');
     foreach (['new-website-2' => null, 'new-website-3' => null, 'new-website-refused' => PaidWebsiteRun::FAILED, 'new-website-running' => PaidWebsiteRun::MAKING, 'new-website-pay' => PaidWebsiteRun::DONE] as $name => $state) {
         $starter = Mockery::mock(PaidWebsiteStarter::class);
@@ -1021,7 +1022,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         app()->instance(PaidWebsiteStarter::class, $starter);
         $drawn = app(Tenancy::class)->enter(1, function () use ($owner, $name, $state): Testable {
             $page = Livewire::actingAs($owner->fresh() ?? $owner)->test(NewWebsitePage::class)->set('name', 'Chi nhánh Đà Nẵng')->call('next');
-            $page = $name === 'new-website-2' ? $page : $page->call('next')->set('company', true);
+            $page = $name === 'new-website-2' ? $page : $page->call('next')->set('company', true)->set('companyName', 'Công ty TNHH Bảo Sơn')
+                ->set('companyTax', '0101234567')->set('companyAddress', 'Số 1 Tràng Tiền, Hà Nội')->set('companyEmail', 'ketoan@baoson.test');
 
             return $state === null ? $page : $page->call('press');
         });

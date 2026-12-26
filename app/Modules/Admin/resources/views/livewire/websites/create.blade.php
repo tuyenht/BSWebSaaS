@@ -7,7 +7,7 @@
     $hint = 'm-0 text-small text-text-muted';
     $lab = 'mb-1.5 block text-body font-medium text-text';
     $seg = 'flex min-h-control cursor-pointer items-center gap-1.5 px-3.5 py-1.5 text-body text-text any-pointer-coarse:min-h-hit has-[:checked]:bg-primary has-[:checked]:text-white has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-4 has-[:focus-visible]:outline-current';
-    $shownName = trim($name) === '' ? __('admin.nw.unnamed') : trim($name);
+    $shownName = $website !== '' ? $website : (trim($name) === '' ? __('admin.nw.unnamed') : trim($name));
     $form = $mode === 'form';
 @endphp
 <div class="@container/nw mx-auto flex w-full max-w-[70rem] min-w-0 flex-col gap-4" data-nw-mode="{{ $mode }}"
@@ -42,7 +42,7 @@
         </x-bs-admin::alert>
         <div><x-bs-admin::button variant="outline" color="secondary" :href="route('admin.dashboard')">{{ __('admin.state.back') }}</x-bs-admin::button></div>
     @elseif ($mode === 'error')
-        <x-bs-admin::state-card state="error" icon="ri-error-warning" align="start" :title="__('admin.nw.error_title')" tabindex="-1" data-nw-focus wire:loading.remove wire:target="reload">
+        <x-bs-admin::state-card state="error" icon="ri-error-warning" align="start" :title="$unread" tabindex="-1" data-nw-focus wire:loading.remove wire:target="reload">
             <p>{{ __('admin.nw.error_text') }}</p>
             <x-slot:actions>
                 <x-bs-admin::button color="primary" wire:click="reload"><x-bs-admin::icon name="ri-refresh" class="size-ic shrink-0" /> {{ __('admin.nw.retry') }}</x-bs-admin::button>
@@ -110,7 +110,7 @@
         @endphp
         <div class="{{ $card }} relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 p-4">
             {{-- read out by the live line, which holds the same words --}}
-            <span class="min-w-0 text-small text-text-muted [overflow-wrap:anywhere]" aria-hidden="true">{{ $foot }}</span>
+            <span class="min-w-0 text-small text-text-muted [overflow-wrap:anywhere]" aria-hidden="true">@foreach (explode(' · ', $foot) as $part)@if (! $loop->first) · @endif<span @class(['whitespace-nowrap' => ! $loop->first])>{{ $part }}</span>@endforeach</span>
             <x-bs-admin::sr-live>{{ $foot }}</x-bs-admin::sr-live>
             <div class="flex flex-wrap gap-2">
                 @if ($step > 1)

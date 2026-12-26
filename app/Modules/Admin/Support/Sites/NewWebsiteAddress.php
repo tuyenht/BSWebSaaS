@@ -33,32 +33,38 @@ final readonly class NewWebsiteAddress
         return mb_strtolower(trim($sub)).'.'.SiteWizard::base();
     }
 
-    /** Why $sub cannot be used, in the reader's language; null when it can. */
-    public function error(string $sub): ?string
+    /**
+     * Why $sub cannot be used, in the reader's language, or null when it can; and the name of the customer's own
+     * website that ordering at it goes on with, or null when it makes a new one.
+     *
+     * @return array{error: string|null, website: string|null}
+     */
+    public function check(string $sub): array
     {
         $wrong = $this->wizard->subError($sub);
-        if ($wrong === null || ($wrong[0] === self::TAKEN && $this->goesOn(self::host($sub)))) {
-            return null;
-        }
+        $website = $wrong !== null && $wrong[0] === self::TAKEN ? $this->goesOn(self::host($sub)) : null;
 
-        return match ($wrong[0]) {
-            self::TAKEN => Cast::string(__('admin.nw.address_taken')),
-            'admin.psites.wz_err_sub_empty' => Cast::string(__('admin.nw.address_empty')),
+        return ['website' => $website, 'error' => match (true) {
+            $wrong === null, $website !== null => null,
+            $wrong[0] === self::TAKEN => Cast::string(__('admin.nw.address_taken')),
+            $wrong[0] === 'admin.psites.wz_err_sub_empty' => Cast::string(__('admin.nw.address_empty')),
             default => Cast::string(__($wrong[0], $wrong[1])),
-        };
+        }];
     }
 
-    /** Whether $host is the current customer's own website, made to be paid for and never paid. */
-    private function goesOn(string $host): bool
+    /** The name of the website at $host when it is the current customer's own, made to be paid for, never paid and not stopped by staff. */
+    private function goesOn(string $host): ?string
     {
         $siteId = HostnameRegistry::verifiedSiteId($host);
         if ($siteId === null || ! $this->current->hasId() || PaidSitePlans::everPaid($siteId)) {
-            return false;
+            return null;
         }
         $row = DB::table('sites as s')->join('sites as here', 'here.tenant_id', '=', 's.tenant_id')
-            ->where('here.id', $this->current->id())->where('s.id', $siteId)->whereNull('s.deleted_at')->first(['s.ulid', 's.tenant_id']);
-
-        return $row !== null && Cast::bool(DB::scalar('select exists (select 1 from ('.SitesMadeToBePaid::ulids('?').') m (site) where m.site = ?)',
+            ->where('here.id', $this->current->id())->where('s.id', $siteId)->whereNull('s.deleted_at')
+            ->whereIn('s.status', SitesMadeToBePaid::PAYABLE)->first(['s.ulid', 's.name', 's.tenant_id']);
+        $goesOn = $row !== null && Cast::bool(DB::scalar('select exists (select 1 from ('.SitesMadeToBePaid::ulids('?').') m (site) where m.site = ?)',
             [Cast::int($row->tenant_id), Cast::string($row->ulid)]));
+
+        return $goesOn ? Cast::string($row->name) : null;
     }
 }

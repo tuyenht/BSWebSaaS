@@ -11,10 +11,12 @@ use App\Modules\Admin\Support\Sites\NewWebsitePlans;
 use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
+use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\BankName;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
@@ -49,11 +51,16 @@ use Throwable;
  * the price, the order and why the last press was refused are never written by the browser: the total sent with the
  * order is the one of the quote on the screen, and the plan and term are that quote's.
  *
+ * The invoice details sent take the place of the stored ones on every later invoice, so they are sent only while
+ * what is stored is what this page showed (or what its own last press sent): changed elsewhere since, they are
+ * shown again and nothing is sent.
+ *
  * The run's reference is the one thing kept in the address, so a reload goes on with it. The invoice details are
  * personal data: they are in the page's fields only, never in the address, a log or the browser's storage.
  *
  * @phpstan-import-type PlanCard from NewWebsitePlans
  *
+ * @phpstan-type Buyer array{buyer_kind: string, buyer_name: string, tax_code: string|null, address: string|null, invoice_email: string}
  * @phpstan-type ShownQuote array{plan: string, cycle: string, name: string, net: int, vat: int, amount: int, rate: int|null}
  */
 #[Layout('admin::layouts.app')]
@@ -71,6 +78,13 @@ final class Create extends Component
 
     private const array COMPANY = ['buyer_name' => 'companyName', 'tax_code' => 'companyTax', 'address' => 'companyAddress', 'invoice_email' => 'companyEmail'];
 
+    /** Beside PaidWebsiteRefused's reasons: the stored invoice details were changed since the page showed them. */
+    public const string BUYER_CHANGED = 'buyer_changed';
+
+    /** The reasons a run ends with that leave no website of this customer at its address. */
+    private const array NOTHING_MADE = [PaidWebsiteRefused::ADDRESS_TAKEN, PaidWebsiteRefused::ADDRESS_INVALID, PaidWebsiteRefused::DETAILS,
+        PaidWebsiteRefused::OVER_LIMIT, PaidWebsiteRefused::WAITING];
+
     /** The run under way or done (a ulid), or nothing. */
     #[Url(as: 'run', history: false, except: '')]
     public mixed $run = '';
@@ -83,7 +97,7 @@ final class Create extends Component
 
     public mixed $domain = 'later';
 
-    /** The plan picked; nothing while the one suggested stands. */
+    /** The plan picked, or the one suggested once the plans are on the screen; nothing before that. */
     public mixed $planCode = '';
 
     public mixed $cycle = 'monthly';
@@ -109,6 +123,22 @@ final class Create extends Component
     #[Locked]
     public bool $addressTyped = false;
 
+    /** The name of the customer's own website that ordering at this address goes on with; nothing when it makes a new one. */
+    #[Locked]
+    public string $website = '';
+
+    /** The address of the run this page follows; nothing when it only came with the page's own address. */
+    #[Locked]
+    public string $pressed = '';
+
+    /** The address of the last run that failed after it may have made its website: nothing when it is not known here, null when none did. */
+    #[Locked]
+    public ?string $ran = null;
+
+    /** A plan was on sale when the plans were last read: the first step, which shows none, does not read them again. */
+    #[Locked]
+    public bool $plansOpen = false;
+
     /** The company's details are stored, so they are shown with «Sửa» rather than asked for. */
     #[Locked]
     public bool $companyKnown = false;
@@ -120,7 +150,7 @@ final class Create extends Component
     #[Locked]
     public array $quote = [];
 
-    /** Why the last press made nothing (one of PaidWebsiteRefused's reasons), or nothing. */
+    /** Why the last press made nothing (one of PaidWebsiteRefused's reasons, or BUYER_CHANGED), or nothing. */
     #[Locked]
     public string $refusal = '';
 
@@ -140,8 +170,23 @@ final class Create extends Component
     #[Locked]
     public bool $buyerUnread = false;
 
+    /** The keyed digest of the stored invoice details this page showed; nothing before they were read. */
+    #[Locked]
+    public string $buyerSeen = '';
+
+    /** The same of the ones its last press sent, which the run has stored by now or not. */
+    #[Locked]
+    public string $buyerSent = '';
+
+    /** Whether an order waits could not be read: nothing is entered until it is. */
+    #[Locked]
+    public bool $orderUnread = false;
+
     /** @var list<PlanCard>|false|null for this request only: false when they cannot be read */
     protected array|false|null $cards = null;
+
+    /** @var array{sub: string, error: string|null, website: string|null}|null for this request only: the last address looked up */
+    protected ?array $looked = null;
 
     public function mount(): void
     {
@@ -153,27 +198,32 @@ final class Create extends Component
         if ($this->run !== '') {
             $this->follow(false);
         }
-        if ($this->run === '') {
-            $this->order = $this->waiting()->order ?? '';
+        if ($this->run === '' && $this->order === '') {
+            $this->findWaiting();
         }
     }
 
     public function updated(string $property): void
     {
         $this->tidy();
+        if ($this->access() !== null) {
+            return;
+        }
         $this->resetErrorBag($property);
         if ($property === 'name' && ! $this->addressTyped) {
             $this->address = NewWebsiteAddress::suggested(self::text($this->name));
             $this->resetErrorBag('address');
+            $this->lookUp();
         } elseif ($property === 'address') {
             $this->addressTyped = true;
+            $this->lookUp();
         } elseif ($property === 'industry') {
             $this->planCode = '';
         } elseif ($property === 'company') {
             $this->editing = false;
             $this->resetErrorBag();
         } elseif ($property === 'run' && $this->run !== '') {
-            $this->order = '';
+            $this->order = $this->pressed = '';
             $this->follow(false);
         }
     }
@@ -188,12 +238,13 @@ final class Create extends Component
         if ($this->step === 1) {
             if ($this->detailsStand()) {
                 $this->goTo(2);
+                $this->pick();
             }
 
             return;
         }
         if ($this->step === 2) {
-            $plan = NewWebsitePlans::chosen($this->cards() ?: [], self::text($this->planCode));
+            $plan = $this->pick();
             if ($plan !== null && $this->ask($plan['code'], $this->cycleOf($plan))) {
                 $this->goTo(3);
             }
@@ -218,15 +269,27 @@ final class Create extends Component
         }
     }
 
-    /** «Thử lại» where the plans or the stored invoice details could not be read: read again. */
+    /** «Thử lại» where something this page needs could not be read: read again. What was typed stays. */
     public function reload(): void
     {
-        if ($this->access() === null) {
-            if ($this->buyerUnread) {
-                $this->fillBuyer();
-            }
-            $this->dispatch('nw-focus', at: '[data-nw-focus]');
+        $user = auth()->user();
+        if ($this->access() !== null || ! $user instanceof User) {
+            return;
         }
+        if ($this->orderUnread) {
+            $this->findWaiting();
+        }
+        if ($this->buyerUnread) {
+            $stored = self::stored($user);
+            $this->buyerUnread = $stored === false;
+            if ($stored !== false && $this->buyerSeen === '') {
+                $this->showBuyer($user, $stored);
+            }
+        }
+        if ($this->step === 2) {
+            $this->pick();
+        }
+        $this->dispatch('nw-focus', at: '[data-nw-focus]');
     }
 
     /** «Tạo website, chờ thanh toán»: at the total on the screen, or nothing is made. */
@@ -243,17 +306,21 @@ final class Create extends Component
 
             return;
         }
+        $buyer = $this->buyerToSend($user);
+        if ($buyer === null) {
+            return;
+        }
 
         $locale = app(SiteLocale::class)->default();
         try {
             $run = $starter->start($user, new PaidWebsite(
-                name: Str::squish(self::text($this->name)),
+                name: $this->website !== '' ? $this->website : Str::squish(self::text($this->name)),
                 hostname: NewWebsiteAddress::host(self::text($this->address)),
                 locale: in_array($locale, Cast::arr(config('locales.content')), true) ? $locale : 'vi',
                 planCode: $this->quote['plan'],
                 cycle: $this->quote['cycle'],
                 shownVnd: $this->quote['amount'],
-                buyer: $this->buyer($user),
+                buyer: $buyer,
             ));
         } catch (PaidWebsiteRefused $e) {
             $this->refuse($e->reason);
@@ -266,6 +333,8 @@ final class Create extends Component
         }
 
         $this->editing = false;
+        $this->buyerSent = self::digest(self::asStored(Cast::string($this->customer()['ulid']), $buyer));
+        $this->pressed = self::text($this->address);
         $this->run = $run->ulid;
         $this->follow(true);
         $this->dispatch('nw-focus', at: '[data-nw-focus]');
@@ -279,21 +348,35 @@ final class Create extends Component
         }
     }
 
-    /** A new order for the website whose order ran out, at the same address. */
+    /** A new order for the website whose order ran out, at the same address, while the server takes one. */
     public function again(): void
     {
         $waiting = $this->access() === null ? $this->waiting($this->order === '' ? null : $this->order) : null;
-        if ($waiting === null || ! self::ranOut($waiting)) {
+        if (! $waiting instanceof PaidWebsiteOrder || ! $waiting->renewable) {
             return;
         }
         $this->startOver();
         $this->name = mb_substr($waiting->name, 0, self::NAME_MAX);
         $this->address = Str::before($waiting->address ?? '', '.'.SiteWizard::base());
         $this->addressTyped = true;
+        $this->lookUp();
         $this->goTo(1);
     }
 
-    /** Everything entered is dropped: «Bỏ» of the question asked before leaving, and «Tạo website khác». */
+    /** «Tạo website khác», the order being over: what was typed before that order was found waiting is still there. */
+    public function another(): void
+    {
+        if ($this->access() !== null) {
+            return;
+        }
+        if ($this->refusal !== PaidWebsiteRefused::WAITING) {
+            $this->startOver();
+        }
+        $this->order = $this->run = $this->refusal = '';
+        $this->goTo($this->quote === [] ? 1 : 3);
+    }
+
+    /** Everything entered is dropped: «Bỏ» of the question asked before leaving. */
     public function discard(): void
     {
         if ($this->access() === null) {
@@ -317,10 +400,16 @@ final class Create extends Component
         if ($gate !== null) {
             return ['mode' => 'gate', 'gate' => $gate, 'owner' => $this->customer()['owner_name']];
         }
+        if ($this->orderUnread) {
+            return self::unread('admin.nw.error_order');
+        }
         if ($this->order !== '') {
             $order = $this->waiting($this->order);
+            if ($order === false) {
+                return self::unread('admin.nw.error_order');
+            }
 
-            return $order === null ? ['mode' => 'over'] : ['mode' => 'order', ...self::payment($order), 'contact' => self::contact()];
+            return $order === null ? ['mode' => 'over'] : ['mode' => 'order', ...self::payment($order), 'refused' => $this->refusal === PaidWebsiteRefused::WAITING, 'contact' => self::contact()];
         }
         if ($this->run !== '') {
             return ['mode' => 'running', 'percent' => match ($this->state) {
@@ -332,30 +421,38 @@ final class Create extends Component
         if (! CheckoutSwitch::enabled()) {
             return ['mode' => 'closed', 'contact' => self::contact()];
         }
-        $cards = $this->cards();
-        if ($cards === false || $this->buyerUnread) {
-            return ['mode' => 'error'];
+        if ($this->buyerUnread) {
+            return self::unread('admin.nw.error_buyer');
+        }
+        // the first step shows no plan: once one was seen on sale, its keys do not read the price list
+        $cards = $this->step === 1 && $this->plansOpen ? [] : $this->cards();
+        if ($cards === false) {
+            return self::unread('admin.nw.error_title');
         }
         $plan = NewWebsitePlans::chosen($cards, self::text($this->planCode));
-        if ($plan === null) {
+        if ($plan === null && ! ($this->step === 1 && $this->plansOpen)) {
             return ['mode' => 'closed', 'contact' => self::contact()];
         }
-        $cycle = $this->cycleOf($plan);
         $quote = $this->step === 3 ? $this->quote : [];
+        $account = $this->step === 3 ? self::block(self::account(...)) : null;
+        if ($account === false) {
+            return self::unread('admin.nw.error_account');
+        }
 
         return [
             'mode' => 'form',
             'cards' => $cards,
             'plan' => $plan,
-            'yearly' => $cycle === 'yearly',
+            'yearly' => $plan !== null && $this->cycleOf($plan) === 'yearly',
             'base' => SiteWizard::base(),
             // an address nobody has given yet is asked for on going on, not told as wrong
-            'addressError' => $this->step === 1 && ($this->address !== '' || $this->addressTyped) ? app(NewWebsiteAddress::class)->error(self::text($this->address)) : null,
+            'addressError' => $this->step === 1 && ($this->address !== '' || $this->addressTyped) ? $this->lookUp()['error'] : null,
+            'addressNote' => $this->addressNote(),
             'notice' => $this->notice(),
             'contact' => self::contact(),
-            'lines' => $quote === [] ? [] : self::lines($quote, $plan),
+            'lines' => $quote === [] || $plan === null ? [] : self::lines($quote, $plan),
             'rate' => ($quote['rate'] ?? null) === null ? null : OrderText::rate($quote['rate']),
-            'account' => $this->step === 3 ? self::account() : null,
+            'account' => $account,
             'days' => OpenCheckout::OPEN_DAYS,
             'asksBuyer' => $this->editing || ($this->company === true ? ! $this->companyKnown : self::text($this->personName) === '' || self::text($this->personEmail) === ''),
             'typed' => self::text($this->name) !== '' || self::text($this->address) !== '',
@@ -383,19 +480,19 @@ final class Create extends Component
         };
     }
 
-    /** @return array{owner: int|null, owner_name: string|null} the account owner of the current website's customer */
+    /** @return array{ulid: string|null, owner: int|null, owner_name: string|null} the current website's customer and its account owner */
     private function customer(): array
     {
         $row = DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')->leftJoin('users as u', 'u.id', '=', 't.owner_user_id')
-            ->where('s.id', app(CurrentSite::class)->id())->whereNull('s.deleted_at')->whereNull('t.deleted_at')->first(['t.owner_user_id', 'u.name']);
+            ->where('s.id', app(CurrentSite::class)->id())->whereNull('s.deleted_at')->whereNull('t.deleted_at')->first(['t.ulid', 't.owner_user_id', 'u.name']);
 
-        return ['owner' => $row?->owner_user_id === null ? null : Cast::int($row->owner_user_id), 'owner_name' => $row?->name === null ? null : Cast::string($row->name)];
+        return ['ulid' => $row?->ulid === null ? null : Cast::string($row->ulid), 'owner' => $row?->owner_user_id === null ? null : Cast::int($row->owner_user_id), 'owner_name' => $row?->name === null ? null : Cast::string($row->name)];
     }
 
     /** Nothing is being made and no order waits: the steps are on the screen. */
     private function filling(): bool
     {
-        return $this->run === '' && $this->order === '' && ! $this->buyerUnread && CheckoutSwitch::enabled();
+        return $this->run === '' && $this->order === '' && ! $this->buyerUnread && ! $this->orderUnread && CheckoutSwitch::enabled();
     }
 
     private function goTo(int $step): void
@@ -410,11 +507,12 @@ final class Create extends Component
     /** Whether the name and the address can be used; the first that cannot is told and gets the focus. */
     private function detailsStand(): bool
     {
-        $short = mb_strlen(Str::squish(self::text($this->name))) < self::NAME_MIN;
+        $wrong = $this->lookUp()['error'];
+        // a website that is there already keeps its own name
+        $short = $this->website === '' && mb_strlen(Str::squish(self::text($this->name))) < self::NAME_MIN;
         if ($short) {
             $this->addError('name', Cast::string(__('admin.nw.name_short')));
         }
-        $wrong = app(NewWebsiteAddress::class)->error(self::text($this->address));
         if ($wrong !== null) {
             $this->addError('address', $wrong);
         }
@@ -427,6 +525,57 @@ final class Create extends Component
         return true;
     }
 
+    /**
+     * What stands at the address now, and which website of the customer's own ordering there goes on with.
+     *
+     * @return array{sub: string, error: string|null, website: string|null}
+     */
+    private function lookUp(): array
+    {
+        $sub = self::text($this->address);
+        if ($this->looked === null || $this->looked['sub'] !== $sub) {
+            $this->looked = ['sub' => $sub, ...app(NewWebsiteAddress::class)->check($sub)];
+        }
+        $this->website = $this->looked['website'] ?? '';
+
+        return $this->looked;
+    }
+
+    /** After a run that may have made its website before it failed: which address goes on with it, unless that is the one typed. */
+    private function addressNote(): ?string
+    {
+        return match (true) {
+            $this->ran === null, $this->website !== '', $this->ran === $this->address && $this->ran !== '' => null,
+            $this->ran === '' => Cast::string(__('admin.nw.address_again')),
+            default => Cast::string(__('admin.nw.address_left', ['host' => NewWebsiteAddress::host($this->ran)])),
+        };
+    }
+
+    /**
+     * The plan the page goes on with, kept as the one picked from now on. Null when none can be read or is on
+     * sale, and when the one picked is no longer: that is told, and another is taken only by the next press.
+     *
+     * @return PlanCard|null
+     */
+    private function pick(): ?array
+    {
+        $cards = $this->cards();
+        if ($cards === false) {
+            return null;
+        }
+        $picked = self::text($this->planCode);
+        $plan = NewWebsitePlans::chosen($cards, $picked);
+        $this->planCode = $plan['code'] ?? '';
+        if ($picked !== '' && $picked !== $this->planCode) {
+            $this->refusal = PaidWebsiteRefused::PLAN_NOT_ON_SALE;
+            $this->dispatch('nw-focus', at: '[data-nw-notice]');
+
+            return null;
+        }
+
+        return $plan;
+    }
+
     /** @param  PlanCard  $plan */
     private function cycleOf(array $plan): string
     {
@@ -436,7 +585,12 @@ final class Create extends Component
     /** @return list<PlanCard>|false */
     private function cards(): array|false
     {
-        return $this->cards ??= self::block(fn (): array => NewWebsitePlans::read(self::text($this->industry), app()->getLocale()));
+        if ($this->cards === null) {
+            $this->cards = self::block(fn (): array => NewWebsitePlans::read(self::text($this->industry), app()->getLocale()));
+            $this->plansOpen = $this->cards !== false && NewWebsitePlans::chosen($this->cards, '') !== null;
+        }
+
+        return $this->cards;
     }
 
     /** Puts the price of plan $code on the screen; false, with the reason told, when it has none now. */
@@ -475,11 +629,14 @@ final class Create extends Component
     private function follow(bool $known): void
     {
         $user = auth()->user();
-        $run = $user instanceof User ? app(PaidWebsiteStarter::class)->run($user, self::text($this->run)) : null;
+        $run = $user instanceof User ? self::block(fn (): ?PaidWebsiteRun => app(PaidWebsiteStarter::class)->run($user, self::text($this->run))) : null;
+        if ($run === false) {
+            return;   // asked again by the page itself
+        }
         if ($run === null) {
             $this->run = '';
             if ($known) {
-                $this->refuse(PaidWebsiteRefused::ERROR);
+                $this->stopped(PaidWebsiteRefused::ERROR);
             }
 
             return;
@@ -487,12 +644,31 @@ final class Create extends Component
         $this->state = $run->state;
         if ($run->state === PaidWebsiteRun::FAILED) {
             $this->run = '';
-            $this->refuse(in_array($run->reason, PaidWebsiteRefused::REASONS, true) ? $run->reason : PaidWebsiteRefused::ERROR);
+            $this->stopped(in_array($run->reason, PaidWebsiteRefused::REASONS, true) ? $run->reason : PaidWebsiteRefused::ERROR);
         } elseif ($run->state === PaidWebsiteRun::DONE) {
             $this->order = $run->order ?? '';
             $this->made = true;
             $this->dispatch('nw-focus', at: '[data-nw-focus]');
         }
+    }
+
+    /** The run failed, for $reason: its website may be there all the same, and the invoice details it was sent may be stored. */
+    private function stopped(string $reason): void
+    {
+        if (! in_array($reason, self::NOTHING_MADE, true)) {
+            $this->ran = $this->pressed;
+        }
+        $this->pressed = '';
+        if ($this->address !== '') {
+            $this->lookUp();
+        }
+        $user = auth()->user();
+        $stored = $user instanceof User ? self::stored($user) : false;
+        if ($stored !== false && $this->buyerSent !== '' && hash_equals($this->buyerSent, self::digest($stored))) {
+            $this->buyerSeen = $this->buyerSent;
+            $this->companyKnown = ($stored['buyer_kind'] ?? null) === 'company';
+        }
+        $this->refuse($reason);
     }
 
     /** Nothing payable was made, for $reason: what was entered stays, and the step where it can be put right opens. */
@@ -512,6 +688,8 @@ final class Create extends Component
             case PaidWebsiteRefused::PLAN_NOT_ON_SALE:
                 $this->step = min($this->step, 2);
                 $this->quote = [];
+                // told here: the one the page now shows picked is the one the next press goes on with
+                $this->planCode = NewWebsitePlans::chosen($this->cards() ?: [], self::text($this->planCode))['code'] ?? '';
                 break;
             case PaidWebsiteRefused::TOTAL_CHANGED:
                 if ($this->quote !== [] && ! $this->ask($this->quote['plan'], $this->quote['cycle'])) {
@@ -522,7 +700,7 @@ final class Create extends Component
                 $this->editing = true;
                 break;
             case PaidWebsiteRefused::WAITING:
-                $this->order = $this->waiting()->order ?? '';
+                $this->findWaiting();
                 $this->made = false;
                 break;
         }
@@ -545,17 +723,32 @@ final class Create extends Component
     }
 
     /**
-     * The invoice details as the server asks for them. A person's stored tax code and address go along as they
-     * are: this page does not show them, and leaving them out would empty them on the later invoices.
+     * The invoice details to send, as the server asks for them; null, with the reason told, when the stored ones
+     * cannot be read now or are not the ones this page showed: these are shown in their place. A person's stored
+     * tax code and address go along as they are: this page does not show them, and leaving them out would empty
+     * them on the later invoices.
      *
-     * @return array<string, string|null>
+     * @return Buyer|null
      */
-    private function buyer(User $user): array
+    private function buyerToSend(User $user): ?array
     {
+        $stored = self::stored($user);
+        if ($stored === false) {
+            $this->buyerUnread = true;
+            $this->dispatch('nw-focus', at: '[data-nw-focus]');
+
+            return null;
+        }
+        if (! in_array(self::digest($stored), [$this->buyerSeen, $this->buyerSent], true)) {
+            $this->showBuyer($user, $stored);
+            $this->refusal = self::BUYER_CHANGED;
+            $this->dispatch('nw-focus', at: '[data-nw-notice]');
+
+            return null;
+        }
         if ($this->company === true) {
             return ['buyer_kind' => 'company', ...array_map(fn (string $field): string => self::text($this->{$field}), self::COMPANY)];
         }
-        $stored = app(CustomerBilling::class)->buyer($user);
         $person = $stored !== null && $stored['buyer_kind'] === 'person' ? $stored : null;
 
         return [
@@ -564,27 +757,69 @@ final class Create extends Component
         ];
     }
 
-    /** The invoice details stored for the customer; for one who gave none, the owner as a person. */
     private function fillBuyer(): void
     {
         $user = auth()->user();
         if (! $user instanceof User) {
             return;
         }
-        $this->personName = $user->name;
-        $this->personEmail = $this->companyEmail = $user->email;
-        $stored = self::block(static fn (): ?array => app(CustomerBilling::class)->buyer($user));
+        $stored = self::stored($user);
         $this->buyerUnread = $stored === false;
-        if (! is_array($stored)) {
+        if ($stored !== false) {
+            $this->showBuyer($user, $stored);
+        }
+    }
+
+    /**
+     * The invoice details stored for the customer, in the fields; for one who gave none, the owner as a person.
+     *
+     * @param  Buyer|null  $stored
+     */
+    private function showBuyer(User $user, ?array $stored): void
+    {
+        $this->buyerSeen = self::digest($stored);
+        $this->editing = false;
+        $this->company = $this->companyKnown = ($stored['buyer_kind'] ?? null) === 'company';
+        [$this->personName, $this->personEmail, $this->companyEmail] = [$user->name, $user->email, $stored['invoice_email'] ?? $user->email];
+        if ($stored === null) {
             return;
         }
-        if ($stored['buyer_kind'] === 'company') {
-            [$this->company, $this->companyKnown] = [true, true];
+        if ($this->companyKnown) {
             [$this->companyName, $this->companyTax, $this->companyAddress] = [$stored['buyer_name'], $stored['tax_code'] ?? '', $stored['address'] ?? ''];
         } else {
             [$this->personName, $this->personEmail] = [$stored['buyer_name'], $stored['invoice_email']];
         }
-        $this->companyEmail = $stored['invoice_email'];
+    }
+
+    /** @return Buyer|false|null the invoice details stored; null when none are, false when they cannot be read */
+    private static function stored(User $user): array|false|null
+    {
+        return self::block(static fn (): ?array => app(CustomerBilling::class)->buyer($user));
+    }
+
+    /**
+     * $buyer, which the server has taken, in the spelling it is stored in.
+     *
+     * @param  Buyer  $buyer
+     * @return Buyer
+     */
+    private static function asStored(string $customer, array $buyer): array
+    {
+        $kept = SaveBillingAccount::buyer($customer, $buyer);
+
+        return ['buyer_kind' => $kept->buyerKind->value, 'buyer_name' => $kept->buyerName, 'tax_code' => $kept->taxCode, 'address' => $kept->address, 'invoice_email' => $kept->invoiceEmail];
+    }
+
+    /**
+     * Tells two sets of invoice details apart without holding them: keyed, so that they cannot be guessed from it.
+     *
+     * @param  Buyer|null  $buyer
+     */
+    private static function digest(?array $buyer): string
+    {
+        $of = $buyer === null ? null : [$buyer['buyer_kind'], $buyer['buyer_name'], $buyer['tax_code'], $buyer['address'], $buyer['invoice_email']];
+
+        return hash_hmac('sha256', json_encode($of, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
     }
 
     private function startOver(): void
@@ -594,17 +829,26 @@ final class Create extends Component
         $this->fillBuyer();
     }
 
-    private function waiting(?string $order = null): ?PaidWebsiteOrder
+    /** Order $order while it waits, or whichever one does; null when none does, false when that cannot be read. */
+    private function waiting(?string $order = null): PaidWebsiteOrder|false|null
     {
         $user = auth()->user();
 
-        return $user instanceof User ? app(PaidWebsiteStarter::class)->waiting($user, $order) : null;
+        return $user instanceof User ? self::block(static fn (): ?PaidWebsiteOrder => app(PaidWebsiteStarter::class)->waiting($user, $order)) : null;
     }
 
-    /** An order past its time to pay that no transfer pays any more. */
-    private static function ranOut(PaidWebsiteOrder $order): bool
+    /** The order that waits, when one does, takes the place of the steps. */
+    private function findWaiting(): void
     {
-        return $order->late && $order->transfer === null;
+        $waiting = $this->waiting();
+        $this->orderUnread = $waiting === false;
+        $this->order = $waiting instanceof PaidWebsiteOrder ? $waiting->order : '';
+    }
+
+    /** @return array{mode: 'error', unread: string} the error state, naming what could not be read */
+    private static function unread(string $title): array
+    {
+        return ['mode' => 'error', 'unread' => Cast::string(__($title))];
     }
 
     /**
@@ -617,10 +861,19 @@ final class Create extends Component
         if ($this->refusal === '') {
             return null;
         }
-        $words = (new PaidWebsiteRefused($this->refusal))->text();
+        $words = match (true) {
+            $this->refusal === self::BUYER_CHANGED => Cast::string(__('admin.nw.buyer_changed_text')),
+            $this->refusal === PaidWebsiteRefused::TOTAL_CHANGED && $this->step === 3 => Cast::string(__('admin.nw.price_changed_text')),
+            $this->refusal !== PaidWebsiteRefused::ERROR => (new PaidWebsiteRefused($this->refusal))->text(),
+            // only a run may have left its website half done; only its own address goes on with it
+            $this->ran === null => Cast::string(__('admin.nw.error_nothing')),
+            $this->ran === '' => Cast::string(__('admin.nw.error_enter')),
+            default => Cast::string(__('admin.nw.error_same', ['host' => NewWebsiteAddress::host($this->ran)])),
+        };
         [$color, $icon, $title, $does] = match ($this->refusal) {
             PaidWebsiteRefused::ADDRESS_TAKEN, PaidWebsiteRefused::ADDRESS_INVALID, PaidWebsiteRefused::DETAILS => ['danger', 'ri-error-warning', 'not_made', null],
-            PaidWebsiteRefused::ERROR => ['danger', 'ri-error-warning', 'not_finished', 'press'],
+            PaidWebsiteRefused::ERROR => ['danger', 'ri-error-warning', $this->ran === null ? 'not_made' : 'not_finished', 'press'],
+            self::BUYER_CHANGED => ['warning', 'ri-information', 'buyer_changed', null],
             PaidWebsiteRefused::RUNNING => ['warning', 'ri-time', 'not_made', 'press'],
             PaidWebsiteRefused::BUYER, PaidWebsiteRefused::OVER_LIMIT => ['warning', 'ri-information', 'not_made', null],
             PaidWebsiteRefused::WAITING => ['warning', 'ri-time', 'no_order', null],
@@ -628,9 +881,6 @@ final class Create extends Component
             PaidWebsiteRefused::PLAN_NOT_ON_SALE => ['warning', 'ri-price-tag-3', 'cannot_buy', null],
             default => ['warning', 'ri-bank-card', 'cannot_buy', 'contact'],
         };
-        if ($this->refusal === PaidWebsiteRefused::TOTAL_CHANGED && $this->step === 3) {
-            $words = Cast::string(__('admin.nw.price_changed_text'));
-        }
 
         return ['color' => $color, 'icon' => $icon, 'title' => Cast::string(__('admin.nw.'.$title)), 'text' => $words,
             'does' => $does === 'press' && $this->step !== 3 ? null : $does];
@@ -668,22 +918,30 @@ final class Create extends Component
         return $to === null ? null : implode(' · ', [BankName::of($to->bankBin) ?? $to->bankBin, trim(chunk_split($to->accountNumber, 4, ' ')), $to->accountName]);
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * The order as the website's own page of it tells it (Settings\BillingOrder): the account only while a new
+     * transfer would count, and past that the last day one already sent does.
+     *
+     * @return array<string, mixed>
+     */
     private static function payment(PaidWebsiteOrder $order): array
     {
-        $to = $order->transfer;
+        $standing = OrderStanding::tryFrom($order->standing) ?? OrderStanding::Expired;
+        $asks = $standing->asksTransfer();
+        $to = $asks ? $order->transfer : null;
         $bank = $to === null ? '' : BankName::of($to->bankBin) ?? $to->bankBin;
-        $admin = $order->address === null ? null : request()->getScheme().'://'.$order->address;
+        $admin = $order->address === null || ! $order->websiteOpen ? null : request()->getScheme().'://'.$order->address;
 
         return [
             'due' => $order,
-            'ranOut' => self::ranOut($order),
-            'qr' => $order->qrSvg === null ? null : 'data:image/svg+xml;base64,'.base64_encode($order->qrSvg),
+            'standing' => $standing->value,
+            'asks' => $asks,
+            'qr' => $to === null || $order->qrSvg === null ? null : 'data:image/svg+xml;base64,'.base64_encode($order->qrSvg),
             'transfer' => $to === null ? [] : [
                 ['key' => 'bank', 'value' => $bank, 'copy' => $bank, 'mono' => false],
                 ['key' => 'account', 'value' => trim(chunk_split($to->accountNumber, 4, ' ')), 'copy' => $to->accountNumber, 'mono' => true],
                 ['key' => 'holder', 'value' => $to->accountName, 'copy' => $to->accountName, 'mono' => false],
-                ['key' => 'amount', 'value' => OrderText::vnd($to->amountVnd), 'copy' => (string) $to->amountVnd, 'mono' => false],
+                ['key' => 'amount', 'value' => OrderText::inline($to->amountVnd), 'copy' => (string) $to->amountVnd, 'mono' => false],
                 ['key' => 'content', 'value' => $to->content, 'copy' => $to->content, 'mono' => true],
             ],
             'adminUrl' => $admin === null ? null : $admin.route('admin.dashboard', absolute: false),

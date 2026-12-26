@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Sites;
 
 use App\Modules\Admin\Support\Billing\OrderText;
+use App\Modules\Admin\Support\PricePageContent;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\PublicPriceList;
 use App\Modules\Shared\Support\Cast;
@@ -86,11 +87,11 @@ final readonly class NewWebsitePlans
             'monthly' => $monthly,
             'months' => $months,
             'price' => $soon ? null : OrderText::vnd($monthly),
-            // a year by the month, to the nearest thousand; the exact total is on the confirming step
-            'priceYear' => $months === null ? null : OrderText::vnd(intdiv($monthly * $months + 6000, 12000) * 1000),
+            // a year by the month, rounded as the public price page rounds it; the exact total is on the confirming step
+            'priceYear' => $months === null ? null : OrderText::vnd(PricePageContent::monthOfYear($monthly * $months)),
             'note' => match (true) {
                 $soon => $plan['waits_for'] === [] ? '' : self::t('soon_when', ['what' => implode(', ', $plan['waits_for'])]),
-                $retail !== null && $retail > $monthly => self::t('saves', ['price' => OrderText::vnd($retail), 'n' => intdiv(($retail - $monthly) * 100, $retail)]),
+                $retail !== null && $retail > $monthly => self::t('saves', ['price' => OrderText::inline($retail), 'n' => intdiv(($retail - $monthly) * 100, $retail)]),
                 default => '',
             },
             'spec' => $plan['limits'] === null ? '' : self::spec($plan['limits']),

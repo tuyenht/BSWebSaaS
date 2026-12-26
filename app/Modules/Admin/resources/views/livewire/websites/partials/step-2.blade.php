@@ -15,9 +15,19 @@
             @endif
         </div>
         <div class="flex min-w-0 flex-col gap-3.5" x-data="{
+                 init() { this.$nextTick(() => this.reveal(false)); },
+                 calm: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+                 {{-- the picked card into view inside its row: the row moves, never the page --}}
+                 reveal(slides) {
+                     const row = this.$refs.row, one = row.querySelector('input:checked')?.closest('label');
+                     if (! one) { return; }
+                     const at = row.getBoundingClientRect(), card = one.getBoundingClientRect();
+                     if (card.left >= at.left && card.right <= at.right) { return; }
+                     row.scrollTo({ left: row.scrollLeft + card.left - at.left - 4, behavior: slides && ! this.calm() ? 'smooth' : 'auto' });
+                 },
                  slide(by) {
                      const row = this.$refs.row, one = row.querySelector('label');
-                     row.scrollBy({ left: by * ((one?.getBoundingClientRect().width ?? 220) + 12), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+                     row.scrollBy({ left: by * ((one?.getBoundingClientRect().width ?? 220) + 12), behavior: this.calm() ? 'auto' : 'smooth' });
                  },
              }">
             <div class="flex items-center gap-1.5">
@@ -25,7 +35,7 @@
                 <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="slide(-1)" :aria-label="__('admin.nw.plans_prev')"><x-bs-admin::icon name="ri-arrow-left-s" class="size-ic shrink-0" /></x-bs-admin::button>
                 <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="slide(1)" :aria-label="__('admin.nw.plans_next')"><x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0" /></x-bs-admin::button>
             </div>
-            <div x-ref="row" role="radiogroup" aria-label="{{ __('admin.nw.plans') }}"
+            <div x-ref="row" x-on:change="reveal(true)" role="radiogroup" aria-label="{{ __('admin.nw.plans') }}"
                  class="relative grid snap-x auto-cols-[78%] grid-flow-col grid-rows-[repeat(7,auto)] gap-x-3 gap-y-1.5 overflow-x-auto overscroll-x-contain p-1 pb-2.5 @min-[43.75rem]/nw:auto-cols-[minmax(13.125rem,1fr)]">
                 @foreach ($cards as $c)
                     <label wire:key="nw-plan-{{ $c['code'] }}" data-nw-plan="{{ $c['code'] }}" @class([
@@ -34,9 +44,7 @@
                         'cursor-pointer border-border-strong hover:bg-surface-hover' => ! $c['soon'],
                         'cursor-not-allowed border-dashed border-border-strong bg-surface-muted' => $c['soon'],
                     ])>
-                        {{-- not wire:model: the plan led to is ticked before anyone picks one, while `planCode` is still empty --}}
-                        <input type="radio" name="nw-plan" value="{{ $c['code'] }}" class="sr-only" @checked($c['code'] === $plan['code']) @disabled($c['soon'])
-                            x-on:change="$wire.set('planCode', $el.value)">
+                        <input type="radio" name="nw-plan" value="{{ $c['code'] }}" class="sr-only" @checked($c['code'] === $plan['code']) @disabled($c['soon']) wire:model.live="planCode">
                         <span class="min-h-5">
                             @if ($c['soon'])
                                 <x-bs-admin::badge soft pill color="warning">{{ __('admin.nw.tag_soon') }}</x-bs-admin::badge>
@@ -46,9 +54,9 @@
                         </span>
                         <span class="font-semibold text-text-strong">{{ $c['name'] }}</span>
                         <span class="text-small text-text-muted">{{ $c['fit'] }}</span>
-                        <span class="text-lead font-semibold tabular-nums text-text-strong">@if ($c['price'] !== null){{ $yearly && $c['priceYear'] !== null ? $c['priceYear'] : $c['price'] }} <span class="text-small font-normal text-text-muted">{{ __('admin.nw.a_month') }}</span>@endif</span>
+                        <span class="whitespace-nowrap text-lead font-semibold tabular-nums text-text-strong">@if ($c['price'] !== null){{ $yearly && $c['priceYear'] !== null ? $c['priceYear'] : $c['price'] }} <span class="text-small font-normal text-text-muted">{{ __('admin.nw.a_month') }}</span>@endif</span>
                         <span class="text-small text-text-muted">{{ $c['note'] }}</span>
-                        <span class="border-y border-border py-1.5 text-small font-semibold text-text-strong">{{ $c['spec'] }}</span>
+                        <span @class(['text-small font-semibold text-text-strong', 'border-y border-border py-1.5' => $c['spec'] !== ''])>{{ $c['spec'] }}</span>
                         <ul class="m-0 list-disc ps-4 text-small">
                             @foreach ($c['gives'] as $give)<li>{{ $give }}</li>@endforeach
                         </ul>

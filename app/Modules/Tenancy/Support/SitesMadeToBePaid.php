@@ -15,6 +15,9 @@ use App\Modules\Tenancy\Models\TenantHistory;
  */
 final class SitesMadeToBePaid
 {
+    /** The states of a website that a payment still opens or keeps open; staff stopped any other. */
+    public const array PAYABLE = ['provisioning', 'active', 'paused'];
+
     /**
      * A select of the ulids (text) of those websites, over the customers the select $customerIds gives.
      *

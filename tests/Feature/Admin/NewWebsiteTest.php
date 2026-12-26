@@ -1,6 +1,10 @@
 <?php
 
 use App\Modules\Admin\Livewire\Websites\Create;
+use App\Modules\Admin\Support\Billing\OrderText;
+use App\Modules\Admin\Support\PricePageContent;
+use App\Modules\Admin\Support\Sites\NewWebsiteAddress;
+use App\Modules\Admin\Support\Sites\NewWebsitePlans;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
@@ -122,6 +126,16 @@ function nwOrdered(User $user): Testable
     return nwIn(fn (): Testable => $page->call('look'));
 }
 
+/** The order made just now is $days days old, by the database's clock too (it is to be paid within 7); $status as the hourly pass left it. */
+function nwAged(int $days, string $status): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($days, $status): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update('update billing_checkouts set status = ?, created_at = created_at - make_interval(days => ?), expires_at = expires_at - make_interval(days => ?)', [$status, $days, $days]);
+        $admin->update('update subscriptions set created_at = created_at - make_interval(days => ?)', [$days]);
+    });
+}
+
 /** A new price of plan.biz, $more đồng dearer, in force now. */
 function nwPrice(int $more, ?int $yearlyMonths = 10): string
 {
@@ -152,7 +166,7 @@ it('goes from the details to the order to pay, with its QR code and what to copy
         ->assertSeeHtml('data-nw-ask="30000"')->assertSee('0123 4567 89')
         ->assertSeeHtml('chi-nhanh-da-nang.platform.test/admin/settings/billing'));
     $order = DB::table('billing_checkouts')->sole();
-    expect($page->html())->toContain($order->code)->toContain(number_format((int) $order->amount_vnd, 0, ',', '.').' ₫')
+    expect($page->html())->toContain($order->code)->toContain(OrderText::inline((int) $order->amount_vnd))->not->toContain('data-nw-amount')
         ->and($page->get('order'))->toBe($order->ulid);
 });
 
@@ -165,7 +179,7 @@ it('tells a member who may not order whom to ask, and does nothing for them', fu
     $this->owner->forceFill(['name' => 'Nguyễn Văn Hòa'])->save();
     $page = nwOpen($member);
     nwIn(fn () => $page->assertSee('Bạn chưa được tạo website mới')->assertSee('Nguyễn Văn Hòa')->assertDontSee('Lĩnh vực')
-        ->set('name', 'Chi nhánh')->call('next')->call('press')->call('discard')->call('again')->call('look')->assertSet('step', 1));
+        ->set('name', 'Chi nhánh')->call('next')->call('press')->call('discard')->call('again')->call('another')->call('reload')->call('editBuyer')->call('back')->call('look')->assertSet('step', 1)->assertSet('editing', false));
     Queue::assertNothingPushed();
 })->with(['member', 'delegate']);
 
@@ -180,7 +194,9 @@ it('refuses staff in a support session, in the words they are told elsewhere', f
         }
     });
     $page = nwOpen($this->owner);
-    nwIn(fn () => $page->assertSee(__('provisioning.paid_website.support_session'))->assertDontSee('Lĩnh vực'));
+    nwIn(fn () => $page->assertSee(__('provisioning.paid_website.support_session'))->assertDontSee('Lĩnh vực')
+        ->set('name', 'Chi nhánh')->assertSet('address', '')->call('next')->call('press')->call('again')->call('another')->call('reload')->assertSet('step', 1)->assertSet('order', ''));
+    Queue::assertNothingPushed();
 });
 
 it('says ordering is not open while the switch is off or no plan is on sale', function (string $why): void {
@@ -299,14 +315,15 @@ it('starts from the invoice details stored: a company stays one until the owner 
 it('keeps the browser from writing the step, the price or the order', function (string $property, mixed $value): void {
     $page = nwOpen($this->owner);
     nwIn(fn () => $page->set($property, $value));
-})->with([['step', 3], ['quote', ['amount' => 1]], ['quote.amount', 1], ['order', 'x'], ['refusal', 'error'], ['made', true]])->throws(CannotUpdateLockedPropertyException::class);
+})->with([['step', 3], ['quote', ['amount' => 1]], ['quote.amount', 1], ['order', 'x'], ['refusal', 'error'], ['made', true], ['companyKnown', true], ['editing', true],
+    ['state', 'done'], ['buyerUnread', false], ['buyerSeen', 'x'], ['buyerSent', 'x'], ['orderUnread', false], ['addressTyped', true], ['website', 'x'], ['pressed', 'x'], ['ran', 'x'], ['plansOpen', true]])->throws(CannotUpdateLockedPropertyException::class);
 
 it('puts anything forged back in shape', function (): void {
     $page = nwOpen($this->owner);
     nwIn(fn () => $page->set('name', ['x'])->assertSet('name', '')->set('industry', 'nope')->assertSet('industry', 'fdi')->set('industry', ['x'])->assertSet('industry', 'fdi')
         ->set('cycle', 'weekly')->assertSet('cycle', 'monthly')->set('companyTax', ['x' => 1])->assertSet('companyTax', '')->set('company', 'yes')->assertSet('company', false)
         ->set('address', 5)->assertSet('address', '')->set('run', ['x'])->assertSet('run', '')
-        ->set('name', 'Chi nhánh')->set('address', 'chi-nhanh')->set('planCode', 'plan.free')->call('next')->call('next')->assertSet('quote.plan', 'plan.biz')
+        ->set('name', 'Chi nhánh')->set('address', 'chi-nhanh')->set('planCode', 'plan.free')->call('next')->assertSet('planCode', 'plan.biz')->call('next')->assertSet('quote.plan', 'plan.biz')
         ->set('planCode', 'plan.ind')->call('press')->assertSet('refusal', ''));
     Queue::assertPushed(MakePaidWebsite::class, fn (MakePaidWebsite $job): bool => $job->planCode === 'plan.biz' && $job->cycle === 'monthly');
 });
@@ -344,7 +361,7 @@ it('goes on with the run after a reload, with nothing personal in the address', 
 it('shows the order that waits when the page is opened, with how to pay it', function (): void {
     nwOrdered($this->owner);
     $page = nwOpen($this->owner);
-    nwIn(fn () => $page->assertSet('made', false)->assertSee(__('provisioning.paid_website.waiting'))->assertSee('Website «Chi nhánh Đà Nẵng» đang chờ thanh toán')
+    nwIn(fn () => $page->assertSet('made', false)->assertSeeHtml('data-nw-found')->assertDontSee('Chưa mở được đơn')->assertSee('Website «Chi nhánh Đà Nẵng» đang chờ thanh toán')
         ->assertSee('0123 4567 89')->assertDontSee('Lĩnh vực')->call('again')->assertSet('step', 1)->assertSee('đang chờ thanh toán'));
 
     CheckoutCancellation::run(null, $page->get('order'), 'billing.checkout.cancelled');
@@ -353,17 +370,28 @@ it('shows the order that waits when the page is opened, with how to pay it', fun
 
 it('orders again for the same website once its order takes no money any more', function (): void {
     nwOrdered($this->owner);
-    $this->travel(30)->days();
+    nwAged(19, 'expired');
     $page = nwOpen($this->owner);
-    nwIn(fn () => $page->assertSee('không nhận chuyển khoản nữa')->assertDontSeeHtml('data:image/svg+xml;base64,')->call('again')
-        ->assertSet('name', 'Chi nhánh Đà Nẵng')->assertSet('address', 'chi-nhanh-da-nang')->assertSee('Dùng được')->call('next')->assertSet('step', 2));
+    // it ran out by itself: nobody pressed anything, and nothing changes it any more
+    nwIn(fn () => $page->assertSee('Đơn đã hết hạn.')->assertSee('còn một đơn chưa thanh toán')->assertDontSee('Chưa mở được đơn')->assertDontSee('Hãy thanh toán website đó')
+        ->assertDontSeeHtml('data:image/svg+xml;base64,')->assertDontSeeHtml('data-nw-ask')->call('again')
+        ->assertSet('name', 'Chi nhánh Đà Nẵng')->assertSet('address', 'chi-nhanh-da-nang')->assertSee('Dùng được')
+        ->assertSeeHtml('data-nw-kept')->assertDontSeeHtml('id="nw-name"')->set('name', 'Tên khác')->call('next')->assertSet('step', 2)
+        ->assertSee('Chọn gói cho «Chi nhánh Đà Nẵng»')->call('next')->call('press')->assertSet('refusal', '')->assertSee('Đang tạo website «Chi nhánh Đà Nẵng»'));
+    $first = DB::table('billing_checkouts')->sole();
+    nwWork($page->get('run'));
+    nwIn(fn () => $page->call('look')->assertSeeHtml('data-nw-standing="waiting"'));
+    $second = DB::table('billing_checkouts')->where('ulid', $page->get('order'))->sole();
+    expect($second->id)->not->toBe($first->id)->and($second->site_id)->toBe($first->site_id)
+        ->and(DB::table('sites')->where('id', $first->site_id)->value('name'))->toBe('Chi nhánh Đà Nẵng');
 });
 
 it('says so where no account receives the money', function (): void {
     nwOrdered($this->owner);
     DB::table('platform_settings')->where('group_name', 'billing')->where('key', TransferAccount::KEY)->delete();
     $page = nwOpen($this->owner);
-    nwIn(fn () => $page->assertSeeHtml('data-nw-no-account')->assertDontSeeHtml('data:image/svg+xml;base64,'));
+    nwIn(fn () => $page->assertSeeHtml('data-nw-no-account')->assertDontSeeHtml('data:image/svg+xml;base64,')
+        ->assertDontSee('theo thông tin dưới đây')->assertSeeHtml('data-nw-amount'));
 });
 
 it('offers the year only where the plan has one, and tells its exact total', function (): void {
@@ -398,7 +426,7 @@ it('asks the same number of queries whatever the number of plans on sale', funct
     expect($count())->toBe($one);
 });
 
-it('stays usable when the plans or the stored invoice details cannot be read, and reads them again on asking', function (string $table): void {
+it('stays usable when something it needs cannot be read, names it, and reads it again on asking', function (string $table, string $words): void {
     $broken = true;
     DB::listen(function ($query) use (&$broken, $table): void {
         if ($broken && str_contains($query->sql, $table)) {
@@ -406,7 +434,259 @@ it('stays usable when the plans or the stored invoice details cannot be read, an
         }
     });
     $page = nwOpen($this->owner);
-    nwIn(fn () => $page->assertSee('Chưa tải được các gói')->assertSee('Thử lại'));
+    nwIn(fn () => $page->assertSee($words)->assertSee('Thử lại')->call('press'));
     $broken = false;
     nwIn(fn () => $page->call('reload')->assertSee('Lĩnh vực'));
-})->with(['billing_item_translations', 'billing_accounts']);
+})->with([['billing_item_translations', 'Chưa tải được các gói'], ['billing_accounts', 'Chưa đọc được thông tin xuất hóa đơn đã lưu'], ['subscriptions', 'Chưa đọc được đơn đang chờ thanh toán']]);
+
+/** Every read of $table fails until the closure returned is called. */
+function nwBreak(string $table): Closure
+{
+    $broken = true;
+    DB::listen(function ($query) use (&$broken, $table): void {
+        if ($broken && str_contains($query->sql, $table)) {
+            throw new RuntimeException('It cannot be read.');
+        }
+    });
+
+    return function () use (&$broken): void {
+        $broken = false;
+    };
+}
+
+/** @param  array<string, string|null>  $with */
+function nwStored(array $with): void
+{
+    DB::connection('pgsql_admin')->table('billing_accounts')->updateOrInsert(['tenant_id' => 1], ['gateway' => 'self', 'gateway_client_ref' => 'nw-1', 'updated_at' => now(), ...$with]);
+}
+
+const NW_COMPANY = ['buyer_kind' => 'company', 'buyer_name' => 'Công ty Đã Lưu', 'tax_code' => '0101234567', 'address' => 'Hà Nội', 'invoice_email' => 'luu@anvinh.test'];
+
+const NW_PERSON = ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Lan', 'tax_code' => '012345678901', 'address' => 'Số 5 Lê Lợi, Huế', 'invoice_email' => 'lan@anvinh.test'];
+
+function nwJob(): MakePaidWebsite
+{
+    $job = Queue::pushed(MakePaidWebsite::class)->last();
+    assert($job instanceof MakePaidWebsite);
+
+    return $job;
+}
+
+it('sends the company, the plan, the term, the address and the total on the screen', function (): void {
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->call('back')->set('cycle', 'yearly')->call('next')->assertSet('step', 3));
+    $quote = $page->get('quote');
+    $net = 10 * (int) DB::table('billing_item_prices')->where('item_id', DB::table('billing_items')->where('code', 'plan.biz')->value('id'))->value('price_vnd');
+    expect($quote['net'])->toBe($net)->and($quote['amount'])->toBe($net + $quote['vat'])
+        ->and($quote['vat'])->toBe(intdiv($net * $quote['rate'] + 5000, 10_000))->and($quote['vat'])->toBeGreaterThan(0);
+    nwIn(fn () => $page->assertSeeHtml('+'.OrderText::vnd($quote['vat']))->assertSeeHtml('data-nw-total>'.OrderText::vnd($quote['amount']))->call('press')->assertSet('refusal', ''));
+
+    $job = nwJob();
+    expect($job->buyer)->toEqual(['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Số 1 Tràng Tiền, Hà Nội', 'invoice_email' => 'ketoan@anvinh.test'])
+        ->and([$job->shownVnd, $job->cycle, $job->planCode, $job->hostname, $job->name])
+        ->toBe([$quote['amount'], 'yearly', 'plan.biz', 'chi-nhanh-da-nang.platform.test', 'Chi nhánh Đà Nẵng']);
+});
+
+it('sends a person with the tax code and address stored, which the page does not show', function (): void {
+    nwStored(NW_PERSON);
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh')->call('next')->call('next')->assertSee('Trần Thị Lan')->set('personEmail', 'moi@anvinh.test')->call('press')->assertSet('refusal', ''));
+    $job = nwJob();
+    expect($job->buyer)->toEqual([...NW_PERSON, 'invoice_email' => 'moi@anvinh.test'])
+        ->and([$job->shownVnd, $job->cycle])->toBe([$page->get('quote')['amount'], 'monthly']);
+});
+
+it('sends nothing when the stored invoice details were changed since the page showed them, and shows the new ones', function (?array $before, array $now, array $shown): void {
+    if ($before !== null) {
+        nwStored($before);
+    }
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh')->call('next')->call('next')->assertSet('step', 3));
+    nwStored($now);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', Create::BUYER_CHANGED)->assertSet('step', 3)->assertSee('Thông tin xuất hóa đơn vừa được thay đổi')
+        ->assertSee($now['buyer_name'])->assertDispatched('nw-focus', at: '[data-nw-notice]'));
+    foreach ($shown as $property => $value) {
+        expect($page->get($property))->toBe($value);
+    }
+    Queue::assertNothingPushed();
+
+    nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
+    expect(nwJob()->buyer)->toEqual($now);
+})->with([
+    'a company stored meanwhile' => [null, NW_COMPANY, ['company' => true, 'companyName' => 'Công ty Đã Lưu']],
+    'a newer address of the company' => [NW_COMPANY, [...NW_COMPANY, 'address' => 'Đà Nẵng'], ['company' => true, 'companyAddress' => 'Đà Nẵng']],
+    'a person in place of the company' => [NW_COMPANY, NW_PERSON, ['company' => false, 'personName' => 'Trần Thị Lan']],
+]);
+
+it('takes the details its own failed run stored for its own, not for a change made elsewhere', function (): void {
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->call('press'));
+    nwStored(nwJob()->buyer);
+    app(PaidWebsiteRuns::class)->fail($page->get('run'), PaidWebsiteRefused::ERROR);
+    nwIn(fn () => $page->call('look')->set('companyAddress', 'Số 2 Tràng Tiền, Hà Nội')->call('press')->assertSet('refusal', ''));
+    expect(nwJob()->buyer['address'])->toBe('Số 2 Tràng Tiền, Hà Nội');
+});
+
+it('says that the stored company is replaced when the order goes to a person', function (): void {
+    nwStored(NW_COMPANY);
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh')->call('next')->call('next')->assertDontSeeHtml('data-nw-replaces')->set('company', false)->assertSeeHtml('data-nw-replaces')->call('editBuyer'));
+    expect($page->html())->toMatch('/id="nw-person"[^>]*\srequired/')->toMatch('/id="nw-person-email"[^>]*\srequired/');
+});
+
+it('sends nothing when the stored invoice details cannot be read at the press, and keeps what was typed', function (): void {
+    $page = nwAtConfirm($this->owner);
+    $mend = nwBreak('billing_accounts');
+    nwIn(fn () => $page->call('press')->assertSet('buyerUnread', true)->assertSee('Chưa đọc được thông tin xuất hóa đơn đã lưu')->call('press'));
+    Queue::assertNothingPushed();
+    $mend();
+    nwIn(fn () => $page->call('reload')->assertSet('step', 3)->assertSet('companyName', 'Công ty TNHH An Vinh')->call('press')->assertSet('refusal', ''));
+});
+
+it('says so when the receiving account cannot be read on the last step', function (): void {
+    $page = nwAtConfirm($this->owner);
+    $broken = true;
+    DB::listen(function ($query) use (&$broken): void {
+        if ($broken && in_array(TransferAccount::KEY, $query->bindings, true)) {
+            throw new RuntimeException('It cannot be read.');
+        }
+    });
+    nwIn(fn () => $page->set('companyTax', '0101234567')->assertSee('Chưa đọc được tài khoản nhận tiền'));
+    $broken = false;
+    nwIn(fn () => $page->call('reload')->assertSet('step', 3)->assertSee('0123 4567 89'));
+});
+
+it('tells the order of a website that is paused on this page only', function (): void {
+    DB::connection('pgsql_admin')->table('plan_features')->where('feature_key', 'sites.max')->update(['value' => json_encode(2)]);
+    Cache::flush();
+    $page = nwOrdered($this->owner);
+    expect(DB::table('sites')->where('name', 'Chi nhánh Đà Nẵng')->value('status'))->toBe('paused');
+    nwIn(fn () => $page->assertSee('tới lúc đó website tạm dừng')->assertSee('Xem lại đơn này bất cứ lúc nào ở trang này.')->assertSeeHtml('data:image/svg+xml;base64,')
+        ->assertDontSee('Mở trang quản trị website mới')->assertDontSeeHtml('/admin/settings/billing'));
+});
+
+it('tells an order past its time to pay as its own page does: the last day, no account, a new order once one is taken', function (): void {
+    nwOrdered($this->owner);
+    nwAged(8, 'open');
+    $page = nwOpen($this->owner);
+    $lateUntil = OrderText::day(nwIn(fn () => app(PaidWebsiteStarter::class)->waiting($this->owner)->lateUntil));
+    nwIn(fn () => $page->assertSeeHtml('data-nw-standing="late"')->assertSee($lateUntil)->assertDontSee('0123 4567 89')->assertDontSeeHtml('data:image/svg+xml;base64,')
+        ->assertDontSee('vẫn được tính cho đơn')->assertDontSee('Đặt lại đơn')->assertDontSeeHtml('data-nw-ask')->call('again')->assertSeeHtml('data-nw-standing="late"'));
+
+    nwAged(0, 'expired');
+    nwIn(fn () => $page->call('look')->assertSeeHtml('data-nw-standing="late"')->assertSee('Đặt lại đơn')->call('again')->assertSee('Lĩnh vực'));
+});
+
+it('does not take a missing receiving account for an order that ran out', function (): void {
+    nwOrdered($this->owner);
+    nwAged(8, 'expired');
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', TransferAccount::KEY)->delete();
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->assertSeeHtml('data-nw-standing="late"')->assertDontSee('Đơn đã hết hạn.')->assertDontSeeHtml('data-nw-no-account'));
+});
+
+it('rounds a year told by the month up, as the public price page does', function (): void {
+    $card = collect(nwIn(fn (): array => NewWebsitePlans::read('svc', 'vi')))->firstWhere('code', 'plan.biz');
+    $year = $card['monthly'] * $card['months'];
+    expect($card['priceYear'])->toBe(OrderText::vnd(PricePageContent::monthOfYear($year)))
+        ->and((int) preg_replace('/\D/', '', $card['priceYear']) * 12)->toBeGreaterThanOrEqual($year);
+});
+
+it('says which address goes on with the website after a run that failed', function (): void {
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->call('press'));
+    $run = $page->get('run');
+    app(PaidWebsiteRuns::class)->fail($run, PaidWebsiteRefused::ERROR);
+    nwIn(fn () => $page->call('look')->assertSet('refusal', PaidWebsiteRefused::ERROR)->assertSee('đúng địa chỉ chi-nhanh-da-nang.platform.test')->assertDontSee('bạn sẽ không bị tạo hai website')
+        ->call('back')->call('back')->assertDontSeeHtml('data-nw-address-note')
+        ->set('address', 'cho-khac')->assertSeeHtml('data-nw-address-note')->assertSee('Lần trước có thể đã tạo website ở địa chỉ chi-nhanh-da-nang.platform.test')
+        ->set('address', 'chi-nhanh-da-nang')->assertDontSeeHtml('data-nw-address-note'));
+
+    $again = nwOpen($this->owner, ['run' => $run]);
+    nwIn(fn () => $again->assertSet('step', 1)->assertSee('Hãy nhập lại đúng địa chỉ đã dùng lần đó')->assertSeeHtml('data-nw-address-note')->assertDontSee('Bấm lại'));
+});
+
+it('says nothing was sent when the press itself failed', function (): void {
+    $page = nwAtConfirm($this->owner);
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    $starter->allows('start')->andThrow(new PaidWebsiteRefused(PaidWebsiteRefused::ERROR));
+    app()->instance(PaidWebsiteStarter::class, $starter);
+    nwIn(fn () => $page->call('press')->assertSee('nên chưa gửi gì')->assertDontSeeHtml('data-nw-address-note'));
+});
+
+it('stays on the plans and says so when the plan picked left the sale', function (): void {
+    nwOnSale('ind');
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh')->set('industry', 'fdi')->call('next')->assertSet('planCode', 'plan.ind'));
+    DB::connection('pgsql_admin')->table('plans')->where('key', 'ind')->update(['is_active' => false]);
+    CatalogSettings::bumpVersion();
+    nwIn(fn () => $page->call('next')->assertSet('step', 2)->assertSet('refusal', PaidWebsiteRefused::PLAN_NOT_ON_SALE)->assertSet('planCode', 'plan.biz')
+        ->call('next')->assertSet('step', 3)->assertSet('refusal', '')->assertSet('quote.plan', 'plan.biz'));
+});
+
+it('gives back what was typed once the order that stood in the way is over', function (): void {
+    nwStored(['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Số 1 Tràng Tiền, Hà Nội', 'invoice_email' => 'ketoan@anvinh.test']);
+    $page = nwAtConfirm($this->owner, 'Website thứ hai');
+    $order = nwOrdered($this->owner)->get('order');
+    nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::WAITING)->assertSet('order', $order)->assertSee('Chưa mở được đơn')->assertSee('Chi nhánh Đà Nẵng'));
+    CheckoutCancellation::run(null, $order, 'billing.checkout.cancelled');
+    nwIn(fn () => $page->call('look')->assertSee('Đơn này không còn chờ thanh toán')->call('another')->assertSet('step', 3)->assertSet('refusal', '')
+        ->assertSet('name', 'Website thứ hai')->assertSet('companyName', 'Công ty TNHH An Vinh')->assertSee('Thanh toán bằng chuyển khoản'));
+});
+
+it('says an address is taken when its website was stopped by staff', function (): void {
+    nwOrdered($this->owner);
+    $look = fn (): array => nwIn(fn (): array => app(NewWebsiteAddress::class)->check('chi-nhanh-da-nang'));
+    expect($look())->toBe(['website' => 'Chi nhánh Đà Nẵng', 'error' => null]);
+    DB::connection('pgsql_admin')->table('sites')->where('name', 'Chi nhánh Đà Nẵng')->update(['status' => 'suspended']);
+    expect($look())->toBe(['website' => null, 'error' => 'Địa chỉ này đã có website khác dùng.']);
+});
+
+it('does not read the price list for the keys of the first step', function (): void {
+    $page = nwOpen($this->owner);
+    $read = [];
+    DB::listen(function ($query) use (&$read): void {
+        if (str_contains($query->sql, 'billing_item')) {
+            $read[] = $query->sql;
+        }
+    });
+    nwIn(fn () => $page->set('name', 'Chi nhánh')->set('address', 'chi-nhanh')->set('industry', 'svc'));
+    expect($read)->toBe([]);
+    nwIn(fn () => $page->call('next')->assertSet('step', 2)->assertSeeHtml('data-nw-plan="plan.biz"'));
+    expect($read)->not->toBe([]);
+});
+
+it('does nothing for the one who ordered once the right to is lost, not even telling of the run', function (): void {
+    $page = nwAtConfirm($this->owner);
+    $done = nwOrdered($this->owner)->get('run');
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => blockLibraryUser(1, 'owner')->id]);
+    Queue::fake();
+    nwIn(fn () => $page->call('press')->assertSee('Bạn chưa được tạo website mới')->set('run', $done)->assertSet('state', '')->assertSet('order', ''));
+    Queue::assertNothingPushed();
+});
+
+it('moves the focus to the new step', function (): void {
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh')->call('next')->assertDispatched('nw-focus', at: '[data-nw-focus]')->assertSeeHtml('data-nw-focus'));
+    nwIn(fn () => $page->call('back')->assertDispatched('nw-focus', at: '[data-nw-focus]'));
+});
+
+it('holds no row number, and asks only while the page is looked at', function (): void {
+    $page = nwOrdered($this->owner);
+    $site = DB::table('sites')->where('name', 'Chi nhánh Đà Nẵng')->value('id');
+    foreach ((new ReflectionClass(Create::class))->getProperties(ReflectionProperty::IS_PUBLIC) as $p) {
+        // the step and the price are the only numbers the page keeps
+        if ($p->getDeclaringClass()->getName() === Create::class && ! in_array($p->getName(), ['step', 'quote'], true)) {
+            expect($page->get($p->getName()))->not->toBeInt()->not->toBe((string) $site);
+        }
+    }
+    expect(array_keys($page->get('quote')))->toBe(['plan', 'cycle', 'name', 'net', 'vat', 'amount', 'rate'])
+        ->and($page->html())->toContain('document.hidden')->toContain('navigator.onLine');
+});
+
+it('keeps an amount and its unit on one line, brings the picked card into view and draws no empty box', function (): void {
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh')->call('next')->assertSeeHtml('reveal(true)')->assertSeeHtml('whitespace-nowrap text-lead')->assertSeeHtml('wire:model.live="planCode"'));
+    expect(preg_match('/border-y border-border py-1\.5">\s*<\/span>/', $page->html()))->toBe(0);
+    nwIn(fn () => $page->call('next')->assertSeeHtml('shrink-0 whitespace-nowrap text-end'));
+});

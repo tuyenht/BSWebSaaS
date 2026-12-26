@@ -12,9 +12,9 @@
             <h2 class="{{ $h2 }}" tabindex="-1" data-nw-focus>{{ __('admin.nw.confirm') }}</h2>
             <dl class="m-0 rounded-md border border-border" aria-label="{{ __('admin.nw.summary') }}">
                 @foreach ($lines as [$what, $amount])
-                    <div class="{{ $row }}"><dt class="min-w-0 [overflow-wrap:anywhere]">{{ $what }}</dt><dd class="m-0 text-end font-semibold tabular-nums text-text-strong">{{ $amount }}</dd></div>
+                    <div class="{{ $row }}"><dt class="min-w-0 [overflow-wrap:anywhere]">{{ $what }}</dt><dd class="m-0 shrink-0 whitespace-nowrap text-end font-semibold tabular-nums text-text-strong">{{ $amount }}</dd></div>
                 @endforeach
-                <div class="{{ $row }} bg-surface-muted text-lead"><dt class="min-w-0">{{ __($quote['cycle'] === 'yearly' ? 'admin.nw.total_year' : 'admin.nw.total_month') }}</dt><dd class="m-0 text-end font-semibold tabular-nums text-text-strong" data-nw-total>{{ OrderText::vnd($quote['amount']) }}</dd></div>
+                <div class="{{ $row }} bg-surface-muted text-lead"><dt class="min-w-0">{{ __($quote['cycle'] === 'yearly' ? 'admin.nw.total_year' : 'admin.nw.total_month') }}</dt><dd class="m-0 shrink-0 whitespace-nowrap text-end font-semibold tabular-nums text-text-strong" data-nw-total>{{ OrderText::vnd($quote['amount']) }}</dd></div>
             </dl>
             <div class="flex min-w-0 flex-col gap-3" data-nw-buyer>
                 <label class="flex min-h-hit cursor-pointer items-center gap-2.5 text-body font-medium text-text">
@@ -25,13 +25,13 @@
                 @endif
                 @if ($asksBuyer)
                     @if ($company)
-                        <x-bs-admin::input id="nw-company" wire:key="nw-company" :label="__('admin.nw.company')" wire:model="companyName" maxlength="255" autocomplete="organization" />
-                        <x-bs-admin::input id="nw-tax" wire:key="nw-tax" :label="__('admin.bl.tax_code')" wire:model="companyTax" maxlength="14" autocomplete="off" />
-                        <x-bs-admin::input id="nw-company-address" wire:key="nw-company-address" :label="__('admin.bl.address')" wire:model="companyAddress" maxlength="400" autocomplete="street-address" />
-                        <x-bs-admin::input id="nw-company-email" wire:key="nw-company-email" type="email" :label="__('admin.nw.email')" wire:model="companyEmail" maxlength="254" autocomplete="email" />
+                        <x-bs-admin::input id="nw-company" wire:key="nw-company" :label="__('admin.nw.company')" wire:model="companyName" maxlength="255" autocomplete="organization" required />
+                        <x-bs-admin::input id="nw-tax" wire:key="nw-tax" :label="__('admin.bl.tax_code')" wire:model="companyTax" maxlength="14" autocomplete="off" required />
+                        <x-bs-admin::input id="nw-company-address" wire:key="nw-company-address" :label="__('admin.bl.address')" wire:model="companyAddress" maxlength="400" autocomplete="street-address" required />
+                        <x-bs-admin::input id="nw-company-email" wire:key="nw-company-email" type="email" :label="__('admin.nw.email')" wire:model="companyEmail" maxlength="254" autocomplete="email" required />
                     @else
-                        <x-bs-admin::input id="nw-person" wire:key="nw-person" :label="__('admin.bl.buyer_name')" wire:model="personName" maxlength="255" autocomplete="name" />
-                        <x-bs-admin::input id="nw-person-email" wire:key="nw-person-email" type="email" :label="__('admin.nw.email')" wire:model="personEmail" maxlength="254" autocomplete="email" />
+                        <x-bs-admin::input id="nw-person" wire:key="nw-person" :label="__('admin.bl.buyer_name')" wire:model="personName" maxlength="255" autocomplete="name" required />
+                        <x-bs-admin::input id="nw-person-email" wire:key="nw-person-email" type="email" :label="__('admin.nw.email')" wire:model="personEmail" maxlength="254" autocomplete="email" required />
                     @endif
                 @else
                     <div class="min-w-0">
@@ -46,7 +46,7 @@
                         </dl>
                     </div>
                 @endif
-                <p class="{{ $hint }}" id="nw-buyer-h">{{ __('admin.nw.buyer_later') }}</p>
+                <p class="{{ $hint }}" id="nw-buyer-h">{{ __('admin.nw.buyer_later') }}@if ($companyKnown && ! $company) <b class="font-semibold text-warning-text" data-nw-replaces>{{ __('admin.nw.buyer_replaces') }}</b>@endif</p>
             </div>
         </div>
     </div>
@@ -57,7 +57,7 @@
                 <x-bs-admin::alert color="warning" icon="ri-bank-card" role="status" data-nw-no-account>{{ __('billing.refusal.transfer_account_missing') }}</x-bs-admin::alert>
             @else
                 <dl class="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-body">
-                    <dt class="text-text-muted">{{ __('admin.bl.to.amount') }}</dt><dd class="m-0 font-semibold tabular-nums text-text-strong">{{ OrderText::vnd($quote['amount']) }}</dd>
+                    <dt class="text-text-muted">{{ __('admin.bl.to.amount') }}</dt><dd class="m-0 whitespace-nowrap font-semibold tabular-nums text-text-strong">{{ OrderText::vnd($quote['amount']) }}</dd>
                     <dt class="text-text-muted">{{ __('admin.nw.account') }}</dt><dd class="m-0 font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $account }}</dd>
                 </dl>
             @endif
