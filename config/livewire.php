@@ -130,7 +130,8 @@ return [
 
     'temporary_file_upload' => [
         // This application's own values (the rest of this file is Livewire's published default):
-        // the redirect import's CSV is at most 1 MB, so nothing larger is ever stored; the files land
+        // the redirect import's CSV and the platform's logo (PlatformLogo::MAX_BYTES) are at most 1 MB
+        // each, so nothing larger is ever stored; the files land
         // on their own local disk (config/filesystems.php), emptied of files over a day old every hour
         // (`uploads:purge-temporary`, routes/console.php) rather than only on a later upload; and the
         // signed upload address, which can be sent again while it lasts, takes at most a few files a

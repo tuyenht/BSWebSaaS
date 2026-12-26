@@ -6,14 +6,17 @@
     $logoBad = $logoError !== '';
     $logoNews = $logo === $logoInForce ? '' : __($logo === '' ? 'admin.whitelabel.logo.will_go' : 'admin.whitelabel.logo.will_show');
     $logoDescribed = trim(($logoBad ? 'wl-logo-err ' : '').'wl-logo-d');
-    $errorCount = count($errors->keys()) + (int) $logoBad;
+    // a refused picture is never in the draft, and one that storage did not take may be sent again: neither
+    // holds the save bar back, as a field with a wrong value does
+    $wrongFields = count($errors->keys());
+    $errorCount = $wrongFields + (int) $logoBad;
     $label = 'text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong';
     $note = 'rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]';
     $infoButton = 'hit-area inline-flex size-control shrink-0 items-center justify-center rounded-md text-text-muted hover:text-primary-text aria-expanded:text-primary-text max-md:size-7';
     $glyph = 'size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]';
     $nameBad = $errors->has('form.built_by_name');
 @endphp
-<x-bs-admin::settings-shell active="branding" :unsaved="$changes" :invalid="$errorCount" live-errors first-error="branding-first-error">
+<x-bs-admin::settings-shell active="branding" :unsaved="$changes" :invalid="$wrongFields" live-errors first-error="branding-first-error">
     <div class="@container/gs flex flex-col gap-4" data-set-form
          x-data="{ open: 'console', info: null, pickLogo() { const file = document.getElementById('wl-logo'); file.value = ''; file.click() } }"
          x-on:branding-first-error.window="open = 'console'; $nextTick(() => { const bad = $el.querySelector('[aria-invalid=true]'); (bad?.type === 'file' ? $el.querySelector('[data-logo-pick]') : bad?.querySelector('input:checked') ?? bad?.querySelector('input') ?? bad)?.focus() })"

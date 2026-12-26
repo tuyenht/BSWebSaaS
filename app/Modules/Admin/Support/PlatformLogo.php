@@ -17,8 +17,8 @@ use Throwable;
  * the platform's logo, and the way from an uploaded file to a stored one.
  *
  * Only a PNG is taken, and it is never stored as it came: its kind and size are read from its first bytes
- * before anything is decoded, then the server draws the picture again on a canvas of its own and keeps
- * those bytes. The object lives on the media disk under the platform's own folder (MediaKey::SYSTEM_SEGMENT)
+ * before anything is decoded, then the server draws the picture again on a canvas of its own, no larger than
+ * pages need, and keeps those bytes. The object lives on the media disk under the platform's own folder (MediaKey::SYSTEM_SEGMENT)
  * with a name made of its content, so it belongs to no website, has no media row and counts towards nobody's
  * storage; the clean-ups of the media disk read media rows or the upload folder and never reach it. A logo
  * that is replaced or removed stays stored: pages already open still show it.
@@ -37,6 +37,14 @@ final class PlatformLogo
 
     /** The widest a page shows it is about 200 px, asked for at three times that for sharp screens. */
     private const int SHOWN_WIDTH = 640;
+
+    /** The box a stored logo is drawn into, smaller ones as they are: twice the width pages ask for, eight times the height. */
+    private const int STORED_WIDTH = 1280;
+
+    private const int STORED_HEIGHT = 400;
+
+    /** The parts of a PNG that make up its picture; the others may unpack to far more than the file weighs. */
+    private const array PICTURE_PARTS = ['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND'];
 
     /** The side of the sample on the settings page (58 px), for sharp screens. */
     private const int SAMPLE_SIDE = 116;
@@ -65,8 +73,8 @@ final class PlatformLogo
     }
 
     /**
-     * Why these bytes cannot be the logo, as the key of its message; null when they may be decoded. Read
-     * from the length and the PNG header alone, so nothing larger than the limits is ever decoded.
+     * Why these bytes cannot be the logo, as the key of its message; null when redraw() may read them.
+     * Judged from the length and the PNG header alone, before anything is decoded.
      */
     public static function problem(string $bytes): ?string
     {
@@ -99,8 +107,33 @@ final class PlatformLogo
     }
 
     /**
-     * The picture drawn again by the server, see-through parts kept: the same pixels always give the same
-     * bytes, and nothing else of the file is in them. Null when problem() refuses the file or it cannot be
+     * The file cut down to the parts that make up its picture: only these reach the decoder, so what it
+     * unpacks is bounded by the size in the header. Null when the parts do not run on to the end mark.
+     */
+    public static function picture(string $bytes): ?string
+    {
+        $picture = substr($bytes, 0, 8);
+        for ($at = 8; strlen($bytes) - $at >= 12;) {
+            $part = unpack('Nlength/a4type', $bytes, $at);
+            if (! is_array($part) || ! is_int($part['length']) || $part['length'] > strlen($bytes) - $at - 12) {
+                return null;
+            }
+            $length = $part['length'] + 12; // with its length, its type and its checksum
+            if (in_array($part['type'], self::PICTURE_PARTS, true)) {
+                $picture .= substr($bytes, $at, $length);
+            }
+            if ($part['type'] === 'IEND') {
+                return $picture;
+            }
+            $at += $length;
+        }
+
+        return null;
+    }
+
+    /**
+     * The picture drawn again by the server, see-through parts kept, a larger one brought down to the box
+     * it is stored in: the same pixels always give the same bytes, and nothing else of the file is in them. Null when problem() refuses the file or it cannot be
      * read to its end.
      */
     public static function redraw(string $bytes): ?string
@@ -108,16 +141,16 @@ final class PlatformLogo
         if (self::problem($bytes) !== null) {
             return null;
         }
-        $picture = self::decode($bytes);
+        $parts = self::picture($bytes);
+        $picture = $parts === null ? null : self::decode($parts);
         if ($picture === null || [imagesx($picture), imagesy($picture)] !== self::size($bytes)) {
             return null;
         }
-        // GD leaves out of a copy the one colour a picture declares see-through
+        // GD leaves out of a plain copy the one colour a picture declares see-through; a scaled one would keep it
         $canvas = self::canvas(imagesx($picture), imagesy($picture));
-
         imagecopy($canvas, $picture, 0, 0, 0, 0, imagesx($picture), imagesy($picture));
 
-        return self::encode($canvas);
+        return self::encode(self::within($canvas, self::STORED_WIDTH, self::STORED_HEIGHT));
     }
 
     /** A small sample of a redrawn logo as a data: address, so an unsaved picture is never served from an address of its own. */
@@ -127,12 +160,7 @@ final class PlatformLogo
         if ($picture === null) {
             return '';
         }
-        $width = imagesx($picture);
-        $height = imagesy($picture);
-        $scale = min(1, self::SAMPLE_SIDE / max($width, $height));
-        $small = self::canvas(max(1, (int) round($width * $scale)), max(1, (int) round($height * $scale)));
-        imagecopyresampled($small, $picture, 0, 0, 0, 0, imagesx($small), imagesy($small), $width, $height);
-        $sample = self::encode($small);
+        $sample = self::encode(self::within($picture, self::SAMPLE_SIDE, self::SAMPLE_SIDE));
 
         return $sample === null ? '' : 'data:'.self::MIME.';base64,'.base64_encode($sample);
     }
@@ -167,12 +195,26 @@ final class PlatformLogo
         return $picture === false ? null : $picture;
     }
 
+    /** The picture in proportion inside a box; one that fits already is given back as it is. */
+    private static function within(GdImage $picture, int $boxWidth, int $boxHeight): GdImage
+    {
+        $width = imagesx($picture);
+        $height = imagesy($picture);
+        $scale = min($boxWidth / $width, $boxHeight / $height);
+        if ($scale >= 1) {
+            return $picture;
+        }
+        $small = self::canvas((int) round($width * $scale), (int) round($height * $scale));
+        imagecopyresampled($small, $picture, 0, 0, 0, 0, imagesx($small), imagesy($small), $width, $height);
+
+        return $small;
+    }
+
     /** An empty, fully see-through canvas that takes over a copied pixel's see-through part as it is. */
     private static function canvas(int $width, int $height): GdImage
     {
         $canvas = imagecreatetruecolor(max(1, $width), max(1, $height));
         imagealphablending($canvas, false);
-        imagesavealpha($canvas, true);
         imagefill($canvas, 0, 0, (int) imagecolorallocatealpha($canvas, 255, 255, 255, 127));
 
         return $canvas;
@@ -184,6 +226,7 @@ final class PlatformLogo
         if ($stream === false) {
             return null;
         }
+        imagesavealpha($picture, true);
         try {
             if (! imagepng($picture, $stream, 9)) {
                 return null;

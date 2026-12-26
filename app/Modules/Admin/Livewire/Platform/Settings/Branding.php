@@ -150,6 +150,7 @@ final class Branding extends Component
         $sent = is_string($errorsInJson) ? json_decode($errorsInJson, true) : null;
         $this->refuseLogo(is_array($sent) && is_array($sent['errors'] ?? null) && $sent['errors'] !== []
             ? 'admin.whitelabel.logo.err_weight' : 'admin.whitelabel.logo.err_upload');
+        $this->dispatch('branding-logo-focus');
     }
 
     public function _removeUpload(string $name, mixed $tmpFilename): void
@@ -176,14 +177,15 @@ final class Branding extends Component
             self::deleteUpload($file);
             $this->logoFile = null;
             $this->refuseLogo(PlatformLogo::problem($bytes) ?? 'admin.whitelabel.logo.err_kind');
+            $this->dispatch('branding-logo-focus');
 
             return;
         }
-        [$width, $height] = PlatformLogo::size($png);
+        [$width, $height] = PlatformLogo::size($bytes);
         $this->logoError = '';
         $this->logo = PlatformLogo::key($png);
         $this->logoSample = PlatformLogo::sample($png);
-        $this->logoMeta = 'PNG · '.$width.' × '.$height.' px · '.Bytes::size(strlen($png));
+        $this->logoMeta = 'PNG · '.$width.' × '.$height.' px · '.Bytes::size(strlen($bytes));
         $this->dispatch('branding-logo-focus');
     }
 

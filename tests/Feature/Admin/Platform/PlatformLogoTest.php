@@ -216,12 +216,39 @@ it('keeps the see-through colour of a palette picture and of one without an alph
     }
 });
 
+it('gives the decoder the parts of the picture alone', function (): void {
+    $png = plgPng();
+    $extra = substr($png, 0, 33).plgChunk('iCCP', "profile\0\0".gzcompress('a colour profile'))
+        .plgChunk('zTXt', "Comment\0\0".gzcompress(str_repeat('words ', 1000))).substr($png, 33, -12).plgChunk('iTXt', 'more words').substr($png, -12).'after the end';
+
+    expect(array_values(array_unique(plgChunks((string) PlatformLogo::picture($extra)))))->toBe(['IHDR', 'IDAT', 'IEND'])
+        ->and(PlatformLogo::redraw($extra))->toBe(PlatformLogo::redraw($png))
+        // a list of parts that does not run on to its end mark
+        ->and(PlatformLogo::picture(substr($png, 0, -12)))->toBeNull()
+        ->and(PlatformLogo::picture(substr_replace($png, pack('N', 0xFFFFFFF0), 33, 4)))->toBeNull()
+        ->and(PlatformLogo::redraw(substr($png, 0, -12)))->toBeNull();
+});
+
+it('stores a large picture no larger than pages need, in proportion, and a smaller one as it is', function (int $width, int $height, array $stored): void {
+    $png = plgPng($width, $height);
+    $drawn = (string) PlatformLogo::redraw($png);
+    $read = imagecreatefromstring($drawn);
+
+    expect(PlatformLogo::size($drawn))->toBe($stored)
+        ->and(imagecolorsforindex($read, imagecolorat($read, 2, 2))['alpha'])->toBe(127)
+        ->and(imagecolorsforindex($read, imagecolorat($read, $stored[0] - 2, 2)))->toBe(['red' => 200, 'green' => 30, 'blue' => 40, 'alpha' => 0]);
+    // the person reads the size of the file they chose
+    plgPage()->set('logoFile', plgFile($png))->assertSee($width.' × '.$height.' px');
+})->with(['both sides' => [2000, 1000, [800, 400]], 'wide' => [2000, 80, [1280, 51]], 'tall' => [80, 1000, [32, 400]], 'at the box' => [1280, 400, [1280, 400]]]);
+
 it('refuses a file that is not a PNG within the limits, in plain words, and stores nothing', function (Closure $bytes, string $message): void {
     $words = __('admin.whitelabel.logo.'.$message, ['min' => 80, 'max' => 1000, 'width' => 2000]);
     $page = plgPage()->set('logoFile', plgFile($bytes()))->assertSet('logoError', $words)->assertSee($words)
         ->assertSet('logoFile', null)->assertSet('logo', '')->assertSet('logoSample', '');
     $field = HTMLDocument::createFromString($page->html(), LIBXML_NOERROR)->getElementById('wl-logo');
     expect($field?->getAttribute('aria-invalid'))->toBe('true')->and($field?->getAttribute('aria-describedby'))->toBe('wl-logo-err wl-logo-d');
+    // the other fields may still be saved, and the keyboard is back at the button
+    expect(plgImages($page->assertDispatched('branding-logo-focus')->html(), '[data-sb-state][data-invalid="0"]'))->toHaveCount(1);
 
     $page->call('save');
     expect(plgRow())->toBeNull()->and(Storage::disk('media-test')->allFiles())->toBe([])->and(plgTemporary())->toBe([]);
@@ -269,7 +296,7 @@ it('says so when the upload did not arrive', function (): void {
     $page = plgPage();
     $page->call('_uploadErrored', 'logoFile', json_encode(['errors' => ['files.0' => ['too big']]]), false)
         ->assertSet('logoError', __('admin.whitelabel.logo.err_weight'));
-    $page->call('_uploadErrored', 'logoFile', null, false)->assertSet('logoError', __('admin.whitelabel.logo.err_upload'));
+    $page->call('_uploadErrored', 'logoFile', null, false)->assertSet('logoError', __('admin.whitelabel.logo.err_upload'))->assertDispatched('branding-logo-focus');
 });
 
 it('drops the choice with «Bỏ thay đổi», and goes back to the server\'s logo with «Gỡ ảnh» once saved', function (): void {
@@ -300,7 +327,9 @@ it('saves nothing at all when storage does not take the picture', function (Clos
 
     expect(plgRow())->toBeNull()->and(AuditLog::query()->count())->toBe(0)
         // the choice is still there for another try
-        ->and($page->get('logoFile'))->not->toBeNull()->and($page->get('form.color'))->toBe('plum');
+        ->and($page->get('logoFile'))->not->toBeNull()->and($page->get('form.color'))->toBe('plum')
+        // and «Lưu» sends it again
+        ->and(plgImages($page->html(), '[data-sb-state][data-invalid="0"]'))->toHaveCount(1);
 })->with([
     'it says no' => [fn () => Mockery::mock(Filesystem::class)->shouldReceive('put')->andReturn(false)->getMock()],
     'it fails' => [fn () => Mockery::mock(Filesystem::class)->shouldReceive('put')->andThrow(new RuntimeException('storage is away'))->getMock()],
@@ -341,7 +370,7 @@ it('draws the uploaded logo on every page that shows the platform\'s', function 
     $address = 'https://files.test/'.plgInForce().'?w=640';
     config(['signup.enabled' => true, 'signup.store' => null]);
 
-    foreach ([route('platform.login'), 'http://a.test/admin/login'] as $signIn) {
+    foreach ([route('platform.login'), 'http://a.test/admin/login', plgUrl('/')] as $signIn) {
         expect(plgImages((string) $this->get($signIn)->assertOk()->getContent(), '.auth-logo.auth-logo--own'))->toBe([$address]);
     }
     expect(plgImages((string) $this->get('https://signup.test/dang-ky')->assertOk()->getContent(), '.su-hd img'))->toBe([$address]);
