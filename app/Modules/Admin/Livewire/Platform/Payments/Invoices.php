@@ -21,6 +21,7 @@ use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\InvoiceDesk;
 use App\Modules\Billing\Support\InvoiceQueue;
 use App\Modules\Billing\Support\InvoiceRecords;
+use App\Modules\Billing\Support\InvoiceSeen;
 use App\Modules\Billing\Support\PaymentDesk;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -54,7 +55,8 @@ use Livewire\Component;
  * It decides nothing itself: a refusal that names a field stands under that field, any other at the head of the
  * dialog. What an Action did stands above the list when the row may be gone; when it stays, a toast says it and the
  * focus goes back to the row's «⋯». Invoices are named by their ulid, held in a locked
- * property. Times are Vietnam time, as Bkav shows them.
+ * property, with a print of what the dialog opened on (InvoiceSeen), so that what someone else saved meanwhile is told
+ * and never written over. Times are Vietnam time, as Bkav shows them.
  */
 final class Invoices extends Component
 {
@@ -124,7 +126,15 @@ final class Invoices extends Component
     public string $reason = '';
 
     /**
-     * Which lookup values the invoice had when «Bổ sung mã tra cứu» opened: shown to read, never sent.
+     * What the open dialog shows of the invoice, as InvoiceSeen prints it: its details for «Sửa thông tin đã nhập», its
+     * buyer for «Sửa người mua» and «Nhập số hóa đơn».
+     */
+    #[Locked]
+    public string $seen = '';
+
+    /**
+     * Which lookup values the invoice had when the dialog opened: «Bổ sung mã tra cứu» shows them to read and never sends
+     * them, «Sửa thông tin đã nhập» lets none of them be emptied.
      *
      * @var array{code: bool, url: bool}
      */
@@ -266,10 +276,14 @@ final class Invoices extends Component
         }
 
         try {
-            $mailed = app(RecordInvoiceIssued::class)->handle($user, $row['invoice'], $this->series, $this->number, $at, $this->lookupCode, $this->lookupUrl, $this->toldWithdrawn);
+            $mailed = app(RecordInvoiceIssued::class)->handle($user, $row['invoice'], $this->series, $this->number, $at, $this->lookupCode, $this->lookupUrl, $this->toldWithdrawn, $this->seen);
         } catch (InvoiceRefused $e) {
             // withdrawn while the dialog was open: said once, then recorded, for Bkav may really have issued it
             $this->toldWithdrawn = $this->toldWithdrawn || $e->reason === InvoiceRefused::WITHDRAWN;
+            if ($e->reason === InvoiceRefused::CHANGED) {
+                // told once as well: the dialog shows the buyer it has now, and the next press is for that one
+                $this->seen = InvoiceSeen::buyer(app(InvoiceQueue::class)->buyer($user, $this->invoice));
+            }
             $this->refused($e);
             $this->focusFirstError();
 
@@ -331,6 +345,8 @@ final class Invoices extends Component
         $this->number = OrderText::invoiceNumber($row['number']);
         $this->lookupCode = $row['lookup_code'] ?? '';
         $this->lookupUrl = $row['lookup_url'] ?? '';
+        $this->given = ['code' => $row['lookup_code'] !== null, 'url' => $row['lookup_url'] !== null];
+        $this->seen = InvoiceSeen::details($row['series'], $row['number'], $row['lookup_code'], $row['lookup_url'], $row['corrected']);
         $this->correcting = true;
     }
 
@@ -360,7 +376,9 @@ final class Invoices extends Component
 
             return;
         }
-        $this->buyer = BuyerForm::filled(app(InvoiceQueue::class)->buyer($user, $ulid));
+        $buyer = app(InvoiceQueue::class)->buyer($user, $ulid);
+        $this->buyer = BuyerForm::filled($buyer);
+        $this->seen = InvoiceSeen::buyer($buyer);
         $this->invoice = $ulid;
         $this->rebuying = true;
     }
@@ -373,7 +391,7 @@ final class Invoices extends Component
         if ($this->buyer !== []) {
             $this->clearFailure();
             $this->rebuying = false;
-            $this->invoice = '';
+            $this->invoice = $this->seen = '';
             $this->buyer = [];
         }
     }
@@ -399,7 +417,8 @@ final class Invoices extends Component
 
     /**
      * «Lưu thông tin đã sửa». A lookup value the invoice has is changed, never emptied; one typed where it had none, and
-     * nothing else changed, only fills it in, which leaves the one correction unused.
+     * nothing else changed, only fills it in, which leaves the one correction unused. Both are for the invoice as the
+     * dialog opened on it.
      */
     public function correct(): void
     {
@@ -414,22 +433,22 @@ final class Invoices extends Component
             fn (): ?string => InvoiceDesk::lookupCode($this->lookupCode),
             fn (): ?string => InvoiceDesk::lookupUrl($this->lookupUrl),
         ]);
-        $row = app(InvoiceRecords::class)->invoice($user, $this->invoice);
-        foreach (['lookupCode' => 'lookup_code', 'lookupUrl' => 'lookup_url'] as $field => $column) {
-            if (($row[$column] ?? null) !== null && InvoiceDesk::blank($this->{$field})) {
+        foreach (['lookupCode' => 'code', 'lookupUrl' => 'url'] as $field => $held) {
+            if ($this->given[$held] && InvoiceDesk::blank($this->{$field})) {
                 $this->addError($field, __('admin.payments.inv_lookup_kept'));
             }
         }
-        if ($row !== null && $this->errors()->isEmpty() && $this->fillsOnly($row)) {
+        $row = app(InvoiceRecords::class)->invoice($user, $this->invoice);
+        if ($row !== null && ! $row['corrected'] && $this->errors()->isEmpty() && $this->fillsOnly($row)) {
             $code = $row['lookup_code'] === null ? $this->lookupCode : null;
             $url = $row['lookup_url'] === null ? $this->lookupUrl : null;
-            if ($this->attempt(fn () => app(FillInvoiceLookup::class)->handle($user, $this->invoice, $code, $url))) {
+            if ($this->attempt(fn () => app(FillInvoiceLookup::class)->handle($user, $this->invoice, $code, $url, $this->seen))) {
                 $this->done('inv_done_fill', ['number' => OrderText::invoiceNumber($row['number'])]);
             }
 
             return;
         }
-        if (! $this->attempt(fn () => app(CorrectIssuedInvoice::class)->handle($user, $this->invoice, $this->series, $this->number, $this->lookupCode, $this->lookupUrl))) {
+        if (! $this->attempt(fn () => app(CorrectIssuedInvoice::class)->handle($user, $this->invoice, $this->series, $this->number, $this->lookupCode, $this->lookupUrl, $this->seen))) {
             return;
         }
         $this->done('inv_done_correct', ['number' => OrderText::invoiceNumber(InvoiceDesk::number($this->number)), 'series' => InvoiceDesk::series($this->series)]);
@@ -460,17 +479,10 @@ final class Invoices extends Component
         $this->clearFailure();
         $ulid = $this->invoice;
         $row = app(InvoiceQueue::class)->invoice($user, $ulid);
-        if ($row !== null && self::withdrawn($row)) {
-            $this->failure = ['reason' => InvoiceRefused::WITHDRAWN, 'text' => __('admin.payments.inv_withdrawn_already')];
-            $this->changed();
-            $this->focusFirstError();
-
-            return;
-        }
         $changed = [];
         if (! $this->attempt(function () use ($user, $ulid, &$changed): void {
             $changed = app(CorrectInvoiceBuyer::class)->handle($user, $ulid, BuyerForm::sent($this->buyer, app(InvoiceQueue::class)->buyer($user, $ulid),
-                static fn (array $input): mixed => InvoiceDesk::typedBuyer($ulid, $input)));
+                static fn (array $input): mixed => InvoiceDesk::typedBuyer($ulid, $input)), $this->seen);
         })) {
             return;
         }
@@ -497,14 +509,18 @@ final class Invoices extends Component
             // two amounts of 0 would be an adjustment of information only, which was not chosen
             $this->addError('net', __('admin.payments.inv_amount_invalid'));
         }
+        if ((int) $net > 0 && (int) $vat > (int) $net) {
+            // no rate gives this: most likely the two were typed into each other's box
+            $this->addError('vat', __('admin.payments.inv_vat_over_net'));
+        }
         $this->readable([fn (): ?string => InvoiceDesk::note($this->note)]);
         $ulid = $this->invoice;
         $row = app(InvoiceRecords::class)->invoice($user, $ulid);
         if (! $this->attempt(fn () => app(RequestAdjustment::class)->handle($user, $ulid, $sign * (int) $net, $sign * (int) $vat, null, $this->note))) {
             return;
         }
-        // the request is made out to the buyer the invoice has: another one is typed on the request itself
-        $this->done($sign === 0 ? 'inv_done_adjust_info' : 'inv_done_adjust', ['number' => $row === null ? '' : OrderText::invoiceNumber($row['number'])]);
+        // the request, as a replacement, is made out to the buyer the invoice has: another one is typed on the request itself
+        $this->done('inv_done_adjust', ['number' => $row === null ? '' : OrderText::invoiceNumber($row['number'])]);
     }
 
     /** «Gửi yêu cầu» of a replacement. */
@@ -549,7 +565,7 @@ final class Invoices extends Component
         $user = $this->reader();
         $this->group = in_array($this->group, self::GROUPS, true) ? $this->group : self::WAITING;
         $this->search = mb_substr($this->search, 0, self::SEARCH_MAX);
-        $data = ['rows' => [], 'more' => false, 'cut' => false, 'open' => null, 'record' => null, 'count' => null];
+        $data = ['rows' => [], 'more' => false, 'cut' => false, 'open' => null, 'record' => null, 'buyerNow' => '', 'count' => null];
         $failed = false;
 
         try {
@@ -573,6 +589,7 @@ final class Invoices extends Component
                     'cut' => $next !== null && $this->pages >= PaymentDesk::PAGES_MAX,
                     'open' => $open === null ? null : self::line($open, $now),
                     'record' => $record === null ? null : self::issuedLine($record),
+                    'buyerNow' => $this->issuing && $open !== null && $this->failure['reason'] === InvoiceRefused::CHANGED ? self::buyerLine($queue->buyer($user, $this->invoice)) : '',
                     // how many wait, on the first group's tab
                     'count' => $queue->count($user),
                 ];
@@ -720,6 +737,16 @@ final class Invoices extends Component
         return ($amount < 0 ? '−' : '').PaymentReceived::vnd(abs($amount));
     }
 
+    /**
+     * What the invoice says of buyer $buyer beside the name, to hold against Bkav: tax code, address, e-mail.
+     *
+     * @param  array<string, string|null>|null  $buyer
+     */
+    private static function buyerLine(?array $buyer): string
+    {
+        return implode(' · ', array_filter([$buyer['tax_code'] ?? '', $buyer['address'] ?? '', $buyer['invoice_email'] ?? ''], static fn (string $part): bool => $part !== ''));
+    }
+
     /** «2 ngày · từ 23/12 10:05»: whole days, below one whole hours, below one whole minutes. */
     private static function waited(CarbonImmutable $since, CarbonImmutable $now): string
     {
@@ -769,6 +796,7 @@ final class Invoices extends Component
         }
         $this->invoice = $ulid;
         $this->toldWithdrawn = $known;
+        $this->seen = $issue ? InvoiceSeen::buyer(app(InvoiceQueue::class)->buyer($this->writer(), $ulid)) : '';
 
         return true;
     }
@@ -895,7 +923,12 @@ final class Invoices extends Component
 
             return;
         }
-        $this->failure = ['reason' => $e->reason, 'text' => $e->text()];
+        $this->failure = ['reason' => $e->reason, 'text' => match (true) {
+            // of these two the dialog knows more than the Action: where to go now, and which press comes next
+            $this->rebuying && $e->reason === InvoiceRefused::WITHDRAWN => __('admin.payments.inv_withdrawn_already'),
+            $this->issuing && $e->reason === InvoiceRefused::CHANGED => __('admin.payments.inv_buyer_changed'),
+            default => $e->text(),
+        }];
         // someone else may have recorded or withdrawn it meanwhile
         $this->changed();
     }
@@ -947,7 +980,7 @@ final class Invoices extends Component
     {
         $this->clearFailure();
         $this->issuing = $this->withdrawing = $this->filling = $this->correcting = $this->rebuying = $this->adjusting = $this->replacing = $this->toldWithdrawn = false;
-        $this->invoice = $this->series = $this->number = $this->issuedAt = $this->lookupCode = $this->lookupUrl = $this->reason = $this->net = $this->vat = $this->note = '';
+        $this->invoice = $this->seen = $this->series = $this->number = $this->issuedAt = $this->lookupCode = $this->lookupUrl = $this->reason = $this->net = $this->vat = $this->note = '';
         $this->direction = 'up';
         $this->given = ['code' => false, 'url' => false];
         $this->buyer = [];

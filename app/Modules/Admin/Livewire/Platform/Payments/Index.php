@@ -369,10 +369,9 @@ final class Index extends Component
             return;
         }
         $this->clearFailure();
-        $input = BuyerForm::sent($this->buyer, app(BillingAccounts::class)->find($user, $row['tenant']),
-            static fn (array $input): mixed => SaveBillingAccount::buyer($row['tenant'], $input));
-
         try {
+            $input = BuyerForm::sent($this->buyer, app(BillingAccounts::class)->find($user, $row['tenant']),
+                static fn (array $input): mixed => SaveBillingAccount::buyer($row['tenant'], $input));
             app(SaveBillingAccount::class)->handle($user, $row['tenant'], $input);
         } catch (AuthorizationException) {
             abort(403);

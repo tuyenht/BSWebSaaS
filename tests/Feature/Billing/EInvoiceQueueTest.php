@@ -16,6 +16,7 @@ use App\Modules\Billing\Notifications\InvoiceIssued;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\InvoiceQueue;
+use App\Modules\Billing\Support\InvoiceSeen;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -513,6 +514,71 @@ it('puts the buyer right on an invoice not issued yet, the Audit naming the fiel
         ->and(eiqRefusal(fn () => $fix->handle($staff, $invoice, [...$company, 'buyer_name' => 'Công ty khác'])))->toBe(InvoiceRefused::BUYER_FROZEN)
         ->and(eiqRow($invoice)['buyer']['buyer_name'])->toBe('Công ty TNHH An Vinh');
     Notification::assertSentOnDemand(InvoiceIssued::class, fn (InvoiceIssued $mail, array $channels, AnonymousNotifiable $to): bool => $to->routes['mail'] === 'ketoan@anvinh.test');
+});
+
+it('changes and records nothing for a caller shown another buyer than the invoice has now, and asks nothing of a caller that names none', function (): void {
+    Event::fake([CheckoutPaid::class]);
+    Notification::fake();
+    $staff = eiqStaff();
+    [, $invoice] = eiqPaid($staff, 'FTEIQ14');
+    // from here on: the payment sent its own e-mail
+    Notification::fake();
+    $fix = app(CorrectInvoiceBuyer::class);
+    $record = fn (?string $seen) => app(RecordInvoiceIssued::class)->handle($staff, $invoice, 'C26TAA', 101, CarbonImmutable::now(), seen: $seen);
+    $binh = ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh@anvinh.test'];
+    $chi = ['buyer_name' => 'Lê Thị Chi'] + $binh;
+    $first = InvoiceSeen::buyer(eiqRow($invoice)['buyer']);
+
+    expect($fix->handle($staff, $invoice, $binh, $first))->toBe(['buyer_name', 'invoice_email'])
+        ->and(eiqRefusal(fn () => $fix->handle($staff, $invoice, $chi, $first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRefusal(fn () => $fix->handle($staff, $invoice, $chi, '')))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRefusal(fn () => $record($first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRow($invoice))->toMatchArray(['status' => 'requested', 'number' => null, 'buyer' => $binh])
+        ->and(eiqAudits('billing.invoice.buyer_corrected'))->toHaveCount(1)
+        ->and(eiqAudits('billing.invoice.issued'))->toBe([])
+        ->and($fix->handle($staff, $invoice, $chi))->toBe(['buyer_name']);
+    Notification::assertNothingSent();
+
+    $record(InvoiceSeen::buyer($chi));
+    // once issued, that is the reason, whatever the caller was shown
+    expect(eiqRow($invoice))->toMatchArray(['status' => 'issued', 'number' => 101])
+        ->and(eiqRefusal(fn () => $record($first)))->toBe(InvoiceRefused::ALREADY_ISSUED)
+        ->and(eiqRefusal(fn () => $fix->handle($staff, $invoice, $binh, $first)))->toBe(InvoiceRefused::BUYER_FROZEN)
+        // the values count, not the order they are kept in, nor a tax code left out or empty
+        ->and(InvoiceSeen::buyer(array_reverse($chi)))->toBe(InvoiceSeen::buyer($chi))
+        ->and(InvoiceSeen::buyer($chi + ['tax_code' => null]))->toBe(InvoiceSeen::buyer($chi))
+        ->and(InvoiceSeen::buyer($chi + ['tax_code' => '0312345678']))->not->toBe(InvoiceSeen::buyer($chi))
+        ->and((new InvoiceRefused(InvoiceRefused::CHANGED))->text())->not->toBe('billing.invoice.refusal.changed');
+});
+
+it('corrects and fills in nothing for a caller shown other details than the invoice has now, the one correction unused', function (): void {
+    Notification::fake();
+    $staff = eiqStaff();
+    [, $invoice] = eiqPaid($staff, 'FTEIQ15');
+    eiqRecord($staff, $invoice, 'C26TAA', 101);
+    $correct = app(CorrectIssuedInvoice::class);
+    $fill = app(FillInvoiceLookup::class);
+    $link = 'https://van.bkav.test/tra-cuu?ma=AB12';
+    $first = InvoiceSeen::details('C26TAA', 101, null, null, false);
+
+    $fill->handle($staff, $invoice, 'AB12', null, $first);
+    expect(eiqRefusal(fn () => $correct->handle($staff, $invoice, 'C26TAA', 101, 'CD34', null, $first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRefusal(fn () => $correct->handle($staff, $invoice, 'C26TAA', 102, null, null, $first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRefusal(fn () => $fill->handle($staff, $invoice, null, $link, $first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRefusal(fn () => $fill->handle($staff, $invoice, 'CD34', null, $first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRow($invoice))->toMatchArray(['number' => 101, 'lookup_code' => 'AB12', 'lookup_url' => null, 'corrected' => false])
+        ->and(eiqAudits('billing.invoice.corrected'))->toBe([])
+        ->and(eiqAudits('billing.invoice.lookup_filled'))->toHaveCount(1);
+    Notification::assertSentOnDemandTimes(InvoiceIssued::class, 2);
+
+    $second = InvoiceSeen::details('C26TAA', 101, 'AB12', null, false);
+    $correct->handle($staff, $invoice, 'C26TAA', 102, null, null, $second);
+    // once corrected, that is the reason, whatever the caller was shown; a link left out is still filled in
+    expect(eiqRow($invoice))->toMatchArray(['number' => 102, 'lookup_code' => 'AB12', 'corrected' => true])
+        ->and(eiqRefusal(fn () => $correct->handle($staff, $invoice, 'C26TAA', 103, null, null, $second)))->toBe(InvoiceRefused::ALREADY_CORRECTED)
+        ->and(eiqRefusal(fn () => $fill->handle($staff, $invoice, null, $link, $second)))->toBe(InvoiceRefused::CHANGED);
+    $fill->handle($staff, $invoice, null, $link);
+    expect(eiqRow($invoice)['lookup_url'])->toBe($link);
 });
 
 it('requests the one original of a paid order once its customer\'s invoice details can be read, resolving the item waiting for staff in the same click', function (): void {

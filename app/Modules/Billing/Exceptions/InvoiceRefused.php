@@ -35,9 +35,9 @@ use Throwable;
  * the tax its rate gives) · note_required (an adjustment of information only says what it puts right) ·
  * note_too_long (a note or reason over 500 characters) · duplicate_adjustment (the same adjustment of the
  * order is still requested: a second click) · not_withdrawable (only a replacement or an adjustment still
- * requested is withdrawn) · withdrawn (recording one that was withdrawn, for a caller that asks to be told) ·
- * reason_required (a withdrawal says why) · not_written (the database refused the
- * write: nothing changed, try again).
+ * requested is withdrawn) · withdrawn (recording one that was withdrawn, for a caller that asks to be told, or
+ * putting its buyer right) · changed (someone else saved the invoice since the person was shown it: InvoiceSeen) ·
+ * reason_required (a withdrawal says why) · not_written (the database refused the write: nothing changed, try again).
  */
 final class InvoiceRefused extends RuntimeException
 {
@@ -109,8 +109,11 @@ final class InvoiceRefused extends RuntimeException
 
     public const string NOT_WITHDRAWABLE = 'not_withdrawable';
 
-    /** The request was withdrawn, and whoever records it did not say they know (RecordInvoiceIssued). */
+    /** The request was withdrawn: its buyer is not changed (CorrectInvoiceBuyer), nor its number recorded by whoever did not say they know (RecordInvoiceIssued). */
     public const string WITHDRAWN = 'withdrawn';
+
+    /** What the person was shown of the invoice is not what it holds now (InvoiceSeen). */
+    public const string CHANGED = 'changed';
 
     public const string REASON_REQUIRED = 'reason_required';
 

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Livewire\Platform\Payments\Index;
 use App\Modules\Admin\Livewire\Platform\Payments\Invoices;
+use App\Modules\Billing\Actions\CorrectInvoiceBuyer;
 use App\Modules\Billing\Actions\CorrectIssuedInvoice;
+use App\Modules\Billing\Actions\FillInvoiceLookup;
 use App\Modules\Billing\Actions\RecordInvoiceIssued;
 use App\Modules\Billing\Actions\RequestAdjustment;
 use App\Modules\Billing\Actions\RequestReplacement;
@@ -513,7 +515,7 @@ it('writes only what the open dialog is for', function (): void {
 it('takes no invoice or page count from the browser, and prints what a buyer is called as text', function (): void {
     pivInvoice(pivOrder('K7M2QX9P'), buyer: '<script>alert(1)</script>');
     $page = Livewire::actingAs(pivStaff())->test(Invoices::class)->assertDontSee('<script>alert(1)</script>', false)->assertSee('<script>alert(1)</script>');
-    foreach (['invoice' => '01JFX0000000000000000000AA', 'pages' => 9, 'failure' => ['reason' => 'x', 'text' => 'x'], 'result' => ['color' => 'info', 'icon' => '', 'text' => 'x'], 'toldWithdrawn' => true] as $property => $value) {
+    foreach (['invoice' => '01JFX0000000000000000000AA', 'pages' => 9, 'failure' => ['reason' => 'x', 'text' => 'x'], 'result' => ['color' => 'info', 'icon' => '', 'text' => 'x'], 'toldWithdrawn' => true, 'seen' => 'x'] as $property => $value) {
         expect(fn () => $page->set($property, $value))->toThrow(CannotUpdateLockedPropertyException::class);
     }
 });
@@ -767,7 +769,7 @@ it('fills in the lookup values left out, each once, and shows the one given to r
     $late = $open()->set('lookupCode', 'BK-KHAC');
     expect($values())->toBe([null, null]);
     $page->set('lookupCode', 'BK5R1NV8T')->set('lookupUrl', '')->call('fillLookup')->assertHasNoErrors()->assertSet('filling', false)->assertSet('invoice', '')
-        ->assertDispatched('bs-toast', text: 'Đã lưu mã tra cứu của hóa đơn 00001233.')->assertDispatched('payments-focus', id: 'inv-more-row-'.$ulid)
+        ->assertDispatched('bs-toast', text: 'Đã lưu thông tin tra cứu của hóa đơn 00001233.')->assertDispatched('payments-focus', id: 'inv-more-row-'.$ulid)
         ->assertDispatched(Invoices::CHANGED)->assertSee('BK5R1NV8T')->call('fillLookup')->assertNotDispatched('bs-toast');
     expect($values())->toBe(['BK5R1NV8T', null])->and(DB::table('audit_logs')->where('action', 'billing.invoice.lookup_filled')->count())->toBe(1);
 
@@ -809,7 +811,7 @@ it('takes a lookup value typed where the invoice had none as filled in, the one 
     $ulid = pivGiven($staff, 'K7M2QX9P', 1234, null, 'https://tracuu.bkav.test/1');
     $page = pivGroup($staff, Invoices::ISSUED)->call('openCorrect', $ulid)->assertSet('lookupCode', '');
     $page->set('lookupCode', 'BK7Q2M9XZ')->call('correct')->assertHasNoErrors()->assertSet('correcting', false)
-        ->assertDispatched('bs-toast', text: 'Đã lưu mã tra cứu của hóa đơn 00001234.');
+        ->assertDispatched('bs-toast', text: 'Đã lưu thông tin tra cứu của hóa đơn 00001234.');
     $row = DB::table('einvoices')->where('ulid', $ulid)->first();
     expect([$row->lookup_code, $row->lookup_url, $row->corrected_at])->toBe(['BK7Q2M9XZ', 'https://tracuu.bkav.test/1', null]);
 
@@ -818,6 +820,118 @@ it('takes a lookup value typed where the invoice had none as filled in, the one 
     pivGroup($staff, Invoices::ISSUED)->call('openCorrect', $both)->set('number', '1236')->set('lookupCode', 'BK1')->call('correct')->assertHasNoErrors();
     $row = DB::table('einvoices')->where('ulid', $both)->first();
     expect([(int) $row->number, $row->lookup_code, $row->corrected_by])->toBe([1236, 'BK1', $staff->id]);
+});
+
+/** The dialog $page says at its head, as an alert, that someone else saved the invoice, and takes the focus there. */
+function pivTold(Testable $page, string $words): Testable
+{
+    return $page->assertSet('failure.reason', 'changed')->assertSet('failure.text', $words)->assertSee($words)->assertHasNoErrors()->assertSeeHtml('role="alert"')
+        ->assertDispatched('payments-focus', id: 'inv-failure')->assertDispatched(Invoices::CHANGED)->assertNotDispatched('bs-toast');
+}
+
+/** @return array<string, string> the buyer of pivInvoice(), a person, with $more in place of theirs */
+function pivBuyer(array $more = []): array
+{
+    return $more + ['buyer_kind' => 'person', 'buyer_name' => 'Công ty TNHH An Vinh', 'invoice_email' => 'ketoan@anvinh.test'];
+}
+
+it('saves a correction only over the values its dialog opened on', function (array $filled, array $typed): void {
+    $staff = pivStaff();
+    $ulid = pivGiven($staff, 'K7M2QX9P', 1234);
+    $page = pivGroup($staff, Invoices::ISSUED)->call('openCorrect', $ulid)->assertSet('correcting', true);
+    foreach ($typed as $field => $value) {
+        $page->set($field, $value);
+    }
+    app(FillInvoiceLookup::class)->handle(pivStaff(), $ulid, ...$filled);
+    Notification::fake();
+    $row = fn (): array => array_values((array) DB::table('einvoices')->where('ulid', $ulid)->first(['number', 'lookup_code', 'lookup_url', 'corrected_at', 'corrected_by']));
+    $kept = $row();
+
+    // a second press is told the same
+    foreach ([1, 2] as $press) {
+        pivTold($page->call('correct')->assertSet('correcting', true), __('billing.invoice.refusal.changed'));
+    }
+    foreach ($typed as $field => $value) {
+        $page->assertSet($field, $value);
+    }
+    expect($row())->toBe($kept)->and($kept[3])->toBeNull()->and(DB::table('audit_logs')->where('action', 'billing.invoice.corrected')->exists())->toBeFalse()
+        ->and(DB::table('audit_logs')->where('action', 'billing.invoice.lookup_filled')->count())->toBe(1);
+    Notification::assertNothingSent();
+
+    // opened again it shows what the colleague saved, and the one correction is still there to use
+    $page->call('openCorrect', $ulid)->assertSet('correcting', true)->assertSet('lookupCode', $filled[0] ?? '')->assertSet('lookupUrl', $filled[1] ?? '')->assertSet('failure.reason', '')
+        ->set('number', '1299')->call('correct')->assertHasNoErrors()->assertSet('correcting', false);
+    expect((int) $row()[0])->toBe(1299)->and($row()[4])->toBe($staff->id);
+})->with([
+    'a code typed where a colleague gave one' => [['BK-MOI', null], ['lookupCode' => 'BK-CU']],
+    'a code typed, the link given meanwhile' => [[null, 'https://tracuu.bkav.test/2'], ['lookupCode' => 'BK-CU']],
+    'the number changed, the empty box left as it was' => [['BK-MOI', null], ['number' => '1298']],
+    'the number changed and a code typed' => [['BK-MOI', null], ['number' => '1298', 'lookupCode' => 'BK-CU']],
+]);
+
+it('saves a buyer only over the one its dialog opened on', function (): void {
+    $staff = pivStaff();
+    $ulid = pivInvoice(pivOrder('H4TR8WNA'), 5);
+    $buyer = fn (): array => json_decode((string) DB::table('einvoices')->where('ulid', $ulid)->value('buyer_snapshot'), true);
+    $company = ['buyer_kind' => 'company', 'buyer_name' => 'Công ty Cổ phần Hải Long', 'tax_code' => '0101234567', 'address' => 'Số 8 Lê Văn Lương, Hà Nội', 'invoice_email' => 'ketoan@hailong.test'];
+    app(CorrectInvoiceBuyer::class)->handle($staff, $ulid, ['tax_code' => '0101234568'] + $company);
+    $page = Livewire::actingAs($staff)->test(Invoices::class)->call('openBuyer', $ulid)->assertSet('buyer.tax_code', '0101234568')->set('buyer.invoice_email', 'hoadon@hailong.test');
+    // the property that travels with the dialog holds no word of the buyer
+    expect($page->get('seen'))->toMatch('/\A[0-9a-f]{64}\z/');
+    app(CorrectInvoiceBuyer::class)->handle(pivStaff(), $ulid, $company);
+    Notification::fake();
+
+    foreach ([1, 2] as $press) {
+        pivTold($page->call('saveBuyer')->assertSet('rebuying', true), __('billing.invoice.refusal.changed'))->assertSet('buyer.invoice_email', 'hoadon@hailong.test');
+    }
+    expect($buyer())->toEqual($company)->and(DB::table('audit_logs')->where('action', 'billing.invoice.buyer_corrected')->count())->toBe(2);
+    Notification::assertNothingSent();
+
+    $page->call('closeBuyer')->assertSet('seen', '')->call('openBuyer', $ulid)->assertSet('buyer.tax_code', '0101234567')->set('buyer.invoice_email', 'hoadon@hailong.test')
+        ->call('saveBuyer')->assertHasNoErrors()->assertSet('rebuying', false);
+    expect($buyer())->toEqual(['invoice_email' => 'hoadon@hailong.test'] + $company);
+});
+
+it('tells who enters the number once that the buyer was changed, shows the new one, and records at the next press', function (): void {
+    $staff = pivStaff();
+    $ulid = pivInvoice(pivOrder('K7M2QX9P'));
+    $page = pivTyped($staff, $ulid)->assertSee('Công ty TNHH An Vinh')->assertDontSee('ketoan@anvinh.test');
+    $said = __('admin.payments.inv_buyer_changed');
+    $company = ['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Số 8 Lê Văn Lương, Hà Nội', 'invoice_email' => 'ketoan@anvinh.test'];
+    app(CorrectInvoiceBuyer::class)->handle(pivStaff(), $ulid, $company);
+
+    // the same name, another tax code: the details are shown too
+    pivTold($page->call('record')->assertSet('issuing', true), $said)->assertSee(['Công ty TNHH An Vinh', '0101234567', 'Số 8 Lê Văn Lương, Hà Nội'])->assertSet('number', '00001301');
+    // a further change is told again
+    app(CorrectInvoiceBuyer::class)->handle(pivStaff(), $ulid, ['tax_code' => '0101234568'] + $company);
+    pivTold($page->call('record')->assertSet('issuing', true), $said)->assertSee('0101234568')->assertDontSee('0101234567');
+    expect(pivStatus($ulid))->toBe('requested')->and(DB::table('audit_logs')->where('action', 'billing.invoice.issued')->exists())->toBeFalse();
+    Notification::assertNothingSent();
+
+    $page->call('record')->assertHasNoErrors()->assertSet('issuing', false)->assertSet('seen', '');
+    expect(pivStatus($ulid))->toBe('issued')->and(DB::table('audit_logs')->where('action', 'billing.invoice.issued')->count())->toBe(1);
+    Notification::assertSentOnDemandTimes(InvoiceIssued::class, 1);
+});
+
+it('tells who enters the number of a request withdrawn of both: the withdrawal, then the buyer changed before it', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT');
+    $ulid = pivAdjustment($order, pivIssued($staff, $order), 100_000, 10_000, 20);
+    $page = pivTyped($staff, $ulid);
+    app(CorrectInvoiceBuyer::class)->handle($staff, $ulid, pivBuyer(['buyer_name' => 'Trần Thị Bình']));
+    app(WithdrawInvoiceRequest::class)->handle($staff, $ulid, 'Nhập nhầm');
+
+    $page->call('record')->assertSet('failure.text', __('billing.invoice.refusal.withdrawn'));
+    pivTold($page->call('record')->assertSet('issuing', true), __('admin.payments.inv_buyer_changed'))->assertSee('Trần Thị Bình');
+    expect(pivStatus($ulid))->toBe('failed');
+    $page->call('record')->assertHasNoErrors()->assertSet('issuing', false);
+    expect(pivStatus($ulid))->toBe('issued');
+
+    // opened from those withdrawn, whose buyer stands: nothing to be told
+    $again = pivAdjustment($order, (int) DB::table('einvoices')->where('kind', 'original')->value('id'), 50_000, 5_000, 10);
+    app(WithdrawInvoiceRequest::class)->handle($staff, $again, 'Nhập nhầm');
+    pivGroup($staff, Invoices::WITHDRAWN)->call('openIssue', $again)->set('series', '1C26TBS')->set('number', '1302')->set('issuedAt', pivNow())->call('record')->assertHasNoErrors()->assertSet('issuing', false);
+    expect(pivStatus($again))->toBe('issued');
 });
 
 it('puts right the buyer of an invoice that waits, by the fields and reasons of the customer\'s form', function (string $status): void {
@@ -866,7 +980,7 @@ it('requests an adjustment whose sign is that of the direction chosen, and none 
     $page = pivGroup($staff, Invoices::ISSUED)->call('loadMore')->assertViewHas('count', 0)->call('openAdjust', $ulid)->assertSet('adjusting', true)->assertSet('direction', 'up')
         ->assertSee(['Yêu cầu hóa đơn điều chỉnh · 1C26TBS 00001234', 'Tăng số tiền', 'Giảm số tiền', 'Chỉ sửa thông tin người mua (số tiền bằng 0)'])
         ->set('direction', $direction)->set('net', $typed[0])->set('vat', $typed[1])->set('note', '  Sửa   đơn giá ')->call('adjust')->assertHasNoErrors()->assertSet('adjusting', false)
-        ->assertDispatched('bs-toast', text: __($direction === 'info' ? 'admin.payments.inv_done_adjust_info' : 'admin.payments.inv_done_adjust', ['number' => '00001234']))->assertDispatched('payments-focus', id: 'inv-more-card-'.$ulid)
+        ->assertDispatched('bs-toast', text: 'Đã yêu cầu hóa đơn điều chỉnh cho 00001234, vẫn theo người mua cũ. Muốn đổi người mua: mở «Chờ xuất», bấm «⋯» ở yêu cầu này, chọn «Sửa người mua».')->assertDispatched('payments-focus', id: 'inv-more-card-'.$ulid)
         ->assertViewHas('count', 1)->assertSet('pages', 2)->assertSet('group', Invoices::ISSUED)
         // a second press finds no dialog open
         ->call('adjust')->assertNotDispatched('bs-toast');
@@ -891,6 +1005,11 @@ it('refuses an adjustment under its field or at the head of the dialog, what was
     $open()->set('net', '1000000000001')->set('vat', 'x')->set('note', str_repeat('a', 501))->call('adjust')->assertHasErrors(['net', 'vat', 'note'])
         ->assertSee([__('billing.invoice.refusal.amount_invalid'), __('billing.invoice.refusal.note_too_long')]);
     $open()->set('net', '100000')->set('vat', '0')->call('adjust')->assertHasErrors('vat')->assertSee(__('billing.invoice.refusal.vat_missing'))->assertDispatched('payments-focus', id: 'inv-vat')->assertSet('net', '100000');
+    // the two amounts typed into each other's box, whichever way they move
+    foreach (['up', 'down'] as $direction) {
+        $open()->set('direction', $direction)->set('net', '10.000')->set('vat', '100.000')->call('adjust')->assertHasErrors('vat')->assertHasNoErrors('net')
+            ->assertSee(__('admin.payments.inv_vat_over_net'))->assertDispatched('payments-focus', id: 'inv-vat')->assertSet('net', '10.000')->assertSet('vat', '100.000');
+    }
     $open()->set('direction', 'info')->call('adjust')->assertSet('failure.reason', 'note_required')->assertDispatched('payments-focus', id: 'inv-failure');
     $open()->set('direction', 'down')->set('net', '200000')->set('vat', '20000')->call('adjust')->assertSet('failure.reason', 'below_zero')->assertSet('adjusting', true)->assertSet('net', '200000');
     $open()->set('direction', 'sideways')->set('net', '100000')->set('vat', '10000')->call('adjust')->assertStatus(422);
@@ -924,7 +1043,7 @@ it('requests a replacement with a note of why, kept in the Audit line, or with n
         ->set('note', str_repeat('a', 501))->call('replace')->assertHasErrors('note')->assertSee(__('billing.invoice.refusal.note_too_long'))->assertDispatched('payments-focus', id: 'inv-note');
     expect(DB::table('einvoices')->count())->toBe(1);
     $page->set('note', ' Sai  tên người mua ')->call('replace')->assertHasNoErrors()->assertSet('replacing', false)
-        ->assertDispatched('bs-toast', text: 'Đã yêu cầu hóa đơn thay thế cho 00001234. Yêu cầu nằm ở «Chờ xuất».')->assertViewHas('count', 1)->call('replace')->assertNotDispatched('bs-toast');
+        ->assertDispatched('bs-toast', text: 'Đã yêu cầu hóa đơn thay thế cho 00001234, vẫn theo người mua cũ. Muốn đổi người mua: mở «Chờ xuất», bấm «⋯» ở yêu cầu này, chọn «Sửa người mua».')->assertViewHas('count', 1)->call('replace')->assertNotDispatched('bs-toast');
     expect(pivAudit('replacement_requested')['note'])->toBe('Sai tên người mua')
         ->and(DB::table('einvoices')->where('kind', 'replacement')->where('status', 'requested')->count())->toBe(1);
     $late->call('replace')->assertSet('replacing', true)->assertSet('failure.reason', 'already_replaced')->assertSee(__('billing.invoice.refusal.already_replaced'));

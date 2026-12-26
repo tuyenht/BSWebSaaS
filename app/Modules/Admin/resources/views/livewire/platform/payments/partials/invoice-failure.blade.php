@@ -7,7 +7,7 @@
         InvoiceRefused::NOT_WRITTEN => ['danger', 'ri-tools'],
         InvoiceRefused::ALREADY_ISSUED => ['info', 'ri-checkbox-circle'],
         InvoiceRefused::NOTHING_TO_CORRECT => ['info', 'ri-information'],
-        InvoiceRefused::WITHDRAWN => ['warning', 'ri-error-warning'],
+        InvoiceRefused::WITHDRAWN, InvoiceRefused::CHANGED => ['warning', 'ri-error-warning'],
         InvoiceRefused::BUYER_FROZEN => ['warning', 'ri-lock'],
         default => ['danger', 'ri-error-warning'],
     };

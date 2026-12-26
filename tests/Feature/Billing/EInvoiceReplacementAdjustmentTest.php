@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Billing\Actions\CorrectInvoiceBuyer;
 use App\Modules\Billing\Actions\RecordInvoiceIssued;
 use App\Modules\Billing\Actions\RequestAdjustment;
 use App\Modules\Billing\Actions\RequestReplacement;
@@ -7,6 +8,7 @@ use App\Modules\Billing\Actions\WithdrawInvoiceRequest;
 use App\Modules\Billing\Exceptions\InvoiceRefused;
 use App\Modules\Billing\Jobs\IssueEInvoiceJob;
 use App\Modules\Billing\Support\InvoiceQueue;
+use App\Modules\Billing\Support\InvoiceSeen;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
@@ -483,6 +485,21 @@ it('withdraws only a replacement or an adjustment still requested, and only with
         ->toBe(['issued', 'issued', 'requested', 'requested'])
         ->and(DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->count())->toBe(1);
 });
+
+it('puts right the buyer of a replacement or an adjustment that waits, never of one withdrawn', function (bool $replaces): void {
+    $staff = riaStaff();
+    [, $original] = riaIssued($staff);
+    $ulid = $replaces ? app(RequestReplacement::class)->handle($staff, $original) : riaAdjust($staff, $original, -20_000, -2_000);
+    $fix = fn (string $name, ?string $seen = null): array => app(CorrectInvoiceBuyer::class)->handle($staff, $ulid, ['buyer_kind' => 'person', 'buyer_name' => $name, 'invoice_email' => 'an@anvinh.test'], $seen);
+    expect($fix('Trần Thị Bình'))->toBe(['buyer_name']);
+    riaWithdraw($staff, $ulid);
+
+    expect(riaRefusal(fn () => $fix('Lê Thị Chi')))->toBe(InvoiceRefused::WITHDRAWN)
+        // the reason to say first, whatever the caller was shown
+        ->and(riaRefusal(fn () => $fix('Lê Thị Chi', InvoiceSeen::buyer(null))))->toBe(InvoiceRefused::WITHDRAWN)
+        ->and(json_decode((string) DB::table('einvoices')->where('ulid', $ulid)->value('buyer_snapshot'), true)['buyer_name'])->toBe('Trần Thị Bình')
+        ->and(DB::table('audit_logs')->where('action', 'billing.invoice.buyer_corrected')->count())->toBe(1);
+})->with(['a replacement' => [true], 'an adjustment' => [false]]);
 
 it('refuses a second identical adjustment while the first is still requested', function (): void {
     $staff = riaStaff();
