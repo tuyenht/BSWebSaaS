@@ -148,7 +148,7 @@
                                         @endphp
                                         <label wire:key="up-job-{{ $key }}" class="flex min-h-control cursor-pointer items-start gap-2.5 rounded border px-3 py-2.5 has-disabled:cursor-not-allowed has-disabled:opacity-60 has-focus-visible:outline-2 has-focus-visible:outline-primary"
                                                x-bind:class="has('{{ $key }}') ? @js($group === 'heavy' ? 'border-warning-text bg-warning-soft' : 'border-primary-text bg-primary-soft') : 'border-border bg-surface'">
-                                            <input type="checkbox" data-up-job="{{ $key }}" class="mt-0.5 size-[1.125rem] shrink-0 accent-primary" x-bind:checked="has('{{ $key }}')" x-bind:disabled="off('{{ $key }}') !== ''" x-on:change="toggle('{{ $key }}')" @disabled($why !== '')>
+                                            <input type="checkbox" data-up-job="{{ $key }}" class="tick-box mt-0.5" x-bind:checked="has('{{ $key }}')" x-bind:disabled="off('{{ $key }}') !== ''" x-on:change="toggle('{{ $key }}')" @disabled($why !== '')>
                                             <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                                                 <span class="text-small text-text-strong">{{ $key === 'headings' && $offer['long'] > 0 ? $t('job_headings', ['n' => $offer['long']]) : $name($key) }}</span>
                                                 @if ($why !== '')

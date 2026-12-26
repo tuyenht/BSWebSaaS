@@ -44,7 +44,7 @@
                     @foreach (['refund', 'move', 'dismiss'] as $value)
                         @php $off = $value === 'move' && $targets === []; @endphp
                         <label @class(['flex min-h-control items-center gap-2 text-body any-pointer-coarse:min-h-hit', 'text-text-muted' => $off, 'cursor-pointer text-text' => ! $off])>
-                            <input type="radio" name="pay-way" value="{{ $value }}" wire:model="way" @if ($off) aria-describedby="pay-no-target" @endif @disabled($off) class="size-4.5 shrink-0 accent-primary-text">
+                            <input type="radio" name="pay-way" value="{{ $value }}" wire:model="way" @if ($off) aria-describedby="pay-no-target" @endif @disabled($off) class="tick-box">
                             <span>{{ __('admin.payments.way_'.$value) }}</span>
                         </label>
                     @endforeach
@@ -60,7 +60,7 @@
                             @foreach ($targets as $t)
                                 @php $due = Index::due($t, PaymentDesk::WAITING, CarbonImmutable::now()); @endphp
                                 <label wire:key="pay-target-{{ $t['ulid'] }}" class="flex min-h-hit cursor-pointer items-start gap-2.5 rounded-md border border-border p-3 text-body text-text has-[:checked]:border-primary-text">
-                                    <input type="radio" name="pay-target" value="{{ $t['ulid'] }}" wire:model="target" class="mt-0.5 size-5 shrink-0 accent-primary-text">
+                                    <input type="radio" name="pay-target" value="{{ $t['ulid'] }}" wire:model="target" class="tick-box mt-0.5">
                                     <span class="min-w-0 [overflow-wrap:anywhere]"><b class="font-mono text-text-strong">{{ $t['code'] }}</b> {{ $t['subject'].($t['term'] === null ? '' : ' · '.__('billing.order.term.'.$t['term'])) }} · <b class="text-text-strong tabular-nums">{{ PaymentReceived::vnd($t['amount_vnd']) }}</b><br><span class="text-small text-text-muted">{{ __('admin.payments.col_due') }} {{ $due['date'] }}{{ $due['note'] === '' ? '' : ' · '.$due['note'] }}</span></span>
                                 </label>
                             @endforeach

@@ -916,7 +916,7 @@
                     <template x-for="o in mvOptions()" :key="o.key">
                         <label class="flex cursor-pointer items-start gap-2.5 rounded border border-border px-3 py-2 has-[:checked]:border-primary-text has-[:checked]:bg-primary-soft has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
                                :style="'margin-left:' + (o.lv * 14) + 'px'">
-                            <input type="radio" name="mn-mv" class="mt-1" :checked="mv.pick === o.key" x-bind:disabled="o.dis" x-on:change="mv.pick = o.key" />
+                            <input type="radio" name="mn-mv" class="tick-box mt-0.5" :checked="mv.pick === o.key" x-bind:disabled="o.dis" x-on:change="mv.pick = o.key" />
                             <span class="flex min-w-0 flex-col gap-0.5">
                                 <span class="text-small font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]" x-text="o.name"></span>
                                 <span class="text-caption leading-normal text-text-muted" x-text="o.sub"></span>

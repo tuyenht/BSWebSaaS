@@ -6,7 +6,7 @@
 @endphp
 <div class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface-muted px-3 py-2">
     <span class="hit-area relative flex min-h-6 items-center">
-        <input id="aw-pick-{{ $part }}" type="checkbox" value="{{ $part }}" wire:model="pick" @disabled(! $can) aria-label="{{ __('entries.write_ai.pick_part', ['part' => $name]) }}" class="size-4.5 shrink-0 accent-primary-text">
+        <input id="aw-pick-{{ $part }}" type="checkbox" value="{{ $part }}" wire:model="pick" @disabled(! $can) aria-label="{{ __('entries.write_ai.pick_part', ['part' => $name]) }}" class="tick-box">
     </span>
     <h3 id="aw-l-{{ $part }}" class="m-0 text-small font-semibold text-text-strong"><label for="aw-pick-{{ $part }}" class="cursor-pointer">{{ $name }}</label></h3>
     @if ($aside !== '')<span class="text-caption text-text-muted">{{ $aside }}</span>@endif
