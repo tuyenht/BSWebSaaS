@@ -275,6 +275,7 @@ final class Invoices extends Component
             return;
         }
 
+        $unshown = $this->seen === '';
         try {
             $mailed = app(RecordInvoiceIssued::class)->handle($user, $row['invoice'], $this->series, $this->number, $at, $this->lookupCode, $this->lookupUrl, $this->toldWithdrawn, $this->seen);
         } catch (InvoiceRefused $e) {
@@ -285,6 +286,10 @@ final class Invoices extends Component
                 $this->seen = InvoiceSeen::buyer(app(InvoiceQueue::class)->buyer($user, $this->invoice));
             }
             $this->refused($e);
+            if ($unshown && $e->reason === InvoiceRefused::CHANGED) {
+                // nobody need have changed it: the dialog had no buyer to show until now
+                $this->failure['text'] = __('admin.payments.inv_buyer_unshown');
+            }
             $this->focusFirstError();
 
             return;
@@ -368,7 +373,7 @@ final class Invoices extends Component
         $this->resetDialog();
         $known = $row !== null && self::withdrawn($row) && $this->group === self::WITHDRAWN;
         if ($row !== null && self::withdrawn($row) && ! $known) {
-            $this->say('info', 'ri-refresh', __('admin.payments.inv_withdrawn_already'));
+            $this->say('info', 'ri-refresh', __('admin.payments.inv_withdrawn_buyer'));
 
             return;
         }
@@ -931,7 +936,7 @@ final class Invoices extends Component
         }
         $this->failure = ['reason' => $e->reason, 'text' => match (true) {
             // of these two the dialog knows more than the Action: where to go now, and which press comes next
-            $this->rebuying && $e->reason === InvoiceRefused::WITHDRAWN => __('admin.payments.inv_withdrawn_already'),
+            $this->rebuying && $e->reason === InvoiceRefused::WITHDRAWN => __('admin.payments.inv_withdrawn_buyer'),
             $this->issuing && $e->reason === InvoiceRefused::CHANGED => __($this->toldWithdrawn ? 'admin.payments.inv_buyer_changed_withdrawn' : 'admin.payments.inv_buyer_changed'),
             default => $e->text(),
         }];

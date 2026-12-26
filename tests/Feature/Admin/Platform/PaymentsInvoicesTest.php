@@ -959,7 +959,7 @@ it('shows the whole buyer beside the number to enter, and records nothing for a 
     });
     pivTold($page->call('record')->assertSet('issuing', true), __('admin.payments.inv_buyer_changed'))->assertSet('seen', '')->assertDontSee('0101234568');
     $slow = false;
-    pivTold($page->call('record')->assertSet('issuing', true), __('admin.payments.inv_buyer_changed'))->assertSee('0101234568');
+    pivTold($page->call('record')->assertSet('issuing', true), __('admin.payments.inv_buyer_unshown'))->assertSee('0101234568');
     expect(pivStatus($ulid))->toBe('requested');
     $page->call('record')->assertHasNoErrors()->assertSet('issuing', false);
     expect(pivStatus($ulid))->toBe('issued');
@@ -1000,8 +1000,8 @@ it('changes no buyer of a request withdrawn meanwhile, and says where it is now'
     $ulid = pivAdjustment($order, pivIssued($staff, $order), 100_000, 10_000, 20);
     $open = Livewire::actingAs($staff)->test(Invoices::class)->call('openBuyer', $ulid)->assertSet('rebuying', true)->set('buyer.buyer_name', 'Tên khác');
     app(WithdrawInvoiceRequest::class)->handle($staff, $ulid, 'Nhập nhầm');
-    $open->call('saveBuyer')->assertSet('rebuying', true)->assertSet('failure.text', __('admin.payments.inv_withdrawn_already'))->assertSet('buyer.buyer_name', 'Tên khác');
-    Livewire::actingAs($staff)->test(Invoices::class)->call('openBuyer', $ulid)->assertSet('rebuying', false)->assertSet('result.text', __('admin.payments.inv_withdrawn_already'));
+    $open->call('saveBuyer')->assertSet('rebuying', true)->assertSet('failure.text', __('admin.payments.inv_withdrawn_buyer'))->assertSet('buyer.buyer_name', 'Tên khác');
+    Livewire::actingAs($staff)->test(Invoices::class)->call('openBuyer', $ulid)->assertSet('rebuying', false)->assertSet('result.text', __('admin.payments.inv_withdrawn_buyer'));
     expect(DB::table('einvoices')->where('ulid', $ulid)->value('buyer_snapshot'))->not->toContain('Tên khác');
 });
 
