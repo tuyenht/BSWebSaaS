@@ -13,7 +13,7 @@
         <div class="space-y-4 p-5">
             <label class="flex items-start gap-3">
                 <input type="checkbox" wire:model.live="turnstileLogin"
-                       class="mt-0.5 h-4 w-4 rounded border-border-strong text-accent focus:ring-admin-primary/30">
+                       class="tick-box mt-0.5">
                 <span>
                     <span class="block text-body font-medium text-text">{{ __('admin.turnstile_login_label') }}</span>
                     <span class="mt-0.5 block text-caption text-text-muted">{{ __('admin.turnstile_login_help') }}</span>

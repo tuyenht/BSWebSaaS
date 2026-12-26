@@ -735,11 +735,11 @@
                 <div class="flex flex-col gap-2" role="radiogroup" aria-labelledby="inbox-ap-g">
                     <span id="inbox-ap-g" class="text-small font-semibold text-text-strong">{{ __('admin.inbox.ap_group') }}</span>
                     <label class="flex min-h-hit cursor-pointer items-center gap-2.5 rounded-md border border-border-input px-3 has-checked:border-primary-text has-checked:bg-primary-text/6">
-                        <input type="radio" name="inbox-ap" value="now" x-bind:checked="mode === 'now'" x-on:change="pick('now')" aria-describedby="inbox-ap-c" class="size-4.5 shrink-0 accent-primary">
+                        <input type="radio" name="inbox-ap" value="now" x-bind:checked="mode === 'now'" x-on:change="pick('now')" aria-describedby="inbox-ap-c" class="tick-box">
                         <span class="min-w-0 text-text [overflow-wrap:anywhere]">{{ __('admin.inbox.ap_now') }}</span>
                     </label>
                     <label class="flex min-h-hit cursor-pointer items-center gap-2.5 rounded-md border border-border-input px-3 has-checked:border-primary-text has-checked:bg-primary-text/6">
-                        <input type="radio" name="inbox-ap" value="sched" x-bind:checked="mode === 'sched'" x-on:change="pick('sched')" aria-describedby="inbox-ap-c" class="size-4.5 shrink-0 accent-primary" data-inbox-ap-sched>
+                        <input type="radio" name="inbox-ap" value="sched" x-bind:checked="mode === 'sched'" x-on:change="pick('sched')" aria-describedby="inbox-ap-c" class="tick-box" data-inbox-ap-sched>
                         <span class="min-w-0 text-text [overflow-wrap:anywhere]">{{ __('entries.sched_title') }}</span>
                     </label>
                 </div>

@@ -564,7 +564,7 @@
                             @foreach ($categories as $i => $category)
                                 <div wire:key="cat-{{ $category['ulid'] }}" class="ped-cr" data-d="{{ $category['depth'] }}" x-bind:data-d="searching ? 0 : {{ $category['depth'] }}" x-show="hit(@js($category['path'].$category['label']))">
                                     <label for="catalog-cat-{{ $i }}">
-                                        <input id="catalog-cat-{{ $i }}" type="checkbox" @checked($category['on']) @disabled(! $editShared)
+                                        <input id="catalog-cat-{{ $i }}" type="checkbox" class="tick-box" @checked($category['on']) @disabled(! $editShared)
                                                wire:click="toggleCategory('{{ $category['ulid'] }}')" wire:loading.attr="disabled" wire:target="toggleCategory,setMainCategory">
                                         <span title="{{ $category['path'].$category['label'] }}"><span class="text-text-muted" x-show="searching" x-cloak>{{ $category['path'] }}</span>{{ $category['label'] }}</span>
                                     </label>

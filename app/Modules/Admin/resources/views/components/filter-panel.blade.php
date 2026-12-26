@@ -348,7 +348,7 @@
                             </p>
                             @if ($section['toggle'] ?? null)
                                 <label class="flex min-h-menu-row cursor-pointer items-center gap-2.5 px-4 py-1.5 text-body text-text hover:bg-surface-hover has-checked:font-bold any-pointer-coarse:min-h-menu-row-touch">
-                                    <input type="checkbox" wire:model.live="{{ $section['model'] }}" @checked($section['on']) class="size-4.5 shrink-0 accent-primary-text">
+                                    <input type="checkbox" wire:model.live="{{ $section['model'] }}" @checked($section['on']) class="tick-box">
                                     <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ $section['toggle']['label'] }}</span>
                                 </label>
                             @else

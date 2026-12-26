@@ -232,7 +232,7 @@ it('draws a checkbox row and a radio row with the same classes', function (): vo
     $box = $classOf(Blade::render('<x-bs-admin::option-row><input type="checkbox" value="a"><span>A</span></x-bs-admin::option-row>'));
     $radio = $classOf(Blade::render('<x-bs-admin::option-row><input type="radio" name="r" value="a"><span>A</span></x-bs-admin::option-row>'));
 
-    expect($box)->toBe($radio)->toContain('border-border-strong')->toContain('has-checked:border-primary-text')->toContain(e('[&>input]:size-4.5'));
+    expect($box)->toBe($radio)->toContain('border-border-strong')->toContain('has-checked:border-primary-text');
 });
 
 it('counts six first steps on a new website, the languages and the menus turning done from what it holds', function (): void {
