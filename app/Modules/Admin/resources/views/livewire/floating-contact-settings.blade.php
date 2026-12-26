@@ -39,10 +39,13 @@
     foreach ($locales as $lc) {
         $isSrc = $lc === $defaultLocale;
         $done = $isSrc ? $filled : count(array_filter($onChannels, fn (array $c): bool => trim((string) ($c['tips'][$lc] ?? '')) !== ''));
-        $kind = $isSrc ? 'src' : ($done === 0 && $filled > 0 ? 'empty' : ($done < $filled ? 'partial' : 'ok'));
+        // labels the AI wrote and nobody edited or saved since (Concerns\TranslatesContactLabels)
+        $made = $ai['marked'][$lc] ?? 0;
+        $kind = $isSrc ? 'src' : ($done === 0 && $filled > 0 ? 'empty' : ($done < $filled ? 'partial' : ($made > 0 ? 'ai' : 'ok')));
         $label = match ($kind) {
             'src' => __('admin.fc.st_src'),
             'ok' => __('admin.fc.st_ok'),
+            'ai' => __('admin.fc.st_ai', ['count' => $made]),
             'partial' => __('admin.fc.st_partial', ['count' => $filled - $done]),
             default => __('admin.fc.st_empty'),
         };
@@ -54,21 +57,24 @@
     $missingLangs = count(array_filter($langInfo, fn (array $l): bool => ! $l['src'] && $l['done'] < $filled));
     // On the source language the bar first explains what the source is, with "Đã hiểu"; once the
     // member has put that away it lives in the section's (i) note and only the live part stays (how
-    // many languages still lack labels) — on a phone inside the bar's own row, otherwise under it.
+    // many languages still lack labels) — on a narrow page inside the bar's own row while «Dịch» leaves it
+    // room there (30rem of bar), otherwise under it.
     // The other languages' lines are live information and always show.
-    $srcHint = __('admin.fc.note_src', ['lang' => \App\Modules\Admin\Support\LangName::short($defaultLocale)]);
+    $srcHint = __($ai !== null && ! $ai['off'] ? 'admin.fc.note_src_ai' : 'admin.fc.note_src', ['lang' => \App\Modules\Admin\Support\LangName::short($defaultLocale), 'count' => count($locales) - 1]);
     $srcHintOk = FirstHints::dismissed(FirstHints::LANG_SOURCE);
     $missingText = $missingLangs > 0 ? __('admin.fc.note_src_missing', ['count' => $missingLangs]) : '';
     $note = match (true) {
-        $cur['kind'] === 'empty' => ['text' => __('admin.fc.note_empty', ['name' => $cur['name']]), 'icon' => 'ri-translate-2', 'tone' => 'warning'],
+        ($ai['note'] ?? null) !== null => ['text' => $ai['note'], 'icon' => $ai['out'] ? 'ri-lock' : 'ri-flashlight', 'tone' => $ai['out'] ? 'danger' : 'warning'],
+        $cur['kind'] === 'ai' => ['text' => __('admin.lb.n_ai', ['lang' => $cur['name'], 'source' => $nameOf($defaultLocale)]), 'icon' => 'ri-sparkling-2', 'tone' => 'info'],
+        $cur['kind'] === 'empty' => ['text' => $ai !== null && $ai['run']['why'] === null ? __('admin.fc.note_empty_ai', ['name' => $cur['name'], 'source' => $nameOf($defaultLocale)]) : __('admin.fc.note_empty', ['name' => $cur['name']]), 'icon' => 'ri-translate-2', 'tone' => 'warning'],
         $cur['kind'] === 'partial' => ['text' => __('admin.fc.note_partial', ['count' => $filled - $cur['done'], 'name' => $cur['name']]), 'icon' => 'ri-error-warning', 'tone' => 'warning'],
         $cur['src'] && ! $srcHintOk => ['text' => $srcHint.($missingText !== '' ? ' '.$missingText : ''), 'icon' => 'ri-star-fill', 'tone' => 'src'],
         $cur['src'] => $missingText !== '' ? ['text' => $missingText, 'icon' => 'ri-star-fill', 'tone' => 'src'] : null,
         default => ['text' => __('admin.fc.note_ok', ['name' => $cur['name']]), 'icon' => 'ri-checkbox-circle', 'tone' => 'ok'],
     };
-    $noteOk = $cur['src'] && ! $srcHintOk;
-    $leftInBar = $cur['src'] && $srcHintOk && $missingText !== '';
-    $noteTone = $note === null ? '' : ['warning' => 'bg-warning-soft text-warning-text', 'src' => 'bg-primary-soft text-text', 'ok' => 'bg-success-soft text-success-text'][$note['tone']];
+    $noteOk = $cur['src'] && ! $srcHintOk && ($note['tone'] ?? '') === 'src';
+    $leftInBar = $cur['src'] && $srcHintOk && $missingText !== '' && ($note['tone'] ?? '') === 'src';
+    $noteTone = $note === null ? '' : ['danger' => 'bg-danger-soft text-danger-text', 'info' => 'bg-info-soft text-info-text', 'warning' => 'bg-warning-soft text-warning-text', 'src' => 'bg-primary-soft text-text', 'ok' => 'bg-success-soft text-success-text'][$note['tone']];
     // the shared bar's items (LangBar::items' shape), in this page's words
     $langBar = array_values(array_map(fn (array $l): array => [
         'code' => $l['code'], 'label' => $l['name'], 'kind' => ['src' => 'source', 'ok' => 'saved'][$l['kind']] ?? $l['kind'],
@@ -132,7 +138,10 @@
     {{-- `ico`: the channel whose "Tùy chỉnh nút" group is open (one at a time). The first field in error
          gets the focus after a refused save, its group or folded "mã Remix Icon" opened first. --}}
     <div class="@container/fc flex flex-col gap-4"
-         x-data="{ ico: null }"
+         x-data="{ ico: null, aiBusy: false,
+             aiPress(to) {
+                 window.bsFloatingContact.press(this, $wire, to, () => $dispatch('bs-toast', { text: @js(__('admin.fc.ai_lost')), icon: 'error', stay: true, close: @js(__('admin.close')) }));
+             } }"
          x-on:fc-first-error.window="$nextTick(() => { const el = $el.querySelector('[aria-invalid=true]'); if (! el) { return; } const g = el.closest('[data-fc-ico]'); if (g) { ico = g.dataset.fcIco; } const d = el.closest('details'); if (d) { d.open = true; } $nextTick(() => el.focus()); })">
         <x-bs-admin::settings-stamp :stamp="$stamp" />
 
@@ -142,12 +151,46 @@
             <x-bs-admin::lang-bar :langs="$langBar" :manage="route('admin.settings.languages')" pick="setLang">
                 <x-slot:row>
                     @if ($leftInBar)
-                        <span class="min-w-0 flex-[1_1_8em] text-caption leading-[1.35] text-text-muted [overflow-wrap:break-word] [text-wrap:pretty] md:hidden" data-lang-left>{{ $missingText }}</span>
+                        <span class="min-w-0 flex-[1_1_8em] text-caption leading-[1.35] text-text-muted [overflow-wrap:break-word] [text-wrap:pretty] @max-[30rem]:hidden md:hidden" data-lang-left>{{ $missingText }}</span>
                     @endif
                 </x-slot:row>
+                @if ($ai !== null)
+                    {{-- «Còn N từ AI» and «Dịch sang N ngôn ngữ» / «Dịch bản X» (only «Dịch» on a narrow bar). Off, it
+                         stays focusable, and a press asks the server, which reads the words left again (more
+                         may have been bought meanwhile) and says why; while it works, a press does nothing. --}}
+                    <x-slot:actions>
+                        @if ($ai['quota'] !== '')
+                            <span class="lb-ai-q" title="{{ $ai['quotaTip'] }}" @if ($ai['out']) data-out @elseif ($ai['low']) data-low @endif>
+                                <x-bs-admin::icon name="ri-sparkling-2" class="lb-g" />{{ $ai['quota'] }}
+                            </span>
+                        @endif
+                        <div class="inline-flex">
+                            <x-bs-admin::button variant="soft" color="primary" size="sm" class="whitespace-nowrap" data-fc-translate
+                                                aria-label="{{ $ai['run']['label'] }}" title="{{ $ai['run']['why'] ?? $ai['run']['tip'] }}" aria-describedby="fc-ai-why"
+                                                :aria-disabled="$ai['run']['why'] !== null ? 'true' : null" x-bind:aria-busy="aiBusy ? 'true' : null"
+                                                x-on:click="aiPress({{ Js::from($ai['to']) }})">
+                                <x-bs-admin::icon name="ri-sparkling-2" class="lb-g" x-show="! aiBusy" />
+                                <x-bs-admin::icon name="ri-loader-4" class="lb-g animate-spin motion-reduce:animate-none" x-show="aiBusy" x-cloak />
+                                <span x-show="! aiBusy"><span class="lb-ai-l">{{ $ai['run']['label'] }}</span><span class="lb-ai-s">{{ __('admin.fc.ai_word') }}</span></span>
+                                <span x-show="aiBusy" x-cloak>{{ __('entries.ai.busy') }}</span>
+                            </x-bs-admin::button>
+                            <span id="fc-ai-why" class="sr-only">{{ $ai['run']['why'] ?? $ai['run']['tip'] }}</span>
+                        </div>
+                    </x-slot:actions>
+                    <x-slot:fill>
+                        @if ($ai['fill'] !== null)
+                            <x-bs-admin::button size="sm" data-fc-translate-all title="{{ $ai['fill']['why'] ?? $ai['fill']['tip'] }}" aria-describedby="fc-ai-fill-why"
+                                                :aria-disabled="$ai['fill']['why'] !== null ? 'true' : null" x-bind:aria-busy="aiBusy ? 'true' : null"
+                                                x-on:click="if ($el.getAttribute('aria-disabled') !== 'true') { close(true) } aiPress(null)">
+                                <x-bs-admin::icon name="ri-translate-2" class="lb-g" />{{ $ai['fill']['label'] }}
+                            </x-bs-admin::button>
+                            <span id="fc-ai-fill-why" class="sr-only">{{ $ai['fill']['why'] ?? $ai['fill']['tip'] }}</span>
+                        @endif
+                    </x-slot:fill>
+                @endif
                 <x-slot:note>
                     @if ($note !== null)
-                        <div @class(['flex items-start gap-2 border-t border-border px-3 py-2 text-caption leading-normal '.$noteTone, 'flex-wrap gap-y-1.5' => $noteOk, 'max-md:hidden' => $leftInBar])>
+                        <div @class(['flex items-start gap-2 border-t border-border px-3 py-2 text-caption leading-normal '.$noteTone, 'flex-wrap gap-y-1.5' => $noteOk, 'max-md:@min-[30rem]:hidden' => $leftInBar])>
                             <x-bs-admin::icon :name="$note['icon']" class="mt-px size-ic-sm shrink-0" />
                             <span @class(['min-w-0', 'flex-[1_1_14em]' => $noteOk])>{{ $note['text'] }}</span>
                             @if ($noteOk)
@@ -364,6 +407,7 @@
                                             <span class="flex w-full max-w-[26rem] items-center gap-1.5">
                                                 <x-bs-admin::icon name="ri-price-tag-3" class="size-[min(1.5rem,calc(0.8125rem+var(--user-text-boost)))] shrink-0 text-text-muted" title="{{ __('admin.fc.tip_title') }}" />
                                                 <input type="text" wire:model.live.blur="channels.{{ $i }}.tips.{{ $lang }}" wire:key="fc-tip-{{ $key }}-{{ $lang }}" maxlength="{{ FloatingContact::MAX_LABEL }}"
+                                                       wire:loading.attr="readonly" wire:target="translateStart,translateNext"
                                                        placeholder="{{ __('admin.fc.tip_ph', ['default' => $defaultTip($c, $lang)]) }}" aria-label="{{ __('admin.fc.tip_aria', ['name' => $label]) }}"
                                                        aria-invalid="{{ $errors->has("channels.$i.tips.$lang") ? 'true' : 'false' }}" lang="{{ $lang }}"
                                                        class="field w-full min-w-0 rounded-md border bg-surface px-2.5 text-text placeholder:text-placeholder {{ $errors->has("channels.$i.tips.$lang") ? 'border-danger-text' : 'border-border-input' }}">

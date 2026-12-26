@@ -126,3 +126,67 @@ test('the screen loads the picture code on first use and passes the pick through
     await screen.pickIcon({ target: { files: [file('image/gif', 10)], value: 'x' } }, wire, 'zalo', '/u', { busy: false });
     assert.deepEqual(calls, [['iconRefused', 'type']]);
 });
+
+/** A page whose server answers each call with the next of `answers` (an Error rejects). */
+const translator = (answers) => {
+    const calls = [];
+    const answer = async () => {
+        const next = answers.shift();
+        if (next instanceof Error) {
+            throw next;
+        }
+        return next;
+    };
+
+    return { calls, translateStart: (to) => (calls.push(['start', to]), answer()), translateNext: () => (calls.push(['next']), answer()) };
+};
+
+test('asks for one language after another until the server says none is left', async () => {
+    const wire = translator([['en', 'ja'], ['ja'], []]);
+    await screen.translate(wire, null);
+    assert.deepEqual(wire.calls, [['start', null], ['next'], ['next']]);
+});
+
+test('sends no language after a run the server refused', async () => {
+    const wire = translator([[]]);
+    await screen.translate(wire, 'en');
+    assert.deepEqual(wire.calls, [['start', 'en']]);
+});
+
+test('stops when the list of languages no longer gets shorter', async () => {
+    const wire = translator([['en'], ['en'], ['en']]);
+    await screen.translate(wire, null);
+    assert.equal(wire.calls.length, 2);
+});
+
+test('tells a lost answer from a refusal', () => {
+    for (const lost of [new Error('no answer'), undefined, { status: null }, { status: 0 }, { status: 200 }, { status: 500 }, { status: 503 }]) {
+        assert.equal(screen.answerLost(lost), true);
+    }
+    for (const status of [302, 401, 403, 404, 419, 429]) {
+        assert.equal(screen.answerLost({ status }), false);
+    }
+});
+
+test('a press runs once, says when an answer was lost, and is ready again', async () => {
+    for (const [answers, told] of [[[['en'], []], 0], [[new Error('offline')], 1], [[['en'], undefined], 1], [[Object.assign(new Error('refused'), { status: 403 })], 0]]) {
+        const wire = translator(answers);
+        const state = { aiBusy: false };
+        let lost = 0;
+        const first = screen.press(state, wire, 'en', () => lost++);
+        assert.equal(state.aiBusy, true);
+        await screen.press(state, wire, 'en', () => lost++);
+        await first;
+        assert.equal(wire.calls.filter(([name]) => name === 'start').length, 1);
+        assert.equal(lost, told);
+        assert.equal(state.aiBusy, false);
+    }
+});
+
+test('rejects when an answer is lost, and asks for nothing more', async () => {
+    for (const lost of [new Error('offline'), undefined]) {
+        const wire = translator([['en', 'ja'], lost, []]);
+        await assert.rejects(screen.translate(wire, null));
+        assert.equal(wire.calls.length, 2);
+    }
+});
