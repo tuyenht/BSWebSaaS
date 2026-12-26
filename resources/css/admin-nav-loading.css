@@ -140,6 +140,11 @@
     width: auto;
 }
 
+.nvb-ring .nvb-logo--own {
+    max-width: 3.25rem;
+    object-fit: contain;
+}
+
 .nvb-t1 {
     font-size: calc(1rem + var(--user-text-boost));
     font-weight: 600;

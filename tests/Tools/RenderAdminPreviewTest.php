@@ -73,6 +73,8 @@ use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
+use App\Modules\Admin\Support\PlatformBrandSettings;
+use App\Modules\Admin\Support\PlatformLogo;
 use App\Modules\Admin\Support\PlatformPlans;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
@@ -164,6 +166,7 @@ use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Shared\Support\BoundedRead;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Models\PageViewDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
@@ -1440,6 +1443,36 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($top)->get($platform.'/settings/branding')->assertOk()->getContent();
     expect($html)->toContain('id="platform-sidebar"', 'name="wl-color"');
     file_put_contents($dir.'/branding.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // the same page and the others that draw the platform's logo, with a wide and a square one uploaded (drawn
+    // here: a mark and the word LOGO); the picture is written into the page, so the preview needs no media host
+    foreach (['wide' => [900, 200], 'square' => [400, 400]] as $shape => [$logoWidth, $logoHeight]) {
+        $canvas = imagecreatetruecolor($logoWidth, $logoHeight);
+        imagealphablending($canvas, false);
+        imagesavealpha($canvas, true);
+        imagefill($canvas, 0, 0, (int) imagecolorallocatealpha($canvas, 0, 0, 0, 127));
+        $ink = (int) imagecolorallocate($canvas, 176, 58, 46);
+        imagefilledellipse($canvas, intdiv($logoHeight, 2), intdiv($logoHeight, 2), $logoHeight - 20, $logoHeight - 20, $ink);
+        $word = imagecreatetruecolor(38, 12);
+        imagealphablending($word, false);
+        imagefill($word, 0, 0, (int) imagecolorallocatealpha($word, 0, 0, 0, 127));
+        imagestring($word, 5, 1, -2, 'LOGO', $shape === 'wide' ? $ink : (int) imagecolorallocate($word, 255, 255, 255));
+        $shape === 'wide' ? imagecopyresized($canvas, $word, 230, 20, 0, 0, 640, 170, 38, 12) : imagecopyresized($canvas, $word, 60, 150, 0, 0, 280, 100, 38, 12);
+        ob_start();
+        imagepng($canvas);
+        $png = (string) PlatformLogo::redraw((string) ob_get_clean());
+        app(PlatformBrandSettings::class)->save(['logo' => PlatformLogo::key($png)]);
+        app()->forgetInstance(PlatformBrand::class);
+        $address = e((string) PlatformLogo::url());
+        foreach (['branding-logo' => [$platform.'/settings/branding', $top], 'console-logo' => [$platform.'/tenants', $top], 'login-logo' => [$platform.'/login', null], 'error-logo' => [$platform.'/khong-co-trang-nay', null]] as $screen => [$url, $member]) {
+            $this->flushSession();
+            auth()->forgetGuards();
+            $html = (string) ($member === null ? $this->get($url) : $this->actingAs($member)->get($url))->getContent();
+            expect($html)->toContain($address);
+            file_put_contents($dir.'/'.$screen.'-'.$shape.'.html', str_replace([$platform, $address], ['http://'.ADMIN_PREVIEW_HOST, 'data:image/png;base64,'.base64_encode($png)], $html));
+        }
+        app(PlatformBrandSettings::class)->save(['logo' => '']);
+        app()->forgetInstance(PlatformBrand::class);
+    }
     // the console's «Email hệ thống»: the console frame, its own wording
     $this->flushSession();
     $html = $this->actingAs($top)->get($platform.'/settings/email')->assertOk()->getContent();

@@ -17,7 +17,7 @@
     <link rel="canonical" href="{{ route('platform.dashboard') }}">
     <link rel="icon" href="/favicon.ico" sizes="any">
     @vite(['resources/css/app.css'])
-    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=25">
+    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=26">
     {{-- auth.css sizes the sign-in pages against a 14px root; this page is read, not filled in, so 16px --}}
     <style>html{font-size:16px}</style>
 </head>
@@ -29,7 +29,7 @@
 
         <main class="auth-main intro-main">
             <div class="auth-logo-wrap">
-                <img src="{{ asset('assets/images/logo-light.png') }}" alt="{{ $brandName }}" class="auth-logo">
+                @include('admin::partials.auth-logo')
             </div>
 
             <div class="auth-glass">

@@ -8,6 +8,7 @@
     /** @var array<string, mixed> $page */
     $brandName = app(\App\Modules\Shared\Support\PlatformBrand::class)->name();
     $logo = config('admin.brand.logo');
+    $ownLogo = \App\Modules\Admin\Support\PlatformLogo::url();
     $support = \App\Modules\Admin\Errors\SupportChannels::links();
     // "Liên hệ hỗ trợ" scrolls to the page's support box; a page without one opens the first channel.
     $supportHref = $page['support'] !== null ? '#ho-tro' : ($support[0]['href'] ?? null);
@@ -27,7 +28,10 @@
 <div class="te-frame">
     <header class="te-top">
         <div class="te-logo">
-            @if (filled($logo['dark'] ?? null))
+            @if ($ownLogo !== null)
+                <img src="{{ $ownLogo }}" alt="{{ $brandName }}" class="te-logo-dark">
+                <img src="{{ $ownLogo }}" alt="{{ $brandName }}" class="te-logo-light brand-logo--tile">
+            @elseif (filled($logo['dark'] ?? null))
                 <img src="{{ asset($logo['dark']) }}" alt="{{ $brandName }}" class="te-logo-dark">
                 <img src="{{ asset($logo['light'] ?? $logo['dark']) }}" alt="{{ $brandName }}" class="te-logo-light">
             @else

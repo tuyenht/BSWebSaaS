@@ -46,6 +46,8 @@
             display: block;
             height: 2rem;
             width: auto;
+            max-width: min(100%, 12rem);
+            object-fit: contain;
         }
     }
 

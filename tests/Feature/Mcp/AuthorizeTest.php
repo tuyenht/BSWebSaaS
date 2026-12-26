@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Support\Customers\CustomerPermissions;
+use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\Tenancy;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -53,6 +55,18 @@ it('shows who asks for what, on which website and as whom, and writes nothing ye
     expect(mcpKeyOn($screen))->toHaveLength(40)
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0)
         ->and(mcpAudited())->toBe([]);
+});
+
+it('carries the logo staff uploaded for the platform', function (): void {
+    config(['media.driver' => 'cloudflare', 'media.cloudflare.base' => 'https://files.test']);
+    app(PlatformSettings::class)->put(PlatformBrand::GROUP, PlatformBrand::KEY, ['logo' => 'sys/logo-0123456789ab.png']);
+    app(PlatformBrand::class)->forget();
+    try {
+        $this->actingAs(mcpStaff())->get(mcpConsentUrl(mcpRegistered()))->assertOk()->assertSeeHtml('<img src="https://files.test/sys/logo-0123456789ab.png?w=640"');
+    } finally {
+        DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', PlatformBrand::GROUP)->delete();
+        app(PlatformBrand::class)->forget();
+    }
 });
 
 it('lists only the scopes asked for', function (): void {

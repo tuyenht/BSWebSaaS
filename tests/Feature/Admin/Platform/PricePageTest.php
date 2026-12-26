@@ -68,6 +68,14 @@ function pricePageList(string $locale = 'vi'): PublicPriceList
     return PublicPriceList::at(Catalog::now(), $locale);
 }
 
+it('draws the logo staff uploaded for the platform', function (): void {
+    config(['media.driver' => 'cloudflare', 'media.cloudflare.base' => 'https://files.test']);
+    app(PlatformSettings::class)->put(PlatformBrand::GROUP, PlatformBrand::KEY, ['logo' => 'sys/logo-0123456789ab.png']);
+    app(PlatformBrand::class)->forget();
+
+    expect((string) pricePageGet()->assertOk()->getContent())->toMatch('~class="bp-top__logo[^>]*>\s*<img src="https://files\.test/sys/logo-0123456789ab\.png\?w=640"~');
+});
+
 /** The page as text, tags out and spaces folded. */
 function pricePageText(TestResponse $response): string
 {

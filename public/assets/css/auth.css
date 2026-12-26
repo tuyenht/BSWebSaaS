@@ -194,6 +194,16 @@
   filter: drop-shadow(0 25px 25px rgba(0, 0, 0, 0.15));
 }
 
+/* The logo staff uploaded: on a light tile, whole and in proportion however wide or tall it is. */
+.auth-logo--own {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #fff;
+  object-fit: contain;
+}
+
 /* ============================================================================
    GLASS CARD
    ============================================================================ */
