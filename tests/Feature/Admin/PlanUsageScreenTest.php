@@ -492,6 +492,10 @@ it('says in words that the plan sets no limit', function (): void {
         ->and(pusLimit($html, 'locales')[0])->toBe('1 / Không giới hạn');
 });
 
+it('names the storage as the overview does, for it counts the pages and posts too', function (string $locale, string $name): void {
+    expect(__('admin.pu.lim.storage', locale: $locale))->toBe($name)->toBe(__('dash.st_label', locale: $locale));
+})->with([['vi', 'Dung lượng đã dùng'], ['en', 'Storage used'], ['ja', '使用中の容量'], ['zh', '已用容量']]);
+
 it('counts languages against the plan’s, bought and given ones, and a domain with and without www once', function (): void {
     pusPlan(['locales.max' => 2, 'custom_domains.max' => 3]);
     pusLocales(1, ['en', 'ja']);
