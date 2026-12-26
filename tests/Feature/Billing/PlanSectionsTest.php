@@ -1418,6 +1418,10 @@ describe('the posts screens over a section the plan does not give', function ():
         expect($words)->toBe('Đầu Một & hai '.$long);
     });
 
+    it('name on their button the screen it opens, in every language', function (string $locale): void {
+        expect(__('admin.ro_strip.cta', locale: $locale))->toContain(__('admin.pu.title', locale: $locale));
+    })->with(['vi', 'en', 'ja', 'zh']);
+
     it('lead to a higher plan only while the platform invites to one', function (): void {
         $list = fn (?User $as = null) => pscIn(fn () => Livewire::actingAs($as ?? $this->member)->test(Index::class, ['section' => 'posts']));
         $live = pscPost($this->news, 'published');

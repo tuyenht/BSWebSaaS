@@ -90,10 +90,17 @@
                                 $row['customer_trashed'] => ['danger', __('admin.aic.rq_customer_closed')],
                                 $row['site_trashed'] => ['danger', __('admin.aic.rq_site_trashed')],
                                 in_array($row['site_status'], ['suspended', 'paused'], true) => ['warn', __('admin.aic.rq_site_paused')],
+                                $row['customer_status'] === 'suspended' => ['warn', __('admin.aic.rq_customer_suspended')],
                                 default => ['warn', ''],
                             };
                             $of = ['code' => $row['code'], 'name' => $row['customer']];
                             $asker = trim($row['asker'] ?? '');
+                            // null: the account is gone; an empty name: an account without one
+                            $from = match (true) {
+                                $row['asker'] === null => __('admin.aic.rq_from', ['name' => __('admin.wfb.actor_gone')]),
+                                $asker === '' => __('admin.aic.rq_from', ['name' => '—']),
+                                default => __('admin.aic.rq_from_role', ['name' => $asker, 'role' => $row['asker_role'] ?? __('admin.aic.rq_not_member')]),
+                            };
                             $who = implode(' · ', array_filter([trim($row['by'] ?? ''), $row['by_role'], $when($done ? $row['closed_at'] : $row['taken_at'])], fn (?string $part): bool => $part !== null && $part !== ''));
                             $id = 'ai-rq-'.$row['ulid'];
                         @endphp
@@ -102,7 +109,7 @@
                             <div class="flex min-w-0 flex-col gap-1">
                                 <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 font-semibold text-text-strong"><span class="min-w-0 [overflow-wrap:anywhere]">{{ $row['customer'] }}</span> <x-bs-admin::badge :color="$ink" soft class="whitespace-nowrap"><x-bs-admin::icon :name="$icon" :class="$glyph" />{{ __('admin.aic.rq_status_'.$row['status']->value) }}</x-bs-admin::badge></div>
                                 <div class="{{ $facts }}"><span>{{ $row['address'] ?? $row['site'] }}</span> <span>{{ $row['code'] }}</span> <span>{{ __('admin.aic.rq_kind', ['kind' => __('admin.aic.rq_kind_'.$row['kind']->value)]) }}</span> <span>{{ __('admin.aic.rq_sent', ['at' => $when($row['sent_at'])]) }}</span></div>
-                                <div class="{{ $facts }}"><span>{{ $asker === '' ? __('admin.aic.rq_from', ['name' => '—']) : __('admin.aic.rq_from_role', ['name' => $asker, 'role' => $row['asker_role'] ?? __('admin.aic.rq_not_member')]) }}</span> <span>{{ __('admin.aic.rq_left_sent', ['n' => $units($row['left_when_sent'], $row['kind'])]) }}</span> <span data-rq-left>{{ __('admin.aic.rq_left_now', ['n' => $units($left[$row['kind']->value][$row['customer_ulid'] ?? ''] ?? null, $row['kind'])]) }}</span></div>
+                                <div class="{{ $facts }}"><span>{{ $from }}</span> <span>{{ __('admin.aic.rq_left_sent', ['n' => $units($row['left_when_sent'], $row['kind'])]) }}</span> <span data-rq-left>{{ __('admin.aic.rq_left_now', ['n' => $units($left[$row['kind']->value][$row['customer_ulid'] ?? ''] ?? null, $row['kind'])]) }}</span></div>
                                 @if ($siteText !== '')
                                     <p class="{{ $warn }} {{ $tone[$siteTone] }}"><x-bs-admin::icon name="ri-error-warning" :class="$glyph.' mt-0.5'" /><span>{{ $siteText }}</span></p>
                                 @endif
