@@ -37,9 +37,13 @@ it('takes the plain exports of common drawing tools', function (string $svg, arr
   <g id="layer1" transform="translate(-10.5,-20)"><ellipse cx="5" cy="5" rx="3" ry="2" fill="url(#rg)"/><line x1="0" y1="0" x2="5" y2="5" stroke="currentColor" stroke-dasharray="none"/><polyline points="0 0 1 1" opacity=".5"/></g>
 </svg>', [100, 50]],
     'width and height only' => ['<svg xmlns="http://www.w3.org/2000/svg" width="64.4px" height="32"><desc>Biểu tượng &amp; tên</desc><path d="M0 0"/></svg>', [64, 32]],
-    'words that change nothing here' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" zoomAndPan="magnify" baseProfile="tiny" shape-rendering="geometricPrecision" aria-hidden="true" focusable="false" aria-labelledby="t" overflow="visible" display="inline" data-old_color="#fff">
+    'keywords other tools write' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" zoomAndPan="magnify" baseProfile="tiny" shape-rendering="geometricPrecision" aria-hidden="true" focusable="false" aria-labelledby="t" overflow="visible" display="inline" visibility="visible" color-rendering="auto" image-rendering="auto" text-rendering="auto" color-interpolation="sRGB" aria-describedby="t" data-old_color="#fff">
 <title id="t">A</title><path d="M0 0" fill="" vector-effect="non-scaling-stroke"/><linearGradient id="g" spreadMethod="pad"/></svg>', [24, 24]],
     'gradients named in the language of the tool' => [svgiFile('<linearGradient id="未命名的渐变_5"/><linearGradient id="Màu_1"/><path d="M0 0" fill="url(#未命名的渐变_5)"/><path d="M0 0" fill="url(#Màu_1)" stroke="url(#Màu-2)"/>'), [24, 24]],
+    'drawn ten times larger and scaled back, as tracing tools do' => ['<svg version="1.0" xmlns="http://www.w3.org/2000/svg" width="1280pt" height="640pt" viewBox="0 0 1280 640" preserveAspectRatio="xMidYMid meet"><g transform="translate(0,640) scale(0.1,-0.1)" fill="#000000" stroke="none"><path d="M6400 5120 c-352 -23 -651 -104 -950 -255 l12800 0z"/></g></svg>', [1280, 640]],
+    'arcs with their flags against the next number' => [svgiFile('<path d="'.str_repeat('M2 2a2 2 0 012-2 2 2 0 1110.5 1A2 2 0 0114 2', 200).'"/>'), [24, 24]],
+    'one long path' => [svgiFile('<path d="M0 0'.str_repeat('c.5.25-.5 1 .75-.5', 2_600).'"/>'), [24, 24]],
+    'a dozen clipped frames' => [svgiFile(str_repeat('<g clip-path="url(#a)"/><clipPath id="a" clipPathUnits="userSpaceOnUse"><rect width="24" height="24"/></clipPath>', 12)), [24, 24]],
     'very small and very large pictures' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0.2 9000"><path d="M0 0"/></svg>', [1, 4096]],
 ]);
 
@@ -98,6 +102,20 @@ it('refuses anything that is not on its lists', function (string $svg): void {
     yield 'address where a word belongs' => [svgiFile('<path display="url(#a)" d="M0 0"/>')];
     yield 'comment opened in a label' => [svgiFile(root: 'aria-label="a/*b"')];
     yield 'tag in a comment before the picture' => ['<!-- <a> -->'.svgiFile()];
+    // each of these keeps a browser busy for seconds in a few kilobytes
+    $curve = '<path stroke="red" fill="none" d="M0 0C20 9 9 20 24 24"/>';
+    foreach (['curve far outside' => '<path d="M0 0C20000000 9000000 9000000 20000000 24000000 24000000"/>', 'far outside by an exponent' => '<path d="M0 0C2e7 9e6 9e6 2e7 24 24"/>',
+        'far outside in small steps' => '<path d="M0 0'.str_repeat('c900 0 900 900 0 900', 20).'"/>', 'far outside by arcs' => '<path d="M0 0A9e6 9e6 0 0 1 24 24"/>', 'large circle' => '<circle r="1e7" cx="1e7"/>', 'wide points' => '<polyline points="0 0 1e7 1e7"/>',
+        'very wide line' => '<g stroke-width="1e9">'.$curve.'</g>', 'wide line at a scale' => '<g stroke-width="300"><g transform="scale(100)">'.$curve.'</g></g>',
+        'scale' => '<g transform="scale(1e6)">'.$curve.'</g>', 'nested scales' => str_repeat('<g transform="scale(10)">', 6).$curve.str_repeat('</g>', 6), 'scale beside another' => '<g transform="scale(1000) translate(1) scale(9)">'.$curve.'</g>',
+        'matrix' => '<path transform="matrix(1 0 1e6 1 0 0)" d="M0 0V24"/>', 'skew' => '<path transform="skewX(89.9999)" d="M0 0V24"/>', 'shift' => '<path transform="translate(0 1e6)" d="M0 0V24"/>', 'scaled shift' => '<g transform="scale(900)"><path transform="translate(90)" d="M0 0"/></g>',
+        'turn around a far point' => '<path transform="rotate(90 1e6 0)" d="M0 0"/>', 'picture in the picture' => '<svg viewBox="0 0 .001 .001">'.$curve.'</svg>', 'large clip path' => '<clipPath id="a"><circle r="1e7"/></clipPath>',
+        'clip path used at a scale' => '<clipPath id="a"><circle r="2000"/></clipPath><g transform="scale(100)"><path clip-path="url(#a)" d="M0 0"/></g>', 'clip path measured by its user' => '<clipPath id="a" clipPathUnits="objectBoundingBox"/>',
+    ] as $name => $inside) {
+        yield "drawing: $name" => [svgiFile($inside)];
+    }
+    yield 'drawing: tiny view box' => ['<svg '.SVGI_NS.' viewBox="0 0 .00001 .00001">'.$curve.'</svg>'];
+    yield 'drawing: tiny size without a view box' => ['<svg '.SVGI_NS.' width=".00001" height="24">'.$curve.'</svg>'];
     yield 'unknown transform' => [svgiFile('<g transform="calc(1)"/>')];
     yield 'web address in an id' => [svgiFile('<g id="https://evil.test"/>')];
     yield 'script address in a label' => [svgiFile(root: 'aria-label="JavaScript:alert(1)"')];
@@ -170,6 +188,22 @@ it('holds its limits exactly: bytes, elements and depth', function (): void {
         ->and(SvgIconCheck::size(svgiFile(str_repeat('<g>', 31).str_repeat('</g>', 31))))->toBe([24, 24])
         ->and(SvgIconCheck::size(svgiFile(str_repeat('<g>', 32).str_repeat('</g>', 32))))->toBeNull()
         ->and(SvgIconCheck::size(svgiFile(str_repeat('<g>', 5_000).str_repeat('</g>', 5_000))))->toBeNull();
+});
+
+it('holds the limits of the drawing exactly: how far a shape reaches, and what clip paths hold', function (): void {
+    $takes = static fn (string $inside): bool => SvgIconCheck::size(svgiFile($inside)) !== null;
+    // 1,000 times the smaller side of a 24 x 24 view box
+    expect($takes('<path d="M0 0H24000"/>'))->toBeTrue()->and($takes('<path d="M0 0H24000.1"/>'))->toBeFalse()
+        ->and($takes('<g transform="scale(100)"><path transform="scale(-2 1)" d="M0 0H-120"/></g>'))->toBeTrue()
+        ->and($takes('<g transform="scale(100)"><path transform="scale(-2 1)" d="M0 0H-121"/></g>'))->toBeFalse();
+
+    $clip = static fn (string $inside): string => '<clipPath id="a">'.$inside.'</clipPath>';
+    $path = static fn (int $length): string => '<path d="'.str_pad('M0 0', $length).'"/>';
+    expect($takes($clip(str_repeat('<circle r="1"/>', 25)).$clip(str_repeat('<circle r="1"/>', 25))))->toBeTrue()
+        ->and($takes($clip(str_repeat('<circle r="1"/>', 25)).$clip(str_repeat('<circle r="1"/>', 26))))->toBeFalse()
+        ->and($takes($clip($path(2_000)).$clip('<g>'.$path(2_000).'</g>')))->toBeTrue()
+        ->and($takes($clip($path(2_000)).$clip('<g>'.$path(2_001).'</g>')))->toBeFalse()
+        ->and($takes($clip('<polygon points="'.str_repeat('1 ', 2_001).'"/>')))->toBeFalse();
 });
 
 it('leaves the parser’s error handling as it found it', function (bool $before): void {

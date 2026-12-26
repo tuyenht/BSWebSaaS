@@ -580,7 +580,7 @@ it('counts each «Loại tệp», «Định dạng» and «Tình trạng» choic
         $page->set('formats', [])->call('setFolder', '~trash');
         expect($page->viewData('groupCounts'))->toBe([
             'kinds' => ['img' => 1, 'pdf' => 0],
-            'formats' => ['jpg' => 0, 'png' => 0, 'webp' => 0, 'gif' => 1, 'pdf' => 0],
+            'formats' => ['jpg' => 0, 'png' => 0, 'webp' => 0, 'gif' => 1, 'svg' => 0, 'pdf' => 0],
         ]);
 
         $page->set('tally', false);

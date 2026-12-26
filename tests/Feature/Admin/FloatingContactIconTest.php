@@ -549,9 +549,9 @@ it('goes by the content: a PNG named .svg is a PNG, and a picture’s first byte
 
     $path = (string) tempnam(sys_get_temp_dir(), 'fci');
     file_put_contents($path, 'GIF89a'.FCI_SVG);
-    $this->actingAs($admin)->post('http://a.test/admin/media/upload', ['purpose' => 'contact_icon', 'file' => new UploadedFile($path, 'logo.svg', null, null, true)], ['Accept' => 'application/json'])
-        ->assertStatus(422);
-    expect(app(Tenancy::class)->enter(1, fn () => Media::query()->where('mime', 'image/svg+xml')->count()))->toBe(0);
+    $this->actingAs($admin)->post('http://a.test/admin/media/upload', ['purpose' => 'contact_icon', 'file' => new UploadedFile($path, 'logo.svg', null, null, true)], ['Accept' => 'application/json'])->assertOk();
+    // the library takes it as what its first bytes say, a GIF, which is no icon
+    expect(app(Tenancy::class)->enter(1, fn () => Media::query()->orderByDesc('id')->value('mime')))->toBe('image/gif');
 });
 
 it('keeps one copy of the same SVG, takes it back out of the Trash only for someone who may, and one per website', function (): void {
@@ -590,6 +590,7 @@ it('offers an SVG icon in no other picker and takes it for no other picture, eve
 });
 
 it('keeps an SVG icon out of a page, a product and a share image that name it by its row', function (): void {
+    enableCatalog();
     $admin = fciAdmin();
     $svg = fciMedia(1, 'bieu-tuong', 'image/svg+xml');
     $png = fciMedia(1, 'anh');

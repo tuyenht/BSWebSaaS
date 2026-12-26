@@ -369,6 +369,7 @@ final class Planner
 
     // ---------------------------------------------------------------- images
 
+    /** The picture or file of each slot the website already holds; an SVG icon of a contact channel is none. */
     private function resolveSlots(Pack $pack): void
     {
         $hashes = [];
@@ -381,7 +382,7 @@ final class Planner
             }
         }
         if ($hashes !== []) {
-            $rows = Media::query()->whereIn('hash', array_values(array_unique(array_map(fn (string $at): string => explode("\0", $at, 2)[1], $hashes))))
+            $rows = Media::query()->choosable()->whereIn('hash', array_values(array_unique(array_map(fn (string $at): string => explode("\0", $at, 2)[1], $hashes))))
                 ->get(['id', 'collection', 'hash', 'storage_key', 'mime', 'size']);
             $byHash = [];
             foreach ($rows as $row) {
@@ -412,10 +413,10 @@ final class Planner
         }
 
         $wanted = array_values(array_unique($keys));
-        $byKey = Media::query()->whereIn('storage_key', $wanted)->get(['id', 'storage_key', 'mime', 'size'])->keyBy('storage_key');
+        $byKey = Media::query()->choosable()->whereIn('storage_key', $wanted)->get(['id', 'storage_key', 'mime', 'size'])->keyBy('storage_key');
         $byPrevious = [];
         foreach (['moved_from', 'seed_source'] as $field) {
-            $previousRows = Media::query()->select(['id', 'storage_key', 'mime', 'size'])->selectRaw("meta->>'{$field}' AS previous_key")
+            $previousRows = Media::query()->choosable()->select(['id', 'storage_key', 'mime', 'size'])->selectRaw("meta->>'{$field}' AS previous_key")
                 ->whereIn(DB::raw("meta->>'{$field}'"), $wanted)->orderBy('id')->get();
             foreach ($previousRows as $row) {
                 $byPrevious[Cast::string($row->getAttribute('previous_key'))] ??= $row;
