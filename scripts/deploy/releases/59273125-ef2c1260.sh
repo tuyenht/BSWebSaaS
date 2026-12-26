@@ -21,10 +21,10 @@
 #   - «Tích hợp & Theo dõi»: under the webhook's address the key that signs what the website sends is shown masked, and can be
 #     seen, copied and renewed by whoever may change the settings (#2471). A key renewed stops the old one at once: the
 #     receiving software then refuses what arrives until it is given the new one. Each press is written to the activity log,
-#     without the key.
+#     without the key. Support staff signed in as a member see the masked line only.
 #   - «Nút liên hệ nổi»: a channel's own icon may be a plain SVG of at most 50 KB, beside PNG and WebP (#2469). No other screen
 #     takes or offers an SVG.
-#   - The best-seller mark of the product list and the filter by kind of «Duyệt bài» show their own icon where a sheet of
+#   - The best-seller mark of the product list and the filter «Thể loại» of «Hộp duyệt» show their own icon where a sheet of
 #     paper was drawn (#2474).
 #
 # What the platform's staff see on the console:
@@ -43,9 +43,12 @@
 #   Steps 0 and 5 stop when one of them is on, or when the settings file would switch one on at the reload. Step 8 reads them
 #   all again.
 #
-# Rollback to 59273125 (code only), possible at any time; nothing kept is lost. The old code does not know an SVG icon saved
-#   meanwhile: that channel shows its standard icon, and the library offers the file like any picture (do not choose it for a
-#   post), until the way up. A key renewed meanwhile stays the new one.
+# Rollback to 59273125 (code only), possible at any time; the rollback itself removes nothing. The old code does not know an SVG
+#   icon saved meanwhile: that channel shows its standard icon, and the library offers the file like any picture (do not choose
+#   it for a post). The way up brings the icon back, unless somebody saved «Nút liên hệ nổi» of that website on the old code:
+#   such a save forgets the choice, and the icon has to be chosen again (the file stays in the library).
+#   A key renewed meanwhile stays the new one. An invoice whose adjustment or replacement was asked for meanwhile keeps its new
+#   record in «Chờ xuất»; the old screen can record it as issued or withdraw it, and has no «⋯» for the rest.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What the
 #   releases before this one add, and what is not shown without them, is in the headers of their files.
@@ -87,7 +90,7 @@ REL_FAULT_MSG='The request ended in a fault'
 REL_BAND_MSG='join billing_checkouts c on c.site_id = s.id'     # a failed read of the payment band leaves its query in the log
 # counted in the whole app log in step 0 and again in step 8
 REL_LINES=("$REL_GUARD_MSG" "$REL_LOST_MSG" "$REL_FAULT_MSG" "$REL_BAND_MSG" 'Scheduled background command failed' 'The work for website')
-REL_BACK='Lùi được bất cứ lúc nào: thêm "rollback" vào dòng tmux của bản này sẽ về 59273125; cơ sở dữ liệu giữ nguyên, không mất gì đã lưu. Kênh liên hệ nào vừa dùng biểu tượng SVG thì hiện biểu tượng có sẵn cho tới khi lên lại. KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút.'
+REL_BACK='Lùi được bất cứ lúc nào: thêm "rollback" vào dòng tmux của bản này sẽ về 59273125; cơ sở dữ liệu giữ nguyên. Kênh liên hệ nào vừa dùng biểu tượng SVG thì hiện biểu tượng có sẵn cho tới khi lên lại; trong lúc đó ĐỪNG bấm Lưu ở «Nút liên hệ nổi» của website ấy, bấm là phải chọn lại biểu tượng. KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút.'
 
 # ------------------------------------------------------------------------------------------- SQL (all read-only)
 # only a stored `true` lets customers open an order themselves
@@ -341,7 +344,9 @@ release_rollback() { # after the engine has put 59273125 back
     local forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; bản này không đổi gì trong đó."
-    note "Kênh liên hệ nào vừa dùng biểu tượng SVG thì hiện biểu tượng có sẵn, và thư viện ảnh mời chọn cả tệp đó: đừng chọn nó cho bài viết. Lên lại là đúng."
+    note "Kênh liên hệ nào vừa dùng biểu tượng SVG thì hiện biểu tượng có sẵn, và thư viện ảnh mời chọn cả tệp đó: đừng chọn nó cho bài viết."
+    note "!! ĐỪNG bấm Lưu ở «Nút liên hệ nổi» của website đang có biểu tượng SVG cho tới khi lên lại: bản cũ sẽ bỏ lựa chọn đó, lên lại phải chọn lại (tệp vẫn còn trong thư viện)."
+    note "Hóa đơn vừa yêu cầu điều chỉnh hay thay thế vẫn nằm ở «Chờ xuất»; màn cũ chỉ ghi đã xuất hoặc rút lại được."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi xa hơn 59273125 thì đọc đầu các tệp khai báo của những bản đó trước."
     note "Lên lại: chạy dòng tmux với $forward."
