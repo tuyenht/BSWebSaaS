@@ -140,11 +140,7 @@
     <div class="@container/fc flex flex-col gap-4"
          x-data="{ ico: null, aiBusy: false,
              aiPress(to) {
-                 if (this.aiBusy) return;
-                 this.aiBusy = true;
-                 window.bsFloatingContact.translate($wire, to)
-                     .catch((e) => window.bsFloatingContact.answerLost(e) && $dispatch('bs-toast', { text: @js(__('admin.fc.ai_lost')), icon: 'error', stay: true, close: @js(__('admin.close')) }))
-                     .finally(() => { this.aiBusy = false });
+                 window.bsFloatingContact.press(this, $wire, to, () => $dispatch('bs-toast', { text: @js(__('admin.fc.ai_lost')), icon: 'error', stay: true, close: @js(__('admin.close')) }));
              } }"
          x-on:fc-first-error.window="$nextTick(() => { const el = $el.querySelector('[aria-invalid=true]'); if (! el) { return; } const g = el.closest('[data-fc-ico]'); if (g) { ico = g.dataset.fcIco; } const d = el.closest('details'); if (d) { d.open = true; } $nextTick(() => el.focus()); })">
         <x-bs-admin::settings-stamp :stamp="$stamp" />

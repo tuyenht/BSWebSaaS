@@ -21,14 +21,14 @@ use App\Modules\Theme\Chrome\FloatingContact;
  * length (FloatingContact::MAX_LABEL) or more labels than a website keeps channels.
  *
  * An answer is plain text on one line, without markup. One longer than the field is not kept and not
- * charged, and counted in `long`: a label cut at its 40th character would stand half said on the website,
+ * charged, and its channel is named in `long`: a label cut at its 40th character would stand half said on the website,
  * and the field itself refuses a longer one rather than cutting it.
  *
  * `stop`: the next language would be refused or fail the same way, so a run of several ends here.
  *
  * The caller authorizes first. Runs in the current site's tenant context. Holds no state.
  *
- * @phpstan-type Result array{texts: array<string, string>, words: int, long: int, state: array{used: int, limit: int, left: int, from_lots: int, lots_left: int}|null, message: string, stop: bool}
+ * @phpstan-type Result array{texts: array<string, string>, words: int, long: list<string>, state: array{used: int, limit: int, left: int, from_lots: int, lots_left: int}|null, message: string, stop: bool}
  */
 final readonly class ContactLabelsAiRun
 {
@@ -49,11 +49,11 @@ final readonly class ContactLabelsAiRun
         if (count($source) > FloatingContact::MAX_CHANNELS || max(array_map(mb_strlen(...), $source)) > FloatingContact::MAX_LABEL) {
             return self::refuse(__('admin.fc.ai_too_long', ['lang' => Cast::string(Locales::label($from))]));
         }
-        $long = 0;
-        $result = $this->texts->run($source, $from, $to, 'floating-contact:'.$to, static function (string $answer) use (&$long): string {
+        $long = [];
+        $result = $this->texts->run($source, $from, $to, 'floating-contact:'.$to, static function (string $answer, string $channel) use (&$long): string {
             $label = PlainText::label(PlainText::withoutTags($answer));
             if (mb_strlen($label) > FloatingContact::MAX_LABEL) {
-                $long++;
+                $long[] = $channel;
 
                 return '';
             }
@@ -65,7 +65,7 @@ final readonly class ContactLabelsAiRun
             'done' => ['texts' => $result['texts'], 'words' => $result['words'], 'long' => $long, 'state' => $result['state'], 'message' => '', 'stop' => false],
             // every answer was too long: this language stays blank, another one may still fit. The call cost money
             // and charged nothing, so it counts toward the website's pause like any other such call
-            'failed' => $long > 0
+            'failed' => $long !== []
                 ? ['texts' => [], 'words' => 0, 'long' => $long, 'state' => null, 'message' => '', 'stop' => false]
                 : self::refuse(__('entries.ai.err_failed')),
             'short' => self::refuse($result['state'] === null || $result['state']['left'] <= 0 ? AiWordsShort::out() : AiWordsShort::tooFew(max(1, AiWordQuota::words(array_values($source))), $result['state']), $result['state']),
@@ -82,6 +82,6 @@ final readonly class ContactLabelsAiRun
      */
     private static function refuse(mixed $message, ?array $state = null, bool $stop = true): array
     {
-        return ['texts' => [], 'words' => 0, 'long' => 0, 'state' => $state, 'message' => Cast::string($message), 'stop' => $stop];
+        return ['texts' => [], 'words' => 0, 'long' => [], 'state' => $state, 'message' => Cast::string($message), 'stop' => $stop];
     }
 }

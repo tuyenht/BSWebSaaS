@@ -24,8 +24,10 @@ use Livewire\Attributes\Locked;
  * default language, «Dịch bản X» on another one, and «Dịch N bản còn thiếu» in the language menu.
  *
  * They fill the blank hover labels of the channels switched on, never one a member wrote: from the default
- * language's label, else the channel's own name in that language. The labels go into the form as typing
- * would, so nothing is stored before «Lưu» and one «Bỏ thay đổi» takes them back.
+ * language's label, or the name a member gave their own channel. Where the website shows the platform's own
+ * word for a channel («Gọi điện»), the platform's word of the other language goes in: the AI is not asked
+ * for it and no word is charged. The labels go into the form as typing would, so nothing is stored before
+ * «Lưu» and one «Bỏ thay đổi» takes them back.
  *
  * A press runs one language per request (one call, charged by itself): translateStart() checks the whole
  * run and keeps its languages here, out of the browser's reach; the page then calls translateNext() until
@@ -61,6 +63,16 @@ trait TranslatesContactLabels
     /** @var array<string, array<string, string>> language → channel → the label the AI wrote there, until it is edited or saved */
     #[Locked]
     public array $aiLabels = [];
+
+    /**
+     * Language → channel → the text whose translation came back longer than the field. It is not sent again
+     * while it stays the same: that call would charge nothing, and calls that charge nothing pause the AI
+     * for the whole website.
+     *
+     * @var array<string, array<string, string>>
+     */
+    #[Locked]
+    public array $aiLong = [];
 
     /**
      * Starts a run for one language, or for every language with a blank label ($to null). Sends nothing yet.
@@ -114,30 +126,19 @@ trait TranslatesContactLabels
             return [];
         }
         $to = array_shift($run['todo']);
-        $asked = $this->aiMissing($this->rows(), $to);
+        ['ask' => $asked, 'own' => $own] = $this->aiMissing($this->rows(), $to);
         if (! in_array($to, $this->aiTargets(), true)) {
             // switched off, or made the default language, since the run started
             $run['rest'][] = $to;
             $run['why'] = Cast::string(__('entries.ai.err_language'));
-        } elseif ($asked !== []) {
-            $result = app(ContactLabelsAiRun::class)->run($asked, app(SiteLocale::class)->default(), $to);
-            $this->aiWords = $result['state'] ?? $this->aiWords;
-            if ($result['texts'] !== []) {
-                $this->aiFill($to, $result['texts']);
+        } else {
+            if ($own !== []) {
+                $this->aiFill($to, $own);
                 $run['done'][] = $to;
-                $run['labels'] += count($result['texts']);
-                $run['words'] += $result['words'];
+                $run['labels'] += count($own);
             }
-            $run['long'] += $result['long'];
-            if ($result['message'] === '') {
-                $run['missed'] += count($asked) - count($result['texts']) - $result['long'];
-            } else {
-                $run['rest'][] = $to;
-                $run['why'] = $result['message'];
-            }
-            if ($result['stop']) {
-                $run['rest'] = [...$run['rest'], ...$run['todo']];
-                $run['todo'] = [];
+            if ($asked !== []) {
+                $run = $this->aiAsk($run, $asked, $to);
             }
         }
         if ($run['todo'] !== []) {
@@ -148,6 +149,42 @@ trait TranslatesContactLabels
         $this->aiTell($run);
 
         return [];
+    }
+
+    /**
+     * One language's call, and what it adds to the run.
+     *
+     * @param  array{todo: list<string>, done: list<string>, rest: list<string>, why: string, labels: int, words: int, long: int, missed: int}  $run
+     * @param  non-empty-array<string, string>  $asked
+     * @return array{todo: list<string>, done: list<string>, rest: list<string>, why: string, labels: int, words: int, long: int, missed: int}
+     */
+    private function aiAsk(array $run, array $asked, string $to): array
+    {
+        $result = app(ContactLabelsAiRun::class)->run($asked, app(SiteLocale::class)->default(), $to);
+        $this->aiWords = $result['state'] ?? $this->aiWords;
+        if ($result['texts'] !== []) {
+            $this->aiFill($to, $result['texts']);
+            $this->aiLabels[$to] = [...$this->aiLabels[$to] ?? [], ...$result['texts']];
+            $run['done'] = array_values(array_unique([...$run['done'], $to]));
+            $run['labels'] += count($result['texts']);
+            $run['words'] += $result['words'];
+        }
+        foreach ($result['long'] as $key) {
+            $this->aiLong[$to][$key] = $asked[$key];
+        }
+        $run['long'] += count($result['long']);
+        if ($result['message'] === '') {
+            $run['missed'] += count($asked) - count($result['texts']) - count($result['long']);
+        } else {
+            $run['rest'][] = $to;
+            $run['why'] = $result['message'];
+        }
+        if ($result['stop']) {
+            $run['rest'] = [...$run['rest'], ...$run['todo']];
+            $run['todo'] = [];
+        }
+
+        return $run;
     }
 
     /**
@@ -236,8 +273,9 @@ trait TranslatesContactLabels
     }
 
     /**
-     * What a run into $targets takes: the languages with a blank label (one call each), how many labels, how
-     * many words together, and why it may not run (null: it may). `none`: nothing is missing.
+     * What a run into $targets takes: the languages with a label to fill (one call each at most), how many
+     * labels, how many words together, and why it may not run (null: it may; one that only puts in the
+     * platform's own words needs none left). `none`: there is nothing to fill.
      *
      * @param  list<string>  $targets
      * @param  array<int|string, array{key: string, on: bool, value: string, color: string, icon: string, name: string, tips: array<string, string>, img: string}>  $rows
@@ -248,18 +286,23 @@ trait TranslatesContactLabels
         $codes = [];
         $labels = 0;
         $words = 0;
+        $long = 0;
         foreach ($targets as $code) {
-            $source = $this->aiMissing($rows, $code);
-            if ($source !== []) {
+            $missing = $this->aiMissing($rows, $code);
+            $long += $missing['long'];
+            if ($missing['ask'] !== [] || $missing['own'] !== []) {
                 $codes[] = $code;
-                $labels += count($source);
-                $words += max(1, AiWordQuota::words(array_values($source)));
+                $labels += count($missing['ask']) + count($missing['own']);
+            }
+            if ($missing['ask'] !== []) {
+                $words += max(1, AiWordQuota::words(array_values($missing['ask'])));
             }
         }
         $state = $this->aiWords;
         $why = match (true) {
             ! AiGateway::enabled(AiTask::Translate) || $state === null => Cast::string(__('entries.ai.off')),
-            $codes === [] => Cast::string(__('admin.fc.ai_none')),
+            $codes === [] => Cast::string($long > 0 ? __('admin.fc.ai_long', ['count' => $long, 'max' => FloatingContact::MAX_LABEL]) : __('admin.fc.ai_none')),
+            $words === 0 => null,
             $state['left'] <= 0 => Cast::string(__(AiWordsShort::mayBuy() ? 'admin.mt_ai_out_one' : 'entries.ai.err_out_ask')),
             $words > $state['left'] => count($codes) > 1 && AiWordsShort::mayBuy()
                 ? Cast::string(__('admin.fc.ai_short', ['words' => self::aiNumber($words), 'left' => self::aiNumber($state['left'])]))
@@ -272,31 +315,44 @@ trait TranslatesContactLabels
     }
 
     /**
-     * The default language's text of every channel switched on whose label is blank in $to, by channel: the
-     * label typed there, else what the website shows without one (the channel's own name).
+     * The channels switched on whose label is blank in $to. `ask`: the text to translate, by channel (the
+     * default language's label, else the name of a member's own channel). `own`: the platform's word in $to,
+     * where the default language shows the platform's word too. `long`: how many are left to the member, their
+     * translation having come back longer than the field ($aiLong).
      *
      * @param  array<int|string, array{key: string, on: bool, value: string, color: string, icon: string, name: string, tips: array<string, string>, img: string}>  $rows
-     * @return array<string, string>
+     * @return array{ask: array<string, string>, own: array<string, string>, long: int}
      */
     private function aiMissing(array $rows, string $to): array
     {
         $from = app(SiteLocale::class)->default();
-        $source = [];
+        $missing = ['ask' => [], 'own' => [], 'long' => 0];
         foreach ($rows as $c) {
             $type = FloatingContact::typeOf($c['key']);
             if (! $c['on'] || $type === null || ($c['tips'][$to] ?? '') !== '') {
                 continue;
             }
-            $own = match (true) {
-                $type !== 'custom' => Cast::string(__('storefront.fc_'.$c['key'], [], $from)),
-                $c['name'] !== '' => $c['name'],
-                default => Cast::string(__('storefront.fc_contact', [], $from)),
-            };
             $label = $c['tips'][$from] ?? '';
-            $source[$c['key']] = $label !== '' ? $label : $own;
+            if ($label === '' && $type === 'custom') {
+                $label = $c['name'];
+            }
+            if ($label === '') {
+                $word = 'storefront.fc_'.($type === 'custom' ? 'contact' : $c['key']);
+                if (app('translator')->hasForLocale($word, $to)) {
+                    $missing['own'][$c['key']] = Cast::string(__($word, [], $to));
+
+                    continue;
+                }
+                $label = Cast::string(__($word, [], $from));
+            }
+            if (($this->aiLong[$to][$c['key']] ?? null) === $label) {
+                $missing['long']++;
+            } else {
+                $missing['ask'][$c['key']] = $label;
+            }
         }
 
-        return $source;
+        return $missing;
     }
 
     /** @return list<string> the website's languages besides the default one, as they are now */
@@ -312,7 +368,6 @@ trait TranslatesContactLabels
             $i = $this->indexOf($key);
             if ($i !== null) {
                 $this->channels[$i]['tips'] = [...$this->rows()[$i]['tips'], $to => $label];
-                $this->aiLabels[$to][$key] = $label;
             }
         }
     }

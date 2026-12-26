@@ -194,13 +194,61 @@ it('fills only the blank labels of the channels switched on, and stores nothing 
         ->and(fctrStored())->toBe($before);
 });
 
-it('sends the default language’s name of a built-in channel that has no label', function (): void {
+it('puts in the platform’s own word, free of AI words, where the default language shows it too', function (): void {
+    fctrLanguages('en', 'ja');
+    fctrStore(['phone' => [], 'zalo' => ['vi' => 'Nhắn Zalo'], 'email' => ['en' => 'Write to us']]);
+    fctrAi();
+    app()->setLocale('en');   // the admin reads English: each label is still in its own language
+    fctrOpen(fctrAdmin(), function (Testable $c): void {
+        fctrPress($c);
+        expect(fctrTips($c, 'phone'))->toEqual(['en' => __('storefront.fc_phone', [], 'en'), 'ja' => __('storefront.fc_phone', [], 'ja')])
+            ->and(fctrTips($c, 'email'))->toEqual(['en' => 'Write to us', 'ja' => __('storefront.fc_email', [], 'ja')])
+            // only the AI's own words are marked for reading again
+            ->and($c->get('aiLabels'))->toEqual(['en' => ['zalo' => 'T: Nhắn Zalo'], 'ja' => ['zalo' => 'T: Nhắn Zalo']]);
+    });
+    expect($GLOBALS['fctr_asked'])->toBe([['Nhắn Zalo'], ['Nhắn Zalo']])->and(fctrUsed())->toBe(4);
+});
+
+it('puts in the platform’s own words with no AI word left, sending nothing', function (): void {
     fctrLanguages('en');
     fctrStore(['phone' => []]);
+    fctrAi(0);
+    fctrOpen(fctrAdmin(), function (Testable $c): void {
+        expect(fctrTag($c->html(), 'data-fc-translate'))->not->toContain('aria-disabled="true"');
+        fctrPress($c, 'en');
+        expect(fctrTips($c, 'phone'))->toBe(['en' => __('storefront.fc_phone', [], 'en')]);
+        $c->assertSet('toastTone', 'success');
+    });
+    expect($GLOBALS['fctr_asked'])->toBe([])->and(fctrUsed())->toBe(0);
+});
+
+it('asks the AI for a channel’s name in a language the platform has no words in', function (): void {
+    fctrLanguages('ko');
+    fctrStore(['phone' => []]);
     fctrAi();
-    app()->setLocale('en');   // the admin reads English: the website's default language is still the source
-    fctrOpen(fctrAdmin(), fn (Testable $c) => fctrPress($c, 'en'));
+    fctrOpen(fctrAdmin(), fn (Testable $c) => fctrPress($c, 'ko'));
     expect($GLOBALS['fctr_asked'])->toBe([[__('storefront.fc_phone', [], 'vi')]]);
+});
+
+it('does not send a label again whose translation was too long, until its text changes', function (): void {
+    fctrLanguages('en', 'ja');
+    fctrStore(['phone' => ['vi' => 'Gọi ngay'], 'zalo' => ['vi' => 'Nhắn Zalo cho tôi']]);
+    fctrAi(answer: fn (array $texts): array => ['translations' => array_map(fn (string $t): string => $t === 'Nhắn Zalo cho tôi' ? str_repeat('long ', 9) : 'T: '.$t, $texts)]);
+    fctrOpen(fctrAdmin(), function (Testable $c): void {
+        fctrPress($c);
+        foreach (range(1, 4) as $ignored) {
+            fctrPress($c);
+            expect($c->get('toast'))->toContain('2 nhãn AI dịch ra dài quá 40 ký tự');
+        }
+        expect($GLOBALS['fctr_asked'])->toHaveCount(2)
+            ->and(app(AiGateway::class)->pausedFor(AiTask::Translate, 1))->toBe(0)
+            ->and(fctrTag($c->html(), 'data-fc-translate'))->toContain('aria-disabled="true"')->toContain('dài quá 40 ký tự');
+        Cache::store()->flushLocks();   // a language's slot is let go when its request commits: here the test is one transaction
+        $c->set('channels.'.fctrIndex($c, 'zalo').'.tips.vi', 'Nhắn Zalo');
+        fctrPress($c);
+        expect(fctrTips($c, 'zalo'))->toEqual(['vi' => 'Nhắn Zalo', 'en' => 'T: Nhắn Zalo', 'ja' => 'T: Nhắn Zalo']);
+    });
+    expect($GLOBALS['fctr_asked'])->toHaveCount(4);
 });
 
 it('runs every language of one press by itself, each with its own call, charge and record', function (): void {
@@ -477,19 +525,20 @@ it('takes rows of any shape sent by the browser without sending an unknown chann
     fctrOpen(fctrAdmin(), function (Testable $c): void {
         $c->set('channels', [['key' => 'phone', 'on' => true, 'tips' => 'x'], 'a string', ['key' => 'nope', 'on' => true, 'tips' => []], ['key' => ['zalo'], 'on' => true]]);
         fctrPress($c, 'en');
+        expect(data_get($c->get('channels'), '0.tips'))->toBe(['en' => __('storefront.fc_phone', [], 'en')]);
     });
-    expect($GLOBALS['fctr_asked'])->toBe([[__('storefront.fc_phone', [], 'vi')]]);
+    expect($GLOBALS['fctr_asked'])->toBe([]);
 });
 
 it('keeps what the run decides on out of the browser’s reach', function (string $property): void {
     fctrLanguages('en');
     fctrOpen(fctrAdmin(), fn (Testable $c) => $c->set($property, []));
-})->with(['aiRun', 'aiWords', 'aiLabels'])->throws(CannotUpdateLockedPropertyException::class);
+})->with(['aiRun', 'aiWords', 'aiLabels', 'aiLong'])->throws(CannotUpdateLockedPropertyException::class);
 
 it('has no public action besides the two of the run', function (string $method): void {
     fctrLanguages('en');
     fctrOpen(fctrAdmin(), fn (Testable $c) => $c->call($method));
-})->with(['aiFill', 'aiTell', 'aiPlan'])->throws(MethodNotFoundException::class);
+})->with(['aiFill', 'aiTell', 'aiPlan', 'aiAsk'])->throws(MethodNotFoundException::class);
 
 it('draws the buttons off with the reason while the AI is off, and a press sends nothing', function (): void {
     fctrLanguages('en');

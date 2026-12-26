@@ -168,6 +168,21 @@ test('tells a lost answer from a refusal', () => {
     }
 });
 
+test('a press runs once, says when an answer was lost, and is ready again', async () => {
+    for (const [answers, told] of [[[['en'], []], 0], [[new Error('offline')], 1], [[['en'], undefined], 1], [[Object.assign(new Error('refused'), { status: 403 })], 0]]) {
+        const wire = translator(answers);
+        const state = { aiBusy: false };
+        let lost = 0;
+        const first = screen.press(state, wire, 'en', () => lost++);
+        assert.equal(state.aiBusy, true);
+        await screen.press(state, wire, 'en', () => lost++);
+        await first;
+        assert.equal(wire.calls.filter(([name]) => name === 'start').length, 1);
+        assert.equal(lost, told);
+        assert.equal(state.aiBusy, false);
+    }
+});
+
 test('rejects when an answer is lost, and asks for nothing more', async () => {
     for (const lost of [new Error('offline'), undefined]) {
         const wire = translator([['en', 'ja'], lost, []]);

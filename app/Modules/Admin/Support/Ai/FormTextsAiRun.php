@@ -43,7 +43,7 @@ final readonly class FormTextsAiRun
 
     /**
      * @param  non-empty-array<string, string>  $source  the texts to translate, by field (none blank)
-     * @param  Closure(string): string  $clean  an answer as the field takes it; '' for one it does not take, which is not charged
+     * @param  Closure(string, string): string  $clean  an answer as its field ($part, second) takes it; '' for one it does not take, which is not charged
      * @return Outcome
      */
     public function run(array $source, string $from, string $to, string $job, Closure $clean): array
@@ -88,7 +88,7 @@ final readonly class FormTextsAiRun
             $out = [];
             foreach ($parts as $i => $part) {
                 $answer = $answers[$i] ?? null;
-                $answer = is_string($answer) ? $clean($answer) : '';
+                $answer = is_string($answer) ? $clean($answer, $part) : '';
                 if ($answer !== '') {
                     $out[$part] = $answer;
                 }

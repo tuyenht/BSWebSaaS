@@ -4,7 +4,7 @@
 // - reopenable: after a redraw of the preview frame, the dial or the "Thêm" sheet left open is opened
 //   again only when the new frame's one still shows a channel (a sheet whose every cell fits on the
 //   bar is empty);
-// - translate: a run of «Dịch», one request per language, until the server says none is left.
+// - press: a run of «Dịch», one request per language, until the server says none is left.
 
 /** Whether a popover of the redrawn preview (the dial or the "Thêm" sheet) has a channel to show. */
 export function reopenable(el, view) {
@@ -56,6 +56,27 @@ export async function translate(wire, to) {
  */
 export const answerLost = (error) => !(error?.status >= 300 && error.status < 500);
 
+/**
+ * A press of a «Dịch» button. $state is the page's Alpine state: while its `aiBusy` is on, another press does
+ * nothing. A faded button asks the server too: it reads the words left again and says why. $lost is told
+ * when an answer was lost, not when the server refused.
+ */
+export async function press(state, wire, to, lost) {
+    if (state.aiBusy) {
+        return;
+    }
+    state.aiBusy = true;
+    try {
+        await translate(wire, to);
+    } catch (error) {
+        if (answerLost(error)) {
+            lost();
+        }
+    } finally {
+        state.aiBusy = false;
+    }
+}
+
 if (typeof window !== 'undefined') {
-    window.bsFloatingContact = { pickIcon, reopenable, translate, answerLost };
+    window.bsFloatingContact = { pickIcon, reopenable, press };
 }
