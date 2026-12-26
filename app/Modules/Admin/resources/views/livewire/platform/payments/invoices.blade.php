@@ -96,5 +96,10 @@
     @if ($mayWrite)
         @include('admin::livewire.platform.payments.partials.invoice-issue')
         @include('admin::livewire.platform.payments.partials.invoice-withdraw')
+        @include('admin::livewire.platform.payments.partials.invoice-fill')
+        @include('admin::livewire.platform.payments.partials.invoice-correct')
+        @include('admin::livewire.platform.payments.partials.invoice-buyer')
+        @include('admin::livewire.platform.payments.partials.invoice-adjust')
+        @include('admin::livewire.platform.payments.partials.invoice-replace')
     @endif
 </div>

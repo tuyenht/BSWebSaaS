@@ -8,6 +8,7 @@ use App\Modules\Billing\Exceptions\InvoiceRefused;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\InvoiceDesk;
 use App\Modules\Billing\Support\InvoiceLocks;
+use App\Modules\Billing\Support\InvoiceSeen;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
@@ -28,19 +29,20 @@ final readonly class CorrectIssuedInvoice
     public function __construct(private BillingAccess $access, private SupportSession $support) {}
 
     /**
-     * $lookupCode, $lookupUrl: null keeps what the invoice has.
+     * $lookupCode, $lookupUrl: null keeps what the invoice has. $seen: the details the person was shown
+     * (InvoiceSeen::details); null: no check.
      *
      * @throws AuthorizationException without platform.billing.manage, or in a support session
-     * @throws InvoiceRefused invoice_not_found · not_issued · already_corrected · nothing_to_correct · number_taken · and what InvoiceDesk refuses
+     * @throws InvoiceRefused invoice_not_found · not_issued · already_corrected · changed · nothing_to_correct · number_taken · and what InvoiceDesk refuses
      */
-    public function handle(User $actor, string $invoiceUlid, string $series, int|string $number, ?string $lookupCode = null, ?string $lookupUrl = null): void
+    public function handle(User $actor, string $invoiceUlid, string $series, int|string $number, ?string $lookupCode = null, ?string $lookupUrl = null, ?string $seen = null): void
     {
         $this->support->forbid();
         $this->access->authorize($actor);
         $typed = ['series' => InvoiceDesk::series($series), 'number' => InvoiceDesk::number($number),
             'lookup_code' => InvoiceDesk::lookupCode($lookupCode), 'lookup_url' => InvoiceDesk::lookupUrl($lookupUrl)];
 
-        InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $typed): void {
+        InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $typed, $seen): void {
             $invoice = $locks->invoice($invoiceUlid) ?? throw new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND);
             if ($invoice->status !== 'issued') {
                 throw new InvoiceRefused(InvoiceRefused::NOT_ISSUED);
@@ -48,6 +50,8 @@ final readonly class CorrectIssuedInvoice
             if ($invoice->corrected_at !== null) {
                 throw new InvoiceRefused(InvoiceRefused::ALREADY_CORRECTED);
             }
+            InvoiceSeen::unchanged($seen, InvoiceSeen::details(Cast::string($invoice->series), Cast::int($invoice->number),
+                Cast::stringOrNull($invoice->lookup_code), Cast::stringOrNull($invoice->lookup_url), false));
             $before = ['series' => $invoice->series, 'number' => Cast::int($invoice->number), 'lookup_code' => $invoice->lookup_code, 'lookup_url' => $invoice->lookup_url];
             $after = array_merge($before, array_filter($typed, static fn (string|int|null $v): bool => $v !== null));
             // only a change of something given is a correction; a lookup value left out is filled in with it

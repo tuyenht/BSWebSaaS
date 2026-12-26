@@ -46,6 +46,7 @@ use App\Modules\Cms\Validation\ExpiryTime;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Media\Support\SvgIconCheck;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
@@ -1940,7 +1941,8 @@ final class Editor extends Component
             // already attached image whose media went to Trash must not block saving (it renders
             // as "missing"; restoring the media heals it) — the ADD path (pickImage) already
             // refuses trashed media via the model's global scope.
-            'imageMediaIds.*' => ['integer', Rule::exists('media', 'id')],
+            // An SVG is only ever a contact channel's icon (Media::pictures).
+            'imageMediaIds.*' => ['integer', Rule::exists('media', 'id')->whereNot('mime', SvgIconCheck::MIME)],
         ];
     }
 

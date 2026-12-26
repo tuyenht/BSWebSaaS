@@ -186,7 +186,7 @@ final class Applier
         }
 
         $rows = [];
-        foreach (Media::query()->whereIn('storage_key', $keys)->lock('for key share')->get(['id', 'ulid', 'storage_key', 'mime']) as $row) {
+        foreach (Media::query()->choosable()->whereIn('storage_key', $keys)->lock('for key share')->get(['id', 'ulid', 'storage_key', 'mime']) as $row) {
             $rows[$row->storage_key] = $row;
         }
 

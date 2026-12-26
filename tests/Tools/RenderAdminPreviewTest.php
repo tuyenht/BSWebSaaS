@@ -74,6 +74,7 @@ use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
+use App\Modules\Admin\Support\Plans\AskToUpgrade;
 use App\Modules\Admin\Support\PlatformBrandSettings;
 use App\Modules\Admin\Support\PlatformLogo;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -1062,7 +1063,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
 
         return $ulid;
     };
-    foreach (['C8VJ4MRT', 'T6PW2KXN', 'Y9HD5ZBA'] as $code) {
+    foreach (['C8VJ4MRT', 'T6PW2KXN', 'Y9HD5ZBA', 'Q5RB8MZH'] as $code) {
         $order = DB::transaction(function () use ($service, $code): int {
             $checkout = (int) DB::table('billing_checkouts')->insertGetId(['ulid' => (string) Str::ulid(), 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
                 'net_vnd' => 2_400_000, 'vat_vnd' => 240_000, 'amount_vnd' => 2_640_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(7)]);
@@ -1087,16 +1088,36 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $queue = fn (): Testable => Livewire::actingAs($top)->test(PaymentsInvoices::class);
     $entered = fn (string $series, string $at): Testable => $queue()->call('openIssue', $waiting)->set('series', $series)->set('number', '00001301')
         ->set('issuedAt', $at)->set('lookupUrl', $series === '1C26TBS' ? '' : 'http://tracuu.bkav.test')->call('record');
+    // the dialogs of an issued invoice: one with no lookup value, no adjustment and no replacement yet
+    $plain = $invoice('Q5RB8MZH', 30, buyer: 'Nguyễn Minh Thư');
+    app(RecordInvoiceIssued::class)->handle($top, $plain, '1C26TBS', 1233, CarbonImmutable::now());
+    // the buyer of the invoice that waits is changed by someone else while its number is being entered
+    $changed = function () use ($queue, $waiting): Testable {
+        $open = $queue()->call('openIssue', $waiting)->set('series', '1C26TBS')->set('number', '00001301')->set('issuedAt', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'));
+        $queue()->call('openBuyer', $waiting)->set('buyer.buyer_kind', 'company')->set('buyer.buyer_name', 'Công ty Cổ phần Cơ khí Chính xác Hải Long')->set('buyer.tax_code', '0101234567')
+            ->set('buyer.address', 'Số 8 Lê Văn Lương, Thanh Xuân, Hà Nội')->set('buyer.invoice_email', 'ketoan@preview.test')->call('saveBuyer')->assertHasNoErrors();
+
+        return $open->call('record')->assertSet('failure.reason', 'changed');
+    };
+    $row = fn (string $open): Testable => $queue()->set('group', PaymentsInvoices::ISSUED)->call($open, $plain);
     foreach ([
         'payments-invoices-issue' => $queue()->call('openIssue', $adjusted)->assertSet('issuing', true),
         'payments-invoices-issue-errors' => $entered('1C26 TBS-XYZ12345', now('Asia/Ho_Chi_Minh')->addHour()->format('Y-m-d\TH:i'))->assertHasErrors(['series', 'issuedAt', 'lookupUrl']),
         'payments-invoices-withdraw' => $queue()->call('openWithdraw', $adjusted)->call('withdraw')->assertHasErrors('reason'),
         'payments-invoices-not-found' => $queue()->set('group', PaymentsInvoices::ISSUED)->set('search', '00009999')->assertSee(__('admin.payments.inv_search_clear')),
-        'payments-invoices-withdrawn' => $queue()->call('openWithdraw', $adjusted)->set('reason', 'Nhập nhầm, trùng với yêu cầu tăng trước đó.')->call('withdraw')->set('group', PaymentsInvoices::WITHDRAWN)->assertSee('Nhập nhầm'),
+        'payments-invoices-fill' => $row('openFill')->call('fillLookup')->assertSet('failure.reason', 'nothing_to_fill'),
+        'payments-invoices-correct' => $row('openCorrect')->call('correct')->assertSet('failure.reason', 'nothing_to_correct'),
+        'payments-invoices-adjust' => $row('openAdjust')->set('direction', 'up')->set('net', '100.000')->call('adjust')->assertHasErrors('vat'),
+        'payments-invoices-replace' => $row('openReplace')->assertSet('replacing', true),
+        'payments-invoices-buyer' => $queue()->call('openBuyer', $waiting)->set('buyer.buyer_kind', 'company')->set('buyer.tax_code', '010123456')->call('saveBuyer')->assertHasErrors('buyer.tax_code'),
+        'payments-invoices-issue-buyer-changed' => $changed(),
         'payments-invoices-recorded' => $entered('1C26TBS', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'))->assertSet('issuing', false),
     ] as $name => $component) {
         $swapIn($name, 'payments-invoices', 'admin.platform.payments.invoices', $component);
     }
+    // read as a page of its own: the menu of its row can be opened in the picture
+    $queue()->call('openWithdraw', $adjusted)->set('reason', 'Nhập nhầm, trùng với yêu cầu tăng trước đó.')->call('withdraw')->assertSet('withdrawing', false);
+    $payments('payments-invoices-withdrawn', $top, '?tab=invoices&group=withdrawn');
 
     // «Khuyến mại»: the list, one waiting for this super admin above the ceiling, one running (its «Dừng» dialog is in
     // the page, with a use), and the form for chosen customers with a search open and its fields refused, swapped into its page
@@ -1651,14 +1672,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         new WrittenSection([new PostBlock(PostBlockKind::Table, head: ['Loại', 'Nhịp', 'Bảo trì'], rows: [['Thép hình', 'Trên 18 m', '5 năm'], ['Thép hộp', 'Dưới 12 m', '3 năm']])], []),
     ];
     // $then: what is pressed once the draft is open
-    $awShot = function (string $state, string $mark, ?AiPostDraftStatus $status = null, int $written = 0, ?Closure $then = null) use ($dir, $owner, $awBrief, $awOutline, $awTexts): void {
+    $awShot = function (string $state, string $mark, ?AiPostDraftStatus $status = null, int $written = 0, ?Closure $then = null, ?User $by = null) use ($dir, $owner, $awBrief, $awOutline, $awTexts): void {
         DB::connection('pgsql_admin')->table('ai_text_runs')->delete();
         DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
-        DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => json_encode($state !== 'plan'), 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
+        DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => json_encode(! str_starts_with($state, 'plan')), 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
         app()->forgetScopedInstances();
         $this->flushSession();
         $page = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content')->assertOk()->getContent();
-        $panel = app(Tenancy::class)->enter(1, function () use ($owner, $status, $written, $then, $awBrief, $awOutline, $awTexts): string {
+        $panel = app(Tenancy::class)->enter(1, function () use ($owner, $by, $status, $written, $then, $awBrief, $awOutline, $awTexts): string {
             if ($status !== null) {
                 $outline = $awOutline->toStorage();
                 (new AiPostDraft(['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $owner->id, 'entry_id' => null, 'locale' => 'vi']))->put([
@@ -1669,7 +1690,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
                     'finish' => $written < 3 ? null : (new WrittenFinish(['Chọn thép làm khung nhà xưởng: 5 điều cần biết', 'Thép hình hay thép hộp?', 'Khung nhà xưởng bền 30 năm'], 'So sánh thép hình và thép hộp theo nhịp, giá và bảo trì.'))->toStorage(),
                 ]);
             }
-            $screen = Livewire::actingAs($owner)->test(AiPostWriter::class, ['ulid' => null, 'locale' => 'vi', 'title' => 'Cách chọn thép làm khung nhà xưởng', 'category' => null, 'filled' => []])->call('open');
+            $screen = Livewire::actingAs($by ?? $owner)->test(AiPostWriter::class, ['ulid' => null, 'locale' => 'vi', 'title' => 'Cách chọn thép làm khung nhà xưởng', 'category' => null, 'filled' => []])->call('open');
             $screen = $status === null ? $screen : $screen->call('resumeDraft');
             $screen = $then === null ? $screen : $then($screen);
             $snapshot = (fn () => $this->lastState->getSnapshot())->call($screen);
@@ -1681,6 +1702,15 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     };
     $awShot('brief', 'id="aw-topic"');
     $awShot('plan', 'data-aw-card="plan"');
+    $awWriter = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($awWriter, 'writer-preview', ['entries.view', 'entries.create', 'entries.edit.any']));
+    $awShot('plan-ask', 'data-aw-ask-plan', then: static fn (Testable $screen): Testable => $screen->call('askForPlan')->assertSet('told', true), by: $awWriter);
+    // the screens after this one have the members, the log and the bell they had
+    DB::connection('pgsql_admin')->table('audit_logs')->where('actor_id', $awWriter->id)->delete();
+    DB::connection('pgsql_admin')->table('model_has_roles')->where('model_type', User::class)->where('model_id', $awWriter->id)->delete();
+    DB::connection('pgsql_admin')->table('roles')->where('site_id', 1)->where('name', 'writer-preview')->delete();
+    DB::connection('pgsql_admin')->table('site_notifications')->where('kind', AskToUpgrade::KIND)->delete();
+    DB::connection('pgsql_admin')->table('users')->where('id', $awWriter->id)->delete();
     $awShot('outline', 'data-aw-row', AiPostDraftStatus::Outlined);
     $awShot('writing', 'data-aw-state="writing"', AiPostDraftStatus::Writing, 2);
     $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);

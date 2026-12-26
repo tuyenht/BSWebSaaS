@@ -217,7 +217,7 @@ final readonly class CreateEntryDraft
     {
         $key = $this->mediaUrls->keyFromUrl($address);
         $id = MediaRefs::looksLikeKey($key)
-            ? Media::query()->where('storage_key', $key)->where('mime', 'like', 'image/%')->lock('for key share')->value('id')
+            ? Media::query()->where('storage_key', $key)->pictures()->lock('for key share')->value('id')
             : null;
         if ($id === null) {
             throw ValidationException::withMessages(['cover' => __('entries.err_cover_foreign')]);

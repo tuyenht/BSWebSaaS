@@ -280,7 +280,7 @@ final readonly class EntryContentWriter
 
         $existing = [];
         if ($referenced !== []) {
-            foreach (Media::query()->whereIn('id', $referenced)->when($lock, fn (Builder $query) => $query->lock('for key share'))->pluck('id') as $id) {
+            foreach (Media::query()->choosable()->whereIn('id', $referenced)->when($lock, fn (Builder $query) => $query->lock('for key share'))->pluck('id') as $id) {
                 if (is_numeric($id)) {
                     $existing[] = (int) $id;
                 }

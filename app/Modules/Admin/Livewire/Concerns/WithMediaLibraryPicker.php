@@ -16,6 +16,7 @@ use App\Modules\Media\Models\MediaFolder;
 use App\Modules\Media\Services\ExternalImageFetcher;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaKey;
+use App\Modules\Media\Support\SvgIconCheck;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VideoEmbed;
 use App\Modules\Tenancy\Context\BrandMediaIds;
@@ -118,7 +119,7 @@ trait WithMediaLibraryPicker
         $this->forceRender(); // the pick changes the host, not just the picker
 
         // Only ids from THIS site's LIVE library — never an arbitrary id from the wire payload.
-        $media = Media::query()->whereKey($mediaId)->first();
+        $media = Media::query()->choosable()->whereKey($mediaId)->first();
         if ($media === null) {
             return;
         }
@@ -399,7 +400,7 @@ trait WithMediaLibraryPicker
         // sees. Either way the id is re-checked against THIS site's scoped query — never trusted.
         $exists = $this->pickerTrash
             ? MediaDeleteRights::visibleTrash(Media::onlyTrashed())->whereKey($mediaId)->exists()
-            : Media::query()->whereKey($mediaId)->exists();
+            : Media::query()->choosable()->whereKey($mediaId)->exists();
         if (! $exists) {
             return;
         }
@@ -690,7 +691,7 @@ trait WithMediaLibraryPicker
             return;
         }
 
-        $items = Media::query()->whereIn('id', $this->pickerSelected)->get()
+        $items = Media::query()->choosable()->whereIn('id', $this->pickerSelected)->get()
             ->sortBy(fn (Media $m): int => (int) array_search($m->id, $this->pickerSelected, true))
             ->values();
         if ($items->isEmpty()) {
@@ -891,7 +892,7 @@ trait WithMediaLibraryPicker
             $page = $this->pickerQuery()->paginate(self::PICKER_PER_PAGE, ['*'], 'pickerPage', $this->pickerPage);
         }
 
-        $formats = Media::query()->select('mime')->distinct()->pluck('mime')
+        $formats = Media::query()->choosable()->select('mime')->distinct()->pluck('mime')
             ->map(fn (mixed $mime): string => is_string($mime) ? (Media::MIME_EXT_LABELS[$mime] ?? Str::after($mime, '/')) : '')
             ->filter(fn (string $ext): bool => $ext !== '')
             ->unique()->sort()->values()->all();
@@ -907,7 +908,7 @@ trait WithMediaLibraryPicker
             'open' => true,
             'page' => $page,
             'folders' => self::pickerFolders(),
-            'total' => Media::query()->count(),
+            'total' => Media::query()->choosable()->count(),
             'formats' => $formats,
             'selectedPreview' => Media::query()->whereIn('id', array_slice($this->pickerSelected, 0, 3))->get(),
             'urls' => app(MediaUrlResolver::class),
@@ -929,7 +930,7 @@ trait WithMediaLibraryPicker
      */
     private static function pickerFolders(): Collection
     {
-        $all = MediaFolder::query()->withCount('media')->orderBy('position')->orderBy('name')->orderBy('id')->get();
+        $all = MediaFolder::query()->withCount(['media' => fn (Builder $query) => $query->where('mime', '<>', SvgIconCheck::MIME)])->orderBy('position')->orderBy('name')->orderBy('id')->get();
         $kidsN = [];
         foreach ($all as $f) {
             if ($f->parent_id !== null) {
@@ -967,7 +968,7 @@ trait WithMediaLibraryPicker
             return $query->orderByDesc('deleted_at')->orderByDesc('id');
         }
 
-        $query = Media::query();
+        $query = Media::query()->choosable(); // an SVG is only ever a contact channel's icon
 
         if ($this->pickerFolderId !== null) {
             // a folder holds its sub-folders' files too, as in the library

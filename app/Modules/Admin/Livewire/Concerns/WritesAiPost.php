@@ -62,7 +62,7 @@ trait WritesAiPost
     #[Locked]
     public array $settled = [];
 
-    /** @var array{no: int, parts: list<string>, offered: list<string>, all: bool, shut: bool}|null what the editor was asked to put in and has not answered yet; offered: the parts it was decided about, skipped ones too; all: every part the draft holds */
+    /** @var array{no: int, parts: list<string>, offered: list<string>, title: string, all: bool, shut: bool}|null what the editor was asked to put in and has not answered yet; offered: the parts it was decided about, skipped ones too; title: the one chosen then; all: every part the draft holds */
     #[Locked]
     public ?array $handed = null;
 
@@ -202,6 +202,9 @@ trait WritesAiPost
             [...$this->settled, ...array_fill_keys([...$done, ...$same], true)] + array_fill_keys($handed['offered'], false),
             array_flip([...$kept, ...$left]),
         );
+        if ($handed['title'] !== $this->titleAt) {
+            $this->updatedTitleAt();   // chosen while the editor was at the one before
+        }
         $this->say(implode(' ', array_filter([
             $kept === [] ? '' : Cast::string(__('entries.write_ai.insert_kept', ['parts' => self::partNames($kept)])),
             $same === [] ? '' : Cast::string(__('entries.write_ai.insert_same', ['parts' => self::partNames($same)])),
@@ -234,7 +237,7 @@ trait WritesAiPost
             $parts[$part] = ['mode' => $mode] + ($part === 'title' ? ['at' => $this->chosenTitle($draft)] : []);
         }
         $this->say('');
-        $this->handed = ['no' => ++$this->handNo, 'parts' => array_keys($parts), 'offered' => $offered, 'all' => array_diff(self::held($draft), array_keys($parts)) === [], 'shut' => $shut];
+        $this->handed = ['no' => ++$this->handNo, 'parts' => array_keys($parts), 'offered' => $offered, 'title' => $this->titleAt, 'all' => array_diff(self::held($draft), array_keys($parts)) === [], 'shut' => $shut];
         $this->dispatch('ai-writer-insert', no: $this->handNo, draft: AiPostDrafts::state($draft), parts: $parts, saw: array_intersect_key($marks, $parts));
     }
 

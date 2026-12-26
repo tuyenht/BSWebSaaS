@@ -7,7 +7,7 @@
     <x-bs-admin::list.state icon="ri-file-list-3" :title="__('admin.payments.inv_issued_none')">{{ __('admin.payments.inv_issued_none_hint') }}</x-bs-admin::list.state>
 @else
     <div class="@max-[59.9375rem]/pay:hidden">
-        <x-bs-admin::table :aria-label="__('admin.payments.inv_group_issued')">
+        <x-bs-admin::table menus :aria-label="__('admin.payments.inv_group_issued')">
             <thead>
                 <tr>
                     <th scope="col">{{ __('admin.bl.col.kind') }}</th>
@@ -16,6 +16,7 @@
                     <th scope="col">{{ __('admin.payments.col_amount') }}</th>
                     <th scope="col">{{ __('admin.bl.col.issued') }}</th>
                     <th scope="col">{{ __('admin.bl.col.lookup') }}</th>
+                    @if ($mayWrite)<th scope="col"><span class="sr-only">{{ __('admin.actions') }}</span></th>@endif
                 </tr>
             </thead>
             <tbody>
@@ -27,6 +28,9 @@
                         <td class="font-semibold whitespace-nowrap text-text-strong tabular-nums">{{ $r['amount'] }}</td>
                         <td class="tabular-nums">{{ $r['at'] }}</td>
                         <td>@include('admin::livewire.platform.payments.partials.invoice-lookup', ['wide' => false])</td>
+                        @if ($mayWrite)
+                            <td class="w-px whitespace-nowrap">@include('admin::livewire.platform.payments.partials.invoice-issued-actions', ['on' => 'row'])</td>
+                        @endif
                     </tr>
                 @endforeach
             </tbody>
@@ -47,6 +51,9 @@
                     <dt>{{ __('admin.bl.col.issued') }}</dt><dd class="tabular-nums">{{ $r['at'] }}</dd>
                     <dt>{{ __('admin.bl.col.lookup') }}</dt><dd>@include('admin::livewire.platform.payments.partials.invoice-lookup', ['wide' => true])</dd>
                 </dl>
+                @if ($mayWrite)
+                    <div class="mt-auto">@include('admin::livewire.platform.payments.partials.invoice-issued-actions', ['on' => 'card'])</div>
+                @endif
             </li>
         @endforeach
     </ul>

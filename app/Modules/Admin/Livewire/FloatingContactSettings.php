@@ -44,7 +44,7 @@ use Livewire\Component;
  * and the site's colours) in a frame; "Hiệu quả" shows the site's taps of the last 30 days.
  * A channel may draw its own icon picture: the browser uploads it to the site's media library
  * (the library's own upload, with its content sniffing), then useIcon() keeps the picture's ulid
- * in the draft once it is a PNG or WebP of at most 50 KB of this site's library; the preview shows
+ * in the draft once it is an SVG, PNG or WebP of at most 50 KB of this site's library; the preview shows
  * it at once and save() checks every picture again.
  * Writes are settings.manage-gated like every site-wide settings tab.
  */
@@ -312,7 +312,7 @@ final class FloatingContactSettings extends Component
 
     /**
      * "Tải biểu tượng riêng": the picture just uploaded to the site's media library becomes the
-     * channel's icon, when it is this site's PNG or WebP of at most 50 KB; otherwise the plain reason.
+     * channel's icon, when it is this site's SVG, PNG or WebP of at most 50 KB; otherwise the plain reason.
      */
     #[Authorize('settings.manage')]
     public function useIcon(string $key, string $ulid): void
@@ -344,8 +344,8 @@ final class FloatingContactSettings extends Component
     }
 
     /**
-     * The browser refused a file before uploading it (not a PNG or WebP, larger than 50 KB), the
-     * library refused it (its own reason: in its trash, not a type or size it takes) or the upload
+     * The browser refused a file before uploading it (not an SVG, PNG or WebP, larger than 50 KB), the
+     * library refused it (its own reason: in its trash, not a type or size it takes, an SVG with more than plain drawing) or the upload
      * failed: the plain message, in the page's own notice. Nothing else changes.
      */
     #[Authorize('settings.manage')]
@@ -355,6 +355,7 @@ final class FloatingContactSettings extends Component
             'type', 'unsupported_type' => __('admin.fc.ico_err_type'),
             'size', 'too_large', 'image_too_large' => __('admin.fc.ico_err_size'),
             'in_trash' => __('media.err_in_trash'),
+            'svg_refused' => __('media.err_svg_refused'),
             'denied' => __('admin.fc.ico_err_denied'),
             'rejected' => __('admin.fc.ico_err_rejected'),
             default => __('admin.fc.ico_err_upload'),
@@ -783,7 +784,7 @@ final class FloatingContactSettings extends Component
                 $pictures[$i] = $c['img'];
             }
         }
-        // Each channel's own icon picture, all checked in one query: this site's library, PNG or WebP, ≤ 50 KB.
+        // Each channel's own icon picture, all checked in one query: this site's library, SVG, PNG or WebP, ≤ 50 KB.
         $problems = app(ContactIconImages::class)->problems(array_values(array_filter($pictures, Str::isUlid(...))));
         foreach ($pictures as $i => $ulid) {
             $problem = Str::isUlid($ulid) ? ($problems[$ulid] ?? null) : 'missing';

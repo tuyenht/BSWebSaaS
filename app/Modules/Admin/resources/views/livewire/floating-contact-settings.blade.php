@@ -394,7 +394,7 @@
                                                             <x-bs-admin::icon name="ri-upload-2" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))] shrink-0" />
                                                             <span x-show="! busy">{{ $pic !== null ? __('admin.fc.ico_change') : __('admin.fc.ico_upload') }}</span>
                                                             <span x-show="busy" x-cloak>{{ __('admin.fc.ico_busy') }}</span>
-                                                            <input type="file" accept="image/png,image/webp" aria-label="{{ __('admin.fc.ico_upload_aria', ['name' => $label]) }}" x-bind:disabled="busy"
+                                                            <input type="file" accept="image/svg+xml,image/png,image/webp" aria-label="{{ __('admin.fc.ico_upload_aria', ['name' => $label]) }}" x-bind:disabled="busy"
                                                                    class="absolute inset-0 size-full min-h-0 min-w-0 cursor-pointer opacity-0"
                                                                    x-on:change="window.bsFloatingContact.pickIcon($event, $wire, {{ Js::from($key) }}, {{ Js::from(route('admin.media.upload')) }}, $data)">
                                                         </label>

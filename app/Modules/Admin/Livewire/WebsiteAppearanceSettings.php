@@ -262,7 +262,7 @@ final class WebsiteAppearanceSettings extends Component
         $keys = array_values(array_filter($draft, fn (string $key, string $slot): bool => $key !== ''
             && ($library || $key === $this->saved[$slot]), ARRAY_FILTER_USE_BOTH));
         // The pictures the draft names, in one query: only live pictures of this site resolve.
-        $media = $keys === [] ? collect() : Media::query()->whereIn('storage_key', $keys)->where('mime', 'like', 'image/%')
+        $media = $keys === [] ? collect() : Media::query()->whereIn('storage_key', $keys)->pictures()
             ->orderBy('id')->get(['id', 'storage_key', 'slug', 'original_filename', 'width', 'height'])->keyBy('storage_key');
         $urls = app(MediaUrlResolver::class);
 

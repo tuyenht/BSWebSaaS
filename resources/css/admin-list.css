@@ -2845,6 +2845,11 @@
         white-space: normal;
     }
 
+    /* Inside its item the reason starts where the item's words do, with no indent of its own. */
+    .list-mi .list-mwhy {
+        padding: 0;
+    }
+
     /* A menu with a locked item and its reason keeps a readable line length. */
     .list-menu:has(.list-mi-locked) {
         width: min(20rem, calc(100vw - 2rem));

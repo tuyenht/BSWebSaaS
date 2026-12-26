@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Theme\Chrome;
 
+use App\Modules\Media\Support\SvgIconCheck;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\ContactPhone;
@@ -87,11 +88,12 @@ final class FloatingContact
 
     /**
      * A channel's own icon picture (`img`: the media library picture's ulid): the kinds and the largest
-     * file accepted. PNG and WebP only (an SVG needs a sanitizer first); square is advised, not required.
+     * file accepted. Square is advised, not required. The type alone is enough for an SVG: the only way one
+     * enters the library is the upload of this very icon, which holds it to SvgIconCheck.
      */
-    public const array ICON_MIMES = ['image/png', 'image/webp'];
+    public const array ICON_MIMES = ['image/png', 'image/webp', SvgIconCheck::MIME];
 
-    public const int ICON_MAX_BYTES = 51200;
+    public const int ICON_MAX_BYTES = SvgIconCheck::MAX_BYTES;
 
     /**
      * Channels every site keeps in its list (they can be switched off, not removed). "maps" ("Chỉ đường")

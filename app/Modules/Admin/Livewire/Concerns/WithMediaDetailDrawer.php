@@ -17,6 +17,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Media\Support\RawAddresses;
+use App\Modules\Media\Support\SvgIconCheck;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Carbon\CarbonInterface;
@@ -437,8 +438,8 @@ trait WithMediaDetailDrawer
             'more' => ['product' => $more['gallery'], 'description' => $more['description'], 'cover' => $more['cover'], 'content' => $more['content']],
             'mayTrash' => $mayTrash && MediaDeleteRights::some(),
             // «Thay tệp»: the old file goes for good, so it takes the delete right too; nothing can be
-            // chosen in the place of a file of a type no upload takes
-            'mayReplace' => $mayTrash && ($image || isset(UploadMedia::MIME_EXT[$media->mime])) && Gate::allows('media.upload') && MediaKey::disk() !== 'local',
+            // chosen in the place of a file of a type no upload takes, nor of an SVG icon (ReplaceMedia)
+            'mayReplace' => $mayTrash && $media->mime !== SvgIconCheck::MIME && ($image || isset(UploadMedia::MIME_EXT[$media->mime])) && Gate::allows('media.upload') && MediaKey::disk() !== 'local',
             'mayRestore' => $mayRestore,
             'why' => $why,
             'left' => $left,
