@@ -1,9 +1,9 @@
-{{-- The requests for a replacement or an adjustment staff withdrew, newest first (board 5k, 5n). One Bkav issued after all is recorded from here. A row takes the focus when «Xem thêm hóa đơn» brought it. --}}
+{{-- The requests for a replacement or an adjustment staff withdrew, newest first (board 5k, 5n). One Bkav issued after all is recorded from here, its buyer put right first when Bkav has another. A row takes the focus when «Xem thêm hóa đơn» brought it. --}}
 @if ($rows === [])
     <x-bs-admin::list.state icon="ri-arrow-go-back" :title="__('admin.payments.inv_withdrawn_none')" />
 @else
     <div class="@max-[59.9375rem]/pay:hidden">
-        <x-bs-admin::table :aria-label="__('admin.payments.inv_group_withdrawn')">
+        <x-bs-admin::table menus :aria-label="__('admin.payments.inv_group_withdrawn')">
             <thead>
                 <tr>
                     <th scope="col">{{ __('admin.bl.col.kind') }}</th>
@@ -23,7 +23,7 @@
                         <td class="tabular-nums [overflow-wrap:anywhere]">{{ $r['at'] }}@if ($r['by'] !== '')<br><span class="text-small text-text-muted">{{ $r['by'] }}</span>@endif</td>
                         <td class="[overflow-wrap:anywhere]">{{ $r['reason'] }}</td>
                         @if ($mayWrite)
-                            <td class="w-px whitespace-nowrap">@include('admin::livewire.platform.payments.partials.invoice-record-withdrawn', ['full' => ''])</td>
+                            <td class="w-px whitespace-nowrap">@include('admin::livewire.platform.payments.partials.invoice-withdrawn-actions', ['on' => 'row'])</td>
                         @endif
                     </tr>
                 @endforeach
@@ -43,7 +43,7 @@
                     <dt>{{ __('admin.payments.inv_col_reason') }}</dt><dd>{{ $r['reason'] }}</dd>
                 </dl>
                 @if ($mayWrite)
-                    <div class="mt-auto">@include('admin::livewire.platform.payments.partials.invoice-record-withdrawn', ['full' => 'w-full'])</div>
+                    <div class="mt-auto">@include('admin::livewire.platform.payments.partials.invoice-withdrawn-actions', ['on' => 'card'])</div>
                 @endif
             </li>
         @endforeach

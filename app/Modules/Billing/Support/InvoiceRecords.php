@@ -17,7 +17,7 @@ use stdClass;
  * or an adjustment staff withdrew (WithdrawInvoiceRequest) and nobody recorded as issued since. Both newest
  * first, by a time that never changes once written (2123's and 2144's guard) and then by id; a keyset cursor,
  * never an offset. Each page is one query, read in the order of its partial index (2144) no further than the page
- * needs. A request the issuer failed is in neither list.
+ * needs. A request the issuer failed is in neither list. Each issued invoice says what is refused for it (locks()).
  *
  * Staff holding `platform.billing.view` or a super admin, as the queue. No bigint id leaves here: rows and the
  * cursor name invoices by ulid, and the invoice a replacement or an adjustment is for by its series and number.
@@ -37,7 +37,9 @@ final readonly class InvoiceRecords
     private const string SELECT = <<<'SQL'
         select e.ulid, e.kind, e.buyer_snapshot ->> 'buyer_name' as buyer_name, e.adjust_net_vnd, e.adjust_vat_vnd, c.code, c.amount_vnd,
             r.series as of_series, r.number as of_number, e.series, e.number, e.issued_at, e.lookup_code, e.lookup_url,
-            e.corrected_at is not null as is_corrected, e.withdrawn_at, e.withdrawn_reason, u.name as withdrawn_name
+            e.corrected_at is not null as is_corrected, e.withdrawn_at, e.withdrawn_reason, u.name as withdrawn_name,
+            exists (select 1 from einvoices n where n.replaces_id = e.id and n.kind = 'replacement' and n.status <> 'failed') as is_replaced,
+            exists (select 1 from einvoices n where n.replaces_id = e.id and n.kind = 'adjustment' and n.status <> 'failed') as is_adjusted
         from page join einvoices e on e.id = page.id join billing_checkouts c on c.id = e.checkout_id
             left join einvoices r on r.id = e.replaces_id left join users u on u.id = e.withdrawn_by
         order by page.at desc, page.id desc
@@ -50,9 +52,9 @@ final readonly class InvoiceRecords
      * start). $search: an order code or an invoice number (search()); blank: every one; anything else finds none.
      *
      * `of`: the invoice a replacement or an adjustment is for; `adjust_*`: an adjustment's signed amounts;
-     * `corrected`: what staff typed was put right once (CorrectIssuedInvoice).
+     * `corrected`: what staff typed was put right once (CorrectIssuedInvoice); `locks`: what is refused now (locks()).
      *
-     * @return array{rows: list<array{invoice: string, kind: string, code: string, amount_vnd: int, buyer_name: string, of: array{series: string, number: int}|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null, series: string, number: int, issued_at: string, lookup_code: string|null, lookup_url: string|null, corrected: bool}>, next: string|null}
+     * @return array{rows: list<array{invoice: string, kind: string, code: string, amount_vnd: int, buyer_name: string, of: array{series: string, number: int}|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null, series: string, number: int, issued_at: string, lookup_code: string|null, lookup_url: string|null, corrected: bool, locks: array{adjust: string|null, replace: string|null, fill: string|null, correct: string|null}}>, next: string|null}
      *
      * @throws AuthorizationException without platform.billing.view
      */
@@ -82,10 +84,25 @@ final readonly class InvoiceRecords
         }
         [$rows, $next] = self::read($from, $at, $bindings, self::cursor($after, 'issued_at', self::ISSUED), $limit);
 
-        return ['rows' => array_map(static fn (stdClass $r): array => self::row($r) + [
-            'series' => Cast::string($r->series), 'number' => Cast::int($r->number), 'issued_at' => Cast::string($r->issued_at),
-            'lookup_code' => Cast::stringOrNull($r->lookup_code), 'lookup_url' => Cast::stringOrNull($r->lookup_url), 'corrected' => (bool) $r->is_corrected,
-        ], $rows), 'next' => $next];
+        return ['rows' => array_map(self::issuedRow(...), $rows), 'next' => $next];
+    }
+
+    /**
+     * The issued invoice $ulid as a row of issued(); null when there is none, or it is not issued.
+     *
+     * @return array{invoice: string, kind: string, code: string, amount_vnd: int, buyer_name: string, of: array{series: string, number: int}|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null, series: string, number: int, issued_at: string, lookup_code: string|null, lookup_url: string|null, corrected: bool, locks: array{adjust: string|null, replace: string|null, fill: string|null, correct: string|null}}|null
+     *
+     * @throws AuthorizationException without platform.billing.view
+     */
+    public function invoice(User $actor, string $ulid): ?array
+    {
+        $this->access->authorizeView($actor);
+        if (preg_match(self::ULID, $ulid) !== 1) {
+            return null;
+        }
+        [$rows] = self::read('select id, issued_at as at from einvoices where '.self::ISSUED.' and ulid = ?', 'issued_at', [$ulid], null, 1);
+
+        return $rows === [] ? null : self::issuedRow($rows[0]);
     }
 
     /**
@@ -143,6 +160,34 @@ final readonly class InvoiceRecords
         $page = array_slice($rows, 0, $limit);
 
         return [$page, count($rows) > $limit ? Cast::string($page[count($page) - 1]->ulid) : null];
+    }
+
+    /** @return array{invoice: string, kind: string, code: string, amount_vnd: int, buyer_name: string, of: array{series: string, number: int}|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null, series: string, number: int, issued_at: string, lookup_code: string|null, lookup_url: string|null, corrected: bool, locks: array{adjust: string|null, replace: string|null, fill: string|null, correct: string|null}} */
+    private static function issuedRow(stdClass $r): array
+    {
+        return self::row($r) + [
+            'series' => Cast::string($r->series), 'number' => Cast::int($r->number), 'issued_at' => Cast::string($r->issued_at),
+            'lookup_code' => Cast::stringOrNull($r->lookup_code), 'lookup_url' => Cast::stringOrNull($r->lookup_url), 'corrected' => (bool) $r->is_corrected,
+            'locks' => self::locks($r),
+        ];
+    }
+
+    /**
+     * Why an issued invoice cannot be adjusted, replaced, given its lookup values or corrected any more, each the reason
+     * its Action would refuse with (InvoiceRefused); null: it can. What depends on the amounts typed is the Action's to say.
+     *
+     * @return array{adjust: string|null, replace: string|null, fill: string|null, correct: string|null}
+     */
+    private static function locks(stdClass $r): array
+    {
+        $adjustment = $r->kind === 'adjustment' ? InvoiceRefused::ADJUSTS_ADJUSTMENT : null;
+
+        return [
+            'adjust' => $adjustment ?? ($r->is_replaced ? InvoiceRefused::REPLACED : null),
+            'replace' => $adjustment ?? ($r->is_replaced ? InvoiceRefused::ALREADY_REPLACED : ($r->is_adjusted ? InvoiceRefused::ADJUSTED : null)),
+            'fill' => $r->lookup_code !== null && $r->lookup_url !== null ? InvoiceRefused::LOOKUP_GIVEN : null,
+            'correct' => $r->is_corrected ? InvoiceRefused::ALREADY_CORRECTED : null,
+        ];
     }
 
     /** @return array{invoice: string, kind: string, code: string, amount_vnd: int, buyer_name: string, of: array{series: string, number: int}|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null} */

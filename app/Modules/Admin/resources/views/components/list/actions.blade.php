@@ -8,6 +8,8 @@
     'label' => null,
     // an id for the ⋮ itself, for a dialog one of its items opens to give the focus back to by id
     'moreId' => null,
+    // words drawn after the ⋮ («Thao tác khác»), where it stands alone on a card
+    'text' => null,
 ])
 @php
     // The buttons of one record: the row buttons (<x-bs-admin::button size="sm" variant="soft">,
@@ -57,12 +59,12 @@
                 destroy() { this.sheet && this.lock(false) } }"
             x-on:click.outside="open = false; sheet && lock(false)" x-on:keydown.escape.prevent.stop="close(true)" x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))"
             x-on:resize.window="sheet && $refs.menu && getComputedStyle($refs.menu).getPropertyValue('--list-sheet').trim() !== '1' && lock(false)">
-            <x-bs-admin::button :size="$head ? 'md' : 'sm'" :variant="$head ? 'outline' : 'ghost'" :color="$head ? 'neutral' : 'primary'" icon x-ref="more" :id="$moreId" data-guide="{{ $head ? 'more' : 'row-more' }}"
+            <x-bs-admin::button :size="$head ? 'md' : 'sm'" :variant="$head ? 'outline' : 'ghost'" :color="$head ? 'neutral' : 'primary'" :icon="$text === null" x-ref="more" :id="$moreId" data-guide="{{ $head ? 'more' : 'row-more' }}"
                 aria-label="{{ $label ?? __('admin.list.more_for', ['name' => $name]) }}" title="{{ $label ?? __('admin.list.more') }}"
                 {{ $attributes->only([])->merge($boundLabel ? ['x-bind:aria-label' => $boundLabel] : []) }}
                 aria-haspopup="menu" ::aria-expanded="open.toString()"
                 x-on:click="up = window.innerHeight - $el.getBoundingClientRect().bottom < 300; open = ! open; sheet && lock(false); open && $nextTick(() => { getComputedStyle($refs.menu).getPropertyValue('--list-sheet').trim() === '1' && lock(true); window.bsMenu.move($refs.menu, 'first') })">
-                <x-bs-admin::icon name="ri-more-2-fill" class="list-more-i" />
+                <x-bs-admin::icon name="ri-more-2-fill" class="list-more-i" />{{ $text }}
             </x-bs-admin::button>
             <div x-show="open" x-cloak class="list-sheet-bg" data-sheet="{{ $sheet }}" x-on:click="close(true)"></div>
             <x-bs-admin::list.menu class="list-menu" :label="$title ?? __('admin.list.more_for', ['name' => $name])" :bind-label="$boundLabel" :sheet="$sheet" on-open>
