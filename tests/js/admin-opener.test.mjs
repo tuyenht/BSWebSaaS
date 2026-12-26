@@ -1,7 +1,7 @@
 // What a dialog gives the focus back to (resources/js/admin-opener.js). `node --test tests/js/admin-opener.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openerKeeper } from '../../resources/js/admin-opener.js';
+import { focusBack, openerKeeper } from '../../resources/js/admin-opener.js';
 
 const el = (inside = []) => {
     const e = { isConnected: true, contains: (o) => o === e || inside.includes(o) };
@@ -75,4 +75,75 @@ test('an element gone from the page, or inside the dialog, is not taken', () => 
     p.focus(inside);
     p.drop();
     assert.equal(p.take(el([inside])), p.doc.body);
+});
+
+/** A page with a dialog on it, whose trap ends as x-trap does: in the microtasks after the close, with a timer of its own. */
+function closing() {
+    const doc = { body: el() };
+    const thing = (inside, box = null) => {
+        const e = el(inside);
+        e.focus = () => (doc.activeElement = e);
+        e.closest = () => box;
+
+        return e;
+    };
+    const control = thing();
+    const root = el([control]);
+    const opener = thing();
+    doc.activeElement = control;
+    let trapped = true;
+    const focus = opener.focus;
+    opener.focus = () => (trapped ? control.focus() : focus());
+    const back = focusBack(doc);
+
+    return {
+        doc,
+        opener,
+        control,
+        thing,
+        async close(had = doc.body, meanwhile = () => {}) {
+            back(root, () => opener);
+            queueMicrotask(() => {
+                trapped = false;
+                setTimeout(() => had !== doc.body && had.focus());
+                setTimeout(meanwhile);
+            });
+            await new Promise((done) => setTimeout(done, 20));
+
+            return doc.activeElement;
+        },
+    };
+}
+
+test('the opener has the focus after the trap let go, not the control the trap gives it back to', async () => {
+    const one = closing();
+    assert.equal(await one.close(), one.opener);
+    const two = closing();
+    assert.equal(await two.close(two.control), two.opener);
+});
+
+test('the focus fallen to the page goes to the opener', async () => {
+    const p = closing();
+    assert.equal(await p.close(p.doc.body, () => (p.doc.activeElement = p.doc.body)), p.opener);
+});
+
+test('what took the focus outside the dialog meanwhile keeps it', async () => {
+    const p = closing();
+    const row = p.thing();
+    assert.equal(await p.close(p.doc.body, () => row.focus()), row);
+    const q = closing();
+    const next = q.thing([], el());
+    assert.equal(await q.close(q.doc.body, () => next.focus()), next);
+});
+
+test('the first control of the dialog under it does not keep the focus from the opener inside that dialog', async () => {
+    const p = closing();
+    const first = p.thing([], el([p.opener]));
+    assert.equal(await p.close(p.doc.body, () => first.focus()), p.opener);
+});
+
+test('an opener gone from the page takes nothing', async () => {
+    const p = closing();
+    p.opener.isConnected = false;
+    assert.equal(await p.close(p.doc.body, () => (p.doc.activeElement = p.doc.body)), p.doc.body);
 });

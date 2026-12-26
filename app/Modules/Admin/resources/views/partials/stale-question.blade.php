@@ -19,7 +19,7 @@
         left: false,
         init() { this.opener = window.bsOpener?.(this.$root) ?? document.activeElement; },
         // once: on the close (the question is only hidden then) or when it leaves the page
-        back() { if (this.left) { return; } this.left = true; const o = this.opener; if (o && o.isConnected) { o.focus(); } },
+        back() { if (this.left) { return; } this.left = true; const o = this.opener; window.bsFocusBack?.(this.$root, () => o); },
         destroy() { this.back(); },
 @if ($keptKey !== null)
         // True when the text is on this device now; false (a full or blocked store) keeps the

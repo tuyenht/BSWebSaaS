@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Notifications\AiTopupDoneNotification;
 use App\Modules\Admin\Support\Ai\AskForMoreAi;
 use App\Modules\Admin\Support\NotificationLink;
@@ -45,8 +46,8 @@ beforeEach(function (): void {
     Queue::fake();
 });
 
-/** @param  list<string>  $permissions */
-function atMember(int $site = 1, array $permissions = ['settings.manage'], array $with = []): User
+/** @param  list<string>  $permissions a member who may ask handles the website's settings and its billing */
+function atMember(int $site = 1, array $permissions = ['settings.manage', 'billing.manage'], array $with = []): User
 {
     $user = User::factory()->create($with);
     app(Tenancy::class)->enter($site, fn () => grantRole($user, 'role-'.md5(implode($permissions)), $permissions));
@@ -126,6 +127,24 @@ it('is asked only by whoever may open the plan page of this website', function (
         ->and(fn () => atAsk($other, 1))->toThrow(AuthorizationException::class)
         ->and(fn () => app(Tenancy::class)->enter(1, fn () => app(RequestAiTopup::class)->handle($writer, AiTopupKind::Words, null, 0)))->toThrow(AuthorizationException::class)
         ->and(DB::table('ai_topup_requests')->count())->toBe(0);
+});
+
+it('is neither asked nor read by a member who does not handle the website\'s billing', function (): void {
+    atAsk(atMember(), message: 'Của A');
+    $admin = atMember(1, ['settings.manage']);
+    $payer = atMember(1, ['billing.manage']);
+
+    foreach ([$admin, $payer] as $refused) {
+        foreach ([
+            fn (): array => app(AskForMoreAi::class)->ask($refused, AiTopupKind::Images),
+            fn (): array => app(RequestAiTopup::class)->handle($refused, AiTopupKind::Images, null, 0),
+            fn (): ?array => app(AiTopupRequests::class)->open($refused, AiTopupKind::Words),
+            fn (): array => app(AiTopupRequests::class)->recent($refused),
+        ] as $call) {
+            expect(fn () => app(Tenancy::class)->enter(1, $call))->toThrow(AuthorizationException::class);
+        }
+    }
+    expect(DB::table('ai_topup_requests')->pluck('kind')->all())->toBe(['words']);
 });
 
 it('is not asked by platform staff without a role on the website, whatever the gate lets them do', function (): void {
@@ -329,19 +348,22 @@ it('finds a request by its ulid in small letters too', function (): void {
         ->toBe([$first, $first]);
 });
 
-it('tells the website\'s people who may send a request once the asker is no longer one of them', function (string $what, AiTopupKind $kind, string $sentence): void {
+it('tells the website\'s people who open the plan page and handle the billing once the asker is no longer one of them', function (string $what, AiTopupKind $kind, string $sentence): void {
     $staff = atStaff();
     $asker = atMember();
     $holder = atMember();
     atMember(1, ['entries.view']);
     atMember(2);
-    atMember(1, ['settings.manage'], ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => false, 'mail' => true]]]]);
+    atMember(1, ['settings.manage']);
+    atMember(1, ['billing.manage']);
+    atMember(with: ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => false, 'mail' => true]]]]);
     $ulid = atAsk($asker, kind: $kind)['request']['ulid'];
     $admin = DB::connection('pgsql_admin');
     match ($what) {
         'left' => $admin->table('model_has_roles')->where('model_id', $asker->id)->delete(),
         'gone' => $admin->table('users')->where('id', $asker->id)->delete(),
         'moved' => app(Tenancy::class)->enter(1, fn () => $asker->fresh()?->syncRoles(['role-'.md5('entries.view')])),
+        'unbilled' => app(Tenancy::class)->enter(1, fn () => $asker->fresh()?->syncRoles(['role-'.md5('settings.manage')])),
     };
 
     expect(app(CloseAiTopupRequest::class)->handle($staff, $ulid, 'Đã cộng')['done'])->toBeTrue();
@@ -353,8 +375,19 @@ it('tells the website\'s people who may send a request once the asker is no long
 })->with([
     'taken off the website' => ['left', AiTopupKind::Words, 'Yêu cầu mua thêm từ AI của website đã xong: Đã cộng'],
     'a role without the right' => ['moved', AiTopupKind::Words, 'Yêu cầu mua thêm từ AI của website đã xong: Đã cộng'],
+    'a role without the billing' => ['unbilled', AiTopupKind::Words, 'Yêu cầu mua thêm từ AI của website đã xong: Đã cộng'],
     'account gone' => ['gone', AiTopupKind::Images, 'Yêu cầu mua thêm ảnh AI của website đã xong: Đã cộng'],
 ]);
+
+it('holds back the mail to an asker who lost the billing before it left', function (): void {
+    $asker = atMember();
+    atMember(1, ['settings.manage']);
+    $leaves = fn (): bool => app(Tenancy::class)->enter(1, fn (): bool => (new AiTopupDoneNotification(1, 'MT-7KQ2XM', AiTopupKind::Words, 'Xong'))->shouldSend($asker->fresh(), 'mail'));
+
+    expect($leaves())->toBeTrue();
+    app(Tenancy::class)->enter(1, fn () => $asker->fresh()?->syncRoles(['role-'.md5('settings.manage')]));
+    expect($leaves())->toBeFalse();
+});
 
 it('tells the asker alone while they are still on the website', function (): void {
     $asker = atMember();
@@ -400,7 +433,7 @@ it('says how many other requests for the same thing the customer has open, and w
 });
 
 it('sends each channel as the asker chose', function (bool $bell, bool $mail): void {
-    $asker = atMember(1, ['settings.manage'], ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => $bell, 'mail' => $mail]]]]);
+    $asker = atMember(with: ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => $bell, 'mail' => $mail]]]]);
     app(CloseAiTopupRequest::class)->handle(atStaff(), atAsk($asker)['request']['ulid'], 'Xong');
 
     expect(atBells('site_notifications'))->toHaveCount((int) $bell)->and(atMails())->toBe((int) $mail);
@@ -524,3 +557,16 @@ it('leads the staff\'s bell to the request on the screen\'s list, only for those
     $this->actingAs(atStaff('billing'));
     expect(NotificationLink::for($notice))->toBeNull();
 });
+
+it('offers the switch of the «done» notice only to who also handles the billing', function (array $rights, bool $offered): void {
+    $user = atMember(1, $rights);
+
+    app(Tenancy::class)->enter(1, function () use ($user, $offered): void {
+        $page = Livewire::actingAs($user)->test(Account::class)->set('tab', 'prefs');
+        $label = __('admin.account.ntf_k_system_ai_topup_done');
+        $offered ? $page->assertSee($label) : $page->assertDontSee($label);
+    });
+})->with([
+    'settings only' => [['settings.manage'], false],
+    'settings and billing' => [['settings.manage', 'billing.manage'], true],
+]);
