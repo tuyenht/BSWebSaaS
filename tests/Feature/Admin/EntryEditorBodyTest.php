@@ -191,9 +191,9 @@ describe('in the editor', function (): void {
                 ->assertSee('Trang này gồm 3 khối')
                 ->assertSee('Xem bố cục trang')
                 ->assertSee('Bố cục trang · 3 khối')
-                ->assertSeeInOrder(['Hero / Banner', 'Chào mừng', 'Văn bản (đơn giản)', 'Kêu gọi (CTA)'])
-                ->assertSee('Sửa nội dung: Hero / Banner')
-                ->assertSee('Xóa khối: Kêu gọi (CTA)')
+                ->assertSeeInOrder(['Banner đầu trang', 'Chào mừng', 'Tiêu đề + đoạn ngắn', 'Kêu gọi hành động'])
+                ->assertSee('Sửa nội dung: Banner đầu trang')
+                ->assertSee('Xóa khối: Kêu gọi hành động')
                 ->assertDontSeeHtml('<strong>hero</strong>')
                 ->assertDontSee('+ hero');
         });
@@ -496,6 +496,14 @@ describe('in the editor', function (): void {
             expect($countFive)->toBe($countOne);
         });
     });
+});
+
+it('names every block kind and says what it holds in everyday Vietnamese, without trade words', function (): void {
+    app()->setLocale('vi');
+    foreach (app(ComponentRegistry::class)->types() as $type) {
+        expect(implode(' · ', [BlockKinds::of($type)['label'], BlockKinds::of($type)['chip'], BlockKinds::hint($type)]))
+            ->not->toMatch('/\b(cta|hero|icon|slug|h1|html|url|slider)\b/iu', $type);
+    }
 });
 
 describe('on the storefront', function (): void {
