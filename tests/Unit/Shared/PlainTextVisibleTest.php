@@ -45,5 +45,7 @@ it('takes out tags and comments, and keeps a sign that opens none', function (st
     'broken UTF-8 stays' => ["\xC3 <5 mm <b>x</b>", "\xC3 <5 mm x"],
     'a sign before a tag never makes a tag of what follows' => ['<<b>script>x<</b>/p', '< script>x< /p'],
     'the mark it works with is not taken for a sign' => ["\x01b>x", 'b>x'],
+    'a sign after the last tag' => ['<b>Lưu ý:</b> dung sai <5 mm', 'Lưu ý: dung sai <5 mm'],
+    'a sign before a letter after the last tag' => ['<b>a</b> c <d e', 'a c < d e'],
     'nothing' => ['', ''],
 ]);

@@ -75,7 +75,8 @@ final class PlainText
     /**
      * Text without its tags and comments. A `<` that opens no tag is text and stays, with what follows it:
      * one before a digit, a space or another sign («<5 mm», «<= 10»), and one with no `>` anywhere after it.
-     * strip_tags() alone would drop everything from there to the next `>`, or to the end. A `<` kept before
+     * strip_tags() alone would drop everything from there to the next `>`, or to the end. Inside a comment, a
+     * `<?` or a quote of a tag that is never closed, it is still part of that tag. A `<` kept before
      * a letter, `/`, `!` or `?` gets a space after it («a < b»), so the answer never holds a tag that the
      * text did not have.
      */
