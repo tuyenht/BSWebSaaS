@@ -4,7 +4,9 @@ use App\Modules\Admin\Listeners\TellSiteAboutDomain;
 use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Notifications\DomainHelpRequestNotification;
 use App\Modules\Admin\Notifications\DomainNoticeNotification;
+use App\Modules\Admin\Notifications\NewWebsiteRequestedNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\ServiceQuoteRequestedNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
@@ -80,6 +82,17 @@ it('writes a notice to somebody else in the language they saved, else in their w
     'a saved value that is no language' => ['../vi', 'vi', 'vi'],
 ]);
 
+it('writes the request for a further website in the account owner’s own language', function (): void {
+    mrlSiteLanguage('vi');
+    $owner = User::factory()->create();
+    UserPreferences::set($owner, ['locale'], 'ja');
+    $owner = $owner->fresh();
+
+    $subjects = mrlSubjects(fn () => $owner->notify(new NewWebsiteRequestedNotification(['by_platform' => false, 'actor' => 'Lan'], 'A', null)));
+
+    expect($subjects)->toBe([__('notifications.mail.new_website_asked_subject', [], 'ja')]);
+});
+
 it('writes a notice about one’s own account in the language of the screen, whatever was saved', function (): void {
     Notification::fake();
     $user = User::factory()->create();
@@ -151,10 +164,11 @@ it('writes a request for help in the support team’s language, not the worker�
     $subjects = mrlSubjects(fn () => Notification::route('mail', 'support@platform.test')->notify($notice()));
 
     expect($subjects)->toHaveCount(1)
-        ->and($subjects[0])->toBe(__($key, ['site' => 'A', 'domain' => 'shop.test', 'address' => 'shop.test', 'name' => 'Lan', 'email' => 'lan@shop.test'], 'vi'));
+        ->and($subjects[0])->toBe(__($key, ['site' => 'A', 'domain' => 'shop.test', 'address' => 'shop.test', 'name' => 'Lan', 'email' => 'lan@shop.test', 'website' => 'A'], 'vi'));
 })->with([
     'pointing a domain' => [fn () => new DomainHelpRequestNotification('A', 'shop.test', 'Lan', 'lan@shop.test', []), 'notifications.mail.domain_help_subject'],
     'setting up tracking' => [fn () => new TrackingHelpRequestNotification('A', 'shop.test', 'Lan', 'lan@shop.test'), 'notifications.mail.tracking_help_subject'],
+    'quoting services' => [fn () => new ServiceQuoteRequestedNotification('Lan', 'lan@shop.test', 'A', 'shop.test', []), 'notifications.mail.service_quote_subject'],
 ]);
 
 it('names the reader’s language on every mail sent to a bare address', function (): void {

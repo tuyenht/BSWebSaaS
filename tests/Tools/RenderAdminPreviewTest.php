@@ -1035,6 +1035,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $swapIn($name, 'new-website-1', 'admin.websites.create', $drawn);
     }
     app()->forgetInstance(PaidWebsiteStarter::class);
+    // the services under the plans, two of them ticked
+    $newServices = app(Tenancy::class)->enter(1, fn (): Testable => Livewire::actingAs($owner->fresh() ?? $owner)->test(NewWebsitePage::class)
+        ->set('name', 'Chi nhánh Đà Nẵng')->call('next')->set('services', ['service.write', 'service.domain'])->assertSee('Dịch vụ thêm'));
+    $swapIn('new-website-2-services', 'new-website-1', 'admin.websites.create', $newServices);
+    // a member who may not order, with the request to the account owner
+    $newMember = blockLibraryUser(1, 'editor');
+    $newGate = app(Tenancy::class)->enter(1, fn (): Testable => Livewire::actingAs($newMember)->test(NewWebsitePage::class)->assertSeeHtml('data-nw-ask'));
+    $swapIn('new-website-gate-ask', 'new-website-1', 'admin.websites.create', $newGate);
+    // gone again: a website holds a limited number of people, and later states invite more
+    $newDb->table('model_has_roles')->where('model_type', User::class)->where('model_id', $newMember->id)->delete();
     $newDb->table('plans')->whereIn('id', $newClosed)->update(['is_active' => false]);
     $newDb->table('platform_settings')->where('group_name', 'billing')->whereIn('key', ['checkout_enabled', TransferAccount::KEY])->delete();
     $newDb->table('tenants')->where('id', 1)->update(['owner_user_id' => $newOwnerWas]);

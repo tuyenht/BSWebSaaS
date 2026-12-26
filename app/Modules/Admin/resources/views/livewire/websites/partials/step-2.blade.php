@@ -70,3 +70,6 @@
 @if ($custom !== null || $fixed)
     @include('admin::livewire.websites.partials.custom')
 @endif
+@if ($serviceRows !== [])
+    @include('admin::livewire.websites.partials.services')
+@endif

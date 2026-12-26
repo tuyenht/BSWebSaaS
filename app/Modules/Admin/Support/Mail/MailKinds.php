@@ -12,10 +12,12 @@ use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Notifications\NewWebsiteRequestedNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\PausedSiteNotification;
 use App\Modules\Admin\Notifications\PlatformStaffInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\ServiceQuoteRequestedNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Notifications\StorageNearLimitNotification;
@@ -65,6 +67,8 @@ final class MailKinds
         // no kind of their own: `mail_logs.kind` has no code for them, so they read «Thư khác» and are never held
         StorageNearLimitNotification::class => self::OTHER,
         UpgradeRequestedNotification::class => self::OTHER,
+        NewWebsiteRequestedNotification::class => self::OTHER,
+        ServiceQuoteRequestedNotification::class => self::OTHER,
         AiTopupDoneNotification::class => self::OTHER,
     ];
 

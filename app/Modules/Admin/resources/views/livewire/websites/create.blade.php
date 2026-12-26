@@ -23,7 +23,7 @@
     </div>
 
     @if ($mode === 'gate')
-        <x-bs-admin::state-card state="noperm" align="start" :title="__('admin.nw.gate_title')">
+        <x-bs-admin::state-card state="noperm" align="start" :title="__('admin.nw.gate_title')" tabindex="-1" data-nw-gate>
             <p class="m-0 max-w-[62ch] text-body">
                 @if (in_array($gate, ['support_session', 'no_owner'], true))
                     {{ __('provisioning.paid_website.'.$gate) }}
@@ -32,6 +32,11 @@
                 @endif
             </p>
             <x-slot:actions>
+                @if ($ask !== null && $ask['sentOn'] === null)
+                    <x-bs-admin::button color="primary" wire:click="askOwner" wire:loading.attr="disabled" wire:target="askOwner" data-nw-ask><x-bs-admin::icon name="ri-mail-send" class="size-ic shrink-0" /> {{ __('admin.nw.ask_button', ['owner' => $ask['owner']]) }}</x-bs-admin::button>
+                @elseif ($ask !== null)
+                    <span class="self-center text-body text-text-muted" tabindex="-1" data-nw-asked>{{ __('admin.nw.ask_sent', ['day' => $ask['sentOn']]) }}</span>
+                @endif
                 <x-bs-admin::button variant="outline" color="secondary" :href="route('admin.dashboard')">{{ __('admin.state.back') }}</x-bs-admin::button>
             </x-slot:actions>
         </x-bs-admin::state-card>
