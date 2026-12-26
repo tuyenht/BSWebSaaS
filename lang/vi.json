@@ -15808,7 +15808,7 @@
     "entries.ai_check.changed_line": "đã chỉnh: :was → :now",
     "entries.ai_check.offered_line": "chữ mới chưa dùng: :was → :now",
     "entries.ai_check.lost": "Có trong chữ cũ nhưng không còn trong chữ mới: :list",
-    "entries.ai_check.undo_ends": "Khi bắt đầu lần sửa mới, chữ của lần sửa trước không lấy lại được nữa, kể cả chữ mới chưa dùng.",
+    "entries.ai_check.undo_ends": "Khi bắt đầu lần sửa mới, bạn không lấy lại được chữ cũ của lần sửa trước nữa; chữ mới chưa dùng cũng mất.",
     "entries.ai_check.run_running": "AI đang sửa bản nháp…",
     "entries.ai_check.run_running_sub": "Đóng trợ lý vẫn chạy tiếp; mở lại sẽ thấy kết quả. Dừng thì phần chưa viết không trừ từ AI.",
     "entries.ai_check.run_stopped": "Đã dừng sửa",

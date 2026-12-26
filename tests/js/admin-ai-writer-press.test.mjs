@@ -294,3 +294,31 @@ test('closing asks about texts nobody put in, not when the page holds them, and 
         assert.equal($wire.ask, asked ? 'close' : '');
     }
 });
+
+test('a redraw that takes the pressed button away leaves the focus at the row it was pressed in', (t) => {
+    const went = [];
+    const button = { focus: () => went.push('button') };
+    const step = { focus: () => went.push('step') };
+    const rowWith = (found, isConnected = true) => ({ isConnected, marks: [], querySelector: () => found, setAttribute(name) { this.marks.push(name); }, focus: () => went.push('row') });
+    const body = { closest: () => null };
+    const before = globalThis.document;
+    globalThis.document = { body, activeElement: body };
+    t.after(() => { globalThis.document = before; });
+    const { $wire, data } = panel();
+    Object.assign($wire, { shown: true, ask: '' });
+    data.$root = { querySelector: () => step };
+
+    data.row = rowWith(button);
+    data.refocus();
+    data.row = rowWith(null); // nothing left to press in it: the row itself takes the focus
+    data.refocus();
+    assert.deepEqual(data.row.marks, ['tabindex']);
+    data.row = rowWith(button, false); // the row went too
+    data.refocus();
+    data.row = null;
+    data.refocus();
+    globalThis.document.activeElement = { closest: () => null }; // the focus is somewhere: left alone
+    data.row = rowWith(button);
+    data.refocus();
+    assert.deepEqual(went, ['button', 'row', 'step', 'step']);
+});

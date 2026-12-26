@@ -352,6 +352,7 @@ class AiPostWriter extends Component
         if (! $this->shown) {
             return view('admin::livewire.entries.ai-post-writer', ['open' => false]);
         }
+        $this->followRun();
         $draft = $this->asks || $this->refusal !== '' || $this->step === 'brief' ? null : $this->draft();
         if ($draft === null && ! $this->asks && $this->step !== 'brief') {
             $this->forget();

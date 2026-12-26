@@ -23,7 +23,7 @@
 {{-- leaving(): a draft that holds texts nobody put into the post is asked about before the panel closes, unless
      the page was found to hold already all the draft holds; the question comes after the key press that
      asked for it, or that same press would answer it. refocus(): a redraw
-     that took the focused button away, or turned it off, leaves the focus in the panel. land(): the focus that comes
+     that took the focused button away, or turned it off, leaves the focus at the row it was pressed in, else in the panel. land(): the focus that comes
      into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
      this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
      sends it along. aim(): a press names the state shown as it goes down, and keeps it for every click it makes: a
@@ -43,7 +43,7 @@
      kind and the step it was said at. landSeo(): a suggestion that came in takes the focus. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
-         aimed: {}, by: '', since: null, at: '',
+         aimed: {}, by: '', since: null, at: '', row: null,
          seoBusy: false, seoSaid: '', seoLand: null, seoPress: '',
          state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
          from(by) {
@@ -145,13 +145,16 @@
          refocus() {
              const now = document.activeElement;
              if (! $wire.shown || $wire.ask !== '' || this.rules || (now !== document.body && ! now?.disabled)) return;
-             const near = now?.closest('[data-aw-row], [data-aw-line], [data-aw-criterion]')?.querySelector('button:enabled');
+             const row = this.row?.isConnected ? this.row : now?.closest('[data-aw-row]');
+             const near = row?.querySelector('button:enabled') ?? row;
+             if (near === row) near?.setAttribute('tabindex', '-1');
              (near ?? this.$root.querySelector('[aria-current=step]'))?.focus({ preventScroll: true });
          },
      }" data-ai-writer data-close="{{ __('admin.close') }}" data-lost="{{ __('entries.write_ai.seo_lost') }}"
      x-init="$wire.$hook('morphed', () => $nextTick(() => { atStep(); refocus(); land(); landSeo(); })); ['seoOnly', 'seoBack'].forEach((at) => $wire.$watch(at, () => { seoSaid = ''; }));@if ($atOnce) $nextTick(() => { opening = true; $wire.open(); });@endif"
      x-effect="claim()"
      x-on:ai-writer-open.window="opening = true; seoSaid = ''" x-on:focusin="land()"
+     x-on:click.capture="row = $event.target.closest('[data-aw-row], [data-aw-line], [data-aw-criterion], [data-aw-lines], [data-aw-score]')"
      x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window.capture="delete aimed.pointer"
      x-on:pointerup.window.capture="release('pointer')" x-on:keyup.window.capture="release($event.key)"
      x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.seoOnly ? $root.querySelector('[data-aw-seo-main]')?.click() : $wire.runStep(drawn(), $root.querySelector('[data-aw-main]')?.dataset.awMain ?? null); }">

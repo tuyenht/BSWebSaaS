@@ -607,7 +607,7 @@ it('answers that there is no such draft for what is no ulid, without asking the 
         }
     };
     expect(adckOn(fn (AiDraftCheck $c): array => $of(fn (): ?array => $c->view($this->user, $ulid))))->toBe([null, 0]);
-    foreach (['start' => [['short_sentences'], 9999], 'ask' => [], 'apply' => [null], 'undo' => [null, 'short_sentences'], 'tidy' => [1, AiDraftCheck::DESCRIPTION]] as $method => $with) {
+    foreach (['start' => [['short_sentences'], 9999, ''], 'ask' => [], 'apply' => [null], 'undo' => [null, 'short_sentences'], 'tidy' => [1, AiDraftCheck::DESCRIPTION]] as $method => $with) {
         [$answer, $asked] = adckOn(fn (AiDraftCheck $c): array => $of(fn (): array => $c->{$method}($this->user, $ulid, ...$with)));
         expect($answer)->toMatchArray(['ok' => false, 'code' => 'gone'], $method)->and($asked)->toBe(0, $method);
     }

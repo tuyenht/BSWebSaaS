@@ -3899,7 +3899,7 @@ function renderCustomerBillingPreview(string $dir, User $owner, User $member): v
     foreach ([
         'K7M2QX9P' => [],
         'K7M2QX8D' => ['expires_at' => now('Asia/Ho_Chi_Minh')->endOfDay()->utc()],
-        'K7M2QX7E' => ['expires_at' => now()->addSecond()],
+        'K7M2QX7E' => ['expires_at' => now()->addSeconds(30)],
         'H4N8TRW2' => [...$paid, 'gateway_ref' => 'FT26000001'],
         'H4N8TRW3' => [...$paid, 'gateway_ref' => 'FT26000002', 'received_vnd' => 1_200_000, 'attention' => 'overpaid'],
         'C3V6BMZ5' => ['status' => 'cancelled'],
@@ -3924,7 +3924,7 @@ function renderCustomerBillingPreview(string $dir, User $owner, User $member): v
             $db->table('einvoices')->where('ulid', $ulid)->update($with);
         }
     }
-    test()->travel(2)->seconds();
+    test()->travel(31)->seconds();
     expect($page('billing-orders', ''))->toContain('K7M2QX9P', 'C3V6BMZ5')
         ->and($page('billing-invoices', '?tab=invoices'))->toContain('00001234');
     foreach (['waiting' => 'K7M2QX9P', 'today' => 'K7M2QX8D', 'late' => 'K7M2QX7E', 'paid' => 'H4N8TRW2', 'overpaid' => 'H4N8TRW3', 'cancelled' => 'C3V6BMZ5'] as $standing => $code) {

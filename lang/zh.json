@@ -15808,7 +15808,7 @@
     "entries.ai_check.changed_line": "已修改：:was → :now",
     "entries.ai_check.offered_line": "未使用的新文字：:was → :now",
     "entries.ai_check.lost": "旧文字中有而新文字中没有的内容：:list",
-    "entries.ai_check.undo_ends": "开始新的修改后，上一次修改的文字将无法找回，包括尚未使用的新文字。",
+    "entries.ai_check.undo_ends": "开始新的修改后，上一次修改前的旧文字将无法恢复，尚未使用的新文字也会丢失。",
     "entries.ai_check.run_running": "AI 正在修改草稿…",
     "entries.ai_check.run_running_sub": "关闭助手后仍会继续，重新打开即可看到结果。停止后，尚未撰写的部分不扣 AI 字。",
     "entries.ai_check.run_stopped": "已停止修改",

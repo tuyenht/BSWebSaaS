@@ -80,6 +80,9 @@ trait ChecksAiDraft
 
     private bool $checkRead = false;
 
+    /** Whether bring() ran in this request. */
+    private bool $brought = false;
+
     /** «Kiểm định chất lượng»: the step opens, and the one free question is asked if it was not asked of this text yet. */
     public function openCheck(mixed $at = null): void
     {
@@ -223,6 +226,7 @@ trait ChecksAiDraft
      */
     private function bring(): void
     {
+        $this->brought = true;
         if (! $this->isAtDraft()) {
             return;
         }
@@ -243,6 +247,24 @@ trait ChecksAiDraft
             if ($done['code'] !== 'changed') {
                 return;
             }
+        }
+    }
+
+    /**
+     * Before anything is drawn: a fix that was under way at the last drawing may rest by now, whatever was pressed since,
+     * and nothing asks for it once it is drawn at rest. A closing question that stood only because of it goes away.
+     */
+    private function followRun(): void
+    {
+        if (($this->checked['busy'] ?? '') === '') {
+            return;
+        }
+        if (! $this->brought) {
+            $this->bring();
+        }
+        $fixes = $this->checkView()['fixes'] ?? null;
+        if ($this->ask === 'close' && ($this->inserted !== [] || $this->inPage) && ($fixes === null || (! $fixes['coming'] && ! self::isRunning($fixes['status'])))) {
+            $this->closeQuestion();
         }
     }
 

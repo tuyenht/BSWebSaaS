@@ -400,6 +400,37 @@ it('keeps a paid text to be copied when its passage was changed meanwhile', func
     eackPress($panel, 'undoFix', 'short_sentences')->assertDontSeeHtml('data-aw-waiting');
 });
 
+it('lets a new fix take the place of a run whose left-out text waits', function (): void {
+    $draft = eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    eackPress($panel, 'fix', 'short_sentences');
+    $this->editor->during = static function () use ($draft): void {
+        $table = DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id);
+        $stored = json_decode((string) $table->clone()->value('sections'), true);
+        $stored[0]['blocks'][1]['text'] = eackLong().' Thêm.';
+        $table->update(['sections' => json_encode($stored)]);
+    };
+    eackWork();
+    eackCall($panel, 'poll')->assertSeeHtml('data-aw-waiting')->assertSee(__('entries.ai_check.undo_ends'));
+
+    eackPress($panel, 'fix', 'short_sentences')->assertSet('notice', '')->assertSeeHtml('data-aw-fixes="run"')->assertDontSeeHtml('data-aw-waiting');
+    Queue::assertPushed(EditTextStep::class, 2);
+});
+
+it('brings the paid texts at whatever is pressed first after the run ended, and drops the closing question it had asked for', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    eackCall($panel, 'insert');
+    $sent = collect($panel->effects['dispatches'])->firstWhere('name', 'ai-writer-insert')['params'];
+    eackOn(fn () => $panel->dispatch('ai-writer-inserted', no: $sent['no'], done: ['title', 'excerpt', 'body'], kept: [], same: []));
+    eackCall($panel, 'goTo', 'check');
+    eackPress($panel, 'fix', 'short_sentences');
+    eackWork();
+
+    eackCall($panel, 'runStep', $panel->get('seen'), 'close')->assertSet('shown', true)->assertSet('ask', '')->assertSeeHtml('data-aw-fixes="done"');
+    expect(eackTexts()[0])->toStartWith('mới');
+});
+
 it('keeps the paid texts on the screen when they may not go in, and out of the post until they are let go', function (): void {
     eackDraft($this->user);
     $panel = eackPanel($this->user);

@@ -15808,7 +15808,7 @@
     "entries.ai_check.changed_line": "fixed: :was → :now",
     "entries.ai_check.offered_line": "new text not in use: :was → :now",
     "entries.ai_check.lost": "In the old text but no longer in the new one: :list",
-    "entries.ai_check.undo_ends": "Once a new fix starts, the texts of the one before it are gone, the new ones you have not used included.",
+    "entries.ai_check.undo_ends": "Once a new fix starts, the old texts of the fix before it can no longer be brought back, and its new texts you have not used are gone.",
     "entries.ai_check.run_running": "AI is fixing the draft…",
     "entries.ai_check.run_running_sub": "It goes on if you close the assistant, and the result is there when you open it again. If you stop, what is not written yet uses no AI words.",
     "entries.ai_check.run_stopped": "Fixing stopped",

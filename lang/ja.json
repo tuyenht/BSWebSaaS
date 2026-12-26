@@ -15808,7 +15808,7 @@
     "entries.ai_check.changed_line": "修正済み: :was → :now",
     "entries.ai_check.offered_line": "使っていない新しい文章: :was → :now",
     "entries.ai_check.lost": "元の文章にあり、新しい文章にないもの: :list",
-    "entries.ai_check.undo_ends": "新しい修正を始めると、前の修正の文章は、まだ使っていない新しい文章も含めて取り戻せなくなります。",
+    "entries.ai_check.undo_ends": "新しい修正を始めると、前の修正で置き換えた元の文章は戻せなくなり、まだ使っていない新しい文章も失われます。",
     "entries.ai_check.run_running": "AI が下書きを修正しています…",
     "entries.ai_check.run_running_sub": "アシスタントを閉じても続き、開き直すと結果を確認できます。停止すると、まだ書いていない分の AIワードは減りません。",
     "entries.ai_check.run_stopped": "修正を停止しました",
