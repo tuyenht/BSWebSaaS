@@ -1071,6 +1071,17 @@ it('lists the features every plan has by their short name, and gives a price box
     expect($feats)->toContain('w-[8.5rem] shrink-0 text-right')->not->toMatch('/class="field [^"]*w-full[^"]*w-\[8\.5rem\]/');
 });
 
+it('keeps the words beside a feature\'s switch on one line, in a table that keeps the board\'s least width on a phone', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+
+    $html = Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'feats')->html();
+    // the words may break anywhere, so without a width of their own a narrow column draws them a letter a line
+    expect($html)->toMatch('/<table class="[^"]*\bmin-w-170\b/')
+        ->and(Str::before(Str::after($html, 'wire:key="ft-'.$c['feature'].'"'), '</tr>'))
+        ->toMatch('/<span class="[^"]*\bwhitespace-nowrap\b[^"]*">'.__('admin.pricing_ft_sold_on').'</');
+});
+
 it('says of each feature every plan has whether it runs, and nothing where that is not known', function (): void {
     $staff = prStaff();
     $c = prCatalog($staff);
