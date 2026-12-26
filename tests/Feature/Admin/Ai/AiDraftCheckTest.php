@@ -475,14 +475,16 @@ it('writes nothing anew while the last part of a stopped fix may still come in, 
     $said = [];
     $this->editor->during = function () use ($draft, $run, &$said): void {
         $said['stop'] = adckOn(fn (): array => app(AiTextRuns::class)->stop($this->user, $run['ulid'], $run['run']), anew: false)['run']['jobs'][0]['coming'];
+        $said['view'] = adckOn(fn (AiDraftCheck $c): ?array => $c->view($this->user, $draft->ulid), anew: false)['fixes']['coming'];
         foreach (['start', 'rewriteRow', 'write', 'resume'] as $press) {
             $said[$press] = adckPress($this->user, $draft, $press, anew: false)['message'];
         }
     };
     adckWork();
 
-    expect($said)->toBe(['stop' => true, ...array_fill_keys(['start', 'rewriteRow', 'write', 'resume'], AiPostDrafts::sentence('editing'))]);
+    expect($said)->toBe(['stop' => true, 'view' => true, ...array_fill_keys(['start', 'rewriteRow', 'write', 'resume'], AiPostDrafts::sentence('editing'))]);
     Queue::assertNotPushed(WritePostStep::class);
+    expect(adckView($this->user, $draft)['fixes']['coming'])->toBeFalse();
     expect(adckUsed())->toBe(2 * 6)->and(adckApply($this->user, $draft))->toMatchArray(['put' => ['0', '1'], 'left' => []])
         ->and(adckPress($this->user, $draft, 'rewriteRow')['ok'])->toBeTrue();
 });

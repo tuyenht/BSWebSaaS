@@ -71,7 +71,7 @@ use Illuminate\Support\Str;
  * @phpstan-type Check array{key: string, label: string, term: string, state: string, score: int|null, was: int|null, said: string, found: list<Found>, fix: Fix, job: array{state: string, error: string, charged: int}|null, changes: list<Changed>}
  * @phpstan-type All array{keys: list<string>, most: int}
  * @phpstan-type Reading array{state: string, error: string, may_ask: bool, why: string, saw: array{ulid: string, run: int, status: string, words_charged: int}|null}
- * @phpstan-type Run array{saw: array{ulid: string, run: int, status: string, words_charged: int}, status: string, error: string, words_charged: int, to_apply: int, left: list<string>}
+ * @phpstan-type Run array{saw: array{ulid: string, run: int, status: string, words_charged: int}, status: string, error: string, words_charged: int, coming: bool, to_apply: int, left: list<string>}
  * @phpstan-type View array{ulid: string, run: int, least: int, average: float|null, low: int, criteria: list<Check>, lines: list<Check>, all: All, all_lines: All, figures: array{count: int, to_read: list<array{words: string, passage: string, row: string}>}, data: list<array{key: string, label: string}>, reading: Reading|null, fixes: Run|null, refusal: string, words_left: int}
  * @phpstan-type Read array{draft: AiPostDraft, entry: Entry|null, brief: PostBrief, outline: PostOutline, titles: list<string>, excerpt: string, source: AiTextSource, passages: list<Passage>, material: string}
  * @phpstan-type Answer array{ok: bool, code: string, run: RunView|null}
@@ -687,7 +687,8 @@ final readonly class AiDraftCheck
             return [[], null, []];
         }
         ['view' => $view, 'row' => $row] = $run;
-        $fixes = ['saw' => AiTextRuns::state($view), 'status' => $view['status'], 'error' => $view['error'], 'words_charged' => $view['words_charged'], 'to_apply' => 0, 'left' => []];
+        $fixes = ['saw' => AiTextRuns::state($view), 'status' => $view['status'], 'error' => $view['error'], 'words_charged' => $view['words_charged'],
+            'coming' => array_any($view['jobs'], static fn (array $job): bool => $job['coming']), 'to_apply' => 0, 'left' => []];
         if ($run['gone']) {
             return [[], [...$fixes, 'status' => '', 'error' => '', 'words_charged' => 0], []];
         }
