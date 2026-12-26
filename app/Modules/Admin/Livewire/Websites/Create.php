@@ -453,14 +453,15 @@ final class Create extends Component
     public function askOwner(AskForNewWebsite $asking): void
     {
         $user = auth()->user();
-        if (! $user instanceof User || ! $this->asksOwner($this->access())) {
+        if (! $user instanceof User) {
             return;
         }
+        $gate = $this->access();
         $customer = $this->customer();
-        if ($asking->owner($user, $customer['owner']) === null) {
+        if (! $this->asksOwner($gate) || $asking->owner($user, $customer['owner']) === null) {
             // the button was drawn before this changed, and goes away with this answer
             $this->dispatch('bs-toast', text: __('admin.nw.ask_not_now'), tone: 'warn');
-            $this->dispatch('nw-focus', at: '[data-nw-gate]');
+            $this->dispatch('nw-focus', at: $gate === null ? '[data-nw-focus]' : '[data-nw-gate]');
 
             return;
         }
@@ -542,7 +543,7 @@ final class Create extends Component
             }
 
             return $order === null ? ['mode' => 'over', ...$this->ended()] : ['mode' => 'order', ...self::payment($order), 'refused' => $this->refusal === PaidWebsiteRefused::WAITING, 'contact' => self::contact(),
-                'servicesSent' => $this->run !== '' && NewWebsiteServices::sent(self::text($this->run))];
+                'servicesSent' => $this->run === '' ? null : NewWebsiteServices::sent(self::text($this->run))];
         }
         if ($this->run !== '') {
             return ['mode' => 'running', 'percent' => match ($this->state) {

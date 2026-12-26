@@ -26,8 +26,8 @@ use Throwable;
  * sent takes nothing back.
  *
  * It leaves once the press is saved, so a press that is undone asks for nothing. The same services for the same
- * website are asked for once in CLAIM_HOURS, whatever the run; a run is marked once its request is on its way,
- * and that mark is what the order page speaks from.
+ * website are asked for once in CLAIM_HOURS, whatever the run. What came of it is kept with the run, for the
+ * order page to say.
  *
  * @phpstan-import-type ServiceRow from PublicPriceList
  */
@@ -63,15 +63,17 @@ final readonly class NewWebsiteServices
         return array_column(array_filter($rows, static fn (array $row): bool => in_array($row['code'], $codes, true)), 'name', 'code');
     }
 
-    /** Whether what was ticked with run $run was asked for. */
-    public static function sent(string $run): bool
+    /** Whether all that was ticked with run $run was asked for; null when nothing was, or it is not known. */
+    public static function sent(string $run): ?bool
     {
         try {
-            return Cache::has(self::key($run));
+            $unsent = Cache::get(self::key($run));
+
+            return is_array($unsent) ? $unsent === [] : null;
         } catch (Throwable $e) {
             report($e);
 
-            return false;
+            return null;
         }
     }
 
@@ -86,6 +88,7 @@ final readonly class NewWebsiteServices
         if ($codes === []) {
             return;
         }
+        $site = Cast::int(app(CurrentSite::class)->id());
         try {
             // the names as the team that reads the mail has them; in a savepoint: a read that fails here leaves
             // the request's transaction usable
@@ -93,10 +96,9 @@ final readonly class NewWebsiteServices
             if ($chosen === []) {
                 return;
             }
-            $site = Cast::int(app(CurrentSite::class)->id());
             $mail = new ServiceQuoteRequestedNotification(Cast::string($asker->name), $asker->hasNoAddress() ? '' : $asker->email, $website, $host, array_values($chosen));
         } catch (Throwable $e) {
-            self::unsent($e);
+            self::unsent($e, $run, self::claim($site, $host, $codes));
 
             return;
         }
@@ -106,39 +108,65 @@ final readonly class NewWebsiteServices
     /** @param  list<string>  $codes */
     private static function send(int $site, string $run, string $host, array $codes, ServiceQuoteRequestedNotification $mail): void
     {
+        $claim = self::claim($site, $host, $codes);
         try {
-            $sorted = $codes;
-            sort($sorted);
-            $claim = self::key(hash('sha256', $site.'|'.$host.'|'.implode(',', $sorted)));
-            $until = now()->addHours(self::CLAIM_HOURS);
-            if (Cache::add($claim, true, $until)) {
-                $sent = false;
-                try {
-                    $sent = RateLimiter::attempt('new-website-services:'.$site, Cast::int(config('support.help_requests_per_hour'), 3), static function () use ($mail): bool {
-                        Notification::route('mail', app(PlatformBrand::class)->helpMailbox())->notify($mail);
+            // held for a minute while the mail is queued, and for CLAIM_HOURS only once it is
+            if (! Cache::add($claim, 'going', now()->addMinute())) {
+                if (Cache::get($claim) === 'sent') {
+                    self::mark($run, $claim, true);
+                }
 
-                        return true;
-                    }, 3600) === true;
-                } finally {
-                    if (! $sent) {
-                        Cache::forget($claim);
-                    }
-                }
-                if (! $sent) {
-                    return;
-                }
-                rescue(static fn () => app(Tenancy::class)->enter($site, static fn () => Audit::record(self::ACTION, ['site_id' => $site, 'meta' => ['services' => $codes]])));
+                return;
             }
-            Cache::put(self::key($run), true, $until);
+            $sent = false;
+            try {
+                $sent = RateLimiter::attempt('new-website-services:'.$site, Cast::int(config('support.help_requests_per_hour'), 3), static function () use ($mail): bool {
+                    Notification::route('mail', app(PlatformBrand::class)->helpMailbox())->notify($mail);
+
+                    return true;
+                }, 3600) === true;
+            } finally {
+                if (! $sent) {
+                    Cache::forget($claim);
+                }
+            }
+            if ($sent) {
+                Cache::put($claim, 'sent', now()->addHours(self::CLAIM_HOURS));
+            } else {
+                Log::warning('A request for a quote of services was not sent: the website reached its hourly limit.', ['site_id' => $site]);
+            }
+            self::mark($run, $claim, $sent);
         } catch (Throwable $e) {
-            self::unsent($e);
+            self::unsent($e, $run, $claim);
+
+            return;
+        }
+        if ($sent) {
+            rescue(static fn () => app(Tenancy::class)->enter($site, static fn () => Audit::record(self::ACTION, ['site_id' => $site, 'meta' => ['services' => $codes]])));
         }
     }
 
-    /** The class alone: a message may carry an address. */
-    private static function unsent(Throwable $e): void
+    /** Keep with run $run what could not be asked for ([]: all of it was), until the same is asked for after all. */
+    private static function mark(string $run, string $claim, bool $sent): void
+    {
+        $unsent = Cache::get(self::key($run));
+        $unsent = array_values(array_filter(is_array($unsent) ? $unsent : [], static fn (mixed $key): bool => is_string($key) && $key !== $claim));
+        Cache::put(self::key($run), $sent ? $unsent : [...$unsent, $claim], now()->addHours(self::CLAIM_HOURS));
+    }
+
+    /** Logs the class alone: a message may carry an address. */
+    private static function unsent(Throwable $e, string $run, string $claim): void
     {
         Log::warning('A request for a quote of services was not sent.', ['exception' => $e::class]);
+        rescue(static fn () => self::mark($run, $claim, false));
+    }
+
+    /** @param  list<string>  $codes */
+    private static function claim(int $site, string $host, array $codes): string
+    {
+        sort($codes);
+
+        return self::key(hash('sha256', $site.'|'.$host.'|'.implode(',', $codes)));
     }
 
     /**
@@ -161,7 +189,7 @@ final readonly class NewWebsiteServices
         return match (true) {
             $service['recurrence'] !== 'monthly' => $said.Cast::string(__('price_page.once')),
             // a price by the piece, not a fee per month: the price list does not say it is monthly either
-            $service['from'] => $said,
+            $service['from'], $service['minimum'] !== null => $said,
             default => $said.Cast::string(__('admin.nw.svc_monthly')),
         };
     }

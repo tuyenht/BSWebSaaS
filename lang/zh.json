@@ -16159,6 +16159,7 @@
     "admin.nw.svc_line": "待报价服务：:names",
     "admin.nw.svc_line_price": "另行报价",
     "admin.nw.svc_sent": "附加服务的报价请求已发送。",
+    "admin.nw.svc_unsent": "附加服务的报价请求未能全部发送。",
     "admin.nw.ask_not_now": "目前无法发送请求。",
     "admin.nw.ask_button": "向 :owner 发送请求",
     "admin.nw.ask_toast": "新建网站的请求已发送给 :owner。",

@@ -16159,6 +16159,7 @@
     "admin.nw.svc_line": "見積もりするサービス: :names",
     "admin.nw.svc_line_price": "別途お見積もり",
     "admin.nw.svc_sent": "追加サービスの見積もり依頼を送信しました。",
+    "admin.nw.svc_unsent": "追加サービスの見積もり依頼の一部を送信できませんでした。",
     "admin.nw.ask_not_now": "現在、依頼を送信できません。",
     "admin.nw.ask_button": ":ownerさんに依頼を送る",
     "admin.nw.ask_toast": "新しいウェブサイトの作成依頼を:ownerさんに送りました。",

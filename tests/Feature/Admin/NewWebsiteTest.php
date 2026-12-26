@@ -37,6 +37,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -1384,7 +1385,7 @@ it('sends the request once the press is saved, and none of a press that was undo
     } catch (RuntimeException $e) {
         expect($e->getMessage())->toBe('the request ended in a fault');
     }
-    expect(nwQuoteMails())->toBe([])->and(NewWebsiteServices::sent($undone))->toBeFalse()->and(nwAudited(NewWebsiteServices::ACTION))->toBe([]);
+    expect(nwQuoteMails())->toBe([])->and(NewWebsiteServices::sent($undone))->toBeNull()->and(nwAudited(NewWebsiteServices::ACTION))->toBe([]);
 
     $again = nwWithServices($this->owner);
     nwIn(fn () => $again->call('press')->assertSet('refusal', ''));
@@ -1399,6 +1400,13 @@ it('sends what another copy of the page ticked too, up to the hourly limit of th
         nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
     }
     expect(nwQuoteMails())->toBe([['Viết 10 bài giới thiệu ban đầu'], ['Tên miền']])->and(nwAudited(NewWebsiteServices::ACTION))->toHaveCount(2);
+    // the last one found the limit: the order page says so, until the same is asked for after all
+    $run = $pages[2]->get('run');
+    nwWork($run);
+    nwIn(fn () => $pages[2]->call('look')->assertSet('made', true)->assertSeeHtml('data-nw-services-unsent')->assertDontSeeHtml('data-nw-services-sent'));
+    RateLimiter::clear('new-website-services:1');
+    nwIn(fn () => app(NewWebsiteServices::class)->ask($this->owner, $run, 'Chi nhánh Đà Nẵng', 'chi-nhanh-da-nang.platform.test', NW_SERVICES));
+    expect(nwQuoteMails())->toHaveCount(3)->and(NewWebsiteServices::sent($run))->toBeTrue();
 });
 
 it('keeps the order when the request cannot be queued, says nothing was sent and logs no personal data', function (): void {
@@ -1410,7 +1418,7 @@ it('keeps the order when the request cannot be queued, says nothing was sent and
     Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $words, array $context): bool => $context === ['exception' => RuntimeException::class]);
     expect(nwAudited(NewWebsiteServices::ACTION))->toBe([]);
     nwWork($page->get('run'));
-    nwIn(fn () => $page->call('look')->assertSet('made', true)->assertDontSeeHtml('data-nw-services-sent'));
+    nwIn(fn () => $page->call('look')->assertSet('made', true)->assertDontSeeHtml('data-nw-services-sent')->assertSee('Chưa gửi được hết đề nghị báo giá dịch vụ thêm.'));
 });
 
 it('keeps the order and the request when the audit row cannot be written', function (): void {
@@ -1534,6 +1542,23 @@ it('gives no button, and sends nothing for a forged call, where no request belon
     Notification::assertNotSentTo($this->owner, NewWebsiteRequestedNotification::class);
     expect(nwAudited(AskForNewWebsite::ACTION))->toBe([]);
 })->with(['ordering off', 'owner without an address', 'no owner', 'the owner without the right', 'platform staff without a role here']);
+
+it('answers a press on a button that belonged a moment ago', function (string $now, string $focus): void {
+    Notification::fake();
+    $member = blockLibraryUser(1, 'owner');
+    $page = nwOpen($member);
+    nwIn(fn () => $page->assertSeeHtml('wire:click="askOwner"'));
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => $now === 'no owner' ? null : $member->id]);
+    nwIn(fn () => $page->call('askOwner')->assertDispatched('bs-toast', text: 'Hiện chưa gửi được đề nghị.', tone: 'warn')
+        ->assertDispatched('nw-focus', at: $focus)->assertSeeHtml(trim($focus, '[]')));
+    Notification::assertNothingSent();
+})->with([['no owner', '[data-nw-gate]'], ['the member is the owner now', '[data-nw-focus]']]);
+
+it('tells a monthly price as a fee per month only when it is one', function (?int $minimum, string $price): void {
+    $service = ['code' => 'service.x', 'name' => 'Chăm sóc', 'fit' => null, 'benefits' => [], 'state' => 'sale', 'recurrence' => 'monthly', 'price' => 500000, 'from' => false,
+        'tiers' => [], 'minimum' => $minimum, 'quantity_steps' => [], 'commitment_steps' => []];
+    expect((new ReflectionMethod(NewWebsiteServices::class, 'price'))->invoke(null, $service))->toBe($price);
+})->with([[null, '500.000 ₫ · hằng tháng'], [10, '500.000 ₫']]);
 
 it('sends the owner no request in a support session, nor from the owner who may order', function (): void {
     Notification::fake();

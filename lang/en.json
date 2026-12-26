@@ -16159,6 +16159,7 @@
     "admin.nw.svc_line": "Services to quote: :names",
     "admin.nw.svc_line_price": "Quoted separately",
     "admin.nw.svc_sent": "Your request for a service quote has been sent.",
+    "admin.nw.svc_unsent": "Your request for a service quote could not be sent in full.",
     "admin.nw.ask_not_now": "The request cannot be sent right now.",
     "admin.nw.ask_button": "Send a request to :owner",
     "admin.nw.ask_toast": "Your request for a new website has been sent to :owner.",

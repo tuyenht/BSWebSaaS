@@ -8,8 +8,10 @@
 @if ($asks)
     @include('admin::livewire.websites.partials.ask', ['every' => 30000])
 @endif
-@if ($servicesSent)
+@if ($servicesSent === true)
     <x-bs-admin::alert color="info" icon="ri-mail-send" role="status" data-nw-services-sent>{{ __('admin.nw.svc_sent') }}</x-bs-admin::alert>
+@elseif ($servicesSent === false)
+    <x-bs-admin::alert color="warning" icon="ri-mail-send" role="status" data-nw-services-unsent>{{ __('admin.nw.svc_unsent') }} @if ($contact !== '')<a href="{{ $contact }}" class="font-semibold underline">{{ __('admin.nw.contact') }}</a>@endif</x-bs-admin::alert>
 @endif
 @if ($refused)
     <x-bs-admin::alert color="warning" icon="ri-time" role="status" data-nw-notice tabindex="-1"><b>{{ __('admin.nw.no_order') }}</b> {{ $asks ? __('provisioning.paid_website.waiting') : __('admin.nw.unpaid_first', ['name' => $due->name]) }}</x-bs-admin::alert>
