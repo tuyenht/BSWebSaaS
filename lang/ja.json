@@ -7086,7 +7086,7 @@
     "provisioning.paid_website.details": "ウェブサイトの名前、言語、またはデザインのコピー元が正しくありません。ご確認ください。",
     "provisioning.paid_website.address_invalid": "このウェブサイトのアドレスは使用できません。別のアドレスを選んでください。",
     "provisioning.paid_website.address_taken": "このアドレスは別のウェブサイトで使用されています。別のアドレスを選んでください。",
-    "provisioning.paid_website.plan_not_on_sale": "このプランは現在、選択した方法では購入できません。料金表を再読み込みして、選び直してください。",
+    "provisioning.paid_website.plan_not_on_sale": "このプランは現在、選択できません。料金表を再読み込みして、選び直してください。",
     "provisioning.paid_website.composition": "選択した機能の組み合わせは、現在プランとしてご利用いただけません。選択内容を確認して、もう一度ご注文ください。",
     "provisioning.paid_website.total_changed": "表示されていた金額から価格が変わったため、注文は行われていません。新しい価格を確認して、もう一度ご注文ください。",
     "provisioning.paid_website.buyer": "請求書の情報を使用できません。ご確認のうえ、もう一度お試しください。",

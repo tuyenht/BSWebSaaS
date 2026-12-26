@@ -30,6 +30,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsite;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
+use App\Modules\Shared\Sites\PaidWebsiteRun;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
@@ -1879,7 +1880,7 @@ it('goes back to the plans, the free one gone from them, when it is taken off of
         nwWork($page->get('run'));
     }
     nwIn(fn () => $page->call($pressed ? 'look' : 'press')->assertSet('refusal', PaidWebsiteRefused::PLAN_NOT_ON_SALE)->assertSet('step', 2)->assertSet('run', '')
-        ->assertSet('planCode', 'plan.biz')->assertDontSeeHtml('data-nw-plan="plan.free"')->assertSeeHtml('data-nw-notice')->assertDispatched('nw-focus', at: '[data-nw-notice]')
+        ->assertSet('planCode', 'plan.biz')->assertDontSeeHtml('data-nw-plan="plan.free"')->assertSeeHtml('data-nw-notice')->assertSee('Gói này hiện không chọn được. Hãy tải lại bảng giá và chọn lại.')->assertDispatched('nw-focus', at: '[data-nw-notice]')
         ->call('next')->assertSet('step', 3)->assertSet('quote.plan', 'plan.biz')->assertSeeHtml('data-nw-buyer'));
     Queue::assertPushed(MakePaidWebsite::class, $pressed ? 1 : 0);
 })->with(['before the press' => false, 'before anything is made' => true])->with(['announced only' => true, 'not active' => false]);
@@ -1945,3 +1946,86 @@ it('says to the starter whether the choice of a look was on the screen when none
     nwIn(fn () => $page->call('press'));
     expect($asked)->toBe($offered ? PaidWebsite::NO_LOOK : '');
 })->with(['it was' => true, 'it was not' => false]);
+
+/** The page after a trial's run that failed: its website is half made, or ($opened) open with nobody told. */
+function nwTrialFailed(User $user, bool $opened): Testable
+{
+    $page = nwAtTrial($user);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
+    nwTrialEndsBadly($page, $opened);
+
+    return $page;
+}
+
+function nwTrialEndsBadly(Testable $page, bool $opened): void
+{
+    $run = $page->get('run');
+    if ($opened) {
+        nwWork($run);
+        app(PaidWebsiteRuns::class)->move($run, PaidWebsiteRun::MAKING);
+        test()->travel(PaidWebsiteRuns::STALE_MINUTES + 1)->minutes();
+    } else {
+        $broken = false;
+        DB::listen(function (QueryExecuted $query) use (&$broken): void {
+            if (! $broken && str_starts_with($query->sql, 'insert into "site_profiles"')) {
+                $broken = true;
+                throw new RuntimeException('it breaks here');
+            }
+        });
+        expect(fn () => nwWork($run))->toThrow(RuntimeException::class);
+        Queue::pushed(MakePaidWebsite::class, fn (MakePaidWebsite $job): bool => $job->run === $run)->last()->failed(new RuntimeException('it breaks here'));
+    }
+    nwIn(fn () => $page->call('look')->assertSet('refusal', PaidWebsiteRefused::ERROR)->assertSet('run', ''));
+    expect(DB::table('sites')->where('name', 'Chi nhánh Đà Nẵng')->pluck('status')->all())->toBe([$opened ? 'active' : 'paused']);
+}
+
+/** From the step of the plans to the website that is open: the one that was there, and one trial. */
+function nwTrialToTheEnd(Testable $page): void
+{
+    $site = DB::table('sites')->where('name', 'Chi nhánh Đà Nẵng')->value('ulid');
+    nwIn(fn () => $page->assertSet('step', 2)->assertSeeHtml('data-nw-plan="plan.free"')->assertDontSeeHtml('data-nw-off=')->set('planCode', 'plan.free')
+        ->call('next')->assertSet('refusal', '')->assertSet('step', 3)->assertSeeHtml('data-nw-free')->call('press')->assertSet('refusal', ''));
+    nwWork($page->get('run'));
+    nwIn(fn () => $page->call('look')->assertSeeHtml('data-nw-mode="opened"')->assertSee('Đã tạo website «Chi nhánh Đà Nẵng»'));
+    expect(DB::table('sites')->where('tenant_id', 1)->count())->toBe(3)
+        ->and(DB::table('sites')->where('name', 'Chi nhánh Đà Nẵng')->get(['ulid', 'status'])->map(fn (stdClass $row): array => (array) $row)->all())->toBe([['ulid' => $site, 'status' => 'active']])
+        ->and(DB::table('trial_claims')->where('verified', true)->count())->toBe(1);
+}
+
+it('leads back to the trial website an earlier run left, after a step back or a reload', function (bool $opened, string $way): void {
+    $page = nwAtTrial($this->owner);
+    nwIn(fn () => $page->call('press'));
+    $run = $page->get('run');
+    nwTrialEndsBadly($page, $opened);
+    if ($way === 'reload') {
+        $page = nwOpen($this->owner, ['run' => $run]);
+        nwIn(fn () => $page->assertSet('step', 1)->assertSee('Hãy nhập lại đúng địa chỉ đã dùng lần đó')->set('address', 'chi-nhanh-da-nang')->call('next'));
+    } else {
+        nwIn(fn () => $page->assertSet('step', 3)->call('back')->assertSet('planCode', 'plan.free'));
+        if ($way === 'to the start') {
+            nwIn(fn () => $page->call('back')->assertSet('step', 1)->call('next'));
+        }
+    }
+    nwTrialToTheEnd($page);
+})->with(['half made' => false, 'open already' => true])->with(['back', 'to the start', 'reload']);
+
+it('leads back to a half made trial website after another run for it that failed', function (bool $lost): void {
+    $page = nwTrialFailed($this->owner, false);
+    nwIn(fn () => $page->assertSet('step', 3)->call('press')->assertSet('refusal', ''));
+    if ($lost) {
+        $this->travel(PaidWebsiteRuns::STALE_MINUTES + 1)->minutes();
+        nwIn(fn () => $page->call('look')->assertSet('refusal', PaidWebsiteRefused::ERROR));
+    } else {
+        nwTrialEndsBadly($page, false);
+    }
+    nwIn(fn () => $page->call('back'));
+    nwTrialToTheEnd($page);
+})->with(['lost before it began' => true, 'broken again' => false]);
+
+it('still counts the trial website of an earlier run for another address, and another free website for its own', function (bool $opened): void {
+    $page = nwTrialFailed($this->owner, $opened);
+    nwIn(fn () => $page->call('back')->assertDontSeeHtml('data-nw-off=')->call('back')->set('name', 'Chi nhánh Huế')->set('address', 'chi-nhanh-hue')->call('next')->assertSet('step', 2)
+        ->assertSeeHtml('data-nw-off="trial_used"')->set('planCode', 'plan.free')->call('next')->assertSet('step', 2)->assertSet('refusal', PaidWebsiteRefused::TRIAL_USED));
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['plan_id' => DB::table('plans')->where('key', 'free')->value('id')]);
+    nwIn(fn () => $page->call('back')->set('address', 'chi-nhanh-da-nang')->call('next')->assertSet('step', 2)->assertSeeHtml('data-nw-off="trial_used"'));
+})->with(['half made' => false, 'open already' => true]);

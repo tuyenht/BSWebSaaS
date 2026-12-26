@@ -74,8 +74,8 @@ use Throwable;
  * account owner is shown. The starter asks again whether the one picked is the customer's.
  *
  * The free plan may be picked instead, never by the page itself: no price, no invoice details, no order. Whether this
- * customer may still have it is the starter's to say (PaidWebsiteStarter::trialRefusal()), read with the second step
- * alone and asked again by the press; the website is then told as made once it is open.
+ * customer may still have it, at the address typed, is the starter's to say (PaidWebsiteStarter::trialRefusal()), read
+ * with the second step alone and asked again by the press; the website is then told as made once it is open.
  *
  * The services ticked are a request for a quote beside the order (NewWebsiteServices), never a part of it. A
  * member who may not order is offered to ask the account owner to (AskForNewWebsite).
@@ -893,7 +893,7 @@ final class Create extends Component
         }
 
         if ($this->trialOff === null) {
-            $refused = self::block(static fn (): ?string => app(PaidWebsiteStarter::class)->trialRefusal($user));
+            $refused = self::block(fn (): ?string => app(PaidWebsiteStarter::class)->trialRefusal($user, NewWebsiteAddress::host(self::text($this->address))));
             $this->trialOff = $refused === false ? PaidWebsiteRefused::TRIAL_UNCHECKED : $refused ?? '';
         }
 

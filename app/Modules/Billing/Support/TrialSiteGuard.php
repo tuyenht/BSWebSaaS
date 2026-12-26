@@ -171,7 +171,8 @@ final readonly class TrialSiteGuard
         if ($this->pastLimit($customerId, $siteId)) {
             return ['trial' => self::OVER_LIMIT, 'claim' => null];
         }
-        // before the claim: one refused for this leaves the trial of its owner unused
+        // before the claim, so none is written. The website is there all the same: paused, on the free plan, it counts
+        // as its customer's trial (hasOtherTrial()) and opens when its owner signs in to it (ResumeIdleSite)
         if ($asked && ! PublicPriceList::offersTrial()) {
             return ['trial' => self::NOT_OFFERED, 'claim' => null];
         }

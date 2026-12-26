@@ -1029,7 +1029,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $newRun = new PaidWebsiteRun((string) Str::ulid(), $state ?? PaidWebsiteRun::WAITING, $newOrder->order, $state === PaidWebsiteRun::FAILED ? PaidWebsiteRefused::ERROR : null);
         $starter->allows('start')->andReturn($newRun);
         $starter->allows('run')->andReturn($newRun);
-        $starter->allows('trialRefusal')->andReturn(null);
+        $starter->allows('trialRefusal')->with(Mockery::any(), 'chi-nhanh-da-nang.'.config('tenancy.primary_base'))->andReturn(null);
         app()->instance(PaidWebsiteStarter::class, $starter);
         $drawn = app(Tenancy::class)->enter(1, function () use ($owner, $name, $state): Testable {
             $page = Livewire::actingAs($owner->fresh() ?? $owner)->test(NewWebsitePage::class)->set('name', 'Chi nhánh Đà Nẵng')->call('next');
@@ -1046,7 +1046,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     foreach (['new-website-2-free' => null, 'new-website-2-free-used' => PaidWebsiteRefused::TRIAL_USED, 'new-website-3-free' => null, 'new-website-free-made' => null] as $name => $off) {
         $starter = Mockery::mock(PaidWebsiteStarter::class);
         $starter->allows('waiting')->andReturn(null);
-        $starter->allows('trialRefusal')->andReturn($off);
+        $starter->allows('trialRefusal')->with(Mockery::any(), 'chi-nhanh-da-nang.'.config('tenancy.primary_base'))->andReturn($off);
         $newRun = new PaidWebsiteRun((string) Str::ulid(), PaidWebsiteRun::DONE, name: 'Chi nhánh Đà Nẵng', address: 'chi-nhanh-da-nang.'.config('tenancy.primary_base'));
         $starter->allows('start')->andReturn($newRun);
         $starter->allows('run')->andReturn($newRun);

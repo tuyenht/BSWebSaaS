@@ -7086,7 +7086,7 @@
     "provisioning.paid_website.details": "Tên, ngôn ngữ hoặc website lấy giao diện chưa đúng. Hãy kiểm tra lại.",
     "provisioning.paid_website.address_invalid": "Địa chỉ website này không dùng được. Hãy chọn địa chỉ khác.",
     "provisioning.paid_website.address_taken": "Địa chỉ này đã có website khác dùng. Hãy chọn địa chỉ khác.",
-    "provisioning.paid_website.plan_not_on_sale": "Gói này hiện không mua được theo cách bạn chọn. Hãy tải lại bảng giá và chọn lại.",
+    "provisioning.paid_website.plan_not_on_sale": "Gói này hiện không chọn được. Hãy tải lại bảng giá và chọn lại.",
     "provisioning.paid_website.composition": "Các việc bạn chọn hiện không ghép được thành một gói. Hãy xem lại các việc đã chọn rồi đặt lại.",
     "provisioning.paid_website.total_changed": "Giá vừa thay đổi so với số tiền bạn đã xem, nên chưa đặt đơn nào. Hãy xem lại giá mới rồi đặt lại.",
     "provisioning.paid_website.buyer": "Thông tin xuất hoá đơn chưa dùng được. Hãy kiểm tra lại rồi thử lại.",

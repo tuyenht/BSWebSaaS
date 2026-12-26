@@ -34,7 +34,8 @@ final readonly class PaidWebsiteRuns
      * @param  string|null  $look  its name
      * @param  bool  $missed  an earlier run of this website could not copy it
      * @param  bool  $trial  it makes a free trial, with no order
-     * @param  bool  $unfinished  its website is there, and is not known to be set up
+     * @param  bool  $unfinished  its website is there, left by a trial, and is not known to be set up: kept from run to
+     *                            run, whatever kind the next one is, until whole() or one is done
      */
     public function start(string $run, string $customer, string $site, string $hostname, string $asked, string $lookFrom = '', ?string $look = null, bool $missed = false, bool $trial = false, bool $unfinished = false): void
     {
@@ -131,7 +132,7 @@ final readonly class PaidWebsiteRuns
         $this->change($run, ['state' => PaidWebsiteRun::DONE, 'order' => $order]);
     }
 
-    /** @param  bool|null  $unfinished  its website is there, and was paused before its setup was done; null: as it was known */
+    /** @param  bool|null  $unfinished  a trial's website is there, and was paused before its setup was done; null: as it was known */
     public function fail(string $run, string $reason, ?bool $unfinished = null): void
     {
         $this->change($run, ['state' => PaidWebsiteRun::FAILED, 'reason' => $reason, ...($unfinished === null ? [] : ['unfinished' => $unfinished])]);

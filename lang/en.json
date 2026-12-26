@@ -7086,7 +7086,7 @@
     "provisioning.paid_website.details": "The website's name, language or the website to copy the look from is not right. Please check them.",
     "provisioning.paid_website.address_invalid": "This website address cannot be used. Please choose another.",
     "provisioning.paid_website.address_taken": "Another website already uses this address. Please choose another.",
-    "provisioning.paid_website.plan_not_on_sale": "This plan cannot be bought the way you chose right now. Please reload the price list and choose again.",
+    "provisioning.paid_website.plan_not_on_sale": "This plan cannot be chosen right now. Please reload the price list and choose again.",
     "provisioning.paid_website.composition": "The features you chose cannot be put together as a plan right now. Please check them and order again.",
     "provisioning.paid_website.total_changed": "The price has changed from the amount you saw, so nothing was ordered. Please check the new price and order again.",
     "provisioning.paid_website.buyer": "The invoice details cannot be used. Please check them and try again.",
