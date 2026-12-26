@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai\Checks;
 
+use App\Modules\Shared\Ai\Content\FigureKind;
+use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Content\PostFigures;
 use App\Modules\Shared\Ai\Content\PostText;
 use App\Modules\Shared\Ai\Content\SeoPairLint;
@@ -39,11 +41,19 @@ final class TextChecks
     /** So many sentences in a row of one length are a rhythm. */
     public const int RHYTHM_SENTENCES = 4;
 
+    /** The fewest words, and characters in a language measured in them, of a title that names a source and no mere subject. */
+    private const array TITLE = [2, 4];
+
+    /** A claim of a certificate that names none: one stands for the other however each is put. */
+    private const string CLAIM = '/chứng (?:nhận|chỉ)|certif|認証|认证|認證/u';
+
     /**
-     * A year in an address: a part of four digits, 1990 to 2099, unless the part before it is a number of three
-     * digits or more («iso-9001-2015» is the name of a standard).
+     * A year in an address: a part of four digits, 1990 to 2099, at its start or end (two years there too), behind «nam» or beside «year».
+     * Anywhere else it is a number like any other («khoa-hoc-2000-tu-vung»); so is one before «nam» («2000 năm» is a
+     * length of time) and one behind a number of three digits or more («iso-9001-2015» is the name of a standard).
      */
-    private const string YEAR = '/(?<![^\-_])(?<!\d{3}[\-_])(199\d|20\d\d)(?![^\-_])/';
+    private const string YEAR = '/(?<![^\-_])(?<!\d{3}[\-_])(199\d|20\d\d)(?![^\-_])(?![\-_]nam(?![^\-_]))'
+        .'(?:(?=\z|[\-_](?:199\d|20\d\d)\z|[\-_]year(?![^\-_]))|(?<=\A\d{4}|(?<![^\-_])(?:nam|year)[\-_]\d{4}))/';
 
     /** @return list<CheckFinding> */
     public static function findings(CheckInput $input): array
@@ -229,7 +239,7 @@ final class TextChecks
                 continue;
             }
             $length = $follows ? $measure->length($next->text) : 0;
-            if ($length < $measure->answerLeast() || $length > $measure->paragraphMost()) {
+            if (! $measure->isAnswer($length)) {
                 $findings[] = new CheckFinding(CheckCode::SectionWithoutAnswer, $i, [$measure->unit() => $length, 'least' => $measure->answerLeast(), 'most' => $measure->paragraphMost()]);
             }
         }
@@ -279,8 +289,9 @@ final class TextChecks
 
     /**
      * The passages with a figure the customer's material does not hold, less those that name a source of the
-     * customer's by its title. Which figures they are is read by PostFigures::unsupported() from the same texts,
-     * and those a source is named for are still to be read again.
+     * customer's by its title (namesSource). Which figures they are is read by PostFigures::unsupported() from the
+     * same texts. It names every certificate and standard: one whose name stands in the material has its source.
+     * That one, and a figure a source is named for, are still to be read again.
      *
      * @return list<CheckFinding>
      */
@@ -289,10 +300,13 @@ final class TextChecks
         if ($input->material === null) {
             return [];
         }
-        $sources = array_filter(array_map(TextMeasure::plain(...), $input->sources), PlainText::hasVisible(...));
+        $sources = array_map(TextMeasure::plain(...), array_filter($input->sources, static fn (string $title): bool => self::namesSource($title, $input->language)));
+        $material = TextMeasure::plain($input->material);
         $count = [];
         foreach (PostFigures::unsupported($input->material, array_map(static fn (Passage $passage): string => $passage->text, $input->passages)) as $figure) {
-            $count[$figure->place] = ($count[$figure->place] ?? 0) + 1;
+            if (! self::isGivenName($figure, $material)) {
+                $count[$figure->place] = ($count[$figure->place] ?? 0) + 1;
+            }
         }
         ksort($count);
         foreach ($sources === [] ? [] : array_keys($count) as $passage) {
@@ -303,6 +317,25 @@ final class TextChecks
         }
 
         return array_map(static fn (int $passage, int $figures): CheckFinding => new CheckFinding(CheckCode::FigureWithoutSource, $passage, ['figures' => $figures]), array_keys($count), $count);
+    }
+
+    /** Whether the title of a link says something particular enough that a passage holding it names that source. */
+    public static function namesSource(string $title, string $language): bool
+    {
+        $measure = new TextMeasure($language);
+
+        return PlainText::hasVisible($title) && $measure->length(TextMeasure::plain($title)) >= self::TITLE[$measure->inCharacters ? 1 : 0];
+    }
+
+    /** Whether the figure is a certificate or standard whose name, or for one without a name whose claim, stands in the material, plain(). */
+    private static function isGivenName(PostFigure $figure, string $material): bool
+    {
+        if ($figure->kind !== FigureKind::Certificate && $figure->kind !== FigureKind::Standard) {
+            return false;
+        }
+        $name = TextMeasure::plain($figure->words);
+
+        return TextMeasure::times($name, $material) > 0 || (preg_match(self::CLAIM, $name) === 1 && preg_match(self::CLAIM, $material) === 1);
     }
 
     /**

@@ -96,6 +96,18 @@ final readonly class AiTextPlacing
     }
 
     /**
+     * The changes as they are asked for: those of the job $job, else all that never went into the draft. The others
+     * are not kept here, so put() names those that stand and puts none in.
+     *
+     * @param  list<Change>  $results
+     * @return list<Change>
+     */
+    public static function asked(array $results, ?string $job = null): array
+    {
+        return array_map(static fn (array $change): array => [...$change, 'kept' => $change['kept'] && ($job === null ? ! ($change['applied'] ?? false) : $change['job'] === $job)], $results);
+    }
+
+    /**
      * A draft's text with those texts of the job $job that still stand in it taken back: what $source, the text
      * the run read, holds there stands again, and a text added goes. `back`, their keys; `left`, those that
      * somebody went on with since, which stay as they are. One that is not in the text is in neither.

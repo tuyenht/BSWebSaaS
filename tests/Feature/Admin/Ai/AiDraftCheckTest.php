@@ -6,10 +6,16 @@ use App\Modules\Admin\Jobs\EditTextStep;
 use App\Modules\Admin\Models\AiPostDraft;
 use App\Modules\Admin\Support\Ai\AiDraftCheck;
 use App\Modules\Admin\Support\Ai\AiDraftForm;
+use App\Modules\Admin\Support\Ai\AiTextRuns;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\AiUsageMeter;
+use App\Modules\Shared\Ai\Checks\Passage;
+use App\Modules\Shared\Ai\Checks\PassageKind as CheckKind;
+use App\Modules\Shared\Ai\Checks\PassageRefusal;
 use App\Modules\Shared\Ai\Editing\CallVerdict;
 use App\Modules\Shared\Ai\Editing\CheckRequest;
 use App\Modules\Shared\Ai\Editing\EditedPassage;
@@ -32,6 +38,8 @@ use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Contracts\TextEditor;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -115,10 +123,10 @@ function adckOn(Closure $do, int $site = 1): mixed
     }
 }
 
-function adckSwitch(bool $on): void
+function adckSwitch(bool $on, string $key = 'ai.write_post'): void
 {
     DB::connection('pgsql_admin')->table('site_features')->upsert(
-        [['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => json_encode($on), 'created_at' => now(), 'updated_at' => now()]],
+        [['site_id' => 1, 'feature_key' => $key, 'value' => json_encode($on), 'created_at' => now(), 'updated_at' => now()]],
         ['site_id', 'feature_key'], ['value', 'updated_at'],
     );
     app()->forgetScopedInstances();
@@ -130,14 +138,14 @@ function adckSwitch(bool $on): void
  * @param  list<list<string>>|null  $rows
  * @param  list<PostLink>  $links
  */
-function adckDraft(User $user, ?array $rows = null, string $keyword = '', array $links = [], string $excerpt = 'Cách chọn khung cho nhà xưởng nhỏ, bền và vừa túi tiền.', ?int $entry = null, string $status = 'done'): AiPostDraft
+function adckDraft(User $user, ?array $rows = null, string $keyword = '', array $links = [], string $excerpt = 'Cách chọn khung cho nhà xưởng nhỏ, bền và vừa túi tiền.', ?int $entry = null, string $status = 'done', string $notes = '', string $language = 'vi'): AiPostDraft
 {
     $rows ??= [[ADCK_GOOD, adckLong(35)], [ADCK_GOOD, adckLong(41)]];
     $outline = new PostOutline(array_map(static fn (int $i): PostOutlineRow => new PostOutlineRow('Mục '.['một', 'hai', 'ba'][$i % 3], 'Câu hỏi '.['một', 'hai', 'ba'][$i % 3].'?', [], 80), array_keys($rows)));
-    $brief = new PostBrief('Chọn khung nhà xưởng', PostKind::Guide, PostAudience::cases()[0], PostTone::cases()[0], PostLength::Short, 'vi', keyword: $keyword, links: $links);
+    $brief = new PostBrief('Chọn khung nhà xưởng', PostKind::Guide, PostAudience::cases()[0], PostTone::cases()[0], PostLength::Short, $language, keyword: $keyword, notes: $notes, links: $links);
 
-    return app(Tenancy::class)->enter(1, function () use ($user, $rows, $outline, $brief, $excerpt, $entry, $status): AiPostDraft {
-        $draft = new AiPostDraft(['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $user->id, 'entry_id' => $entry, 'locale' => 'vi']);
+    return app(Tenancy::class)->enter(1, function () use ($user, $rows, $outline, $brief, $excerpt, $entry, $status, $language): AiPostDraft {
+        $draft = new AiPostDraft(['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $user->id, 'entry_id' => $entry, 'locale' => $language]);
         $draft->put([
             'status' => $status, 'step' => 'finish', 'run' => 1, 'words_charged' => 0, 'brief' => $brief->toStorage(), 'outline' => $outline->toStorage(),
             'outline_written' => ['outline' => $outline->toStorage(), 'to_read' => []],
@@ -222,6 +230,25 @@ function adckType(AiPostDraft $draft, int $row, int $block, string $text): void
     $stored = json_decode((string) $table->clone()->value('sections'), true);
     $stored[$row]['blocks'][$block]['text'] = $text;
     $table->update(['sections' => json_encode($stored)]);
+}
+
+/** Put other paragraphs in the place of all of row $row, as the panel does when it writes that row anew. @param  list<string>  $texts */
+function adckRewriteRow(AiPostDraft $draft, int $row, array $texts): void
+{
+    $table = DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id);
+    $stored = json_decode((string) $table->clone()->value('sections'), true);
+    $stored[$row] = (new WrittenSection(array_map(static fn (string $text): PostBlock => new PostBlock(PostBlockKind::Paragraph, text: $text), $texts)))->toStorage();
+    $table->update(['sections' => json_encode($stored), 'run' => DB::raw('run + 1')]);
+}
+
+/** File the post in a category of section $key. */
+function adckFile(int $entry, string $key): void
+{
+    app(Tenancy::class)->enter(1, function () use ($entry, $key): void {
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        ContentSection::query()->create(['key' => $key, 'label' => 'Mục', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+        Entry::query()->findOrFail($entry)->assignCategories([$category->id]);
+    });
 }
 
 function adckUsed(): int
@@ -479,7 +506,8 @@ it('is one person\'s on one website, and of a finished draft alone', function ()
             ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($user, $draft->ulid, ['short_sentences'], 9999), $site)['code'])->toBe('gone')
             ->and(adckOn(fn (AiDraftCheck $c): array => $c->ask($user, $draft->ulid), $site)['code'])->toBe('gone')
             ->and(adckOn(fn (AiDraftCheck $c): array => $c->apply($user, $draft->ulid, $saw), $site)['code'])->toBe('gone')
-            ->and(adckOn(fn (AiDraftCheck $c): array => $c->undo($user, $draft->ulid, $saw, 'short_sentences'), $site)['code'])->toBe('gone');
+            ->and(adckOn(fn (AiDraftCheck $c): array => $c->undo($user, $draft->ulid, $saw, 'short_sentences'), $site)['code'])->toBe('gone')
+            ->and(adckOn(fn (AiDraftCheck $c): array => $c->tidy($user, $draft->ulid, 1, AiDraftCheck::DESCRIPTION), $site)['code'])->toBe('gone');
     }
     expect(adckTexts($draft)[0][1])->toBe(adckLong(35));
     DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['finish' => null]);
@@ -535,4 +563,178 @@ it('reads as much from the database for a long draft with a run as for a short o
 
     expect(count($after))->toBeLessThanOrEqual(count($before))
         ->and($of($after, 'ai_text_runs'))->toBe(1)->and($of($after, 'ai_post_drafts'))->toBe(1)->and($of($few, 'ai_text_runs'))->toBe(1);
+});
+
+it('puts a text in once unasked, and again only when its own fix is asked for', function (): void {
+    $draft = adckDraft($this->user, [['Ngắn quá.'], ['Cũng ngắn.']]);
+    adckStart($this->user, $draft, ['short_answer'], 9999);
+    adckWork();
+    expect(adckApply($this->user, $draft)['put'])->toBe(['0', '1']);
+    adckRewriteRow($draft, 0, ['Viết lại cả mục này.']);
+
+    expect(adckView($this->user, $draft)['fixes'])->toMatchArray(['to_apply' => 0, 'left' => []])
+        ->and(adckApply($this->user, $draft))->toMatchArray(['ok' => true, 'put' => [], 'there' => ['1'], 'left' => []])
+        ->and(adckTexts($draft)[0])->toBe(['Viết lại cả mục này.'])
+        ->and(adckApply($this->user, $draft, 'short_answer'))->toMatchArray(['ok' => true, 'put' => ['0'], 'there' => ['1']])
+        ->and(adckTexts($draft)[0])->toBe(['mới1', 'Viết lại cả mục này.'])->and(adckUsed())->toBe(2 * 6);
+
+    // nothing waits to be put in, so the next fix may start
+    adckRewriteRow($draft, 0, ['Lại viết khác đi.']);
+    expect(adckStart($this->user, $draft, ['short_answer'], 9999)['ok'])->toBeTrue();
+});
+
+it('reads a run stored without the mark as one whose texts never went in', function (): void {
+    $draft = adckDraft($this->user, [['Ngắn quá.'], ['Cũng ngắn.']]);
+    adckStart($this->user, $draft, ['short_answer'], 9999);
+    adckWork();
+    adckApply($this->user, $draft);
+    $runs = DB::connection('pgsql_admin')->table('ai_text_runs')->where('kind', 'edit');
+    $results = json_decode((string) $runs->clone()->value('results'), true);
+    expect(array_column($results, 'applied'))->toBe([true, true]);
+    $runs->update(['results' => json_encode(array_map(static fn (array $one): array => array_diff_key($one, ['applied' => true]), $results))]);
+    adckRewriteRow($draft, 0, ['Viết lại cả mục này.']);
+
+    expect(adckView($this->user, $draft)['fixes']['to_apply'])->toBe(1);
+});
+
+it('starts nothing when the draft moved on after it was read', function (): void {
+    $draft = adckDraft($this->user);
+    $view = adckView($this->user, $draft);
+    $moved = false;
+    DB::listen(static function ($query) use ($draft, &$moved): void {
+        if (! $moved && str_contains($query->sql, 'pg_advisory_xact_lock')) {
+            $moved = true;
+            adckRewriteRow($draft, 0, ['Chữ vừa đổi ở nơi khác.']);
+        }
+    });
+
+    expect(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, $view['all']['keys'], $view['all']['most']))['code'])->toBe('changed')
+        ->and($moved)->toBeTrue()->and(DB::connection('pgsql_admin')->table('ai_text_runs')->count())->toBe(0);
+});
+
+it('takes no point for a certificate the customer named, and still lists it to be read again', function (): void {
+    $view = adckView($this->user, adckDraft($this->user, [[ADCK_GOOD, 'Xưởng đạt ISO 9001:2015 từ lâu.']], notes: 'Xưởng chúng tôi đạt ISO 9001:2015.'));
+
+    expect(adckOne($view, 'trust')['score'])->toBe(10)->and(adckOne($view, 'fact')['score'])->toBe(10)
+        ->and($view['figures']['to_read'])->toHaveCount(1)->and($view['figures']['to_read'][0]['words'])->toContain('ISO 9001:2015');
+});
+
+it('offers no paid fix for a long paragraph of short sentences, and says who splits it', function (): void {
+    $draft = adckDraft($this->user, [[ADCK_GOOD, implode(' ', array_fill(0, 9, adckLong(9)))]]);
+    $view = adckView($this->user, $draft);
+
+    expect(adckOne($view, 'sentences', 'lines'))->toMatchArray(['state' => 'low'])->fix->toMatchArray(['by' => 'none', 'key' => ''])->said->toContain('Bạn tự tách đoạn')
+        ->and($view['all_lines']['keys'])->not->toContain('short_sentences')
+        ->and(adckStart($this->user, $draft, ['short_sentences'], 9999)['code'])->toBe('changed');
+});
+
+it('names no source by a title that is a mere subject, and sells no fix with it', function (): void {
+    $of = fn (string $title): array => adckOne(adckView($this->user, adckDraft($this->user, [[ADCK_GOOD, 'Kho rộng 734 mét.']], links: [new PostLink('https://example.com/a', $title)], entry: adckEntry())), 'trust');
+
+    expect($of('Kho'))->toMatchArray(['score' => 8])->fix->toMatchArray(['by' => 'none'])
+        ->and($of('Báo cáo kho bãi'))->toMatchArray(['score' => 8])->fix->toMatchArray(['by' => 'ai', 'key' => 'name_source']);
+});
+
+it('offers code only where code can put the line right', function (): void {
+    $draft = adckDraft($this->user, excerpt: '');
+    $view = adckView($this->user, $draft, new AiDraftForm(address: '2026'));
+
+    expect(adckOne($view, 'address', 'lines'))->toMatchArray(['state' => 'low'])->fix->toMatchArray(['by' => 'none', 'why' => ''])
+        ->and(adckOne($view, 'seo_description', 'lines'))->toMatchArray(['state' => 'low'])->fix->toMatchArray(['by' => 'suggest'])
+        ->and(adckOne(adckView($this->user, $draft, new AiDraftForm(address: 'khoa-hoc-2000-tu-vung')), 'address', 'lines')['state'])->toBe('ok');
+});
+
+it('charges a longer section and a named source for the words stored, up to the price shown', function (): void {
+    $draft = adckDraft($this->user, [[ADCK_GOOD, 'Kho rộng 734 mét.']], links: [new PostLink('https://example.com/a', 'Báo cáo kho bãi')]);
+    $view = adckView($this->user, $draft);
+    $longer = adckOne($view, 'depth', 'lines')['fix'];
+    $source = adckOne($view, 'trust')['fix'];
+    // the words wanted for the whole text less those of its heading, which stays; the words of the one passage
+    expect($longer)->toMatchArray(['key' => 'longer', 'most' => (PostKind::Guide->words(PostLength::Short) - 2) * 6])
+        ->and($source)->toMatchArray(['key' => 'name_source', 'most' => 4 * 6]);
+
+    $this->editor->answer = static fn (): string => 'Theo Báo cáo kho bãi, kho rộng 734 mét.';
+    expect(adckStart($this->user, $draft, ['name_source'], $source['most'])['ok'])->toBeTrue();
+    adckWork();
+    adckApply($this->user, $draft);
+    expect(adckUsed())->toBe(4 * 6)
+        ->and(adckOne(adckView($this->user, $draft), 'trust'))->toMatchArray(['score' => 10, 'was' => 8, 'state' => 'fixed']);
+
+    $this->editor->answer = null;
+    $most = adckOne(adckView($this->user, $draft), 'depth', 'lines')['fix']['most'];
+    expect(adckStart($this->user, $draft, ['longer'], $most)['ok'])->toBeTrue();
+    adckWork();
+    expect(adckUsed())->toBe(4 * 6 + 2 * 6)->and(adckView($this->user, $draft)['fixes'])->toMatchArray(['words_charged' => 12, 'to_apply' => 2]);
+});
+
+it('measures a Japanese and a Chinese draft in characters, and praises only what was read', function (string $language, string $sign): void {
+    $view = adckView($this->user, adckDraft($this->user, [[str_repeat($sign, 60).'。', str_repeat($sign, 90).'。'], [str_repeat($sign, 10).'。']], language: $language));
+
+    expect(adckOne($view, 'read')['found'][0]['numbers'])->toMatchArray(['characters' => 90, 'most' => 80])->and(adckOne($view, 'read')['said'])->toContain('90 ký tự')
+        ->and(adckOne($view, 'cite')['found'])->toHaveCount(1)->and(adckOne($view, 'cite')['fix']['tip'])->toContain('50–160 ký tự')
+        ->and(adckOne($view, 'depth', 'lines')['said'])->toContain('ký tự')->not->toContain(' từ')
+        ->and(adckOne($view, 'aivoice')['said'])->not->toContain('sáo ngữ');
+})->with([['ja', 'の'], ['zh', '的']]);
+
+it('asks at every door who may and whether the post takes a text now', function (string $change, string $code): void {
+    $entry = adckEntry();
+    if ($change === 'section') {
+        config(['tenancy.writes_by_plan' => true]);
+        adckSwitch(true, 'sections.news');
+        adckFile($entry, 'news');
+    }
+    $draft = adckDraft($this->user, excerpt: trim(str_repeat('Khung bền và nhẹ cho nhà xưởng nhỏ. ', 7)), entry: $entry);
+    expect(adckStart($this->user, $draft)['ok'])->toBeTrue();
+    adckWork();
+    adckApply($this->user, $draft);
+    $view = adckView($this->user, $draft);
+    $saw = $view['fixes']['saw'];
+    $admin = DB::connection('pgsql_admin');
+    match ($change) {
+        'right' => $admin->table('model_has_roles')->where('model_id', $this->user->id)->delete(),
+        'section' => adckSwitch(false, 'sections.news'),
+        'schedule' => $admin->table('entries')->where('id', $entry)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]),
+        'lock' => (function () use ($admin, $entry): void {
+            adckFile($entry, 'posts');
+            $admin->table('entries')->where('id', $entry)->update(['status' => 'published', 'published_at' => now()->subHour()]);
+            app(Tenancy::class)->enter(1, function () use ($entry): void {
+                app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+                EntryDraft::query()->create(['entry_id' => $entry, 'workflow_state' => 'pending', 'content' => ['v' => 1, 'locales' => ['vi' => ['title' => 'Bản sửa']]]]);
+            });
+        })(),
+    };
+    app(TeamContext::class)->forget();
+    $user = $this->user->fresh();
+    $sees = $change !== 'right';
+
+    // the check and one's own old text stay the person's while they may edit the post; a new text needs more
+    expect(adckView($user, $draft)['refusal'] ?? null)->toBe($sees ? $code : null)
+        ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($user, $draft->ulid, ['short_sentences'], 9999, $saw))['ok'])->toBeFalse()
+        ->and(adckOn(fn (AiDraftCheck $c): array => $c->ask($user, $draft->ulid))['code'])->toBe($code)
+        ->and(adckOn(fn (AiDraftCheck $c): array => $c->tidy($user, $draft->ulid, $view['run'], AiDraftCheck::DESCRIPTION))['code'])->toBe($code)
+        ->and(adckOn(fn (AiDraftCheck $c): array => $c->apply($user, $draft->ulid, $saw))['code'])->toBe($code)
+        ->and(adckOn(fn (AiDraftCheck $c): array => $c->undo($user, $draft->ulid, $saw, 'short_sentences')))->toMatchArray($sees ? ['ok' => true, 'put' => ['0', '1']] : ['ok' => false, 'code' => $code])
+        ->and($this->editor->checks)->toBe(0);
+})->with([['right', 'right'], ['section', 'section'], ['schedule', 'scheduled_later'], ['lock', 'change_locked']]);
+
+it('has a sentence in every language for every code an answer or a view holds', function (string $language): void {
+    app()->setLocale($language);
+    $rights = ['off', 'site', 'plan', 'right', 'legal', 'section', 'language', 'room', 'change_locked', 'approved_later', 'scheduled_later'];
+    foreach ([...AiDraftCheck::CODES, ...AiTextRuns::CODES, ...$rights, ...array_column(PassageRefusal::cases(), 'value')] as $code) {
+        expect(adckOn(fn (): string => AiDraftCheck::sentence($code)))->not->toBe('')->not->toMatch('/\bentries\.|err_/', $code);
+    }
+    expect(AiDraftCheck::sentence(''))->toBe('');
+})->with(['vi', 'en', 'ja', 'zh']);
+
+it('calls a text too long only when it is, and any other fault by its own name', function (): void {
+    $of = static fn (int $passages, string $question = 'Chọn thép nào?', string $language = 'vi'): ?string => AiTextRuns::checkFault(
+        array_map(static fn (int $i): Passage => new Passage("0.{$i}", "m{$i}", CheckKind::Paragraph, 'Kho bền.'), range(0, $passages - 1)), ['questions' => [$question], 'material' => ''], $language);
+    expect($of(2))->toBeNull()->and($of(2, str_repeat('a', 5000)))->toBe('refused')->and($of(2, language: 'x!'))->toBe('refused');
+    config(['bs-ai.check.limits.passages' => 3]);
+    expect($of(4))->toBe('too_long');
+    config(['bs-ai.check.limits.passages' => 200, 'bs-ai.check.limits.characters' => 10]);
+    $draft = adckDraft($this->user);
+
+    expect($of(2))->toBe('too_long')->and(adckView($this->user, $draft)['reading'])->toMatchArray(['state' => 'too_long', 'may_ask' => false])
+        ->and(adckAsk($this->user, $draft)['code'])->toBe('too_long');
 });

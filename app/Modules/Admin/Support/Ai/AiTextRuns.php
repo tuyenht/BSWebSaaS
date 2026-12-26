@@ -14,6 +14,7 @@ use App\Modules\Shared\Ai\Checks\Passage;
 use App\Modules\Shared\Ai\Editing\CheckRequest;
 use App\Modules\Shared\Ai\Editing\EditInstruction;
 use App\Modules\Shared\Ai\Editing\EditLimits;
+use App\Modules\Shared\Ai\Editing\EditRequestFault;
 use App\Modules\Shared\Ai\Editing\EditText;
 use App\Modules\Shared\Ai\Writing\PostStorageException;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -122,13 +123,13 @@ final readonly class AiTextRuns
     /**
      * Start the jobs on the text as the form holds it now. The run takes the place of the text's run before it:
      * $saw is the state() the person has before them (null: they saw none), so texts paid for are never cleared
-     * unseen.
+     * unseen. $draftRun: the run of the draft $source was read at; one that moved on since answers `changed`.
      *
      * @param  list<AiTextJob>  $jobs
      * @param  mixed  $saw  as the browser sends it
      * @return Result
      */
-    public function start(User $user, AiTextSubject $subject, AiTextSource $source, array $jobs, mixed $saw = null): array
+    public function start(User $user, AiTextSubject $subject, AiTextSource $source, array $jobs, mixed $saw = null, ?int $draftRun = null): array
     {
         $why = $this->refusal($user, $subject);
         if ($why !== null) {
@@ -144,7 +145,7 @@ final readonly class AiTextRuns
             $stored[] = ['key' => $key, 'ask' => $jobs[$i]->toStorage(), 'parts' => array_map(self::waiting(...), $plan['parts']), 'too_long' => self::placesOf($passages, $plan['too_long'])];
         }
 
-        return $stored === [] ? self::refuse('nothing') : $this->begin($user, $subject, AiTextRun::EDIT, $source, $stored, $saw);
+        return $stored === [] ? self::refuse('nothing') : $this->begin($user, $subject, AiTextRun::EDIT, $source, $stored, $saw, $draftRun);
     }
 
     /**
@@ -163,8 +164,9 @@ final readonly class AiTextRuns
             return self::refuse($why);
         }
         $ask = ['questions' => $questions, 'material' => $material];
-        if (self::checkRequest($source->passages($this->passages), $ask, $subject->locale)->fault(EditLimits::configured(AiTask::Check)) !== null) {
-            return self::refuse('refused');
+        $why = self::checkFault($source->passages($this->passages), $ask, $subject->locale);
+        if ($why !== null) {
+            return self::refuse($why);
         }
         $part = self::waiting(['read' => [], 'change' => [], 'words' => 0, 'held' => 0]);
 
@@ -317,8 +319,10 @@ final readonly class AiTextRuns
     }
 
     /**
-     * The draft's text $now with the kept texts of its run put in, or, with $kept false, those of the job $job taken
-     * back where they still stand. A job named is marked kept or given back, whatever becomes of each text. `put`,
+     * The draft's text $now with the kept texts of its run put in that never went in before, or those of the job $job
+     * alone, once more too; with $kept false, those of $job taken back where they still stand. A text that went in is
+     * marked so: the draft may be written anew above or below it, and only the person asks for it again. A job named
+     * is marked kept or given back, whatever becomes of each text. `put`,
      * the keys of the changes made; `there`, those the text holds already; `left`, those not touched because their
      * passage was changed since, or for another reason (as take()). The rows are the caller's to store, in the same
      * transaction and under the draft's own lock: the run's row is locked here, behind it.
@@ -351,14 +355,19 @@ final readonly class AiTextRuns
 
             return $no('unreadable');
         }
+        $placing = AiTextPlacing::of($this->passages, $source, $now);
+        $done = $kept ? $placing->put(AiTextPlacing::asked($results, $job)) : $placing->giveBack($source, $results, (string) $job);
+        if (isset($done['put'])) {
+            foreach ([...$done['put'], ...$done['there']] as $key) {
+                $results[(int) $key]['applied'] = true;
+            }
+        }
         if ($results !== $row->results) {
             $row->put(['results' => $results]);
         }
-        $placing = AiTextPlacing::of($this->passages, $source, $now);
-        if ($kept) {
-            return ['ok' => true, 'code' => '', ...$placing->put($results)];
+        if (isset($done['put'])) {
+            return ['ok' => true, 'code' => '', ...$done];
         }
-        $done = $placing->giveBack($source, $results, (string) $job);
 
         return ['ok' => true, 'code' => '', 'source' => $done['source'], 'put' => $done['back'], 'there' => [], 'left' => array_map(static fn (string $key): array => ['key' => $key, 'why' => 'changed'], $done['left'])];
     }
@@ -423,18 +432,39 @@ final readonly class AiTextRuns
     }
 
     /**
+     * Why the question cannot be asked of the text: `too_long` for one call, `refused` for any other fault; null when
+     * it can.
+     *
+     * @param  list<Passage>  $passages
+     * @param  array<string, mixed>  $ask
+     */
+    public static function checkFault(array $passages, array $ask, string $locale): ?string
+    {
+        $limits = EditLimits::configured(AiTask::Check);
+        $request = self::checkRequest($passages, $ask, $locale);
+        $fault = $request->fault($limits);
+
+        return match (true) {
+            $fault === null => null,
+            $fault === EditRequestFault::TooLong, $fault === EditRequestFault::Passages && count($request->passages) > $limits->passages => 'too_long',
+            default => 'refused',
+        };
+    }
+
+    /**
      * @param  list<Job>  $jobs
      * @return Result
      */
-    private function begin(User $user, AiTextSubject $subject, string $kind, AiTextSource $source, array $jobs, mixed $saw): array
+    private function begin(User $user, AiTextSubject $subject, string $kind, AiTextSource $source, array $jobs, mixed $saw, ?int $draftRun = null): array
     {
         $text = $source->toStorage();
         if (! AiPostDrafts::storable([$text, $jobs])) {
             return self::refuse('refused');
         }
 
-        return $this->alone($user, function () use ($user, $subject, $kind, $text, $jobs, $saw): array {
-            if (! self::keepsDraft($subject)) {
+        return $this->alone($user, function () use ($user, $subject, $kind, $text, $jobs, $saw, $draftRun): array {
+            // keepsDraft() locks the draft: its run is read behind that lock
+            if (! self::keepsDraft($subject) || ($draftRun !== null && AiPostDraft::query()->whereKey($subject->draftId)->value('run') !== $draftRun)) {
                 return self::refuse('changed');
             }
             $row = $this->find($user, $subject, $kind, lock: true);

@@ -181,3 +181,28 @@ it('takes the texts of one job back, only where they still stand', function (): 
         // nothing went in, so nothing is there to go
         ->and(atlBack($read, $read, $changes, 'polish'))->toBe(['texts' => $read, 'back' => [], 'left' => []]);
 });
+
+it('puts in unasked only what never went in, and with a job named that job alone', function (): void {
+    $read = ['mở', 'hai'];
+    $changes = [[...atlChange($read, 0, 'mở mới'), 'applied' => true], atlChange($read, 1, 'lời kết', 'outro')];
+
+    expect(atlPut($read, $read, AiTextPlacing::asked($changes)))->toBe(['texts' => ['mở', 'hai', 'lời kết'], 'put' => ['1'], 'there' => [], 'left' => []])
+        ->and(atlPut($read, $read, AiTextPlacing::asked($changes, 'polish')))->toBe(['texts' => ['mở mới', 'hai'], 'put' => ['0'], 'there' => [], 'left' => []])
+        // one that stands is told whether it is asked for or not, and one written over is no text left out
+        ->and(atlPut($read, ['mở mới', 'hai'], AiTextPlacing::asked($changes))['there'])->toBe(['0'])
+        ->and(atlPut($read, ['chữ khác', 'hai'], AiTextPlacing::asked($changes))['left'])->toBe([]);
+});
+
+it('puts a new heading and a new list in and gives the old ones back', function (): void {
+    $form = AiTextSource::draft([['heading' => 'Mục cũ', 'blocks' => [new PostBlock(PostBlockKind::Paragraph, text: 'mở'), new PostBlock(PostBlockKind::Checklist, items: ['một', 'hai'])]]]);
+    $passages = DraftPassages::read($form->rows);
+    $of = static fn (int $at, string $now): array => ['job' => 'keyword', 'action' => 'replace', 'place' => $passages[$at]->place, 'mark' => $passages[$at]->mark, 'text' => $now, 'markup' => false,
+        'heading' => $at === 0, 'was' => $passages[$at]->text, 'now' => $now, 'words' => 1, 'to_read' => [], 'lost' => [], 'kept' => true];
+    $changes = [$of(0, 'Mục mới'), $of(2, "một mới\nhai mới")];
+    $reader = (new ReflectionClass(EntryPassages::class))->newInstanceWithoutConstructor();
+    $in = AiTextPlacing::of($reader, $form, $form)->put($changes);
+    $out = AiTextPlacing::of($reader, $form, $in['source'])->giveBack($form, $changes, 'keyword');
+
+    expect($in['put'])->toBe(['0', '1'])->and($in['source']->rows[0]['heading'])->toBe('Mục mới')->and($in['source']->rows[0]['blocks'][1]->items)->toBe(['một mới', 'hai mới'])
+        ->and($out['back'])->toBe(['0', '1'])->and($out['source']->toStorage())->toBe($form->toStorage());
+});

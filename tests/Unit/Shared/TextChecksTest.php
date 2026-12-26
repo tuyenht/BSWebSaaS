@@ -153,6 +153,12 @@ it('finds a long address and a year in one', function (string $address, array $f
     'a product code' => ['may-cnc-x2026', []],
     'a longer number' => ['don-hang-20261', []],
     'before the years' => ['tu-1975', []],
+    'a number of things' => ['khoa-hoc-2000-tu-vung', []],
+    'a length of time' => ['2000-nam-lich-su', []],
+    'a year behind its word' => ['bang-gia-nam-2026-moi', [new CheckFinding(CheckCode::AddressHoldsYear, null, ['year' => 2026])]],
+    'a year before its word' => ['the-2026-year-in-steel', [new CheckFinding(CheckCode::AddressHoldsYear, null, ['year' => 2026])]],
+    'a word that only ends like it' => ['cong-ty-vietnam-2026-moi', []],
+    'a year at the start' => ['2026-bang-gia', [new CheckFinding(CheckCode::AddressHoldsYear, null, ['year' => 2026])]],
 ]);
 
 it('counts the links to the same website', function (): void {
@@ -352,7 +358,9 @@ it('takes the years out of an address and cuts it between two words', function (
         ->and(checkFound(new CheckInput('vi', [], address: $short === '' ? null : $short), CheckCode::AddressTooLong, CheckCode::AddressHoldsYear))->toBe([]);
 })->with([
     'nothing against it' => ['gia-thep-hop', 'gia-thep-hop'],
-    'a year in it' => ['gia-2026-thep-hop', 'gia-thep-hop'],
+    'a year at its start' => ['2026-gia-thep-hop', 'gia-thep-hop'],
+    'a year behind its word' => ['gia-nam-2026-thep-hop', 'gia-nam-thep-hop'],
+    'a number in the middle' => ['khoa-hoc-2000-tu-vung', 'khoa-hoc-2000-tu-vung'],
     'two years' => ['gia-thep-2024-2025', 'gia-thep'],
     'a standard keeps its number' => ['iso-9001-2015', 'iso-9001-2015'],
     'too long' => ['kinh-nghiem-chon-thep-hop-cho-nha-xuong-nho-va-vua', 'kinh-nghiem-chon-thep-hop-cho-nha-xuong-nho'],
@@ -363,8 +371,28 @@ it('takes the years out of an address and cuts it between two words', function (
 it('takes a figure for sourced where its own passage names a link of the customer by its title', function (): void {
     $found = static fn (array $sources): array => array_column(checkFound(new CheckInput('vi', [checkPassage('Theo Báo Cáo Kho Bãi, kho rộng 734 mét.'), checkPassage('Mái dài 52 mét.')], material: 'Kho.', sources: $sources), CheckCode::FigureWithoutSource), 'passage');
 
-    expect($found([]))->toBe([0, 1])->and($found(['Báo cáo kho bãi']))->toBe([1])->and($found(['Báo cáo', ' ']))->toBe([1])->and($found(['Bảng giá']))->toBe([0, 1]);
+    expect($found([]))->toBe([0, 1])->and($found(['Báo cáo kho bãi']))->toBe([1])->and($found(['Báo cáo', ' ']))->toBe([1])->and($found(['Bảng giá']))->toBe([0, 1])
+        // a mere subject names no source, and half a word is no word
+        ->and($found(['Kho']))->toBe([0, 1])->and($found(['cáo kho bã']))->toBe([0, 1]);
 });
+
+it('tells the title of a source from a mere subject', function (string $title, string $language, bool $names): void {
+    expect(TextChecks::namesSource($title, $language))->toBe($names);
+})->with([['Kho', 'vi', false], [' ', 'vi', false], ['Báo cáo', 'vi', true], ['倉庫', 'ja', false], ['倉庫白書2025', 'ja', true], ['仓库', 'zh', false], ['仓储报告', 'zh', true]]);
+
+it('does not ask for the source of a certificate the customer named', function (string $material, string $text, bool $asks): void {
+    $found = checkFound(new CheckInput('vi', [checkPassage($text)], material: $material), CheckCode::FigureWithoutSource);
+
+    expect($found !== [])->toBe($asks);
+})->with([
+    'the same' => ['Xưởng chúng tôi đạt ISO 9001:2015.', 'Xưởng đạt ISO 9001:2015 từ lâu.', false],
+    'claimed in other words' => ['Có giấy chứng nhận HACCP.', 'Xưởng đã được chứng nhận HACCP.', false],
+    'another edition' => ['Xưởng đạt ISO 9001:2008.', 'Xưởng đạt ISO 9001:2015.', true],
+    'one more than was named' => ['Xưởng đạt ISO 9001:2015.', 'Xưởng đạt ISO 9001:2015 và ISO 14001.', true],
+    'none named' => ['Xưởng cơ khí.', 'Xưởng đã được chứng nhận.', true],
+    'a product code' => ['Thép SUS304.', 'Dùng thép SUS304.', false],
+    'a figure beside it' => ['Xưởng đạt ISO 9001:2015.', 'Xưởng đạt ISO 9001:2015, rộng 734 mét.', true],
+]);
 
 it('gives a criterion no score by code when only the model reads it', function (): void {
     expect(CheckScore::byCriterion([]))->not->toHaveKeys(['intent', 'struct'])

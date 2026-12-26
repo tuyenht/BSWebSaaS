@@ -20,6 +20,7 @@ use App\Modules\Shared\Ai\Checks\CheckInput;
 use App\Modules\Shared\Ai\Checks\CheckScore;
 use App\Modules\Shared\Ai\Checks\Passage;
 use App\Modules\Shared\Ai\Checks\PassageKind;
+use App\Modules\Shared\Ai\Checks\StockPhrases;
 use App\Modules\Shared\Ai\Checks\TextChecks;
 use App\Modules\Shared\Ai\Checks\TextMeasure;
 use App\Modules\Shared\Ai\Content\PostFigure;
@@ -27,6 +28,7 @@ use App\Modules\Shared\Ai\Content\PostFigures;
 use App\Modules\Shared\Ai\Content\PostText;
 use App\Modules\Shared\Ai\Content\SeoPairLint;
 use App\Modules\Shared\Ai\Content\SeoTextCutter;
+use App\Modules\Shared\Ai\Content\TranslationRules;
 use App\Modules\Shared\Ai\Editing\CallVerdict;
 use App\Modules\Shared\Ai\Editing\EditInstruction;
 use App\Modules\Shared\Ai\Editing\EditLimits;
@@ -54,7 +56,8 @@ use Illuminate\Support\Str;
  *  - A fix by AI is a job of a run over the draft (AiTextRuns): held, charged and refused there. The key of a fix is
  *    that of its job (EditInstruction), so a line and a criterion that need the same work name one fix. A passage is
  *    written anew by one job of a run, the first that names it; what the others found there is found again after.
- *  - A run's texts go into the draft by apply(), and out again by undo(). Neither charges or gives back a word.
+ *  - A run's texts go into the draft by apply(), and out again by undo(). Neither charges or gives back a word. One
+ *    that went in once goes in again only when its own fix is asked for: the draft may have been written anew since.
  *  - Whose: a person's own draft only, by its ulid; any other is answered as one that is not there (null, `gone`).
  *  - View holds raw strings of the customer and of the AI: whoever prints them escapes them.
  *
@@ -79,8 +82,16 @@ final readonly class AiDraftCheck
     /** A criterion below this score is not reached. */
     public const int LEAST = 9;
 
-    /** Codes of an answer beside those of AiTextRuns: the draft is not written to its end; the texts of the last run are not in the draft yet; the price is no longer the one the person saw. */
-    public const array CODES = ['unfinished', 'unapplied', 'price', 'gone'];
+    /**
+     * The codes with a sentence of their own here, whoever answers them; any other is one of AiTextOffer::sentence. Of
+     * this class alone: the draft is not written to its end, the texts of the last run are not in the draft yet, the
+     * price is no longer the one the person saw, there is no such draft, the post's address may be known already. The
+     * last eight are why a text was not put in (PassageRefusal).
+     */
+    public const array CODES = [
+        'unfinished', 'unapplied', 'price', 'gone', 'published', 'room', 'changed', 'repeats', 'unreadable',
+        'missing', 'twice', 'fixed', 'blank', 'links', 'not_text', 'malformed', 'too_large',
+    ];
 
     /** The fixes by AI in the order in which they choose their passages. */
     private const array FIXES = [
@@ -148,7 +159,7 @@ final readonly class AiDraftCheck
         $figures = PostFigures::unsupported('', array_column($passages, 'text'));
         $states = array_column($runs[AiTextRun::EDIT]['view']['jobs'] ?? [], null, 'key');
 
-        $check = function (string $key, string $label, array $codes, ?EditInstruction $by, bool $scored, bool $asked) use ($read, $findings, $jobs, $changes, $states, $before, $reading): array {
+        $check = function (string $key, string $label, array $codes, ?EditInstruction $by, bool $scored, bool $asked) use ($read, $form, $findings, $jobs, $changes, $states, $before, $reading): array {
             /** @var list<CheckCode> $codes */
             $found = self::ofCodes($findings, $codes);
             $waits = $asked && $reading !== null && $reading['state'] !== 'done' ? $reading['state'] : null;
@@ -170,12 +181,12 @@ final readonly class AiDraftCheck
                 'score' => $score,
                 'was' => $score !== null && $stands && ! $asked ? CheckScore::of(self::ofCodes($before, $codes)) : null,
                 'said' => match ($state) {
-                    'looking', 'failed', 'unasked', 'too_long' => self::word('reading_'.$state),
+                    'looking', 'failed', 'unasked', 'too_long', 'refused' => self::word('reading_'.$state),
                     'fixed_low' => $scored ? self::word('fixed_low', ['least' => self::LEAST, 'why' => $said]) : self::word('fixed_low_line', ['why' => $said]),
                     default => $said,
                 },
                 'found' => array_map(static fn (CheckFinding $finding): array => self::found($finding, $read), $found),
-                'fix' => ! $low || $waits !== null ? self::noFix() : $this->fix($key, $by === null ? null : $jobs[$by->value] ?? null, $read),
+                'fix' => ! $low || $waits !== null ? self::noFix() : $this->fix($key, $by === null ? null : $jobs[$by->value] ?? null, $read, $form),
                 'job' => $job === null ? null : ['state' => $job['state'], 'error' => $job['error'], 'charged' => $job['charged']],
                 'changes' => $mine,
             ];
@@ -253,7 +264,7 @@ final readonly class AiDraftCheck
         if ($this->runs->price($read['source'], array_values($jobs), $draft->locale)['most'] > $most) {
             return self::no('price');
         }
-        $started = $this->runs->start($user, self::subject($draft), $read['source'], array_values($jobs), $saw);
+        $started = $this->runs->start($user, self::subject($draft), $read['source'], array_values($jobs), $saw, $draft->run);
 
         return ['ok' => $started['ok'], 'code' => $started['code'], 'run' => $started['run']];
     }
@@ -278,9 +289,9 @@ final readonly class AiDraftCheck
     }
 
     /**
-     * Put the texts of the run into the draft: all that are kept, those of the fix $key marked so first (used again after
-     * undo). `put`, the changes made; `there`, those the draft holds already, so doing it twice changes nothing;
-     * `left`, those whose passage was changed since.
+     * Put the texts of the run into the draft: all that are kept and never went in, or those of the fix $key alone (used
+     * again after undo). `put`, the changes made; `there`, those the draft holds already, so doing it twice changes
+     * nothing; `left`, those whose passage was changed since.
      *
      * @param  mixed  $saw  `fixes.saw` of the view the person looks at
      * @return Applied
@@ -319,12 +330,8 @@ final readonly class AiDraftCheck
         if (is_string($read) || $why !== null) {
             return $no((string) $why);
         }
-        [$was, $now] = match ($line) {
-            self::DESCRIPTION => [$was = self::description($read, $form), self::shortDescription($was, $read['draft']->locale)],
-            self::ADDRESS => [$was = self::address($read, $form), self::isPublished($read['entry']) ? $was : TextChecks::shortAddress($was)],
-            default => ['', ''],
-        };
-        if ($now === '' || $now === $was) {
+        [$was, $now] = self::tidied($read, $line, $form);
+        if ($now === '') {
             return $no('nothing');
         }
         if ($line === self::ADDRESS || trim($form->seoDescription) !== '') {
@@ -338,6 +345,23 @@ final readonly class AiDraftCheck
         });
 
         return $code !== '' || ! $isThat ? $no($code !== '' ? $code : 'changed') : ['ok' => true, 'code' => '', 'was' => $was, 'now' => $now, 'stored' => true];
+    }
+
+    /**
+     * What tidy() makes of the line: as it is, and as it would be, «» when code can do nothing for it.
+     *
+     * @param  Read  $read
+     * @return array{string, string}
+     */
+    private static function tidied(array $read, string $line, AiDraftForm $form): array
+    {
+        [$was, $now] = match ($line) {
+            self::DESCRIPTION => [$was = self::description($read, $form), self::shortDescription($was, $read['draft']->locale)],
+            self::ADDRESS => [$was = self::address($read, $form), self::isPublished($read['entry']) ? '' : TextChecks::shortAddress($was)],
+            default => ['', ''],
+        };
+
+        return [$was, $now === $was ? '' : $now];
     }
 
     /** The sentence of a code an answer or a view holds; «» for none. $need: the AI words asked for, for `quota`. */
@@ -491,7 +515,8 @@ final readonly class AiDraftCheck
 
     /**
      * The jobs that go about what was found, by key, in the order in which they choose their passages; none for a
-     * finding no job can change: a figure when the customer gave no source, a text with no call to action.
+     * finding no job can change: a figure when the customer gave no source, a text with no call to action, a long
+     * paragraph (a passage is written anew as one, so only the person can split it).
      *
      * @param  Read  $read
      * @param  list<CheckFinding>  $findings
@@ -528,7 +553,7 @@ final readonly class AiDraftCheck
             EditInstruction::CallToAction->value => new AiTextJob(EditInstruction::CallToAction, places: $places(CheckCode::CallGeneral), material: $business, brand: $brief->brand),
             EditInstruction::Keyword->value => new AiTextJob(EditInstruction::Keyword, places: $keyword, keyword: trim($brief->keyword)),
             EditInstruction::NameSource->value => $sources === [] ? null : new AiTextJob(EditInstruction::NameSource, places: $places(CheckCode::FigureWithoutSource), sources: $sources),
-            EditInstruction::ShortSentences->value => new AiTextJob(EditInstruction::ShortSentences, places: $places(CheckCode::LongSentence, CheckCode::LongParagraph)),
+            EditInstruction::ShortSentences->value => new AiTextJob(EditInstruction::ShortSentences, places: $places(CheckCode::LongSentence)),
             EditInstruction::Rhythm->value => new AiTextJob(EditInstruction::Rhythm, places: $places(CheckCode::StockPhrase, CheckCode::EvenRhythm)),
             EditInstruction::LessRepetition->value => new AiTextJob(EditInstruction::LessRepetition, places: $places(CheckCode::KeywordRepeated), keyword: trim($brief->keyword)),
             EditInstruction::Longer->value => $has(CheckCode::TooThin) ? self::longer($read) : null,
@@ -582,14 +607,15 @@ final readonly class AiDraftCheck
      * @param  Read  $read
      * @return Fix
      */
-    private function fix(string $check, ?AiTextJob $job, array $read): array
+    private function fix(string $check, ?AiTextJob $job, array $read, AiDraftForm $form): array
     {
-        if ($check === self::ADDRESS || $check === self::DESCRIPTION) {
-            $can = $check === self::DESCRIPTION || ! self::isPublished($read['entry']);
-
-            return $can ? ['by' => 'code', 'key' => $check, 'most' => 0, 'why' => '', 'label' => self::word('fix_'.$check), 'tip' => self::word('tip_'.$check)] : self::noFix('published');
+        if (($check === self::ADDRESS || $check === self::DESCRIPTION) && self::tidied($read, $check, $form)[1] !== '') {
+            return ['by' => 'code', 'key' => $check, 'most' => 0, 'why' => '', 'label' => self::word('fix_'.$check), 'tip' => self::word('tip_'.$check)];
         }
-        if ($check === 'seo_title') {
+        if ($check === self::ADDRESS) {
+            return self::noFix(self::isPublished($read['entry']) ? 'published' : '');
+        }
+        if ($check === 'seo_title' || $check === self::DESCRIPTION) {
             return ['by' => 'suggest', 'key' => $check, 'most' => 0, 'why' => '', 'label' => self::word('fix_seo_title'), 'tip' => self::word('tip_seo_title')];
         }
         // whether the figures are true is the person's to check: no text of the AI makes them so
@@ -600,8 +626,11 @@ final readonly class AiDraftCheck
         if ($price['most'] === 0) {
             return self::noFix($price['why'][$job->key()] ?? '');
         }
+        $measure = new TextMeasure($read['draft']->locale);
 
-        return ['by' => 'ai', 'key' => $job->key(), 'most' => $price['most'], 'why' => '', 'label' => self::word('fix_'.$job->key()), 'tip' => self::word('tip_'.$job->key(), ['most' => AiSeoRun::number($price['most'])])];
+        return ['by' => 'ai', 'key' => $job->key(), 'most' => $price['most'], 'why' => '', 'label' => self::word('fix_'.$job->key()), 'tip' => self::word('tip_'.$job->key(), [
+            'most' => AiSeoRun::number($price['most']), 'least' => $measure->answerLeast(), 'upto' => $measure->paragraphMost(), 'unit' => self::word('unit_'.$measure->unit()),
+        ])];
     }
 
     /** @return Fix */
@@ -653,7 +682,7 @@ final readonly class AiDraftCheck
 
             return [[], [...$fixes, 'error' => 'unreadable'], []];
         }
-        $put = AiTextPlacing::of($this->passages, $source, $read['source'])->put($row->results);
+        $put = AiTextPlacing::of($this->passages, $source, $read['source'])->put(AiTextPlacing::asked($row->results));
         $changes = [];
         foreach ($view['changes'] as $change) {
             $changes[$change['job']][] = [
@@ -701,8 +730,8 @@ final readonly class AiDraftCheck
     }
 
     /**
-     * How the question stands: `unasked` (of this text), `looking`, `failed` (it may be asked again), `done`, or
-     * `too_long` for one call. Null while the check by AI is off.
+     * How the question stands: `unasked` (of this text), `looking`, `failed` (it may be asked again), `done`,
+     * `too_long` for one call, or `refused` (it cannot be asked of this text). Null while the check by AI is off.
      *
      * @param  Read  $read
      * @param  array{view: RunView, row: AiTextRun, gone: bool}|null  $run
@@ -717,7 +746,7 @@ final readonly class AiDraftCheck
         $state = match (true) {
             $done => 'done',
             $run !== null && ! $run['gone'] && AiTextStatus::from($run['view']['status'])->isActive() => 'looking',
-            AiTextRuns::checkRequest($read['passages'], self::question($read), $read['draft']->locale)->fault(EditLimits::configured(AiTask::Check)) !== null => 'too_long',
+            ($fault = AiTextRuns::checkFault($read['passages'], self::question($read), $read['draft']->locale)) !== null => $fault,
             $run !== null && $this->isAbout($read, $run) => 'failed',
             default => 'unasked',
         };
@@ -760,12 +789,12 @@ final readonly class AiDraftCheck
         return trim(implode("\n", array_filter([(string) $brief->brand, ...$brief->about, $brief->notes], static fn (string $line): bool => trim($line) !== '')));
     }
 
-    /** @return list<string> the titles of the customer's own links */
+    /** @return list<string> the titles of the customer's own links that name a source */
     private static function sources(PostBrief $brief): array
     {
         $titles = array_map(static fn (PostLink $link): string => trim($link->title), $brief->links);
 
-        return array_slice(array_values(array_unique(array_filter($titles, static fn (string $title): bool => $title !== ''))), 0, EditLimits::configured(AiTask::Rewrite)->lines);
+        return array_slice(array_values(array_unique(array_filter($titles, static fn (string $title): bool => TextChecks::namesSource($title, $brief->language)))), 0, EditLimits::configured(AiTask::Rewrite)->lines);
     }
 
     /**
@@ -846,7 +875,8 @@ final readonly class AiDraftCheck
     private static function said(string $check, array $found, string $language): string
     {
         if ($found === []) {
-            return self::word('ok_'.$check);
+            // a language with no list of stock phrases was not read for them
+            return self::word('ok_'.$check.($check === CheckCriterion::AiVoice->value && StockPhrases::in($language) === [] ? '_rhythm' : ''));
         }
         $kinds = [];
         foreach ($found as $finding) {
@@ -859,7 +889,8 @@ final readonly class AiDraftCheck
             $counts = array_map(static fn (array $one): int|float => $one['figures'] ?? $one['sentences'] ?? $one['paragraphs'] ?? $one['phrases'] ?? 1, $numbers);
             $lines[] = self::word('f_'.$code, [
                 ...$first, 'n' => count($numbers), 'sum' => array_sum($counts), 'longest' => max(array_map(static fn (array $one): int|float => $one[$unit] ?? 0, $numbers)),
-                'unit' => self::word('unit_'.$unit),
+                // the words of a whole text are signs in Japanese and Chinese (PostText::words)
+                'unit' => self::word('unit_'.($code === CheckCode::TooThin->value ? (in_array(TranslationRules::base($language), ['ja', 'zh'], true) ? 'characters' : 'words') : $unit)),
             ]);
         }
 
