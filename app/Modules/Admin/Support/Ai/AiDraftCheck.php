@@ -158,7 +158,8 @@ final readonly class AiDraftCheck
         [$changes, $fixes, $before] = $this->made($read, $form, $runs[AiTextRun::EDIT] ?? null);
         $reading = $this->reading($read, $runs[AiTextRun::CHECK] ?? null, $verdict !== null);
         $figures = PostFigures::unsupported('', array_column($passages, 'text'));
-        $states = array_column($runs[AiTextRun::EDIT]['view']['jobs'] ?? [], null, 'key');
+        // a run over the draft this one took the place of says nothing about it
+        $states = ($runs[AiTextRun::EDIT]['gone'] ?? true) ? [] : array_column($runs[AiTextRun::EDIT]['view']['jobs'], null, 'key');
 
         $check = function (string $key, string $label, array $codes, ?EditInstruction $by, bool $scored, bool $asked) use ($read, $form, $findings, $jobs, $changes, $states, $before, $reading): array {
             /** @var list<CheckCode> $codes */
@@ -303,8 +304,8 @@ final readonly class AiDraftCheck
     }
 
     /**
-     * Give the draft its old texts back where those of the fix $key still stand (`put`); `left`, those that somebody went
-     * on with. The run keeps its texts, so apply() puts them in again.
+     * Give the draft its old texts back where those of the fix $key still stand (`put`); `left`, those that went in and
+     * that somebody went on with. The run keeps its texts, so apply() puts them in again.
      *
      * @param  mixed  $saw  `fixes.saw` of the view the person looks at
      * @return Applied
@@ -668,7 +669,8 @@ final readonly class AiDraftCheck
 
     /**
      * What the run over the draft made: its changes by job, each with whether it stands in the draft now; the run as the
-     * screen needs it; and what the rules find in the text it was started from.
+     * screen needs it; and what the rules find in the text it was started from. Of a run over a draft since started over
+     * only `saw` is told, for start(): its status and error are «», its words 0.
      *
      * @param  Read  $read
      * @param  AiDraftForm|null  $form  null: the findings are not asked for
@@ -682,7 +684,10 @@ final readonly class AiDraftCheck
         }
         ['view' => $view, 'row' => $row] = $run;
         $fixes = ['saw' => AiTextRuns::state($view), 'status' => $view['status'], 'error' => $view['error'], 'words_charged' => $view['words_charged'], 'to_apply' => 0, 'left' => []];
-        if ($run['gone'] || $view['changes'] === []) {
+        if ($run['gone']) {
+            return [[], [...$fixes, 'status' => '', 'error' => '', 'words_charged' => 0], []];
+        }
+        if ($view['changes'] === []) {
             return [[], $fixes, []];
         }
         try {

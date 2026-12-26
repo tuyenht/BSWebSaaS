@@ -211,14 +211,15 @@ final readonly class AiTextRuns
 
     /**
      * Run what failed or was left again: of the job $key, or of every job. What came in stands, a part that found
-     * nothing too, so the day's limit of those is not asked here; that of the questions is.
+     * nothing too, so the day's limit of those is not asked here; that of the questions is. No draft is edited while
+     * it is being written (`one`).
      *
      * @return Result
      */
     public function again(User $user, string $ulid, int $run, ?string $key = null): array
     {
         return $this->change($user, $ulid, $run, function (AiTextRun $row) use ($user, $key): array {
-            $why = $this->refusal($user, $row->subject(), $row->task()) ?? ($row->isBusy() || $this->anotherRuns($user, $row->kind, $row) ? 'one' : null) ?? ($row->kind === AiTextRun::CHECK ? $this->tooOften($row->subject(), $row->kind) : null);
+            $why = $this->refusal($user, $row->subject(), $row->task()) ?? ($row->isBusy() || $this->anotherRuns($user, $row->kind, $row) || self::isOverWriting($row) ? 'one' : null) ?? ($row->kind === AiTextRun::CHECK ? $this->tooOften($row->subject(), $row->kind) : null);
             if ($why !== null) {
                 return self::refuse($why, $this->view($row));
             }
@@ -326,8 +327,9 @@ final readonly class AiTextRuns
      * marked so: the draft may be written anew above or below it, and only the person asks for it again. A job named
      * is marked kept or given back, whatever becomes of each text. `put`,
      * the keys of the changes made; `there`, those the text holds already; `left`, those not touched because their
-     * passage was changed since, or for another reason (as take()). The rows are the caller's to store, in the same
-     * transaction and under the draft's own lock: the run's row is locked here, behind it.
+     * passage was changed since, or for another reason (as take()), and with $kept false only such as had gone in. The
+     * rows are the caller's to store, in the same transaction and under the draft's own lock: the run's row is locked
+     * here, behind it.
      *
      * @param  mixed  $saw  the state() of the run the person looks at
      * @return array{ok: bool, code: string, source: AiTextSource, put: list<string>, there: list<string>, left: list<array{key: string, why: string}>}
@@ -371,7 +373,10 @@ final readonly class AiTextRuns
             return ['ok' => true, 'code' => '', ...$done];
         }
 
-        return ['ok' => true, 'code' => '', 'source' => $done['source'], 'put' => $done['back'], 'there' => [], 'left' => array_map(static fn (string $key): array => ['key' => $key, 'why' => 'changed'], $done['left'])];
+        // a text that never went in was let go: its passage did not change after the edit
+        $left = array_values(array_filter($done['left'], static fn (string $key): bool => $results[(int) $key]['applied'] ?? false));
+
+        return ['ok' => true, 'code' => '', 'source' => $done['source'], 'put' => $done['back'], 'there' => [], 'left' => array_map(static fn (string $key): array => ['key' => $key, 'why' => 'changed'], $left)];
     }
 
     /**
@@ -574,6 +579,13 @@ final readonly class AiTextRuns
             ->when($row !== null, static fn ($query) => $query->whereKeyNot($row?->id))
             ->get(['id', 'kind', 'status', 'step_started_at'])
             ->contains(static fn (AiTextRun $other): bool => $other->isBusy());
+    }
+
+    /** Whether the run edits a draft that is being written: its row is locked by then (keepsDraft). */
+    private static function isOverWriting(AiTextRun $row): bool
+    {
+        return $row->kind === AiTextRun::EDIT && $row->draft_id !== null
+            && AiPostDraft::query()->whereKey($row->draft_id)->first(['id', 'status', 'step_started_at'])?->isBusy() === true;
     }
 
     /** Whether the person may still see and settle what was made of the text: its own rights only. */

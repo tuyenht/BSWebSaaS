@@ -5,105 +5,90 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai\Checks;
 
 /**
- * Whether a claim of a certificate that names none («được chứng nhận an toàn») is the customer's own. It is where
- * the same words, with what they say it is for, stand in the material, and are denied there only where the text
- * denies them too. What it is for stands behind the claim up to the end of its clause; in Japanese and Chinese the
- * signs before it; in English the word before it as well. A claim that says a certificate's name is only asked to be
- * a claim in the material: its name is held to the material by itself. Pure; holds no state.
+ * Whether what a text says of a certificate is the customer's own: their material says it too, and it is denied or not
+ * there yet in both or in neither. A name is itself. A claim without one («được chứng nhận an toàn») is for the same
+ * thing where one of the two goes on as the other does, by whole words; one beside a name only needs a claim in the
+ * material, as the name is judged by itself. Plain rules, which misread some sentences: a person reads every claim again
+ * all the same. Pure; holds no state.
  */
 final class CertificateClaim
 {
-    private const string CLAIM = '/chứng (?:nhận|chỉ)|certif|認証|认证|認證/u';
-
-    private const string SIGNED = '/認証|认证|認證/u';
-
-    /** The signs before a claim written without spaces that say what it is for: so many at most. */
-    private const string SIGNS = '(?:(?!認証|认证|認證)[\p{sc:Han}\p{sc:Katakana}ー]|(?<![\p{sc:Latin}\d])[\p{sc:Latin}\d]++){0,4}';
-
-    /** «fire certificate»: the word before it, when it is one that says something. */
-    private const string WORD = '(?<![\p{L}\-])(?:(?!(?:an?|the|our|its|their|your|this|that|of|with|and|to|for|by|in|on|we)\s)[\p{L}\-]++\s)?';
+    private const string CLAIM = '(?<!\p{L})(?:chứng (?:nhận|chỉ)|certif(?:ied|y|ies|icates?|ications?))(?!\p{L})|認証|认证|認證';
 
     /** Where a clause ends: a full stop and a colon only before a space, as «ISO 9001:2015» holds one. */
     private const string END = '/[,;!?…()\[\]"«»“”\n、。，；：！？「」（）]|[.:](?=\s|\z)|\s[\-–—]\s/u';
 
     private const string AND = '/\s(?:và|and|hoặc|or)\s|[和及与與と]|および/u';
 
-    /** What denies the words right behind it, in the same line. */
-    private const string DENIED = '(?:(?<!\p{L})(?:chưa|không|chẳng|chả|thiếu|not?|never|without|cannot|\p{L}+n\'t)'
-        .'(?: (?:có|được|đạt|cấp|hề|từng|phải|là|còn|bất|kỳ|một|sở|hữu|giấy|yet|been|be|is|are|fully|an?|any|the|have|has|hold|get))* '
-        .'|(?:未|[没沒]有?|无|無|不)(?:经|經|通过|通過|获得|獲得|取得|得到|任何)* ?)';
+    /** Denies or puts off what follows in the clause; «không chỉ», «not only» and «không gian» do not. */
+    private const string DENIED = '/(?<!\p{L})(?:chưa|không|chẳng|thiếu|đang|sắp|chờ|xin|sẽ|not?|never|without|cannot|\p{L}+n\'t|will|soon|hope|hoping|awaiting|pending|applying|seeking)(?!\p{L}| (?:chỉ|những|only|gian)(?!\p{L}))'
+        .'|未(?![来來])|[没沒]|[尚暂暫并並][无無]|不(?:是|具)|正在|即将|即將|申请|申請|等待/u';
 
-    /** Japanese denies behind it. */
-    private const string DENIED_AFTER = '[^。、\n]*?(?:ません|ない|なし)';
+    /** The same said behind the claim, as Japanese does. */
+    private const string DENIED_BEHIND = '/ません|ない|なし|予定|申請|申请|目指/u';
 
-    /** Stands for a certificate's name in a text. */
+    /** The word before «certificate», when it says something. */
+    private const string WORD = '/(?<![\p{L}\-])(?!(?:an?|the|our|its|their|your|this|that|of|with|to|for|by|in|on|we|no|any|has|have|had|holds?|get|without)\s)[\p{L}\-]++(?=\s\z)/u';
+
+    /** Stands for a certificate's name. */
     private const string NAME = "\x01";
+
+    /** So many bytes of a clause are read on either side of a claim, however long it goes on. */
+    private const int NEAR = 600;
 
     /** Whether the words, plain(), claim a certificate and name none. */
     public static function is(string $words): bool
     {
-        return preg_match(self::CLAIM, $words) === 1;
+        return preg_match('/'.self::CLAIM.'/u', $words) === 1;
     }
 
     /**
-     * @param  string  $claim  as the text has it, plain()
+     * @param  string  $words  the claim or the name as the text has it, plain()
      * @param  list<string>  $names  the certificates and standards the text names, plain()
+     * @param  string  $text  lines(), as is $material
      */
-    public static function isGiven(string $claim, string $text, array $names, string $material): bool
+    public static function isGiven(string $words, array $names, string $text, string $material): bool
     {
-        [$text, $material] = [self::lines($text, $names), self::lines($material, $names)];
-        $signed = preg_match(self::SIGNED, $claim) === 1;
-        $isWord = str_starts_with($claim, 'certif');
-        $before = match (true) {
-            $signed => self::SIGNS,
-            $isWord => self::WORD,
-            default => '(?<![\p{L}\p{N}])',
-        };
-        $found = false;
+        $isClaim = self::is($words);
+        $names = array_map(static fn (string $name): string => '/(?<![\p{sc:Latin}\d])'.preg_quote($name, '/').'(?![\p{sc:Latin}\d])/u', $isClaim ? $names : [$words]);
+        $said = self::said($isClaim ? preg_quote($words, '/').'(?!\p{sc:Latin})' : self::NAME, preg_replace($names, self::NAME, $text) ?? '');
+        $given = $said === [] ? [] : self::said($isClaim ? self::CLAIM : self::NAME, preg_replace($names, self::NAME, $material) ?? '');
+
+        return $said !== [] && array_all($said, static fn (array $one): bool => array_any($given, static fn (array $other): bool => $one[0] === $other[0]
+            && (! $isClaim || $one[1] || $one[2] === '' || str_starts_with($one[2].' ', $other[2].' ') || str_starts_with($other[2].' ', $one[2].' '))));
+    }
+
+    /** The lines of a text, each plain(). */
+    public static function lines(string $text): string
+    {
+        return implode("\n", array_map(TextMeasure::plain(...), preg_split('/\R|\x01/u', mb_scrub($text, 'UTF-8')) ?: []));
+    }
+
+    /** @return list<array{bool, bool, string}> of each place where $pattern stands: denied, beside a name, what it is for */
+    private static function said(string $pattern, string $text): array
+    {
+        $said = [];
         foreach (preg_split(self::END, $text) ?: [] as $clause) {
-            preg_match_all('/'.$before.preg_quote($claim, '/').($signed ? '' : '(?![\p{L}\p{N}])').'/u', $clause, $matches, PREG_OFFSET_CAPTURE);
-            foreach ($matches[0] as [$words, $at]) {
-                $found = true;
-                $head = substr($clause, 0, $at);
-                $tail = substr($clause, $at + strlen($words));
-                if (! self::stands($words, $head, $tail, $signed, $signed || $isWord, $material)) {
-                    return false;
-                }
+            preg_match_all("/{$pattern}/u", $clause, $found, PREG_OFFSET_CAPTURE);
+            foreach ($found[0] as [$words, $at]) {
+                [$head, $tail] = [mb_strcut(substr($clause, 0, $at), -self::NEAR), mb_strcut($clause, $at + strlen($words), self::NEAR)];
+                [$before, $behind] = [array_last(preg_split(self::AND, $head) ?: ['']), (preg_split(self::AND, $tail) ?: [''])[0]];
+                $said[] = [preg_match(self::DENIED, $head) === 1 || preg_match(self::DENIED_BEHIND, $tail) === 1, str_contains($before.$behind, self::NAME), self::isFor($words, $before, $behind)];
             }
         }
 
-        return $found;
+        return $said;
     }
 
-    /** Whether the claim $words, between $head and $tail in its clause, stands in the material. */
-    private static function stands(string $words, string $head, string $tail, bool $signed, bool $isSaidBefore, string $material): bool
+    /** The words behind the claim; for «certificate» the word before it; in Japanese and Chinese the signs before it, the nearest first. */
+    private static function isFor(string $claim, string $before, string $behind): string
     {
-        $heads = preg_split(self::AND, $head.$words) ?: [''];
-        $namedBefore = ($isSaidBefore || trim($tail) === '') && str_contains((string) end($heads), self::NAME);
-        if ($namedBefore || str_contains((preg_split(self::AND, $tail) ?: [''])[0], self::NAME)) {
-            return self::is($material);
-        }
-        $phrase = $signed ? $words : trim($words.$tail);
-        $denied = '/'.self::DENIED.preg_quote($phrase, '/').($signed ? '|'.preg_quote($phrase, '/').self::DENIED_AFTER : '').'/u';
-        if (preg_match('/'.self::DENIED.'\z/u', $head) === 1 || ($signed && preg_match('/\A'.self::DENIED_AFTER.'/u', $tail) === 1)) {
-            return preg_match($denied, $material) === 1;
+        if (preg_match('/認証|认证|認證/u', $claim) === 1) {
+            preg_match_all('/[\p{sc:Latin}\d]+|./u', array_last(preg_split('/[过過得]|[^\p{sc:Han}\p{sc:Katakana}ー\p{sc:Latin}\d]/u', $before) ?: ['']), $signs);
+
+            return implode(' ', array_reverse($signs[0]));
         }
 
-        return TextMeasure::times($phrase, preg_replace($denied, "\n", $material) ?? '') > 0;
-    }
-
-    /**
-     * The lines of a text, each plain(), with NAME for each of the names.
-     *
-     * @param  list<string>  $names
-     */
-    private static function lines(string $text, array $names): string
-    {
-        $text = implode("\n", array_map(TextMeasure::plain(...), preg_split('/\R/u', mb_scrub($text, 'UTF-8')) ?: []));
-        foreach ($names as $name) {
-            $text = preg_replace('/(?<![\p{sc:Latin}\d])'.preg_quote($name, '/').'(?![\p{sc:Latin}\d])/u', self::NAME, $text) ?? $text;
-        }
-
-        return $text;
+        return str_contains($claim, 'certificat') && preg_match(self::WORD, $before, $word) === 1 ? $word[0] : trim($behind);
     }
 }

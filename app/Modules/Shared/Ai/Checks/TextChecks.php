@@ -293,9 +293,8 @@ final class TextChecks
     /**
      * The passages with a figure the customer's material does not hold, less those that name a source of the
      * customer's by its title (namesSource). Which figures they are is read by PostFigures::unsupported() from the
-     * same texts. It names every certificate and standard: one whose name stands in the material has its source, and
-     * so has a claim without a name that the material makes in the same words (CertificateClaim). That one, and a
-     * figure a source is named for, are still to be read again.
+     * same texts. It names every certificate and standard: one that the material has or claims too is the customer's
+     * own (CertificateClaim). That one, and a figure a source is named for, are still to be read again.
      *
      * @return list<CheckFinding>
      */
@@ -305,7 +304,7 @@ final class TextChecks
             return [];
         }
         $sources = array_map(TextMeasure::plain(...), array_filter($input->sources, static fn (string $title): bool => self::namesSource($title, $input->language)));
-        $material = TextMeasure::plain($input->material);
+        $material = CertificateClaim::lines($input->material);
         $figures = PostFigures::unsupported($input->material, array_map(static fn (Passage $passage): string => $passage->text, $input->passages));
         $names = [];
         foreach ($figures as $figure) {
@@ -315,10 +314,8 @@ final class TextChecks
         }
         $count = [];
         foreach ($figures as $figure) {
-            $words = TextMeasure::plain($figure->words);
-            $isGiven = self::isCertificate($figure) && (CertificateClaim::is($words)
-                ? CertificateClaim::isGiven($words, $input->passages[$figure->place]->text, $names[$figure->place] ?? [], $input->material)
-                : TextMeasure::times($words, $material) > 0);
+            $isGiven = self::isCertificate($figure)
+                && CertificateClaim::isGiven(TextMeasure::plain($figure->words), $names[$figure->place] ?? [], CertificateClaim::lines($input->passages[$figure->place]->text), $material);
             if (! $isGiven) {
                 $count[$figure->place] = ($count[$figure->place] ?? 0) + 1;
             }

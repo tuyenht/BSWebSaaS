@@ -14028,6 +14028,7 @@
     "entries.write_ai.err_room": "This website has used all the pages and posts of its plan, Trash included. Delete some for good from the Trash, or upgrade the plan, then try again.",
     "entries.write_ai.err_refused": "Something in your request needs fixing. Check it and try again.",
     "entries.write_ai.err_one": "One of your posts is already being written on this website. Wait for it to finish, or stop it and try again.",
+    "entries.write_ai.err_editing": "AI is still editing this draft, so nothing in it can be rewritten yet. Wait for it to finish, then try again.",
     "entries.write_ai.err_gone": "This draft no longer exists. You can start a new one.",
     "entries.write_ai.err_changed": "This draft was just changed elsewhere. Look at the latest version and try again.",
     "entries.write_ai.err_landed": "The step that was still running has just ended, so the draft has changed. Look at it and try again.",

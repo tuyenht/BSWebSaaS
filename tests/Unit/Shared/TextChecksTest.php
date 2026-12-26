@@ -392,9 +392,15 @@ it('does not ask for the source of a certificate the customer named', function (
     'none named' => ['Xưởng cơ khí.', 'Xưởng đã được chứng nhận.', true],
     'a product code' => ['Thép SUS304.', 'Dùng thép SUS304.', false],
     'a figure beside it' => ['Xưởng đạt ISO 9001:2015.', 'Xưởng đạt ISO 9001:2015, rộng 734 mét.', true],
+    'one the customer has not' => ['Chưa có chứng nhận HACCP.', 'Xưởng được chứng nhận HACCP.', true],
+    'a standard the customer has not' => ['Không có ISO 9001:2015.', 'Xưởng đạt ISO 9001:2015.', true],
+    'one of two the customer has' => ['Đạt HACCP, chưa có ISO 22000.', 'Xưởng đạt HACCP và ISO 22000.', true],
+    'one that neither has' => ['Chưa có chứng nhận HACCP.', 'Xưởng chưa có chứng nhận HACCP.', false],
+    'two claimed together' => ['Xưởng có chứng nhận HACCP, ISO 22000.', 'Xưởng có chứng nhận HACCP và ISO 22000.', false],
+    'a name with a comma in it' => ['Hàng có đủ CO, CQ.', 'Mỗi lô thép đều có CO, CQ.', false],
 ]);
 
-it('takes a claim of a certificate for given only in the same words, for the same thing, and not denied', function (string $language, string $material, string $text, bool $asks): void {
+it('takes a claim of a certificate for given only for the same thing, and only where both have it or neither does', function (string $language, string $material, string $text, bool $asks): void {
     $found = checkFound(new CheckInput($language, [checkPassage($text)], material: $material), CheckCode::FigureWithoutSource);
 
     expect($found !== [])->toBe($asks);
@@ -414,7 +420,32 @@ it('takes a claim of a certificate for given only in the same words, for the sam
     'a name further on' => ['vi', 'Có chứng nhận ISO 9001:2015.', 'Được chứng nhận hệ thống quản lý chất lượng ISO 9001:2015.', false],
     'a name of something else' => ['vi', 'Đạt ISO 9001:2015, có giấy chứng nhận xuất xứ.', 'Được chứng nhận an toàn và đạt ISO 9001:2015.', true],
     'a name that no claim is made of' => ['vi', 'Làm theo quy trình HACCP.', 'Được chứng nhận HACCP.', true],
+    'the sentence goes on' => ['vi', 'Rau được chứng nhận hữu cơ.', 'Rau được chứng nhận hữu cơ giúp bạn yên tâm.', false],
+    'goes on with a second thing' => ['vi', 'Rau được chứng nhận hữu cơ.', 'Rau được chứng nhận hữu cơ và giao nhanh.', false],
+    'a longer word' => ['vi', 'Được chứng nhận an.', 'Được chứng nhận anh ninh.', true],
+    'by whom' => ['vi', 'Có giấy chứng nhận an toàn thực phẩm.', 'Quán có giấy chứng nhận an toàn thực phẩm do Sở Y tế cấp.', false],
+    'another verb' => ['vi', 'Có giấy chứng nhận an toàn thực phẩm.', 'Quán được chứng nhận an toàn thực phẩm.', false],
+    'two other verbs' => ['vi', 'Có giấy chứng nhận an toàn thực phẩm.', 'Quán đã được cấp giấy chứng nhận an toàn thực phẩm.', false],
+    'a licence to practise' => ['vi', 'Kỹ thuật viên có chứng chỉ hành nghề.', 'Đội ngũ có chứng chỉ hành nghề đầy đủ.', false],
+    'the material goes on' => ['vi', 'Kỹ thuật viên có chứng chỉ hành nghề điện.', 'Bác sĩ của phòng khám đều có chứng chỉ hành nghề.', false],
+    'a name in the middle' => ['vi', 'Có chứng nhận HACCP.', 'Quy trình được chứng nhận theo tiêu chuẩn HACCP quốc tế.', false],
+    'a claim for nothing said clears no other' => ['vi', 'Sản phẩm được chứng nhận.', 'Sản phẩm được chứng nhận an toàn.', true],
+    'a second one' => ['vi', 'Được chứng nhận hữu cơ.', 'Được chứng nhận hữu cơ, được chứng nhận xuất xứ.', true],
+    'not the only thing' => ['vi', 'Sản phẩm không chỉ được chứng nhận an toàn mà còn rẻ.', 'Sản phẩm được chứng nhận an toàn mà còn rẻ.', false],
+    'something else denied' => ['vi', 'Không cần lo, sản phẩm được chứng nhận an toàn', 'Sản phẩm được chứng nhận an toàn.', false],
+    'denied in two ways' => ['vi', 'Xưởng chưa có chứng nhận an toàn.', 'Xưởng không có chứng nhận an toàn.', false],
+    'never' => ['vi', 'Chưa bao giờ được chứng nhận an toàn.', 'Được chứng nhận an toàn.', true],
+    'asked for' => ['vi', 'Xưởng xin chứng nhận hữu cơ.', 'Xưởng có chứng nhận hữu cơ.', true],
+    'waited for' => ['vi', 'Chờ được chứng nhận hữu cơ.', 'Rau được chứng nhận hữu cơ.', true],
+    'soon' => ['vi', 'Sắp được chứng nhận an toàn.', 'Đã được chứng nhận an toàn.', true],
+    'one day' => ['vi', 'Năm sau sẽ được chứng nhận an toàn.', 'Đã được chứng nhận an toàn.', true],
+    'its papers under way' => ['vi', 'Đang làm hồ sơ để được chứng nhận an toàn.', 'Xưởng được chứng nhận an toàn.', true],
     'English' => ['en', 'We are certified.', 'We are certified.', false],
+    'English, the sentence goes on' => ['en', 'We are fully certified and insured.', 'Our team is fully certified and ready.', false],
+    'English, goes on behind the word' => ['en', 'We have an organic certificate.', 'Our organic certificate is on the wall.', false],
+    'English, not only' => ['en', 'We are not only certified organic but cheap too.', 'We are certified organic.', false],
+    'English, hoped for' => ['en', 'We hope to be certified soon.', 'We are certified.', true],
+    'English, applied for' => ['en', 'We are applying for a fire certificate.', 'Ask for our fire certificate.', true],
     'English, denied' => ['en', 'The shop is not certified.', 'A certified shop.', true],
     'English, denied by a short form' => ['en', "We don't have a fire certificate.", 'Ask for our fire certificate.', true],
     'English, another thing' => ['en', 'We hold a fire certificate.', 'We hold a safety certificate.', true],
@@ -423,11 +454,25 @@ it('takes a claim of a certificate for given only in the same words, for the sam
     'Japanese' => ['ja', '当社は有機認証を取得しています。', '有機認証を取得した工場です。', false],
     'Japanese, another thing' => ['ja', '当社は有機認証を取得しています。', '安全認証を取得した工場です。', true],
     'Japanese, denied behind it' => ['ja', '有機認証は取得していません。', '有機認証を取得した工場です。', true],
+    'Japanese, a mark beside it' => ['ja', '有機JAS認証を取得済みです。', '有機JAS認証を取得しています。', false],
+    'Japanese, more before it' => ['ja', '安全認証を取得。', '当工場は安全認証を取得しています。', false],
+    'Japanese, asked for' => ['ja', '有機認証を申請中です。', '有機認証を取得した工場です。', true],
     'Japanese, a name' => ['ja', 'ISO 9001認証を取得。', 'ISO 9001の認証を取得した工場です。', false],
     'Chinese' => ['zh', '工厂已通过安全认证。', '我们已通过安全认证。', false],
     'Chinese, another thing' => ['zh', '工厂已通过有机认证。', '我们已通过安全认证。', true],
     'Chinese, denied' => ['zh', '工厂尚未通过安全认证。', '我们通过安全认证。', true],
+    'Chinese, another verb' => ['zh', '产品通过有机认证。', '我们的产品已获得有机认证。', false],
+    'Chinese, no verb' => ['zh', '产品通过有机认证。', '本公司有机认证齐全。', false],
+    'Chinese, asked for' => ['zh', '正在申请有机认证。', '产品通过有机认证。', true],
+    'Chinese, steel that does not rust' => ['zh', '产品通过安全认证。', '不锈钢产品获得安全认证。', false],
 ]);
+
+it('stays quick on a material that says one thing over and over in one line', function (string $language, string $claim, string $text): void {
+    $start = hrtime(true);
+    $found = checkFound(new CheckInput($language, [checkPassage($text)], material: str_repeat($claim, 1500)), CheckCode::FigureWithoutSource);
+
+    expect($found)->toBe([])->and((hrtime(true) - $start) / 1e9)->toBeLessThan(2.0);
+})->with([['vi', 'có chứng nhận an toàn ', 'Có chứng nhận an toàn.'], ['ja', '有機認証', '有機認証を取得。']]);
 
 it('gives a criterion no score by code when only the model reads it', function (): void {
     expect(CheckScore::byCriterion([]))->not->toHaveKeys(['intent', 'struct'])

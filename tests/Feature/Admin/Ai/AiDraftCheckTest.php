@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Jobs\EditTextStep;
+use App\Modules\Admin\Jobs\WritePostStep;
 use App\Modules\Admin\Models\AiPostDraft;
 use App\Modules\Admin\Support\Ai\AiDraftCheck;
 use App\Modules\Admin\Support\Ai\AiDraftForm;
+use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\Ai\AiTextOffer;
 use App\Modules\Admin\Support\Ai\AiTextRuns;
 use App\Modules\Cms\Models\Entry;
@@ -401,7 +403,149 @@ it('leaves a passage alone that was changed meanwhile, and names it', function (
     expect(adckApply($this->user, $draft))->toMatchArray(['ok' => true, 'put' => ['1'], 'left' => [['key' => '0', 'why' => 'changed']]])
         ->and(adckTexts($draft))->toBe([[ADCK_GOOD, 'Chữ của người viết.'], [ADCK_GOOD, 'mới6']])
         ->and(adckView($this->user, $draft)['fixes']['left'])->toBe(['0']);
+
+    // letting the fix go gives back what went in; the text that never did is not said to have changed after it
+    expect(adckUndo($this->user, $draft, 'short_sentences'))->toMatchArray(['ok' => true, 'put' => ['1'], 'left' => []])
+        ->and(adckTexts($draft))->toBe([[ADCK_GOOD, 'Chữ của người viết.'], [ADCK_GOOD, adckLong(41)]])
+        ->and(adckView($this->user, $draft)['fixes'])->toMatchArray(['to_apply' => 0, 'left' => []]);
 });
+
+/** The draft as it is stored, all of it. */
+function adckStored(AiPostDraft $draft): object
+{
+    return DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->first();
+}
+
+/** Do $press on the draft as the panel does, at the run and the state it is at now. */
+function adckPress(User $user, AiPostDraft $draft, string $press): array
+{
+    return adckOn(function () use ($user, $draft, $press): array {
+        $drafts = app(AiPostDrafts::class);
+        $view = $drafts->open($user, null, 'vi');
+        $stored = AiPostDraft::query()->findOrFail($draft->id);
+
+        return match ($press) {
+            'start' => $drafts->start($user, $stored->postBrief(), null, $view),
+            'rewriteRow' => $drafts->rewriteRow($user, $draft->ulid, $view['run'], 0, $view),
+            'editOutline' => $drafts->editOutline($user, $draft->ulid, $view['run'], $stored->postOutline()->rows),
+            default => $drafts->{$press}($user, $draft->ulid, $view['run'], $view),
+        };
+    });
+}
+
+it('writes nothing anew in a draft while a fix over it waits or runs', function (string $press, string $status): void {
+    $draft = adckDraft($this->user);
+    expect(adckStart($this->user, $draft)['ok'])->toBeTrue();
+    DB::connection('pgsql_admin')->table('ai_text_runs')->update(['status' => $status]);
+    $was = adckStored($draft);
+
+    // an outline is closed as soon as a row is written, and a draft with a fix has them all
+    $why = $press === 'editOutline' ? 'outline_fixed' : 'editing';
+    expect(adckPress($this->user, $draft, $press))->toMatchArray(['ok' => false, 'message' => AiPostDrafts::sentence($why)])
+        ->and(AiPostDrafts::sentence($why))->not->toContain('entries.')
+        ->and(adckStored($draft))->toEqual($was)->and(adckUsed())->toBe(0);
+    Queue::assertNotPushed(WritePostStep::class);
+})->with(['start', 'rewriteRow', 'write', 'resume', 'editOutline'])->with(['queued', 'running']);
+
+it('writes a row anew again once the fix rests, died, or was over the draft before this one', function (array $run): void {
+    $draft = adckDraft($this->user);
+    adckStart($this->user, $draft);
+    DB::connection('pgsql_admin')->table('ai_text_runs')->update($run);
+
+    expect(adckPress($this->user, $draft, 'rewriteRow'))->toMatchArray(['ok' => true, 'message' => '']);
+    Queue::assertPushed(WritePostStep::class, 1);
+})->with([
+    'at rest' => [['status' => 'done', 'step_started_at' => null]],
+    'stopped' => [['status' => 'stopped', 'step_started_at' => null]],
+    'died' => [['status' => 'running', 'step_started_at' => '2020-01-01 00:00:00+00']],
+    'over another text' => [['draft_ulid' => '01ARZ3NDEKTSV4RRFFQ69G5FAV']],
+]);
+
+it('lets a draft be cleared while a fix over it waits, and charges nothing for that fix', function (): void {
+    $draft = adckDraft($this->user);
+    adckStart($this->user, $draft);
+
+    expect(adckOn(fn (): array => app(AiPostDrafts::class)->discard($this->user, $draft->ulid, 1))['ok'])->toBeTrue();
+    adckWork();
+    expect($this->editor->edits)->toBe(0)->and(adckUsed())->toBe(0);
+});
+
+it('starts no fix, and goes on with none, while a row is being written', function (): void {
+    $draft = adckDraft($this->user);
+    $most = adckView($this->user, $draft)['all']['most'];
+    expect(adckPress($this->user, $draft, 'rewriteRow')['ok'])->toBeTrue()
+        ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, ['short_sentences'], $most))['code'])->toBe('one')
+        ->and(DB::connection('pgsql_admin')->table('ai_text_runs')->count())->toBe(0);
+
+    // a fix that was stopped before the row was asked for
+    $rest = static fn () => DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['status' => 'done', 'step_started_at' => null]);
+    $rest();
+    $run = adckStart($this->user, $draft)['run'];
+    $press = fn (string $do): array => adckOn(fn (): array => app(AiTextRuns::class)->{$do}($this->user, $run['ulid'], DB::connection('pgsql_admin')->table('ai_text_runs')->value('run')));
+    expect($press('stop')['ok'])->toBeTrue()->and(adckPress($this->user, $draft, 'rewriteRow')['ok'])->toBeTrue()
+        ->and($press('again'))->toMatchArray(['ok' => false, 'code' => 'one']);
+    $rest();
+    expect($press('again')['ok'])->toBeTrue();
+});
+
+it('starts no fix when a row began to be written after the draft was read', function (): void {
+    $draft = adckDraft($this->user);
+    $view = adckView($this->user, $draft);
+    $moved = false;
+    DB::listen(static function ($query) use ($draft, &$moved): void {
+        if (! $moved && str_contains($query->sql, 'pg_advisory_xact_lock')) {
+            $moved = true;
+            DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['status' => 'queued', 'step' => 'again:0', 'step_started_at' => now(), 'run' => 2]);
+        }
+    });
+
+    expect(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, $view['all']['keys'], $view['all']['most']))['code'])->toBe('changed')
+        ->and($moved)->toBeTrue()->and(DB::connection('pgsql_admin')->table('ai_text_runs')->count())->toBe(0);
+});
+
+it('answers that there is no such draft for what is no ulid, without asking the database', function (string $ulid): void {
+    // the answer of $do, and how often it asked the database
+    $of = static function (Closure $do): array {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            return [$do(), count(DB::getQueryLog())];
+        } finally {
+            DB::disableQueryLog();
+        }
+    };
+    expect(adckOn(fn (AiDraftCheck $c): array => $of(fn (): ?array => $c->view($this->user, $ulid))))->toBe([null, 0]);
+    foreach (['start' => [['short_sentences'], 9999], 'ask' => [], 'apply' => [null], 'undo' => [null, 'short_sentences'], 'tidy' => [1, AiDraftCheck::DESCRIPTION]] as $method => $with) {
+        [$answer, $asked] = adckOn(fn (AiDraftCheck $c): array => $of(fn (): array => $c->{$method}($this->user, $ulid, ...$with)));
+        expect($answer)->toMatchArray(['ok' => false, 'code' => 'gone'], $method)->and($asked)->toBe(0, $method);
+    }
+    foreach (['editOutline' => [1, []], 'write' => [1], 'resume' => [1], 'rewriteRow' => [1, 0], 'stop' => [1], 'discard' => [1]] as $method => $with) {
+        [$answer, $asked] = adckOn(fn (): array => $of(fn (): array => app(AiPostDrafts::class)->{$method}($this->user, $ulid, ...$with)));
+        expect($answer)->toMatchArray(['ok' => false, 'message' => AiPostDrafts::sentence('gone'), 'draft' => null], $method)->and($asked)->toBe(0, $method);
+    }
+})->with(['nothing' => [''], 'a word' => ['abc'], 'a NUL byte' => ["01ARZ3NDEKTSV4RRFFQ69G5FA\0"], 'broken letters' => ["\xff\xfe"], 'one sign more' => ['01ARZ3NDEKTSV4RRFFQ69G5FAVX']]);
+
+it('shows nothing of a fix under the draft that took the place of its own', function (bool $done): void {
+    $draft = adckDraft($this->user);
+    adckStart($this->user, $draft);
+    if ($done) {
+        adckWork();
+    }
+    expect(adckOne(adckView($this->user, $draft), 'read')['job'])->not->toBeNull();
+    $draft->ulid = (string) Str::ulid();
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['ulid' => $draft->ulid]);
+    $view = adckView($this->user, $draft);
+
+    foreach ([...$view['criteria'], ...$view['lines']] as $one) {
+        expect($one)->toMatchArray(['job' => null, 'changes' => [], 'was' => null]);
+    }
+    expect(adckOne($view, 'read')['state'])->toBe('low')->and(json_encode($view, JSON_UNESCAPED_UNICODE))->not->toContain('mới3')
+        ->and($view['fixes'])->toMatchArray(['status' => '', 'error' => '', 'words_charged' => 0, 'to_apply' => 0, 'left' => []]);
+    if ($done) {
+        // what the view hands back is enough to start the first fix of the new draft
+        expect(adckStart($this->user, $draft)['ok'])->toBeTrue();
+    }
+})->with(['one that waits' => [false], 'one that is done' => [true]]);
 
 it('puts nothing into a draft that was started over, and charges nothing for it', function (): void {
     $draft = adckDraft($this->user);

@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Jobs\WritePostStep;
 use App\Modules\Admin\Models\AiPostDraft;
+use App\Modules\Admin\Models\AiTextRun;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\AiTask;
@@ -41,7 +42,8 @@ use Throwable;
  *    for review). It is asked again before every step, and the post's form asks the same before it takes the
  *    text in: words are never spent on a text the form would refuse. Stopping and clearing one's own draft are
  *    always allowed.
- *  - One draft of a person is written at a time on a website.
+ *  - One draft of a person is written at a time on a website, and none while a run edits its texts (AiTextRuns): the
+ *    new texts would find no place in rows written anew.
  *  - Every change is made in one transaction under two locks, in this order: one per person and website, then
  *    the draft's row. It names the draft and the run the person was looking at; when another tab has changed
  *    the draft since, or put another in its place, nothing is done and the answer says so. No website or
@@ -236,6 +238,9 @@ final readonly class AiPostDrafts
             if ($draft?->isBusy() === true || $this->writesAnother($user, $draft)) {
                 return self::refuse(self::sentence('one'), $draft === null ? null : $this->view($draft));
             }
+            if ($draft !== null && self::isBeingEdited($draft)) {
+                return self::refuse(self::sentence('editing'), $this->view($draft));
+            }
             $short = $this->short(self::outlineWords());
             if ($short !== null) {
                 return self::refuse($short, $draft === null ? null : $this->view($draft));
@@ -358,10 +363,14 @@ final readonly class AiPostDrafts
      * changes nothing; any other makes a new run of the draft. No word is charged. May the person: the caller asks.
      *
      * @param  callable(AiPostDraft, list<array{heading: string, blocks: list<PostBlock>}>): array{rows?: list<array{heading: string, blocks: list<PostBlock>}>|null, excerpt?: string|null}  $make
-     * @return string '' when it is done, else a code: `gone`, `one` (it is being written), `unfinished`, `unreadable`
+     * @return string '' when it is done, else a code: `gone` (also for what is no ulid), `one` (it is being written), `unfinished`, `unreadable`
      */
     public function applyChanges(User $user, string $ulid, callable $make): string
     {
+        if (! Str::isUlid($ulid)) {
+            return 'gone';
+        }
+
         return $this->alone($user, function () use ($user, $ulid, $make): string {
             $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->lockForUpdate()->first();
             if ($draft === null || $draft->isBusy()) {
@@ -525,14 +534,15 @@ final readonly class AiPostDrafts
 
     /**
      * Queue $step of a draft that rests: refused when the person may not, when a draft of theirs is being
-     * written, or when the words left do not cover what this starts.
+     * written, when a run edits the texts of this one, or when the words left do not cover what this starts.
      *
      * @return Result
      */
     private function go(User $user, AiPostDraft $draft, ?string $step): array
     {
         $why = $this->refusal($user, $draft->entry_id, $draft->locale)
-            ?? ($draft->isBusy() || $this->writesAnother($user, $draft) ? 'one' : null);
+            ?? ($draft->isBusy() || $this->writesAnother($user, $draft) ? 'one' : null)
+            ?? (self::isBeingEdited($draft) ? 'editing' : null);
         if ($why !== null) {
             return self::refuse(self::sentence($why), $this->view($draft));
         }
@@ -562,7 +572,8 @@ final readonly class AiPostDrafts
 
     /**
      * $do with the person's own draft $ulid, its row locked, when it is still at $run and, where $saw is given,
-     * still in that state: a step that came back after a stop changes the draft within its run.
+     * still in that state: a step that came back after a stop changes the draft within its run. A text that is no
+     * ulid names no draft, and the database is not asked.
      *
      * @param  callable(AiPostDraft): Result  $do
      * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw
@@ -570,6 +581,10 @@ final readonly class AiPostDrafts
      */
     private function change(User $user, string $ulid, int $run, callable $do, ?array $saw = null): array
     {
+        if (! Str::isUlid($ulid)) {
+            return $this->changed(null, null);
+        }
+
         return $this->alone($user, function () use ($user, $ulid, $run, $do, $saw): array {
             $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->lockForUpdate()->first();
             if ($draft?->run !== $run || ($saw !== null && ! self::isAt($saw, $this->view($draft)))) {
@@ -616,6 +631,16 @@ final readonly class AiPostDrafts
             ->when($draft !== null, static fn ($query) => $query->whereKeyNot($draft?->id))
             ->get(['id', 'status', 'step_started_at'])
             ->contains(static fn (AiPostDraft $other): bool => $other->isBusy());
+    }
+
+    /**
+     * Whether a run that edits the draft's texts waits or runs, and has not died. Asked behind the lock of the draft's
+     * row, which the start of such a run takes too.
+     */
+    private static function isBeingEdited(AiPostDraft $draft): bool
+    {
+        return AiTextRun::query()->where('user_id', $draft->user_id)->whereNull('entry_id')->where('draft_id', $draft->id)->where('draft_ulid', $draft->ulid)
+            ->where('locale', $draft->locale)->where('kind', AiTextRun::EDIT)->first(['id', 'kind', 'status', 'step_started_at'])?->isBusy() === true;
     }
 
     /** The sentence when fewer than $words AI words are left; null when there are enough. */

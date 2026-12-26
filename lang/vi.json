@@ -14028,6 +14028,7 @@
     "entries.write_ai.err_room": "Website đã dùng hết số trang và bài viết của gói, tính cả Thùng rác. Xóa vĩnh viễn bớt trong Thùng rác, hoặc nâng gói rồi thử lại.",
     "entries.write_ai.err_refused": "Phần yêu cầu có chỗ chưa hợp lệ. Xem lại rồi thử lại.",
     "entries.write_ai.err_one": "Bạn đang có một bài được viết trên website này. Chờ bài đó xong hoặc bấm dừng rồi thử lại.",
+    "entries.write_ai.err_editing": "AI đang sửa bản nháp này nên chưa viết lại được. Chờ sửa xong rồi thử lại.",
     "entries.write_ai.err_gone": "Bản viết này không còn nữa. Bạn có thể bắt đầu bản mới.",
     "entries.write_ai.err_changed": "Bản viết vừa thay đổi ở nơi khác. Xem bản mới nhất rồi thử lại.",
     "entries.write_ai.err_landed": "Bước đang làm dở vừa kết thúc nên bản nháp đã thay đổi. Xem lại rồi thử lại.",

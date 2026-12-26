@@ -14028,6 +14028,7 @@
     "entries.write_ai.err_room": "网站已用完套餐的页面和文章数量（含回收站）。请从回收站永久删除一些，或升级套餐后重试。",
     "entries.write_ai.err_refused": "您填写的要求有误，请检查后重试。",
     "entries.write_ai.err_one": "您在此网站上已有一篇文章正在撰写。请等它完成，或先停止再重试。",
+    "entries.write_ai.err_editing": "AI 正在修改此草稿，暂时无法重写。请等修改完成后重试。",
     "entries.write_ai.err_gone": "该草稿已不存在，您可以重新开始。",
     "entries.write_ai.err_changed": "草稿刚在别处被修改。请查看最新内容后重试。",
     "entries.write_ai.err_landed": "刚才仍在进行的步骤已结束，草稿有变化。请查看后重试。",
