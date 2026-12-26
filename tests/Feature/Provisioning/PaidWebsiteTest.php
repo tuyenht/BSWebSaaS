@@ -40,13 +40,16 @@ use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Plan;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Models\Tenant;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -1275,4 +1278,239 @@ it('compares the total of a plan put together with the price it is ordered at, n
     expect(fn () => app(OpenCheckout::class)->composition($this->owner, 'SITEA000000000000000000001', PW_COMPOSED, null, 'monthly', 'https://a.test/admin', shownVnd: 383_900))
         ->toThrow(CheckoutRefused::class, CheckoutRefused::TOTAL_CHANGED)
         ->and(DB::table('billing_checkouts')->count())->toBe(0);
+});
+
+/** @return array{0: string, 1: array<string, mixed>} website A's ulid, and what a press that copies its look sends */
+function pwLook(): array
+{
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['color-accent' => '#123456']]));
+    $ulid = (string) DB::table('sites')->where('id', 1)->value('ulid');
+
+    return [$ulid, ['lookFrom' => $ulid]];
+}
+
+function pwTokens(): mixed
+{
+    return app(Tenancy::class)->enter((int) pwSite()?->id, fn (): mixed => SiteSetting::query()->where('group_name', 'theme')->where('key', 'tokens')->first()?->value);
+}
+
+it('gives the new website the look that was asked for before it opens', function (): void {
+    [$ulid, $with] = pwLook();
+    $run = pwPress($this->owner, $with)->ulid;
+    expect(pwJob($run)->lookFrom)->toBe($ulid);
+    pwWork(pwJob($run));
+    $told = pwRead($this->owner, $run);
+    expect($told?->state)->toBe(PaidWebsiteRun::DONE)->and($told?->lookMissed)->toBeNull()->and(pwTokens())->toBe(['color-accent' => '#123456'])
+        ->and(pwSite()?->status)->toBe('active');
+    pwExpectOneOfEach((string) $told?->order);
+});
+
+it('takes another choice of look as another ask', function (): void {
+    [, $with] = pwLook();
+    $run = pwPress($this->owner, $with)->ulid;
+    expect(pwPress($this->owner, $with)->ulid)->toBe($run)->and(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::RUNNING);
+});
+
+it('refuses the look of a website that is no live one of the customer, queuing nothing', function (Closure $source): void {
+    pwOtherOwner();
+    expect(pwRefusal($this->owner, ['lookFrom' => $source()]))->toBe(PaidWebsiteRefused::DETAILS);
+    Queue::assertNothingPushed();
+})->with([
+    'another customer\'s' => [fn (): string => 'SITEC000000000000000000001'],
+    'one in the trash' => [function (): string {
+        DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+
+        return (string) DB::table('sites')->where('id', 2)->value('ulid');
+    }],
+    'none' => [fn (): string => 'x'],
+]);
+
+it('makes the website and its order with the starter look when the other one is gone or another customer\'s by then', function (array $change): void {
+    [, $with] = pwLook();
+    pwOtherOwner();
+    $ulid = (string) DB::table('sites')->where('id', 2)->value('ulid');
+    $run = pwPress($this->owner, ['lookFrom' => $ulid])->ulid;
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update($change === [] ? ['deleted_at' => now()] : $change);
+    pwWork(pwJob($run));
+    $told = pwRead($this->owner, $run);
+    expect($told?->state)->toBe(PaidWebsiteRun::DONE)->and($told?->lookMissed)->toBe('B')->and(pwTokens())->toBeNull()->and(pwSite()?->status)->toBe('active');
+})->with(['in the trash' => [[]], 'another customer\'s' => [['tenant_id' => 2]]]);
+
+it('makes the order when the look cannot be copied, and reports the fault without its values', function (): void {
+    [, $with] = pwLook();
+    Exceptions::fake();
+    $run = pwPress($this->owner, $with)->ulid;
+    $armed = true;
+    DB::listen(function (QueryExecuted $query) use (&$armed): void {
+        if ($armed && str_starts_with($query->sql, 'insert into "site_settings"') && str_contains(json_encode($query->bindings) ?: '', '#123456')) {
+            $armed = false;
+            throw new QueryException('pgsql', $query->sql, $query->bindings, new PDOException('refused #123456'));
+        }
+    });
+    pwWork(pwJob($run));
+    $told = pwRead($this->owner, $run);
+    expect($armed)->toBeFalse()->and($told?->state)->toBe(PaidWebsiteRun::DONE)->and($told?->lookMissed)->toBe('A')->and(pwTokens())->toBeNull();
+    pwExpectOneOfEach((string) $told?->order);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => str_contains($e->getMessage(), QueryException::class) && ! str_contains((string) $e, '#123456'));
+});
+
+it('copies nothing again when a later try goes on with the website', function (): void {
+    [, $with] = pwLook();
+    $run = pwPress($this->owner, $with)->ulid;
+    $this->gateway->failNext(new GatewayUnavailable('fault'));
+    pwWorkThrows(pwJob($run));
+    expect(pwSite()?->status)->toBe('active')->and(pwTokens())->toBe(['color-accent' => '#123456']);
+    app(Tenancy::class)->enter((int) pwSite()?->id, fn () => SiteSetting::query()->where('key', 'tokens')->first()?->update(['value' => ['color-accent' => '#222222']]));
+    pwWork(pwJob($run));
+    expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::DONE)->and(pwRead($this->owner, $run)?->lookMissed)->toBeNull()->and(pwTokens())->toBe(['color-accent' => '#222222']);
+});
+
+it('runs a job queued before the look could be asked for', function (): void {
+    $run = pwPress($this->owner)->ulid;
+    $old = str_replace('s:8:"lookFrom";s:0:"";', '', serialize(pwJob($run)), $cut);
+    $old = (string) preg_replace_callback('/\AO:(\d+):"([^"]+)":(\d+):/', fn (array $m): string => "O:{$m[1]}:\"{$m[2]}\":".((int) $m[3] - 1).':', $old);
+    $job = unserialize($old);
+    assert($job instanceof MakePaidWebsite);
+    expect($cut)->toBe(1)->and($job->lookFrom)->toBe('');
+    pwWork($job);
+    expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::DONE)->and(pwRead($this->owner, $run)?->lookMissed)->toBeNull();
+});
+
+/** Every try of run $run breaks at $needle (null: at the payment gateway), so it ends failed. */
+function pwFails(string $run, ?string $needle = null): void
+{
+    if ($needle === null) {
+        test()->gateway->failNext(new GatewayUnavailable('fault'));
+    } else {
+        pwOnce($needle, fn () => throw new RuntimeException('it breaks here'));
+    }
+    pwJob($run)->failed(pwWorkThrows(pwJob($run)));
+    expect(pwRead(test()->owner, $run)?->state)->toBe(PaidWebsiteRun::FAILED);
+}
+
+/** The copy of the look breaks once. */
+function pwBreakLook(): void
+{
+    Exceptions::fake();
+    $armed = true;
+    DB::listen(function (QueryExecuted $query) use (&$armed): void {
+        if ($armed && str_starts_with($query->sql, 'insert into "site_settings"') && str_contains(json_encode($query->bindings) ?: '', '#123456')) {
+            $armed = false;
+            throw new RuntimeException('fault');
+        }
+    });
+}
+
+it('goes on with the look an earlier run of the website was asked for, when the press names none', function (): void {
+    [$ulid, $with] = pwLook();
+    pwFails(pwPress($this->owner, $with)->ulid, 'insert into "site_profiles"');
+    expect(pwSite()?->status)->toBe('paused');
+    // another address tried in between is another website's run
+    app(PaidWebsiteRuns::class)->fail(pwPress($this->owner, ['hostname' => 'khac.platform.test'])->ulid, PaidWebsiteRefused::ERROR);
+
+    $run = pwPress($this->owner)->ulid;
+    expect(pwJob($run)->lookFrom)->toBe($ulid);
+    pwWork(pwJob($run));
+    expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::DONE)->and(pwRead($this->owner, $run)?->lookMissed)->toBeNull()
+        ->and(pwTokens())->toBe(['color-accent' => '#123456'])->and(pwWaiting($this->owner)?->lookMissed)->toBeNull();
+});
+
+it('keeps saying that the look is missing when the order came only with a later press', function (): void {
+    [, $with] = pwLook();
+    pwBreakLook();
+    $run = pwPress($this->owner, $with)->ulid;
+    pwFails($run);
+    expect(pwSite()?->status)->toBe('active')->and(pwRead($this->owner, $run)?->lookMissed)->toBe('A');
+
+    // the website has been open since: it is not written, and the owner is told
+    $run = pwPress($this->owner)->ulid;
+    expect(pwRead($this->owner, $run)?->lookMissed)->toBe('A');
+    pwWork(pwJob($run));
+    expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::DONE)->and(pwRead($this->owner, $run)?->lookMissed)->toBe('A')
+        ->and(pwWaiting($this->owner)?->lookMissed)->toBe('A')->and(pwTokens())->toBeNull();
+});
+
+it('copies the look with a later press onto a website that was paused, never open', function (): void {
+    [, $with] = pwLook();
+    pwPlan(2);
+    pwBreakLook();
+    $run = pwPress($this->owner, $with)->ulid;
+    pwFails($run);
+    expect(pwSite()?->status)->toBe('paused')->and(pwRead($this->owner, $run)?->lookMissed)->toBe('A');
+
+    $run = pwPress($this->owner)->ulid;
+    pwWork(pwJob($run));
+    expect(pwSite()?->status)->toBe('paused')->and(pwRead($this->owner, $run)?->lookMissed)->toBeNull()->and(pwTokens())->toBe(['color-accent' => '#123456']);
+});
+
+it('writes no website that is open, and says so when its look is asked for', function (): void {
+    [, $with] = pwLook();
+    pwFails(pwPress($this->owner)->ulid);
+    expect(pwSite()?->status)->toBe('active');
+    $run = pwPress($this->owner, $with)->ulid;
+    pwWork(pwJob($run));
+    expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::DONE)->and(pwRead($this->owner, $run)?->lookMissed)->toBe('A')->and(pwTokens())->toBeNull();
+});
+
+it('says that the look is missing when a run ends before it came to it', function (): void {
+    [, $with] = pwLook();
+    pwFails(pwPress($this->owner)->ulid);
+    $run = pwPress($this->owner, $with)->ulid;
+    pwRaisePrice();
+    pwWork(pwJob($run));
+    expect(pwRead($this->owner, $run)?->reason)->toBe(PaidWebsiteRefused::TOTAL_CHANGED)->and(pwRead($this->owner, $run)?->lookMissed)->toBe('A');
+});
+
+it('says that the look is missing when the order is found made already', function (): void {
+    [, $with] = pwLook();
+    pwBreakLook();
+    $run = pwPress($this->owner, $with)->ulid;
+    pwWork(pwJob($run));
+    // as if it had stopped before it could say either
+    app(PaidWebsiteRuns::class)->look($run, false);
+    app(PaidWebsiteRuns::class)->move($run, PaidWebsiteRun::ORDERING);
+    pwWork(pwJob($run));
+    expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::DONE)->and(pwRead($this->owner, $run)?->lookMissed)->toBe('A');
+});
+
+it('makes the order and says that the look is missing when its source is gone by the next press', function (): void {
+    $b = (string) DB::table('sites')->where('id', 2)->value('ulid');
+    pwFails(pwPress($this->owner, ['lookFrom' => $b])->ulid, 'insert into "site_profiles"');
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+    $run = pwPress($this->owner)->ulid;
+    pwWork(pwJob($run));
+    expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::DONE)->and(pwRead($this->owner, $run)?->lookMissed)->toBe('B');
+});
+
+it('says nothing of a look that was copied when its source is gone by the next press', function (): void {
+    $b = (string) DB::table('sites')->where('id', 2)->value('ulid');
+    pwFails(pwPress($this->owner, ['lookFrom' => $b])->ulid);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+    $run = pwPress($this->owner)->ulid;
+    pwWork(pwJob($run));
+    expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::DONE)->and(pwRead($this->owner, $run)?->lookMissed)->toBeNull();
+});
+
+it('takes a press that names no look for the same ask as the one whose look it goes on with', function (): void {
+    [, $with] = pwLook();
+    $run = pwPress($this->owner, $with)->ulid;
+    pwWork(pwJob($run));
+    expect(pwPress($this->owner)->ulid)->toBe($run)->and(pwPress($this->owner, $with)->ulid)->toBe($run);
+    // and once it is paid for
+    pwPay(pwPlatformStaff(), (string) pwRead($this->owner, $run)?->order);
+    expect(pwPress($this->owner)->ulid)->toBe($run)->and(pwPress($this->owner, $with)->ulid)->toBe($run);
+    Queue::assertPushed(MakePaidWebsite::class, 1);
+});
+
+it('goes on with the look of the last run that stands when a press was rolled back', function (): void {
+    [$ulid, $with] = pwLook();
+    pwFails(pwPress($this->owner, $with)->ulid, 'insert into "site_profiles"');
+    $b = (string) DB::table('sites')->where('id', 2)->value('ulid');
+    $website = pwWebsite(['lookFrom' => $b]);
+    expect(fn () => app(Tenancy::class)->enter(1, function () use ($website): void {
+        app(PaidWebsiteStarter::class)->start($this->owner, $website);
+
+        throw new RuntimeException('the request fails');
+    }))->toThrow(RuntimeException::class, 'the request fails');
+    expect(pwJob(pwPress($this->owner)->ulid)->lookFrom)->toBe($ulid);
 });

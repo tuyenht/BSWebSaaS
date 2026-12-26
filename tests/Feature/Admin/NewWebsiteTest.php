@@ -1627,3 +1627,159 @@ it('shows the typed names of a quote request as text', function (): void {
 
     expect($mail)->toContain('Lan')->toContain('Tên miền')->not->toContain('href="https://khac.test')->not->toContain('<b>Lan');
 });
+
+it('offers the look of each website of the customer after the field of business, the starter look picked', function (): void {
+    nwOtherCustomersSite();
+    $page = nwOpen($this->owner);
+    [$a, $b] = nwSiteUlids();
+    nwIn(fn () => $page->assertSet('lookFrom', '')->assertSeeInOrder(['Lĩnh vực', 'Lấy giao diện từ', 'Mẫu mới theo lĩnh vực', 'Giống website «A»', 'Giống website «B»', 'Chỉ chép giao diện, menu và màu sắc; không chép bài viết.', 'Tên miền'])
+        ->assertDontSee('Của khách khác')
+        ->set('lookFrom', $b)->assertSet('lookFrom', $b)
+        // neither another customer's, nor a shape that is no reference, stays picked
+        ->set('lookFrom', 'SITEC000000000000000000001')->assertSet('lookFrom', '')
+        ->set('lookFrom', ['x'])->assertSet('lookFrom', '')->set('lookFrom', $a."'")->assertSet('lookFrom', ''));
+});
+
+it('sends the look picked, and refuses in words one that is gone by the press', function (): void {
+    [, $b] = nwSiteUlids();
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->set('lookFrom', $b)->call('press')->assertSet('refusal', ''));
+    expect(nwJob()->lookFrom)->toBe($b);
+
+    Cache::flush();
+    $page = nwAtConfirm($this->owner, 'Chi nhánh Huế');
+    $page = nwIn(fn (): Testable => $page->set('lookFrom', $b));
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+    nwIn(fn () => $page->call('press')->assertSet('step', 1)->assertSet('lookFrom', '')->assertSee('Tên, ngôn ngữ hoặc website lấy giao diện chưa đúng. Hãy kiểm tra lại.')->assertDontSee('Giống website «B»'));
+    Queue::assertPushed(MakePaidWebsite::class, 1);
+});
+
+it('says on the order page that the look could not be copied, also after a reload', function (): void {
+    [, $b] = nwSiteUlids();
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->set('lookFrom', $b)->call('press')->assertSet('refusal', ''));
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+    $run = $page->get('run');
+    nwWork($run);
+    $words = 'Chưa chép được giao diện từ «B». Website đang dùng mẫu mới.';
+    nwIn(fn () => $page->call('look')->assertSet('made', true)->assertSee($words));
+    nwOpen($this->owner, ['run' => $run])->assertSee($words);
+});
+
+it('tells nothing of a look that was copied, and offers none for a website that is there already', function (): void {
+    [$a] = nwSiteUlids();
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->set('lookFrom', $a)->call('press'));
+    nwWork($page->get('run'));
+    nwIn(fn () => $page->call('look')->assertSet('made', true)->assertDontSeeHtml('data-nw-look-missed'));
+
+    // its order ran out: ordering at its address goes on with it as it is
+    nwAged(20, 'expired');
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->call('again')->assertSet('step', 1)->assertSet('website', 'Chi nhánh Đà Nẵng')->assertDontSeeHtml('id="nw-look"')
+        ->set('lookFrom', $a)->call('next')->call('next')->call('press')->assertSet('refusal', ''));
+    // the look it was asked for before goes on with it, and is there
+    expect(nwJob()->lookFrom)->toBe($a);
+    nwWork($page->get('run'));
+    nwIn(fn () => $page->call('look')->assertSet('made', true)->assertDontSeeHtml('data-nw-look-missed'));
+});
+
+it('keeps the look picked when the run fails and the page is loaded again before the next press', function (bool $gone): void {
+    [, $b] = nwSiteUlids();
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->set('lookFrom', $b)->call('press'));
+    $broken = false;
+    DB::listen(function (QueryExecuted $query) use (&$broken): void {
+        if (! $broken && str_starts_with($query->sql, 'insert into "site_profiles"')) {
+            $broken = true;
+            throw new RuntimeException('it breaks here');
+        }
+    });
+    expect(fn () => nwWork($page->get('run')))->toThrow(RuntimeException::class);
+    nwJob()->failed(new RuntimeException('it breaks here'));
+    nwIn(fn () => $page->call('look')->assertSet('refusal', PaidWebsiteRefused::ERROR)->assertSet('website', 'Chi nhánh Đà Nẵng'));
+    if ($gone) {
+        DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+    }
+
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->assertSet('lookFrom', '')->call('press')->assertSet('refusal', ''));
+    expect(nwJob()->lookFrom)->toBe($b);
+    nwWork($page->get('run'));
+    $words = 'Chưa chép được giao diện từ «B». Website đang dùng mẫu mới.';
+    nwIn(fn () => $page->call('look')->assertSet('made', true)->{$gone ? 'assertSee' : 'assertDontSee'}($words));
+    // and with the order found waiting, the run not in the address
+    nwOpen($this->owner)->assertSet('run', '')->assertSeeHtml('data-nw-mode="order"')->{$gone ? 'assertSee' : 'assertDontSee'}($words);
+})->with(['the website it is taken from still there' => false, 'gone since' => true]);
+
+it('tells nothing of the look one website is missing on the page of the order of another', function (): void {
+    [, $b] = nwSiteUlids();
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->set('lookFrom', $b)->call('press'));
+    app(PaidWebsiteRuns::class)->look($page->get('run'), true);
+    app(PaidWebsiteRuns::class)->fail($page->get('run'), PaidWebsiteRefused::UNAVAILABLE);
+    nwIn(fn () => $page->call('look')->assertSet('lookMissed', 'B'));
+
+    $other = nwAtConfirm($this->owner, 'Chi nhánh Huế');
+    nwIn(fn () => $other->call('press'));
+    nwWork($other->get('run'));
+    nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::WAITING)->assertSee('Chi nhánh Huế')->assertSeeHtml('data-nw-mode="order"')->assertDontSeeHtml('data-nw-look-missed'));
+});
+
+it('shows a member who may not order none of the customer\'s websites', function (): void {
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['name' => 'Tên kín của khách']);
+    $queries = [];
+    DB::listen(function (QueryExecuted $query) use (&$queries): void {
+        $queries[] = $query->sql;
+    });
+    $page = nwOpen(nwRefused());
+    nwIn(fn () => $page->assertDontSee('Tên kín của khách')->assertDontSeeHtml('id="nw-look"')->set('lookFrom', nwSiteUlids()[1])->assertDontSee('Tên kín của khách'));
+    expect(array_filter($queries, fn (string $sql): bool => str_contains($sql, '(id = ?) desc')))->toBe([]);
+});
+
+/** @return list<string> the references of websites A and B */
+function nwSiteUlids(): array
+{
+    return DB::table('sites')->whereIn('id', [1, 2])->orderBy('id')->pluck('ulid')->map(strval(...))->all();
+}
+
+/** A website of another customer. */
+function nwOtherCustomersSite(): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('tenants')->insert(['id' => 2, 'ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 2, 'code' => 'cccccc', 'name' => 'Của khách khác', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+}
+
+it('neither sends again nor tells as sent what is only being sent', function (): void {
+    Notification::fake();
+    $claim = (new ReflectionMethod(NewWebsiteServices::class, 'claim'))->invoke(null, 1, 'chi-nhanh-da-nang.platform.test', NW_SERVICES);
+    Cache::put($claim, 'going', 60);
+    $page = nwWithServices($this->owner);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
+    expect(nwQuoteMails())->toBe([])->and(NewWebsiteServices::sent($page->get('run')))->toBeNull()->and(nwAudited(NewWebsiteServices::ACTION))->toBe([]);
+});
+
+it('logs that the hourly limit stopped a request', function (): void {
+    Notification::fake();
+    config(['support.help_requests_per_hour' => 1]);
+    RateLimiter::hit('new-website-services:1', 3600);
+    Log::spy();
+    $page = nwWithServices($this->owner);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
+    Log::shouldHaveReceived('warning')->once()->with('A request for a quote of services was not sent: the website reached its hourly limit.', ['site_id' => 1]);
+    expect(nwQuoteMails())->toBe([])->and(NewWebsiteServices::sent($page->get('run')))->toBeFalse();
+});
+
+it('tells a request as sent when the cache fails after the mail is queued, and does not send it again', function (): void {
+    Notification::fake();
+    RateLimiter::shouldReceive('attempt')->once()->andReturnUsing(function (string $key, int $max, Closure $send): never {
+        $send();
+        throw new RuntimeException('cache gone');
+    });
+    $page = nwWithServices($this->owner);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
+    $run = $page->get('run');
+    nwIn(fn () => app(NewWebsiteServices::class)->ask($this->owner, $run, 'Chi nhánh Đà Nẵng', 'chi-nhanh-da-nang.platform.test', NW_SERVICES));
+    expect(nwQuoteMails())->toHaveCount(1)->and(NewWebsiteServices::sent($run))->toBeTrue()->and(nwAudited(NewWebsiteServices::ACTION))->toHaveCount(1);
+});

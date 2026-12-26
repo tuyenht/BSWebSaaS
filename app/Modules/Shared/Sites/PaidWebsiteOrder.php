@@ -11,7 +11,8 @@ use Carbon\CarbonImmutable;
  * The order a customer's website waits for (PaidWebsiteStarter::waiting()): the website (its reference, a ulid,
  * its name, its address and whether it is open), the order (its reference, the code staff know it by, whole đồng,
  * tax included, until when it is to be paid, UTC, and where it stands) and how to pay it by transfer: to whom, the
- * VietQR text and its image. No transfer is given while no account receives the money.
+ * VietQR text and its image. No transfer is given while no account receives the money. `lookMissed` is that of
+ * the website's last run (PaidWebsiteRun), while it is kept.
  */
 final readonly class PaidWebsiteOrder
 {
@@ -46,5 +47,6 @@ final readonly class PaidWebsiteOrder
         public ?TransferInstructions $transfer = null,
         public ?string $qrText = null,
         public ?string $qrSvg = null,
+        public ?string $lookMissed = null,
     ) {}
 }
