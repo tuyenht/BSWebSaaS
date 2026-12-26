@@ -28,15 +28,21 @@ final readonly class NewWebsitePlans
     /** How many of a plan's features a card names before «và n việc nữa». */
     private const int NAMED = 4;
 
+    /** The price list the cards and the services are told from, as it stands now. */
+    public static function priceList(string $locale): PublicPriceList
+    {
+        return PublicPriceList::at(Catalog::now(), $locale);
+    }
+
     /**
-     * The cards, the one suited to $industry marked.
+     * The cards, the one suited to $industry marked, from $list or from the price list read now.
      *
      * @return list<PlanCard>
      */
-    public static function read(string $industry, string $locale): array
+    public static function read(string $industry, string $locale, ?PublicPriceList $list = null): array
     {
         $cards = [];
-        foreach (PublicPriceList::at(Catalog::now(), $locale)->plans as $plan) {
+        foreach (($list ?? self::priceList($locale))->plans as $plan) {
             if ($plan['state'] === 'soon' || ($plan['state'] === 'sale' && $plan['monthly'] !== null)) {
                 $cards[] = self::card($plan, self::INDUSTRIES[$industry] ?? null);
             }

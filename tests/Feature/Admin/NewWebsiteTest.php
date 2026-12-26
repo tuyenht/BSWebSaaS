@@ -1,10 +1,15 @@
 <?php
 
 use App\Modules\Admin\Livewire\Websites\Create;
+use App\Modules\Admin\Notifications\NewWebsiteRequestedNotification;
+use App\Modules\Admin\Notifications\ServiceQuoteRequestedNotification;
 use App\Modules\Admin\Support\Billing\OrderText;
 use App\Modules\Admin\Support\PricePageContent;
+use App\Modules\Admin\Support\Sites\AskForNewWebsite;
 use App\Modules\Admin\Support\Sites\NewWebsiteAddress;
 use App\Modules\Admin\Support\Sites\NewWebsitePlans;
+use App\Modules\Admin\Support\Sites\NewWebsiteServices;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
 use App\Modules\Billing\Support\CatalogSettings;
@@ -20,11 +25,16 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\Tenancy;
 use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
@@ -1233,4 +1243,311 @@ it('tells a choice under the lowest price in words that name no cost', function 
     CatalogSettings::bumpVersion();
     nwIn(fn () => $page->set('choice.feature:jobs', 1)->assertSee('Vui lòng liên hệ để được báo giá')->assertDontSee('chi phí')->assertDontSee('Giá gói tùy chỉnh')
         ->call('next')->assertSet('step', 2)->assertSet('quote', []));
+});
+
+const NW_SERVICES = ['service.write', 'service.domain'];
+
+/** The page on its last step with these services ticked. */
+function nwWithServices(User $user, array $codes = NW_SERVICES): Testable
+{
+    $page = nwOpen($user);
+
+    return nwIn(fn (): Testable => $page->set('name', 'Chi nhánh Đà Nẵng')->call('next')->set('services', $codes)->call('next')->assertSet('step', 3)
+        ->set('company', true)->set('companyName', 'Công ty TNHH An Vinh')->set('companyTax', '0101234567')
+        ->set('companyAddress', 'Số 1 Tràng Tiền, Hà Nội')->set('companyEmail', 'ketoan@anvinh.test'));
+}
+
+/** @return list<list<string>> the services named by each request mailed */
+function nwQuoteMails(): array
+{
+    return Notification::sent(new AnonymousNotifiable, ServiceQuoteRequestedNotification::class)->map(fn (ServiceQuoteRequestedNotification $n): array => $n->services)->values()->all();
+}
+
+/** @return list<array<string, mixed>> the audit rows of action $action */
+function nwAudited(string $action): array
+{
+    return nwIn(fn (): array => AuditLog::query()->where('action', $action)->orderBy('id')->get()->map(fn (AuditLog $row): array => ['site' => $row->site_id, 'meta' => $row->meta])->all());
+}
+
+it('offers the services of the price list under the features, each with its price as that list says it', function (): void {
+    config(['billing.price_page.enabled' => true]);
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->assertSee('Dịch vụ thêm')->assertSee('không cộng vào tiền gói')->assertSee('Chi tiết từng dịch vụ xem ở Bảng giá.')->assertSeeHtml('target="_blank"')
+        ->assertSeeHtml('data-nw-service="service.write"')->assertSee('Viết 10 bài giới thiệu ban đầu')->assertSee('1.490.000 ₫ · một lần')
+        ->assertSee('Tên miền')->assertSee('Báo giá theo yêu cầu')
+        ->assertSee('Từ ')->assertSee(' · hằng tháng'));
+    // one not sold yet tells no price
+    preg_match('~data-nw-service="service\.adsetup".*?</label>~s', $page->html(), $soon);
+    expect($soon[0] ?? '')->toContain('sắp có')->not->toContain('₫');
+});
+
+it('links to no price list while the public price page is off', function (): void {
+    config(['billing.price_page.enabled' => false]);
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->assertSee('Dịch vụ thêm')->assertDontSee('xem ở Bảng giá'));
+});
+
+it('draws no services block when the catalog offers none', function (): void {
+    DB::connection('pgsql_admin')->table('billing_items')->where('kind', 'service')->update(['is_sold' => false, 'is_coming_soon' => false]);
+    CatalogSettings::bumpVersion();
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->assertDontSee('Dịch vụ thêm')->assertDontSeeHtml('data-nw-services'));
+});
+
+it('keeps the ticks across the steps, names them on the last one and adds nothing to the total', function (): void {
+    $plain = nwAtConfirm($this->owner);
+    $total = $plain->get('quote')['amount'];
+    nwIn(fn () => $plain->assertDontSee('Dịch vụ cần báo giá'));
+
+    $page = nwWithServices($this->owner);
+    nwIn(fn () => $page->assertSee('Dịch vụ cần báo giá: Viết 10 bài giới thiệu ban đầu, Tên miền')->assertSee('Báo giá riêng')
+        ->assertSet('quote.amount', $total)->assertSeeHtml('data-nw-total>'.OrderText::vnd($total))
+        ->call('back')->assertSet('services', NW_SERVICES)->call('back')->assertSet('services', NW_SERVICES)->call('next')->call('next')
+        ->assertSee('Dịch vụ cần báo giá')->assertSet('quote.amount', $total));
+});
+
+it('drops what the browser names that the page does not offer, and stands a wrong type', function (): void {
+    $page = nwWithServices($this->owner, ['service.write', 'service.nowhere', 'service.write']);
+    nwIn(fn () => $page->assertSee('Dịch vụ cần báo giá: Viết 10 bài giới thiệu ban đầu')->assertDontSee('service.nowhere')
+        ->set('services', 'service.write')->assertSet('services', [])->assertDontSee('Dịch vụ cần báo giá')
+        ->set('services', [['service.write'], 7, null, str_repeat('x', 500)])->assertSet('services', [])->assertSet('step', 3));
+});
+
+it('mails the help mailbox once for a run: who asks, the new website and the services ticked', function (): void {
+    Notification::fake();
+    $page = nwWithServices($this->owner, [...NW_SERVICES, 'service.nowhere']);
+    $second = nwWithServices($this->owner, [...NW_SERVICES, 'service.nowhere']);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', '')->call('press'));
+    // the same press from another copy of the page gets the same run
+    nwIn(fn () => $second->call('press')->assertSet('refusal', ''));
+    $run = $page->get('run');
+    expect($second->get('run'))->toBe($run);
+    $reloaded = nwOpen($this->owner, ['run' => $run]);
+    nwIn(fn () => $reloaded->call('look'));
+
+    expect(nwQuoteMails())->toBe([['Viết 10 bài giới thiệu ban đầu', 'Tên miền']]);
+    Notification::assertSentOnDemand(ServiceQuoteRequestedNotification::class, fn (ServiceQuoteRequestedNotification $n, array $channels, AnonymousNotifiable $to): bool => $to->routes['mail'] === app(PlatformBrand::class)->helpMailbox()
+        && $n->memberName === $this->owner->name && $n->memberEmail === $this->owner->email
+        && $n->website === 'Chi nhánh Đà Nẵng' && $n->address === 'chi-nhanh-da-nang.platform.test');
+    expect(nwAudited(NewWebsiteServices::ACTION))->toBe([['site' => 1, 'meta' => ['services' => NW_SERVICES]]]);
+
+    nwWork($run);
+    nwIn(fn () => $page->call('look')->assertSee('Đã gửi đề nghị báo giá dịch vụ thêm.'));
+    $after = nwOpen($this->owner, ['run' => $run]);
+    nwIn(fn () => $after->assertSee('Đã gửi đề nghị báo giá dịch vụ thêm.'));
+});
+
+it('sends no second request when the run failed and the same is pressed again', function (): void {
+    Notification::fake();
+    $page = nwWithServices($this->owner);
+    nwIn(fn () => $page->call('press'));
+    $first = $page->get('run');
+    app(PaidWebsiteRuns::class)->fail($first, PaidWebsiteRefused::UNAVAILABLE);
+    nwIn(fn () => $page->call('look')->call('press')->assertSet('refusal', ''));
+    expect($page->get('run'))->not->toBe($first)->and(nwQuoteMails())->toHaveCount(1);
+    nwWork($page->get('run'));
+    nwIn(fn () => $page->call('look')->assertSee('Đã gửi đề nghị báo giá'));
+});
+
+it('says nothing was requested on an order made without a tick', function (): void {
+    Notification::fake();
+    $page = nwOrdered($this->owner);
+    nwIn(fn () => $page->assertDontSeeHtml('data-nw-services-sent'));
+    Notification::assertNothingSent();
+});
+
+it('sends no request when the press is refused', function (): void {
+    Notification::fake();
+    $page = nwWithServices($this->owner);
+    nwSwitch(false);
+    nwIn(fn () => $page->call('press'));
+    Notification::assertNothingSent();
+    expect(nwAudited(NewWebsiteServices::ACTION))->toBe([]);
+});
+
+it('keeps the order when the request cannot be queued, says nothing was sent and logs no personal data', function (): void {
+    $this->mock(Dispatcher::class)->shouldReceive('send')->andThrow(new RuntimeException('no queue for '.$this->owner->email));
+    Log::spy();
+    $page = nwWithServices($this->owner);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
+    Queue::assertPushed(MakePaidWebsite::class, 1);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $words, array $context): bool => $context === ['exception' => RuntimeException::class]);
+    expect(nwAudited(NewWebsiteServices::ACTION))->toBe([]);
+    nwWork($page->get('run'));
+    nwIn(fn () => $page->call('look')->assertSet('made', true)->assertDontSeeHtml('data-nw-services-sent'));
+});
+
+it('keeps the order and the request when the audit row cannot be written', function (): void {
+    Notification::fake();
+    AuditLog::creating(function (AuditLog $row): void {
+        if ($row->action === NewWebsiteServices::ACTION) {
+            throw new RuntimeException('no audit');
+        }
+    });
+    $page = nwWithServices($this->owner);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', ''));
+    Queue::assertPushed(MakePaidWebsite::class, 1);
+    expect(nwQuoteMails())->toHaveCount(1);
+});
+
+it('asks the same number of queries whatever the number of services', function (): void {
+    $count = function (): int {
+        $page = nwAtPlans($this->owner);
+
+        return nwIn(function () use ($page): int {
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            $page->set('services', ['service.write']);
+            $n = count(DB::getQueryLog());
+            DB::disableQueryLog();
+
+            return $n;
+        });
+    };
+    $many = $count();
+    DB::connection('pgsql_admin')->table('billing_items')->where('kind', 'service')->where('code', '<>', 'service.write')->update(['is_sold' => false, 'is_coming_soon' => false]);
+    CatalogSettings::bumpVersion();
+    expect($count())->toBe($many);
+});
+
+/** A member of website A who may not order, and an owner with a name. */
+function nwRefused(): User
+{
+    test()->owner->forceFill(['name' => 'Nguyễn Văn Hòa'])->save();
+
+    return blockLibraryUser(1, 'editor');
+}
+
+/** @return int how many times the account owner was mailed */
+function nwOwnerMails(): int
+{
+    return Notification::sent(test()->owner, NewWebsiteRequestedNotification::class)->count();
+}
+
+it('lets a member who may not order send the account owner a request, once in seven days', function (): void {
+    Notification::fake();
+    $member = nwRefused();
+    $page = nwOpen($member);
+    nwIn(fn () => $page->assertSee('Gửi đề nghị cho Nguyễn Văn Hòa')->assertDontSee($this->owner->email)->call('askOwner')
+        ->assertDispatched('bs-toast', text: 'Đã gửi đề nghị tạo website mới cho Nguyễn Văn Hòa.')
+        ->assertSee('Đã gửi đề nghị ngày')->assertDontSeeHtml('data-nw-ask>')->assertDontSee('Gửi đề nghị cho')
+        ->call('askOwner')->assertNotDispatched('bs-toast'));
+    expect(nwOwnerMails())->toBe(1)->and(nwAudited(AskForNewWebsite::ACTION))->toBe([['site' => 1, 'meta' => []]]);
+    Notification::assertSentTo($this->owner, NewWebsiteRequestedNotification::class, fn (NewWebsiteRequestedNotification $n): bool => $n->website !== ''
+        && $n->asker === ['actor' => $member->name, 'by_platform' => false] && str_ends_with((string) $n->url, '/admin/websites/new') && $n->tenantSiteId === null);
+
+    $next = nwOpen($member);
+    nwIn(fn () => $next->assertSee('Đã gửi đề nghị ngày')->call('askOwner'));
+    expect(nwOwnerMails())->toBe(1);
+
+    $this->travel(AskForNewWebsite::EVERY_DAYS)->days();
+    $later = nwOpen($member);
+    nwIn(fn () => $later->assertSee('Gửi đề nghị cho Nguyễn Văn Hòa')->call('askOwner'));
+    expect(nwOwnerMails())->toBe(2);
+});
+
+it('offers the request to the holder of the billing right who is not the owner too', function (): void {
+    Notification::fake();
+    $delegate = blockLibraryUser(1, 'owner');
+    $page = nwOpen($delegate);
+    nwIn(fn () => $page->call('askOwner'));
+    expect(nwOwnerMails())->toBe(1);
+});
+
+it('counts each member and each website on its own', function (): void {
+    Notification::fake();
+    $first = nwRefused();
+    $second = blockLibraryUser(1, 'editor');
+    app(Tenancy::class)->enter(2, fn () => grantRole($first, 'editor', []));
+    app(TeamContext::class)->forget();
+    foreach ([$first, $second] as $member) {
+        $page = nwOpen($member);
+        nwIn(fn () => $page->call('askOwner'));
+    }
+    expect(nwOwnerMails())->toBe(2);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['tenant_id' => 1]);
+    app(Tenancy::class)->enter(2, fn () => expect(app(AskForNewWebsite::class)->ask($first->fresh(), $this->owner->id))->toBeTrue()
+        ->and(app(AskForNewWebsite::class)->ask($first->fresh(), $this->owner->id))->toBeFalse());
+    expect(nwOwnerMails())->toBe(3);
+    // the owner has no role on the second website: that mail leads nowhere there
+    expect(Notification::sent($this->owner, NewWebsiteRequestedNotification::class)->last()->url)->toBeNull();
+});
+
+it('gives no button, and sends nothing for a forged call, where no request belongs', function (string $why): void {
+    Notification::fake();
+    $member = nwRefused();
+    match ($why) {
+        'ordering off' => nwSwitch(false),
+        'owner without an address' => $this->owner->forceFill(['email' => User::unreachableEmail()])->save(),
+        'no owner' => DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => null]),
+        'the owner without the right' => $member = tap($this->owner, function (User $owner): void {
+            truncateRbac();
+            $this->artisan('rbac:sync')->assertSuccessful();
+            app(Tenancy::class)->enter(1, fn () => grantRole($owner, 'editor', []));
+            app(TeamContext::class)->forget();
+        }),
+        'platform staff without a role here' => $member = tap(User::factory()->withAuthenticatorApp()->create(), function (User $staff): void {
+            app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
+            app(PlatformAccess::class)->forgetMemo();
+        }),
+    };
+    $page = nwOpen($member);
+    nwIn(fn () => $page->assertDontSee('Gửi đề nghị cho')->assertDontSeeHtml('wire:click="askOwner"')->call('askOwner')->assertNotDispatched('bs-toast'));
+    Notification::assertNotSentTo($this->owner, NewWebsiteRequestedNotification::class);
+    expect(nwAudited(AskForNewWebsite::ACTION))->toBe([]);
+})->with(['ordering off', 'owner without an address', 'no owner', 'the owner without the right', 'platform staff without a role here']);
+
+it('sends the owner no request in a support session, nor from the owner who may order', function (): void {
+    Notification::fake();
+    $own = nwOpen($this->owner);
+    nwIn(fn () => $own->call('askOwner'));
+    $member = nwRefused();
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($member);
+    app(SupportSession::class)->start(User::factory()->create(), $member, 1, 'Hỗ trợ kiểm tra thanh toán', now()->addMinutes(30));
+    app()->rebinding('request', function ($app, $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+    $page = nwOpen($member);
+    nwIn(fn () => $page->assertDontSee('Gửi đề nghị cho')->call('askOwner'));
+    Notification::assertNothingSent();
+});
+
+it('takes the lock of the person on the website before it reads whether they asked', function (): void {
+    Notification::fake();
+    $member = nwRefused();
+    $page = nwOpen($member);
+    $order = nwIn(function () use ($page): array {
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $page->call('askOwner');
+        $log = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+        $lock = array_key_first(array_filter($log, static fn (string $sql): bool => str_contains($sql, 'pg_advisory_xact_lock')));
+        $write = array_key_first(array_filter($log, static fn (string $sql): bool => str_contains($sql, 'insert into "audit_logs"')));
+        $reads = array_keys(array_filter($log, static fn (string $sql): bool => str_contains($sql, 'from "audit_logs"')));
+
+        return [$lock, $write, array_values(array_filter($reads, static fn (int $at): bool => $at > $lock && $at < $write))];
+    });
+    expect($order[0])->toBeInt()->and($order[2])->not->toBe([]);
+});
+
+it('mails the owner the member’s name and the website, as text, with the way there only when it opens to them', function (): void {
+    $mail = fn (?string $url): string => (string) nwIn(fn () => (new NewWebsiteRequestedNotification(
+        ['actor' => '<b>Lan</b> [bấm](https://khac.test)', 'by_platform' => false], '![x](https://khac.test/a.png)', $url,
+    ))->toMail(test()->owner)->render());
+
+    expect($mail('http://a.test/admin/websites/new'))->toContain('Lan')->toContain('href="http://a.test/admin/websites/new"')->toContain('Tạo website mới')
+        ->not->toContain('href="https://khac.test')->not->toContain('<img src="https://khac.test')->not->toContain('<b>Lan')
+        ->and($mail(null))->toContain('trang quản trị một website của bạn')->not->toContain('/admin/websites/new');
+});
+
+it('shows the typed names of a quote request as text', function (): void {
+    $mail = (string) (new ServiceQuoteRequestedNotification('<b>Lan</b>', 'lan@anvinh.test', '[bấm](https://khac.test)', 'a.platform.test', ['Tên miền']))
+        ->toMail(new AnonymousNotifiable)->render();
+
+    expect($mail)->toContain('Lan')->toContain('Tên miền')->not->toContain('href="https://khac.test')->not->toContain('<b>Lan');
 });

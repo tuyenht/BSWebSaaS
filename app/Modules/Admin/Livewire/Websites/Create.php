@@ -6,9 +6,12 @@ namespace App\Modules\Admin\Livewire\Websites;
 
 use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Support\Billing\OrderText;
+use App\Modules\Admin\Support\PricePage;
+use App\Modules\Admin\Support\Sites\AskForNewWebsite;
 use App\Modules\Admin\Support\Sites\NewWebsiteAddress;
 use App\Modules\Admin\Support\Sites\NewWebsiteCustom;
 use App\Modules\Admin\Support\Sites\NewWebsitePlans;
+use App\Modules\Admin\Support\Sites\NewWebsiteServices;
 use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
@@ -19,6 +22,7 @@ use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\CustomPlanOffer;
 use App\Modules\Billing\Support\OrderStanding;
+use App\Modules\Billing\Support\PublicPriceList;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Billing\Support\TransferAccount;
@@ -33,6 +37,7 @@ use App\Modules\Shared\Sites\PaidWebsiteRun;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Context\SiteTime;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -63,6 +68,9 @@ use Throwable;
  *
  * The run's reference is the one thing kept in the address, so a reload goes on with it. The invoice details are
  * personal data: they are in the page's fields only, never in the address, a log or the browser's storage.
+ *
+ * The services ticked are a request for a quote beside the order (NewWebsiteServices), never a part of it. A
+ * member who may not order is offered to ask the account owner to (AskForNewWebsite).
  *
  * @phpstan-import-type PlanCard from NewWebsitePlans
  * @phpstan-import-type CustomBlock from NewWebsiteCustom
@@ -111,6 +119,9 @@ final class Create extends Component
 
     /** How many of each feature are ticked, by NewWebsiteCustom's keys: the plan's own until the customer changes them. */
     public mixed $choice = [];
+
+    /** The codes of the services ticked to be quoted. */
+    public mixed $services = [];
 
     public mixed $company = false;
 
@@ -200,6 +211,10 @@ final class Create extends Component
     #[Locked]
     public string $buyerSent = '';
 
+    /** The website and services last asked to be quoted from this page (NewWebsiteServices::ask). */
+    #[Locked]
+    public string $servicesAsked = '';
+
     /** Whether an order waits could not be read: nothing is entered until it is. */
     #[Locked]
     public bool $orderUnread = false;
@@ -209,6 +224,9 @@ final class Create extends Component
 
     /** For this request only: false when it cannot be read. */
     protected CustomPlanOffer|false|null $offer = null;
+
+    /** For this request only: false when it cannot be read. */
+    protected PublicPriceList|false|null $priceList = null;
 
     /** Of this request: what is ticked became the customer's own in it; a plan was picked, which starts from that plan again. */
     protected bool $ticked = false;
@@ -428,8 +446,25 @@ final class Create extends Component
         $this->buyerSent = self::digest(self::asStored(Cast::string($this->customer()['ulid']), $buyer));
         $this->pressed = self::text($this->address);
         $this->run = $run->ulid;
+        $this->servicesAsked = app(NewWebsiteServices::class)->ask($user, $run->ulid,
+            $this->website !== '' ? $this->website : Str::squish(self::text($this->name)),
+            NewWebsiteAddress::host(self::text($this->address)), $this->tickedServices(), $this->servicesAsked);
         $this->follow(true);
         $this->dispatch('nw-focus', at: '[data-nw-focus]');
+    }
+
+    /** «Gửi đề nghị cho {chủ}», where this member may not order: a mail to the account owner. */
+    public function askOwner(AskForNewWebsite $asking): void
+    {
+        $user = auth()->user();
+        if (! $user instanceof User || ! $this->asksOwner($this->access())) {
+            return;
+        }
+        $customer = $this->customer();
+        if ($asking->ask($user, $customer['owner'])) {
+            $this->dispatch('bs-toast', text: __('admin.nw.ask_toast', ['owner' => self::ownerName($customer['owner_name'])]));
+        }
+        $this->dispatch('nw-focus', at: '[data-nw-asked]');
     }
 
     /** Asked again by the page itself: how the run is coming along, or (the draw alone) whether the order still waits. */
@@ -490,7 +525,9 @@ final class Create extends Component
     {
         $gate = $this->access();
         if ($gate !== null) {
-            return ['mode' => 'gate', 'gate' => $gate, 'owner' => $this->customer()['owner_name']];
+            $customer = $this->customer();
+
+            return ['mode' => 'gate', 'gate' => $gate, 'owner' => $customer['owner_name'], 'ask' => $this->asking($gate, $customer)];
         }
         if ($this->orderUnread) {
             return self::unread('admin.nw.error_order');
@@ -501,7 +538,8 @@ final class Create extends Component
                 return self::unread('admin.nw.error_order');
             }
 
-            return $order === null ? ['mode' => 'over', ...$this->ended()] : ['mode' => 'order', ...self::payment($order), 'refused' => $this->refusal === PaidWebsiteRefused::WAITING, 'contact' => self::contact()];
+            return $order === null ? ['mode' => 'over', ...$this->ended()] : ['mode' => 'order', ...self::payment($order), 'refused' => $this->refusal === PaidWebsiteRefused::WAITING, 'contact' => self::contact(),
+                'servicesSent' => $this->run !== '' && NewWebsiteServices::sent(self::text($this->run))];
         }
         if ($this->run !== '') {
             return ['mode' => 'running', 'percent' => match ($this->state) {
@@ -543,8 +581,14 @@ final class Create extends Component
             return self::unread('admin.nw.error_account');
         }
 
+        // the plans just read it: the services cost no read of their own
+        $list = $this->step === 1 ? false : $this->priceList();
+        $services = $list === false ? [] : NewWebsiteServices::rows($list);
+
         return [
             'mode' => 'form',
+            'serviceRows' => $this->step === 2 ? $services : [],
+            'pricePage' => $this->step === 2 && PricePage::enabled() ? PricePage::url(app()->getLocale()) : null,
             'cards' => $cards,
             'plan' => $plan,
             'yearly' => $plan !== null && $this->cycleOf($plan) === 'yearly',
@@ -559,7 +603,7 @@ final class Create extends Component
             'fixed' => $offer?->sellable === true && $custom === null,
             'customRefused' => $custom['refusal'] ?? ($custom !== null && $this->refusal === PaidWebsiteRefused::COMPOSITION ? (new PaidWebsiteRefused($this->refusal))->text() : null),
             'said' => array_values($this->said),
-            'lines' => $quote === [] || $plan === null ? [] : self::lines($quote, $plan),
+            'lines' => $quote === [] || $plan === null ? [] : self::lines($quote, $plan, array_values(NewWebsiteServices::chosen($services, $this->tickedServices()))),
             'rate' => ($quote['rate'] ?? null) === null ? null : OrderText::rate($quote['rate']),
             'account' => $account,
             'days' => OpenCheckout::OPEN_DAYS,
@@ -598,6 +642,42 @@ final class Create extends Component
             ->where('s.id', app(CurrentSite::class)->id())->whereNull('s.deleted_at')->whereNull('t.deleted_at')->first(['t.ulid', 't.owner_user_id', 'u.name']);
 
         return ['ulid' => $row?->ulid === null ? null : Cast::string($row->ulid), 'owner' => $row?->owner_user_id === null ? null : Cast::int($row->owner_user_id), 'owner_name' => $row?->name === null ? null : Cast::string($row->name)];
+    }
+
+    /** Whether a member refused for $gate is one the account owner can order for. */
+    private function asksOwner(?string $gate): bool
+    {
+        return $gate === PaidWebsiteRefused::NOT_ALLOWED || $gate === PaidWebsiteRefused::OWNER_ONLY;
+    }
+
+    /**
+     * The button that asks the account owner, or the day it was pressed; null where neither belongs.
+     *
+     * @param  array{owner: int|null, owner_name: string|null, ...}  $customer
+     * @return array{owner: string, sentOn: string|null}|null
+     */
+    private function asking(string $gate, array $customer): ?array
+    {
+        $user = auth()->user();
+        $asking = app(AskForNewWebsite::class);
+        if (! $user instanceof User || ! $this->asksOwner($gate) || $asking->owner($user, $customer['owner']) === null) {
+            return null;
+        }
+        $at = $asking->askedOn($user);
+
+        return ['owner' => self::ownerName($customer['owner_name']), 'sentOn' => $at === null ? null : app(SiteTime::class)->day($at, app()->getLocale())];
+    }
+
+    /** The owner's name, or words for them: never their address. */
+    private static function ownerName(?string $name): string
+    {
+        return trim((string) $name) !== '' ? trim((string) $name) : Cast::string(__('admin.nw.ask_owner'));
+    }
+
+    /** @return list<string> the codes ticked, as tidy() leaves them */
+    private function tickedServices(): array
+    {
+        return array_values(array_filter(Cast::arr($this->services), is_string(...)));
     }
 
     /** Nothing is being made and no order waits: the steps are on the screen. */
@@ -698,11 +778,18 @@ final class Create extends Component
     private function cards(): array|false
     {
         if ($this->cards === null) {
-            $this->cards = self::block(fn (): array => NewWebsitePlans::read(self::text($this->industry), app()->getLocale()));
+            $list = $this->priceList();
+            $this->cards = $list === false ? false : self::block(fn (): array => NewWebsitePlans::read(self::text($this->industry), app()->getLocale(), $list));
             $this->plansOpen = $this->cards !== false && NewWebsitePlans::chosen($this->cards, '') !== null;
         }
 
         return $this->cards;
+    }
+
+    /** The price list the plans and the services are told from; false when it cannot be read. */
+    private function priceList(): PublicPriceList|false
+    {
+        return $this->priceList ??= self::block(static fn (): PublicPriceList => NewWebsitePlans::priceList(app()->getLocale()));
     }
 
     /** What can be put together, and its prices; false when that cannot be read. */
@@ -1155,22 +1242,26 @@ final class Create extends Component
      *
      * @param  ShownQuote  $quote
      * @param  PlanCard  $plan
+     * @param  list<string>  $services  the names of those to be quoted apart, in no amount here
      * @return list<array{0: string, 1: string}>
      */
-    private static function lines(array $quote, array $plan): array
+    private static function lines(array $quote, array $plan, array $services = []): array
     {
         $lines = [];
         $months = $plan['months'];
+        $apart = $services === [] ? [] : [[Cast::string(__('admin.nw.svc_line', ['names' => implode(', ', $services)])), Cast::string(__('admin.nw.svc_line_price'))]];
         if ($quote['lines'] !== []) {
-            $lines = $quote['lines'];
+            $lines = [...$quote['lines'], ...$apart];
         } elseif ($months !== null && self::isYearOf($quote, $plan)) {
             $lines[] = [$quote['name'], Cast::string(__('admin.nw.per_month', ['price' => OrderText::vnd($plan['monthly'])]))];
+            array_push($lines, ...$apart);
             $lines[] = $months < 12
                 ? [Cast::string(__('admin.nw.line_year', ['n' => $months])), '−'.OrderText::vnd($plan['monthly'] * (12 - $months))]
                 : [Cast::string(__('admin.nw.line_year_plain')), OrderText::vnd($quote['net'])];
         } else {
             $price = OrderText::vnd($quote['net']);
             $lines[] = [$quote['name'], $quote['cycle'] === 'yearly' ? $price : Cast::string(__('admin.nw.per_month', ['price' => $price]))];
+            array_push($lines, ...$apart);
         }
         $lines[] = [Cast::string(__('admin.nw.line_net')), OrderText::vnd($quote['net'])];
         $lines[] = [$quote['rate'] === null ? Cast::string(__('admin.bl.vat')) : Cast::string(__('admin.nw.line_vat', ['rate' => OrderText::rate($quote['rate'])])), '+'.OrderText::vnd($quote['vat'])];
@@ -1271,6 +1362,9 @@ final class Create extends Component
         $this->cycle = $this->cycle === 'yearly' ? 'yearly' : 'monthly';
         $this->company = $this->company === true;
         $this->choice = is_array($this->choice) ? array_filter(array_slice($this->choice, 0, 200, true), is_int(...)) : [];
+        $this->services = is_array($this->services)
+            ? array_values(array_unique(array_filter(array_slice($this->services, 0, 100), static fn (mixed $code): bool => is_string($code) && strlen($code) <= 64)))
+            : [];
         foreach ([...array_values(self::PERSON), ...array_values(self::COMPANY)] as $field) {
             $this->{$field} = mb_substr(self::text($this->{$field}), 0, self::DETAIL_MAX);
         }
