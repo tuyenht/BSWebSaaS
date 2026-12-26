@@ -133,7 +133,7 @@ final readonly class CustomerBilling
 
     /**
      * The order of the website of the current website's customer that waits for its first payment, whichever of
-     * the customer's websites is the current one: that website (its reference, name and address), the order
+     * the customer's websites is the current one: that website (its reference, name, address and status), the order
      * with its lines, and how to pay it (as payment() gives it). $reference (the order's ulid or code) null:
      * the one waiting, whatever its reference (a customer has one such website at a time). Only for the
      * customer's account owner, signed in himself.
@@ -141,7 +141,7 @@ final readonly class CustomerBilling
      * Null when no website of this customer has such an order: another customer's, one paid or cancelled, one
      * of a website in the trash and one that does not exist are answered the same.
      *
-     * @return array{site: array{ulid: string, name: string, address: string|null}, order: OrderRow, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int}>, payment: Payment|null}|null
+     * @return array{site: array{ulid: string, name: string, address: string|null, status: string}, order: OrderRow, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int}>, payment: Payment|null}|null
      *
      * @throws AuthorizationException without billing.manage on the current website, with no website context, for anyone but the account owner, or in a support session
      */
@@ -170,7 +170,7 @@ final readonly class CustomerBilling
             $waiting->where($named[0], $named[1]);
         }
         $row = $waiting->orderByDesc('c.created_at')->orderByDesc('c.id')
-            ->first(['c.ulid as checkout', 'w.id', 'w.ulid', 'w.name', 'd.hostname']);
+            ->first(['c.ulid as checkout', 'w.id', 'w.ulid', 'w.name', 'w.status', 'd.hostname']);
         if ($row === null) {
             return null;
         }
@@ -182,7 +182,7 @@ final readonly class CustomerBilling
         }
 
         return [
-            'site' => ['ulid' => Cast::string($row->ulid), 'name' => Cast::string($row->name), 'address' => self::text($row->hostname)],
+            'site' => ['ulid' => Cast::string($row->ulid), 'name' => Cast::string($row->name), 'address' => self::text($row->hostname), 'status' => Cast::string($row->status)],
             'order' => $detail['order'], 'lines' => $detail['lines'], 'payment' => self::howToPay($tenantId, $siteId, $checkout),
         ];
     }

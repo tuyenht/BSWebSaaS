@@ -9,15 +9,19 @@ use Carbon\CarbonImmutable;
 
 /**
  * The order a customer's website waits for (PaidWebsiteStarter::waiting()): the website (its reference, a ulid,
- * its name and its address), the order (its reference, the code staff know it by, whole đồng, tax included, and
- * until when it is to be paid, UTC) and how to pay it by transfer: to whom, the VietQR text and its image. No
- * transfer is given while no account receives the money.
+ * its name, its address and whether it is open), the order (its reference, the code staff know it by, whole đồng,
+ * tax included, until when it is to be paid, UTC, and where it stands) and how to pay it by transfer: to whom, the
+ * VietQR text and its image. No transfer is given while no account receives the money.
  */
 final readonly class PaidWebsiteOrder
 {
     /**
      * @param  string|null  $cycle  `monthly` or `yearly`
      * @param  bool  $late  its time to pay has passed (a transfer sent now still pays it)
+     * @param  bool  $websiteOpen  the website runs, so its admin opens; one paused opens once it is paid for
+     * @param  string  $standing  where the order stands, as the website's own page of it tells (Billing's OrderStanding)
+     * @param  CarbonImmutable|null  $lateUntil  the end of the days a transfer sent in time still counts
+     * @param  bool  $renewable  a new order for this same website is taken now, in place of this one
      * @param  list<string>  $labels  what is bought, line by line
      */
     public function __construct(
@@ -33,6 +37,10 @@ final readonly class PaidWebsiteOrder
         public int $amountVnd,
         public CarbonImmutable $expiresAt,
         public bool $late,
+        public bool $websiteOpen,
+        public string $standing,
+        public ?CarbonImmutable $lateUntil,
+        public bool $renewable,
         public ?TransferInstructions $transfer = null,
         public ?string $qrText = null,
         public ?string $qrSvg = null,
