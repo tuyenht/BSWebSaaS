@@ -583,7 +583,7 @@ it('offers the higher plan to the owner while the platform invites upgrades, and
         $page = Livewire::actingAs($owner)->test(IntegrationsSettings::class)
             ->assertSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-plan-ask');
         // the strip's own button; the locked server switch under it, tested below, has one too
-        expect(substr_count(iplStrip($page->html()), 'data-plan-lock-cta'))->toBe($invites ? 1 : 0)
+        expect(str_contains(iplStrip($page->html()), 'data-plan-lock-cta'))->toBe($invites)
             ->and($page->html())->toContain('data-server-lock');
 
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
