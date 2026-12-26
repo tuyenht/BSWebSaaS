@@ -213,6 +213,12 @@ final class SvgIconCheck
                     return false;
                 }
             }
+            if ($element === $root && $element->hasAttribute('transform')) {
+                return false;   // old browsers leave it out, so what it shrinks would be drawn full size there
+            }
+            if ($name === 'clipPath') {
+                [$scale, $shift] = [1.0, 0.0];   // measured where it is used, not where it stands
+            }
             [$scale, $shift] = self::moved((string) $element->getAttribute('transform'), $scale, $shift);
             $line = max([$line, ...self::numbers((string) $element->getAttribute('stroke-width'))]);
             if ($clipped) {

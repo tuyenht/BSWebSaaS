@@ -239,6 +239,12 @@ it('holds the limits of the drawing exactly: how far a shape reaches, and what c
         ->and($long('width="100"', '240 24', '24000'))->toBeTrue()->and($long('width="100" height="10"', '240 24', '24001'))->toBeFalse();
     // sides so small that their product is nothing
     expect($long('width="1e-200" height="1e-200"', '1e-200 1e-200', '1'))->toBeFalse()->and($long('width="1e-320" height="1e-320"', '1e-320 1e-320', '1'))->toBeFalse();
+    // a transform on the picture itself, which not every browser heeds
+    expect(SvgIconCheck::size('<svg '.SVGI_NS.' viewBox="0 0 24 24" transform="scale(1)"><path d="M0 0h1"/></svg>'))->toBeNull();
+    // a clip path takes no scale and no shift from what stands around it
+    $within = static fn (string $transform, string $r): bool => $takes('<g transform="'.$transform.'"><clipPath id="a"><circle r="'.$r.'"/></clipPath></g><path clip-path="url(#a)" d="M0 0h1"/>');
+    expect($within('scale(.001)', '24000'))->toBeTrue()->and($within('scale(.001)', '24001'))->toBeFalse()
+        ->and($within('scale(100)', '24000'))->toBeTrue()->and($within('translate(24000)', '24000'))->toBeTrue();
     // the limits of the numbers
     expect($takes('<path transform="skewX(80)" d="M0 0h1"/>'))->toBeTrue()->and($takes('<path transform="skewX(80.1)" d="M0 0h1"/>'))->toBeFalse()
         ->and($takes('<linearGradient x1="1000000"/>'))->toBeTrue()->and($takes('<linearGradient x1="1000001"/>'))->toBeFalse()
