@@ -287,6 +287,7 @@ it('counts a note still being typed as a change, and takes it along with a save'
         // one that is there already adds nothing
         $lw->set('draft', 'Câu ngắn.')->call('save')->assertReturned(true)->assertSet('draft', '')->assertCount('notes', 2);
         $lw->set('draft', 'Nữa.')->call('resetChanges')->assertSet('draft', '')->assertViewHas('changes', 0);
+        $lw->set('draft', 'Nữa rồi')->call('addNote', 'Nữa.')->assertReturned(true)->assertSet('draft', 'Nữa rồi')->call('resetChanges');
         $lw->set('draft', 'Nữa.')->call('addNote', 'Nữa.')->assertReturned(true)->assertSet('draft', '')->assertViewHas('changes', 1);
     });
     expect(svsRow())->toMatchArray(['on' => false, 'notes' => ['Câu ngắn.', 'Xưng «chúng tôi».']]);
@@ -559,6 +560,40 @@ it('starts no learning over source posts somebody else has just chosen', functio
         $lw->call('relearn')->assertReturned(false)->assertSee('Người khác vừa đổi văn phong này')->assertSet('sources', [$two])->assertDontSee($one);
     });
     Queue::assertNothingPushed();
+});
+
+it('ends no learning in silence that somebody else has just started', function (string $act): void {
+    $post = svsPost('Bài một');
+    svsStore(['notes' => ['Câu ngắn.'], 'from' => [$post], 'learned' => svsLearned()]);
+    svsScreen($this->user, function (Testable $lw) use ($act, $post): void {
+        $lw->call('removeSource', $post);
+        svsPut(['notes' => ['Câu ngắn.'], 'from' => [$post], 'learned' => svsLearned(), 'run' => svsRun([$post])]);
+        $lw->call($act)->assertReturned(false)->assertSee('Người khác vừa đổi văn phong này')->assertSee('Đang học lại từ 1 bài…');
+        expect(svsNow())->toHaveKey('run');
+        $lw->call($act)->assertReturned(true);   // told by now
+        expect(svsNow() ?? [])->not->toHaveKey('run');
+    });
+})->with(['a save without the last post' => 'save', 'a delete' => 'delete']);
+
+it('deletes no notes somebody else has just saved without saying so', function (): void {
+    svsStore(['notes' => ['Câu ngắn.']]);
+    svsScreen($this->user, function (Testable $lw): void {
+        svsPut(['notes' => ['Câu ngắn.', 'Của họ.']]);
+        $lw->call('delete')->assertReturned(false)->assertSee('Người khác vừa đổi văn phong này')->assertSee('Của họ.');
+        $lw->call('delete')->assertReturned(true);
+    });
+    expect(svsRow())->toBeNull();
+});
+
+it('names a post too short only while the member may read it, and never in the snapshot', function (): void {
+    $post = svsPost('Bài mật', 100);
+    svsStore(['from' => [$post], 'learned' => svsLearned()]);
+    svsScreen($this->user, function (Testable $lw): void {
+        $lw->call('relearn')->assertReturned(false)->assertSee('bài «Bài mật» quá ngắn');
+        expect(json_encode($lw->snapshot, JSON_UNESCAPED_UNICODE))->not->toContain('Bài mật');
+        $lw->call('write')->assertSee('bài «Bài mật» quá ngắn');
+        expect(app(AiVoiceScreen::class)->sentence('post_short'))->toContain('có bài nguồn quá ngắn');
+    });
 });
 
 it('goes back to what is stored, and to the empty card after a delete', function (): void {

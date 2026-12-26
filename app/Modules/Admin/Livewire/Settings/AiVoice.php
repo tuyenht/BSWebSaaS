@@ -76,9 +76,13 @@ final class AiVoice extends Component
     #[Locked]
     public string $noteError = '';
 
-    /** What is wrong with the source posts, as a sentence. */
+    /** What is wrong with the source posts, as a code: its sentence may name a post, so it is made at every draw. */
     #[Locked]
     public string $sourceError = '';
+
+    /** The learning under way as it was last drawn, '' without one. */
+    #[Locked]
+    public string $run = '';
 
     public function boot(): void
     {
@@ -124,7 +128,9 @@ final class AiVoice extends Component
             return false;
         }
         $this->notes[] = $text;
-        $this->draft = '';
+        if (PostText::clean($this->draft) === $text) {
+            $this->draft = '';   // not what was typed on meanwhile
+        }
 
         return true;
     }
@@ -159,11 +165,10 @@ final class AiVoice extends Component
             );
         }, ['on', 'notes', 'sources']);
         if ($refusal !== null) {
-            $sentence = AiVoiceScreen::refused($refusal);
             match (true) {
-                str_starts_with($refusal->reason, 'note') => $this->noteError = $sentence,
-                str_starts_with($refusal->reason, 'post') => $this->sourceError = $sentence,
-                default => $this->notify($sentence, 'error'),
+                str_starts_with($refusal->reason, 'note') => $this->noteError = AiVoiceScreen::refused($refusal),
+                str_starts_with($refusal->reason, 'post') => $this->sourceError = $refusal->reason,
+                default => $this->notify(AiVoiceScreen::refused($refusal), 'error'),
             };
 
             return false;
@@ -188,7 +193,7 @@ final class AiVoice extends Component
     public function relearn(): bool
     {
         $usable = array_filter(app(AiVoiceScreen::class)->sources($this->sources), static fn (array $post): bool => $post['usable']);
-        $this->sourceError = $this->learn(array_column($usable, 'ulid'));
+        $this->sourceError = $this->learn(array_column($usable, 'ulid'))->reason ?? '';
 
         return $this->sourceError === '';
     }
@@ -219,7 +224,9 @@ final class AiVoice extends Component
             return '';
         }
 
-        return $this->learn($posts);
+        $refusal = $this->learn($posts);
+
+        return $refusal === null ? '' : AiVoiceScreen::refused($refusal);
     }
 
     /** @param  string  $run  the run on the screen: a newer one is left alone */
@@ -236,14 +243,12 @@ final class AiVoice extends Component
 
     public function delete(): bool
     {
-        try {
-            app(DeleteWebsiteVoice::class)->handle();
-        } catch (SettingsChangeRejected $e) {
-            $this->notify(AiVoiceScreen::refused($e), 'error');
+        $refusal = $this->attempt(static fn () => app(DeleteWebsiteVoice::class)->handle(), [], all: true);
+        if ($refusal !== null) {
+            $this->notify(AiVoiceScreen::refused($refusal), 'error');
 
             return false;
         }
-        $this->clearErrors();
         $this->writing = false;
         $this->load();
         $this->notify(AiVoiceScreen::done('deleted'));
@@ -289,6 +294,7 @@ final class AiVoice extends Component
         $state = $screen->state();
         $now = self::form($state['state'] === 'none', $state['on'], $state['notes'], array_column($state['sources'], 'ulid'));
         $this->follow($now);
+        $this->run = $state['state'] === 'learning' ? $state['run'] : '';
         $sources = $this->sources === $now['sources'] ? $state['sources'] : $screen->sources($this->sources);
         $usable = count(array_filter($sources, static fn (array $post): bool => $post['usable']));
         $changes = $this->changes();
@@ -306,6 +312,8 @@ final class AiVoice extends Component
                 'usable' => $post['usable'],
             ], $sources),
             'usable' => $usable,
+            // the post too short is the first such one on the list, named only while this member may read it
+            'sourceWhy' => $this->sourceError === '' ? '' : AiVoiceScreen::sentence($this->sourceError, array_find($sources, static fn (array $post): bool => $post['usable'] && ! $post['long'])['title'] ?? ''),
             'gone' => count($sources) - $usable,
             'chosen' => array_column(array_filter($sources, static fn (array $post): bool => $post['usable'] && $post['long']), 'ulid'),
             'max' => ['notes' => AiSiteVoice::NOTES, 'chars' => AiSiteVoice::NOTE_CHARS, 'posts' => AiSiteVoice::SOURCES, 'words' => AiSiteVoice::SOURCE_WORDS, 'listed' => self::LISTED],
@@ -322,39 +330,46 @@ final class AiVoice extends Component
     }
 
     /**
-     * Gives why nothing was started, '' when it was.
+     * Gives why nothing was started, null when it was.
      *
      * @param  array<array-key, mixed>  $posts
      */
-    private function learn(array $posts): string
+    private function learn(array $posts): ?SettingsChangeRejected
     {
         $refusal = $this->attempt(static function () use ($posts): void {
             app(LearnWebsiteVoice::class)->handle($posts);
         }, ['sources']);
         if ($refusal !== null) {
-            return AiVoiceScreen::refused($refusal);
+            return $refusal;
         }
         $this->sources = $this->saved['sources'] = $this->stored()['sources'];   // the start stored them itself
         $this->notify(AiVoiceScreen::done('started'));
 
-        return '';
+        return null;
     }
 
     /**
      * Make a change to what is stored, unless somebody else changed one of $parts this form would write over. Behind
      * the website's settings lock, so nobody changes it between the look and the write. The second try goes through:
-     * by then the person was told. Gives the refusal, null when the change was made.
+     * by then the person was told. $all: the act takes away everything stored, so any change of theirs counts. An act
+     * that ends a learning is refused the same way while that learning was not on this screen yet. Gives the refusal,
+     * null when the change was made.
      *
      * @param  Closure(Form): void  $act
      * @param  list<'on'|'notes'|'sources'>  $parts
      */
-    private function attempt(Closure $act, array $parts): ?SettingsChangeRejected
+    private function attempt(Closure $act, array $parts, bool $all = false): ?SettingsChangeRejected
     {
         $this->dismissToast();
         $this->clearErrors();
         try {
-            SettingsWrite::run(AiSiteVoice::KEY, function () use ($act, $parts): void {
+            SettingsWrite::run(AiSiteVoice::KEY, function () use ($act, $parts, $all): void {
                 $now = $this->stored();
+                $run = AiSiteVoice::run(app(AiSiteVoice::class)->stored());
+                $ends = $all || (in_array('sources', $parts, true) && $this->sources === [] && $this->saved['sources'] !== []);
+                if (($all && $now !== $this->saved) || ($ends && $run !== null && $run['state'] === AiSiteVoice::LEARNING && $run['id'] !== $this->run)) {
+                    throw new SettingsChangeRejected('changed', AiSiteVoice::KEY);
+                }
                 $mine = ['on' => $this->on, 'notes' => $this->notes, 'sources' => $this->sources];
                 foreach ($parts as $part) {
                     // a start writes the posts it names, whether they were changed on the form or not

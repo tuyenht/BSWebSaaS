@@ -28,8 +28,9 @@
         typed: '', working: false, ask: null,
         // a request that empties the note's field (added, saved) takes away only what it was sent with
         init() {
-            $wire.$intercept(({ onSuccess }) => {
-                const sent = this.typed = this.draft;
+            $wire.$intercept(({ onSend, onSuccess }) => {
+                let sent = '';
+                onSend(() => { sent = this.typed = this.draft; });
                 onSuccess(() => { if (this.typed !== sent) { $wire.draft = this.typed; } });
             });
         },
@@ -213,8 +214,8 @@
                             <x-bs-admin::button id="sv-relearn" variant="outline" color="secondary" :aria-disabled="$relearnOff ? 'true' : 'false'" :aria-describedby="$why !== null ? 'sv-why' : null" :title="$why ?? $say('relearn_tip')" x-on:click="if ($el.getAttribute('aria-disabled') !== 'true') { again(); }"><x-bs-admin::icon name="ri-refresh" class="size-ic" />{{ $say('relearn') }}</x-bs-admin::button>
                         </div>
                     @endunless
-                    @if ($sourceError !== '')
-                        <x-bs-admin::field-error>{{ $sourceError }}</x-bs-admin::field-error>
+                    @if ($sourceWhy !== '')
+                        <x-bs-admin::field-error>{{ $sourceWhy }}</x-bs-admin::field-error>
                     @endif
                     <span class="text-caption text-text-muted">{{ $say('sources_count', ['n' => count($posts), 'max' => $max['posts']]) }}</span>
                     @if ($full && ! $off)
