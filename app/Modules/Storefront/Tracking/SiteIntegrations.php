@@ -27,7 +27,8 @@ use InvalidArgumentException;
  * address the logs carry too), never any of the key. The key is made here, 32 random bytes as 64
  * hexadecimal characters, with every new address saved, so a receiver the website stopped sending to
  * cannot sign for the next one; it is kept while the address stays the same (the field left empty,
- * the switch flipped, the same address saved again).
+ * the switch flipped, the same address saved again) until the website asks for a new one
+ * (renewWebhookKey()). Both writes read the row under a lock, so neither undoes the other.
  */
 final readonly class SiteIntegrations
 {
@@ -257,31 +258,72 @@ final readonly class SiteIntegrations
             throw new InvalidArgumentException('The webhook address is not one that may be saved.');
         }
 
-        $row = SiteIntegration::query()->firstOrNew(['provider' => TrackingProviders::WEBHOOK]);
-        $stored = is_string($row->secret_enc) ? $this->openWebhook($row->secret_enc) : null;
-        $url ??= $stored['url'] ?? null;
-        if ($enabled && $url === null) {
-            throw new InvalidArgumentException('The webhook cannot be switched on without its address.');
-        }
-        $row->enabled = $enabled;
-        $row->public_id = null;
-        $row->load_strategy = $row->tag_scope = null;
-        $row->sample_rate = null;
-        if ($url !== null) {
-            $key = $stored !== null && $stored['url'] === $url ? $stored['key'] : bin2hex(random_bytes(32));
-            $row->secret_enc = $this->box->encrypt(json_encode(['url' => $url, 'key' => $key], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-            $row->secret_last4 = substr(WebhookAddress::host($url), -4);
-        }
-        $row->save();
+        return (new SiteIntegration)->getConnection()->transaction(function () use ($enabled, $url): SiteIntegration {
+            // locked until the write is done: a key renewed at the same moment is read here, or waits for this save
+            $row = SiteIntegration::query()->lockForUpdate()->firstOrNew(['provider' => TrackingProviders::WEBHOOK]);
+            $stored = is_string($row->secret_enc) ? $this->openWebhook($row->secret_enc) : null;
+            $url ??= $stored['url'] ?? null;
+            if ($enabled && $url === null) {
+                throw new InvalidArgumentException('The webhook cannot be switched on without its address.');
+            }
+            $row->enabled = $enabled;
+            $row->public_id = null;
+            $row->load_strategy = $row->tag_scope = null;
+            $row->sample_rate = null;
+            if ($url !== null) {
+                $row->secret_enc = $this->sealWebhook($url, $stored !== null && $stored['url'] === $url ? $stored['key'] : self::newWebhookKey());
+                $row->secret_last4 = substr(WebhookAddress::host($url), -4);
+            }
+            $row->save();
 
-        return $row;
+            return $row;
+        });
+    }
+
+    /**
+     * Makes a new signing key for the stored webhook address; the address and the switch stay as they
+     * are and the old key signs nothing from then on (a waiting lead reads the key when it is sent).
+     * Needs the same right and plan feature as saving an address. Returns the new key's last four
+     * characters, or null when no address that can still be read is stored.
+     */
+    public function renewWebhookKey(): ?string
+    {
+        abort_unless(Gate::allows('settings.manage'), 403);
+        if (! self::allowed()) {
+            throw new InvalidArgumentException('The website\'s plan does not include tracking tools.');
+        }
+
+        return (new SiteIntegration)->getConnection()->transaction(function (): ?string {
+            $row = SiteIntegration::query()->where('provider', TrackingProviders::WEBHOOK)->lockForUpdate()->first();
+            $stored = $row instanceof SiteIntegration && is_string($row->secret_enc) ? $this->openWebhook($row->secret_enc) : null;
+            if ($stored === null) {
+                return null;
+            }
+            $key = self::newWebhookKey();
+            $row->secret_enc = $this->sealWebhook($stored['url'], $key);
+            $row->save();
+
+            return substr($key, -4);
+        });
+    }
+
+    private static function newWebhookKey(): string
+    {
+        return bin2hex(random_bytes(32));
+    }
+
+    private function sealWebhook(#[\SensitiveParameter] string $url, #[\SensitiveParameter] string $key): string
+    {
+        return $this->box->encrypt(json_encode(['url' => $url, 'key' => $key], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
     }
 
     /**
      * The website's webhook as stored (one query): whether it is switched on, its address and its
      * signing key; null when none is stored, or what is stored can no longer be decrypted or no longer
-     * meets the address rules. For the server only (the lead sender, «Gửi sự kiện thử», and the page's
-     * «saved» state): neither value may reach a page, a log, a cache or a queued job.
+     * meets the address rules. For the server (the lead sender, «Gửi sự kiện thử», the page's «saved»
+     * state and the key's last four characters): neither value may reach a log, a cache or a queued job.
+     * The address never reaches a page; the key does only as the answer to a member with
+     * settings.manage who asked to see or copy it.
      *
      * @return array{enabled: bool, url: string, key: string}|null
      */
