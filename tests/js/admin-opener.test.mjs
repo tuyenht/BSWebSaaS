@@ -147,3 +147,9 @@ test('an opener gone from the page takes nothing', async () => {
     p.opener.isConnected = false;
     assert.equal(await p.close(p.doc.body, () => (p.doc.activeElement = p.doc.body)), p.doc.body);
 });
+
+test('nothing is focused on the page wire:navigate put in place of the dialog’s own', async () => {
+    const p = closing();
+    const next = el();
+    assert.equal(await p.close(p.doc.body, () => (p.doc.body = p.doc.activeElement = next)), next);
+});

@@ -93,6 +93,7 @@
 
         @if ($canEdit)
             @include('admin::livewire.platform.pricing.partials.dialog')
+            @include('admin::livewire.platform.pricing.partials.tiers')
         @endif
     @endif
 
