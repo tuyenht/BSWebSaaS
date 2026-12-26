@@ -29,6 +29,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionCommitted;
@@ -263,10 +264,11 @@ it('keeps the website limit for every caller but the console\'s staff run', func
 
 it('checks a new customer\'s name, phone and plan', function (): void {
     scwPlan('basic', 'Cơ bản');
+    scwPlan('any', 'Đại lý', FeatureRegistry::LIMIT_MAX);
 
     Livewire::actingAs(scwStaff('super_admin'))->test(Create::class)
         ->assertSet('newPlan', 'basic')
-        ->call('pickMode', 'new')->assertSee('Cơ bản')
+        ->call('pickMode', 'new')->assertSee('Cơ bản')->assertSee('không giới hạn website')->assertDontSee('999.999.999')
         ->call('next')->assertSet('step', 1)->assertSee(__('admin.psites.wz_err_new_name'))
         ->set('newName', 'công ty an vinh')->call('next')->assertSet('step', 1)->assertSee(__('admin.psites.wz_err_new_name_taken', ['name' => 'công ty an vinh']))
         ->set('newName', 'Nha khoa Tâm Đức')->set('newPhone', '12ab')->call('next')->assertSet('step', 1)->assertSee(__('customers.phone_invalid'))
