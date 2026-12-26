@@ -191,6 +191,16 @@ final class AiPostDraft extends Model
         return $seconds !== null && ($this->step_started_at === null || $this->step_started_at->isBefore(CarbonImmutable::now()->subSeconds($seconds)));
     }
 
+    /**
+     * Whether the step that was being written when the person stopped may still come in and be charged: its start
+     * stays in step_started_at until it is stored or given up, and it runs no longer than its slot lasts.
+     */
+    public function isLanding(): bool
+    {
+        return $this->status === AiPostDraftStatus::Stopped && $this->step_started_at !== null
+            && ! $this->step_started_at->isBefore(CarbonImmutable::now()->subSeconds(AiGateway::lockSeconds(AiTask::WritePost)));
+    }
+
     /** Whether a step waits or runs, and has not died. */
     public function isBusy(): bool
     {

@@ -13,8 +13,12 @@ use App\Modules\Admin\Support\Ai\AiTextRuns;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Validation\EntryContentRules;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\Checks\Passage;
 use App\Modules\Shared\Ai\Checks\PassageKind as CheckKind;
@@ -116,9 +120,12 @@ function adckMember(int $site = 1, array $can = ['entries.view', 'entries.create
     return $user;
 }
 
-function adckOn(Closure $do, int $site = 1): mixed
+/** $anew: as a request of its own; false while a job runs, which goes on with what it holds. */
+function adckOn(Closure $do, int $site = 1, bool $anew = true): mixed
 {
-    app()->forgetScopedInstances();
+    if ($anew) {
+        app()->forgetScopedInstances();
+    }
     try {
         return app(Tenancy::class)->enter($site, fn (): mixed => $do(app(AiDraftCheck::class)));
     } finally {
@@ -416,8 +423,8 @@ function adckStored(AiPostDraft $draft): object
     return DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->first();
 }
 
-/** Do $press on the draft as the panel does, at the run and the state it is at now. */
-function adckPress(User $user, AiPostDraft $draft, string $press): array
+/** Do $press on the draft as the panel does, at the run and the state it is at now; $anew as in adckOn(). */
+function adckPress(User $user, AiPostDraft $draft, string $press, bool $anew = true): array
 {
     return adckOn(function () use ($user, $draft, $press): array {
         config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'bs-ai.write_post.enabled' => true]);
@@ -431,7 +438,7 @@ function adckPress(User $user, AiPostDraft $draft, string $press): array
             'editOutline' => $drafts->editOutline($user, $draft->ulid, $view['run'], $stored->postOutline()->rows),
             default => $drafts->{$press}($user, $draft->ulid, $view['run'], $view),
         };
-    });
+    }, anew: $anew);
 }
 
 it('writes nothing anew in a draft while a fix over it waits or runs', function (string $press, string $status): void {
@@ -462,6 +469,66 @@ it('writes a row anew again once the fix rests, died, or was over the draft befo
     'over another text' => [['draft_ulid' => '01ARZ3NDEKTSV4RRFFQ69G5FAV']],
 ]);
 
+it('writes nothing anew while the last part of a stopped fix may still come in, and that part finds its place', function (): void {
+    $draft = adckDraft($this->user);
+    $run = adckStart($this->user, $draft)['run'];
+    $said = [];
+    $this->editor->during = function () use ($draft, $run, &$said): void {
+        $said['stop'] = adckOn(fn (): array => app(AiTextRuns::class)->stop($this->user, $run['ulid'], $run['run']), anew: false)['run']['jobs'][0]['coming'];
+        foreach (['start', 'rewriteRow', 'write', 'resume'] as $press) {
+            $said[$press] = adckPress($this->user, $draft, $press, anew: false)['message'];
+        }
+    };
+    adckWork();
+
+    expect($said)->toBe(['stop' => true, ...array_fill_keys(['start', 'rewriteRow', 'write', 'resume'], AiPostDrafts::sentence('editing'))]);
+    Queue::assertNotPushed(WritePostStep::class);
+    expect(adckUsed())->toBe(2 * 6)->and(adckApply($this->user, $draft))->toMatchArray(['put' => ['0', '1'], 'left' => []])
+        ->and(adckPress($this->user, $draft, 'rewriteRow')['ok'])->toBeTrue();
+});
+
+it('waits for the last part of a stopped fix no longer than its call can last, and lets the draft be cleared all the while', function (): void {
+    $draft = adckDraft($this->user);
+    adckStart($this->user, $draft);
+    $since = static fn (int $seconds) => DB::connection('pgsql_admin')->table('ai_text_runs')->update(['status' => 'stopped', 'step_started_at' => now()->subSeconds($seconds)]);
+    $since(AiGateway::lockSeconds(AiTask::Rewrite) - 30);
+    expect(adckPress($this->user, $draft, 'rewriteRow'))->toMatchArray(['ok' => false, 'message' => AiPostDrafts::sentence('editing')]);
+    $since(AiGateway::lockSeconds(AiTask::Rewrite) + 5);
+    expect(adckPress($this->user, $draft, 'rewriteRow')['ok'])->toBeTrue()->and(adckPress($this->user, $draft, 'stop')['ok'])->toBeTrue();
+    $since(5);
+    expect(adckPress($this->user, $draft, 'rewriteRow')['ok'])->toBeFalse()->and(adckPress($this->user, $draft, 'discard')['ok'])->toBeTrue();
+});
+
+it('gives up a fix no worker took until it read as died, so that a row written anew since is not paid for twice', function (int $late, int $edits, string $status): void {
+    $draft = adckDraft($this->user);
+    adckStart($this->user, $draft);
+    $longest = EditTextStep::WAIT_SECONDS + AiGateway::lockSeconds(AiTask::Rewrite);
+    DB::connection('pgsql_admin')->table('ai_text_runs')->update(['step_started_at' => now()->subSeconds($longest + $late)]);
+    expect(adckPress($this->user, $draft, 'rewriteRow')['ok'])->toBe($edits === 0);
+    $was = adckStored($draft);
+    adckWork();
+
+    expect($this->editor->edits)->toBe($edits)->and(adckUsed())->toBe($edits * 12)
+        ->and(DB::connection('pgsql_admin')->table('ai_text_runs')->first())->toMatchObject(['status' => $status, 'error_code' => $edits === 0 ? 'fault' : null, 'words_charged' => $edits * 12])
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0)
+        ->and(adckStored($draft)->sections)->toBe($was->sections);
+})->with(['a moment too late' => [5, 0, 'failed'], 'just in time' => [-30, 1, 'done']]);
+
+it('writes no row a worker took only after the draft read as died and a fix was started over it', function (): void {
+    $draft = adckDraft($this->user);
+    expect(adckPress($this->user, $draft, 'rewriteRow')['ok'])->toBeTrue();
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)
+        ->update(['step_started_at' => now()->subSeconds(WritePostStep::WAIT_SECONDS + AiGateway::lockSeconds(AiTask::WritePost) + 5)]);
+    expect(adckStart($this->user, $draft)['ok'])->toBeTrue();
+    $was = adckStored($draft)->sections;
+    app()->forgetScopedInstances();
+    app()->call([Queue::pushed(WritePostStep::class)->sole(), 'handle']);
+
+    expect(adckStored($draft))->toMatchObject(['status' => 'done', 'error_code' => 'fault', 'words_charged' => 0, 'sections' => $was]);
+    adckWork();
+    expect(adckApply($this->user, $draft))->toMatchArray(['ok' => true, 'put' => ['0', '1']])->and(adckUsed())->toBe(2 * 6);
+});
+
 it('lets a draft be cleared while a fix over it waits, and charges nothing for that fix', function (): void {
     $draft = adckDraft($this->user);
     adckStart($this->user, $draft);
@@ -488,6 +555,27 @@ it('starts no fix, and goes on with none, while a row is being written', functio
     $rest();
     expect($press('again')['ok'])->toBeTrue();
 });
+
+it('starts no fix, and goes on with none, while a stopped row may still come in, and no longer', function (string $press): void {
+    $draft = adckDraft($this->user);
+    $run = null;
+    if ($press === 'again') {
+        $run = adckStart($this->user, $draft)['run'];
+        adckOn(fn (): array => app(AiTextRuns::class)->stop($this->user, $run['ulid'], $run['run']));
+    }
+    $table = DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id);
+    $do = fn (): array => $run === null ? adckStart($this->user, $draft)
+        : adckOn(fn (): array => app(AiTextRuns::class)->again($this->user, $run['ulid'], $run['run'] + 1));
+    // a worker took the row, and the person stopped it
+    expect(adckPress($this->user, $draft, 'rewriteRow')['ok'])->toBeTrue();
+    $table->clone()->update(['status' => 'writing', 'step_started_at' => now()->subSeconds(5)]);
+    expect(adckPress($this->user, $draft, 'stop')['ok'])->toBeTrue()->and(adckStored($draft)->status)->toBe('stopped');
+
+    expect($do())->toMatchArray(['ok' => false, 'code' => 'one'])
+        ->and(DB::connection('pgsql_admin')->table('ai_text_runs')->whereIn('status', ['queued', 'running'])->count())->toBe(0);
+    $table->clone()->update(['step_started_at' => now()->subSeconds(AiGateway::lockSeconds(AiTask::WritePost) + 5)]);
+    expect($do()['ok'])->toBeTrue();
+})->with(['start', 'again']);
 
 it('starts no fix when a row began to be written after the draft was read', function (): void {
     $draft = adckDraft($this->user);
@@ -627,6 +715,27 @@ it('cuts a description too long for Google in the draft, free', function (): voi
     expect($done)->toMatchArray(['ok' => true, 'stored' => true])->and(mb_strlen($done['now']))->toBeLessThanOrEqual(160)
         ->and(adckOne(adckView($this->user, $draft), 'seo_description', 'lines')['state'])->toBe('ok')
         ->and($tidy($view['run'])['code'])->toBe('changed')->and($tidy($view['run'] + 1)['code'])->toBe('nothing')->and(adckUsed())->toBe(0);
+});
+
+it('keeps of the form no more than the save of a post takes, before any check reads it', function (): void {
+    $rules = app(EntryContentRules::class)->rules();
+    expect($rules['seo_title'])->toContain('max:'.AiDraftForm::SEO_MAX)->and($rules['seo_description'])->toContain('max:'.AiDraftForm::SEO_MAX)
+        ->and($rules['slug'])->toContain('max:'.AiDraftForm::ADDRESS_MAX);
+
+    $long = str_repeat('khung ', 50_000);
+    $form = new AiDraftForm(PHP_INT_MAX, $long, $long, str_repeat('khung-', 50_000), PHP_INT_MAX, $long);
+    expect([mb_strlen($form->seoTitle), mb_strlen($form->seoDescription), mb_strlen($form->address), mb_strlen((string) $form->coverDescription)])
+        ->toBe([AiDraftForm::SEO_MAX, AiDraftForm::SEO_MAX, AiDraftForm::ADDRESS_MAX, EntryContentRules::COVER_ALT_MAX])
+        ->and($form->pictures)->toBe(ValidPageJson::MAX_HTML_CHARS)->and((new AiDraftForm(pictures: -1))->pictures)->toBe(0)
+        ->and((new AiDraftForm)->coverDescription)->toBeNull()->and((new AiDraftForm(coverDescription: ' '))->coverDescription)->toBe('');
+
+    $draft = adckDraft($this->user);
+    $view = adckView($this->user, $draft, $form);
+    foreach (['seo_title', 'seo_description', 'address'] as $line) {
+        expect(adckOne($view, $line, 'lines')['state'])->toBe('low', $line);
+    }
+    $done = adckOn(fn (AiDraftCheck $c): array => $c->tidy($this->user, $draft->ulid, 1, AiDraftCheck::DESCRIPTION, $form));
+    expect($done)->toMatchArray(['ok' => true, 'was' => $form->seoDescription, 'stored' => false])->and(mb_strlen($done['now']))->toBeLessThanOrEqual(160);
 });
 
 it('makes an address short only while the post was never published', function (): void {

@@ -238,7 +238,8 @@ final readonly class AiDraftCheck
 
     /**
      * Start the fixes $keys, one of a check or those of `all`: one run, a job each. $most is the price the person was
-     * shown for them: a run that could cost more is not started (`price`).
+     * shown for them: a run that could cost more is not started (`price`). None starts while a row is written anew, or
+     * was stopped and may still come in (`one`).
      *
      * @param  array<array-key, mixed>  $keys  as the browser sends them
      * @param  mixed  $saw  `fixes.saw` of the view the person looks at, null when it had none
@@ -251,6 +252,9 @@ final readonly class AiDraftCheck
             return self::no($read);
         }
         $draft = $read['draft'];
+        if ($draft->isLanding()) {
+            return self::no('one');
+        }
         $runs = $this->runs->overDraft($user, $draft);
         if (isset($runs[AiTextRun::EDIT]) && AiTextStatus::from($runs[AiTextRun::EDIT]['view']['status'])->isActive()) {
             return self::no('one');
@@ -486,7 +490,7 @@ final readonly class AiDraftCheck
             $read['draft']->locale, $passages, trim($read['brief']->keyword) === '' ? null : $read['brief']->keyword, $read['brief']->words(),
             trim($form->seoTitle) !== '' ? $form->seoTitle : ($read['titles'][$form->title] ?? $read['titles'][0] ?? ''), self::description($read, $form),
             $address === '' ? null : $address, TextChecks::innerLinks($own, []), $read['material'],
-            max(0, $form->pictures) + TextChecks::pictures($passages), $form->coverDescription, self::sources($read['brief']),
+            $form->pictures + TextChecks::pictures($passages), $form->coverDescription, self::sources($read['brief']),
         ));
         $findings = array_values(array_filter($findings, static fn (CheckFinding $finding): bool => $finding->code !== CheckCode::SectionWithoutAnswer
             || ($read['outline']->rows[(int) $passages[(int) $finding->passage]->place] ?? null)?->isContent() !== false));

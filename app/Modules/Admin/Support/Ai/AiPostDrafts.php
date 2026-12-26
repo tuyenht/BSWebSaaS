@@ -42,8 +42,8 @@ use Throwable;
  *    for review). It is asked again before every step, and the post's form asks the same before it takes the
  *    text in: words are never spent on a text the form would refuse. Stopping and clearing one's own draft are
  *    always allowed.
- *  - One draft of a person is written at a time on a website, and none while a run edits its texts (AiTextRuns): the
- *    new texts would find no place in rows written anew.
+ *  - One draft of a person is written at a time on a website, and none while a run edits its texts (AiTextRuns), or
+ *    was stopped and its last part may still come in: the new texts would find no place in rows written anew.
  *  - Every change is made in one transaction under two locks, in this order: one per person and website, then
  *    the draft's row. It names the draft and the run the person was looking at; when another tab has changed
  *    the draft since, or put another in its place, nothing is done and the answer says so. No website or
@@ -324,7 +324,8 @@ final readonly class AiPostDrafts
 
     /**
      * Stop writing. The row being written at that moment still comes in and is charged, unless the person
-     * does something else with the draft first; nothing after it is written.
+     * does something else with the draft first; nothing after it is written. Its start stays stored, so that no
+     * fix is started over a text that may still change (AiPostDraft::isLanding).
      *
      * @return Result
      */
@@ -334,7 +335,7 @@ final readonly class AiPostDrafts
             if ($draft->status->isActive()) {
                 // a row being written anew that no worker has taken yet: the whole post is there already
                 $whole = ! $draft->status->isRunning() && $draft->nextStep() === null;
-                $draft->put(['run' => $draft->run + 1, 'status' => $whole ? AiPostDraftStatus::Done : AiPostDraftStatus::Stopped, 'step_started_at' => null, 'error_code' => null]);
+                $draft->put(['run' => $draft->run + 1, 'status' => $whole ? AiPostDraftStatus::Done : AiPostDraftStatus::Stopped, 'step_started_at' => $draft->status->isRunning() ? $draft->step_started_at : null, 'error_code' => null]);
             }
 
             return $this->ok($draft);
@@ -634,13 +635,15 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * Whether a run that edits the draft's texts waits or runs, and has not died. Asked behind the lock of the draft's
-     * row, which the start of such a run takes too.
+     * Whether a run that edits the draft's texts waits or runs, and has not died, or was stopped and its last part may
+     * still come in. Asked behind the lock of the draft's row, which the start of such a run takes too.
      */
     private static function isBeingEdited(AiPostDraft $draft): bool
     {
-        return AiTextRun::query()->where('user_id', $draft->user_id)->whereNull('entry_id')->where('draft_id', $draft->id)->where('draft_ulid', $draft->ulid)
-            ->where('locale', $draft->locale)->where('kind', AiTextRun::EDIT)->first(['id', 'kind', 'status', 'step_started_at'])?->isBusy() === true;
+        $run = AiTextRun::query()->where('user_id', $draft->user_id)->whereNull('entry_id')->where('draft_id', $draft->id)->where('draft_ulid', $draft->ulid)
+            ->where('locale', $draft->locale)->where('kind', AiTextRun::EDIT)->first(['id', 'kind', 'status', 'step_started_at']);
+
+        return $run !== null && ($run->isBusy() || $run->isLanding());
     }
 
     /** The sentence when fewer than $words AI words are left; null when there are enough. */
