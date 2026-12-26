@@ -138,6 +138,7 @@ branch t-sched; w routes/console.php "<?php
 Schedule::command('audit:months')->daily();
 Schedule::command('x:new')->daily();"; git -C "$SRC" add -A && gitc -m sched; SCHED=$(git -C "$SRC" rev-parse HEAD)
 branch t-env; w config/app.php "<?php return ['name' => env('APP_NAME', 'x'), 'k' => env('NEW_KEY', 'd')];"; git -C "$SRC" add -A && gitc -m env; ENVK=$(git -C "$SRC" rev-parse HEAD)
+branch t-env2; w config/app.php "<?php return ['name' => env('APP_NAME', 'x'), 'k' => env('A_NEW', 'd'), 'l' => env('AZ_NEW', 'd')];"; git -C "$SRC" add -A && gitc -m env2; ENVK2=$(git -C "$SRC" rev-parse HEAD)
 branch t-worker; w deploy/media-worker/src/index.js "export default {};"; git -C "$SRC" add -A && gitc -m worker; WORKER=$(git -C "$SRC" rev-parse HEAD)
 branch t-perm; w app/Modules/Rbac/Registry/PermissionRegistry.php '<?php // a new permission'; git -C "$SRC" add -A && gitc -m perm; PERM=$(git -C "$SRC" rev-parse HEAD)
 # a migration prod already ran, edited after it shipped (its down() and docblock), beside a new one
@@ -523,8 +524,8 @@ O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:relo
 ok '[ -n "$O" ] && [ -n "$V2" ] && [ -n "$V3" ] && [ -n "$C" ] && [ "$(calls "artisan optimize$")" = 0 ] && [ "$L" -lt "$V2" ] && [ "$V2" -lt "$V3" ] && [ "$V3" -lt "$C" ]' "no compiled view crosses the reload: optimize skips views, view:clear right after octane:reload, view:clear + view:cache at the end ($O; $L < $V2 < $V3 < $C)"
 L=$(line_of "artisan octane:reload"); E=$(line_of "artisan storefront:purge-edge --all")
 ok '[ -n "$E" ] && [ "$L" -lt "$E" ] && [ "$(calls "artisan storefront:purge-edge --all")" = 1 ]' "the edge purge is queued once, after the reload ($L < $E)"
-S1=$(line_of "docker stop fake_deploy_scheduler"); V1=$(line_of "artisan view:clear"); O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:reload"); R=$(line_of "docker restart fake_deploy_scheduler"); H=$(line_of "docker restart fake_deploy_horizon"); K=$(line_of "restart -t 2 fake_deploy_pgbouncer" 2)
-ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$S1" -lt "$O" ] && [ "$O" -lt "$V1" ] && [ "$V1" -lt "$L" ] && [ "$L" -lt "$H" ] && [ "$H" -lt "$K" ] && [ "$K" -lt "$R" ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started after Horizon and PgBouncer, after the reload; the views the old workers draw go only right before it ($S1 < $O < $V1 < $L < $H < $K < $R)"
+S1=$(line_of "docker stop fake_deploy_scheduler"); V1=$(line_of "artisan view:clear"); O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:reload"); R=$(line_of "docker restart fake_deploy_scheduler"); H=$(line_of "docker stop -t 100 fake_deploy_horizon"); H2=$(line_of "docker start fake_deploy_horizon"); K=$(line_of "restart -t 2 fake_deploy_pgbouncer" 2)
+ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$S1" -lt "$O" ] && [ "$O" -lt "$V1" ] && [ "$V1" -lt "$L" ] && [ "$L" -lt "$H" ] && [ "$H" -lt "$K" ] && [ "$K" -lt "$H2" ] && [ "$H2" -lt "$R" ] && [ "$(calls "docker start fake_deploy_horizon")" = 1 ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started last; after the reload Horizon ends its jobs, PgBouncer restarts, Horizon starts; the views the old workers draw go only right before the reload ($S1 < $O < $V1 < $L < $H < $K < $H2 < $R)"
 ok '[ "$(calls "VIEWS held")" = 1 ]' "the compiled views of the serving code are kept in use when the new files land"
 ok '! says "Bỏ qua xoá trang lưu ở Cloudflare"' "a long command list (the writer cut off by an early reader) does not make the purge look missing"
 ok '[ -s "$PROD/public/build/assets/served-before.css" ] && [ -s "$PROD/public/build/assets/storefront.css-${FULL:0:7}" ]' "the previous build's files stay beside the new build"
@@ -738,6 +739,23 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không đọc được d
 fresh "$FULL"; launch; rm "$PROD/storage/logs/laravel.log"; launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD"' "a rollback goes on without the log file"
 
+echo "== Horizon and PgBouncer at the reload"
+fresh "$FULL"; touch "$FAKE/fail-pgbouncer-at-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "docker start fake_deploy_horizon")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && ! says "chưa bật lại được"' "a restart of PgBouncer that fails while Horizon is down starts Horizon and the scheduler again"
+touch "$FAKE/fail-start"; launch 7
+ok '[ "$RC" = 1 ] && says "Việc nền (fake_deploy_horizon) đang dừng và chưa bật lại được"' "a Horizon that does not start again is said"
+rm -f "$FAKE/fail-start"; launch 7
+ok '[ "$RC" = 0 ]' "a resume at 7 finishes"
+fresh "$SCHED"; release 'DECLARED=(schedule)' 'SCHEDULE_ADDED=(x:new)'; launch
+ok '[ "$RC" = 0 ] && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 0 ] && [ "$(calls "docker stop -t 100 fake_deploy_horizon")" = 1 ] && [ "$(calls "docker start fake_deploy_horizon")" = 1 ]' "without a flagged migration Horizon ends its jobs too, and PgBouncer stays up"
+
+echo "== the lists compared are sorted one way, whatever the language of the machine"
+if locale -a 2>/dev/null | grep -ixE 'en_US\.utf-?8' >/dev/null; then
+    fresh "$ENVK2"; release 'ENV_DEFAULT_OK=(A_NEW)'; ( export LC_ALL=en_US.UTF-8; shplan )
+    ok 'grep -qE "code đọc: AZ_NEW A_NEW" "$PLAN" && grep -q "chưa có: AZ_NEW (" "$PLAN" && ! grep -q "comm:" "$PLAN"' "the plan under en_US names the one new setting that is not accepted"
+else echo "  (no en_US here: not checked)"
+fi
+
 echo "== lock timeout: retried, PgBouncer restarted after every attempt"
 fresh "$FULL"; echo 1 > "$FAKE/lockfail-2100_01_01_000000_add_col"; launch
 ok '[ "$RC" = 0 ] && says "Chưa lấy được khóa bảng hoặc bị kẹt khóa (lần 1)"' "one lock timeout, then success"
@@ -844,7 +862,7 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan rbac:sync"
 launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ]' "a rollback after a half-done sync still syncs back to the old list"
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
-ok '[ "$RC" = 0 ] && grep -q "octane:reload, view:clear, khởi động lại horizon rồi scheduler, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi octane:reload lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
+ok '[ "$RC" = 0 ] && grep -q "octane:reload, view:clear, dừng horizon (chờ việc đang chạy xong, tối đa 100 giây), bật horizon, khởi động lại scheduler, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi octane:reload lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
 fresh "$ENVK"; shplan
 ok '[ "$RC" = 0 ] && grep -q "LƯU Ý bước 1 sẽ dừng nếu .env trên prod chưa có: NEW_KEY " "$PLAN"' "the plan names a new env key the release does not allow to default"
 launch

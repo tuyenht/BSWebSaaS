@@ -55,13 +55,13 @@ it('starts a migration only while the scheduled commands of the minute are done 
     'the last second' => ['59', 9],
 ]);
 
-it('waits before each try of a migration that restarts PgBouncer, and never between the two', function (string $restart, array $wanted): void {
+it('waits before each try of a migration that restarts PgBouncer, never between the two, and stops its minute line first', function (string $restart, array $wanted): void {
     $function = deployEngineFunction('run_migrate');
     $lines = deployEngineLines(<<<BASH
         set -Eeuo pipefail
         STATE=\$(mktemp -d) LOCK_RETRY_SLEEP=20 SCHEMA= MIGRATING=
         tries=0
-        tick_start() { [ "\$MIGRATING" = 1 ] || echo "tick while nothing runs"; }; tick_stop() { :; }; sleep() { :; }
+        tick_start() { [ "\$MIGRATING" = 1 ] || echo "tick while nothing runs"; echo 'tick on'; }; tick_stop() { echo 'tick off'; }; sleep() { echo sleep; }
         quiet_second() { echo quiet; }; pgb_drop() { echo pgbouncer; }
         die() { echo "die \$*"; exit 1; }
         ops_mig() { echo x >> "\$STATE/tries"; if [ "\$(wc -l < "\$STATE/tries")" = 1 ]; then echo 'lock timeout'; return 1; fi; echo migrated; }
@@ -70,37 +70,74 @@ it('waits before each try of a migration that restarts PgBouncer, and never betw
         rm -f "\$STATE/tries"; rmdir "\$STATE"
         BASH);
 
-    expect(array_values(array_filter($lines, static fn (string $line): bool => in_array($line, ['quiet', 'pgbouncer', 'lock timeout', 'migrated', 'tick while nothing runs'], true))))
+    expect(array_values(array_filter($lines, static fn (string $line): bool => in_array($line, ['quiet', 'pgbouncer', 'lock timeout', 'migrated', 'tick while nothing runs', 'tick on', 'tick off', 'sleep'], true))))
         ->toBe($wanted);
 })->with([
-    'with a restart' => ['1', ['quiet', 'lock timeout', 'pgbouncer', 'quiet', 'migrated', 'pgbouncer']],
-    'without one' => ['0', ['lock timeout', 'migrated']],
+    'with a restart' => ['1', ['quiet', 'tick on', 'lock timeout', 'tick off', 'pgbouncer', 'sleep', 'quiet', 'tick on', 'migrated', 'tick off', 'pgbouncer']],
+    'without one' => ['0', ['tick on', 'lock timeout', 'tick off', 'sleep', 'tick on', 'migrated', 'tick off']],
 ]);
 
-it('starts the scheduler again only after PgBouncer, and says when a minute began meanwhile', function (string $end, array $said): void {
-    $function = deployEngineFunction('reload');
+it('restarts PgBouncer only while Horizon and the scheduler are down, and says when a minute began meanwhile', function (string $end, array $said): void {
+    $function = deployEngineFunction('horizon_again')."\n".deployEngineFunction('reload');
     $lines = deployEngineLines(<<<BASH
         set -Eeuo pipefail
-        STATE=\$(mktemp -d) PROD=\$STATE PREFIX=test_ SCHED_DOWN= ONEOFFS_PRE=()
+        STATE=\$(mktemp -d) PROD=\$STATE PREFIX=test_ SCHED_DOWN= HORIZON_DOWN= HORIZON_GRACE=100 ONEOFFS_PRE=()
         git() { echo target; }; serving() { echo target; }; art() { :; }; wait_up() { :; }; edge_purge() { :; }
         restart_needed() { return 0; }
-        docker() { echo "\$1 \$2"; }; note() { echo "note \$*"; }
+        docker() { echo "\$*"; }; note() { echo "note \$*"; }
         date() { case "\$1" in -u) echo now ;; *) if [ -e "\$STATE/asked" ]; then echo {$end}; else : > "\$STATE/asked"; echo 13:59; fi ;; esac; }
-        pgb_drop() { echo "pgbouncer, scheduler down: \${SCHED_DOWN:-no}"; }
+        pgb_drop() { echo "pgbouncer, down: \${SCHED_DOWN:-no} \${HORIZON_DOWN:-no}"; }
         {$function}
         reload
-        echo "left down: \${SCHED_DOWN:-no}"
+        echo "left down: \${SCHED_DOWN:-no} \${HORIZON_DOWN:-no}"
         rm -rf "\$STATE"
         BASH);
 
-    // the first stop prints nothing: its output is thrown away
+    // the stop of the scheduler prints nothing: its output is thrown away
     expect(array_values(array_filter($lines, static fn (string $line): bool => ! str_starts_with($line, 'note '))))
-        ->toBe(['restart test_horizon', 'pgbouncer, scheduler down: 1', 'restart test_scheduler', 'left down: no'])
+        ->toBe(['stop -t 100 test_horizon', 'pgbouncer, down: 1 1', 'start test_horizon', 'restart test_scheduler', 'left down: no no'])
         ->and(array_map(static fn (string $line): string => mb_substr($line, 0, 42), array_values(array_filter($lines, static fn (string $line): bool => str_starts_with($line, 'note ')))))
         ->toBe($said);
 })->with([
     'within one minute' => ['13:59', []],
     'across the hour' => ['14:00', ['note Lịch chạy nền dừng từ 13:59 tới 14:00']],
+]);
+
+it('gives the jobs under way their time, and says when one was cut off', function (int $grace, bool $said): void {
+    $function = deployEngineFunction('horizon_again');
+    $lines = deployEngineLines(<<<BASH
+        set -Eeuo pipefail
+        PREFIX=test_ HORIZON_DOWN= HORIZON_GRACE={$grace}
+        docker() { echo "\$*"; }; note() { echo "note \$*"; }; pgb_drop() { echo pgbouncer; }
+        {$function}
+        horizon_again
+        BASH);
+
+    expect($lines[0])->toBe("stop -t {$grace} test_horizon")
+        ->and(end($lines))->toBe('start test_horizon')
+        ->and($lines)->toHaveCount($said ? 3 : 2);
+})->with([
+    'they end in time' => [100, false],
+    'the time is over' => [0, true],
+]);
+
+it('starts Horizon again when a run stops half-way, once, and says so when it cannot', function (string $down, bool $fails, array $wanted): void {
+    $function = deployEngineFunction('horizon_up');
+    $exit = $fails ? 1 : 0;
+    $lines = deployEngineLines(<<<BASH
+        set -Eeuo pipefail
+        PREFIX=test_ HORIZON_DOWN={$down} CALLS=\$(mktemp)
+        docker() { echo "\$*" >> "\$CALLS"; [ "\$1" != start ] || return {$exit}; }
+        {$function}
+        horizon_up; horizon_up
+        cat "\$CALLS"; rm -f "\$CALLS"
+        BASH);
+
+    expect(array_map(static fn (string $line): string => mb_substr($line, 0, 33), $lines))->toBe($wanted);
+})->with([
+    'it was not stopped' => ['', false, []],
+    'it was' => ['1', false, ['stop -t 10 test_horizon', 'start test_horizon']],
+    'it does not start' => ['1', true, ['!!!!! Việc nền (test_horizon) đan', 'stop -t 10 test_horizon', 'start test_horizon']],
 ]);
 
 it('counts the errors of the app log before the reload apart from those after it, without a word of the messages', function (int $start, int $wantedBefore): void {

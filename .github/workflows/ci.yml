@@ -39,6 +39,7 @@ jobs:
   # merge commit — no third-party action.
   #   code  = 'false' → only documents changed: nothing below runs, and this job is the green result.
   #   pages = 'false' → nothing that can change a rendered page: the `cwv` and `admin-a11y` jobs are skipped.
+  #   engine = 'false' → neither the deploy engine nor a workflow changed: the `deploy-engine` job is skipped.
   # Fail closed: the jobs below skip only on a literal 'false'. If this job fails, or does not run
   # (nightly, manual), its outputs are empty and everything runs. A path this list does not name
   # counts as code that can change a page.
@@ -50,6 +51,7 @@ jobs:
     outputs:
       code: ${{ steps.classify.outputs.code }}
       pages: ${{ steps.classify.outputs.pages }}
+      engine: ${{ steps.classify.outputs.engine }}
 
     steps:
       - uses: actions/checkout@v7
@@ -72,9 +74,16 @@ jobs:
 
           code=false
           pages=false
+          engine=false
           count=0
           while IFS= read -r -d '' path; do
             count=$((count + 1))
+            # The deploy engine's suite reads scripts/deploy alone. A release file is data the engine loads: the
+            # one the suite uses (scripts/deploy/tests/run.sh) shipped long ago and changes no more.
+            case "${path}" in
+              scripts/deploy/releases/*) ;;
+              scripts/deploy/*|.github/workflows/*) engine=true ;;
+            esac
             case "${path}" in
               # Documents: read by people and by Claude, never by the app, a test or a CI step.
               # (.claude/settings.json is config, so it is not on this line.)
@@ -101,10 +110,12 @@ jobs:
           if [ "${count}" -eq 0 ]; then
             code=true
             pages=true
+            engine=true
           fi
 
           echo "code=${code}" >> "${GITHUB_OUTPUT}"
           echo "pages=${pages}" >> "${GITHUB_OUTPUT}"
+          echo "engine=${engine}" >> "${GITHUB_OUTPUT}"
 
           if [ "${code}" = false ]; then
             verdict="Documents only (${count} paths): guardrails, frontend build and page checks are not needed."
@@ -407,6 +418,24 @@ jobs:
         run: |
           echo "static=${STATIC} pest=${PEST}"
           [ "${STATIC}" = success ] && [ "${PEST}" = success ]
+
+  # The deploy engine against a fake server: stub docker, gh and pnpm, a made-up git history. No PHP, no database.
+  deploy-engine:
+    name: Deploy engine (its own suite)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # One check reads a file at the commit an old release file names: the checkout above holds the newest only.
+      - name: Fetch the commit of the worked release file
+        run: git fetch --no-tags --depth=1 origin "$(sed -nE 's/^TARGET=([0-9a-f]{40}).*/\1/p' scripts/deploy/releases/534b709-6e4febb6.sh)"
+
+      - name: Run the suite
+        run: bash scripts/deploy/tests/run.sh
 
   frontend:
     name: Frontend build (Vite + Tailwind)
