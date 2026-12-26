@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai\Checks;
 
 /**
- * Everything the checks made in code can find. A closed list: the words for the screen are chosen by the code
- * and the numbers beside it, never written here.
+ * Everything a check of a text can find. A closed list: the words for the screen are chosen by the code and the
+ * numbers beside it, never written here. The last four come from the model's answer (TextVerdict), the rest from
+ * TextChecks.
  */
 enum CheckCode: string
 {
@@ -41,7 +42,7 @@ enum CheckCode: string
 
     case NoInnerLink = 'no_inner_link';
 
-    /** `figures` of this passage that the material does not hold. */
+    /** `figures` of this passage that the material does not hold, no source of the customer's named beside them. */
     case FigureWithoutSource = 'figure_without_source';
 
     /** `sentences` over `most`, the longest of `words` or `characters`. */
@@ -60,4 +61,15 @@ enum CheckCode: string
     case TooFewPictures = 'too_few_pictures';
 
     case CoverWithoutDescription = 'cover_without_description';
+
+    /** A question of the reader the text leaves open; it is named by the passage that should answer it. */
+    case QuestionUnanswered = 'question_unanswered';
+
+    /** A passage that serves none of the reader's questions. */
+    case PassageStrays = 'passage_strays';
+
+    /** The call to action could stand on any website. */
+    case CallGeneral = 'call_general';
+
+    case CallMissing = 'call_missing';
 }

@@ -17,6 +17,7 @@ final readonly class CheckInput
      * @param  string|null  $seoTitle  as Google is given it: the page's own title where no other is set
      * @param  string|null  $address  the last part of the page's address
      * @param  string|null  $material  what the customer gave: the only source a figure has
+     * @param  list<string>  $sources  the titles of the customer's own links: a passage that names one gives its figures a source
      * @param  string|null  $coverDescription  null: there is no cover picture; «» one without a description
      */
     public function __construct(
@@ -31,5 +32,6 @@ final readonly class CheckInput
         public ?string $material = null,
         public ?int $pictures = null,
         public ?string $coverDescription = null,
+        public array $sources = [],
     ) {}
 }

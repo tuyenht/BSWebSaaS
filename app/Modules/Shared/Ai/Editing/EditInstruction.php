@@ -144,7 +144,7 @@ enum EditInstruction: string
         return match ($this) {
             self::Keyword => 'Work the phrase in "keyword" into each passage once, whole and as it is written there, where it reads naturally. Change no more of the passage than that takes.',
             self::Longer => "Write the passages out to about {$words} words in all: explain, give the reason, say what it means for the reader. Say more, not the same again, and keep everything they say now.",
-            self::ShortAnswer => 'Each passage in "change" is a heading. For each, add one text of 20 to 60 words that answers it at once and makes sense on its own, from what the text below that heading says.',
+            self::ShortAnswer => 'Each passage in "change" is a heading. For each, add one text of 20 to 60 words (in Chinese, Japanese or Korean 50 to 160 characters) that answers it at once and makes sense on its own, from what the text below that heading says.',
             self::NameSource => 'Where a passage gives a figure that a source in "sources" is plainly about, name that source in words, by its title ("according to …"). Name no other source, write no web address, and leave a passage unchanged when no source fits.',
             self::ShortSentences => 'Split sentences of more than 30 words, and bring a paragraph of more than 60 words under that by saying the same more plainly. Leave out no fact.',
             self::LessRepetition => 'The phrase in "keyword" comes back too often. Keep it where it is needed and say it another way elsewhere: a pronoun, a shorter name, a sentence built differently.',

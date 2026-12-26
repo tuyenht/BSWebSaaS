@@ -4,10 +4,12 @@ use App\Modules\Admin\Livewire\Platform\Tenants\Detail;
 use App\Modules\Admin\Livewire\Platform\Tenants\Index;
 use App\Modules\Admin\Support\Customers\CustomerDirectory;
 use App\Modules\Admin\Support\Customers\CustomerHistory;
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Tenancy\Support\CustomerCode;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -443,11 +445,23 @@ it('shows one customer: owner, plan values, websites with their main domain', fu
         ->assertSee('Trần Minh')
         ->assertSee('mailto:minh@example.test', false)
         ->assertSee(__('admin.customers_plan_tag', ['plan' => 'Chuyên nghiệp']))
-        ->assertSeeInOrder(['Số ngôn ngữ tối đa', '3'])
+        ->assertSeeInOrder([PlanFeatureText::name('locales.max'), '3'])
         ->assertSee(__('admin.customers_sites_usage', ['used' => 2, 'max' => 1]))
         ->assertSee('a.test')
         ->assertSee(route('platform.sites.show', trim((string) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('ulid'))))
         ->assertSeeInOrder([__('admin.customers_info_code'), CustomerCode::format(khNo($ulid))]);
+});
+
+it('says in words that the plan sets no limit, and names the features in the reader\'s language', function (): void {
+    $plan = khPlan('pro', 'Chuyên nghiệp');
+    DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'sites.max', 'value' => (string) FeatureRegistry::LIMIT_MAX]);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $plan]);
+    $ulid = trim((string) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('ulid'));
+
+    app()->setLocale('en');
+    Livewire::actingAs(khStaff('billing'))->test(Detail::class, ['ulid' => $ulid])
+        ->assertSee(__('admin.customers_sites_usage', ['used' => 2, 'max' => 'Unlimited']))
+        ->assertSee('Maximum number of pages')->assertDontSee('Số trang riêng tối đa')->assertDontSee('999,999,999');
 });
 
 it('says in the history that a website follows its customer\'s plan again when its plan stayed the same one', function (): void {
@@ -551,10 +565,10 @@ it('tells every kind of change in a plain sentence, the website by its name then
     khInOrder($page->html(), array_map(e(...), [
         'Mở lại khách hàng', 'Lê Hoàng Nam',
         'Tạm ngưng khách hàng — Quá hạn thanh toán 45 ngày', 'Lê Hoàng Nam',
-        'Bỏ ghi đè "Số ngôn ngữ tối đa" của An Vinh, theo lại gói', 'Trần Thu Hà',
+        'Bỏ ghi đè "Số ngôn ngữ" của An Vinh, theo lại gói', 'Trần Thu Hà',
         'Ghi đè "Nhóm quyền tùy chỉnh" của An Vinh: '.__('admin.customers_value_yes'), 'Trần Thu Hà',
-        'Ghi đè "Dung lượng media (MB)" của An Vinh: '.__('admin.customers_value_mb', ['n' => '2.000']), 'Trần Thu Hà',
-        'Ghi đè "Số ngôn ngữ tối đa" của An Vinh: 5 — Khách cần thêm tiếng Hàn', 'Trần Thu Hà',
+        'Ghi đè "Dung lượng lưu trữ" của An Vinh: '.__('admin.customers_value_mb', ['n' => '2.000']), 'Trần Thu Hà',
+        'Ghi đè "Số ngôn ngữ" của An Vinh: 5 — Khách cần thêm tiếng Hàn', 'Trần Thu Hà',
         'Tạo website An Vinh Tuyển dụng', 'Hệ thống',
         'Tạo khách hàng, chưa có gói', 'Hệ thống',
         'Tạo khách hàng, gói Cơ bản', 'Hệ thống',

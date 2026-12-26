@@ -18,11 +18,12 @@ use RuntimeException;
 /**
  * What AI does to one text for one person (ai_text_runs). Changed only by Admin\Support\Ai\AiTextRuns and
  * Admin\Jobs\EditTextStep, always through put(). Its jobs are worked through part by part; a part waits, is
- * done, failed, or is left (the run rested before its turn).
+ * done, failed, or is left (the run rested before its turn). A change `applied` went into a draft once
+ * (AiTextRuns::settle); without the mark it never did.
  *
  * @phpstan-type Part array{read: list<int>, change: list<int>, words: int, held: int, state: string, error: string|null, charged: int}
  * @phpstan-type Job array{key: string, ask: array<string, mixed>, parts: list<Part>, too_long: list<string>}
- * @phpstan-type Change array{job: string, action: string, place: string, mark: string, text: string, markup: bool, heading: bool, was: string, now: string, words: int, to_read: list<string>, lost: list<string>, kept: bool}
+ * @phpstan-type Change array{job: string, action: string, place: string, mark: string, text: string, markup: bool, heading: bool, was: string, now: string, words: int, to_read: list<string>, lost: list<string>, kept: bool, applied?: bool}
  *
  * @property int $id
  * @property string $ulid
