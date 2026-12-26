@@ -5,11 +5,14 @@ declare(strict_types=1);
 use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Admin\Support\AuditCatalog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Lang;
@@ -136,6 +139,34 @@ it('refuses the three actions without settings.manage', function (string $method
     }, $admin);
     expect(iwkStored()['key'])->toBe(IWK_KEY)->and(iwkAudits())->toBe([]);
 })->with(['showWebhookKey', 'copyWebhookKey', 'renewWebhookKey']);
+
+it('shows support staff signed in as a member the masked key only', function (): void {
+    iwkHook();
+    $admin = iwkAdmin();
+    iwkPage(fn (Testable $page) => $page->assertSeeHtml('bsWebhookKey(')->assertDontSee(__('admin.support.locked')), $admin);
+
+    $staff = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($admin);
+    app(SupportSession::class)->start($staff, $admin, 1, 'Kiểm tra', now()->addMinutes(30));
+    // Livewire's test requests skip the middleware: hand each one this session, as StartSession does
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+
+    iwkPage(function (Testable $page): void {
+        $page->assertSee('•••• •••• •••• 9c41')->assertSee(__('admin.support.locked'))->assertDontSeeHtml('bsWebhookKey(')->assertDontSee(__('admin.int.wh_key_renew'));
+    }, $admin);
+    foreach (['showWebhookKey', 'copyWebhookKey', 'renewWebhookKey'] as $method) {
+        iwkPage(fn (Testable $page) => $page->call($method)->assertForbidden(), $admin);
+    }
+    expect(iwkStored()['key'])->toBe(IWK_KEY)->and(iwkAudits())->toBe([]);
+});
 
 it('reads and renews only the current website’s key', function (): void {
     $other = str_repeat('b', 60).'0123';

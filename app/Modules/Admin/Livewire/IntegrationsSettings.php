@@ -81,7 +81,8 @@ use Livewire\Component;
  * The webhook's signing key: the page knows only its last four characters ($webhookKeyEnd). The whole
  * key leaves the server only as the return value of showWebhookKey() / copyWebhookKey(), never in a
  * property or in HTML; both work on any plan, as the key is the member's own. renewWebhookKey() needs
- * what saving an address needs. Each writes one audit line without any part of the key.
+ * what saving an address needs. Each writes one audit line without any part of the key, and none is
+ * open to support staff signed in as a member: the key is the customer's, for the customer's software.
  */
 #[Layout('admin::layouts.app')]
 final class IntegrationsSettings extends Component
@@ -345,6 +346,7 @@ final class IntegrationsSettings extends Component
     #[Renderless]
     public function renewWebhookKey(): array
     {
+        app(SupportSession::class)->forbid();
         if ($this->tooManyKeyCalls('renew', self::KEY_RENEWALS_PER_MINUTE)) {
             return ['problem' => 'wait'];
         }
@@ -364,6 +366,7 @@ final class IntegrationsSettings extends Component
     /** @return array{key: string}|array{problem: 'wait'|'none'} */
     private function readWebhookKey(string $action): array
     {
+        app(SupportSession::class)->forbid();
         if ($this->tooManyKeyCalls('read', self::KEY_READS_PER_MINUTE)) {
             return ['problem' => 'wait'];
         }
@@ -714,6 +717,7 @@ final class IntegrationsSettings extends Component
             'changes' => $this->unsavedCount(),
             'stamp' => $this->stampText(),
             'board' => $this->board(),
+            'supportVisit' => app(SupportSession::class)->active(),
             'policyNote' => $paused || $this->liveTools === [] ? null : app(PrivacyPageReminder::class)->for($this->actingUser()),
         ]);
         $view->title(__('admin.int.title'));

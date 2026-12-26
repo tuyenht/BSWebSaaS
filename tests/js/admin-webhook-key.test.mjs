@@ -60,7 +60,7 @@ function part({ refuse = [] } = {}) {
         },
     } } });
     const el = (tag) => document.body.appendChild(document.createElement(tag));
-    const it = make({ masked: '•••• •••• •••• ', maskedSay: 'cuối :end', fullSay: 'đầy đủ', question: { title: '?', ok: 'ok', danger: true } });
+    const it = make({ masked: '•••• •••• •••• ', maskedSay: 'cuối :end', fullSay: 'đầy đủ', news: { copied: 'đã chép', renewed: 'đã làm mới', manual: 'chép tay' }, question: { title: '?', ok: 'ok', danger: true } });
     Object.assign(it, {
         $wire: wire,
         $refs: { code: el('code'), say: el('span'), show: el('button'), copy: el('button'), renew: el('button') },
@@ -143,7 +143,7 @@ test('«Chép» writes the key and keeps it masked, with the plain write as the 
         p.calls[0].answer({ key: KEY });
         await tick();
         assert.deepEqual(p.pasted, [KEY]);
-        assert.equal(p.it.said, 'copied');
+        assert.equal(p.it.said, 'copied'); assert.equal(p.it.news(), 'đã chép');
         assert.equal(p.it.key, '');
         assert.equal(p.it.busy, '');
     }
@@ -154,7 +154,7 @@ test('a browser that refuses to copy gets the key shown and selected', async () 
     p.it.copy();
     p.calls[0].answer({ key: KEY });
     await tick();
-    assert.equal(p.it.said, 'manual');
+    assert.equal(p.it.said, 'manual'); assert.equal(p.it.news(), 'chép tay');
     assert.equal(p.it.key, KEY);
     assert.equal(dom.window.getSelection().toString(), KEY);
 });
@@ -199,6 +199,6 @@ test('a renewal asks first, masks the old key and shows only the new end', async
     p.wire.webhookKeyEnd = '2be7';
     p.calls[1].answer({ renewed: true });
     await tick();
-    assert.equal(p.it.said, 'renewed');
+    assert.equal(p.it.said, 'renewed'); assert.equal(p.it.news(), 'đã làm mới');
     assert.equal(p.it.text(), '•••• •••• •••• 2be7');
 });

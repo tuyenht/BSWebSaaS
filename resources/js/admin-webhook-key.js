@@ -65,6 +65,11 @@ window.Alpine.data('bsWebhookKey', (words) => ({
         return this.key ? words.fullSay : words.maskedSay.replace(':end', this.$wire.webhookKeyEnd);
     },
 
+    // The sentence for the screen reader's line; the same one stands in the box that shows it.
+    news() {
+        return words.news[this.said] || '';
+    },
+
     // Masks the key and drops an answer still on its way (a renewal goes on: its key has changed). The text is
     // written at once, not with Alpine's next update: Livewire copies the page for the Back button right after.
     clear() {
