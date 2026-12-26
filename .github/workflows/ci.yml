@@ -124,7 +124,9 @@ jobs:
           else
             verdict="Code (${count} paths): every job runs but the deploy engine's suite."
           fi
-          if [ "${engine}" = true ] && [ "${count}" -gt 0 ]; then
+          if [ "${count}" -eq 0 ]; then
+            verdict="No changed path found: every job runs."
+          elif [ "${engine}" = true ]; then
             verdict="Code (${count} paths): the deploy engine or a workflow changed, its suite runs too (page checks: ${pages})."
           fi
           echo "${verdict}"

@@ -172,7 +172,7 @@ tick_start() { # a line a minute while migrate runs: a long CREATE INDEX CONCURR
       while sleep 60 >/dev/null 2>&1; do
           n=$((n + 1))
           w=$(q "SELECT count(*) FILTER (WHERE wait_event_type = 'Lock')||' phiên chờ khóa, '||count(*) FILTER (WHERE state LIKE 'idle in transaction%')||' phiên idle in transaction' FROM pg_stat_activity" 2>&1 | tail -n 1)
-          printf '...  migrate vẫn đang chạy (%s phút; %s). Chỉ mục CONCURRENTLY đợi các giao dịch đang mở xong rồi tự đi tiếp: cứ để chạy. Quá 15 phút thì nhắn AI.\n' "$n" "$w"
+          printf '...  migrate vẫn đang chạy (%s phút; %s). Chỉ mục CONCURRENTLY đợi các giao dịch đang mở xong rồi tự đi tiếp: cứ để chạy. Quá 15 phút thì nhắn AI.%s\n' "$n" "$w" "${HORIZON_DOWN:+ Việc nền, kể cả thư có mã đăng nhập, chờ tới lúc đó.}"
       done ) &
     TICK=$!
 }
@@ -1075,8 +1075,9 @@ mode_plan() { # git only, on the dev repo; prod is never touched (docker/gh/ssh/
         note "4 migrate từng tệp (code cũ vẫn phục vụ; horizon dừng trong lúc chạy tệp có khởi động lại PgBouncer; tệp không khởi động lại PgBouncer không được đổi cột), rồi so cấu trúc bảng (bớt/đổi = đúng SCHEMA_REMOVED_OK), mọi trang của bước 0 như trước trên code cũ"
         for m in "${MIGRATIONS[@]}"; do
             [ -z "${PGB_SKIP[$m]:-}" ] || continue
-            case " ${FLAGS[$m]// /  } " in *" table "*" concurrent "*)   # two spaces: each pattern takes its own
-                echo "LƯU Ý $m tạo chỉ mục CONCURRENTLY và không có PGB_SKIP: việc nền, kể cả thư có mã đăng nhập, chờ tới khi nó chạy xong (tệp chỉ tạo chỉ mục thì ghi PGB_SKIP)" ;;
+            grep -qi 'CONCURRENTLY' <<< "$(mig_scan "$dev" "$TARGET" "$m")" || continue
+            case " ${FLAGS[$m]} " in *" table "*)
+                echo "LƯU Ý $m có lệnh chỉ mục CONCURRENTLY và không có PGB_SKIP: việc nền, kể cả thư có mã đăng nhập, chờ tới khi nó chạy xong (tệp chỉ tạo chỉ mục thì ghi PGB_SKIP)" ;;
             esac
         done
     else note "3–4 không có migration (chỉ kiểm không còn chờ)"; fi

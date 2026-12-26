@@ -586,7 +586,7 @@ shplan() { ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh
 fresh "$FULL"; shplan
 ok '[ "$RC" = 0 ] && ! grep -q "không có PGB_SKIP" "$PLAN"' "an index file with PGB_SKIP keeps no job waiting"
 release 'PGB_SKIP=()'; shplan
-ok '[ "$RC" = 0 ] && grep -q "LƯU Ý 2100_01_01_000100_add_idx tạo chỉ mục CONCURRENTLY và không có PGB_SKIP" "$PLAN" && ! grep -q "LƯU Ý 2100_01_01_000000_add_col" "$PLAN"' "the plan warns of an index file that would hold the queue while it builds"
+ok '[ "$RC" = 0 ] && grep -q "LƯU Ý 2100_01_01_000100_add_idx có lệnh chỉ mục CONCURRENTLY và không có PGB_SKIP" "$PLAN" && ! grep -q "LƯU Ý 2100_01_01_000000_add_col" "$PLAN"' "the plan warns of an index file that would hold the queue while it builds"
 fresh "$SHRINK"; release "${SH_REL[@]}"; shplan
 ok '[ "$RC" = 1 ] && grep -q "SCHEMA_REMOVED_OK trống" "$PLAN" && grep -q "2400_01_01_000000_relax" "$PLAN"' "a ->change() in up() with SCHEMA_REMOVED_OK empty stops the plan"
 release "${SH_REL[@]}"; launch
@@ -616,6 +616,8 @@ fresh "$NEWTABLE"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "MIG_NOTX_OK"' "a new table built outside a transaction stops without its reason too"
 fresh "$BRIEFLY"; release "${NOTX_REL[@]}"; launch
 ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)" && says "ngoài giao dịch: only a short column add"' "with its reason the file passes and the plan prints the reason"
+fresh "$BRIEFLY"; release "${NOTX_REL[@]}"; shplan
+ok '[ "$RC" = 0 ] && ! grep -q "không có PGB_SKIP" "$PLAN"' "a file outside a transaction without CONCURRENTLY gets no such warning"
 fresh "$TXIDX"; release "${CC_REL[@]}"; launch
 ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)"' "inside a transaction a column change beside an index needs no reason"
 fresh "$NOTXDATA"; release "${CC_REL[@]}"; launch
