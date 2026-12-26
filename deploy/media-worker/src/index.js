@@ -24,8 +24,9 @@ import { legacyPrefixes, legacyTarget, publicKey, typeOf } from './keys.js';
 // app may ask for it only once the deployed Worker answers it, else the image is a 400.
 const ALLOWED_WIDTHS = new Set([320, 640, 768, 960, 1280, 1600, 2048]);
 // How much of a picture an AVIF keeps, of 100; Cloudflare's own default is 85. At 80 seven real pictures of
-// a website (people, machines, a drawing) were 24 to 32% lighter at w=768 and looked the same side by side
-// at twice their size; at 75 skin and grass already lose their grain. WebP and JPEG stay at the default.
+// a website (people, machines, a drawing) were 24 to 32% lighter at w=768 and looked nearly the same side by
+// side at twice their size; 75 saves only 7 to 10% more and skin and grass lose more of their grain. WebP and
+// JPEG stay at the default, except a WebP that Cloudflare answers for a picture too large to draw as an AVIF.
 const AVIF_QUALITY = 80;
 const CACHE_CONTROL = 'public, max-age=31536000, immutable';
 // A transform that failed (a usage limit reached, a Cloudflare fault) is served the master for a few
