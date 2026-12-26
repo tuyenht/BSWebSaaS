@@ -8,6 +8,9 @@
 @if ($asks)
     @include('admin::livewire.websites.partials.ask', ['every' => 30000])
 @endif
+@if ($lookMissed !== '')
+    <x-bs-admin::alert color="warning" icon="ri-information" role="status" class="[overflow-wrap:anywhere]" data-nw-look-missed>{{ __('admin.nw.look_missed', ['name' => $lookMissed]) }}</x-bs-admin::alert>
+@endif
 @if ($servicesSent === true)
     <x-bs-admin::alert color="info" icon="ri-mail-send" role="status" data-nw-services-sent>{{ __('admin.nw.svc_sent') }}</x-bs-admin::alert>
 @elseif ($servicesSent === false)

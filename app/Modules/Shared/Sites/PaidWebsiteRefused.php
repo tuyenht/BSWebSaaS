@@ -37,7 +37,7 @@ final class PaidWebsiteRefused extends RuntimeException
     /** Another run of the customer is under way. */
     public const string RUNNING = 'running';
 
-    /** The website's name or language cannot be used. */
+    /** The website's name, its language or the website it should look like cannot be used. */
     public const string DETAILS = 'details';
 
     /** Not a name the platform hands out. */

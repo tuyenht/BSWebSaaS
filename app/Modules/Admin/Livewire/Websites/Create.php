@@ -38,6 +38,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Support\CustomerWebsites;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -69,6 +70,9 @@ use Throwable;
  * The run's reference is the one thing kept in the address, so a reload goes on with it. The invoice details are
  * personal data: they are in the page's fields only, never in the address, a log or the browser's storage.
  *
+ * A new website may start with the look of another one of the customer's (CustomerWebsites), whose names only the
+ * account owner is shown. The starter asks again whether the one picked is the customer's.
+ *
  * The services ticked are a request for a quote beside the order (NewWebsiteServices), never a part of it. A
  * member who may not order is offered to ask the account owner to (AskForNewWebsite).
  *
@@ -84,6 +88,9 @@ final class Create extends Component
     public const int NAME_MAX = 80;
 
     private const int NAME_MIN = 2;
+
+    /** The websites offered to copy the look from; more than a customer has. */
+    private const int LOOKS_MAX = 100;
 
     /** Longer than any invoice detail may be, so one too long is refused in words, not cut in silence. */
     private const int DETAIL_MAX = 500;
@@ -109,6 +116,9 @@ final class Create extends Component
     public mixed $address = '';
 
     public mixed $industry = 'fdi';
+
+    /** The website the new one gets its look from (a ulid), or nothing: the starter look. */
+    public mixed $lookFrom = '';
 
     public mixed $domain = 'later';
 
@@ -194,6 +204,10 @@ final class Create extends Component
     /** The order to be paid (a ulid), or nothing. */
     #[Locked]
     public string $order = '';
+
+    /** The website whose look the run could not copy, as the run tells it; nothing when none was asked for or it was copied. */
+    #[Locked]
+    public string $lookMissed = '';
 
     /** That order is the one this page's run ended with, not one found waiting. */
     #[Locked]
@@ -427,6 +441,8 @@ final class Create extends Component
                 shownVnd: $this->quote['amount'],
                 buyer: $buyer,
                 composition: $this->quote['features'],
+                // one that is there already has its look: the choice is not on the screen then
+                lookFrom: $this->website === '' ? self::text($this->lookFrom) : '',
             ));
         } catch (PaidWebsiteRefused $e) {
             $this->refuse($e->reason);
@@ -585,12 +601,15 @@ final class Create extends Component
             return self::unread('admin.nw.error_account');
         }
 
+        $looks = $this->looks();
+
         // the plans just read it: the services cost no read of their own
         $list = $this->step === 1 ? false : $this->priceList();
         $services = $list === false ? [] : NewWebsiteServices::rows($list);
 
         return [
             'mode' => 'form',
+            'looks' => $looks,
             'serviceRows' => $this->step === 2 ? $services : [],
             'pricePage' => $this->step === 2 && PricePage::enabled() ? PricePage::url(app()->getLocale()) : null,
             'cards' => $cards,
@@ -676,6 +695,25 @@ final class Create extends Component
     private static function ownerName(?string $name): string
     {
         return trim((string) $name) !== '' ? trim((string) $name) : Cast::string(__('admin.nw.ask_owner'));
+    }
+
+    /**
+     * The websites whose look the new one may start with, while that is asked: on the first step, and only for a
+     * website that is not there yet. One picked that is not among them is dropped, as the select then shows it.
+     *
+     * @return list<array{ulid: string, name: string}>
+     */
+    private function looks(): array
+    {
+        if ($this->step !== 1 || $this->website !== '') {
+            return [];
+        }
+        $looks = self::block(static fn (): array => CustomerWebsites::of(Cast::int(app(CurrentSite::class)->id()), self::LOOKS_MAX)) ?: [];
+        if (! in_array($this->lookFrom, array_column($looks, 'ulid'), true)) {
+            $this->lookFrom = '';
+        }
+
+        return $looks;
     }
 
     /** @return list<string> the codes ticked, as tidy() leaves them */
@@ -959,6 +997,7 @@ final class Create extends Component
             return false;
         }
         $this->state = $run->state;
+        $this->lookMissed = $run->lookMissed ?? '';
         if ($run->state === PaidWebsiteRun::FAILED) {
             $this->run = '';
             $this->stopped(in_array($run->reason, PaidWebsiteRefused::REASONS, true) ? $run->reason : PaidWebsiteRefused::ERROR);
@@ -1361,6 +1400,7 @@ final class Create extends Component
         $this->name = mb_substr(self::text($this->name), 0, self::NAME_MAX);
         $this->address = mb_strtolower(trim(mb_substr(self::text($this->address), 0, 80)));
         $this->industry = isset(NewWebsitePlans::INDUSTRIES[self::text($this->industry)]) ? $this->industry : 'fdi';
+        $this->lookFrom = is_string($this->lookFrom) && preg_match('/\A[0-9A-Za-z]{26}\z/', $this->lookFrom) === 1 ? $this->lookFrom : '';
         $this->domain = $this->domain === 'now' ? 'now' : 'later';
         $this->planCode = mb_substr(self::text($this->planCode), 0, 64);
         $this->cycle = $this->cycle === 'yearly' ? 'yearly' : 'monthly';

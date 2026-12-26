@@ -16,9 +16,10 @@ use Illuminate\Support\Facades\Cache;
  * is no longer its customer's current one makes nothing more. A record says whose it is (the customer), the
  * code of the website it makes (so a new press after a failure goes on with that website, and no other
  * website is ever taken for it), its address, and a keyed digest of what was asked for (to know the same
- * press again). The invoice details are never in it.
+ * press again). The name of the website whose look was asked for is kept too, with whether it could not be
+ * copied (PaidWebsiteRun::$lookMissed). The invoice details are never in it.
  *
- * @phpstan-type Run array{run: string, customer: string, site: string, hostname: string, asked: string, state: string, order: string|null, reason: string|null, at: int}
+ * @phpstan-type Run array{run: string, customer: string, site: string, hostname: string, asked: string, state: string, order: string|null, reason: string|null, look: string|null, look_missed: bool, at: int}
  */
 final readonly class PaidWebsiteRuns
 {
@@ -27,10 +28,10 @@ final readonly class PaidWebsiteRuns
     /** Under way this long without a change: the run is lost (a job runs for a minute at most, three times). */
     public const int STALE_MINUTES = 10;
 
-    public function start(string $run, string $customer, string $site, string $hostname, string $asked): void
+    public function start(string $run, string $customer, string $site, string $hostname, string $asked, ?string $look = null): void
     {
         $this->write(['run' => $run, 'customer' => $customer, 'site' => $site, 'hostname' => $hostname, 'asked' => $asked,
-            'state' => PaidWebsiteRun::WAITING, 'order' => null, 'reason' => null, 'at' => 0]);
+            'state' => PaidWebsiteRun::WAITING, 'order' => null, 'reason' => null, 'look' => $look, 'look_missed' => false, 'at' => 0]);
         $this->store()->put(self::customerKey($customer), $run, now()->addHours(self::HOURS));
     }
 
@@ -67,6 +68,8 @@ final readonly class PaidWebsiteRuns
             'asked' => Cast::string($r['asked'] ?? null), 'state' => $r['state'],
             'order' => is_string($r['order'] ?? null) ? $r['order'] : null,
             'reason' => is_string($r['reason'] ?? null) ? $r['reason'] : null,
+            'look' => is_string($r['look'] ?? null) ? $r['look'] : null,
+            'look_missed' => ($r['look_missed'] ?? false) === true,
             'at' => Cast::int($r['at'] ?? null),
         ];
     }
@@ -105,6 +108,12 @@ final readonly class PaidWebsiteRuns
         $this->change($run, ['state' => PaidWebsiteRun::FAILED, 'reason' => $reason]);
     }
 
+    /** Whether the look that was asked for could not be copied, as the last try knows it. */
+    public function look(string $run, bool $missed): void
+    {
+        $this->change($run, ['look_missed' => $missed]);
+    }
+
     /** @param  Run  $record */
     public static function ended(array $record): bool
     {
@@ -125,11 +134,11 @@ final readonly class PaidWebsiteRuns
     public static function told(array $record): PaidWebsiteRun
     {
         return self::ended($record) || self::underWay($record)
-            ? new PaidWebsiteRun($record['run'], $record['state'], $record['order'], $record['reason'])
+            ? new PaidWebsiteRun($record['run'], $record['state'], $record['order'], $record['reason'], $record['look_missed'] ? $record['look'] : null)
             : new PaidWebsiteRun($record['run'], PaidWebsiteRun::FAILED, null, PaidWebsiteRefused::ERROR);
     }
 
-    /** @param  array{state: string, order?: string, reason?: string}  $changes */
+    /** @param  array{state?: string, order?: string, reason?: string, look_missed?: bool}  $changes */
     private function change(string $run, array $changes): void
     {
         $record = $this->find($run);

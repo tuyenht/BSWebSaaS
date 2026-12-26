@@ -1011,7 +1011,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $newDb->table('plans')->whereIn('id', $newClosed)->update(['is_active' => true]);
     $newDb->table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => 'checkout_enabled'], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
     TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn', 'BSW')->save();
+    // two websites whose look can be copied, whatever the preview made so far
+    $newOther = $newDb->table('sites')->where('tenant_id', 1)->whereNull('deleted_at')->whereIn('status', ['active', 'paused'])->count() > 1 ? null
+        : (int) $newDb->table('sites')->insertGetId(['ulid' => (string) str()->ulid(), 'tenant_id' => 1, 'name' => 'Bảo Sơn Xây dựng', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
     $newPage('new-website-1');
+    expect(substr_count((string) file_get_contents($dir.'/new-website-1.html'), 'Giống website «'))->toBeGreaterThanOrEqual(2);
+    if ($newOther !== null) {
+        $newDb->table('sites')->where('id', $newOther)->delete();
+    }
     $newOrder = new PaidWebsiteOrder(website: (string) Str::ulid(), name: 'Chi nhánh Đà Nẵng', address: 'chi-nhanh-da-nang.'.config('tenancy.primary_base'), order: (string) Str::ulid(),
         code: 'K7M2QX9P', cycle: 'monthly', labels: ['Website doanh nghiệp'], netVnd: 299_000, vatVnd: 29_900, amountVnd: 328_900, expiresAt: now()->addDays(7)->toImmutable(), late: false,
         websiteOpen: true, standing: 'waiting', lateUntil: now()->addDays(14)->toImmutable(), renewable: false, title: 'Mua gói Website doanh nghiệp',

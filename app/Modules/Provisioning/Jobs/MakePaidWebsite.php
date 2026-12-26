@@ -21,6 +21,7 @@ use App\Modules\Provisioning\Exceptions\HostnamePendingVerificationException;
 use App\Modules\Provisioning\Exceptions\OwnerChangeRefusedException;
 use App\Modules\Provisioning\Exceptions\SiteAwaitsPaymentException;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
+use App\Modules\Provisioning\Support\CopyWebsiteLook;
 use App\Modules\Provisioning\Support\FirstOwner;
 use App\Modules\Provisioning\Support\PaidWebsitePrice;
 use App\Modules\Provisioning\Support\PaidWebsiteRuns;
@@ -56,6 +57,8 @@ use Throwable;
  *     the customer put together) is on sale for the amount shown;
  *  2. the website, on the free plan whatever plan the customer has and with the code the press chose, left at
  *     `provisioning` (ProvisionSite, which holds the customer's limit under its lock);
+ *     then, when asked for, the look of another website of the customer (CopyWebsiteLook), whose failure is
+ *     told with the run and stops nothing;
  *  3. at once, whether it may be open before it is paid for, by the one rule every website not paid for
  *     follows (TrialSiteGuard): open as the free trial, else paused, which paying opens (ReopenPaidSites);
  *  4. the invoice details (SaveBillingAccount), then the order (OpenCheckout), at the amount shown or not at all.
@@ -89,6 +92,9 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
      */
     public array $composition = [];
 
+    /** The ulid of the website whose look the new one gets, or ''. Not promoted, for the same reason. */
+    public string $lookFrom = '';
+
     /**
      * @param  string  $planCode  '' with a composition
      * @param  array<string, mixed>  $buyer  as SaveBillingAccount takes it
@@ -114,8 +120,10 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
         /** The language the order is written in (the one it was pressed in). */
         public readonly string $language = 'vi',
         array $composition = [],
+        string $lookFrom = '',
     ) {
         $this->composition = $composition;
+        $this->lookFrom = $lookFrom;
     }
 
     public function uniqueId(): string
@@ -173,6 +181,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
                 }
                 $this->make($provision, $owner, $customer);
             }
+            $this->copyLook($runs, $owner, $customer['id']);
             if (! $this->settle($runs, $guard)) {
                 return;   // the run in its place opens it and orders for it
             }
@@ -341,6 +350,30 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
         } catch (HostnameOwnedByAnotherTenantException|HostnamePendingVerificationException|OwnerChangeRefusedException $e) {
             throw new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_TAKEN, $e);
         }
+    }
+
+    /**
+     * The look that was asked for, onto this run's website while it is set up and not open yet. Whatever goes
+     * wrong is kept with the run and the website goes on as it was made; a later try copies what this one could
+     * not, while the website is still not open.
+     */
+    private function copyLook(PaidWebsiteRuns $runs, User $owner, int $customerId): void
+    {
+        if ($this->lookFrom === '' || $runs->takenOver($this->run, $this->customer, $this->site)) {
+            return;
+        }
+        $made = $this->website();
+        if ($made === null || ! $made['whole'] || $made['status'] !== 'provisioning') {
+            return;
+        }
+        $copied = false;
+        try {
+            $copied = app(CopyWebsiteLook::class)->handle($this->lookFrom, $made['id'], $customerId, $this->siteLocale, $owner->id);
+        } catch (Throwable $e) {
+            // without the error itself: a database error names the values it was given
+            report(new RuntimeException('The look of a website could not be copied ('.$e::class.($e instanceof PDOException ? ', SQLSTATE '.Cast::string($e->errorInfo[0] ?? $e->getCode()) : '').').'));
+        }
+        $runs->look($this->run, ! $copied);
     }
 
     /**

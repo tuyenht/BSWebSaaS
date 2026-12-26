@@ -25,6 +25,7 @@ use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Domains\HostnameRegistry;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
+use App\Modules\Tenancy\Support\CustomerWebsites;
 use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Bus\UniqueLock;
@@ -96,6 +97,10 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         if ($name === '' || mb_strlen($name) > self::NAME_MAX || ! in_array($website->locale, Cast::arr(config('locales.content')), true)) {
             throw new PaidWebsiteRefused(PaidWebsiteRefused::DETAILS);
         }
+        $look = $website->lookFrom === '' ? null : CustomerWebsites::find($customer['id'], $website->lookFrom);
+        if ($website->lookFrom !== '' && $look === null) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::DETAILS);
+        }
         $hostname = self::hostname($website->hostname);
         $this->price->assertShown($website->planCode, $website->cycle, $website->shownVnd, $website->composition);
         SaveBillingAccount::buyer($customer['ulid'], $website->buyer);
@@ -107,7 +112,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             throw new PaidWebsiteRefused(PaidWebsiteRefused::RUNNING);
         }
         try {
-            return $this->press($actor, $customer, $website, $name, $hostname);
+            return $this->press($actor, $customer, $website, $name, $hostname, $look['name'] ?? null);
         } finally {
             $lock->release();
         }
@@ -178,11 +183,11 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     }
 
     /** @param  array{id: int, ulid: string, owner: int|null, site: string}  $customer */
-    private function press(User $actor, array $customer, PaidWebsite $website, string $name, string $hostname): PaidWebsiteRun
+    private function press(User $actor, array $customer, PaidWebsite $website, string $name, string $hostname, ?string $look): PaidWebsiteRun
     {
         // a keyed digest: the invoice details never reach the record, and cannot be guessed from it
         $asked = hash_hmac('sha256', json_encode([$actor->getKey(), $name, $hostname, $website->locale, $website->planCode, $website->cycle,
-            $website->shownVnd, $website->buyer, ...($website->composition === [] ? [] : [$website->composition])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
+            $website->shownVnd, $website->buyer, ...($website->composition === [] ? [] : [$website->composition]), ...($website->lookFrom === '' ? [] : [$website->lookFrom])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
 
         $before = $this->runs->current($customer['ulid']);
         $site = $this->unpaid($customer['id'], $hostname);
@@ -234,8 +239,9 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             buyer: $website->buyer,
             language: app()->getLocale(),
             composition: $website->composition,
+            lookFrom: $website->lookFrom,
         );
-        $this->runs->start($run, $customer['ulid'], $job->site, $hostname, $asked);
+        $this->runs->start($run, $customer['ulid'], $job->site, $hostname, $asked, $look);
         DB::afterRollBack(fn () => $this->runs->undo($customer['ulid'], $run, $before['run'] ?? null));
         DB::afterCommit(function () use ($job): void {
             try {

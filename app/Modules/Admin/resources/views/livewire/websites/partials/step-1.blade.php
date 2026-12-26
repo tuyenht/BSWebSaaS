@@ -27,6 +27,18 @@
                 </select>
                 <p class="{{ $hint }} mt-1" id="nw-industry-h">{{ __('admin.nw.industry_hint') }}</p>
             </div>
+            @if ($website === '')
+                <div class="min-w-0">
+                    <label class="{{ $lab }}" for="nw-look">{{ __('admin.nw.look') }}</label>
+                    <select id="nw-look" wire:model.live="lookFrom" aria-describedby="nw-look-h" class="field block w-full rounded border border-border-input bg-surface px-3 text-text focus:border-primary-text">
+                        <option value="">{{ __('admin.nw.look_new') }}</option>
+                        @foreach ($looks as $look)
+                            <option value="{{ $look['ulid'] }}" wire:key="nw-look-{{ $look['ulid'] }}">{{ __('admin.nw.look_same', ['name' => $look['name']]) }}</option>
+                        @endforeach
+                    </select>
+                    <p class="{{ $hint }} mt-1" id="nw-look-h">{{ __('admin.nw.look_hint') }}</p>
+                </div>
+            @endif
             <fieldset class="m-0 min-w-0 border-0 p-0" aria-describedby="nw-domain-h">
                 <legend class="{{ $lab }} p-0">{{ __('admin.nw.domain') }}</legend>
                 <div class="inline-flex max-w-full flex-wrap overflow-hidden rounded border border-border-input">

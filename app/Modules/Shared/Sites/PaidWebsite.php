@@ -23,6 +23,7 @@ final readonly class PaidWebsite
      * @param  string  $planCode  the ready plan, or '' with a composition
      * @param  array<string, mixed>  $buyer  buyer_kind, buyer_name, tax_code, address, invoice_email as typed (personal data)
      * @param  array<array-key, mixed>  $composition  feature item code → quantity (checked against the catalog by the starter), or [] with a ready plan
+     * @param  string  $lookFrom  the website of the same customer it gets its look and menus from (a ulid), or ''
      *
      * @throws PaidWebsiteRefused plan_not_on_sale (nothing chosen) · composition (both, or not paid monthly)
      */
@@ -36,6 +37,7 @@ final readonly class PaidWebsite
         #[SensitiveParameter]
         public array $buyer,
         array $composition = [],
+        public string $lookFrom = '',
     ) {
         if ($planCode === '' && $composition === []) {
             throw new PaidWebsiteRefused(PaidWebsiteRefused::PLAN_NOT_ON_SALE);

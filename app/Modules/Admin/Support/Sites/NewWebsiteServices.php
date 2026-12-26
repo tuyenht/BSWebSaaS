@@ -120,27 +120,33 @@ final readonly class NewWebsiteServices
             }
             $sent = false;
             try {
-                $sent = RateLimiter::attempt('new-website-services:'.$site, Cast::int(config('support.help_requests_per_hour'), 3), static function () use ($mail): bool {
+                RateLimiter::attempt('new-website-services:'.$site, Cast::int(config('support.help_requests_per_hour'), 3), static function () use ($mail, &$sent): bool {
                     Notification::route('mail', app(PlatformBrand::class)->helpMailbox())->notify($mail);
 
-                    return true;
-                }, 3600) === true;
+                    // known here: the limiter still counts it, and a fault of the cache then unsends nothing
+                    return $sent = true;
+                }, 3600);
+            } catch (Throwable $e) {
+                if (! $sent) {
+                    throw $e;
+                }
+                Log::warning('A request for a quote of services was sent, but not counted.', ['exception' => $e::class]);
             } finally {
                 if (! $sent) {
                     Cache::forget($claim);
                 }
             }
-            if ($sent) {
-                Cache::put($claim, 'sent', now()->addHours(self::CLAIM_HOURS));
-            } else {
-                Log::warning('A request for a quote of services was not sent: the website reached its hourly limit.', ['site_id' => $site]);
-            }
-            self::mark($run, $claim, $sent);
         } catch (Throwable $e) {
             self::unsent($e, $run, $claim);
 
             return;
         }
+        if (! $sent) {
+            Log::warning('A request for a quote of services was not sent: the website reached its hourly limit.', ['site_id' => $site]);
+        } else {
+            rescue(static fn () => Cache::put($claim, 'sent', now()->addHours(self::CLAIM_HOURS)));
+        }
+        rescue(static fn () => self::mark($run, $claim, $sent));
         if ($sent) {
             rescue(static fn () => app(Tenancy::class)->enter($site, static fn () => Audit::record(self::ACTION, ['site_id' => $site, 'meta' => ['services' => $codes]])));
         }
