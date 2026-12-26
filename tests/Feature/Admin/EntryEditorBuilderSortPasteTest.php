@@ -209,20 +209,20 @@ it('copies a block to the server, for this member on this website, and pastes it
         expect($first->get('hasClip'))->toBeFalse();
 
         $first->call('copyBlock', 1)->assertHasNoErrors()
-            ->assertDispatched('bs-toast', text: 'Đã sao chép “Hero / Banner” — mở trang khác và bấm “Dán khối”');
+            ->assertDispatched('bs-toast', text: 'Đã sao chép “Banner đầu trang” — mở trang khác và bấm “Dán khối”');
         expect($first->get('hasClip'))->toBeTrue()
-            ->and($first->get('clipName'))->toBe('Hero / Banner')
+            ->and($first->get('clipName'))->toBe('Banner đầu trang')
             // kept on the server under the member and the website, never sent to the browser to keep
-            ->and(Cache::get('builder-clip:1:'.$member->id))->toMatchArray(['name' => 'Hero / Banner', 'block' => ['type' => 'hero', 'props' => ['heading' => 'Chào mừng', 'image_url' => $picture->id, 'scheme' => 'dark', 'bg' => 'scheme']]]);
+            ->and(Cache::get('builder-clip:1:'.$member->id))->toMatchArray(['name' => 'Banner đầu trang', 'block' => ['type' => 'hero', 'props' => ['heading' => 'Chào mừng', 'image_url' => $picture->id, 'scheme' => 'dark', 'bg' => 'scheme']]]);
 
         // what is copied is read as the builder opens
         $other = espEditor($member, espPage($member, [espCta('X'), espCta('Y')], 'trang-khac'))->call('openBuilder');
         expect($other->get('hasClip'))->toBeTrue()
-            ->and($other->get('clipName'))->toBe('Hero / Banner');
+            ->and($other->get('clipName'))->toBe('Banner đầu trang');
         $v = $other->get('layoutVersion');
 
         $other->call('pasteBlock')->assertHasNoErrors()->assertReturned(2)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Hero / Banner');
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Banner đầu trang');
         expect(espBare($other->get('blocks.2')))->toEqual(['type' => 'hero', 'props' => ['heading' => 'Chào mừng', 'image_url' => $picture->id, 'scheme' => 'dark', 'bg' => 'scheme']])
             ->and($other->get('openBlock'))->toBe(2)
             ->and($other->get('layoutVersion'))->toBe($v + 1);
@@ -242,7 +242,7 @@ it('shows «Dán khối đã sao chép» only while something is copied', functi
         Livewire::actingAs($member)->withQueryParams(['builder' => '1'])->test(Editor::class, ['ulid' => $page->ulid])
             ->assertSeeHtml('data-pb-paste')
             ->assertSee('Dán khối đã sao chép')
-            ->assertSee('Kêu gọi (CTA)');
+            ->assertSee('Kêu gọi hành động');
     });
 });
 
@@ -987,10 +987,10 @@ it('shows in a second open tab what the member copied last, and pastes that', fu
         $v = $tab->get('layoutVersion');
 
         $source->call('copyBlock', 0);
-        $tab->call('refreshClip')->assertSet('hasClip', true)->assertSet('clipName', 'Kêu gọi (CTA)')->assertSeeHtml('data-pb-paste');
+        $tab->call('refreshClip')->assertSet('hasClip', true)->assertSet('clipName', 'Kêu gọi hành động')->assertSeeHtml('data-pb-paste');
         // copied again since: the paste takes the last copy and names it
         $source->call('copyBlock', 1);
-        $tab->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Hero / Banner');
+        $tab->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Banner đầu trang');
 
         expect($tab->get('blocks.1.type'))->toBe('hero')
             // asking what is copied is no change of the layout
