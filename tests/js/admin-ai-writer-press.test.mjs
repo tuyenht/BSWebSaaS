@@ -13,7 +13,8 @@ function panel() {
 
     return { $wire, data };
 }
-const on = (extra) => ({ target: { closest: () => ({}) }, ...extra });
+const here = { closest: () => ({}) };
+const on = (extra) => ({ target: here, ...extra });
 const down = on({ type: 'pointerdown', button: 0 });
 const key = (name, extra = {}) => on({ type: 'keydown', key: name, repeat: false, ...extra });
 
@@ -54,6 +55,26 @@ test('a new press is not forgotten with the release of the one before', (t) => {
     $wire.seen = { run: 3 };
     t.mock.timers.tick(400);
     data.release('pointer'); // its click comes as it comes up
+    assert.equal(data.drawn().run, 2);
+});
+
+test('a held Enter presses nothing the focus came to meanwhile', () => {
+    const { $wire, data } = panel();
+    const stopped = [];
+    const enter = (extra) => key('Enter', { preventDefault: () => stopped.push('held'), ...extra });
+    data.aim(enter());
+    data.aim(enter({ repeat: true }));
+    assert.deepEqual(stopped, []);
+    // the question it answered is gone, and the focus is back on the button that asked it
+    $wire.seen = { run: 2 };
+    const back = { target: { closest: () => ({}) } };
+    data.aim(enter({ repeat: true, ...back }));
+    data.aim(enter({ repeat: true, ...back }));
+    assert.deepEqual(stopped, ['held', 'held']);
+    // pressed anew there, it is a press like any other
+    data.aim(enter(back));
+    data.aim(enter({ repeat: true, ...back }));
+    assert.equal(stopped.length, 2);
     assert.equal(data.drawn().run, 2);
 });
 

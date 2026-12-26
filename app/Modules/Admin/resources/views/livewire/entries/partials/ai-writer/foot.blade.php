@@ -8,6 +8,8 @@
     $act = in_array($step, ['draft', 'check'], true) ? $mainAct : ['brief' => 'start', 'outline' => 'write'][$step];
     $inPost = $inserted !== [] ? __('entries.write_ai.inserted', ['parts' => implode(', ', array_map(fn (string $part): string => mb_strtolower(__('entries.write_ai.part_'.$part)), $inserted))]) : '';
     $going = isset($held) ? array_intersect($held, $picked) : [];
+    // a ticked part the person chose to leave as the page has it is not said to be in the page
+    $leftSome = in_array(false, array_intersect_key($settled, array_flip($going)), true);
     $main = match (true) {
         $step === 'brief' => ['start(drawn())', 'ri-list-check-2', __('entries.write_ai.make_outline'), __('entries.write_ai.foot_brief', ['outline' => $n($outlinePrice), 'total' => $n($price)])],
         $step === 'outline' && $order !== [] && $editable => ['write(drawn())', 'ri-sparkling-2', __('entries.write_ai.write_all', ['n' => count($order)]), __('entries.write_ai.foot_outline', ['words' => $n($words), 'price' => $n($price), 'per' => $n($perWord), 'rows' => count($order)])],
@@ -16,7 +18,7 @@
             $inPost !== '' => $inPost,
             default => __('entries.ai_check.foot_draft'),
         }],
-        $act === 'close' => [null, 'ri-check', __('entries.ai_check.close'), $inPost !== '' ? $inPost : __('entries.ai_check.foot_in')],
+        $act === 'close' => [null, 'ri-check', __('entries.ai_check.close'), $inPost !== '' ? $inPost : __($leftSome ? 'entries.ai_check.foot_left' : 'entries.ai_check.foot_in')],
         $step === 'check' => ["insert('', false, drawn())", 'ri-arrow-left-down-line', trans_choice('entries.ai_check.insert_n', count($going), ['n' => count($going)]), match (true) {
             $handed !== null => __('entries.write_ai.inserting'),
             $going === [] => __('entries.write_ai.pick_none'),
@@ -58,7 +60,7 @@
             <x-bs-admin::button variant="ghost" color="neutral" data-aw-second wire:key="aw-second-{{ $act }}" class="underline" wire:click="insert('', false, drawn())" wire:loading.attr="disabled" wire:target="insert,openCheck" :disabled="$going === [] && $act === 'close'">{{ __($act === 'check' ? 'entries.ai_check.skip' : 'entries.ai_check.insert_again') }}</x-bs-admin::button>
         @endif
         @if ($act === 'close')
-            <x-bs-admin::button data-aw-main="close" wire:key="aw-main-close" class="max-[599.98px]:w-full" x-on:click="hide()" :title="__('entries.ai_check.close_tip')"><x-bs-admin::icon :name="$main[1]" class="size-(--icon-sm) shrink-0" />{{ $main[2] }}</x-bs-admin::button>
+            <x-bs-admin::button data-aw-main="close" wire:key="aw-main-close" class="max-[599.98px]:w-full" x-on:click="hide()" :title="__($leftSome ? 'entries.ai_check.foot_left' : 'entries.ai_check.close_tip')"><x-bs-admin::icon :name="$main[1]" class="size-(--icon-sm) shrink-0" />{{ $main[2] }}</x-bs-admin::button>
         @else
         <x-bs-admin::button data-aw-main="{{ $act }}" wire:key="aw-main-{{ $step }}-{{ $act }}" class="max-[599.98px]:w-full" :disabled="$step === 'check' && $going === []" :title="$act === 'check' ? __('entries.ai_check.open_tip') : null" wire:click="{{ $main[0] }}" wire:loading.attr="disabled" wire:target="start,write,openCheck,insert,runStep">
             <x-bs-admin::icon :name="$main[1]" class="size-(--icon-sm) shrink-0" wire:loading.remove wire:target="start,write,openCheck,insert,runStep" />

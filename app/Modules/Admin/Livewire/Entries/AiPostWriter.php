@@ -293,7 +293,7 @@ class AiPostWriter extends Component
                 'check' => $this->openCheck($at),
                 // while a fix runs, closing is asked about first, as at the button
                 'close' => ($this->checked['busy'] ?? '') === '' ? $this->shut() : $this->ask = 'close',
-                default => $this->insert(),
+                default => $this->insert(at: $at),
             },
             default => $this->say(AiPostDrafts::sentence(AiPostDrafts::parted(is_array($at) ? $at : null, $this->seen))),
         };

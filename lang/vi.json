@@ -15835,6 +15835,7 @@
     "entries.ai_check.close_tip": "Nội dung đã nằm trong trang. Đóng trợ lý và bấm Lưu ở đầu trang để giữ lại.",
     "entries.ai_check.insert_again": "Chèn lại phần đã chọn",
     "entries.ai_check.foot_in": "Các phần đã chọn đang nằm trong trang. Bấm Lưu ở đầu trang để giữ lại.",
+    "entries.ai_check.foot_left": "Các phần đã chọn đã nằm trong trang, hoặc được giữ như trang đang có. Bấm Lưu ở đầu trang để giữ lại.",
     "entries.ai_check.draft_note": "Bản nháp do AI viết. Bước Kiểm định ở sau sẽ tự soát chất lượng, nhưng số liệu, giá và tên riêng vẫn cần bạn đọc lại.",
     "entries.ai_check.lines_title": "Bảng kiểm & tự chỉnh",
     "entries.ai_check.lines_bad": ":n chỗ nên sửa trước khi đăng",

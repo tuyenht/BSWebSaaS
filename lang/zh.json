@@ -15835,6 +15835,7 @@
     "entries.ai_check.close_tip": "内容已在页面中。请关闭助手，并点击页面顶部的“保存”以保留。",
     "entries.ai_check.insert_again": "重新插入所选部分",
     "entries.ai_check.foot_in": "所选部分已在页面中。请点击页面顶部的“保存”以保留。",
+    "entries.ai_check.foot_left": "所选部分已在页面中，或保持页面现有内容。请点击页面顶部的“保存”以保留。",
     "entries.ai_check.draft_note": "此草稿由 AI 撰写。下一步“质量检查”会自动审查质量，但数据、价格和专有名称仍需您亲自核对。",
     "entries.ai_check.lines_title": "检查清单与修改",
     "entries.ai_check.lines_bad": "发布前有 :n 处建议修改",

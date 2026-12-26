@@ -15835,6 +15835,7 @@
     "entries.ai_check.close_tip": "The texts are in the page. Close the assistant and press Save at the top of the page to keep them.",
     "entries.ai_check.insert_again": "Insert the chosen parts again",
     "entries.ai_check.foot_in": "The chosen parts are in the page. Press Save at the top of the page to keep them.",
+    "entries.ai_check.foot_left": "The chosen parts are in the page, or were left as the page has them. Press Save at the top of the page to keep them.",
     "entries.ai_check.draft_note": "This draft was written by AI. The Check step that follows reviews its quality, but figures, prices and names still need your own reading.",
     "entries.ai_check.lines_title": "Checklist & fixes",
     "entries.ai_check.lines_bad": "{1} :n place to put right before publishing|[2,*] :n places to put right before publishing",

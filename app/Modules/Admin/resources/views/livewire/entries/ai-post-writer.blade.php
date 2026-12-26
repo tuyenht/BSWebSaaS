@@ -28,7 +28,7 @@
      into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
      this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
      sends it along. aim(): a press names the state shown as it goes down, and keeps it for every click it makes: a
-     pointer and Space click as they come up, a held Enter goes on clicking. The copy lasts until that key or pointer
+     pointer and Space click as they come up, a held Enter goes on clicking, but never a button the focus came to meanwhile. The copy lasts until that key or pointer
      goes down anew, or a while after it came up; nothing else ends it, as a held key may go on clicking after ⌘ went
      down or the window lost the focus, and its coming up may never be told. from(): what a click made now comes
      from, said by every sign of a key or pointer and only for a while after it, as its click follows at once: a click
@@ -55,8 +55,9 @@
          aim(event) {
              const by = event.type === 'pointerdown' ? 'pointer' : event.key;
              if (event.button || ! ['pointer', ' ', 'Enter'].includes(by)) return;
+             if (event.repeat && this.aimed[by] && this.aimed[by].on !== event.target) return event.preventDefault();
              this.from(by);
-             if (! event.repeat || ! this.aimed[by]) this.aimed[by] = { at: this.state(), mark: $wire.checked?.mark ?? null };
+             if (! event.repeat || ! this.aimed[by]) this.aimed[by] = { on: event.target, at: this.state(), mark: $wire.checked?.mark ?? null };
          },
          release(by) {
              const press = this.aimed[by];

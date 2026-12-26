@@ -98,6 +98,12 @@ trait WritesAiPost
         }
     }
 
+    /** Another title was chosen: it is not the one the page holds. */
+    public function updatedTitleAt(): void
+    {
+        unset($this->settled['title']);
+    }
+
     /** Hand over one part, or the parts ticked when none is named. $at: the state drawn as the button was pressed. */
     public function insert(string $part = '', bool $shut = false, mixed $at = null): void
     {

@@ -315,8 +315,44 @@ it('offers to close when the page held the ticked parts already, also when anoth
     eackCall($panel, 'goTo', 'check');
     eackOn(fn () => $panel->set('pick', ['title', 'excerpt']));
     eackCall($panel, 'insert');
-    eackAnswer($panel, same: ['title', 'excerpt'])->assertSet('inserted', [])->assertSeeHtml('data-aw-main="close"');
+    eackAnswer($panel, same: ['title', 'excerpt'])->assertSet('inserted', [])->assertSeeHtml('data-aw-main="close"')->assertSee(__('entries.ai_check.foot_in'));
     eackOn(fn () => $panel->set('pick', ['title', 'excerpt', 'body'])->assertSeeHtml('data-aw-main="insert"'));
+});
+
+it('says that a part was left as the page has it, not that it is in', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user, ['filled' => ['title', 'excerpt', 'body']]);
+    eackCall($panel, 'goTo', 'check');
+    eackCall($panel, 'insert', 'title');
+    eackCall($panel, 'resolve', 'replace');
+    eackAnswer($panel, same: ['title']);
+    eackCall($panel, 'insert');
+    eackCall($panel, 'resolve', 'skip')->assertSeeHtml('data-aw-main="close"')->assertSee(__('entries.ai_check.foot_left'))->assertDontSee(__('entries.ai_check.foot_in'));
+});
+
+it('offers to put the title in again once another one is chosen', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    eackCall($panel, 'goTo', 'check');
+    eackCall($panel, 'insert');
+    eackAnswer($panel, ['title', 'excerpt', 'body'])->assertSeeHtml('data-aw-main="close"');
+    eackOn(fn () => $panel->set('titleAt', '1')->assertSeeHtml('data-aw-main="insert"'));
+});
+
+it('names the draft that is shown at every button that puts a part into the post', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user, ['filled' => ['title']]);
+    $calls = static fn (string $html): array => preg_match_all('/wire:click="((?:insert|resolve)\b[^"]*)"/', html_entity_decode($html, ENT_QUOTES), $found) > 0 ? $found[1] : [];
+    $seen = [];
+    foreach (['draft', 'check'] as $step) {
+        eackCall($panel, 'goTo', $step);
+        $seen = [...$seen, ...$calls($panel->html())];
+        eackCall($panel, 'insert')->assertSet('ask', 'conflict');
+        $seen = [...$seen, ...$calls($panel->html())];
+        eackOn(fn () => $panel->set('ask', ''));
+    }
+    expect(array_filter($seen, static fn (string $call): bool => ! str_ends_with($call, 'drawn())')))->toBe([])
+        ->and($seen)->toContain("insert('title', false, drawn())", "insert('', false, drawn())", "insert('', true, drawn())", "resolve('replace', drawn())");
 });
 
 it('offers to put a part in again when a later try did not get it into the page', function (array $done, array $kept): void {
