@@ -189,6 +189,9 @@ it('tells a member who may not order whom to ask, and does nothing for them', fu
 })->with(['member', 'delegate']);
 
 it('refuses staff in a support session, in the words they are told elsewhere', function (): void {
+    // a page that stands at the features already, with a ready plan to take in their place
+    $open = nwAtPlans($this->owner);
+    nwIn(fn () => $open->set('choice.feature:proj', 0)->assertSet('own', true)->assertSeeHtml('data-nw-tip'));
     $session = app('session')->driver();
     request()->setLaravelSession($session);
     auth()->login($this->owner);
@@ -202,6 +205,7 @@ it('refuses staff in a support session, in the words they are told elsewhere', f
     nwIn(fn () => $page->assertSee(__('provisioning.paid_website.support_session'))->assertDontSee('Lĩnh vực')
         ->set('name', 'Chi nhánh')->assertSet('address', '')->call('next')->call('press')->call('again')->call('another')->call('reload')->assertSet('step', 1)->assertSet('order', '')
         ->set('choice', ['feature:intro' => 1])->assertSet('own', false)->call('takeTip')->call('asPlan')->assertNotDispatched('nw-focus')->assertDontSeeHtml('data-nw-block'));
+    nwIn(fn () => $open->call('takeTip')->assertSet('own', true)->assertSet('choice.feature:proj', 0)->call('asPlan')->assertSet('own', true)->assertSet('choice.feature:proj', 0));
     Queue::assertNothingPushed();
 });
 
@@ -1027,7 +1031,7 @@ it('waits for the price before going on, and keeps the keyboard on a button at i
     $page = nwAtPlans($this->owner);
     $html = $page->html();
     // the script that sends what is ticked is tests/js/admin-new-plan.test.mjs; nothing can be ticked before it is there
-    expect($html)->toContain('x-bind:disabled="waits"')->toContain('x-ignore wire:ignore.self wire:key="nw-own" data-bs-lazy="bsNewPlan"')->toContain('inert x-bind:inert="false"')
+    expect($html)->toContain('x-bind:disabled="waits"')->toContain('x-ignore wire:ignore.self wire:key="nw-own" data-bs-lazy="bsNewPlan" data-bs-lazy-keep')->toContain('inert x-bind:inert="false"')
         ->and(preg_match('/<button[^>]*aria-label="Bớt: Thêm ngôn ngữ"[^>]*>/u', $html, $less))->toBe(1)
         ->and($less[0])->toContain('aria-disabled="true"')->not->toMatch('/\sdisabled[\s>=]/');
 });
@@ -1048,6 +1052,19 @@ it('keeps the first tick when the page goes back, or cannot read the prices, bef
     $page = nwAtPlans($this->owner);
     nwIn(fn () => $page->update(calls: [['method' => 'back', 'params' => [], 'path' => '']], updates: ['choice.feature:proj' => 0])->assertSet('step', 1)
         ->call('next')->assertSet('own', true)->assertSet('choice.feature:proj', 0));
+
+    $page = nwAtPlans($this->owner);
+    $mend = nwBreak('billing_item_translations');
+    nwIn(fn () => $page->set('choice.feature:proj', 0)->assertSee('Chưa tải được các gói'));
+    $mend();
+    nwIn(fn () => $page->call('reload')->assertSet('own', true)->assertSet('choice.feature:proj', 0)->assertSee('Về đúng gói'));
+});
+
+it('asks for the price again when another plan, term or the plan as it is follows one that could not be worked out', function (): void {
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('choice.feature:proj', 0));
+    expect($page->html())->toContain("['planCode', 'cycle'].forEach(of => \$watch('\$wire.' + of, () => mend()))")
+        ->toMatch('/<button[^>]*wire:click="asPlan"[^>]*x-on:click="mend\(\)"/');
 });
 
 it('says so of a plan holding a feature no longer sold alone, sells it whole and drops nothing in silence', function (): void {

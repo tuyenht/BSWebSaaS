@@ -375,6 +375,10 @@ describe('the press', function (): void {
     it('refuses a plan that is not on sale, the free plan, and a total that is not the one in force', function (): void {
         $total = pwTotal();
 
+        DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);
+        expect(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::PLAN_NOT_ON_SALE);
+        DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => false]);
+
         expect(pwRefusal($this->owner, ['planCode' => 'plan.ind']))->toBe(PaidWebsiteRefused::PLAN_NOT_ON_SALE)
             ->and(pwRefusal($this->owner, ['planCode' => 'plan.free']))->toBe(PaidWebsiteRefused::PLAN_NOT_ON_SALE)
             ->and(pwRefusal($this->owner, ['planCode' => 'khong-co']))->toBe(PaidWebsiteRefused::PLAN_NOT_ON_SALE)
@@ -562,7 +566,8 @@ describe('a plan the customer put together', function (): void {
         pwWork(pwJob($run));
 
         expect(pwRead($this->owner, $run))->toMatchObject(['state' => PaidWebsiteRun::DONE])
-            ->and(pwWaiting($this->owner)?->labels)->toContain('Extra language × 3')->toContain('News');
+            ->and(pwWaiting($this->owner)?->labels)->toContain('Extra language × 3')->toContain('News')
+            ->and(implode('', pwWaiting($this->owner)->labels ?? []))->not->toContain(' · ');
     });
 
     it('gives the same run whatever the order it was put together in, and refuses another composition meanwhile', function (): void {
@@ -942,6 +947,7 @@ describe('the job', function (): void {
             DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
         }, PaidWebsiteRefused::CHECKOUT_OFF],
         'the plan off sale' => [fn () => DB::connection('pgsql_admin')->table('plans')->where('key', 'biz')->update(['is_active' => false]), PaidWebsiteRefused::PLAN_NOT_ON_SALE],
+        'the plan sold by quote only' => [fn () => DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]), PaidWebsiteRefused::PLAN_NOT_ON_SALE],
         'another price' => [fn () => pwRaisePrice(), PaidWebsiteRefused::TOTAL_CHANGED],
     ]);
 

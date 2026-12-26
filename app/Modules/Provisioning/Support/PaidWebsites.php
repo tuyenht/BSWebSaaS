@@ -9,6 +9,7 @@ use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\PaidSitePlans;
+use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Provisioning\Jobs\MakePaidWebsite;
@@ -148,7 +149,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
         return new PaidWebsiteOrder(
             website: $site['ulid'], name: $site['name'], address: $site['address'],
-            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_map(static fn (array $line): string => $line['label'].($line['quantity'] > 1 ? ' × '.$line['quantity'] : ''), $waiting['lines']),
+            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_map(static fn (array $line): string => QuoteCatalog::short($line['label']).($line['quantity'] > 1 ? ' × '.$line['quantity'] : ''), $waiting['lines']),
             netVnd: $o['net_vnd'], vatVnd: $o['vat_vnd'], amountVnd: $o['amount_vnd'],
             expiresAt: $o['expires_at'], late: $o['expires_at']->isPast(),
             websiteOpen: $site['status'] === 'active', standing: $standing->value, lateUntil: $o['late_until'],

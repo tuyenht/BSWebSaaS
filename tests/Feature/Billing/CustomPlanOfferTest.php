@@ -133,6 +133,21 @@ it('promises the next step only when every way of reaching it gives it', functio
     expect(cpoOffer()->quote(CPO_CHOICE)['figures'])->toMatchArray(['price' => 349_000, 'step_bp' => 500, 'next' => null]);
 });
 
+it('promises no step that two dear features together would be refused at', function (): void {
+    $choice = [...CPO_CHOICE, 'feature.jobs' => 1];
+    $cost = fn (string $code, int $vnd) => DB::connection('pgsql_admin')->table('billing_item_costs')->insert(['item_id' => cpoItem($code),
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'cost_vnd' => $vnd]);
+    $cost('feature.roles', 250_000);
+    expect(cpoOffer()->quote($choice)['figures']['next'])->toBe(['tasks' => 5, 'bp' => 1200]);
+    $cost('feature.flow', 200_000);
+    $offer = cpoOffer();
+
+    expect($offer->quote([...$choice, 'feature.roles' => 1, 'feature.docs' => 1])['refusal'])->toBeNull()
+        ->and($offer->quote([...$choice, 'feature.flow' => 1, 'feature.docs' => 1])['refusal'])->toBeNull()
+        ->and($offer->quote([...$choice, 'feature.roles' => 1, 'feature.flow' => 1])['refusal'])->not->toBeNull()
+        ->and($offer->quote($choice)['figures']['next'])->toBeNull();
+});
+
 it('knows every base of one page', function (): void {
     cpoCatalog(fn ($admin) => $admin->table('billing_item_grants')->where(['item_id' => cpoItem('feature.intro'), 'feature_key' => 'site.pages_max'])->update(['value' => '1']));
     $offer = cpoOffer();

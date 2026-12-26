@@ -64,6 +64,9 @@ final class QuoteSiteComposition
     /** The most of one feature a composition holds (billing_plan_items.qty). */
     public const int MAX_QTY = 20;
 
+    /** The most of a price its cost may be: what is left is the gross margin a new sale keeps. */
+    public const int MAX_COST_BP = 4_000;
+
     /** The longest commitment, in months. */
     public const int MAX_COMMITMENT_MONTHS = 36;
 
@@ -285,7 +288,7 @@ final class QuoteSiteComposition
             throw new QuoteRefused(QuoteRefused::BELOW_FLOOR, ['rule' => 'floor']);
         }
         // gross margin (price − cost − AI) / price ≥ 60 %
-        if ($floorChecked && ($cost + $aiCost) * 10_000 > $price * 4_000) {
+        if ($floorChecked && ($cost + $aiCost) * 10_000 > $price * self::MAX_COST_BP) {
             throw new QuoteRefused(QuoteRefused::BELOW_FLOOR, ['rule' => 'margin']);
         }
 

@@ -79,6 +79,14 @@ final readonly class CustomPlanOffer
         return $plan['components'];
     }
 
+    /** @throws QuoteRefused quote_only: the ready plan $planCode is sold by quote only, so nobody orders it online */
+    public static function assertOnline(string $planCode): void
+    {
+        if (DB::table('billing_items')->where('kind', 'plan')->where('code', $planCode)->where('is_quote_only', true)->exists()) {
+            throw new QuoteRefused(QuoteRefused::QUOTE_ONLY, ['items' => [$planCode]]);
+        }
+    }
+
     /** @param  array<array-key, mixed>  $features  feature item code → quantity */
     public function isOnePage(array $features): bool
     {
@@ -183,43 +191,49 @@ final readonly class CustomPlanOffer
 
     /**
      * Whether $more tasks beside $chosen are priced by the step of $bp whichever they are: each one that can be
-     * added is tried, with those that leave the least above their cost beside it.
+     * added is tried, with those beside it that leave the least above their cost, then with those that leave the
+     * least of the gross margin a price must keep.
      *
      * @param  array<string, int>  $chosen
      */
     private function gives(array $chosen, int $more, int $bp): bool
     {
-        $left = [];
+        $above = [];
+        $margin = [];
         $most = [];
         foreach ($this->features as $row) {
             $feature = $this->catalog->features[$row['code']];
             if ($feature['role'] === 'task' && $row['max'] > ($chosen[$row['code']] ?? 0)) {
-                $left[$row['code']] = $row['price'] * (10_000 - $bp) - $feature['cost'] * 10_000;
+                $price = $row['price'] * (10_000 - $bp);
+                $above[$row['code']] = $price - $feature['cost'] * 10_000;
+                $margin[$row['code']] = intdiv($price * QuoteSiteComposition::MAX_COST_BP, 10_000) - $feature['cost'] * 10_000;
                 $most[$row['code']] = $row['max'];
             }
         }
-        asort($left);
-        foreach (array_keys($left) as $first) {
-            $joined = $chosen;
-            $joined[$first] = ($joined[$first] ?? 0) + 1;
-            $open = $more - 1;
-            foreach (array_keys($left) as $code) {
-                $add = min($open, $most[$code] - ($joined[$code] ?? 0));
-                if ($add > 0) {
-                    $joined[$code] = ($joined[$code] ?? 0) + $add;
-                    $open -= $add;
+        foreach ([$above, $margin] as $left) {
+            asort($left);
+            foreach (array_keys($left) as $first) {
+                $joined = $chosen;
+                $joined[$first] = ($joined[$first] ?? 0) + 1;
+                $open = $more - 1;
+                foreach (array_keys($left) as $code) {
+                    $add = min($open, $most[$code] - ($joined[$code] ?? 0));
+                    if ($add > 0) {
+                        $joined[$code] = ($joined[$code] ?? 0) + $add;
+                        $open -= $add;
+                    }
                 }
-            }
-            try {
-                if ($open > 0 || $this->quotes->price($this->catalog, $joined)['floor_raised']) {
+                try {
+                    if ($open > 0 || $this->quotes->price($this->catalog, $joined)['floor_raised']) {
+                        return false;
+                    }
+                } catch (QuoteRefused) {
                     return false;
                 }
-            } catch (QuoteRefused) {
-                return false;
             }
         }
 
-        return $left !== [];
+        return $most !== [];
     }
 
     /**
