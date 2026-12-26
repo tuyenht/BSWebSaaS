@@ -69,6 +69,20 @@ final class InvoiceDesk
         return $number;
     }
 
+    /** The order code $typed is, in the table's spelling (8 letters or digits, upper case, blanks dropped); null when it is none. */
+    public static function orderCode(string $typed): ?string
+    {
+        $code = strtoupper((string) preg_replace(self::BLANKS, '', $typed));
+
+        return preg_match('/\A[A-Z0-9]{8}\z/', $code) === 1 ? $code : null;
+    }
+
+    /** Whether $typed says nothing: only spaces, invisible format marks and control characters. */
+    public static function blank(string $typed): bool
+    {
+        return preg_replace(self::BLANKS, '', $typed) === '';
+    }
+
     /** null when left out (blank). @throws InvoiceRefused lookup_code_invalid */
     public static function lookupCode(?string $typed): ?string
     {

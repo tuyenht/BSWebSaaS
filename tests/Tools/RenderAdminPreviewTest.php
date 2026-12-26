@@ -1080,6 +1080,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $invoice('C8VJ4MRT', 0, [...$of, 'adjust_net_vnd' => -100_000, 'adjust_vat_vnd' => -10_000]);
     $payments('payments-invoices', $top, '?tab=invoices');
     $payments('payments-invoices-read-only', $operator, '?tab=invoices');
+    $payments('payments-invoices-issued', $top, '?tab=invoices&group=issued');
+    $payments('payments-invoices-withdrawn-empty', $top, '?tab=invoices&group=withdrawn');
     $queue = fn (): Testable => Livewire::actingAs($top)->test(PaymentsInvoices::class);
     $entered = fn (string $series, string $at): Testable => $queue()->call('openIssue', $waiting)->set('series', $series)->set('number', '00001301')
         ->set('issuedAt', $at)->set('lookupUrl', $series === '1C26TBS' ? '' : 'http://tracuu.bkav.test')->call('record');
@@ -1087,6 +1089,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'payments-invoices-issue' => $queue()->call('openIssue', $adjusted)->assertSet('issuing', true),
         'payments-invoices-issue-errors' => $entered('1C26 TBS-XYZ12345', now('Asia/Ho_Chi_Minh')->addHour()->format('Y-m-d\TH:i'))->assertHasErrors(['series', 'issuedAt', 'lookupUrl']),
         'payments-invoices-withdraw' => $queue()->call('openWithdraw', $adjusted)->call('withdraw')->assertHasErrors('reason'),
+        'payments-invoices-not-found' => $queue()->set('group', PaymentsInvoices::ISSUED)->set('search', '00009999')->assertSee(__('admin.payments.inv_search_clear')),
+        'payments-invoices-withdrawn' => $queue()->call('openWithdraw', $adjusted)->set('reason', 'Nhập nhầm, trùng với yêu cầu tăng trước đó.')->call('withdraw')->set('group', PaymentsInvoices::WITHDRAWN)->assertSee('Nhập nhầm'),
         'payments-invoices-recorded' => $entered('1C26TBS', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'))->assertSet('issuing', false),
     ] as $name => $component) {
         $swapIn($name, 'payments-invoices', 'admin.platform.payments.invoices', $component);

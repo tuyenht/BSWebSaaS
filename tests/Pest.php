@@ -245,6 +245,26 @@ function customPlanSetsUp(): void
 }
 
 /**
+ * Runs $method of the two migrations that let an invoice request be withdrawn, in their order (the other way round
+ * for down). A test that builds `einvoices` again from the migration that created it calls this with 'up' last,
+ * outside a transaction: the table comes back without what they added.
+ */
+function eiWithdrawalMigrations(string $method): void
+{
+    $files = ['2144_01_01_000000_add_withdrawal_to_einvoices', '2144_01_01_000100_index_issued_and_withdrawn_einvoices'];
+    $default = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_admin');
+    try {
+        foreach ($method === 'down' ? array_reverse($files) : $files as $file) {
+            $migration = require database_path("migrations/{$file}.php");
+            $migration->withinTransaction ? DB::transaction(fn () => $migration->{$method}()) : $migration->{$method}();
+        }
+    } finally {
+        DB::setDefaultConnection($default);
+    }
+}
+
+/**
  * Takes back the platform's promotions, whose tables hold checkouts and catalog items, and what they take off
  * the lines of a checkout, on the privileged connection, inside the caller's transaction when it has one.
  * Refused, with nothing taken back, once a promotion was approved or used, or an order discounted.

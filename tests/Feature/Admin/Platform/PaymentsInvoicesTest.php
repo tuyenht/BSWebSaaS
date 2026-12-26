@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Livewire\Platform\Payments\Index;
 use App\Modules\Admin\Livewire\Platform\Payments\Invoices;
+use App\Modules\Billing\Actions\CorrectIssuedInvoice;
 use App\Modules\Billing\Actions\RecordInvoiceIssued;
 use App\Modules\Billing\Actions\WithdrawInvoiceRequest;
 use App\Modules\Billing\Jobs\IssueEInvoiceJob;
@@ -391,7 +392,8 @@ it('withdraws a request with a reason, once, and never an original', function ()
     expect(pivStatus($ulid))->toBe('requested');
     $page->set('reason', 'Nhập nhầm số tiền')->call('withdraw')->assertHasNoErrors()->assertSet('withdrawing', false)
         ->assertSee('Đã rút yêu cầu: Hóa đơn điều chỉnh cho 00001234, đơn C8VJ4MRT.')->assertDontSeeHtml('inv-row-'.$ulid);
-    expect(pivStatus($ulid))->toBe('failed')
+    $row = DB::table('einvoices')->where('ulid', $ulid)->first();
+    expect([$row->status, $row->withdrawn_by, $row->withdrawn_reason, $row->withdrawn_at !== null])->toBe(['failed', $staff->id, 'Nhập nhầm số tiền', true])
         ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->sole()->meta, true)['reason'])->toBe('Nhập nhầm số tiền');
 
     // the note to check Bkav first no longer applies to it
@@ -530,4 +532,159 @@ it('says when nothing waits, and offers to try again when the list could not be 
     $slow = false;
     $page->call('reload')->assertSee('K7M2QX9P')->assertDontSeeHtml('wire:click="reload"');
     expect(pivStatus($ulid))->toBe('requested');
+});
+
+/** @return Testable the tab with group $group chosen */
+function pivGroup(User $staff, string $group): Testable
+{
+    return Livewire::actingAs($staff)->test(Invoices::class)->set('group', $group);
+}
+
+it('keeps the chosen group in the address, reads that group alone, and takes any other value for the first', function (): void {
+    $staff = pivStaff();
+    pivIssued($staff, pivOrder('C8VJ4MRT'));
+    pivInvoice(pivOrder('K7M2QX9P'));
+    $host = 'http://'.config('tenancy.platform_host').'/payments?tab=invoices';
+    $html = (string) $this->actingAs($staff)->get($host.'&group=issued')->assertOk()->assertSee(['C8VJ4MRT', '1C26TBS'])->assertDontSee('K7M2QX9P')->getContent();
+    preg_match_all('/id="inv-panel-tab-([a-z]+)"[^>]*aria-selected="(true|false)"/', $html, $tabs);
+    expect($tabs[1])->toBe(['waiting', 'issued', 'withdrawn'])->and($tabs[2])->toBe(['false', 'true', 'false'])
+        ->and($html)->toContain('aria-labelledby="inv-panel-tab-issued"');
+    foreach (['&group=nothing', '&group[]=issued', '&group=5', '&group='] as $odd) {
+        $this->actingAs($staff)->get($host.$odd)->assertOk()->assertSee('K7M2QX9P')->assertDontSee('C8VJ4MRT');
+    }
+
+    $sent = [];
+    DB::listen(function ($query) use (&$sent): void {
+        $sent[] = Str::before($query->sql, ' as (');
+    });
+    foreach ([Invoices::WAITING => 'with due', Invoices::ISSUED => 'with page', Invoices::WITHDRAWN => 'with page'] as $group => $read) {
+        $page = Livewire::actingAs($staff)->withQueryParams(['group' => $group]);
+        $sent = [];
+        $page->test(Invoices::class)->assertViewHas('count', 1);
+        expect(array_values(array_filter($sent, fn (string $sql): bool => str_starts_with($sql, 'with '))))->toBe([$read]);
+    }
+});
+
+it('shows the issued invoices newest first, each with its number, day, lookup and whether it was corrected', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT', 120);
+    $of = pivIssued($staff, $order);
+    $record = fn (string $ulid, int $number, int $ago, ?string $code, ?string $url) => app(RecordInvoiceIssued::class)->handle($staff, $ulid, '1C26TBS', $number, CarbonImmutable::now()->subMinutes($ago), $code, $url);
+    $record(pivAdjustment($order, $of, -50_000, -5_000, 20), 1236, 10, 'BK9D4ZQ7R', 'https://tracuu.bkav.test/x');
+    $record($bare = pivInvoice(pivOrder('H2PX7DKM'), 40, buyer: 'Nguyễn Minh Thư'), 1235, 20, 'BK1', null);
+    app(CorrectIssuedInvoice::class)->handle($staff, $bare, '1C26TBS', 1235, 'BK3W8HP2L', null);
+    $at = fn (int $number): string => CarbonImmutable::parse((string) DB::table('einvoices')->where('number', $number)->value('issued_at'))->setTimezone('Asia/Ho_Chi_Minh')->format('d/m/Y H:i');
+
+    $page = pivGroup($staff, Invoices::ISSUED);
+    expect(array_map(fn (array $r): array => [$r['kind'], $r['change'], $r['number'], $r['code'], $r['amount'], $r['at'], $r['lookup'], $r['link'], $r['corrected']], $page->viewData('rows')))->toBe([
+        ['Hóa đơn điều chỉnh cho 00001234', 'giảm 50.000 ₫ · thuế 5.000 ₫', '00001236', 'C8VJ4MRT', '−55.000 ₫', $at(1236), 'BK9D4ZQ7R', 'https://tracuu.bkav.test/x', false],
+        ['Hóa đơn gốc', '', '00001235', 'H2PX7DKM', '110.000 ₫', $at(1235), 'BK3W8HP2L', '', true],
+        ['Hóa đơn gốc', '', '00001234', 'C8VJ4MRT', '110.000 ₫', $at(1234), '', '', false],
+    ]);
+    $page->assertSee(['Loại', 'Ký hiệu · số', 'Đơn · khách', 'Ngày xuất', 'Tra cứu', 'chưa có mã tra cứu', 'đã sửa một lần', 'Tìm theo mã đơn hoặc số hóa đơn'])
+        ->assertSeeHtml('href="https://tracuu.bkav.test/x" target="_blank" rel="noopener noreferrer"')->assertDontSeeHtml('openIssue(')->assertDontSee('Xem thêm hóa đơn');
+});
+
+it('shows twenty issued invoices more at a press, goes on to the first of them, and asks no more queries for more rows', function (): void {
+    $staff = pivStaff();
+    $of = pivInvoice(pivOrder('C8VJ4MRT'));
+    $plant = fn (int $from, int $to) => pivPlant(fn ($admin) => $admin->statement(<<<'SQL'
+        insert into einvoices (ulid, checkout_id, kind, provider, status, buyer_snapshot, replaces_id, adjust_net_vnd, adjust_vat_vnd, series, number, issued_at)
+        select '01JFX' || lpad(n::text, 21, '0'), checkout_id, 'adjustment', provider, 'issued', buyer_snapshot, id, 0, 0, '1C26TBS', n, date_trunc('hour', now())
+        from einvoices, generate_series(?::int, ?::int) n where ulid = ?
+        SQL, [$from, $to, $of]));
+    $plant(1, 1);
+    pivGroup($staff, Invoices::ISSUED);
+    $few = countQueries(fn () => pivGroup($staff, Invoices::ISSUED));
+    $plant(2, 45);
+    expect(countQueries(fn () => pivGroup($staff, Invoices::ISSUED)))->toBeLessThanOrEqual($few);
+
+    $numbers = fn (Testable $page): array => array_map(fn (array $r): int => (int) $r['number'], $page->viewData('rows'));
+    $page = pivGroup($staff, Invoices::ISSUED)->assertSee('Xem thêm hóa đơn');
+    expect($numbers($page))->toBe(range(45, 26));
+    $page->call('loadMore')->assertDispatched('payments-focus', id: 'inv-line-20')->assertDispatched('payments-focus', id: 'inv-card-20')
+        ->assertSeeHtml('id="inv-line-20" tabindex="-1"')->assertSeeHtml('id="inv-card-20" tabindex="-1"')->assertSee('Xem thêm hóa đơn');
+    $page->call('loadMore')->assertDontSee('Xem thêm hóa đơn');
+    expect($numbers($page))->toBe(range(45, 1));
+    // the waiting ones load as they are scrolled to: nothing takes the focus
+    $page->set('group', Invoices::WAITING)->assertSet('pages', 1)->call('loadMore')->assertNotDispatched('payments-focus');
+});
+
+it('finds an issued invoice by order code or number, says how many to a screen reader, and clears the search', function (): void {
+    $staff = pivStaff();
+    pivIssued($staff, pivOrder('C8VJ4MRT'));
+    pivIssued($staff, pivOrder('H2PX7DKM'), 1233);
+    $page = pivGroup($staff, Invoices::ISSUED)->assertDontSee('Xóa tìm kiếm');
+    foreach ([' c8vj 4mrt ', '1234', '00001234'] as $typed) {
+        $page->set('search', $typed)->assertSee(['C8VJ4MRT', 'Xóa tìm kiếm', 'Có 1 hóa đơn khớp với «'.trim($typed).'»'])->assertDontSee('H2PX7DKM');
+    }
+    $page->set('search', '00009999')->assertSee(['Không tìm thấy hóa đơn nào khớp với «00009999»', 'Thử mã đơn (8 ký tự) hoặc số hóa đơn trên Bkav.'])->assertDontSee('C8VJ4MRT');
+    expect(substr_count((string) $page->html(), 'Không tìm thấy hóa đơn nào khớp với «00009999»'))->toBe(2);                 // in the list, and read out
+    $page->call('clearSearch')->assertSet('search', '')->assertDispatched('payments-focus', id: 'inv-search')->assertSee(['C8VJ4MRT', 'H2PX7DKM']);
+
+    $page->set('search', str_repeat('9', 500))->assertSet('search', str_repeat('9', 60))->assertSee('Không tìm thấy hóa đơn nào');
+    $page->set('group', Invoices::WITHDRAWN)->assertSet('search', '')->assertDontSee('Tìm theo mã đơn hoặc số hóa đơn');
+});
+
+it('lists what was withdrawn with who and why, and records one Bkav issued after all without a word that it was withdrawn', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT');
+    $of = pivIssued($staff, $order);
+    $first = pivAdjustment($order, $of, 100_000, 10_000, 20);
+    $second = pivAdjustment($order, $of, -50_000, -5_000, 15);
+    pivInvoice(pivOrder('H4TR8WNA'), 5, 'failed');
+    app(WithdrawInvoiceRequest::class)->handle($staff, $first, 'Nhập nhầm, trùng với yêu cầu trước.');
+    app(WithdrawInvoiceRequest::class)->handle($staff, $second, 'Khách đổi ý');
+
+    $page = pivGroup($staff, Invoices::WITHDRAWN)->assertSee(['Rút lúc', 'Lý do rút', $staff->name, 'Nhập nhầm, trùng với yêu cầu trước.', '−55.000 ₫'])->assertDontSee('H4TR8WNA');
+    expect(pivRows($page))->toBe([$second, $first]);
+    $page->call('openIssue', $first)->assertSet('issuing', true)->assertDontSee(__('admin.payments.inv_withdrawn_already'))
+        ->set('series', '1C26TBS')->set('number', '1301')->set('issuedAt', pivNow())->call('record')->assertHasNoErrors()->assertSet('issuing', false)
+        ->assertDispatched('payments-focus', id: 'inv-result')->assertSee('Đã ghi hóa đơn 00001301');
+    expect(pivRows($page))->toBe([$second])->and(pivStatus($first))->toBe('issued')
+        ->and(pivRows(pivGroup($staff, Invoices::ISSUED))[0])->toBe($first);
+
+    // recorded by someone else meanwhile, or no longer possible: the usual refusals
+    $page->call('openIssue', $first)->assertSet('issuing', false)->assertSee(__('billing.invoice.refusal.already_issued'));
+    $waits = pivAdjustment($order, $of, 10_000, 1_000, 1);
+    pivPlant(fn ($admin) => $admin->table('einvoices')->where('ulid', $second)->update(['adjust_net_vnd' => -900_000]));
+    $page->call('openIssue', $second)->assertSet('issuing', true)->set('series', '1C26TBS')->set('number', '1302')->set('issuedAt', pivNow())->call('record')
+        ->assertSet('issuing', true)->assertSet('failure.reason', 'below_zero');
+    expect(pivStatus($second))->toBe('failed')->and(pivStatus($waits))->toBe('requested');
+});
+
+it('says when a group is empty, and offers to try again, its groups kept, when it could not be read', function (): void {
+    $staff = pivStaff();
+    pivGroup($staff, Invoices::ISSUED)->assertSee(['Chưa có hóa đơn nào đã xuất', 'Hóa đơn được ghi là đã xuất ở «Chờ xuất» sẽ hiện ở đây.']);
+    pivGroup($staff, Invoices::WITHDRAWN)->assertSee('Chưa có yêu cầu nào đã rút');
+
+    pivIssued($staff, pivOrder('C8VJ4MRT'));
+    $page = pivGroup($staff, Invoices::ISSUED);
+    $slow = true;
+    DB::beforeExecuting(function (string $sql) use (&$slow): void {
+        if ($slow && str_starts_with($sql, 'with page as')) {
+            DB::statement('SET LOCAL statement_timeout = 1');
+            DB::select('select pg_sleep(1)');
+        }
+    });
+    $page->call('reload')->assertSee('Chưa tải được danh sách hóa đơn.')->assertSeeHtml('wire:click="reload"')->assertSeeHtml('id="inv-panel-tab-withdrawn"')->assertDontSee('C8VJ4MRT');
+    $slow = false;
+    $page->call('reload')->assertSee('C8VJ4MRT');
+});
+
+it('shows support staff the issued and the withdrawn with no button, and refuses the list calls to whoever may not read', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT');
+    $ulid = pivAdjustment($order, pivIssued($staff, $order), 100_000, 10_000, 20);
+    app(WithdrawInvoiceRequest::class)->handle($staff, $ulid, 'Nhập nhầm');
+    $reader = pivStaff('support');
+    pivGroup($reader, Invoices::ISSUED)->assertSee('1C26TBS');
+    pivGroup($reader, Invoices::WITHDRAWN)->assertSee('Nhập nhầm')->assertDontSeeHtml('openIssue(')->call('openIssue', $ulid)->assertForbidden();
+
+    $open = pivGroup($reader, Invoices::ISSUED);
+    app(PlatformAccess::class)->onPlatform(fn () => Role::findByName('support', PermissionRegistry::GUARD)->revokePermissionTo('platform.billing.view'));
+    app(PlatformAccess::class)->forgetMemo();
+    foreach ([['set', 'group', Invoices::WITHDRAWN], ['set', 'search', '1234'], ['call', 'clearSearch'], ['call', 'loadMore'], ['call', 'reload']] as $step) {
+        (clone $open)->{$step[0]}(...array_slice($step, 1))->assertForbidden();
+    }
 });
