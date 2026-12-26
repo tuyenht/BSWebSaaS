@@ -3,8 +3,10 @@
 namespace App\Modules\Media\Models;
 
 use App\Modules\Media\Services\PdfPages;
+use App\Modules\Media\Support\SvgIconCheck;
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -65,6 +67,7 @@ final class Media extends Model
         'image/png' => 'png',
         'image/webp' => 'webp',
         'image/gif' => 'gif',
+        'image/svg+xml' => 'svg',
         'application/pdf' => 'pdf',
         'video/mp4' => 'mp4',
         'video/webm' => 'webm',
@@ -147,6 +150,28 @@ final class Media extends Model
         $this->brandImageCleared = false;
 
         return $cleared;
+    }
+
+    /**
+     * The pictures any screen may use: every image but an SVG. An SVG enters the library only as the
+     * icon of a contact channel, which its own screen uploads and names; a share image, an email's
+     * logo or a cover needs a picture every reader can draw.
+     *
+     * @param  Builder<Media>  $query
+     */
+    public function scopePictures(Builder $query): void
+    {
+        $query->where('mime', 'like', 'image/%')->where('mime', '<>', SvgIconCheck::MIME);
+    }
+
+    /**
+     * Every file but an SVG icon: what the shared picker of the other screens lists and takes.
+     *
+     * @param  Builder<Media>  $query
+     */
+    public function scopeChoosable(Builder $query): void
+    {
+        $query->where('mime', '<>', SvgIconCheck::MIME);
     }
 
     /**

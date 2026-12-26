@@ -705,7 +705,7 @@ final class SeoSettings extends Component
             return null;
         }
 
-        return Media::query()->where('storage_key', $this->shareKey)->where('mime', 'like', 'image/%')
+        return Media::query()->where('storage_key', $this->shareKey)->pictures()
             ->first(['id', 'storage_key', 'slug', 'original_filename', 'width', 'height']);
     }
 

@@ -1,0 +1,173 @@
+<?php
+
+use App\Modules\Media\Support\SvgIconCheck;
+use App\Modules\Theme\Chrome\FloatingContact;
+
+/*
+ * The refuse-only check of an SVG icon: it answers with the picture's size when every part of the file
+ * is on its lists, and with nothing otherwise. It never changes the file.
+ */
+
+const SVGI_NS = 'xmlns="http://www.w3.org/2000/svg"';
+
+/** An otherwise accepted icon around the given inside, with extra attributes on the root. */
+function svgiFile(string $inside = '<path d="M0 0h24v24H0z"/>', string $root = ''): string
+{
+    return '<svg '.SVGI_NS.' viewBox="0 0 24 24"'.($root === '' ? '' : ' '.$root).'>'.$inside.'</svg>';
+}
+
+it('takes the plain exports of common drawing tools', function (string $svg, array $size): void {
+    expect(SvgIconCheck::size($svg))->toBe($size);
+})->with([
+    'one path, as icon sets ship' => ['<svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>Zalo</title><path d="M12.49 10.27v-.35h1.05v4.93h-.6a.44.44 0 0 1-.45-.43zM0 0l1.5e-3-2"/></svg>', [24, 24]],
+    'clip path and gradient' => ['<svg width="48" height="40" viewBox="0 0 48 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_12_34)"><path fill-rule="evenodd" clip-rule="evenodd" d="M48 24C48 37 37 48 24 48Z" fill="url(#paint0_linear_12_34)"/>
+<circle cx="24" cy="24" r="8.5" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill-opacity="0.5"/></g>
+<defs><linearGradient id="paint0_linear_12_34" x1="24" y1="0" x2="24" y2="48" gradientUnits="userSpaceOnUse"><stop stop-color="#0084FF"/><stop offset="1" stop-color="rgb(0, 60, 255)" stop-opacity="0.8"/></linearGradient>
+<clipPath id="clip0_12_34"><rect width="48" height="48" rx="12" fill="white" transform="translate(0 0.5) rotate(-45)"/></clipPath></defs></svg>', [48, 40]],
+    'layers, data names and old attributes' => ['<?xml version="1.0" encoding="utf-8"?>
+<!-- Generator: a drawing tool 27.0.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->
+<svg version="1.1" id="Layer_1" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 512 256" enable-background="new 0 0 512 256" xml:space="preserve">
+<g id="Logo"><polygon class="cls-1" fill="#FFFFFF" points="10,10 20,20 10,30 "/><rect x="1" y="2" fill="#E60012" width="10" height="10"/></g>
+</svg>
+', [512, 256]],
+    'millimetres and a second name for the same namespace' => ['<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg width="100mm" height="50mm" viewBox="0 0 100 50" version="1.1" id="svg1" xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg">
+  <defs id="defs1"><radialGradient id="rg" cx="5" cy="5" r="5" fx="4" fy="4" gradientTransform="matrix(1,0,0,1,-2.5,0)"><stop offset="0%" stop-color="black"/></radialGradient></defs>
+  <g id="layer1" transform="translate(-10.5,-20)"><ellipse cx="5" cy="5" rx="3" ry="2" fill="url(#rg)"/><line x1="0" y1="0" x2="5" y2="5" stroke="currentColor" stroke-dasharray="1 2"/><polyline points="0 0 1 1" opacity=".5"/></g>
+</svg>', [100, 50]],
+    'width and height only' => ['<svg xmlns="http://www.w3.org/2000/svg" width="64.4px" height="32"><desc>Biểu tượng &amp; tên</desc><path d="M0 0"/></svg>', [64, 32]],
+    'very small and very large pictures' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0.2 9000"><path d="M0 0"/></svg>', [1, 4096]],
+]);
+
+it('refuses anything that is not on its lists', function (string $svg): void {
+    expect(SvgIconCheck::size($svg))->toBeNull();
+})->with(function (): Generator {
+    yield 'empty' => [''];
+    yield 'no svg at all' => ['hello'];
+
+    foreach (['script' => '<script>alert(1)</script>', 'empty script' => '<script/>', 'style' => '<style>path{fill:red}</style>', 'foreignObject' => '<foreignObject><p>x</p></foreignObject>',
+        'use inside' => '<use href="#a"/>', 'use without address' => '<use/>', 'use outside' => '<use href="https://evil.test/a.svg#a"/>', 'image' => '<image href="data:image/png;base64,AA=="/>',
+        'a' => '<a href="https://evil.test"><path d="M0 0"/></a>', 'animate' => '<animate attributeName="x" to="1"/>', 'set' => '<set attributeName="href" to="javascript:alert(1)"/>',
+        'filter' => '<filter id="f"/>', 'mask' => '<mask id="m"/>', 'text' => '<text>chữ</text>', 'pattern' => '<pattern id="p"/>', 'symbol' => '<symbol id="s"/>', 'switch' => '<switch/>', 'metadata' => '<metadata/>',
+        'mixed case script' => '<ScRiPt>alert(1)</ScRiPt>', 'mixed case path' => '<Path d="M0 0"/>', 'deep script' => '<g><g><title>a</title><script/></g></g>', 'script in a title' => '<title><script/></title>',
+        'prefixed script' => '<s:script xmlns:s="http://www.w3.org/2000/svg">alert(1)</s:script>', 'prefixed path' => '<s:path xmlns:s="http://www.w3.org/2000/svg" d="M0 0"/>',
+        'undeclared prefix' => '<s:path d="M0 0"/>', 'xhtml child' => '<script xmlns="http://www.w3.org/1999/xhtml">alert(1)</script>', 'xhtml path' => '<path xmlns="http://www.w3.org/1999/xhtml" d="M0 0"/>',
+        'namespace taken away' => '<path xmlns="" d="M0 0"/>', 'xinclude' => '<xi:include xmlns:xi="http://www.w3.org/2001/XInclude" href="file:///etc/hostname" parse="text"/>',
+        'cdata' => '<title><![CDATA[<script>]]></title>', 'instruction' => '<?xml-stylesheet href="https://evil.test/a.css"?>', 'php tag' => '<?php echo 1; ?>', 'short php tag' => '<title><?= 1 ?></title>',
+        'instruction in a comment' => '<!-- <?php echo 1; ?> -->', 'loose words' => 'chữ', 'words in a group' => '<g>chữ</g>', 'unknown entity' => '<title>&nbsp;</title>', 'open element' => '<g>',
+        'clip path naming another from inside' => '<clipPath id="a"><path clip-path="url(#b)" d="M0 0"/></clipPath>', 'clip path on a clip path' => '<clipPath id="a" clip-path="url(#b)"><path d="M0 0"/></clipPath>',
+    ] as $name => $inside) {
+        yield $name => [svgiFile($inside)];
+    }
+
+    foreach (['onload', 'onclick', 'onerror', 'onbegin', 'onend', 'onfocus', 'onmouseover', 'onfocusin', 'onactivate', 'ontransitionend', 'ONLOAD', 'OnClick',
+        'href', 'src', 'style', 'xlink', 'filter', 'mask', 'cursor', 'tabindex', 'lang', 'nonce', 'Fill', 'viewbox', 'viewBOX', 'marker-end', 'font-family', 'data-', 'data-A'] as $name) {
+        yield "attribute $name" => [svgiFile('<path d="M0 0" '.$name.'="1"/>')];
+    }
+    yield 'handler on the root' => [svgiFile(root: 'onload="alert(1)"')];
+    foreach (['javascript:alert(1)', 'data:text/html,x', 'http://evil.test', '#id'] as $to) {
+        yield "href $to" => [svgiFile('<path d="M0 0" href="'.$to.'"/>')];
+        yield "xlink:href $to" => [svgiFile('<path d="M0 0" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="'.$to.'"/>')];
+    }
+    yield 'link under another prefix' => [svgiFile('<path d="M0 0" xmlns:q="http://www.w3.org/1999/xlink" q:href="#a"/>')];
+    yield 'xml:base' => [svgiFile(root: 'xml:base="https://evil.test/"')];
+    yield 'xml:space with another word' => [svgiFile(root: 'xml:space="x"')];
+    yield 'editor namespace' => [svgiFile(root: 'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"')];
+    yield 'xlink name for another namespace' => [svgiFile(root: 'xmlns:xlink="http://evil.test/"')];
+    yield 'attribute twice' => [svgiFile('<path d="M0 0" d="M1 1"/>')];
+
+    foreach (['url(https://evil.test/a)', 'url(//evil.test/a)', 'url( #a )', 'url (#a)', "url('#a')", 'url(&quot;#a&quot;)', 'url(#a', 'url(#a) url(https://evil.test/)', 'url(#a) red', 'u\\72l(#a)', 'url/**/(#a)', 'red/**/',
+        'URL(#a)', 'src(#a)', 'image-set(#a 1x)', 'var(--a)', 'expression(alert(1))', 'javascript:alert(1)', 'java&#115;cript:alert(1)', 'data:text/html', 'red;behavior:x', 'url(#a&#10;)', 'rgb(url(#a))'] as $value) {
+        yield "fill $value" => [svgiFile('<path d="M0 0" fill="'.$value.'"/>')];
+    }
+    yield 'inside address in an attribute that takes none' => [svgiFile('<path d="M0 0" color="url(#a)"/>')];
+    yield 'inside address in a gradient colour' => [svgiFile('<linearGradient id="a"><stop stop-color="url(#a)"/></linearGradient>')];
+    yield 'address in a shape' => [svgiFile('<path d="url(#a)"/>')];
+    yield 'address in a transform' => [svgiFile('<g transform="url(#a)"/>')];
+    yield 'unknown transform' => [svgiFile('<g transform="calc(1)"/>')];
+    yield 'web address in an id' => [svgiFile('<g id="https://evil.test"/>')];
+    yield 'script address in a label' => [svgiFile(root: 'aria-label="JavaScript:alert(1)"')];
+    yield 'data address in a class' => [svgiFile(root: 'class="data:x"')];
+    yield 'address in a data attribute' => [svgiFile(root: 'data-name="url(#a)"')];
+    yield 'backslash in a label' => [svgiFile(root: 'aria-label="a\\62"')];
+
+    $svg = svgiFile();
+    yield 'doctype' => ['<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'.$svg];
+    yield 'lower case doctype' => ['<!doctype svg>'.$svg];
+    yield 'internal entity' => ['<!DOCTYPE svg [<!ENTITY a "x">]>'.svgiFile('<title>&a;</title>')];
+    yield 'external entity' => ['<!DOCTYPE svg [<!ENTITY a SYSTEM "file:///etc/hostname">]>'.svgiFile('<title>&a;</title>')];
+    yield 'entity from outside' => ['<!DOCTYPE svg [<!ENTITY % a SYSTEM "http://evil.test/a.dtd"> %a;]>'.$svg];
+    yield 'entities that multiply' => ['<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;"><!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;">]>'.svgiFile('<title>&c;</title>')];
+    yield 'entity without doctype' => ['<!ENTITY a "x">'.$svg];
+    yield 'style sheet instruction' => ['<?xml version="1.0"?><?xml-stylesheet type="text/css" href="https://evil.test/a.css"?>'.$svg];
+    yield 'instruction first' => ['<?xml-stylesheet href="a.css"?>'.$svg];
+    yield 'declaration twice' => ['<?xml version="1.0"?><?xml version="1.0"?>'.$svg];
+    yield 'declaration after the start' => [' <?xml version="1.0"?>'.$svg];
+    foreach (['UTF-16', 'UTF-7', 'ISO-8859-1', 'windows-1252'] as $encoding) {
+        yield "declared $encoding" => ['<?xml version="1.0" encoding="'.$encoding.'"?>'.$svg];
+    }
+    yield 'xml 1.1' => ['<?xml version="1.1"?>'.$svg];
+    yield 'no namespace' => ['<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>'];
+    yield 'other namespace' => ['<svg xmlns="http://www.w3.org/1999/xhtml" viewBox="0 0 24 24"/>'];
+    yield 'nearly the namespace' => ['<svg xmlns="https://www.w3.org/2000/svg" viewBox="0 0 24 24"/>'];
+    yield 'prefixed root' => ['<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>'];
+    yield 'mixed case root' => ['<SVG '.SVGI_NS.' viewBox="0 0 24 24"/>'];
+    yield 'other root' => ['<g '.SVGI_NS.' viewBox="0 0 24 24"/>'];
+    yield 'second root' => [$svg.$svg];
+    yield 'trailing words' => [$svg.'x'];
+    yield 'trailing html' => [$svg.'<script>alert(1)</script>'];
+    yield 'html around' => ['<html><body>'.$svg.'</body></html>'];
+    yield 'php before' => ['<?php echo 1; ?>'.$svg];
+    yield 'php after' => [$svg.'<?php echo 1;'];
+    yield 'nul inside' => [svgiFile("<title>a\0b</title>")];
+    yield 'nul after' => [$svg."\0"];
+    yield 'control character' => [svgiFile("<title>a\x01b</title>")];
+    yield 'broken utf-8' => [svgiFile("<title>\xC3\x28</title>")];
+    yield 'overlong utf-8' => [svgiFile("<title>\xC0\xBCscript</title>")];
+    yield 'utf-8 byte order mark' => ["\xEF\xBB\xBF".$svg];
+    yield 'utf-16 with mark' => ["\xFF\xFE".mb_convert_encoding($svg, 'UTF-16LE', 'UTF-8')];
+    yield 'utf-16 without mark' => [(string) mb_convert_encoding($svg, 'UTF-16BE', 'UTF-8')];
+    yield 'utf-7' => ['+ADw-svg xmlns=+ACI-http://www.w3.org/2000/svg+ACI-/+AD4-'];
+    yield 'compressed' => [(string) gzencode($svg)];
+    yield 'png before' => ["\x89PNG\r\n\x1A\n".$svg];
+    yield 'gif before' => ['GIF89a'.$svg];
+
+    foreach (['0 0 0 24', '0 0 24 0', '0 0 -1 24', '0 0 NaN 24', '0 0 Infinity 24', '0 0 1e999 24', '0 0 1e9 24', '1e9 0 24 24', '0 0 24', '0 0 24 24 24', '', 'none', '0,,0,24,24', '0 0 24px 24px', '0 0 0x18 24'] as $box) {
+        yield "viewBox [$box]" => ['<svg '.SVGI_NS.' viewBox="'.$box.'" width="24" height="24"><path d="M0 0"/></svg>'];
+    }
+    foreach ([['0', '24'], ['-1', '24'], ['24', 'NaN'], ['1e999', '24'], ['24', '1e9'], ['24', ''], ['100%', '100%'], ['2em', '2em'], ['24 24', '24'], ['auto', 'auto']] as [$w, $h]) {
+        yield "size only [$w] [$h]" => ['<svg '.SVGI_NS.' width="'.$w.'" height="'.$h.'"><path d="M0 0"/></svg>'];
+    }
+    yield 'no size' => ['<svg '.SVGI_NS.'><path d="M0 0"/></svg>'];
+    yield 'width only' => ['<svg '.SVGI_NS.' width="24"><path d="M0 0"/></svg>'];
+    yield 'nothing wide beside a view box' => [svgiFile(root: 'width="0" height="24"')];
+});
+
+it('holds its limits exactly: bytes, elements and depth', function (): void {
+    $pad = static fn (int $bytes): string => svgiFile('<!--'.str_repeat('a', $bytes - strlen(svgiFile('<!---->'))).'-->');
+    expect(strlen($pad(51_200)))->toBe(51_200)
+        ->and(SvgIconCheck::size($pad(51_200)))->toBe([24, 24])
+        ->and(SvgIconCheck::size($pad(51_201)))->toBeNull()
+        ->and(SvgIconCheck::MAX_BYTES)->toBe(51_200)->and(FloatingContact::ICON_MAX_BYTES)->toBe(51_200);
+
+    // the root counts as one element and as the first level
+    expect(SvgIconCheck::size(svgiFile(str_repeat('<g/>', 1_999))))->toBe([24, 24])
+        ->and(SvgIconCheck::size(svgiFile(str_repeat('<g/>', 2_000))))->toBeNull()
+        ->and(SvgIconCheck::size(svgiFile(str_repeat('<g>', 31).str_repeat('</g>', 31))))->toBe([24, 24])
+        ->and(SvgIconCheck::size(svgiFile(str_repeat('<g>', 32).str_repeat('</g>', 32))))->toBeNull()
+        ->and(SvgIconCheck::size(svgiFile(str_repeat('<g>', 5_000).str_repeat('</g>', 5_000))))->toBeNull();
+});
+
+it('leaves the parser’s error handling as it found it', function (bool $before): void {
+    $start = libxml_use_internal_errors($before);
+    try {
+        foreach ([svgiFile(), svgiFile('<g>'), svgiFile('<s:g/>'), 'x', ''] as $svg) {
+            SvgIconCheck::size($svg);
+            expect(libxml_get_errors())->toBe([])
+                ->and(libxml_use_internal_errors($before))->toBe($before);
+        }
+    } finally {
+        libxml_use_internal_errors($start);
+    }
+})->with([true, false]);

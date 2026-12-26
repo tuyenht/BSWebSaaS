@@ -221,7 +221,7 @@ trait EditsTaxonomyTree
             return null;
         }
 
-        $id = Media::query()->where('storage_key', $key)->where('mime', 'like', 'image/%')->orderBy('id')->value('id');
+        $id = Media::query()->where('storage_key', $key)->pictures()->orderBy('id')->value('id');
 
         return $id === null ? throw new TaxonomyChangeRejectedException('cover_invalid') : Cast::int($id);
     }

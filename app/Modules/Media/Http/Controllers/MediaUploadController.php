@@ -36,6 +36,8 @@ use RuntimeException;
  */
 final class MediaUploadController
 {
+    private const string CONTACT_ICON = 'contact_icon';
+
     public function presign(Request $request, PresignMediaUpload $presign, CurrentSite $current, SiteDirectory $sites): JsonResponse
     {
         try {
@@ -91,11 +93,23 @@ final class MediaUploadController
         return response()->json(['ulid' => $media->ulid]);
     }
 
+    /**
+     * `purpose=contact_icon`: the file is to be a contact channel's icon, uploaded by the screen «Nút
+     * liên hệ nổi», whose own right is asked too. Only then may an SVG come in (UploadMedia's check
+     * decides); a file of another type goes the ordinary way. Any other purpose is refused.
+     */
     public function upload(Request $request, UploadMedia $upload, CurrentSite $current, SiteDirectory $sites): JsonResponse
     {
         try {
+            $request->validate(['purpose' => ['sometimes', 'string', 'in:'.self::CONTACT_ICON]]);
+            $icon = $request->has('purpose');
+            if ($icon) {
+                Gate::authorize('settings.manage');
+            }
+            $sent = $request->file('file');
+            $svgIcon = $icon && $sent instanceof UploadedFile && $sent->isValid() && ! isset(UploadMedia::MIME_EXT[(string) $sent->getMimeType()]);
             $request->validate([
-                'file' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,gif,pdf', 'max:'.UploadMedia::MAX_KB],
+                'file' => ['required', 'file', $svgIcon ? 'extensions:svg' : 'mimes:jpg,jpeg,png,webp,gif,pdf', 'max:'.UploadMedia::MAX_KB],
                 'folder' => ['nullable', 'string', 'max:255'],
             ]);
 
@@ -104,7 +118,7 @@ final class MediaUploadController
                 return response()->json(['message' => __('media.err_file_invalid')], 422);
             }
 
-            $media = $upload->handle($file, 'library', $this->actorId(), $this->mayRestore(), $this->folderId($request));
+            $media = $upload->handle($file, 'library', $this->actorId(), $this->mayRestore(), $this->folderId($request), svgIcon: $svgIcon);
         } catch (ValidationException $e) {
             return response()->json(['message' => $e->getMessage(), 'errors' => $e->errors()], 422);
         } catch (MediaRejectedException $e) {

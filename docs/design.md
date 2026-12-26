@@ -308,7 +308,7 @@ payments(id, site_id, order_id, method, amount, status, reference, paid_at, raw_
   - **Whitelist MIME theo ngữ cảnh** (ảnh: jpeg/png/webp/gif/avif; tài liệu: pdf…) + **blocklist đuôi nguy hiểm** (`.php .phar .phtml .phps .pht .htaccess` + executable) — phòng cấu hình sai/tính năng tương lai chạm disk.
   - **Sniff nội dung thật (magic bytes/`finfo`), KHÔNG tin đuôi/Content-Type client** (đều giả mạo được) → lệch là từ chối.
   - **Re-encode ảnh qua imgproxy** (loại payload nhúng) + tên lưu = `ulid` (không dùng tên file client) + size limit/type.
-  - **🔴 SVG = rủi ro XSS thật còn sót sau R2:** SVG là XML, chứa `<script>`/handler → nếu serve inline = stored-XSS. **Bắt buộc: sanitize SVG khi upload** (strip script/handler/ref ngoài) HOẶC chỉ serve `Content-Disposition: attachment`. (Domain ảnh `images.bsweb.vn` tách rời, cookieless → đã giảm tác động.)
+  - **🔴 SVG = rủi ro XSS thật còn sót sau R2:** SVG là XML, chứa `<script>`/handler → nếu serve inline = stored-XSS. **Bắt buộc: sanitize SVG khi upload** (strip script/handler/ref ngoài) HOẶC chỉ serve `Content-Disposition: attachment`. (Domain ảnh `images.bsweb.vn` tách rời, cookieless → đã giảm tác động.) Thư viện ảnh không nhận SVG, trừ biểu tượng riêng của một kênh trong «Nút liên hệ nổi»: `SvgIconCheck` chỉ nhận tệp chỉ gồm nét vẽ thuần (danh sách cho phép, tối đa 50 KB) và từ chối phần còn lại, không sửa tệp; ảnh chỉ được vẽ qua `<img>`, các màn chọn ảnh khác không liệt kê nó.
 
 ```sql
 media(id, site_id, ulid, disk, storage_key, original_filename, seo_slug, mime, size, width, height, hash, folder_id, alt, title, meta JSONB, created_by, deleted_at)  -- deleted_at = thùng rác (Rổ)

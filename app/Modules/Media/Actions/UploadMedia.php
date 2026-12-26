@@ -11,6 +11,7 @@ use App\Modules\Media\Support\MediaKeyPrefix;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Media\Support\ObjectClaims;
 use App\Modules\Media\Support\PictureSize;
+use App\Modules\Media\Support\SvgIconCheck;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
@@ -31,7 +32,9 @@ use Illuminate\Support\Facades\Storage;
  * Trash puts its object back first and restores the row last, so the Trash total's row is held only
  * until the commit, never across a call to storage.
  *
- * GĐ1 allow-list excludes SVG (XSS surface; needs a dedicated sanitizer dependency — deferred).
+ * An SVG is refused, with one exception the caller asks for by name ($svgIcon): the icon of a contact
+ * channel, taken as it is when SvgIconCheck finds nothing in it but plain drawing, refused otherwise.
+ * MIME_EXT stays without it, because the other ways into the library read that list.
  */
 final readonly class UploadMedia
 {
@@ -62,8 +65,10 @@ final readonly class UploadMedia
      * @param  bool  $mayRefuse  false for the platform's own content (a content pack's images): counted like
      *                           any upload but never refused for room, like a seed (EnsureMediaFromKey),
      *                           so a pack never stops half-loaded on a website that is short of room
+     * @param  bool  $svgIcon  the file is to be a contact channel's icon: one that is none of the types of
+     *                         MIME_EXT by its content may be an SVG, which SvgIconCheck alone decides
      */
-    public function handle(UploadedFile $file, string $collection = 'library', ?int $createdBy = null, bool $mayRestore = false, ?int $folderId = null, bool $mayRefuse = true): Media
+    public function handle(UploadedFile $file, string $collection = 'library', ?int $createdBy = null, bool $mayRestore = false, ?int $folderId = null, bool $mayRefuse = true, bool $svgIcon = false): Media
     {
         MediaKey::assertConfigured(); // fail loud + clean if the R2 disk has no bucket/creds (.env drift)
 
@@ -75,12 +80,22 @@ final readonly class UploadMedia
         // 2) MIME from magic bytes (finfo reads content) — NEVER trust the client mime/extension.
         $mime = (string) $file->getMimeType();
         $ext = self::MIME_EXT[$mime] ?? null;
-        if ($ext === null) {
+        if ($ext === null && ! $svgIcon) {
             throw new MediaRejectedException('unsupported_type');
+        }
+        $contents = (string) file_get_contents((string) $file->getRealPath());
+        $svgSize = null;
+        if ($ext === null) {
+            // finfo names an SVG by its first bytes (image/svg+xml, text/xml, text/plain…), so its
+            // answer only says that this is no other type taken here; the check decides the rest.
+            if (strlen($contents) > SvgIconCheck::MAX_BYTES) {
+                throw new MediaRejectedException('too_large');
+            }
+            $svgSize = SvgIconCheck::size($contents) ?? throw new MediaRejectedException('svg_refused');
+            [$mime, $ext] = [SvgIconCheck::MIME, 'svg'];
         }
 
         // 3) Content hash (full SHA-256; the key embeds its first characters, at least 4 — ADR-17).
-        $contents = (string) file_get_contents((string) $file->getRealPath());
         $hash = hash('sha256', $contents);
 
         // 4) Dedup within (site, collection, hash) — RLS-scoped; return the master, skip re-upload.
@@ -119,7 +134,7 @@ final readonly class UploadMedia
             throw MediaRejectedException::storageFailed('upload');
         }
 
-        [$width, $height] = $this->dimensions((string) $file->getRealPath(), $mime);
+        [$width, $height] = $svgSize ?? $this->dimensions((string) $file->getRealPath(), $mime);
 
         // 7) Persist — BelongsToSite stamps site_id. createOrFirst (not create): the step-4 dedup
         // check is a fast path a concurrent identical upload can race past, so the insert runs in a

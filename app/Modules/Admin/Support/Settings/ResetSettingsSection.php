@@ -220,7 +220,7 @@ final class ResetSettingsSection
             return null;
         }
 
-        $id = Media::query()->where('storage_key', $value)->where('mime', 'like', 'image/%')->orderBy('id')->lock('for key share')->value('id');
+        $id = Media::query()->where('storage_key', $value)->pictures()->orderBy('id')->lock('for key share')->value('id');
 
         return is_numeric($id) ? (int) $id : null;
     }

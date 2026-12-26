@@ -3383,7 +3383,7 @@ final class Editor extends Component
      */
     private function libraryImage(mixed $ulid, mixed $key = null): ?Media
     {
-        $query = Media::query()->where('mime', 'like', 'image/%');
+        $query = Media::query()->pictures();
         if (is_string($ulid)) {
             if (preg_match(self::ULID_SHAPE, $ulid) !== 1) {
                 return null;
@@ -3449,7 +3449,7 @@ final class Editor extends Component
             return [null, $meta];
         }
         $row = preg_match(self::ULID_SHAPE, $this->coverUlid) === 1
-            ? Media::query()->where('ulid', strtoupper($this->coverUlid))->where('mime', 'like', 'image/%')->lock('for key share')->first(['id'])
+            ? Media::query()->where('ulid', strtoupper($this->coverUlid))->pictures()->lock('for key share')->first(['id'])
             : null;
         if ($row === null) {
             if ($keep) {
@@ -3644,7 +3644,7 @@ final class Editor extends Component
             return ['og_image_id' => null];
         }
         $row = preg_match(self::ULID_SHAPE, $this->shareUlid) === 1
-            ? Media::query()->where('ulid', strtoupper($this->shareUlid))->where('mime', 'like', 'image/%')->lock('for key share')->first(['id'])
+            ? Media::query()->where('ulid', strtoupper($this->shareUlid))->pictures()->lock('for key share')->first(['id'])
             : null;
         if ($row === null) {
             $this->shareUlid = '';

@@ -1,21 +1,22 @@
 // A floating-contact channel's own icon picture on the "Nút liên hệ nổi" screen, loaded only when a
-// member picks a file there (admin-floating-contact.js): the browser checks the file first (PNG or
-// WebP, at most 50 KB, the same rule the server applies again), uploads it to the site's media library
-// through the library's own upload (its content sniffing decides the real type), then hands the
+// member picks a file there (admin-floating-contact.js): the browser checks the file first (SVG,
+// PNG or WebP, at most 50 KB, the same rule the server applies again), uploads it to the site's media library
+// through the library's own upload, saying what it is for (only then is an SVG taken; the file's
+// content decides the real type), then hands the
 // picture's ulid to the Livewire page (useIcon), which checks it once more and keeps it in the draft.
 
 // The page's own token (read here rather than imported from the media library's upload script, so
 // that script's code is not pulled in with this one).
 const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
 
-export const ICON_TYPES = ['image/png', 'image/webp'];
+export const ICON_TYPES = ['image/svg+xml', 'image/png', 'image/webp'];
 export const ICON_MAX_BYTES = 51200;
 
 /**
  * The library's own refusals (its JSON `reason`) the page words for itself; any other refusal is
  * 'rejected' (one fixed sentence).
  */
-export const LIBRARY_REASONS = ['in_trash', 'unsupported_type', 'too_large', 'image_too_large'];
+export const LIBRARY_REASONS = ['in_trash', 'unsupported_type', 'too_large', 'image_too_large', 'svg_refused'];
 
 /**
  * Why the browser refuses a file before uploading it: 'type', 'size', or null when it may go. A file
@@ -44,6 +45,7 @@ export function iconRefusal(file) {
  */
 export async function uploadIcon(file, url, { fetchFn = fetch, token = csrfToken() } = {}) {
     const body = new FormData();
+    body.append('purpose', 'contact_icon');
     body.append('file', file, file.name);
     let res;
     try {

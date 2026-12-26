@@ -175,7 +175,7 @@ final class BranchList
         $byKey = [];
         if ($keys !== []) {
             $found = Media::query()->whereIn('storage_key', array_values(array_unique($keys)))
-                ->where('mime', 'like', 'image/%')
+                ->pictures()
                 ->get(['id', 'storage_key']);
             foreach ($found as $media) {
                 $byKey[$media->storage_key] = $media->id;
