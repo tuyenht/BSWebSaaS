@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Jobs\LearnSiteVoice;
+use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Support\Ai\AiSiteVoice;
 use App\Modules\Admin\Support\Ai\AiVoiceRuns;
 use App\Modules\Admin\Support\Ai\AiVoiceSamples;
@@ -34,6 +35,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 
 /*
  * Learning a website's manner of writing from posts it names: choices of a closed list, made in the background, once
@@ -770,7 +772,7 @@ it('tells the screen how the manner stands', function (): void {
         ->and($state()['message'])->toContain('AI viết theo giọng mặc định')->not->toContain('văn phong cũ');
 
     svlOn(fn () => Entry::query()->where('ulid', $one)->firstOrFail()->update(['status' => 'draft']));
-    expect($state()['sources'][0])->toBe(['ulid' => $one, 'title' => '', 'words' => 0, 'day' => '', 'usable' => false, 'long' => false]);
+    expect($state()['sources'][0])->toBe(['ulid' => $one, 'title' => 'Bài một', 'words' => 0, 'day' => '', 'usable' => false, 'long' => false, 'gone' => 'taken_off']);
 });
 
 it('has a sentence for every code in every language', function (string $locale): void {
@@ -847,3 +849,16 @@ it('reads the posts in one statement and counts the words typed in another, howe
         ->and($asked(static fn (AiVoiceScreen $screen) => $screen->posts('bài một hai')))->toBe(1)   // no post has them all
         ->and($asked(static fn (AiVoiceScreen $screen) => $screen->posts('bài')))->toBe(2);
 });
+
+it('offers the choice of its notice only while the platform has the learning switched on', function (bool $on): void {
+    config(['bs-ai.learn_voice.enabled' => $on]);
+
+    svlOn(function () use ($on): void {
+        $page = Livewire::test(Account::class)->set('tab', 'prefs');
+        $label = __('admin.account.ntf_k_system_ai_voice_learned');
+        $on ? $page->assertSee($label) : $page->assertDontSee($label);
+        // the switch that is not offered cannot be set by a request made by hand either
+        $page->call('setNotification', LearnSiteVoice::KIND, 'in_app', false);
+        expect($this->user->fresh()?->preferences['notifications'][LearnSiteVoice::KIND] ?? null)->toBe($on ? ['in_app' => false] : null);
+    }, $this->user);
+})->with(['on' => true, 'off' => false]);

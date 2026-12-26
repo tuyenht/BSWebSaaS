@@ -89,6 +89,7 @@ use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SearchResults;
 use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Admin\Livewire\Settings\AiVoice as AiVoiceSettings;
 use App\Modules\Admin\Livewire\Settings\Billing as BillingSettings;
 use App\Modules\Admin\Livewire\Settings\BillingOrder;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
@@ -538,6 +539,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');
         Route::get('/settings/catalog', CatalogSettings::class)->middleware('can:settings.manage')->name('admin.settings.catalog');
+        // «Văn phong thương hiệu»: how AI writes for the website. 404 while the website may not have AI write and has nothing stored.
+        Route::get('/settings/ai-voice', AiVoiceSettings::class)->middleware('can:settings.manage')->name('admin.settings.ai-voice');
         Route::get('/settings/integrations', IntegrationsSettings::class)->middleware('can:settings.manage')->name('admin.settings.integrations');
         // «Xem trước trên website» of the cookie notice: the home page with the bar in the member's unsaved
         // words, inert (no choice sent or kept). settings.manage, like the words themselves.
