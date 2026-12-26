@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Ai\AskForMoreAi;
 use App\Modules\Billing\Actions\CloseAiTopupRequest;
 use App\Modules\Billing\Actions\TakeAiTopupRequest;
 use App\Modules\Billing\Support\AiTopupKind;
+use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
@@ -19,6 +20,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
@@ -44,10 +46,11 @@ beforeEach(function (): void {
 
 afterEach(fn () => resetAiLedger());
 
-function atsMember(string $name = 'Lê Thu', int $site = 1): User
+/** @param list<string> $permissions a member who may ask handles the website's settings and its billing */
+function atsMember(string $name = 'Lê Thu', int $site = 1, string $role = 'Quản lý web', array $permissions = ['settings.manage', 'billing.manage']): User
 {
     $user = User::factory()->create(['name' => $name]);
-    app(Tenancy::class)->enter($site, fn () => grantRole($user, 'Quản lý web', ['settings.manage']));
+    app(Tenancy::class)->enter($site, fn () => grantRole($user, $role, $permissions));
     app(TeamContext::class)->forget();
 
     return $user->fresh() ?? $user;
@@ -176,6 +179,32 @@ it('offers the dialog to nobody who may not send a request there', function (): 
     $writer = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($writer, 'writer', ['entries.view']));
     atsOnSite($writer->fresh(), fn (Testable $page) => $page->assertForbidden());
+});
+
+it('neither opens nor sends for a member who does not handle the billing, called directly or after the right is gone', function (): void {
+    $asker = atsMember();
+    $code = atsCode(atsAsk($asker, message: 'Lời của chủ'));
+    $admin = atsMember('Đỗ Nam', role: 'Quản trị', permissions: ['settings.manage']);
+
+    atsOnSite($admin, fn (Testable $page) => $page->assertOk()->assertDontSee('Liên hệ để mua thêm')
+        // the page's state is the browser's to set: an open dialog still reads nothing
+        ->set('isOpen', true)->assertDontSee($code)->assertDontSee('Lời của chủ')
+        ->call('start')->assertForbidden());
+    DB::connection('pgsql_admin')->table('ai_topup_requests')->delete();
+    atsOnSite($admin, fn (Testable $page) => $page->set('isOpen', true)->set('message', 'Cần gấp')->call('send')->assertForbidden());
+
+    // opened by someone who may; the request is sent by someone who may not
+    atsOnSite($asker, function (Testable $page) use ($admin): void {
+        $page->call('start')->set('message', 'Cần gấp');
+        $this->actingAs($admin);
+        $page->call('send')->assertForbidden();
+    });
+    // the right on another website is not the right on this one; the team atsOnSite() set would put the role here
+    app(TeamContext::class)->forget();
+    app(Tenancy::class)->enter(2, fn () => grantRole($admin, 'owner', ['settings.manage', 'billing.manage']));
+    expect(app(Tenancy::class)->enter(2, fn (): bool => Gate::forUser($admin->fresh())->allows('view', CustomerBilling::class)))->toBeTrue();
+    atsOnSite($admin->fresh() ?? $admin, fn (Testable $page) => $page->set('isOpen', true)->call('send')->assertForbidden());
+    expect(DB::table('ai_topup_requests')->count())->toBe(0);
 });
 
 it('gives the staff every fact of a request', function (): void {

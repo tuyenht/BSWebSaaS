@@ -7604,6 +7604,7 @@
     "admin.pu.pace_main": "过去 30 天用了 :n 字词，主要用于:kind。",
     "admin.pu.upgrade": "升级套餐",
     "admin.pu.upgrade_tip": "升级套餐 — 适合每月稳定使用",
+    "admin.pu.ask_billing": "请让网站的付款管理者升级套餐或购买更多 AI 字词。",
     "admin.pu.uses": "用在了哪些工作上 — 过去 30 天",
     "admin.pu.uses_name": "用在了哪些工作上",
     "admin.pu.uses_total": ":n 个 AI 字词",

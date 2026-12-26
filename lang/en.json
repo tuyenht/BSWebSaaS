@@ -7604,6 +7604,7 @@
     "admin.pu.pace_main": ":n words over the last 30 days, mostly for :kind.",
     "admin.pu.upgrade": "Upgrade plan",
     "admin.pu.upgrade_tip": "Upgrade — suits steady use every month",
+    "admin.pu.ask_billing": "Ask whoever manages the website's payments to upgrade the plan or buy more AI words.",
     "admin.pu.uses": "What you used them for — last 30 days",
     "admin.pu.uses_name": "What you used them for",
     "admin.pu.uses_total": ":n AI words",

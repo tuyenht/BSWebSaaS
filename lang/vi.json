@@ -7604,6 +7604,7 @@
     "admin.pu.pace_main": "Nhịp 30 ngày qua :n từ, chủ yếu cho :kind.",
     "admin.pu.upgrade": "Nâng gói",
     "admin.pu.upgrade_tip": "Nâng gói — hợp khi bạn dùng đều hằng tháng",
+    "admin.pu.ask_billing": "Nhờ người quản lý thanh toán của website nâng gói hoặc mua thêm từ AI.",
     "admin.pu.uses": "Bạn đã dùng vào việc gì — 30 ngày qua",
     "admin.pu.uses_name": "Bạn đã dùng vào việc gì",
     "admin.pu.uses_total": ":n từ AI",

@@ -9,6 +9,7 @@ use App\Modules\Billing\Actions\RequestAiTopup;
 use App\Modules\Billing\Support\AiTopupKind;
 use App\Modules\Billing\Support\AiTopupRequests;
 use App\Modules\Billing\Support\AiTopupStatus;
+use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
@@ -26,8 +27,9 @@ use Throwable;
  * «Mua thêm dung lượng» on «Gói & mức dùng» while a website cannot pay online: the card and the dialog «Liên hệ để
  * mua thêm», where a member asks the platform for more AI words.
  *
- * settings.manage on every request. The card is drawn only for the website's own people (AiTopupRequests), and what
- * was asked before is read once the dialog is open. While a request is open the dialog shows it and sends none.
+ * settings.manage on every request. The card is drawn, the dialog opened and a request sent only for the website's
+ * own people (AiTopupRequests) who handle its billing (CustomerBillingPolicy), and what was asked before is read once
+ * the dialog is open. While a request is open the dialog shows it and sends none.
  *
  * @phpstan-import-type OwnAiTopup from AiTopupRequests
  */
@@ -124,9 +126,15 @@ final class MoreAiWords extends Component
         return [$open, $before];
     }
 
-    /** Not platform staff without a role on the website, whom the gate may let through. */
+    /**
+     * Who handles the website's billing: more words are paid for. Not platform staff without a role on the
+     * website, whom the gate may let through.
+     */
     private function mayAsk(): bool
     {
+        if (! Gate::allows('view', CustomerBilling::class)) {
+            return false;
+        }
         try {
             app(AiTopupRequests::class)->authorize($this->member());
 

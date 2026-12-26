@@ -7604,6 +7604,7 @@
     "admin.pu.pace_main": "過去30日間の使用は:n語、主に:kindです。",
     "admin.pu.upgrade": "プランを上げる",
     "admin.pu.upgrade_tip": "プランを上げる — 毎月安定して使う場合に向いています",
+    "admin.pu.ask_billing": "プランを上げる、またはAI語数を追加購入するには、ウェブサイトの支払い担当者に依頼してください。",
     "admin.pu.uses": "何に使ったか — 過去30日間",
     "admin.pu.uses_name": "何に使ったか",
     "admin.pu.uses_total": "AI語 :n語",
