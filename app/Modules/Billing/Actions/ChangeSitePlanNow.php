@@ -75,7 +75,7 @@ use Throwable;
  * between the first read and the lock); custom_plan_missing; bought_foreign (the website holds a value of a
  * key that holds only what the customer pays for, written by hand: nothing is written until staff move it,
  * billing:move-gift-languages); not_applied (the transaction was rolled back, nothing written: try again);
- * QuoteRefused for what the catalog does not sell.
+ * QuoteRefused for what the catalog does not sell; a plan sold by quote only is given here.
  */
 final readonly class ChangeSitePlanNow
 {
@@ -294,7 +294,7 @@ final readonly class ChangeSitePlanNow
         if (isset($to['plan'])) {
             $planCode = $to['plan'];
 
-            return fn (): Quote => $this->plans->plan($planCode, $running['cycle'], $locale);
+            return fn (): Quote => $this->plans->plan($planCode, $running['cycle'], $locale, byStaff: true);
         }
 
         throw new QuoteRefused(QuoteRefused::INVALID, ['field' => 'to']);

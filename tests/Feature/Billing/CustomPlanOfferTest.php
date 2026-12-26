@@ -99,13 +99,14 @@ it('starts from no ready plan whose features cannot be bought as they are', func
     'one that needs several pages, on one' => ['plan.lpk', fn ($admin) => $admin->table('billing_plan_items')->insert(['plan_item_id' => cpoItem('plan.lpk'), 'feature_item_id' => cpoItem('feature.news'), 'qty' => 1])],
 ]);
 
-it('neither offers nor sells a plan sold by quote only, and says so of what is exactly that plan', function (): void {
+it('neither offers nor sells a plan sold by quote only, and prices what is exactly that plan by its features', function (): void {
     cpoCatalog(fn ($admin) => $admin->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]));
     $offer = cpoOffer();
 
     expect($offer->quote(CPO_CHOICE)['tip'])->toBeNull()
         ->and($offer->startFrom('plan.biz'))->toBeNull()
-        ->and($offer->quote([...CPO_CHOICE, 'feature.proj' => 1]))->toBe(['refusal' => __('billing.quote.refusal.quote_only', ['items' => 'Website doanh nghiệp, tổ chức']), 'figures' => null, 'tip' => null]);
+        ->and($offer->quote([...CPO_CHOICE, 'feature.proj' => 1]))->toMatchArray(['refusal' => null, 'tip' => null])
+        ->and($offer->quote([...CPO_CHOICE, 'feature.proj' => 1])['figures'])->toMatchArray(['price' => 389_000, 'tasks' => 3, 'step_bp' => 800, 'exact' => null, 'via' => null]);
 });
 
 it('points to a plan by what is paid with tax', function (int $rate, bool $told): void {
@@ -148,6 +149,61 @@ it('promises no step that two dear features together would be refused at', funct
         ->and($offer->quote($choice)['figures']['next'])->toBeNull();
 });
 
+it('promises no step that completing a ready plan would be refused at', function (): void {
+    $choice = ['feature.intro' => 1, 'feature.news' => 1, 'feature.prod' => 1, 'feature.flow' => 1];
+    expect(cpoOffer()->quote($choice)['figures']['next'])->toBe(['tasks' => 5, 'bp' => 1200]);
+    DB::connection('pgsql_admin')->table('billing_item_costs')->insert(['item_id' => cpoItem('feature.flow'),
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'cost_vnd' => 239_400]);
+
+    expect(cpoOffer()->quote([...$choice, 'feature.svc' => 1, 'feature.proj' => 1])['refusal'])->not->toBeNull()
+        ->and(cpoOffer()->quote($choice)['figures']['next'])->toBeNull();
+});
+
+it('calls a ready plan the best price only while its features cost no less without it', function (): void {
+    $biz = [...CPO_CHOICE, 'feature.proj' => 1];
+    expect(cpoOffer()->quote($biz)['figures'])->toMatchArray(['price' => 299_000, 'best' => true]);
+    DB::connection('pgsql_admin')->table('billing_item_prices')->insert(['item_id' => cpoItem('plan.biz'),
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 420_000, 'yearly_months' => 10, 'apply_to' => 'renewal']);
+
+    expect(cpoOffer()->quote($biz)['figures'])->toMatchArray(['price' => 420_000, 'best' => false])
+        // nor is the next step's percent promised to who would complete that plan
+        ->and(cpoOffer()->quote(CPO_CHOICE)['figures']['next'])->toBeNull();
+});
+
+it('calls no ready plan the best price while more costs less, in a larger plan or joined with another', function (array $holds, bool $docsAlone, int $biz, int $ind): void {
+    $choice = [...CPO_CHOICE, 'feature.proj' => 1];
+    cpoCatalog(function ($admin) use ($holds, $docsAlone, $biz, $ind): void {
+        $admin->table('plans')->where('key', 'ind')->update(['is_active' => true]);
+        $admin->table('billing_items')->where('code', 'plan.ind')->update(['is_sold' => true, 'is_coming_soon' => false]);
+        $admin->table('billing_plan_items')->where('plan_item_id', cpoItem('plan.ind'))->delete();
+        foreach ($holds as $feature) {
+            $admin->table('billing_plan_items')->insert(['plan_item_id' => cpoItem('plan.ind'), 'feature_item_id' => cpoItem('feature.'.$feature), 'qty' => 1]);
+        }
+        $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.ind'))->update(['price_vnd' => $ind]);
+        $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.biz'))->update(['price_vnd' => $biz]);
+        $admin->table('billing_items')->where('code', 'feature.docs')->update(['is_sold' => $docsAlone]);
+    });
+
+    expect(cpoOffer()->quote($choice)['figures'])->toMatchArray(['price' => $biz, 'best' => false]);
+})->with([
+    'a larger plan' => [['intro', 'news', 'svc', 'proj', 'docs'], true, 299_000, 289_000],
+    'a larger plan sold only whole' => [['intro', 'news', 'svc', 'proj', 'docs'], false, 299_000, 289_000],
+    'joined with a plan that lacks one of them' => [['intro', 'news', 'svc', 'docs'], true, 379_000, 289_000],
+]);
+
+it('calls a ready plan the best price only by what is paid with tax too', function (): void {
+    // one by one 389 000, taxed at nothing; the plan 379 000 before its own tax
+    cpoCatalog(function ($admin): void {
+        $admin->table('billing_item_prices')->update(['vat_rate_bp' => 0]);
+        $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.biz'))->update(['price_vnd' => 379_000]);
+    });
+    $choice = [...CPO_CHOICE, 'feature.proj' => 1];
+    expect(cpoOffer()->quote($choice)['figures'])->toMatchArray(['price' => 379_000, 'best' => true]);
+    cpoCatalog(fn ($admin) => $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.biz'))->update(['vat_rate_bp' => 1_000]));
+
+    expect(cpoOffer()->quote($choice)['figures'])->toMatchArray(['price' => 379_000, 'best' => false]);
+});
+
 it('knows every base of one page', function (): void {
     cpoCatalog(fn ($admin) => $admin->table('billing_item_grants')->where(['item_id' => cpoItem('feature.intro'), 'feature_key' => 'site.pages_max'])->update(['value' => '1']));
     $offer = cpoOffer();
@@ -174,7 +230,7 @@ it('names a feature by its short name when it refuses it', function (): void {
 it('tells the price beside the features one by one, the step reached and the next', function (): void {
     expect(cpoOffer()->quote(CPO_CHOICE)['figures'])->toBe([
         'price' => 349_000, 'retail' => 377_000, 'saved' => 28_000, 'tasks' => 2, 'step_bp' => 500, 'next' => ['tasks' => 3, 'bp' => 800],
-        'exact' => null, 'via' => null,
+        'exact' => null, 'best' => false, 'via' => null,
     ]);
 });
 

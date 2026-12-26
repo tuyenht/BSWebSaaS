@@ -319,6 +319,27 @@ it('lets staff set the next period by hand, any plan, with a reason in the Audit
         ->and((int) DB::table('audit_logs')->where('action', 'billing.subscription.next_set')->value('actor_id'))->toBe($staff->id);
 });
 
+it('prices what is left of a custom plan without the ready plan it went through, once that is sold by quote only', function (): void {
+    $staff = nxpStaff();
+    $biz = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1];
+    nxpBuyCustom($staff, [...$biz, 'feature.jobs' => 1]);
+    DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);
+
+    $next = app(SchedulePlanChange::class)->byHand($staff, NXP_SITE, ['features' => $biz], 'Khách bỏ tuyển dụng');
+
+    expect($next->itemId)->not->toBe(nxpItem('plan.biz'))->and($next->lines)->toHaveCount(4);
+});
+
+it('sets a plan sold by quote only for the next period by hand alone', function (): void {
+    nxpRunning('plan.ind');
+    DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);
+    DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    $schedule = app(SchedulePlanChange::class);
+
+    expect(fn () => $schedule->plan(blockLibraryUser(1, 'owner'), NXP_SITE, 'plan.biz'))->toThrow(QuoteRefused::class, QuoteRefused::NOT_ON_SALE)
+        ->and($schedule->byHand(nxpStaff(), NXP_SITE, ['plan' => 'plan.biz'], 'Theo báo giá đã chốt')->itemId)->toBe(nxpItem('plan.biz'));
+});
+
 it('lets a member who may pay set the next period while checkout is switched on, never a stranger, an editor, nor in a support session, and staff only by hand', function (): void {
     nxpRunning('plan.biz');
     DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);

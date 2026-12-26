@@ -31,8 +31,6 @@ final readonly class PaidWebsitePrice
         try {
             if ($composition !== []) {
                 CustomPlanOffer::read(app()->getLocale())->assertSold($composition);
-            } else {
-                CustomPlanOffer::assertOnline($planCode);
             }
             $quote = $composition === [] ? $this->plans->plan($planCode, $cycle) : $this->plans->composition($composition, null, $cycle);
             $this->checkout->assertPayable(OpenCheckout::shown($quote, $shownVnd));

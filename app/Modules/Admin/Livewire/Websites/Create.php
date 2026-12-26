@@ -153,6 +153,10 @@ final class Create extends Component
     #[Locked]
     public bool $own = false;
 
+    /** The code of the ready plan whose features were ticked last as they are: what a plan of the customer's own starts from. */
+    #[Locked]
+    public string $startedFrom = '';
+
     /** A plan was on sale when the plans were last read: the first step, which shows none, does not read them again. */
     #[Locked]
     public bool $plansOpen = false;
@@ -719,7 +723,8 @@ final class Create extends Component
     private function settle(CustomPlanOffer $offer): ?array
     {
         $cards = $this->cards() ?: [];
-        $start = $offer->startFrom(NewWebsitePlans::chosen($cards, self::text($this->planCode))['code'] ?? '');
+        $from = NewWebsitePlans::chosen($cards, self::text($this->planCode))['code'] ?? '';
+        $start = $offer->startFrom($from);
         // a plan sold only whole offers nothing to tick
         $changed = $this->own && ($start !== null || ! $this->ticked);
         $ticked = $changed ? NewWebsiteCustom::shaped($offer, $this->choice) : [];
@@ -734,7 +739,8 @@ final class Create extends Component
                     $this->dispatch('nw-reveal');
                 }
                 $this->planCode = $card['code'];
-                $start = $offer->startFrom($card['code']);
+                $from = $card['code'];
+                $start = $offer->startFrom($from);
                 $features = [];
             } elseif ($start !== null && $features == NewWebsiteCustom::shaped($offer, NewWebsiteCustom::keyed($offer, $start))) {
                 $features = [];
@@ -748,6 +754,8 @@ final class Create extends Component
         }
         $this->choice = NewWebsiteCustom::keyed($offer, $features === [] ? $start ?? [] : $features);
         if ($features === []) {
+            $this->startedFrom = $start === null ? '' : $from;
+
             return null;
         }
         $this->own = true;
@@ -782,23 +790,31 @@ final class Create extends Component
                 if ($features === []) {
                     return app(QuoteSiteComposition::class)->plan($code, $cycle, app()->getLocale());
                 }
-                $offer = $this->offer();
-                if ($offer === false) {
-                    return null;
-                }
-                $figures = $offer->quote($features)['figures'];
-                if ($figures === null) {
-                    $refused = PaidWebsiteRefused::COMPOSITION;
+                $reads = 0;
+                do {
+                    $offer = $this->offer();
+                    if ($offer === false) {
+                        return null;
+                    }
+                    $figures = $offer->quote($features)['figures'];
+                    if ($figures === null) {
+                        $refused = PaidWebsiteRefused::COMPOSITION;
 
+                        return null;
+                    }
+                    $quote = app(QuoteSiteComposition::class)->composition($features, null, $cycle, app()->getLocale());
+                    $agree = $quote->totals['net'] === $figures['price'];
+                    if (! $agree) {
+                        $this->offer = null;   // the price list changed between the two reads
+                    }
+                } while (! $agree && ++$reads < 2);
+                if (! $agree) {
                     return null;
-                }
-                $quote = app(QuoteSiteComposition::class)->composition($features, null, $cycle, app()->getLocale());
-                if ($quote->totals['net'] !== $figures['price']) {
-                    return null;   // the price list changed between the two reads
                 }
                 if ($figures['exact'] === null) {
                     $name = $offer->name;
-                    $from = NewWebsitePlans::chosen($this->cards() ?: [], self::text($this->planCode));
+                    // on sale no more: the choice stands, and names no other plan in its place
+                    $from = array_find($this->cards() ?: [], fn (array $card): bool => ! $card['soon'] && $card['code'] === $this->startedFrom);
                     $lines = NewWebsiteCustom::lines($quote, $figures, $name ?? '', $from['name'] ?? '');
                 }
 

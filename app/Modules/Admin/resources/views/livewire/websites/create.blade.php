@@ -73,8 +73,8 @@
         </div>
     @elseif ($mode === 'over')
         @if ($end === 'paid' && $opens)
-            {{-- paying opens a paused website a moment later: the link to it comes then --}}
-            @include('admin::livewire.websites.partials.ask', ['every' => 30000])
+            {{-- paying opens a paused website a moment later: the link to it comes then; one still paused after ten minutes is paused for another reason --}}
+            @include('admin::livewire.websites.partials.ask', ['every' => 30000, 'most' => 20])
         @endif
         <x-bs-admin::state-card state="empty" icon="ri-check" align="start" :title="__($end === '' ? 'admin.nw.over_title' : 'admin.nw.'.$end.'_title')" tabindex="-1" data-nw-focus data-nw-end="{{ $end }}">
             <p>{{ __($end === '' ? 'admin.nw.over_text' : 'admin.nw.'.$end.'_text', ['name' => $name]) }}</p>

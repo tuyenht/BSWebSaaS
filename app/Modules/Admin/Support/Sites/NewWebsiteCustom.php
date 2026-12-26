@@ -124,11 +124,12 @@ final readonly class NewWebsiteCustom
      * one by one.
      *
      * @param  Figures  $figures  of the same features at the same price
+     * @param  string  $planName  the ready plan it was started from; empty when that is on sale no more
      * @return list<array{0: string, 1: string}>
      */
     public static function lines(Quote $quote, array $figures, string $name, string $planName): array
     {
-        $lines = [[self::t('own_from', ['name' => $name, 'plan' => $planName]), '']];
+        $lines = [[$planName === '' ? $name : self::t('own_from', ['name' => $name, 'plan' => $planName]), '']];
         foreach ($quote->lines as $line) {
             $quantity = $line->line->quantity;
             $lines[] = [QuoteCatalog::short($line->line->label).($quantity > 1 ? ' × '.$quantity : ''), OrderText::vnd($line->line->unitPriceVnd * $quantity - $line->tierSavingVnd)];
@@ -200,7 +201,7 @@ final readonly class NewWebsiteCustom
     private static function hint(array $figures): string
     {
         if ($figures['exact'] !== null) {
-            return self::t('own_hint_plan', ['plan' => $figures['exact']['name']]);
+            return self::t($figures['best'] ? 'own_hint_plan' : 'own_hint_plan_only', ['plan' => $figures['exact']['name']]);
         }
         $rate = OrderText::rate($figures['step_bp']);
         $words = [];

@@ -137,7 +137,7 @@ function pwBuyer(array $with = []): array
 function pwWebsite(array $with = []): PaidWebsite
 {
     return new PaidWebsite(...['name' => 'Chi nhánh Đà Nẵng', 'hostname' => PW_HOST, 'locale' => 'vi', 'planCode' => 'plan.biz',
-        'cycle' => 'monthly', 'shownVnd' => pwTotal(), 'buyer' => pwBuyer(), ...$with]);
+        'cycle' => 'monthly', 'shownVnd' => $with['shownVnd'] ?? pwTotal(), 'buyer' => pwBuyer(), ...$with]);
 }
 
 /** @param  array<string, mixed>  $with */
@@ -376,7 +376,7 @@ describe('the press', function (): void {
         $total = pwTotal();
 
         DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);
-        expect(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::PLAN_NOT_ON_SALE);
+        expect(pwRefusal($this->owner, ['shownVnd' => $total]))->toBe(PaidWebsiteRefused::PLAN_NOT_ON_SALE);
         DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => false]);
 
         expect(pwRefusal($this->owner, ['planCode' => 'plan.ind']))->toBe(PaidWebsiteRefused::PLAN_NOT_ON_SALE)
@@ -927,6 +927,22 @@ describe('the job', function (): void {
 
         expect(pwRead($this->owner, $run)?->order)->toBe($order);
         pwExpectOneOfEach($order);
+    });
+
+    it('opens no order for a plan that turned to be sold by quote only while its website was being made', function (): void {
+        $run = pwPress($this->owner)->ulid;
+        $turned = false;
+        DB::listen(function ($query) use (&$turned): void {
+            if (! $turned && str_contains($query->sql, 'insert into "sites"')) {
+                $turned = true;
+                DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);
+            }
+        });
+        pwWork(pwJob($run));
+
+        expect($turned)->toBeTrue()
+            ->and(app(PaidWebsiteRuns::class)->find($run)['reason'] ?? null)->toBe(PaidWebsiteRefused::PLAN_NOT_ON_SALE)
+            ->and(DB::table('billing_checkouts')->count())->toBe(0);
     });
 
     it('asks again whether the one who pressed may still order', function (Closure $change, string $reason): void {
