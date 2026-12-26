@@ -28,7 +28,7 @@
                             $remove = __('admin.pricing_td_remove', ['unit' => $unit, 'n' => $row['from'] ?? $i + 1]);
                         @endphp
                         <li wire:key="gb-td-{{ $tdKey }}-{{ $i }}" class="flex flex-wrap items-start gap-x-3.5 gap-y-2 rounded-md border border-border px-3 py-2.5">
-                            <div class="flex min-w-0 flex-[1_1_9.375rem] flex-col gap-1.5">
+                            <div class="flex min-w-0 flex-[1_1_9.375rem] flex-col gap-1.5 max-[599.98px]:basis-full">
                                 <label for="gb-td-f{{ $i }}" class="text-body font-medium text-text-strong">{{ __('admin.pricing_td_row_from', ['unit' => $unit]) }}</label>
                                 <input id="gb-td-f{{ $i }}" type="text" inputmode="numeric" wire:model.live.blur="tdRows.{{ $i }}.from" aria-invalid="{{ $fromErr !== '' ? 'true' : 'false' }}"
                                     @if ($fromErr !== '') aria-describedby="gb-td-fe{{ $i }}" @endif class="field {{ $input }} max-w-24 text-right tabular-nums">

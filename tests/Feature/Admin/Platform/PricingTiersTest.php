@@ -250,6 +250,7 @@ it('says what is wrong at the field, keeps the dialog open and puts the cursor i
     'no unit' => ['from', '', 'Nhập số lớn hơn bậc trên (2).'],
     'a unit out of range' => ['from', '1000001', 'Số quá lớn: tối đa 1.000.000.'],
     'no price' => ['vnd', '', 'Nhập giá, ví dụ 149000.'],
+    'a price of 0' => ['vnd', '0', 'Nhập giá, ví dụ 149000.'],
     'a decimal' => ['vnd', '99000,5', 'Nhập số tiền nguyên, ví dụ 1.200.000'],
     'not a whole thousand' => ['vnd', '99500', 'Giá cần tròn tới 1.000 ₫, ví dụ 149000.'],
     'above the unit price' => ['vnd', '200000', 'Không cao hơn giá lẻ 199.000 ₫.'],
@@ -292,6 +293,9 @@ it('takes no forged feature, row, count or value', function (): void {
     $page()->call('openTiers', PRT_LANG)->set('tdRows.0.vnd', ['99000'])->assertForbidden();
     $page()->call('openTiers', PRT_LANG)->set('tdRows.0.vnd', 99000)->assertForbidden();
     $page()->call('openTiers', PRT_LANG)->set('tdRows.1.vnd', '99000')->assertForbidden();
+    // the value Livewire reads as «take this key away»
+    $page()->call('openTiers', PRT_LANG)->set('tdRows.0.vnd', '__rm__')->assertForbidden();
+    $page()->set('featPrice.'.PRT_KEY, '__rm__')->assertForbidden();
     $page()->call('openTiers', PRT_LANG)->set('tdRows.0.other', '1')->assertForbidden();
     $page()->call('openTiers', PRT_LANG)->set('tdRows', array_fill(0, 9, ['from' => '2', 'vnd' => '1000']))->assertForbidden();
     foreach (['featTiers' => [], 'tdKey' => 'feature:ptnews', 'tdTried' => true, 'ftFail' => []] as $property => $value) {
@@ -337,7 +341,48 @@ it('checks applied tiers again at the save, against the price and the floor as t
     // the cost went up after «Áp dụng»
     DB::connection('pgsql_admin')->table('billing_item_costs')->insert(['item_id' => prTierItemId(PRT_LANG), 'effective_from' => now()->subMinute(), 'cost_vnd' => 60000]);
     $page->call('save')->assertSet('toast', __('admin.pricing_block_feats', ['n' => 1]));
+    // the price alone is right, so the row says that its tiers are not, and the dialog opens on the one
+    expect(prTierRow($page))->toContain(__('admin.pricing_err_tiers'));
+    $page->call('openTiers', PRT_LANG)->assertSet('tdTried', true)->assertDispatched('gb-td-focus', id: 'gb-td-v0')->assertSee('Không thấp hơn giá sàn 60.000 ₫.');
     expect(prTierRows())->toHaveCount(1);
+});
+
+it('refuses tiers set against a price a colleague changed meanwhile, also once the page has read again', function (): void {
+    $staff = prTierStaff();
+    prTierFeature($staff);
+    $page = prTierPage($staff)->call('openTiers', PRT_LANG)->set('tdRows.0.vnd', '129000')->call('applyTiers');
+    app(SchedulePrice::class)->handle($staff, PRT_LANG, ['price_vnd' => 180000]);
+
+    $page->call('save')->assertSet('toast', __('admin.pricing_err_conflict', ['list' => 'Thêm ngôn ngữ']));
+    $page->call('retry')->assertSet('featPrice.'.PRT_KEY, '199000')->assertSet('featTiers.'.PRT_KEY, [['from' => 2, 'vnd' => 129000]])
+        ->call('save')->assertSet('toast', __('admin.pricing_err_conflict', ['list' => 'Thêm ngôn ngữ']));
+    expect(prTierRows())->toHaveCount(2);
+
+    // the way out the message names: the new price is shown, and the tiers are set against it
+    $page->call('resetChanges')->assertSet('featPrice.'.PRT_KEY, '180000')
+        ->call('openTiers', PRT_LANG)->set('tdRows.0.vnd', '129000')->call('applyTiers')->call('save')
+        ->assertSet('toast', __('admin.pricing_toast_saved'));
+    expect(prTierRows()[2])->toBe([180000, [[2, 129000]]]);
+});
+
+it('refuses a price below a tier a colleague set meanwhile, and keeps a tier it is not below', function (int $tier, bool $clash): void {
+    $staff = prTierStaff();
+    prTierFeature($staff);
+    $page = prTierPage($staff)->set('featPrice.'.PRT_KEY, '150000');
+    app(SchedulePrice::class)->handle($staff, PRT_LANG, ['price_vnd' => 199000, 'tiers' => [[2, $tier]]]);
+
+    $page->call('save')->assertSet('toast', $clash ? __('admin.pricing_err_conflict', ['list' => 'Thêm ngôn ngữ']) : __('admin.pricing_toast_saved'));
+    expect(array_slice(prTierRows(), 2))->toBe($clash ? [] : [[150000, [[2, $tier]]]]);
+})->with(['below it' => [180000, true], 'not below it' => [139000, false]]);
+
+it('says nothing when «Áp dụng» changes nothing, and counts a feature with tiers and no unit word in units', function (): void {
+    $staff = prTierStaff();
+    prTierFeature($staff);
+    prTierFeature($staff, [[2, 49000]], 99000, 'feature.ptnews', 'Tin tức');
+
+    prTierPage($staff)->call('openTiers', PRT_LANG)->call('applyTiers')
+        ->assertSet('tdOpen', false)->assertSet('toast', '')->assertSeeHtml('data-unsaved-count="0"')
+        ->call('openTiers', 'feature.ptnews')->assertSee('Từ đơn vị thứ');
 });
 
 it('says on the feature that a dearer tier needs notice to its customers, and writes nothing of the save', function (): void {
