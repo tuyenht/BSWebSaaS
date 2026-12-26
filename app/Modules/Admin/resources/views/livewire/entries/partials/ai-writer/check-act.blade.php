@@ -43,9 +43,9 @@
             @include('admin::livewire.entries.partials.ai-writer.check-change', ['open' => false])
         @endforeach
         @if ($made !== [])
-            <x-bs-admin::button variant="outline" color="neutral" size="sm" class="self-start" wire:click="undoFix('{{ $one['work'] }}', drawnCheck())" wire:loading.attr="disabled" wire:target="fix,tidy,undoFix,useFix" :disabled="$busyFix !== ''"><x-bs-admin::icon name="ri-arrow-go-back" :class="$sm" /><span>{{ __('entries.upgrade_ai.give_back') }}<span class="sr-only">: {{ $one['label'] }}</span></span></x-bs-admin::button>
+            <x-bs-admin::button variant="outline" color="neutral" size="sm" class="self-start" wire:key="aw-undo-{{ $one['key'] }}" wire:click="undoFix('{{ $one['work'] }}', drawnCheck())" wire:loading.attr="disabled" wire:target="fix,tidy,undoFix,useFix" :disabled="$busyFix !== ''"><x-bs-admin::icon name="ri-arrow-go-back" :class="$sm" /><span>{{ __('entries.upgrade_ai.give_back') }}<span class="sr-only">: {{ $one['label'] }}</span></span></x-bs-admin::button>
         @else
-            <x-bs-admin::button variant="outline" color="neutral" size="sm" class="self-start" wire:click="useFix('{{ $one['work'] }}', drawnCheck())" wire:loading.attr="disabled" wire:target="fix,tidy,undoFix,useFix" :disabled="$busyFix !== ''"><x-bs-admin::icon name="ri-check" :class="$sm" /><span>{{ __('entries.upgrade_ai.keep') }}<span class="sr-only">: {{ $one['label'] }}</span></span></x-bs-admin::button>
+            <x-bs-admin::button variant="outline" color="neutral" size="sm" class="self-start" wire:key="aw-use-{{ $one['key'] }}" wire:click="useFix('{{ $one['work'] }}', drawnCheck())" wire:loading.attr="disabled" wire:target="fix,tidy,undoFix,useFix" :disabled="$busyFix !== ''"><x-bs-admin::icon name="ri-check" :class="$sm" /><span>{{ __('entries.upgrade_ai.keep') }}<span class="sr-only">: {{ $one['label'] }}</span></span></x-bs-admin::button>
         @endif
     </div>
 @endif

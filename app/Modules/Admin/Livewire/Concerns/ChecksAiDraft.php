@@ -26,7 +26,8 @@ use Livewire\Attributes\Reactive;
  * «Kiểm định». What is checked, what a fix costs and who may start one is AiDraftCheck's; AiTextRuns keeps the runs.
  *
  *  - Words are spent by a press only, at the price drawn beside it. A press names $checked['mark'], which stands for
- *    the draft, the run and every price as they were drawn: at any other mark nothing starts.
+ *    the draft, its text, the run and every price as they were drawn: at any other mark, or over a draft that moved on
+ *    since, nothing starts.
  *  - A text of a run is paid for when it comes in, and reaches the draft only by bring(): as the draft is opened,
  *    when a run rests, after a stop and again once its last part has landed, and before anything goes into the post.
  *    A text that could not go in stays on the screen.
@@ -46,10 +47,10 @@ trait ChecksAiDraft
     public array $page = [];
 
     /**
-     * What was last drawn of the checks. busy: '' · run · coming; asking: the free question waits for its answer; saw and
+     * What was last drawn of the checks. print: the text they are of; busy: '' · run · coming; asking: the free question waits for its answer; saw and
      * reading: the runs' states, handed back as they came; prices: what may be started, by name.
      *
-     * @var array{mark: string, run: int, busy: string, asking: bool, saw: array<string, mixed>|null, reading: array<string, mixed>|null, prices: array<string, array{keys: list<string>, most: int}>}|null
+     * @var array{mark: string, run: int, print: string, busy: string, asking: bool, saw: array<string, mixed>|null, reading: array<string, mixed>|null, prices: array<string, array{keys: list<string>, most: int}>}|null
      */
     #[Locked]
     public ?array $checked = null;
@@ -121,7 +122,7 @@ trait ChecksAiDraft
 
             return;
         }
-        $answer = $this->checks()->start($this->user(), $this->seen['ulid'], $price['keys'], $price['most'], $checked['saw']);
+        $answer = $this->checks()->start($this->user(), $this->seen['ulid'], $price['keys'], $price['most'], $checked['print'], $checked['saw']);
         $this->forgetCheck();
         if ($answer['ok']) {
             $this->leftOut = [];
@@ -292,7 +293,12 @@ trait ChecksAiDraft
             return;
         }
         $this->polled = $polled;
+        $wasBusy = ($this->checked['busy'] ?? '') !== '';
         $this->bring();
+        $fixes = $this->checkView()['fixes'] ?? null;
+        if ($wasBusy && ($fixes === null || (! $fixes['coming'] && ! self::isRunning($fixes['status'])))) {
+            $this->say('');   // «not while AI is fixing» no longer holds
+        }
     }
 
     /** The draft anew after its texts changed here; the person stays at their step. */
@@ -374,7 +380,7 @@ trait ChecksAiDraft
             default => '',
         };
         $checked = [
-            'run' => $view['run'], 'busy' => $busy, 'asking' => ($view['reading']['state'] ?? '') === 'looking',
+            'run' => $view['run'], 'print' => $view['print'], 'busy' => $busy, 'asking' => ($view['reading']['state'] ?? '') === 'looking',
             'saw' => $fixes['saw'] ?? null, 'reading' => $view['reading']['saw'] ?? null, 'prices' => $prices,
         ];
         $this->checked = ['mark' => md5((string) json_encode([$this->seen, $checked])), ...$checked];
@@ -389,7 +395,8 @@ trait ChecksAiDraft
             'whyWaiting' => $this->unapplied === '' ? '' : AiDraftCheck::sentence($this->unapplied),
             'whyLeft' => $this->leftOut,
             'whyUnasked' => $this->unasked === '' ? '' : AiDraftCheck::sentence($this->unasked),
-            'undoable' => $changes->contains(static fn (array $change): bool => $change['stands']),
+            // the next run takes the place of this one: its texts, used or not, are gone then
+            'endsRun' => $changes->isNotEmpty(),
             'afterPublish' => $this->step === 'check' ? $this->afterPublish() : [],
         ];
     }

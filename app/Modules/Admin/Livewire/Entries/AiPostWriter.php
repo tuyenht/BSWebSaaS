@@ -291,7 +291,8 @@ class AiPostWriter extends Component
             $this->isActive(), is_string($main) && $main !== $this->mainAct() => null,
             $this->isShown($at) => match ($this->mainAct()) {
                 'check' => $this->openCheck($at),
-                'close' => $this->shut(),
+                // while a fix runs, closing is asked about first, as at the button
+                'close' => ($this->checked['busy'] ?? '') === '' ? $this->shut() : $this->ask = 'close',
                 default => $this->insert(),
             },
             default => $this->say(AiPostDrafts::sentence(AiPostDrafts::parted(is_array($at) ? $at : null, $this->seen))),

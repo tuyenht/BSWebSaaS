@@ -27,7 +27,7 @@
     <div class="flex min-w-0 flex-[1_1_13.75rem] flex-col gap-0.5">
         <h3 id="aw-l-score" class="m-0 text-body font-semibold text-text-strong">{{ $head }}</h3>
         <span class="text-caption text-text-muted">{{ $t($check['low'] > 0 ? 'sub_low' : 'sub_ok') }}</span>
-        @if ($undoable && $busyFix === '')<span class="text-caption text-text-muted">{{ $t('undo_ends') }}</span>@endif
+        @if ($endsRun && $busyFix === '')<span class="text-caption text-text-muted">{{ $t('undo_ends') }}</span>@endif
     </div>
     @if ($fixes > 0)
         <x-bs-admin::button variant="soft" class="max-w-full !whitespace-normal" wire:click="fix('all', drawnCheck())" wire:loading.attr="disabled" wire:target="fix,tidy,undoFix,useFix" :disabled="$busyFix !== ''" data-aw-fix="all"><x-bs-admin::icon name="ri-sparkling-2" :class="$sm" /><span>{{ trans_choice('entries.ai_check.all', $fixes, ['n' => $fixes, 'price' => AiSeoRun::number($check['all']['most'])]) }}</span></x-bs-admin::button>

@@ -284,9 +284,9 @@ test('the main key presses the button of this kind, and names the button it was 
     assert.match(root, /\$wire\.seoOnly \? \$root\.querySelector\('\[data-aw-seo-main\]'\)\?\.click\(\) : \$wire\.runStep\(drawn\(\), \$root\.querySelector\('\[data-aw-main\]'\)\?\.dataset\.awMain \?\? null\)/);
 });
 
-test('closing asks about texts nobody put in, and not when the page holds them', (t) => {
+test('closing asks about texts nobody put in, not when the page holds them, and always while a fix runs', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    for (const [state, asked] of [[{}, true], [{ inserted: ['title'] }, false], [{ inPage: true }, false], [{ step: 'outline' }, false]]) {
+    for (const [state, asked] of [[{}, true], [{ inserted: ['title'] }, false], [{ inPage: true }, false], [{ step: 'outline' }, false], [{ step: 'check', inserted: ['title'], checked: { busy: '' } }, false], [{ step: 'check', inserted: ['title'], checked: { busy: 'run' } }, true]]) {
         const { $wire, data } = panel();
         Object.assign($wire, { step: 'draft', asks: false, inserted: [], inPage: false, ask: '', ...state });
         assert.equal(data.leaving(), asked);

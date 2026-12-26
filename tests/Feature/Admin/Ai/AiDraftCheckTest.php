@@ -184,7 +184,7 @@ function adckStart(User $user, AiPostDraft $draft, ?array $keys = null, ?int $mo
 {
     $view = adckView($user, $draft);
 
-    return adckOn(fn (AiDraftCheck $c): array => $c->start($user, $draft->ulid, $keys ?? $view['all']['keys'], $most ?? $view['all']['most'], $view['fixes']['saw'] ?? null));
+    return adckOn(fn (AiDraftCheck $c): array => $c->start($user, $draft->ulid, $keys ?? $view['all']['keys'], $most ?? $view['all']['most'], $view['print'], $view['fixes']['saw'] ?? null));
 }
 
 function adckApply(User $user, AiPostDraft $draft, ?string $key = null): array
@@ -394,6 +394,7 @@ it('starts once for a double press, and never at another price than the one show
     $most = adckView($this->user, $draft)['all']['most'];
     expect(adckStart($this->user, $draft, most: $most - 1)['code'])->toBe('price')
         ->and(adckStart($this->user, $draft, ['rhythm'])['code'])->toBe('changed')
+        ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, ['short_sentences'], $most, 'of-another-text'))['code'])->toBe('changed')
         ->and(adckStart($this->user, $draft)['ok'])->toBeTrue()
         ->and(adckStart($this->user, $draft)['code'])->toBe('one');
     adckWork();
@@ -544,7 +545,7 @@ it('starts no fix, and goes on with none, while a row is being written', functio
     $draft = adckDraft($this->user);
     $most = adckView($this->user, $draft)['all']['most'];
     expect(adckPress($this->user, $draft, 'rewriteRow')['ok'])->toBeTrue()
-        ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, ['short_sentences'], $most))['code'])->toBe('one')
+        ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, ['short_sentences'], $most, ''))['code'])->toBe('one')
         ->and(DB::connection('pgsql_admin')->table('ai_text_runs')->count())->toBe(0);
 
     // a fix that was stopped before the row was asked for
@@ -590,7 +591,7 @@ it('starts no fix when a row began to be written after the draft was read', func
         }
     });
 
-    expect(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, $view['all']['keys'], $view['all']['most']))['code'])->toBe('changed')
+    expect(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, $view['all']['keys'], $view['all']['most'], $view['print']))['code'])->toBe('changed')
         ->and($moved)->toBeTrue()->and(DB::connection('pgsql_admin')->table('ai_text_runs')->count())->toBe(0);
 });
 
@@ -760,7 +761,7 @@ it('is one person\'s on one website, and of a finished draft alone', function ()
     $other = adckMember();
     foreach ([[$other, 1], [$this->user, 2]] as [$user, $site]) {
         expect(adckOn(fn (AiDraftCheck $c): ?array => $c->view($user, $draft->ulid), $site))->toBeNull()
-            ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($user, $draft->ulid, ['short_sentences'], 9999), $site)['code'])->toBe('gone')
+            ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($user, $draft->ulid, ['short_sentences'], 9999, ''), $site)['code'])->toBe('gone')
             ->and(adckOn(fn (AiDraftCheck $c): array => $c->ask($user, $draft->ulid), $site)['code'])->toBe('gone')
             ->and(adckOn(fn (AiDraftCheck $c): array => $c->apply($user, $draft->ulid, $saw), $site)['code'])->toBe('gone')
             ->and(adckOn(fn (AiDraftCheck $c): array => $c->undo($user, $draft->ulid, $saw, 'short_sentences'), $site)['code'])->toBe('gone')
@@ -779,12 +780,12 @@ it('asks again who may, between the start and the store and before the texts go 
         : fn () => DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $this->user->id)->delete();
     adckStart($this->user, $draft);
     adckWork();
-    $saw = adckView($this->user, $draft)['fixes']['saw'];
+    ['print' => $print, 'fixes' => ['saw' => $saw]] = adckView($this->user, $draft);
     $used = adckUsed();
     $take();
     $this->user = $this->user->fresh();
     expect(adckOn(fn (AiDraftCheck $c): array => $c->apply($this->user, $draft->ulid, $saw))['code'])->toBe($code)
-        ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, ['short_sentences'], 9999, $saw))['ok'])->toBeFalse()
+        ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, ['short_sentences'], 9999, $print, $saw))['ok'])->toBeFalse()
         ->and(adckTexts($draft)[0][1])->toBe(adckLong(35))->and(adckUsed())->toBe($used);
 })->with(['the plan' => ['plan', 'plan'], 'the right' => ['right', 'right']]);
 
@@ -866,7 +867,7 @@ it('starts nothing when the draft moved on after it was read, in a new run or, a
         }
     });
 
-    expect(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, $view['all']['keys'], $view['all']['most']))['code'])->toBe('changed')
+    expect(adckOn(fn (AiDraftCheck $c): array => $c->start($this->user, $draft->ulid, $view['all']['keys'], $view['all']['most'], $view['print']))['code'])->toBe('changed')
         ->and($moved)->toBeTrue()->and(DB::connection('pgsql_admin')->table('ai_text_runs')->count())->toBe(0);
 })->with(['a new run' => [[]], 'the words charged' => [['words_charged' => 4321]], 'the status' => [['status' => 'stopped']]]);
 
@@ -946,7 +947,7 @@ it('asks at every door who may and whether the post takes a text now', function 
     adckWork();
     adckApply($this->user, $draft);
     $view = adckView($this->user, $draft);
-    $saw = $view['fixes']['saw'];
+    ['print' => $print, 'fixes' => ['saw' => $saw]] = $view;
     $admin = DB::connection('pgsql_admin');
     match ($change) {
         'right' => $admin->table('model_has_roles')->where('model_id', $this->user->id)->delete(),
@@ -967,7 +968,7 @@ it('asks at every door who may and whether the post takes a text now', function 
 
     // the check and one's own old text stay the person's while they may edit the post; a new text needs more
     expect(adckView($user, $draft)['refusal'] ?? null)->toBe($sees ? $code : null)
-        ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($user, $draft->ulid, ['short_sentences'], 9999, $saw))['ok'])->toBeFalse()
+        ->and(adckOn(fn (AiDraftCheck $c): array => $c->start($user, $draft->ulid, ['short_sentences'], 9999, $print, $saw))['ok'])->toBeFalse()
         ->and(adckOn(fn (AiDraftCheck $c): array => $c->ask($user, $draft->ulid))['code'])->toBe($code)
         ->and(adckOn(fn (AiDraftCheck $c): array => $c->tidy($user, $draft->ulid, $view['run'], AiDraftCheck::DESCRIPTION))['code'])->toBe($code)
         ->and(adckOn(fn (AiDraftCheck $c): array => $c->apply($user, $draft->ulid, $saw))['code'])->toBe($code)

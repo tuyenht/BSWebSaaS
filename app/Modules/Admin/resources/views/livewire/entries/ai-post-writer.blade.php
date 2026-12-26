@@ -132,7 +132,8 @@
              this.$root.querySelector('#aw-topic')?.focus({ preventScroll: true });
          },
          leaving() {
-             if (! ['draft', 'check'].includes($wire.step) || $wire.seen === null || $wire.asks || $wire.inserted.length > 0 || $wire.inPage) return false;
+             if (! ['draft', 'check'].includes($wire.step) || $wire.seen === null || $wire.asks) return false;
+             if (! $wire.checked?.busy && ($wire.inserted.length > 0 || $wire.inPage)) return false;
              setTimeout(() => { $wire.ask = 'close'; });
              return true;
          },
@@ -144,7 +145,7 @@
          refocus() {
              const now = document.activeElement;
              if (! $wire.shown || $wire.ask !== '' || this.rules || (now !== document.body && ! now?.disabled)) return;
-             const near = now?.closest('[data-aw-row]')?.querySelector('button:enabled');
+             const near = now?.closest('[data-aw-row], [data-aw-line], [data-aw-criterion]')?.querySelector('button:enabled');
              (near ?? this.$root.querySelector('[aria-current=step]'))?.focus({ preventScroll: true });
          },
      }" data-ai-writer data-close="{{ __('admin.close') }}" data-lost="{{ __('entries.write_ai.seo_lost') }}"

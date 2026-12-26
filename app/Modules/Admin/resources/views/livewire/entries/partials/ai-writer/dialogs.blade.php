@@ -3,6 +3,8 @@
     $sm = 'size-(--icon-md) shrink-0';
     $fixing = ($busyFix ?? '') !== '';
     $goes = $active || $fixing;
+    // after a stop only the part under way is still written
+    $closing = match (true) { ($busyFix ?? '') === 'coming' => 'entries.ai_check.close_coming', $fixing => 'entries.ai_check.close_fixing', $active => 'entries.write_ai.close_writing', default => null };
     $names = array_map(static fn (string $part): string => (string) __('entries.write_ai.part_'.$part), $clash);
     $named = count($names) === 1 ? $names[0] : implode(', ', $names);
     $under = in_array('body', $clash, true);
@@ -31,13 +33,13 @@
     <x-slot:footer><x-bs-admin::button variant="ghost" color="neutral" x-on:click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button></x-slot:footer>
 </x-bs-admin::modal>
 <x-bs-admin::modal size="sm" compact alert describedby="aw-close-d" state="$wire.ask === 'close'" close="$wire.ask = ''" :close-label="__('entries.write_ai.close_stay')"
-                   :title="__($fixing ? 'entries.ai_check.close_fixing' : ($active ? 'entries.write_ai.close_writing' : 'entries.write_ai.close_title'))" data-aw-ask="close">
-    <p id="aw-close-d" class="m-0 text-small text-text-muted">{{ __($fixing ? 'entries.ai_check.close_fixing_text' : ($active ? 'entries.write_ai.close_writing_text' : 'entries.write_ai.close_text')) }}</p>
+                   :title="__($closing ?? 'entries.write_ai.close_title')" data-aw-ask="close">
+    <p id="aw-close-d" class="m-0 text-small text-text-muted">{{ __($closing === null ? 'entries.write_ai.close_text' : $closing.'_text') }}</p>
     <div class="flex flex-col gap-1.5">
         @if (! $goes && $held !== [])
             <x-bs-admin::button class="w-full !justify-start" wire:click="insert('', true)" wire:loading.attr="disabled" wire:target="insert,shut,discard"><x-bs-admin::icon name="ri-arrow-left-down-line" :class="$sm" />{{ __('entries.write_ai.close_insert') }}</x-bs-admin::button>
         @endif
-        <x-bs-admin::button :variant="$goes || $held === [] ? 'solid' : 'outline'" :color="$goes || $held === [] ? 'primary' : 'neutral'" class="w-full !justify-start" wire:click="shut" wire:loading.attr="disabled" wire:target="insert,shut,discard"><x-bs-admin::icon name="ri-draft" :class="$sm" />{{ __($goes ? 'entries.write_ai.close_go_on' : 'entries.write_ai.close_keep') }}</x-bs-admin::button>
+        <x-bs-admin::button :variant="$goes || $held === [] ? 'solid' : 'outline'" :color="$goes || $held === [] ? 'primary' : 'neutral'" class="w-full !justify-start" wire:click="shut" wire:loading.attr="disabled" wire:target="insert,shut,discard"><x-bs-admin::icon name="ri-draft" :class="$sm" />{{ __($fixing ? 'entries.ai_check.close_go_on' : ($goes ? 'entries.write_ai.close_go_on' : 'entries.write_ai.close_keep')) }}</x-bs-admin::button>
         <x-bs-admin::button variant="outline" color="danger" class="w-full !justify-start" wire:click="discard" wire:loading.attr="disabled" wire:target="insert,shut,discard"><x-bs-admin::icon name="ri-delete-bin" :class="$sm" />{{ __('entries.write_ai.close_drop') }}</x-bs-admin::button>
     </div>
     <x-slot:footer><x-bs-admin::button variant="ghost" color="neutral" x-on:click="hide()">{{ __('entries.write_ai.close_stay') }}</x-bs-admin::button></x-slot:footer>

@@ -262,6 +262,59 @@ it('starts nothing at a price that is no longer the one drawn, without a mark, o
     Queue::assertNotPushed(EditTextStep::class);
 });
 
+it('starts nothing over a text that changed since it was drawn, and draws the new one to be pressed anew', function (): void {
+    $draft = eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    $stored = json_decode((string) DB::connection('pgsql_admin')->table('ai_post_drafts')->value('sections'), true);
+    $stored[0]['blocks'][1]['text'] = eackLong().' Thêm.';
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['sections' => json_encode($stored)]);
+
+    eackPress($panel, 'fix', 'short_sentences')->assertSet('notice', AiDraftCheck::sentence('changed'));
+    Queue::assertNotPushed(EditTextStep::class);
+    eackPress($panel, 'fix', 'short_sentences')->assertSet('notice', '')->assertSeeHtml('data-aw-fixes="run"');
+    Queue::assertPushed(EditTextStep::class, 1);
+});
+
+it('starts nothing for a person whose right was taken away meanwhile', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    $mark = $panel->get('checked')['mark'];
+    DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $this->user->id)->delete();
+    app(TeamContext::class)->forget();
+    $this->actingAs($this->user->fresh());
+    eackCall($panel, 'fix', 'short_sentences', $mark)->assertNotSet('notice', '');
+    Queue::assertNotPushed(EditTextStep::class);
+});
+
+it('asks the free question again after it failed', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    eackCall($panel, 'openCheck', $panel->get('seen'));
+    DB::connection('pgsql_admin')->table('ai_text_runs')->update(['status' => 'failed', 'error_code' => 'answer', 'step_started_at' => null]);
+    eackCall($panel, 'poll')->assertSeeHtml('data-aw-criterion="intent" data-aw-is="failed"')->assertSee(__('entries.ai_check.read_again'));
+    eackPress($panel, 'readAgain')->assertSeeHtml('data-aw-criterion="intent" data-aw-is="looking"');
+    Queue::assertPushed(EditTextStep::class, 2);
+});
+
+it('says what a failed run was charged', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    eackPress($panel, 'fix', 'short_sentences');
+    DB::connection('pgsql_admin')->table('ai_text_runs')->update(['status' => 'failed', 'error_code' => 'answer', 'words_charged' => 12, 'step_started_at' => null]);
+    eackCall($panel, 'poll')->assertSeeHtml('data-aw-fixes="failed"')->assertSee(AiDraftCheck::sentence('answer'))->assertSee(__('entries.ai_check.run_stopped_sub', ['n' => 12]));
+});
+
+it('asks before the main key closes the panel over a fix, also when the parts are in the post', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    eackCall($panel, 'insert');
+    $sent = collect($panel->effects['dispatches'])->firstWhere('name', 'ai-writer-insert')['params'];
+    eackOn(fn () => $panel->dispatch('ai-writer-inserted', no: $sent['no'], done: ['title', 'excerpt', 'body'], kept: [], same: []));
+    eackCall($panel, 'goTo', 'check')->assertSeeHtml('data-aw-main="close"');
+    eackPress($panel, 'fix', 'short_sentences');
+    eackCall($panel, 'runStep', $panel->get('seen'), 'close')->assertSet('shown', true)->assertSet('ask', 'close')->assertSee(__('entries.ai_check.close_fixing'));
+});
+
 it('lets the browser set nothing of what a press is measured by', function (string $name): void {
     eackDraft($this->user);
     $panel = eackPanel($this->user);
@@ -319,10 +372,11 @@ it('keeps the fixes closed after a stop while the last part may still come in', 
     eackCall($panel, 'stopFix')->assertSeeHtml('data-aw-fixes="coming"')->assertSeeHtml('wire:poll');
     eackPress($panel, 'fix', 'short_sentences');
     Queue::assertPushed(EditTextStep::class, 1);
-    eackCall($panel, 'insert')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.ai_check.insert_coming'));
+    eackCall($panel, 'insert')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.ai_check.insert_coming'))->assertSee(__('entries.ai_check.close_coming'))->assertDontSee(__('entries.ai_check.close_fixing'));
 
     DB::connection('pgsql_admin')->table('ai_text_runs')->update(['step_started_at' => null]);
-    eackCall($panel, 'poll')->assertSeeHtml('data-aw-fixes="stopped"')->assertDontSeeHtml('wire:poll');
+    // at rest: what was refused meanwhile is not said any more
+    eackCall($panel, 'poll')->assertSeeHtml('data-aw-fixes="stopped"')->assertDontSeeHtml('wire:poll')->assertSet('notice', '');
     eackPress($panel, 'fix', 'short_sentences')->assertSeeHtml('data-aw-fixes="run"');
     Queue::assertPushed(EditTextStep::class, 2);
 });
@@ -338,7 +392,9 @@ it('keeps a paid text to be copied when its passage was changed meanwhile', func
         $table->update(['sections' => json_encode($stored)]);
     };
     eackWork();
-    eackCall($panel, 'poll')->assertSeeHtml('data-aw-waiting')->assertSee(AiDraftCheck::leftSentence('changed'))->assertSee(__('entries.ai_check.waiting_kept'))->assertSeeHtml('data-copy="mới');
+    eackCall($panel, 'poll')->assertSeeHtml('data-aw-waiting')->assertSee(AiDraftCheck::leftSentence('changed'))->assertSee(__('entries.ai_check.waiting_kept'))
+        // the next fix takes its place: that is said before one is started
+        ->assertSee(__('entries.ai_check.undo_ends'))->assertSeeHtml('data-copy="mới');
     expect(eackTexts()[0])->toBe('Chữ của người viết.');
 
     eackPress($panel, 'undoFix', 'short_sentences')->assertDontSeeHtml('data-aw-waiting');

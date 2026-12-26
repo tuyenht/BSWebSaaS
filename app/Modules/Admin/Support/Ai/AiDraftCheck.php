@@ -72,7 +72,7 @@ use Illuminate\Support\Str;
  * @phpstan-type All array{keys: list<string>, most: int}
  * @phpstan-type Reading array{state: string, error: string, may_ask: bool, why: string, saw: array{ulid: string, run: int, status: string, words_charged: int}|null}
  * @phpstan-type Run array{saw: array{ulid: string, run: int, status: string, words_charged: int}, status: string, error: string, words_charged: int, coming: bool, to_apply: int, left: list<string>}
- * @phpstan-type View array{ulid: string, run: int, least: int, average: float|null, low: int, criteria: list<Check>, lines: list<Check>, all: All, all_lines: All, figures: array{count: int, to_read: list<array{words: string, passage: string, row: string}>}, data: list<array{key: string, label: string}>, reading: Reading|null, fixes: Run|null, refusal: string, words_left: int}
+ * @phpstan-type View array{ulid: string, run: int, print: string, least: int, average: float|null, low: int, criteria: list<Check>, lines: list<Check>, all: All, all_lines: All, figures: array{count: int, to_read: list<array{words: string, passage: string, row: string}>}, data: list<array{key: string, label: string}>, reading: Reading|null, fixes: Run|null, refusal: string, words_left: int}
  * @phpstan-type Read array{draft: AiPostDraft, entry: Entry|null, brief: PostBrief, outline: PostOutline, titles: list<string>, excerpt: string, source: AiTextSource, passages: list<Passage>, material: string}
  * @phpstan-type Answer array{ok: bool, code: string, run: RunView|null}
  * @phpstan-type Applied array{ok: bool, code: string, put: list<string>, there: list<string>, left: list<array{key: string, why: string}>}
@@ -222,7 +222,7 @@ final readonly class AiDraftCheck
         $scores = array_values(array_filter(array_column($criteria, 'score'), is_int(...)));
 
         return [
-            'ulid' => $draft->ulid, 'run' => $draft->run, 'least' => self::LEAST,
+            'ulid' => $draft->ulid, 'run' => $draft->run, 'print' => self::printOf($read), 'least' => self::LEAST,
             'average' => $scores === [] ? null : round(array_sum($scores) / count($scores), 1),
             'low' => count(array_filter($scores, static fn (int $score): bool => $score < self::LEAST)),
             'criteria' => $criteria, 'lines' => $lines,
@@ -240,13 +240,14 @@ final readonly class AiDraftCheck
     /**
      * Start the fixes $keys, one of a check or those of `all`: one run, a job each. $most is the price the person was
      * shown for them: a run that could cost more is not started (`price`). None starts while a row is written anew, or
-     * was stopped and may still come in (`one`).
+     * was stopped and may still come in (`one`). $print is that of the view the person looks at: over a draft that moved on
+     * since, in its run or in its text, nothing starts (`changed`).
      *
      * @param  array<array-key, mixed>  $keys  as the browser sends them
      * @param  mixed  $saw  `fixes.saw` of the view the person looks at, null when it had none
      * @return Answer
      */
-    public function start(User $user, string $ulid, array $keys, int $most, mixed $saw = null): array
+    public function start(User $user, string $ulid, array $keys, int $most, string $print, mixed $saw = null): array
     {
         $read = $this->read($user, $ulid);
         if (is_string($read)) {
@@ -263,6 +264,9 @@ final readonly class AiDraftCheck
         if (($this->made($read, null, $runs[AiTextRun::EDIT] ?? null)[1]['to_apply'] ?? 0) > 0) {
             return self::no('unapplied');
         }
+        if (! hash_equals(self::printOf($read), $print)) {
+            return self::no('changed');
+        }
         $all = self::jobs($read, $this->findings($read, new AiDraftForm, $this->verdict($read, $runs[AiTextRun::CHECK] ?? null)));
         $jobs = array_filter($all, static fn (string $key): bool => in_array($key, $keys, true), ARRAY_FILTER_USE_KEY);
         if ($jobs === [] || count($jobs) !== count($keys)) {
@@ -274,6 +278,16 @@ final readonly class AiDraftCheck
         $started = $this->runs->start($user, self::subject($draft), $read['source'], array_values($jobs), $saw, AiPostDrafts::stateOf($draft));
 
         return ['ok' => $started['ok'], 'code' => $started['code'], 'run' => $started['run']];
+    }
+
+    /**
+     * The draft as it was read: its run and every text a fix works on and is priced by.
+     *
+     * @param  Read  $read
+     */
+    private static function printOf(array $read): string
+    {
+        return md5((string) json_encode([$read['draft']->ulid, $read['draft']->run, $read['source']->toStorage()]));
     }
 
     /**

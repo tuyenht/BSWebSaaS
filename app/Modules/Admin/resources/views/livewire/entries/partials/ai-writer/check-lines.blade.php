@@ -24,7 +24,7 @@
             @else
                 <p class="m-0 text-center text-caption font-semibold text-text-muted">{{ $t($bad > 0 ? 'all_lines_by_hand' : 'all_lines_none') }}</p>
             @endif
-            @if ($undoable && $busyFix === '')<p class="m-0 text-caption text-text-muted">{{ $t('undo_ends') }}</p>@endif
+            @if ($endsRun && $busyFix === '')<p class="m-0 text-caption text-text-muted">{{ $t('undo_ends') }}</p>@endif
         </div>
         <ul class="m-0 flex list-none flex-col divide-y divide-border p-0">
             @foreach ($check['lines'] as $one)

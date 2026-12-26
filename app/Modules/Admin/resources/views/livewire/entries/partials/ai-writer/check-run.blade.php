@@ -14,7 +14,7 @@
         $busyFix === 'run' => ['wait', 'ri-loader-4', $t('run_running'), $t('run_running_sub')],
         $busyFix === 'coming' => ['info', 'ri-loader-4', $t('run_stopped'), $t('run_coming_sub', ['n' => $spent])],
         $status === 'stopped' => ['info', 'ri-close-circle', $t('run_stopped'), $t('run_stopped_sub', ['n' => $spent])],
-        $status === 'failed' || $run['error'] !== '' => ['warn', 'ri-error-warning', $t('run_failed'), ($run['error'] !== '' ? AiDraftCheck::sentence($run['error']) : $t('run_stopped_sub', ['n' => $spent]))],
+        $status === 'failed' || $run['error'] !== '' => ['warn', 'ri-error-warning', $t('run_failed'), implode(' ', array_filter([$run['error'] !== '' ? AiDraftCheck::sentence($run['error']) : '', $run['error'] === '' || $run['words_charged'] > 0 ? $t('run_stopped_sub', ['n' => $spent]) : '']))],
         default => ['done', 'ri-check-double', $t('run_done'), $t('run_done_sub', ['n' => $spent])],
     };
 @endphp
