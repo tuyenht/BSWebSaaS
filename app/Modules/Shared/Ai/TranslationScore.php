@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai;
 
+use App\Modules\Shared\Support\PlainText;
+
 /**
  * How close a machine translation is to a reference, 0–100, for `ai:eval translate`: chrF (character
  * n-grams of 1 to 6, recall weighted twice as much as precision, white space ignored) over the text
@@ -71,7 +73,7 @@ final class TranslationScore
     /** The text without markup or entities, white space dropped (chrF ignores it). */
     private static function plain(string $text): string
     {
-        $text = html_entity_decode(strip_tags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5);
+        $text = html_entity_decode(PlainText::withoutTags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5);
 
         return (string) preg_replace('/\s+/u', '', mb_strtolower($text));
     }
@@ -109,7 +111,7 @@ final class TranslationScore
     private static function numbersKept(string $source, string $translation): bool
     {
         $numbers = static function (string $text): array {
-            preg_match_all('/\d+(?:[.,]\d+)*/u', strip_tags($text), $m);
+            preg_match_all('/\d+(?:[.,]\d+)*/u', PlainText::withoutTags($text), $m);
 
             return array_map(static fn (string $n): string => str_replace(',', '.', $n), $m[0]);
         };

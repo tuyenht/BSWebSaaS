@@ -73,6 +73,25 @@ final class PlainText
     }
 
     /**
+     * Text without its tags and comments. A `<` that opens no tag is text and stays, with what follows it:
+     * one before a digit, a space or another sign («<5 mm», «<= 10»), and one with no `>` anywhere after it.
+     * strip_tags() alone would drop everything from there to the next `>`, or to the end. Inside a comment, a
+     * `<?` or a quote of a tag that is never closed, it is still part of that tag. A `<` kept before
+     * a letter, `/`, `!` or `?` gets a space after it («a < b»), so the answer never holds a tag that the
+     * text did not have.
+     */
+    public static function withoutTags(string $text): string
+    {
+        $text = str_replace("\x01", '', $text);   // stands for a kept sign while the tags are taken out
+        $end = strrpos($text, '>');
+        $head = $end === false ? '' : substr($text, 0, $end + 1);
+        $tail = str_replace('<', "\x01", substr($text, strlen($head)));
+        $plain = strip_tags((preg_replace('~<(?![a-z/!?])~i', "\x01", $head) ?? $head).$tail);
+
+        return str_replace("\x01", '<', preg_replace('~\x01(?=[a-z/!?])~i', "\x01 ", $plain) ?? $plain);
+    }
+
+    /**
      * A multi-line field (an excerpt, block text): control characters are removed, except line breaks
      * (written as \n) and tabs. The ends are trimmed when $trim is true.
      */

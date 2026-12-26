@@ -86,12 +86,12 @@ final readonly class EntrySeoSource
         return $lines;
     }
 
-    /** A plain field as one line, any tag typed into it removed. */
+    /** A plain field as one line, any tag typed into it removed: unseen characters go first, they may stand inside one. */
     private static function plain(string $value): string
     {
-        $value = mb_scrub($value, 'UTF-8');
+        $value = PlainText::label(mb_scrub($value, 'UTF-8'));
 
-        return PlainText::label(PlainText::hasMarkup($value) ? strip_tags($value) : $value);
+        return PlainText::label(PlainText::hasMarkup($value) ? PlainText::withoutTags($value) : $value);
     }
 
     /** The beginning of a line that counts at most $words words. */

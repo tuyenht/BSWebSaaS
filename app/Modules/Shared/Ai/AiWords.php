@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\ScriptSigns;
 
 /**
@@ -23,8 +24,8 @@ final class AiWords
     public const int RAW_CHARS = 16;
 
     /**
-     * How many words a list of texts holds: formatted text read without its markup and entities, words
-     * split on white space (Vietnamese syllables count one each, as a reader counts them). Scripts
+     * How many words a list of texts holds: formatted text read without its markup and entities (a `<` that
+     * opens no tag is text), words split on white space (Vietnamese syllables count one each, as a reader counts them). Scripts
      * written without spaces would pass as one «word» per sentence, so they are counted by character:
      * every Chinese character, kana and fullwidth letter is a word (Japanese, Chinese), and every
      * SCRIPT_CHARS code points of Thai, Lao, Khmer, Myanmar, Tibetan, Javanese or Balinese (vowel and
@@ -46,7 +47,7 @@ final class AiWords
         foreach ($texts as $text) {
             $text = mb_scrub($text, 'UTF-8');
             $length += mb_strlen($text);
-            $plain = html_entity_decode(strip_tags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5);
+            $plain = html_entity_decode(PlainText::withoutTags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5);
             // each character of a script without spaces stands apart, then a run of the abugidas counts
             // per SCRIPT_CHARS letters
             $plain = (string) preg_replace('/(['.ScriptSigns::HAN.'\p{sc:Hiragana}'.ScriptSigns::KATAKANA.'\p{sc:Yi}\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}])/u', ' $1 ', $plain);

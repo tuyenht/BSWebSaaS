@@ -182,8 +182,8 @@ final class TextAnswerReader
     }
 
     /**
-     * The words a reader sees in texts already plain. Their «<» and «&» are characters («<5 mm»): written as
-     * entities again, for the word count takes tags out and would take what follows a «<» with them.
+     * The words a reader sees in texts already plain. Their «<» and «&» are characters («a <b và c> d»):
+     * written as entities again, for the word count takes out what looks like a tag.
      *
      * @param  list<string>  $plain
      */
