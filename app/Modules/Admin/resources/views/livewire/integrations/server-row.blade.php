@@ -30,8 +30,8 @@
                 <a href="https://developers.google.com/tag-platform/tag-manager/server-side" target="_blank" rel="noopener" class="ml-1.5 inline-flex items-center gap-1 font-semibold text-primary-text">{{ __('admin.int.learn') }}<x-bs-admin::icon name="ri-external-link" class="{{ $small }}" /></a>
             </div>
         </div>
-        <x-bs-admin::switch :checked="$serverSide" :wire:click="$serverLocked ? null : 'toggleServerSide'"
-            class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" :aria-disabled="$serverLocked ? 'true' : null" :aria-describedby="$serverLocked ? 'int-server-row-lock' : null"
+        <x-bs-admin::switch :checked="$serverSide" wire:click="toggleServerSide" :locked="$serverLocked"
+            :aria-describedby="$serverLocked ? 'int-server-row-lock' : null"
             aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" />
     </div>
     @if ($serverLocked)
