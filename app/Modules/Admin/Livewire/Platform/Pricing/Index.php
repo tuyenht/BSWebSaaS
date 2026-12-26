@@ -1194,7 +1194,7 @@ final class Index extends Component
             if (($edited || ($this->featSold[$key] ?? false)) && ($price === null || $price < max(1000, $floor) || $price % 1000 !== 0
                 || self::tierAbove($tiers, $price) !== null)) {
                 $errors['feats'][] = $code;
-            } elseif ($tiersEdited && self::tierFault($tiers, $price, $floor) !== null) {
+            } elseif ($edited && self::tierFault($tiers, $price, $floor) !== null) {
                 // a tier applied when the price or the floor was another
                 $errors['feats'][] = $code;
             }

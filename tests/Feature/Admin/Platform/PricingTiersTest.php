@@ -347,6 +347,16 @@ it('checks applied tiers again at the save, against the price and the floor as t
     expect(prTierRows())->toHaveCount(1);
 });
 
+it('names the tiers when only the price changes and a tier it keeps is under a floor that rose', function (): void {
+    $staff = prTierStaff();
+    prTierFeature($staff, [[2, 50000]]);
+    DB::connection('pgsql_admin')->table('billing_item_costs')->insert(['item_id' => prTierItemId(PRT_LANG), 'effective_from' => now()->subMinute(), 'cost_vnd' => 60000]);
+
+    $page = prTierPage($staff)->set('featPrice.'.PRT_KEY, '189000')->call('save')->assertSet('toast', __('admin.pricing_block_feats', ['n' => 1]));
+    expect(prTierRow($page))->toContain(__('admin.pricing_err_tiers'))
+        ->and(prTierRows())->toHaveCount(1);
+});
+
 it('refuses tiers set against a price a colleague changed meanwhile, also once the page has read again', function (): void {
     $staff = prTierStaff();
     prTierFeature($staff);
