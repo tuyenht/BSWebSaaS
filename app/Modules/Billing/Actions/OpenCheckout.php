@@ -163,7 +163,7 @@ final readonly class OpenCheckout
      * plan, and the ready plan it is exactly or is priced through), then again under those locks; a catalog
      * change between the two that makes it another ready plan, or prices it through a ready plan not
      * locked, is refused as the catalog changing, to be tried again. Refused as custom_plan_missing while
-     * the catalog holds no custom plan and the composition is no ready plan.
+     * the catalog holds no custom plan and the composition is no ready plan. $shownVnd: as for plan().
      *
      * @param  array<array-key, mixed>  $features
      *
@@ -171,7 +171,7 @@ final readonly class OpenCheckout
      * @throws CheckoutRefused custom_plan_missing, and those of every checkout
      * @throws QuoteRefused
      */
-    public function composition(User $actor, string $siteUlid, array $features, ?int $commitmentMonths, string $cycle, string $returnUrl, string $locale = 'vi', ?string $promotionCode = null): OpenedCheckout
+    public function composition(User $actor, string $siteUlid, array $features, ?int $commitmentMonths, string $cycle, string $returnUrl, string $locale = 'vi', ?string $promotionCode = null, ?int $shownVnd = null): OpenedCheckout
     {
         $site = $this->authorizedSite($actor, $siteUlid);
         $offer = PromotionCodes::find($actor, $site['tenant'], $promotionCode);
@@ -193,7 +193,7 @@ final readonly class OpenCheckout
         }
 
         return $this->open($actor, $site, $codes,
-            fn (array $locked): Quote => self::pricedUnder($this->plans->composition($features, $commitmentMonths, $cycle, $locale), $locked),
+            fn (array $locked): Quote => self::shown(self::pricedUnder($this->plans->composition($features, $commitmentMonths, $cycle, $locale), $locked), $offer === null ? $shownVnd : null),
             static function (BillingLocks $locks, Quote $quote) use ($actor, $site, $cycle, $custom): array {
                 if (self::exactPlan($quote) !== null) {
                     $line = $quote->lines[0];
@@ -208,8 +208,12 @@ final readonly class OpenCheckout
 
                 return [...self::holdPending($locks, $actor, $site, $customId, null, 'monthly', is_int($commitment) ? $commitment : null),
                     'set' => ['words' => Cast::int($ai['words'] ?? null), 'images' => Cast::int($ai['images'] ?? null)]];
-            }, $returnUrl, $locale, $offer === null ? null : static fn (Quote $quote): PromotionPrice => PromotionBill::of($offer, $quote, $cycle,
-                $custom === null ? null : ['id' => Cast::int($custom->id), 'code' => Cast::string($custom->code)]));
+            }, $returnUrl, $locale, $offer === null ? null : static function (Quote $quote) use ($offer, $cycle, $custom, $shownVnd): PromotionPrice {
+                $price = PromotionBill::of($offer, $quote, $cycle, $custom === null ? null : ['id' => Cast::int($custom->id), 'code' => Cast::string($custom->code)]);
+                self::shown($price->quote, $shownVnd);
+
+                return $price;
+            });
     }
 
     /**

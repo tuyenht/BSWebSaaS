@@ -9,11 +9,13 @@ use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\PaidSitePlans;
+use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Provisioning\Jobs\MakePaidWebsite;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsite;
+use App\Modules\Shared\Sites\PaidWebsiteEnd;
 use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
@@ -95,7 +97,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             throw new PaidWebsiteRefused(PaidWebsiteRefused::DETAILS);
         }
         $hostname = self::hostname($website->hostname);
-        $this->price->assertShown($website->planCode, $website->cycle, $website->shownVnd);
+        $this->price->assertShown($website->planCode, $website->cycle, $website->shownVnd, $website->composition);
         SaveBillingAccount::buyer($customer['ulid'], $website->buyer);
 
         $lock = Cache::lock('paid-website:press:'.$customer['ulid'], 15);
@@ -147,7 +149,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
         return new PaidWebsiteOrder(
             website: $site['ulid'], name: $site['name'], address: $site['address'],
-            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_column($waiting['lines'], 'label'),
+            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_map(static fn (array $line): string => QuoteCatalog::short($line['label']).($line['quantity'] > 1 ? ' × '.$line['quantity'] : ''), $waiting['lines']),
             netVnd: $o['net_vnd'], vatVnd: $o['vat_vnd'], amountVnd: $o['amount_vnd'],
             expiresAt: $o['expires_at'], late: $o['expires_at']->isPast(),
             websiteOpen: $site['status'] === 'active', standing: $standing->value, lateUntil: $o['late_until'],
@@ -155,8 +157,24 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             // website was made to be paid for, never was, and is not stopped by staff
             renewable: ! self::isOpen($waiting) && CheckoutSwitch::enabled() && $site['address'] !== null
                 && DomainName::isPlatformSubdomain($site['address']) && $this->unpaid($this->customer()['id'], $site['address']) === $site['ulid'],
+            title: $o['title'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
         );
+    }
+
+    public function ended(Authenticatable $actor, string $order): ?PaidWebsiteEnd
+    {
+        if (! $actor instanceof User) {
+            return null;
+        }
+        try {
+            $ended = $this->billing->endedOrder($actor, $order);
+        } catch (AuthorizationException) {
+            return null;
+        }
+
+        return $ended === null ? null : new PaidWebsiteEnd($ended['paid'] ? PaidWebsiteEnd::PAID : PaidWebsiteEnd::CANCELLED,
+            $ended['name'], $ended['address'], $ended['status'] === 'active', $ended['status'] === 'paused');
     }
 
     /** @param  array{id: int, ulid: string, owner: int|null, site: string}  $customer */
@@ -164,7 +182,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     {
         // a keyed digest: the invoice details never reach the record, and cannot be guessed from it
         $asked = hash_hmac('sha256', json_encode([$actor->getKey(), $name, $hostname, $website->locale, $website->planCode, $website->cycle,
-            $website->shownVnd, $website->buyer], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
+            $website->shownVnd, $website->buyer, ...($website->composition === [] ? [] : [$website->composition])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
 
         $before = $this->runs->current($customer['ulid']);
         $site = $this->unpaid($customer['id'], $hostname);
@@ -215,6 +233,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             shownVnd: $website->shownVnd,
             buyer: $website->buyer,
             language: app()->getLocale(),
+            composition: $website->composition,
         );
         $this->runs->start($run, $customer['ulid'], $job->site, $hostname, $asked);
         DB::afterRollBack(fn () => $this->runs->undo($customer['ulid'], $run, $before['run'] ?? null));

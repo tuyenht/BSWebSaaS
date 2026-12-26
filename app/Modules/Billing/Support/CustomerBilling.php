@@ -147,13 +147,7 @@ final readonly class CustomerBilling
      */
     public function waitingOrder(User $actor, ?string $reference = null): ?array
     {
-        [$tenantId] = $this->scope($actor);
-        $this->support->forbid();
-        $owner = DB::table('tenants')->where('id', $tenantId)->whereNull('deleted_at')->value('owner_user_id');
-        if (! is_numeric($owner) || (int) $owner !== Cast::int($actor->getKey())) {
-            throw new AuthorizationException;
-        }
-
+        $tenantId = $this->ownedBy($actor);
         $waiting = DB::table('subscriptions as s')
             ->join('billing_checkouts as c', 'c.subscription_id', '=', 's.id')
             ->join('sites as w', 'w.id', '=', 's.site_id')
@@ -185,6 +179,43 @@ final readonly class CustomerBilling
             'site' => ['ulid' => Cast::string($row->ulid), 'name' => Cast::string($row->name), 'address' => self::text($row->hostname), 'status' => Cast::string($row->status)],
             'order' => $detail['order'], 'lines' => $detail['lines'], 'payment' => self::howToPay($tenantId, $siteId, $checkout),
         ];
+    }
+
+    /**
+     * The order $reference of a website of the current website's customer, for that website's first plan, once it
+     * is paid or cancelled: which of the two, and the website. Null and refused as waitingOrder() is.
+     *
+     * @return array{paid: bool, name: string, address: string|null, status: string}|null
+     *
+     * @throws AuthorizationException as waitingOrder()
+     */
+    public function endedOrder(User $actor, string $reference): ?array
+    {
+        $tenantId = $this->ownedBy($actor);
+        $named = self::reference($reference);
+        $row = $named === null ? null : DB::table('billing_checkouts as c')->join('sites as w', 'w.id', '=', 'c.site_id')
+            ->leftJoin('domains as d', static fn (JoinClause $join): JoinClause => $join->on('d.site_id', '=', 'w.id')->where('d.is_primary', true))
+            ->where('c.tenant_id', $tenantId)->where('c.purpose', 'new')->whereIn('c.status', ['paid', 'cancelled'])->where($named[0], $named[1])
+            ->where('w.tenant_id', $tenantId)->whereNull('w.deleted_at')->first(['c.status as ended', 'w.name', 'w.status', 'd.hostname']);
+
+        return $row === null ? null : ['paid' => $row->ended === 'paid', 'name' => Cast::string($row->name), 'address' => self::text($row->hostname), 'status' => Cast::string($row->status)];
+    }
+
+    /**
+     * The current website's customer (its id), for its account owner, signed in himself.
+     *
+     * @throws AuthorizationException
+     */
+    private function ownedBy(User $actor): int
+    {
+        [$tenantId] = $this->scope($actor);
+        $this->support->forbid();
+        $owner = DB::table('tenants')->where('id', $tenantId)->whereNull('deleted_at')->value('owner_user_id');
+        if (! is_numeric($owner) || (int) $owner !== Cast::int($actor->getKey())) {
+            throw new AuthorizationException;
+        }
+
+        return $tenantId;
     }
 
     /** @return OrderDetail|null order $reference of this customer's website, with its lines and e-invoices */

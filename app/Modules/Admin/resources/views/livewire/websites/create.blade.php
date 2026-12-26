@@ -1,6 +1,5 @@
 @php
     // «Tạo website mới» (design board c-tao-website-chon-goi): details, plan, confirmation, then the order to pay.
-    use App\Modules\Admin\Support\Billing\OrderText;
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $body = 'flex min-w-0 flex-col gap-3.5 p-4';
     $h2 = 'm-0 text-lead font-semibold leading-[1.4] text-text-strong [overflow-wrap:anywhere]';
@@ -11,7 +10,12 @@
     $form = $mode === 'form';
 @endphp
 <div class="@container/nw mx-auto flex w-full max-w-[70rem] min-w-0 flex-col gap-4" data-nw-mode="{{ $mode }}"
-     x-data="{ go(at) { setTimeout(() => { const t = $el.querySelector(at); t?.focus(); t?.scrollIntoView({ block: 'nearest' }); }, 30); } }"
+     x-data="{
+         go(at) { setTimeout(() => { const t = $el.querySelector(at); t?.focus(); t?.scrollIntoView({ block: 'nearest' }); }, 30); },
+         {{-- written by the features' own script (admin-new-plan.js): a price is on its way; it could not be worked out --}}
+         waits: false,
+         stuck: false,
+     }"
      x-on:nw-focus.window="go($event.detail.at)">
     <div class="min-w-0">
         <h1 class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.nw.title') }}</h1>
@@ -68,9 +72,18 @@
             </div>
         </div>
     @elseif ($mode === 'over')
-        <x-bs-admin::state-card state="empty" icon="ri-check" align="start" :title="__('admin.nw.over_title')" tabindex="-1" data-nw-focus>
-            <p>{{ __('admin.nw.over_text') }}</p>
-            <x-slot:actions><x-bs-admin::button variant="outline" color="secondary" wire:click="another">{{ __('admin.nw.another') }}</x-bs-admin::button></x-slot:actions>
+        @if ($end === 'paid' && $opens)
+            {{-- paying opens a paused website a moment later: the link to it comes then --}}
+            @include('admin::livewire.websites.partials.ask', ['every' => 30000])
+        @endif
+        <x-bs-admin::state-card state="empty" icon="ri-check" align="start" :title="__($end === '' ? 'admin.nw.over_title' : 'admin.nw.'.$end.'_title')" tabindex="-1" data-nw-focus data-nw-end="{{ $end }}">
+            <p>{{ __($end === '' ? 'admin.nw.over_text' : 'admin.nw.'.$end.'_text', ['name' => $name]) }}</p>
+            <x-slot:actions>
+                @if ($end === 'paid' && $adminUrl !== null)
+                    <x-bs-admin::button color="primary" :href="$adminUrl" :navigate="false" target="_blank" rel="noopener"><x-bs-admin::icon name="ri-external-link" class="size-ic shrink-0" /> {{ __('admin.nw.open_admin') }}</x-bs-admin::button>
+                @endif
+                <x-bs-admin::button variant="outline" color="secondary" wire:click="another">{{ __('admin.nw.another') }}</x-bs-admin::button>
+            </x-slot:actions>
         </x-bs-admin::state-card>
     @elseif ($mode === 'order')
         @include('admin::livewire.websites.partials.pay')
@@ -101,17 +114,13 @@
 
         @include('admin::livewire.websites.partials.step-'.$step)
 
-        @php
-            $foot = match (true) {
-                $step === 1 => __('admin.nw.foot_step'),
-                $yearly => __('admin.nw.foot_year', ['plan' => $plan['name'], 'price' => $plan['price'], 'total' => OrderText::vnd($plan['monthly'] * $plan['months'])]),
-                default => __('admin.nw.foot_month', ['plan' => $plan['name'], 'price' => $plan['price']]),
-            };
-        @endphp
         <div class="{{ $card }} relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 p-4">
             {{-- read out by the live line, which holds the same words --}}
-            <span class="min-w-0 text-small text-text-muted [overflow-wrap:anywhere]" aria-hidden="true">@foreach (explode(' · ', $foot) as $part)@if (! $loop->first) · @endif<span @class(['whitespace-nowrap' => ! $loop->first])>{{ $part }}</span>@endforeach</span>
-            <x-bs-admin::sr-live>{{ $foot }}</x-bs-admin::sr-live>
+            <span class="min-w-0 text-small text-text-muted [overflow-wrap:anywhere]" aria-hidden="true" x-show="! waits">@foreach (explode(' · ', $foot) as $part)@if (! $loop->first) · @endif<span @class(['whitespace-nowrap' => ! $loop->first])>{{ $part }}</span>@endforeach</span>
+            <span class="text-small text-text-muted" x-show="waits && ! stuck" style="display: none">{{ __('admin.nw.own_counting') }}</span>
+            <span class="min-w-0 text-small text-danger-text [overflow-wrap:anywhere]" aria-hidden="true" x-show="stuck" style="display: none">{{ __('admin.nw.own_lost') }}</span>
+            {{-- the one line read out: how many of a feature there are now, then what the answer says --}}
+            <x-bs-admin::sr-live x-ref="say">{{ $custom !== null && $custom['own'] ? $custom['live'] : $foot }}</x-bs-admin::sr-live>
             <div class="flex flex-wrap gap-2">
                 @if ($step > 1)
                     <x-bs-admin::button variant="outline" color="secondary" wire:click="back" wire:loading.attr="disabled" wire:target="press"><x-bs-admin::icon name="ri-arrow-left" class="size-ic shrink-0" /> {{ __('admin.back') }}</x-bs-admin::button>
@@ -120,7 +129,7 @@
                 @if ($step === 3)
                     <x-bs-admin::button color="primary" wire:click="press" wire:loading.attr="disabled" wire:target="press,back" data-nw-press>{{ __('admin.nw.press') }}</x-bs-admin::button>
                 @else
-                    <x-bs-admin::button color="primary" wire:click="next" wire:loading.attr="disabled" wire:target="next,back">{{ __($step === 1 ? 'admin.nw.next_plan' : 'admin.nw.next') }} <x-bs-admin::icon name="ri-arrow-right" class="size-ic shrink-0" /></x-bs-admin::button>
+                    <x-bs-admin::button color="primary" wire:click="next" x-bind:disabled="waits" wire:loading.attr="disabled" wire:target="next,back,planCode,cycle,asPlan,takeTip" data-nw-next>{{ __($step === 1 ? 'admin.nw.next_plan' : 'admin.nw.next') }} <x-bs-admin::icon name="ri-arrow-right" class="size-ic shrink-0" /></x-bs-admin::button>
                 @endif
             </div>
         </div>

@@ -168,6 +168,12 @@ final class QuoteCatalog
         return $labels;
     }
 
+    /** A feature's name without the detail after « · »: how it is named among others. */
+    public static function short(string $name): string
+    {
+        return explode(' · ', $name, 2)[0];
+    }
+
     /** Each run of control characters (and of white space next to them) as one space, the ends trimmed. */
     public static function tidy(string $text): string
     {

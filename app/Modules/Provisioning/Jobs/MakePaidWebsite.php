@@ -52,7 +52,8 @@ use Throwable;
  *
  *  1. asked again, before anything is made: the run is still the customer's current one, whoever pressed is
  *     still the account owner and may still pay for the website it was pressed on, checkout is on (for platform
- *     staff too, whom OpenCheckout lets past the switch), and the plan is on sale for the amount shown;
+ *     staff too, whom OpenCheckout lets past the switch), and the plan (a ready one, or the one
+ *     the customer put together) is on sale for the amount shown;
  *  2. the website, on the free plan whatever plan the customer has and with the code the press chose, left at
  *     `provisioning` (ProvisionSite, which holds the customer's limit under its lock);
  *  3. at once, whether it may be open before it is paid for, by the one rule every website not paid for
@@ -80,7 +81,19 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
     /** Seconds the one-run-per-customer lock lasts at most (a stuck run frees it). */
     public int $uniqueFor = 1800;
 
-    /** @param  array<string, mixed>  $buyer  as SaveBillingAccount takes it */
+    /**
+     * The plan the customer put together (feature item code → quantity), or [] with a ready plan. Not a
+     * promoted parameter: a job queued before it existed is read back with this default.
+     *
+     * @var array<array-key, mixed>
+     */
+    public array $composition = [];
+
+    /**
+     * @param  string  $planCode  '' with a composition
+     * @param  array<string, mixed>  $buyer  as SaveBillingAccount takes it
+     * @param  array<array-key, mixed>  $composition
+     */
     public function __construct(
         public readonly string $run,
         /** The customer's ulid. */
@@ -100,7 +113,10 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
         public readonly array $buyer,
         /** The language the order is written in (the one it was pressed in). */
         public readonly string $language = 'vi',
-    ) {}
+        array $composition = [],
+    ) {
+        $this->composition = $composition;
+    }
 
     public function uniqueId(): string
     {
@@ -147,7 +163,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
                 // staff stopped it since the press: paying would not open it, so nothing is ordered, as at the press
                 throw new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_TAKEN);
             }
-            $price->assertShown($this->planCode, $this->cycle, $this->shownVnd);
+            $price->assertShown($this->planCode, $this->cycle, $this->shownVnd, $this->composition);
 
             if ($made === null || ! $made['whole']) {
                 if ($made !== null) {
@@ -163,7 +179,10 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
 
             $runs->move($this->run, PaidWebsiteRun::ORDERING);
             $this->saveBuyer($accounts, $owner);
-            $opened = $checkout->plan($owner, $this->site, $this->planCode, $this->cycle, 'https://'.$this->hostname.'/admin', $this->language, $this->shownVnd);
+            $admin = 'https://'.$this->hostname.'/admin';
+            $opened = $this->composition === []
+                ? $checkout->plan($owner, $this->site, $this->planCode, $this->cycle, $admin, $this->language, $this->shownVnd)
+                : $checkout->composition($owner, $this->site, $this->composition, null, $this->cycle, $admin, $this->language, shownVnd: $this->shownVnd);
             $runs->done($this->run, $opened->ulid);
         } catch (PaidWebsiteRefused $e) {
             if ($e->reason === PaidWebsiteRefused::ERROR) {
@@ -173,7 +192,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
         } catch (AuthorizationException) {
             $this->end($runs, $guard, PaidWebsiteRefused::NOT_ALLOWED);
         } catch (CheckoutRefused|QuoteRefused $e) {
-            $reason = PaidWebsitePrice::reason($e);
+            $reason = PaidWebsitePrice::reason($e, $this->composition !== []);
             if ($reason === PaidWebsiteRefused::ERROR) {
                 throw $e;
             }

@@ -64,6 +64,9 @@ final class QuoteSiteComposition
     /** The most of one feature a composition holds (billing_plan_items.qty). */
     public const int MAX_QTY = 20;
 
+    /** The most of a price its cost may be: what is left is the gross margin a new sale keeps. */
+    public const int MAX_COST_BP = 4_000;
+
     /** The longest commitment, in months. */
     public const int MAX_COMMITMENT_MONTHS = 36;
 
@@ -285,12 +288,28 @@ final class QuoteSiteComposition
             throw new QuoteRefused(QuoteRefused::BELOW_FLOOR, ['rule' => 'floor']);
         }
         // gross margin (price − cost − AI) / price ≥ 60 %
-        if ($floorChecked && ($cost + $aiCost) * 10_000 > $price * 4_000) {
+        if ($floorChecked && ($cost + $aiCost) * 10_000 > $price * self::MAX_COST_BP) {
             throw new QuoteRefused(QuoteRefused::BELOW_FLOOR, ['rule' => 'margin']);
         }
 
         return ['price' => $price, 'retail' => $retail, 'tasks' => $tasks, 'tier_bp' => $tier, 'exact' => null, 'via' => $via,
             'words' => $words, 'images' => $images, 'cost' => $cost, 'ai_cost' => $aiCost, 'floor' => $floor, 'floor_raised' => $price > $best];
+    }
+
+    /**
+     * What a month of $features is with tax, as composition() quotes it, from $price, what price() gave for them
+     * in the same $catalog. Reads nothing.
+     *
+     * @param  array<array-key, mixed>  $features  feature item code → quantity
+     * @param  array{price: int, exact: string|null, ...}  $price
+     */
+    public function totalVnd(SiteCatalog $catalog, array $features, array $price): int
+    {
+        $lines = $price['exact'] !== null
+            ? [$this->planLine($catalog->plans[mb_strtolower($price['exact'])], 'monthly', null)]
+            : $this->featureLines($catalog, self::wanted($features), $price['price'], null);
+
+        return (new Quote($lines, 0, $catalog->at, null))->totals['amount'];
     }
 
     /**
@@ -400,7 +419,7 @@ final class QuoteSiteComposition
     }
 
     /** @param  array{id: int, code: string, price: array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int, tiers: list<array{from: int, vnd: int|null}>}|null}  $plan */
-    private function planLine(array $plan, string $cycle, string $locale): QuoteLine
+    private function planLine(array $plan, string $cycle, ?string $locale): QuoteLine
     {
         $price = $plan['price'] ?? throw new QuoteRefused(QuoteRefused::NOT_PRICED, ['items' => [$plan['code']]]);
         $unit = $price['vnd'];
@@ -408,7 +427,7 @@ final class QuoteSiteComposition
             $months = $price['yearly_months'] ?? throw new QuoteRefused(QuoteRefused::YEARLY_NOT_OFFERED, ['items' => [$plan['code']]]);
             $unit *= $months;
         }
-        $label = QuoteCatalog::labels([$plan['id'] => $plan['code']], $locale)[$plan['id']];
+        $label = $locale === null ? $plan['code'] : QuoteCatalog::labels([$plan['id'] => $plan['code']], $locale)[$plan['id']];
 
         return new QuoteLine(
             new CheckoutLine($plan['code'], $label, 1, $unit, 0, $unit, TaxCode::from($price['tax_code']), $price['vat_rate_bp']),
@@ -425,9 +444,10 @@ final class QuoteSiteComposition
      * line on a tie). No line's discount passes its amount, and the lines add up to $price.
      *
      * @param  array<string, int>  $want
+     * @param  string|null  $locale  null: each line is named by its code, and nothing is read
      * @return list<QuoteLine>
      */
-    private function featureLines(SiteCatalog $catalog, array $want, int $price, string $locale): array
+    private function featureLines(SiteCatalog $catalog, array $want, int $price, ?string $locale): array
     {
         $rows = [];
         foreach ($want as $code => $qty) {
@@ -444,7 +464,8 @@ final class QuoteSiteComposition
         }
         $shares = LargestRemainder::share($retail - $price, $tiered);
 
-        $labels = QuoteCatalog::labels(array_map(static fn (array $row): string => $row[0]['code'], $rows), $locale);
+        $codes = array_map(static fn (array $row): string => $row[0]['code'], $rows);
+        $labels = $locale === null ? $codes : QuoteCatalog::labels($codes, $locale);
         $lines = [];
         foreach ($rows as $id => [$feature, $qty]) {
             $priceRow = $feature['price'] ?? throw new QuoteRefused(QuoteRefused::NOT_PRICED, ['items' => [$feature['code']]]);

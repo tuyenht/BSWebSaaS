@@ -24,6 +24,15 @@ final class QuoteRefused extends RuntimeException
     /** A custom plan without exactly one website base (one of one-page or multi-page). */
     public const string ONE_BASE = 'one_base';
 
+    /** A one-page website with features that need several pages (named in `items`). */
+    public const string NEEDS_PAGES = 'needs_pages';
+
+    /** What is chosen is exactly a ready plan sold by quote only (named in `items`). */
+    public const string QUOTE_ONLY = 'quote_only';
+
+    /** No custom plan can be sold for now, whatever is put together. */
+    public const string CUSTOM_NOT_SOLD = 'custom_not_sold';
+
     /** A code that is not an item of the kind asked for. */
     public const string UNKNOWN_ITEM = 'unknown_item';
 

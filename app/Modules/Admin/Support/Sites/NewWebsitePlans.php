@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Billing\OrderText;
 use App\Modules\Admin\Support\PricePageContent;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\PublicPriceList;
+use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Shared\Support\Cast;
 
 /**
@@ -68,9 +69,9 @@ final readonly class NewWebsitePlans
     {
         $soon = $plan['state'] === 'soon';
         $monthly = $soon ? 0 : Cast::int($plan['monthly']);
-        $months = $soon || $plan['yearly_months'] === null || $plan['yearly_months'] >= 12 ? null : $plan['yearly_months'];
+        $months = $soon ? null : $plan['yearly_months'];
         $retail = $plan['separately'];
-        $gives = $plan['adds'];
+        $gives = array_map(QuoteCatalog::short(...), $plan['adds']);
         if (count($gives) > self::NAMED) {
             $gives = [...array_slice($gives, 0, self::NAMED - 1), self::t('more', ['n' => count($gives) - self::NAMED + 1])];
         }
@@ -90,7 +91,7 @@ final readonly class NewWebsitePlans
             // a year by the month, rounded as the public price page rounds it; the exact total is on the confirming step
             'priceYear' => $months === null ? null : OrderText::vnd(PricePageContent::monthOfYear($monthly * $months)),
             'note' => match (true) {
-                $soon => $plan['waits_for'] === [] ? '' : self::t('soon_when', ['what' => implode(', ', $plan['waits_for'])]),
+                $soon => $plan['waits_for'] === [] ? '' : self::t('soon_when', ['what' => implode(', ', array_map(QuoteCatalog::short(...), $plan['waits_for']))]),
                 $retail !== null && $retail > $monthly => self::t('saves', ['price' => OrderText::inline($retail), 'n' => intdiv(($retail - $monthly) * 100, $retail)]),
                 default => '',
             },
