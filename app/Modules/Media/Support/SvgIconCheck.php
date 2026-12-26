@@ -7,6 +7,7 @@ namespace App\Modules\Media\Support;
 use Dom\Attr;
 use Dom\Comment;
 use Dom\Element;
+use Dom\Node;
 use Dom\Text;
 use Dom\XMLDocument;
 use DOMException;
@@ -20,8 +21,8 @@ use ValueError;
  * The bytes are looked at first (size, UTF-8, no DOCTYPE, CDATA, processing instruction or other
  * encoding), so the parser never meets an entity to expand; it runs without network access, and any
  * warning of its own refuses the file. No style sheet and no `style` attribute is taken, so the CSS that
- * is left is one value per presentation attribute, matched whole. `class`, `data-*` and
- * `enable-background` stay: plain exports carry them, and without a style sheet or a script they do nothing.
+ * is left is one value per presentation attribute, matched whole. `class`, `data-*`, `enable-background`
+ * and the keywords stay: plain exports carry them, and without a style sheet or a script they do nothing.
  */
 final class SvgIconCheck
 {
@@ -58,8 +59,14 @@ final class SvgIconCheck
     private const array PLAIN = [
         'd', 'points', 'pathLength', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'fx', 'fy', 'fr', 'width', 'height',
         'viewBox', 'preserveAspectRatio', 'gradientUnits', 'clipPathUnits', 'offset', 'version', 'enable-background',
-        'fill-rule', 'fill-opacity', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray',
+        'fill-rule', 'fill-opacity', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
         'stroke-dashoffset', 'stroke-opacity', 'stop-opacity', 'opacity', 'clip-rule',
+    ];
+
+    /** Attributes holding one plain word. */
+    private const array KEYWORDS = [
+        'zoomAndPan', 'baseProfile', 'spreadMethod', 'vector-effect', 'display', 'visibility', 'overflow', 'focusable', 'aria-hidden',
+        'shape-rendering', 'color-rendering', 'image-rendering', 'text-rendering', 'color-interpolation',
     ];
 
     private const array TRANSFORMS = ['transform', 'gradientTransform'];
@@ -70,7 +77,7 @@ final class SvgIconCheck
     private const array REFERENCES = ['fill', 'stroke', 'clip-path'];
 
     /** Attributes that only name things. */
-    private const array NAMES = ['id', 'class', 'role', 'aria-label'];
+    private const array NAMES = ['id', 'class', 'role', 'aria-label', 'aria-labelledby', 'aria-describedby'];
 
     private const string NUMBER = '[+\-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+\-]?\d+)?';
 
@@ -85,7 +92,8 @@ final class SvgIconCheck
             return null;
         }
 
-        // a worker lives long: the parser's error handling is put back as it was, whatever happens
+        // a worker lives long: whether the parser keeps its errors is put back as it was, whatever happens,
+        // and none is left waiting (one that waited before this call is dropped too)
         $before = libxml_use_internal_errors(true);
         libxml_clear_errors();
         try {
@@ -122,7 +130,7 @@ final class SvgIconCheck
     private static function accepted(XMLDocument $document, Element $root): bool
     {
         foreach ($document->childNodes as $node) {
-            if ($node !== $root && ! $node instanceof Comment) {
+            if ($node !== $root && ! self::quietComment($node)) {
                 return false;
             }
         }
@@ -150,7 +158,7 @@ final class SvgIconCheck
             foreach ($element->childNodes as $child) {
                 if ($child instanceof Element) {
                     $left[] = [$child, $depth + 1, $clipping];
-                } elseif ($child instanceof Comment) {
+                } elseif (self::quietComment($child)) {
                     continue;
                 } elseif (! $child instanceof Text || (! in_array($name, ['title', 'desc'], true) && trim($child->data) !== '')) {
                     return false;
@@ -159,6 +167,15 @@ final class SvgIconCheck
         }
 
         return true;
+    }
+
+    /**
+     * A comment with no tag inside. HTML ends `<!-->` where XML goes on, so a tag kept in a comment could
+     * come alive if the same bytes were ever read as a page.
+     */
+    private static function quietComment(Node $node): bool
+    {
+        return $node instanceof Comment && ! str_contains($node->data, '<');
     }
 
     private static function attribute(Attr $attribute): bool
@@ -175,16 +192,18 @@ final class SvgIconCheck
         }
 
         $name = $attribute->localName;
-        if (in_array($name, self::REFERENCES, true) && preg_match('~\Aurl\(#[A-Za-z_][\w.\-]*\)\z~', $value) === 1) {
+        if (in_array($name, self::REFERENCES, true) && preg_match('~\Aurl\(#[\p{L}_][\p{L}\p{M}\p{N}_.\-]*\)\z~u', $value) === 1) {
             return true;
         }
 
         return match (true) {
             in_array($name, self::PLAIN, true) => preg_match('~\A[\w\s.,%#+\-]*\z~', $value) === 1,
-            in_array($name, self::COLORS, true) => preg_match('~\A\s*(?:#?[A-Za-z0-9\-]+|(?:rgb|hsl)a?\([\d\s.,%/+\-a-z]*\))\s*\z~', $value) === 1,
+            in_array($name, self::COLORS, true) => preg_match('~\A\s*(?:|#?[A-Za-z0-9\-]+|(?:rgb|hsl)a?\([\d\s.,%/+\-a-z]*\))\s*\z~', $value) === 1,
             in_array($name, self::TRANSFORMS, true) => preg_match('~\A[\s,]*(?:(?:matrix|translate|scale|rotate|skewX|skewY)\s*\([\d\s.,eE+\-]*\)[\s,]*)*\z~', $value) === 1,
-            $name === 'clip-path' => $value === 'none',
-            in_array($name, self::NAMES, true), preg_match('~\Adata-[a-z0-9\-]+\z~', $name) === 1 => stripos($value, 'url(') === false,
+            in_array($name, self::KEYWORDS, true) => preg_match('~\A[A-Za-z\-]+\z~', $value) === 1,
+            // no dashes: a very short one cuts a small file into millions of strokes
+            in_array($name, ['clip-path', 'stroke-dasharray'], true) => $value === 'none',
+            in_array($name, self::NAMES, true), preg_match('~\Adata-[a-z0-9_\-]+\z~', $name) === 1 => stripos($value, 'url(') === false,
             default => false,
         };
     }

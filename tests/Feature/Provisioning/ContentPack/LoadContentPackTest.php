@@ -714,6 +714,14 @@ it('stores the pack\'s brand logo as the site profile\'s picture, and plans it u
     expect(ContentPacks::verdict($edited, 'setting:general.brand'))->toBe('skip:edited');
 });
 
+it('never makes the website\'s logo of an SVG, which is only ever a contact icon', function (): void {
+    ContentPacks::in($this->siteId, fn () => StorefrontCards::media('logo')->update(['mime' => 'image/svg+xml']));
+
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output)
+        ->and(ContentPacks::in($this->siteId, fn () => SiteProfile::query()->value('logo_media_id')))->toBeNull();
+});
+
 it('stores the pack\'s logo on a dark background as the site profile\'s picture too, and plans it unchanged whether the profile or an older address holds it', function (): void {
     $logo = ContentPacks::in($this->siteId, fn () => StorefrontCards::media('logo'));
     $dark = ContentPacks::in($this->siteId, fn () => StorefrontCards::media('about'));

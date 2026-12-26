@@ -34,9 +34,12 @@ it('takes the plain exports of common drawing tools', function (string $svg, arr
     'millimetres and a second name for the same namespace' => ['<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <svg width="100mm" height="50mm" viewBox="0 0 100 50" version="1.1" id="svg1" xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg">
   <defs id="defs1"><radialGradient id="rg" cx="5" cy="5" r="5" fx="4" fy="4" gradientTransform="matrix(1,0,0,1,-2.5,0)"><stop offset="0%" stop-color="black"/></radialGradient></defs>
-  <g id="layer1" transform="translate(-10.5,-20)"><ellipse cx="5" cy="5" rx="3" ry="2" fill="url(#rg)"/><line x1="0" y1="0" x2="5" y2="5" stroke="currentColor" stroke-dasharray="1 2"/><polyline points="0 0 1 1" opacity=".5"/></g>
+  <g id="layer1" transform="translate(-10.5,-20)"><ellipse cx="5" cy="5" rx="3" ry="2" fill="url(#rg)"/><line x1="0" y1="0" x2="5" y2="5" stroke="currentColor" stroke-dasharray="none"/><polyline points="0 0 1 1" opacity=".5"/></g>
 </svg>', [100, 50]],
     'width and height only' => ['<svg xmlns="http://www.w3.org/2000/svg" width="64.4px" height="32"><desc>Biểu tượng &amp; tên</desc><path d="M0 0"/></svg>', [64, 32]],
+    'words that change nothing here' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" zoomAndPan="magnify" baseProfile="tiny" shape-rendering="geometricPrecision" aria-hidden="true" focusable="false" aria-labelledby="t" overflow="visible" display="inline" data-old_color="#fff">
+<title id="t">A</title><path d="M0 0" fill="" vector-effect="non-scaling-stroke"/><linearGradient id="g" spreadMethod="pad"/></svg>', [24, 24]],
+    'gradients named in the language of the tool' => [svgiFile('<linearGradient id="未命名的渐变_5"/><linearGradient id="Màu_1"/><path d="M0 0" fill="url(#未命名的渐变_5)"/><path d="M0 0" fill="url(#Màu_1)" stroke="url(#Màu-2)"/>'), [24, 24]],
     'very small and very large pictures' => ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0.2 9000"><path d="M0 0"/></svg>', [1, 4096]],
 ]);
 
@@ -56,7 +59,11 @@ it('refuses anything that is not on its lists', function (string $svg): void {
         'namespace taken away' => '<path xmlns="" d="M0 0"/>', 'xinclude' => '<xi:include xmlns:xi="http://www.w3.org/2001/XInclude" href="file:///etc/hostname" parse="text"/>',
         'cdata' => '<title><![CDATA[<script>]]></title>', 'instruction' => '<?xml-stylesheet href="https://evil.test/a.css"?>', 'php tag' => '<?php echo 1; ?>', 'short php tag' => '<title><?= 1 ?></title>',
         'instruction in a comment' => '<!-- <?php echo 1; ?> -->', 'loose words' => 'chữ', 'words in a group' => '<g>chữ</g>', 'unknown entity' => '<title>&nbsp;</title>', 'open element' => '<g>',
-        'clip path naming another from inside' => '<clipPath id="a"><path clip-path="url(#b)" d="M0 0"/></clipPath>', 'clip path on a clip path' => '<clipPath id="a" clip-path="url(#b)"><path d="M0 0"/></clipPath>',
+        'clip path naming another from inside' => '<clipPath id="a"><path clip-path="url(#b)" d="M0 0"/></clipPath>', 'clip path two levels inside a clip path' => '<clipPath id="a"><g><path clip-path="url(#b)" d="M0 0"/></g></clipPath>',
+        'tag in a comment' => '<!-- <path d="M0 0"/> -->', 'comment that a page would end at once' => '<!--><script>alert(1)</script>-->', 'the same with a dash' => '<!---><script>alert(1)</script>-->',
+        'allowed name under another prefix' => '<path xmlns:q="http://www.w3.org/2000/svg" q:fill="red" d="M0 0"/>',
+        'very short dashes' => '<g stroke="red" fill="none" stroke-dasharray=".001"><path d="M0 0C20 9 9 20 24 24"/></g>', 'any dash' => '<path stroke-dasharray="1 2" d="M0 0"/>',
+        'clip path on a clip path' => '<clipPath id="a" clip-path="url(#b)"><path d="M0 0"/></clipPath>',
     ] as $name => $inside) {
         yield $name => [svgiFile($inside)];
     }
@@ -85,6 +92,12 @@ it('refuses anything that is not on its lists', function (string $svg): void {
     yield 'inside address in a gradient colour' => [svgiFile('<linearGradient id="a"><stop stop-color="url(#a)"/></linearGradient>')];
     yield 'address in a shape' => [svgiFile('<path d="url(#a)"/>')];
     yield 'address in a transform' => [svgiFile('<g transform="url(#a)"/>')];
+    yield 'outside address in a clip path' => [svgiFile('<path clip-path="url(//evil.test/a)" d="M0 0"/>')];
+    yield 'shape in a clip path' => [svgiFile('<path clip-path="circle(5px)" d="M0 0"/>')];
+    yield 'more than a word where one belongs' => [svgiFile('<path display="none;x" d="M0 0"/>')];
+    yield 'address where a word belongs' => [svgiFile('<path display="url(#a)" d="M0 0"/>')];
+    yield 'comment opened in a label' => [svgiFile(root: 'aria-label="a/*b"')];
+    yield 'tag in a comment before the picture' => ['<!-- <a> -->'.svgiFile()];
     yield 'unknown transform' => [svgiFile('<g transform="calc(1)"/>')];
     yield 'web address in an id' => [svgiFile('<g id="https://evil.test"/>')];
     yield 'script address in a label' => [svgiFile(root: 'aria-label="JavaScript:alert(1)"')];
@@ -133,7 +146,7 @@ it('refuses anything that is not on its lists', function (string $svg): void {
     yield 'png before' => ["\x89PNG\r\n\x1A\n".$svg];
     yield 'gif before' => ['GIF89a'.$svg];
 
-    foreach (['0 0 0 24', '0 0 24 0', '0 0 -1 24', '0 0 NaN 24', '0 0 Infinity 24', '0 0 1e999 24', '0 0 1e9 24', '1e9 0 24 24', '0 0 24', '0 0 24 24 24', '', 'none', '0,,0,24,24', '0 0 24px 24px', '0 0 0x18 24'] as $box) {
+    foreach (['0 0 0 24', '0 0 24 0', '0 0 -1 24', '0 0 NaN 24', '0 0 Infinity 24', '0 0 1e999 24', '0 0 1e9 24', '1e9 0 24 24', '0 1e9 24 24', '0 0 24', '0 0 24 24 24', '', 'none', '0,,0,24,24', '0 0 24px 24px', '0 0 0x18 24'] as $box) {
         yield "viewBox [$box]" => ['<svg '.SVGI_NS.' viewBox="'.$box.'" width="24" height="24"><path d="M0 0"/></svg>'];
     }
     foreach ([['0', '24'], ['-1', '24'], ['24', 'NaN'], ['1e999', '24'], ['24', '1e9'], ['24', ''], ['100%', '100%'], ['2em', '2em'], ['24 24', '24'], ['auto', 'auto']] as [$w, $h]) {

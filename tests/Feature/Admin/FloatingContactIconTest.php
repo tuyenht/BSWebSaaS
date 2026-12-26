@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\FloatingContactSettings;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\SeoSettings;
@@ -8,6 +9,7 @@ use App\Modules\Admin\Support\MediaUsageLocator;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
+use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Actions\PresignMediaUpload;
 use App\Modules\Media\Actions\RegisterMediaUpload;
@@ -427,7 +429,7 @@ it('tells the member in plain words when the browser refused the file or the upl
     ['rejected', 'Thư viện ảnh không nhận tệp này — hãy chọn ảnh SVG, PNG hoặc WebP khác.'],
     ['in_trash', 'Tệp này đang nằm trong Thùng rác — nhờ người có quyền xóa (Quản trị) khôi phục.'],
     ['unsupported_type', 'Chỉ nhận ảnh SVG, PNG hoặc WebP'],
-    ['svg_refused', 'Ảnh SVG này có phần hệ thống không nhận (chữ, hiệu ứng, ảnh lồng hoặc mã). Hãy xuất lại thành SVG đơn giản, hoặc dùng PNG.'],
+    ['svg_refused', 'Ảnh SVG này có phần hệ thống không nhận (ví dụ chữ, hiệu ứng, ảnh lồng, mã hoặc kiểu CSS). Hãy xuất lại thành SVG đơn giản, hoặc dùng PNG.'],
     ['image_too_large', 'Ảnh lớn hơn 50 KB — hãy nén ảnh hoặc dùng SVG'],
     ['upload', 'Chưa tải được ảnh lên — hãy kiểm tra mạng rồi thử lại.'],
     ['<b>bất kỳ</b>', 'Chưa tải được ảnh lên — hãy kiểm tra mạng rồi thử lại.'],
@@ -547,7 +549,8 @@ it('goes by the content: a PNG named .svg is a PNG, and a picture’s first byte
 
     $path = (string) tempnam(sys_get_temp_dir(), 'fci');
     file_put_contents($path, 'GIF89a'.FCI_SVG);
-    $this->actingAs($admin)->post('http://a.test/admin/media/upload', ['purpose' => 'contact_icon', 'file' => new UploadedFile($path, 'logo.svg', null, null, true)], ['Accept' => 'application/json']);
+    $this->actingAs($admin)->post('http://a.test/admin/media/upload', ['purpose' => 'contact_icon', 'file' => new UploadedFile($path, 'logo.svg', null, null, true)], ['Accept' => 'application/json'])
+        ->assertStatus(422);
     expect(app(Tenancy::class)->enter(1, fn () => Media::query()->where('mime', 'image/svg+xml')->count()))->toBe(0);
 });
 
@@ -583,6 +586,26 @@ it('offers an SVG icon in no other picker and takes it for no other picture, eve
             expect(fn () => app(SetBrandImages::class)->handle([$slot => $svg->storage_key]))->toThrow(SettingsChangeRejected::class);
         }
         app(SetBrandImages::class)->handle(['logo' => $png->storage_key]); // the same call takes a PNG
+    });
+});
+
+it('keeps an SVG icon out of a page, a product and a share image that name it by its row', function (): void {
+    $admin = fciAdmin();
+    $svg = fciMedia(1, 'bieu-tuong', 'image/svg+xml');
+    $png = fciMedia(1, 'anh');
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $svg, $png): void {
+        $named = fn (int $id): array => app(EntryContentWriter::class)->withoutMissingMedia(['blocks' => [], 'og_image_id' => $id, 'cover_media_id' => $id, 'meta' => []]);
+        [$content, $dropped] = $named($svg->id);
+        expect([$content['og_image_id'], $content['cover_media_id'], $dropped])->toBe([null, null, 2]);
+        [$content, $dropped] = $named($png->id);
+        expect([$content['og_image_id'], $content['cover_media_id'], $dropped])->toBe([$png->id, $png->id, 0]);
+
+        grantRole($admin, 'shop-keeper', ['catalog.view', 'catalog.manage', 'media.view']);
+        $save = fn (int $id) => Livewire::actingAs($admin->fresh())->test(ProductEditor::class)
+            ->set('name', 'Sản phẩm')->set('slug', 'san-pham')->set('imageMediaIds', [$id])->call('save');
+        $save($svg->id)->assertHasErrors(['imageMediaIds.0' => 'exists']);
+        $save($png->id)->assertHasNoErrors(['imageMediaIds.0']);
     });
 });
 
