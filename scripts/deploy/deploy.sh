@@ -128,6 +128,15 @@ pgb_drop() { # PgBouncer closes its server connections and the plans prepared on
     docker restart -t 2 "${PREFIX}pgbouncer"
     SCHEMA=
 }
+quiet_second() { # The scheduler starts its commands in the first second of a minute, and most end within a few: a PgBouncer
+    # restart just then makes them fail, and one that runs once an hour or once a day has no next minute to make up for it.
+    # Asked BEFORE a flagged migration, never between it and its restart: the old code must not meet stale plans for longer.
+    # From second 40 the container's start, a 5 s lock wait and the restart still end before the next minute.
+    local s w=0
+    s=$((10#$(date +%S)))
+    if [ "$s" -lt 8 ]; then w=$((8 - s)); elif [ "$s" -gt 40 ]; then w=$((68 - s)); fi
+    [ "$w" = 0 ] || { echo "Chờ $w giây để lịch chạy nền của phút này xong rồi mới đổi bảng"; sleep "$w"; }
+}
 tick_start() { # a line a minute while migrate runs: a long CREATE INDEX CONCURRENTLY wait must not look like a hang
     ( exec 9>&-; trap - ERR INT TERM HUP; set +e; n=0   # 9 is the deploy lock: a sleeping child must not hold it
       while sleep 60 >/dev/null 2>&1; do
@@ -452,7 +461,7 @@ run_migrate() { # run_migrate <name> <restart 0|1>: one file; lock timeout or de
     local try rc out=$STATE/migrate-out
     MIGRATING=1; tick_start
     for try in 1 2 3; do
-        [ "$2" = 0 ] || SCHEMA=plans
+        if [ "$2" != 0 ]; then quiet_second; SCHEMA=plans; fi
         rc=0
         ops_mig php artisan migrate --database=pgsql_admin --force --path=/deploy-migrations --realpath 2>&1 | tee "$out" || rc=$?
         MIGRATING=
@@ -513,6 +522,8 @@ s0() {
     for x in app horizon scheduler pg pgbouncer valkey; do expect "container $PREFIX$x đang chạy" "$(docker inspect -f '{{.State.Running}}' "$PREFIX$x")" "true"; done
     # a run stopped halfway may have left no config cache; step 8 asks again and then insists
     if [ "$head" = "$OLD" ]; then log_channel || note "chưa có cấu hình lưu sẵn của app: bước 8 kiểm nơi ghi nhật ký"; fi
+    # kept across a resume: step 8 also counts what went wrong before the reload
+    [ -s "$STATE/log-start" ] || stat -c %s "$PROD/storage/logs/laravel.log" > "$STATE/log-start" 2>/dev/null || rm -f "$STATE/log-start"
     runs=$(gh run list -R "$REPO" --workflow ci.yml --commit "$TARGET" --json event,status,conclusion) || die "không đọc được CI trên GitHub (gh)"
     x=$(printf '%s' "$runs" | jq -r 'if length > 0 and all(.status == "completed" and .conclusion == "success") and any(.event == "schedule" or .event == "workflow_dispatch") then "xanh" else "chưa" end')
     expect "CI đầy đủ trên ${TARGET:0:8}" "$x" "xanh"
@@ -785,6 +796,15 @@ log_since() { # the bytes the log gained since step 7
     [ "$size" -ge "$from" ] || from=0   # emptied or rotated since: all of it is new
     tail -c "+$((from + 1))" "$f"
 }
+log_before() { # the bytes the log gained from the release's first step to the reload of step 7
+    local start end
+    start=$(cat "$STATE/log-start") && end=$(cat "$STATE/log-from") || return 1
+    [ "$end" -ge "$start" ] || start=0
+    head -c "$end" "$PROD/storage/logs/laravel.log" | tail -c "+$((start + 1))"
+}
+log_errors() { # stdin: a part of the app log; prints time and level only, since a message can hold personal data
+    LC_ALL=C sed -nE 's/^(\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] (production|laravel)\.(ERROR|CRITICAL|ALERT|EMERGENCY)):.*/\1/p'
+}
 reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_PRE between optimize and octane:reload
     local k
     date -u +%FT%TZ > "$STATE/t7"
@@ -813,9 +833,10 @@ reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_
     git -C "$PROD" rev-parse HEAD > "$STATE/serving"
     rm -f "$STATE/views-cleared"
     art view:clear
-    docker restart "${PREFIX}horizon" "${PREFIX}scheduler"
-    SCHED_DOWN=
+    docker restart "${PREFIX}horizon"
     if restart_needed; then pgb_drop; fi
+    docker restart "${PREFIX}scheduler"   # after PgBouncer: a command it starts at once finds its database
+    SCHED_DOWN=
     wait_up
     art view:clear
     art view:cache
@@ -920,12 +941,18 @@ s8() {
         echo "Dòng lỗi $PREFIX$c in ra từ lúc nạp lại: $(grep -aciE 'error|exception|fatal' <<< "$out" || true)"
     done
     if declare -F release_smoke >/dev/null; then release_smoke; fi
-    # printed, not a stop: a visitor's bad request can log an error too. Time and level only: a message can hold
-    # personal data
+    # printed, not a stop: a visitor's bad request can log an error too
     log=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
-    x=$(LC_ALL=C sed -nE 's/^(\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] (production|laravel)\.(ERROR|CRITICAL|ALERT|EMERGENCY)):.*/\1/p' <<< "$log") || die "không lọc được nhật ký app"
+    x=$(log_errors <<< "$log") || die "không lọc được nhật ký app"
     echo "Dòng lỗi trong nhật ký app từ lúc nạp lại: $(grep -c . <<< "$x" || true)"
     tail -n 5 <<< "$x"
+    # what a restart of PgBouncer in step 4 made fail lies before the reload: said apart, or the count above hides it
+    if [ -s "$STATE/log-start" ]; then
+        log=$(log_before) || die "không đọc được phần nhật ký app trước lúc nạp lại"
+        x=$(log_errors <<< "$log") || die "không lọc được nhật ký app"
+        echo "Dòng lỗi trong nhật ký app từ bước 0 tới lúc nạp lại: $(grep -c . <<< "$x" || true)"
+        tail -n 5 <<< "$x"
+    fi
     echo "     (nội dung: $PROD/storage/logs/laravel.log, giờ UTC)"
 }
 rollback() { # CODE only: the schema stays (expand-only migrations; step 4 proved the old code runs on it)
