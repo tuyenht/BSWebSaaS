@@ -237,6 +237,11 @@
         color: var(--color-danger-text);
     }
 
+    /* a label with a short word («Dịch sang 3 ngôn ngữ» / «Dịch»): the short one while the bar is 960px or less */
+    .lb-ai-s {
+        display: none;
+    }
+
     .lb-gap {
         flex: 1 1 auto;
         min-width: 0.5rem;
@@ -421,6 +426,9 @@
 
     .lb-pf {
         display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
         margin-top: 0.25rem;
         padding: 0.5rem 0.375rem 0.25rem;
         border-top: 1px solid var(--color-border);
@@ -524,6 +532,16 @@
 
         .lb-it {
             min-height: var(--spacing-menu-row-touch);
+        }
+    }
+
+    @container (max-width: 60rem) {
+        .lb-ai-l {
+            display: none;
+        }
+
+        .lb-ai-s {
+            display: inline;
         }
     }
 

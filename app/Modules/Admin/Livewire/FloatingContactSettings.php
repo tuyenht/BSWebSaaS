@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
+use App\Modules\Admin\Livewire\Concerns\TranslatesContactLabels;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Catalog\Support\ProductIndexLink;
@@ -46,6 +47,7 @@ use Livewire\Component;
  * (the library's own upload, with its content sniffing), then useIcon() keeps the picture's ulid
  * in the draft once it is an SVG, PNG or WebP of at most 50 KB of this site's library; the preview shows
  * it at once and save() checks every picture again.
+ * «Dịch» fills the blank hover labels of the other languages with the AI (TranslatesContactLabels).
  * Writes are settings.manage-gated like every site-wide settings tab.
  */
 #[Layout('admin::layouts.app')]
@@ -54,6 +56,7 @@ final class FloatingContactSettings extends Component
     use RestoresSettingsSection;
     use ShowsSettingsToast;
     use TracksSavedState;
+    use TranslatesContactLabels;
 
     /** Colours offered for the "Mua hàng" button (`brand` = the site's brand colour). */
     public const array BUY_SWATCHES = ['#f7b84b', 'brand', '#16223f', '#0ab39c', '#f06548', '#ffffff'];
@@ -404,6 +407,7 @@ final class FloatingContactSettings extends Component
         if (preg_match('/\Achannels\.(0|[1-9]\d*)\./', $name, $m) === 1) {
             $this->checkChannel((int) $m[1]);
         }
+        $this->dropEditedMarks();
         if ($name === 'lang' && in_array($this->lang, $this->locales(), true)) {
             $this->hasShop = $this->shopIn($this->lang);
         }
@@ -435,6 +439,7 @@ final class FloatingContactSettings extends Component
             FloatingContactInput::syncIconUsage(Cast::int($row), $stored);
         });
         $this->rememberSaved();
+        $this->aiLabels = [];
         $this->notify(__('admin.fc.toast_saved'));
 
         return true;
@@ -478,6 +483,7 @@ final class FloatingContactSettings extends Component
             'srcdoc' => $widget === null ? null : $this->previewDocument($widget),
             'reuse' => $this->reusableNumber(),
             'icons' => $icons,
+            'ai' => $this->aiBar($rows),
             'stamp' => $this->stampText(),
         ]);
         $view->title(__('admin.fc.title'));
@@ -570,6 +576,9 @@ final class FloatingContactSettings extends Component
     /** @param  array<string, mixed>|null  $raw */
     private function load(?array $raw): void
     {
+        // the AI's labels go with the draft, and so does a run still filling it
+        $this->aiLabels = [];
+        $this->aiRun = null;
         if ($raw === null) {
             $this->loadDefaults();
 
