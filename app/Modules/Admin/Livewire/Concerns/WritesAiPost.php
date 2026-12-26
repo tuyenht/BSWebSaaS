@@ -58,7 +58,7 @@ trait WritesAiPost
     #[Locked]
     public bool $inPage = false;
 
-    /** @var list<string> parts the person decided on and the editor carried out: put in, in the page already, or left as the page has it */
+    /** @var array<string, bool> the parts the person decided on and nothing is left to do about; true: the page holds the draft's text, false: it was left as the page has it */
     #[Locked]
     public array $settled = [];
 
@@ -98,11 +98,11 @@ trait WritesAiPost
         }
     }
 
-    /** Hand over one part, or the parts ticked when none is named. */
-    public function insert(string $part = '', bool $shut = false): void
+    /** Hand over one part, or the parts ticked when none is named. $at: the state drawn as the button was pressed. */
+    public function insert(string $part = '', bool $shut = false, mixed $at = null): void
     {
         $this->closeQuestion();
-        $draft = $this->restingDraft();
+        $draft = $this->isPressed($at) ? $this->restingDraft() : null;
         if ($draft === null) {
             return;
         }
@@ -126,12 +126,13 @@ trait WritesAiPost
     /**
      * The answer about parts the post already holds. replace: they take the place of what is there. append: the
      * body goes under what is there, a line already filled stays. skip: only what is still empty is filled.
+     * $at: the state drawn as the answer was pressed.
      */
-    public function resolve(string $mode): void
+    public function resolve(string $mode, mixed $at = null): void
     {
         [$parts, $marks, $shut] = [$this->asked, $this->askedAt, $this->thenShut];
         $this->closeQuestion();
-        $draft = $this->restingDraft();
+        $draft = $this->isPressed($at) ? $this->restingDraft() : null;
         if ($draft === null || $parts === [] || ! in_array($mode, ['replace', 'append', 'skip'], true)) {
             return;
         }
@@ -148,6 +149,7 @@ trait WritesAiPost
             }
         }
         if ($put === []) {
+            $this->settled += array_fill_keys($parts, false);
             $this->say(Cast::string(__('entries.write_ai.insert_none')));
 
             return;
@@ -190,7 +192,10 @@ trait WritesAiPost
         $this->inserted = array_values(array_intersect(self::PARTS, [...$this->inserted, ...$done]));
         $left = array_values(array_diff($handed['parts'], $done, $kept, $same));
         $this->inPage = $handed['all'] && $same === $handed['parts'];
-        $this->settled = array_values(array_intersect(self::PARTS, [...$this->settled, ...array_diff($handed['offered'], $kept, $left)]));
+        $this->settled = array_diff_key(
+            [...$this->settled, ...array_fill_keys([...$done, ...$same], true)] + array_fill_keys($handed['offered'], false),
+            array_flip([...$kept, ...$left]),
+        );
         $this->say(implode(' ', array_filter([
             $kept === [] ? '' : Cast::string(__('entries.write_ai.insert_kept', ['parts' => self::partNames($kept)])),
             $same === [] ? '' : Cast::string(__('entries.write_ai.insert_same', ['parts' => self::partNames($same)])),
@@ -207,7 +212,7 @@ trait WritesAiPost
     {
         $this->inPage = false;
         $this->inserted = array_values(array_filter($this->inserted, static fn (string $in): bool => $in !== $part));
-        $this->settled = array_values(array_filter($this->settled, static fn (string $in): bool => $in !== $part));
+        $this->settled = array_filter($this->settled, static fn (string $in): bool => $in !== $part, ARRAY_FILTER_USE_KEY);
     }
 
     /**
@@ -246,15 +251,29 @@ trait WritesAiPost
         };
     }
 
-    /** Whether something went into the post, or was there, and no part that is ticked still waits to go. */
+    /** Whether something of the draft is in the post, and no part that is ticked still waits to go. */
     private function isAllIn(): bool
     {
-        if ($this->handed !== null || ($this->inserted === [] && ! $this->inPage)) {
+        if ($this->handed !== null || ! in_array(true, $this->settled, true)) {
             return false;
         }
         $draft = $this->draft();
 
-        return $draft !== null && $this->settled !== [] && array_diff(array_intersect(self::held($draft), $this->picked()), $this->settled) === [];
+        return $draft !== null && array_diff(array_intersect(self::held($draft), $this->picked()), array_keys($this->settled)) === [];
+    }
+
+    /**
+     * Whether a press was made at the draft shown now. The browser holds a press back while another one is under way and
+     * sends it after that one, over a draft the person has not seen; null: a call that names no state.
+     */
+    private function isPressed(mixed $at): bool
+    {
+        if ($at === null || $this->isShown($at)) {
+            return true;
+        }
+        $this->say(AiPostDrafts::sentence(AiPostDrafts::parted(is_array($at) ? $at : null, $this->seen)));
+
+        return false;
     }
 
     /**

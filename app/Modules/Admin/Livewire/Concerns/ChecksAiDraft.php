@@ -131,7 +131,7 @@ trait ChecksAiDraft
             $this->leftOut = [];
             $this->unapplied = '';
         } elseif ($answer['code'] === 'unapplied' && $this->bring()) {
-            $this->say(Cast::string(__('entries.ai_check.fixed_now')));
+            $this->say(Cast::string(__('entries.ai_check.fix_held')));
 
             return;
         }
@@ -272,7 +272,7 @@ trait ChecksAiDraft
         if (in_array($this->notice, [__('entries.ai_check.insert_running'), __('entries.ai_check.insert_coming')], true)) {
             $this->say('');
         }
-        if ($this->ask === 'close' && ($this->inserted !== [] || $this->inPage)) {
+        if ($this->ask === 'close' && ($this->inserted !== [] || $this->inPage || $this->mainAct() === 'close')) {
             $this->closeQuestion();
         }
     }
@@ -297,10 +297,10 @@ trait ChecksAiDraft
         $moved = $this->bring();
         $fixes = $this->checkView()['fixes'] ?? null;
         $why = match (true) {
+            $fixes !== null && self::isRunning($fixes['status']) => Cast::string(__('entries.ai_check.insert_running')),
+            $fixes !== null && $fixes['coming'] => Cast::string(__('entries.ai_check.insert_coming')),
             $moved => Cast::string(__('entries.ai_check.fixed_now')),
             $fixes === null => '',
-            self::isRunning($fixes['status']) => Cast::string(__('entries.ai_check.insert_running')),
-            $fixes['coming'] => Cast::string(__('entries.ai_check.insert_coming')),
             $fixes['to_apply'] > 0 => $this->unapplied === '' ? AiDraftCheck::sentence('unapplied') : AiDraftCheck::sentence($this->unapplied),
             default => '',
         };

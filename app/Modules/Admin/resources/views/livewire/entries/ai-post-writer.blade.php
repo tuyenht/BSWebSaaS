@@ -134,7 +134,7 @@
          },
          leaving() {
              if (! ['draft', 'check'].includes($wire.step) || $wire.seen === null || $wire.asks) return false;
-             if (! $wire.checked?.busy && ($wire.inserted.length > 0 || $wire.inPage)) return false;
+             if (! $wire.checked?.busy && ($wire.inserted.length > 0 || $wire.inPage || this.$root.querySelector('[data-aw-main=close]'))) return false;
              setTimeout(() => { $wire.ask = 'close'; });
              return true;
          },

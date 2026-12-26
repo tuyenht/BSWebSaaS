@@ -17,12 +17,13 @@
             default => __('entries.ai_check.foot_draft'),
         }],
         $act === 'close' => [null, 'ri-check', __('entries.ai_check.close'), $inPost !== '' ? $inPost : __('entries.ai_check.foot_in')],
-        $step === 'check' => ['insert', 'ri-arrow-left-down-line', trans_choice('entries.ai_check.insert_n', count($going), ['n' => count($going)]), match (true) {
+        $step === 'check' => ["insert('', false, drawn())", 'ri-arrow-left-down-line', trans_choice('entries.ai_check.insert_n', count($going), ['n' => count($going)]), match (true) {
             $handed !== null => __('entries.write_ai.inserting'),
             $going === [] => __('entries.write_ai.pick_none'),
+            $inPost !== '' => $inPost,
             default => __('entries.write_ai.foot_draft'),
         }],
-        $step === 'draft' && ! $active && ($held ?? []) !== [] => ['insert', 'ri-arrow-left-down-line', __('entries.write_ai.insert'), match (true) {
+        $step === 'draft' && ! $active && ($held ?? []) !== [] => ["insert('', false, drawn())", 'ri-arrow-left-down-line', __('entries.write_ai.insert'), match (true) {
             $handed !== null => __('entries.write_ai.inserting'),
             $inPost !== '' => $inPost,
             $done < $all => __('entries.write_ai.foot_part', ['done' => $done, 'all' => $all]),
@@ -54,7 +55,7 @@
         </div>
         {{-- keyed by what they do: a button that turned into another one under the finger is not pressed --}}
         @if ($act === 'check' || $act === 'close')
-            <x-bs-admin::button variant="ghost" color="neutral" data-aw-second wire:key="aw-second-{{ $act }}" class="underline" wire:click="insert" wire:loading.attr="disabled" wire:target="insert,openCheck" :disabled="$going === [] && $act === 'close'">{{ __($act === 'check' ? 'entries.ai_check.skip' : 'entries.ai_check.insert_again') }}</x-bs-admin::button>
+            <x-bs-admin::button variant="ghost" color="neutral" data-aw-second wire:key="aw-second-{{ $act }}" class="underline" wire:click="insert('', false, drawn())" wire:loading.attr="disabled" wire:target="insert,openCheck" :disabled="$going === [] && $act === 'close'">{{ __($act === 'check' ? 'entries.ai_check.skip' : 'entries.ai_check.insert_again') }}</x-bs-admin::button>
         @endif
         @if ($act === 'close')
             <x-bs-admin::button data-aw-main="close" wire:key="aw-main-close" class="max-[599.98px]:w-full" x-on:click="hide()" :title="__('entries.ai_check.close_tip')"><x-bs-admin::icon :name="$main[1]" class="size-(--icon-sm) shrink-0" />{{ $main[2] }}</x-bs-admin::button>

@@ -256,7 +256,7 @@ it('draws the texts of a fix that ended in another tab before a new one may star
     eackPress($other, 'fix', 'short_sentences');
     eackWork();
     $jobs = Queue::pushed(EditTextStep::class)->count();
-    eackPress($panel, 'fix', 'short_sentences')->assertSet('notice', __('entries.ai_check.fixed_now'))->assertSeeHtml('data-aw-fixes="done"');
+    eackPress($panel, 'fix', 'short_sentences')->assertSet('notice', __('entries.ai_check.fix_held'))->assertSeeHtml('data-aw-fixes="done"');
     expect(eackTexts()[0])->toStartWith('mới')->and(Queue::pushed(EditTextStep::class)->count())->toBe($jobs);
 });
 
@@ -276,6 +276,89 @@ it('goes on offering to put in the ticked parts that are not in the post yet', f
     $put(['title', 'body']);
     $panel->assertSet('inserted', ['title', 'body'])->assertSeeHtml('data-aw-main="close"');
     eackOn(fn () => $panel->dispatch('ai-writer-undone', part: 'body')->assertSeeHtml('data-aw-main="insert"'));
+});
+
+/** What the editor answers to the last hand-over. @param  list<string>  $done  @param  list<string>  $kept  @param  list<string>  $same */
+function eackAnswer(Testable $panel, array $done = [], array $kept = [], array $same = []): Testable
+{
+    $sent = collect($panel->effects['dispatches'])->firstWhere('name', 'ai-writer-insert')['params'];
+
+    return eackOn(fn (): Testable => $panel->dispatch('ai-writer-inserted', no: $sent['no'], done: $done, kept: $kept, same: $same));
+}
+
+it('offers to close once the parts are in and the person chose to keep the rest as the page has it', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user, ['filled' => ['title', 'excerpt', 'body']]);
+    foreach (['title', 'excerpt'] as $part) {
+        eackCall($panel, 'insert', $part)->assertSet('ask', 'conflict');
+        eackCall($panel, 'resolve', 'replace');
+        eackAnswer($panel, [$part]);
+    }
+    eackCall($panel, 'goTo', 'check')->assertSeeHtml('data-aw-main="insert"')
+        // what went in is still said while the body waits
+        ->assertSee(__('entries.write_ai.inserted', ['parts' => mb_strtolower(__('entries.write_ai.part_title').', '.__('entries.write_ai.part_excerpt'))]));
+    eackCall($panel, 'insert');
+    eackCall($panel, 'resolve', 'skip')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.write_ai.insert_none'))->assertSeeHtml('data-aw-main="close"');
+});
+
+it('does not say it is done when every part was left as the page has it', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user, ['filled' => ['title', 'excerpt', 'body']]);
+    eackCall($panel, 'goTo', 'check');
+    eackCall($panel, 'insert');
+    eackCall($panel, 'resolve', 'skip')->assertSet('notice', __('entries.write_ai.insert_none'))->assertSeeHtml('data-aw-main="insert"');
+});
+
+it('offers to close when the page held the ticked parts already, also when another part is not ticked', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    eackCall($panel, 'goTo', 'check');
+    eackOn(fn () => $panel->set('pick', ['title', 'excerpt']));
+    eackCall($panel, 'insert');
+    eackAnswer($panel, same: ['title', 'excerpt'])->assertSet('inserted', [])->assertSeeHtml('data-aw-main="close"');
+    eackOn(fn () => $panel->set('pick', ['title', 'excerpt', 'body'])->assertSeeHtml('data-aw-main="insert"'));
+});
+
+it('offers to put a part in again when a later try did not get it into the page', function (array $done, array $kept): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user, ['filled' => ['body']]);
+    eackCall($panel, 'goTo', 'check');
+    eackCall($panel, 'insert');
+    eackCall($panel, 'resolve', 'skip');
+    eackAnswer($panel, ['title', 'excerpt'])->assertSeeHtml('data-aw-main="close"');
+    eackCall($panel, 'insert');
+    eackCall($panel, 'resolve', 'replace');
+    eackAnswer($panel, $done, $kept)->assertNotSet('notice', '')->assertSeeHtml('data-aw-main="insert"');
+})->with(['kept back' => [['title', 'excerpt'], ['body']], 'no answer about it' => [['title', 'excerpt'], []]]);
+
+it('puts nothing into the post by a press made at a draft that was not shown any more', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user, ['filled' => ['title']]);
+    $old = $panel->get('seen');
+    eackPress($panel, 'fix', 'short_sentences');
+    eackWork();
+    eackCall($panel, 'goTo', 'check')->assertSeeHtml('data-aw-fixes="done"')->assertNotSet('seen', $old);
+
+    // pressed before the texts were drawn, sent after they came in
+    $moved = AiPostDrafts::sentence('changed');
+    eackCall($panel, 'insert', 'body', false, $old)->assertNotDispatched('ai-writer-insert')->assertSet('notice', $moved);
+    eackCall($panel, 'insert', '', true, ['made' => 'up'])->assertNotDispatched('ai-writer-insert')->assertSet('shown', true);
+    eackCall($panel, 'insert', 'title', false, $panel->get('seen'))->assertSet('ask', 'conflict');
+    eackCall($panel, 'resolve', 'replace', $old)->assertNotDispatched('ai-writer-insert')->assertSet('notice', $moved);
+
+    eackCall($panel, 'insert', 'title', false, $panel->get('seen'));
+    eackCall($panel, 'resolve', 'replace', $panel->get('seen'))->assertDispatched('ai-writer-insert');
+});
+
+it('says that a part is still on its way when only some of the texts came in', function (): void {
+    eackDraft($this->user);
+    $panel = eackPanel($this->user);
+    $other = eackPanel($this->user);
+    eackPress($panel, 'fix', 'short_sentences');
+    eackWork();
+    // stopped in another tab while its last part is still written
+    DB::connection('pgsql_admin')->table('ai_text_runs')->update(['status' => 'stopped', 'step_started_at' => now()]);
+    eackCall($other, 'insert')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.ai_check.insert_coming'));
 });
 
 it('starts nothing at a price that is no longer the one drawn, without a mark, or by a name nobody offered', function (): void {
@@ -350,7 +433,7 @@ it('lets the browser set nothing of what a press is measured by', function (stri
     eackDraft($this->user);
     $panel = eackPanel($this->user);
     eackOn(fn () => $panel->set($name, null));
-})->with(['checked', 'pressedAt', 'polled', 'leftOut', 'unapplied', 'unasked'])->throws(CannotUpdateLockedPropertyException::class);
+})->with(['checked', 'pressedAt', 'polled', 'leftOut', 'unapplied', 'unasked', 'settled', 'handed'])->throws(CannotUpdateLockedPropertyException::class);
 
 it('brings the paid texts into the draft when the run rests, gives the old ones back and puts them in again', function (): void {
     eackDraft($this->user);

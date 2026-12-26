@@ -286,8 +286,11 @@ test('the main key presses the button of this kind, and names the button it was 
 
 test('closing asks about texts nobody put in, not when the page holds them, and always while a fix runs', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    for (const [state, asked] of [[{}, true], [{ inserted: ['title'] }, false], [{ inPage: true }, false], [{ step: 'outline' }, false], [{ step: 'check', inserted: ['title'], checked: { busy: '' } }, false], [{ step: 'check', inserted: ['title'], checked: { busy: 'run' } }, true]]) {
+    for (const [state, asked] of [[{}, true], [{ inserted: ['title'] }, false], [{ inPage: true }, false], [{ step: 'outline' }, false], [{ step: 'check', inserted: ['title'], checked: { busy: '' } }, false], [{ step: 'check', inserted: ['title'], checked: { busy: 'run' } }, true],
+        [{ step: 'check', done: true }, false], [{ step: 'check', done: true, checked: { busy: 'run' } }, true]]) {
         const { $wire, data } = panel();
+        // the main button says «Xong» once nothing that is ticked is left to put in
+        data.$root = { querySelector: (what) => (what === '[data-aw-main=close]' && state.done ? {} : null) };
         Object.assign($wire, { step: 'draft', asks: false, inserted: [], inPage: false, ask: '', ...state });
         assert.equal(data.leaving(), asked);
         t.mock.timers.tick(1);
