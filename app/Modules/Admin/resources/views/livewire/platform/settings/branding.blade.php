@@ -19,8 +19,8 @@
 <x-bs-admin::settings-shell active="branding" :unsaved="$changes" :invalid="$wrongFields" live-errors first-error="branding-first-error">
     <div class="@container/gs flex flex-col gap-4" data-set-form
          x-data="{ open: 'console', info: null, pickLogo() { const file = document.getElementById('wl-logo'); file.value = ''; file.click() } }"
-         x-on:branding-first-error.window="open = 'console'; $nextTick(() => { const bad = $el.querySelector('[aria-invalid=true]'); (bad?.type === 'file' ? $el.querySelector('[data-logo-pick]') : bad?.querySelector('input:checked') ?? bad?.querySelector('input') ?? bad)?.focus() })"
-         x-on:branding-logo-focus.window="$nextTick(() => $el.querySelector('[data-logo-pick]')?.focus())"
+         x-on:branding-first-error.window="open = 'console'; $nextTick(() => { const bad = $el.querySelector('[aria-invalid=true]:not([type=file])') ?? $el.querySelector('[aria-invalid=true]'); (bad?.type === 'file' ? $el.querySelector('[data-logo-pick]') : bad?.querySelector('input:checked') ?? bad?.querySelector('input') ?? bad)?.focus() })"
+         x-on:branding-logo-focus.window="$nextTick(() => { if ((document.activeElement ?? document.body) === document.body) $el.querySelector('[data-logo-pick]')?.focus() })"
          x-on:keydown.escape="if (info) { const b = $el.querySelector('[aria-controls=\'' + info + '\']'); info = null; b?.focus() }">
         @if ($errorCount > 0)
             <x-bs-admin::alert color="danger" icon="ri-error-warning">{{ __('admin.gs.banner', ['count' => $errorCount]) }}</x-bs-admin::alert>

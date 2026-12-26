@@ -107,8 +107,9 @@ final class PlatformLogo
     }
 
     /**
-     * The file cut down to the parts that make up its picture: only these reach the decoder, so what it
-     * unpacks is bounded by the size in the header. Null when the parts do not run on to the end mark.
+     * The file cut down to the parts that make up its picture: only these reach the decoder, so the
+     * memory it takes is bounded by the size in the header and its time by the file's weight. Null when the
+     * parts do not run on to the end mark.
      */
     public static function picture(string $bytes): ?string
     {

@@ -292,6 +292,17 @@ it('keeps the refusal on the page until the next choice, and the earlier good ch
     expect(plgRow())->toHaveKeys(['logo', 'color']);
 });
 
+it('leads «Lưu» to the wrong name that holds the save back, not to a refused picture beside it', function (): void {
+    $page = plgPage()->set('form.built_by_name', str_repeat('x', 500))->call('save')->set('logoFile', plgFile('not a picture'));
+    $html = HTMLDocument::createFromString($page->html(), LIBXML_NOERROR);
+    $handler = (string) $html->querySelector('[data-set-form]')?->getAttribute('x-on:branding-first-error.window');
+
+    expect(preg_match("/const bad = \\\$el\.querySelector\('([^']+)'\) \?\? /", $handler, $first))->toBe(1)
+        ->and($html->querySelectorAll('[aria-invalid=true]')->length)->toBe(2)
+        ->and($html->querySelector($first[1])?->getAttribute('type'))->not->toBe('file')
+        ->and(plgImages($page->html(), '[data-sb-state][data-invalid="1"]'))->toHaveCount(1);
+});
+
 it('says so when the upload did not arrive', function (): void {
     $page = plgPage();
     $page->call('_uploadErrored', 'logoFile', json_encode(['errors' => ['files.0' => ['too big']]]), false)
