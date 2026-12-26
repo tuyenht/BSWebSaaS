@@ -7,6 +7,7 @@ use App\Modules\Admin\Livewire\Entries\AiPostWriter;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Models\AiPostDraft;
 use App\Modules\Admin\Support\Ai\AiDraftCheck;
+use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -251,7 +252,8 @@ it('starts nothing at a price that is no longer the one drawn, without a mark, o
     $panel = eackPanel($this->user);
     $old = $panel->get('checked')['mark'];
     DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['run' => 2]);
-    eackCall($panel, 'fix', 'short_sentences', $old)->assertSet('notice', AiDraftCheck::sentence('changed'));
+    // the draft itself moved on: that is what is said
+    eackCall($panel, 'fix', 'short_sentences', $old)->assertSet('notice', AiPostDrafts::sentence('changed'));
 
     foreach ([null, '', ['x'], 5, 'made-up'] as $mark) {
         eackCall($panel, 'fix', 'short_sentences', $mark);
@@ -269,6 +271,7 @@ it('lets the browser set nothing of what a press is measured by', function (stri
 it('brings the paid texts into the draft when the run rests, gives the old ones back and puts them in again', function (): void {
     eackDraft($this->user);
     $panel = eackPanel($this->user);
+    $fixes = count($panel->get('checked')['prices']['all_lines']['keys']);
     eackPress($panel, 'fix', 'all_lines');
     eackCall($panel, 'poll');
     // nothing moved on: nothing is drawn, the text is not read
@@ -283,7 +286,8 @@ it('brings the paid texts into the draft when the run rests, gives the old ones 
     eackPress($panel, 'undoFix', 'short_sentences')->assertSet('notice', '')->assertSee(__('entries.upgrade_ai.keep'));
     expect(eackTexts())->toBe([eackLong(), eackLong()]);
     eackPress($panel, 'useFix', 'short_sentences')->assertSet('notice', '');
-    expect(eackTexts())->toBe($new)->and($this->editor->edits)->toBe(1);
+    // one call for each fix, none for giving back and putting in again
+    expect(eackTexts())->toBe($new)->and($this->editor->edits)->toBe($fixes);
 });
 
 it('brings the texts of a fix whose tab was closed as the draft is opened', function (): void {

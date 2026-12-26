@@ -1686,7 +1686,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $awCheck = static fn (?array $answer): Closure => static function (Testable $screen) use ($answer): Testable {
         $screen->call('openCheck', $screen->get('seen'));
         if ($answer !== null) {
-            DB::connection('pgsql_admin')->table('ai_text_runs')->update($answer);
+            DB::table('ai_text_runs')->where('site_id', 1)->update($answer);   // the run stands in this same transaction
             $screen->call('poll');
         }
 

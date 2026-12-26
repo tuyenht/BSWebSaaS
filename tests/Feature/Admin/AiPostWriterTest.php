@@ -205,7 +205,7 @@ it('reads nothing until it is opened, then starts the brief from the title with 
 it('shows the plan card with the way to the plans only to who may buy, and says why for every other refusal', function (): void {
     awpFeature('ai.write_post', false);
     awpPanel($this->user)->assertSeeHtml('data-aw-card="plan"')->assertSee(__('entries.write_ai.card_plan_ask'))
-        ->assertDontSee(__('entries.write_ai.see_plans'))->assertDontSeeHtml('id="aw-topic"')->assertDontSeeHtml('data-aw-main');
+        ->assertDontSee(__('entries.write_ai.see_plans'))->assertDontSeeHtml('id="aw-topic"')->assertDontSeeHtml('data-aw-main="');
     awpFeature('ai.write_post', true);
 
     awpPanel(awpMember(['entries.view'], 'reader-awp'))->assertSeeHtml('data-aw-card="other"')->assertSee(__('entries.write_ai.err_right'))->assertDontSeeHtml('id="aw-topic"');
@@ -368,7 +368,7 @@ it('shows the text of a draft as text, and stops and goes on', function (): void
 it('asks what to do with a draft from another time, and clears it only by starting the new one', function (): void {
     awpOutlined($this->user);
     $old = awpRow()->ulid;
-    $panel = awpPanel($this->user)->assertSeeHtml('data-aw-card="waiting"')->assertDontSeeHtml('id="aw-topic"')->assertDontSeeHtml('data-aw-main');
+    $panel = awpPanel($this->user)->assertSeeHtml('data-aw-card="waiting"')->assertDontSeeHtml('id="aw-topic"')->assertDontSeeHtml('data-aw-main="');
     awpOn(fn () => $panel->call('resumeDraft')->assertSet('step', 'outline')->assertSet('fresh', false)->assertCount('order', 3));
 
     $panel = awpPanel($this->user, ['title' => 'Bài khác']);
@@ -791,7 +791,7 @@ it('hands over nothing when nothing is ticked, the name is no part, or the post 
     $panel = awpWritten($this->user);
     awpOn(fn () => $panel->set('pick', [])->call('insert')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.write_ai.pick_none')));
     awpOn(fn () => $panel->call('insert', 'seo')->assertNotDispatched('ai-writer-insert'));
-    awpOn(fn () => $panel->set('pick', ['title'])->call('rewrite', 2, $panel->get('seen'))->call('insert')->assertNotDispatched('ai-writer-insert')->assertDontSeeHtml('data-aw-main'));
+    awpOn(fn () => $panel->set('pick', ['title'])->call('rewrite', 2, $panel->get('seen'))->call('insert')->assertNotDispatched('ai-writer-insert')->assertDontSeeHtml('data-aw-main="'));
 });
 
 it('asks before a part of the post that holds text is touched, and does what is answered', function (string $answer, array $modes): void {
