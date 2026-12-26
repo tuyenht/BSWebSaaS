@@ -213,7 +213,7 @@ trait TranslatesContactLabels
             'quotaTip' => $labels['quotaTip'] ?? '',
             'note' => match (true) {
                 $out => ConsentNoticeAiRun::outMessage(),
-                $low => Cast::string(__('admin.mt_ln_low', ['left' => self::aiNumber($state['left'] ?? 0)])),
+                $low => Cast::string(__('admin.mt_ln_low', ['left' => self::aiNumber($state['left'])])),
                 default => null,
             },
             'marked' => array_filter(array_combine($targets, array_map(fn (string $code): int => $this->aiMarked($rows, $code), $targets))),

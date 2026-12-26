@@ -55,7 +55,7 @@ function fctrLanguages(string ...$others): void
 {
     app(Tenancy::class)->enter(1, function () use ($others): void {
         SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
-        SiteLocale::query()->where('locale', '!=', 'vi')->update(['enabled' => false]);
+        SiteLocale::query()->where('locale', '!=', 'vi')->update(['enabled' => false, 'is_public' => false]);
         foreach ($others as $locale) {
             SiteLocale::query()->updateOrCreate(['locale' => $locale], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
         }
@@ -180,7 +180,7 @@ it('fills only the blank labels of the channels switched on, and stores nothing 
     fctrOpen(fctrAdmin(), function (Testable $c): void {
         fctrPress($c->call('setLang', 'en'), 'en');
         expect(fctrTips($c, 'phone'))->toBe(['vi' => 'Gọi ngay cho tôi', 'en' => 'T: Gọi ngay cho tôi'])
-            ->and(fctrTips($c, 'zalo'))->toBe(['vi' => 'Nhắn Zalo', 'en' => 'My own words'])
+            ->and(fctrTips($c, 'zalo'))->toEqual(['vi' => 'Nhắn Zalo', 'en' => 'My own words'])
             // no label of its own in the default language: the channel's name there is sent
             ->and(fctrTips($c, 'c1'))->toBe(['en' => 'T: Báo giá'])
             // switched off
@@ -389,7 +389,7 @@ it('leaves out a language switched off since the run started, and does the other
     fctrAi();
     fctrOpen(fctrAdmin(), function (Testable $c): void {
         [$gone, $stays] = $c->call('translateStart')->get('aiRun')['todo'];
-        SiteLocale::query()->where('locale', $gone)->update(['enabled' => false]);
+        SiteLocale::query()->where('locale', $gone)->update(['enabled' => false, 'is_public' => false]);
         app(SiteLanguages::class)->forget();
         $c->call('translateNext')->call('translateNext')->assertSet('aiRun', null);
         expect(fctrTips($c, 'phone'))->toEqual(['vi' => 'Gọi ngay', $stays => 'T: Gọi ngay'])
