@@ -668,10 +668,10 @@ it('charges a longer section and a named source for the words stored, up to the 
 });
 
 it('measures a Japanese and a Chinese draft in characters, and praises only what was read', function (string $language, string $sign): void {
-    $view = adckView($this->user, adckDraft($this->user, [[str_repeat($sign, 60).'。', str_repeat($sign, 90).'。'], [str_repeat($sign, 10).'。']], language: $language));
+    $view = adckView($this->user, adckDraft($this->user, [[str_repeat($sign, 60).'。', str_repeat($sign, 90).'。'], [str_repeat($sign, 10).'。'], [str_repeat($sign, 12).'。']], language: $language));
 
     expect(adckOne($view, 'read')['found'][0]['numbers'])->toMatchArray(['characters' => 90, 'most' => 80])->and(adckOne($view, 'read')['said'])->toContain('90 ký tự')
-        ->and(adckOne($view, 'cite')['found'])->toHaveCount(1)->and(adckOne($view, 'cite')['fix']['tip'])->toContain('50–160 ký tự')
+        ->and(adckOne($view, 'cite')['found'])->toHaveCount(2)->and(adckOne($view, 'cite')['fix']['tip'])->toContain('50–160 ký tự')
         ->and(adckOne($view, 'depth', 'lines')['said'])->toContain('ký tự')->not->toContain(' từ')
         ->and(adckOne($view, 'aivoice')['said'])->not->toContain('sáo ngữ');
 })->with([['ja', 'の'], ['zh', '的']]);
