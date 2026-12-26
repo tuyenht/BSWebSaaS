@@ -1,6 +1,6 @@
 # E-invoices (phase 1: issued by hand on Bkav)
 
-Admin runbook for the staff invoice queue (`einvoices`, migration 2123; spec `docs/notes/billing-pricing-spec.md` §13.3). Staff work through the queue in the tab «Hóa đơn» of «Xác nhận tiền đã về» on the console: recording an invoice issued on Bkav, asking again for a failed original, withdrawing a request. The other steps have no screen yet; they name the Action to call.
+Admin runbook for the staff invoice queue (`einvoices`, migration 2123; spec `docs/notes/billing-pricing-spec.md` §13.3). Staff work through the queue in the tab «Hóa đơn» of «Xác nhận tiền đã về» on the console: recording an invoice issued on Bkav, asking again for a failed original, withdrawing a request, correcting the buyer of an invoice not issued yet, and, on an issued one, filling in the lookup details left out, correcting once what was typed, and requesting a replacement or an adjustment. A step below that names only an Action has no screen yet.
 
 ## How an invoice moves
 

@@ -1088,6 +1088,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // the dialogs of an issued invoice: one with no lookup value, no adjustment and no replacement yet
     $plain = $invoice('Q5RB8MZH', 30, buyer: 'Nguyễn Minh Thư');
     app(RecordInvoiceIssued::class)->handle($top, $plain, '1C26TBS', 1233, CarbonImmutable::now());
+    // the buyer of the invoice that waits is changed by someone else while its number is being entered
+    $changed = function () use ($queue, $waiting): Testable {
+        $open = $queue()->call('openIssue', $waiting)->set('series', '1C26TBS')->set('number', '00001301')->set('issuedAt', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'));
+        $queue()->call('openBuyer', $waiting)->set('buyer.buyer_kind', 'company')->set('buyer.buyer_name', 'Công ty Cổ phần Cơ khí Chính xác Hải Long')->set('buyer.tax_code', '0101234567')
+            ->set('buyer.address', 'Số 8 Lê Văn Lương, Thanh Xuân, Hà Nội')->set('buyer.invoice_email', 'ketoan@preview.test')->call('saveBuyer')->assertHasNoErrors();
+
+        return $open->call('record')->assertSet('failure.reason', 'changed');
+    };
     $row = fn (string $open): Testable => $queue()->set('group', PaymentsInvoices::ISSUED)->call($open, $plain);
     foreach ([
         'payments-invoices-issue' => $queue()->call('openIssue', $adjusted)->assertSet('issuing', true),
@@ -1100,6 +1108,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'payments-invoices-adjust' => $row('openAdjust')->set('direction', 'up')->set('net', '100.000')->call('adjust')->assertHasErrors('vat'),
         'payments-invoices-replace' => $row('openReplace')->assertSet('replacing', true),
         'payments-invoices-buyer' => $queue()->call('openBuyer', $waiting)->set('buyer.buyer_kind', 'company')->set('buyer.tax_code', '010123456')->call('saveBuyer')->assertHasErrors('buyer.tax_code'),
+        'payments-invoices-issue-buyer-changed' => $changed(),
         'payments-invoices-recorded' => $entered('1C26TBS', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'))->assertSet('issuing', false),
     ] as $name => $component) {
         $swapIn($name, 'payments-invoices', 'admin.platform.payments.invoices', $component);
