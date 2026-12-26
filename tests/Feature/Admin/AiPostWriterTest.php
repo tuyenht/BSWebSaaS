@@ -216,8 +216,9 @@ it('lets a member without the billing ask the people who handle it for the write
     Notification::assertSentTo($owner, SiteNotice::class);
     expect($told())->toBe(1);
 
-    // a second press tells nobody again and says so
-    awpOn(fn () => $panel->call('askForPlan')->assertSet('told', false)->assertDontSee(__('admin.ask_upgrade.sent')));
+    // the second press of a double click leaves the answer; one made later tells nobody again and says so
+    awpOn(fn () => $panel->call('askForPlan')->assertSet('told', true)->assertSee(__('admin.ask_upgrade.sent')));
+    awpOn(fn () => $panel->call('shut')->call('askForPlan')->assertSet('notice', __('admin.ask_upgrade.sent'))->call('open')->call('askForPlan')->assertSet('told', false)->assertDontSee(__('admin.ask_upgrade.sent')));
     expect($told())->toBe(1);
 
     // who handles the billing is shown the plans, not a way to ask themselves

@@ -219,8 +219,8 @@ class AiPostWriter extends Component
     /** «Nhờ Chủ website nâng gói»: AskToUpgrade says who may ask, how often, and whether anybody was told. */
     public function askForPlan(): void
     {
-        if (! $this->shown || $this->asks || $this->refusal !== 'plan') {
-            return;
+        if (! $this->shown || $this->asks || $this->refusal !== 'plan' || $this->told) {
+            return;   // told: the second press of a double click leaves the answer to the first
         }
         $answer = app(AskToUpgrade::class)->ask($this->user(), AiEntryRights::FEATURE);
         $this->say($answer['say']);

@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Blade;
+use Symfony\Component\Finder\Finder;
 
 /*
  * Icon sizes that grow with the member's text size come from one set of tokens (`size-ic-sm`,
@@ -38,3 +39,16 @@ it('draws an icon at the size its caller names, and at 20px only when none is na
     'the text-size token' => ['size-ic-sm', 'size-ic-sm'],
     'a size in em' => ['size-[1.15em] shrink-0', 'size-[1.15em]'],
 ]);
+
+it('draws an icon for every name a view writes out, not the sheet of paper an unknown name falls back to', function (): void {
+    preg_match_all("/^\s*'([a-z0-9-]+)'\s*=>/m", (string) file_get_contents(app_path('Modules/Admin/resources/views/components/icon.blade.php')), $known);
+    expect($known[1])->toContain('ri-mail-send', 'doc');
+    $unknown = [];
+    foreach (Finder::create()->files()->in(app_path('Modules'))->name('*.blade.php') as $file) {
+        preg_match_all('/<x-bs-admin::icon\s[^>]*?(?<![:\w])name="([^"{]+)"/', $file->getContents(), $used);
+        foreach (array_diff($used[1], $known[1]) as $name) {
+            $unknown[] = $file->getRelativePathname().': '.$name;
+        }
+    }
+    expect($unknown)->toBe([]);
+});

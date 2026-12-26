@@ -74,6 +74,7 @@ use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
+use App\Modules\Admin\Support\Plans\AskToUpgrade;
 use App\Modules\Admin\Support\PlatformBrandSettings;
 use App\Modules\Admin\Support\PlatformLogo;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -1650,14 +1651,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         new WrittenSection([new PostBlock(PostBlockKind::Table, head: ['Loại', 'Nhịp', 'Bảo trì'], rows: [['Thép hình', 'Trên 18 m', '5 năm'], ['Thép hộp', 'Dưới 12 m', '3 năm']])], []),
     ];
     // $then: what is pressed once the draft is open
-    $awShot = function (string $state, string $mark, ?AiPostDraftStatus $status = null, int $written = 0, ?Closure $then = null) use ($dir, $owner, $awBrief, $awOutline, $awTexts): void {
+    $awShot = function (string $state, string $mark, ?AiPostDraftStatus $status = null, int $written = 0, ?Closure $then = null, ?User $by = null) use ($dir, $owner, $awBrief, $awOutline, $awTexts): void {
         DB::connection('pgsql_admin')->table('ai_text_runs')->delete();
         DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
-        DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => json_encode($state !== 'plan'), 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
+        DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => json_encode(! str_starts_with($state, 'plan')), 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
         app()->forgetScopedInstances();
         $this->flushSession();
         $page = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content')->assertOk()->getContent();
-        $panel = app(Tenancy::class)->enter(1, function () use ($owner, $status, $written, $then, $awBrief, $awOutline, $awTexts): string {
+        $panel = app(Tenancy::class)->enter(1, function () use ($owner, $by, $status, $written, $then, $awBrief, $awOutline, $awTexts): string {
             if ($status !== null) {
                 $outline = $awOutline->toStorage();
                 (new AiPostDraft(['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $owner->id, 'entry_id' => null, 'locale' => 'vi']))->put([
@@ -1668,7 +1669,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
                     'finish' => $written < 3 ? null : (new WrittenFinish(['Chọn thép làm khung nhà xưởng: 5 điều cần biết', 'Thép hình hay thép hộp?', 'Khung nhà xưởng bền 30 năm'], 'So sánh thép hình và thép hộp theo nhịp, giá và bảo trì.'))->toStorage(),
                 ]);
             }
-            $screen = Livewire::actingAs($owner)->test(AiPostWriter::class, ['ulid' => null, 'locale' => 'vi', 'title' => 'Cách chọn thép làm khung nhà xưởng', 'category' => null, 'filled' => []])->call('open');
+            $screen = Livewire::actingAs($by ?? $owner)->test(AiPostWriter::class, ['ulid' => null, 'locale' => 'vi', 'title' => 'Cách chọn thép làm khung nhà xưởng', 'category' => null, 'filled' => []])->call('open');
             $screen = $status === null ? $screen : $screen->call('resumeDraft');
             $screen = $then === null ? $screen : $then($screen);
             $snapshot = (fn () => $this->lastState->getSnapshot())->call($screen);
@@ -1680,6 +1681,12 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     };
     $awShot('brief', 'id="aw-topic"');
     $awShot('plan', 'data-aw-card="plan"');
+    $awWriter = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($awWriter, 'writer-preview', ['entries.view', 'entries.create', 'entries.edit.any']));
+    $awShot('plan-ask', 'data-aw-ask-plan', then: static fn (Testable $screen): Testable => $screen->call('askForPlan')->assertSet('told', true), by: $awWriter);
+    // the screens after this one have the members and the bell they had
+    DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $awWriter->id)->delete();
+    DB::connection('pgsql_admin')->table('site_notifications')->where('kind', AskToUpgrade::KIND)->delete();
     $awShot('outline', 'data-aw-row', AiPostDraftStatus::Outlined);
     $awShot('writing', 'data-aw-state="writing"', AiPostDraftStatus::Writing, 2);
     $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);
