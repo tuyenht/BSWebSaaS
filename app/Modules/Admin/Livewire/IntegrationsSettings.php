@@ -66,7 +66,9 @@ use Livewire\Component;
  * the plan had it stays. The ownership codes and the consent mode stay open on every plan. While the
  * plan lacks it the page says so above the tools, shows each saved tool as paused and leaves them all
  * out of the summary; «Xem gói nâng cấp» is for the website's owner while the platform invites
- * upgrades, any other member is told to ask the owner.
+ * upgrades, any other member is told to ask the owner. A plan that has the tools but not
+ * `tracking.server_side` locks the server switch in the same way, with the reason under it; one that is
+ * still on may be switched off.
  *
  * «Gửi sự kiện thử» on a connected tool checks the SAVED tool through Storefront\Tracking\TestEvent
  * (nothing is written into the customer's account), a few times a minute per member and website.
@@ -188,6 +190,9 @@ final class IntegrationsSettings extends Component
 
     /** Whether the plan has the tools, for what this request draws; not sent to the browser, so it cannot be set there. */
     private ?bool $allowed = null;
+
+    /** serverSideAllowed() for drawing the page, read in the same statement as $allowed. */
+    private ?bool $serverAllowed = null;
 
     /** @var list<string> the tools whose test found no own domain to run on */
     #[Locked]
@@ -613,9 +618,11 @@ final class IntegrationsSettings extends Component
     public function render(): View
     {
         $paused = ! $this->planAllows();
-        $planOwner = $paused && $this->actingUser()->hasRole('owner');
+        $serverLocked = ! $this->serverSide && ! $this->planAllowsServer();
+        $planOwner = ($paused || $serverLocked) && $this->actingUser()->hasRole('owner');
         $view = view('admin::livewire.integrations-settings', [
             'paused' => $paused,
+            'serverLocked' => $serverLocked,
             'planOwner' => $planOwner,
             'planOffer' => $planOwner && app(UpgradeInvitation::class)->isOn(),
             'changes' => $this->unsavedCount(),
@@ -770,7 +777,7 @@ final class IntegrationsSettings extends Component
             ! $over => null,
             $pixelKb > 0 && $kb - $pixelKb <= 30 => (string) __('admin.int.cwv_over_ads'),
             $heavyNow > 0 => (string) __('admin.int.cwv_over_click', ['kb' => $heavyNow]),
-            ! $this->serverSide && $serverSavings > 0 => (string) __('admin.int.cwv_over_server', ['kb' => max(1, $serverSavings - 8)]),
+            ! $this->serverSide && $serverSavings > 0 && $this->planAllowsServer() => (string) __('admin.int.cwv_over_server', ['kb' => max(1, $serverSavings - 8)]),
             default => (string) __('admin.int.cwv_over_fc'),
         };
 
@@ -1085,9 +1092,40 @@ final class IntegrationsSettings extends Component
         if (! app(CurrentSite::class)->hasId()) {
             return false;
         }
-        [$column, $bindings] = SiteIntegrations::allowedColumn();
+        [$columns, $bindings] = $this->planColumns();
+        $this->readPlan((array) DB::selectOne("select {$columns}", $bindings));
 
-        return $this->allowed = SiteIntegrations::allowedFrom(DB::scalar("select {$column}", $bindings));
+        return $this->allowed ?? false;
+    }
+
+    /** serverSideAllowed() for drawing the page, read together with planAllows(). */
+    private function planAllowsServer(): bool
+    {
+        $this->planAllows();
+
+        return $this->serverAllowed ?? false;
+    }
+
+    /**
+     * What the plan says of the tools and of sending from the server, as two columns of one query.
+     *
+     * @return array{0: literal-string, 1: list<int|string>} the SQL and its bindings
+     */
+    private function planColumns(): array
+    {
+        [$tools, $toolsBindings] = SiteIntegrations::allowedColumn();
+        [$server, $serverBindings] = app(Entitlement::class)->featureValueExpression(self::FEATURE_SERVER_SIDE);
+        /** @var literal-string $columns built from constants only; the keys and the website go in the bindings */
+        $columns = "{$tools}, ({$server}) as server_side_allowed";
+
+        return [$columns, [...$toolsBindings, ...$serverBindings]];
+    }
+
+    /** @param  array<array-key, mixed>  $row  holds the columns of planColumns() */
+    private function readPlan(array $row): void
+    {
+        $this->allowed = SiteIntegrations::allowedFrom($row['integrations_allowed'] ?? null);
+        $this->serverAllowed = (bool) app(Entitlement::class)->valueFrom($row['server_side_allowed'] ?? null, self::FEATURE_SERVER_SIDE);
     }
 
     private function actingUser(): User
@@ -1107,9 +1145,10 @@ final class IntegrationsSettings extends Component
     private function loadSettings(): array
     {
         $this->allowed = null;
+        $this->serverAllowed = null;
         $query = SiteSetting::query()->select(['id', 'group_name', 'key', 'value']);
         if (app(CurrentSite::class)->hasId()) {
-            $query->selectRaw(...SiteIntegrations::allowedColumn());
+            $query->selectRaw(...$this->planColumns());
         }
         $rows = $query->where(function ($where): void {
             $where->where(fn ($pair) => $pair->where('group_name', 'storefront')->where('key', 'verification'))
@@ -1118,7 +1157,7 @@ final class IntegrationsSettings extends Component
 
         $first = $rows->first();
         if ($first !== null) {
-            $this->allowed = SiteIntegrations::allowedFrom($first->getAttribute('integrations_allowed'));
+            $this->readPlan($first->getAttributes());
         }
         $value = static function (string $group) use ($rows): ?array {
             $stored = $rows->firstWhere('group_name', $group)?->value;

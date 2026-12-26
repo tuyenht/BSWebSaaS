@@ -138,7 +138,7 @@ final class Account extends Component
         'security.support_sign_in' => 'owner',
         'security.domain_taken_over' => ['domains.manage'],
         'system.storage_near_limit' => ['settings.manage', 'media.view'],
-        'system.ai_topup_done' => ['settings.manage'],
+        'system.ai_topup_done' => ['settings.manage', 'billing.manage'],
         'system.domain_problem' => ['domains.manage'],
         'member.access_requested' => ['users.manage'],
         'member.upgrade_requested' => ['billing.manage'],
@@ -146,7 +146,7 @@ final class Account extends Component
     ];
 
     /** Kinds sent only to a member who holds every right of their audience. */
-    private const array NEEDS_ALL = ['system.storage_near_limit'];
+    private const array NEEDS_ALL = ['system.storage_near_limit', 'system.ai_topup_done'];
 
     /** The icon of each kind of device (board 23). */
     private const array DEVICE_ICONS = [

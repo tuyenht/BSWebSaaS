@@ -486,7 +486,7 @@ it('has every tool’s words in all four languages', function (): void {
             expect(IntegrationsSettings::LINKS)->toHaveKey($tool);
         }
         foreach (['load_note.heavy_facade', 'load_note.heavy_idle', 'load_note.heavy_now', 'load_note.tag_idle', 'load_note.tag_now', 'scope_note.all', 'scope_note.campaign',
-            'cm.off', 'cm.mode', 'cm.strict', 'server_locked', 'secret_bad', 'foreign_msg', 'foreign_toast', 'need_on', 't.sgtm.name'] as $key) {
+            'cm.off', 'cm.mode', 'cm.strict', 'server_locked', 'server_ask', 'secret_bad', 'foreign_msg', 'foreign_toast', 'need_on', 't.sgtm.name'] as $key) {
             expect(Lang::has('admin.int.'.$key, $locale, false))->toBeTrue("{$locale}: admin.int.{$key}");
         }
         expect(Lang::has('admin.audit.act.settings.integrations.changed', $locale, false))->toBeTrue();

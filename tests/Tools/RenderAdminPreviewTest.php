@@ -2168,7 +2168,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         app(UpgradeInvitation::class)->set(true);
         $this->flushSession();
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-        expect($html)->toContain('data-state="plan-paused"', 'data-paused-chip', 'data-plan-lock-cta')->not->toContain('wire:click="sendTest(\'ga4\')"');
+        expect($html)->toContain('data-state="plan-paused"', 'data-paused-chip', 'data-server-lock')->not->toContain('wire:click="sendTest(\'ga4\')"')
+            ->and(Str::before(Str::after($html, 'data-state="plan-paused"'), e(__('admin.int.hero_title'))))->toContain('data-plan-lock-cta');
         file_put_contents($dir.'/integrations-paused.html', $html);
     } finally {
         app(UpgradeInvitation::class)->set($upsellWas);
