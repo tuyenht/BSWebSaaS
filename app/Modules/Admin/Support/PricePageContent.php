@@ -146,9 +146,10 @@ final readonly class PricePageContent
     }
 
     /**
-     * A year's price by the month, to the thousand above: a rounded figure is never less than what is paid.
+     * A year's price by the month, to the thousand above: a rounded figure is never less than what is paid. For
+     * every screen that tells a year by the month.
      */
-    private static function monthOfYear(int $yearly): int
+    public static function monthOfYear(int $yearly): int
     {
         return intdiv($yearly + 11_999, 12_000) * 1000;
     }

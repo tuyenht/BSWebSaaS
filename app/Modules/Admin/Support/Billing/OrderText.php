@@ -21,6 +21,12 @@ final class OrderText
         return number_format($amount, 0, ',', '.').' ₫';
     }
 
+    /** vnd() inside a sentence: the amount and its unit stay on one line. */
+    public static function inline(int $amount): string
+    {
+        return str_replace(' ', "\u{00A0}", self::vnd($amount));
+    }
+
     public static function day(CarbonImmutable $at): string
     {
         return $at->setTimezone(SiteTime::DEFAULT_ZONE)->format('d/m/Y');

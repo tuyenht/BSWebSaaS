@@ -109,6 +109,7 @@ use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
+use App\Modules\Admin\Livewire\Websites\Create as NewWebsite;
 use App\Modules\Admin\Models\PlatformSetting;
 use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\MenuPlace;
@@ -387,6 +388,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.entries.ai-text-upgrade', AiTextUpgrade::class);
         Livewire::component('admin.entries.review-changes', ReviewChanges::class);
         Livewire::component('admin.users.index', UsersIndex::class);
+        Livewire::component('admin.websites.create', NewWebsite::class);
         Livewire::component('admin.roles.index', RolesIndex::class);
         Livewire::component('admin.activity.index', ActivityIndex::class);
         Livewire::component('admin.menus.index', MenusIndex::class);

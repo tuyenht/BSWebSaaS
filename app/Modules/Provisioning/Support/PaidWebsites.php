@@ -7,6 +7,7 @@ namespace App\Modules\Provisioning\Support;
 use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\PaidSitePlans;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -59,7 +60,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     private const int NAME_MAX = 255;
 
     /** The states of a website that a payment still opens or keeps open; staff stopped any other. */
-    public const array PAYABLE = ['provisioning', 'active', 'paused'];
+    public const array PAYABLE = SitesMadeToBePaid::PAYABLE;
 
     public function __construct(
         private CurrentSite $current,
@@ -141,12 +142,19 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         }
         ['site' => $site, 'order' => $o, 'payment' => $payment] = $waiting;
         $transfer = $payment['transfer'] ?? null;
+        // no way to pay it: a transfer is never asked for, whatever changed between the two reads
+        $standing = $payment === null && $o['standing']->asksTransfer() ? OrderStanding::Expired : $o['standing'];
 
         return new PaidWebsiteOrder(
             website: $site['ulid'], name: $site['name'], address: $site['address'],
             order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_column($waiting['lines'], 'label'),
             netVnd: $o['net_vnd'], vatVnd: $o['vat_vnd'], amountVnd: $o['amount_vnd'],
             expiresAt: $o['expires_at'], late: $o['expires_at']->isPast(),
+            websiteOpen: $site['status'] === 'active', standing: $standing->value, lateUntil: $o['late_until'],
+            // what a press for its address asks (press()): ordering is on, the order is open no more, and the
+            // website was made to be paid for, never was, and is not stopped by staff
+            renewable: ! self::isOpen($waiting) && CheckoutSwitch::enabled() && $site['address'] !== null
+                && DomainName::isPlatformSubdomain($site['address']) && $this->unpaid($this->customer()['id'], $site['address']) === $site['ulid'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
         );
     }
