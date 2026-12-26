@@ -13463,7 +13463,7 @@
     "admin.payments.inv_f_reason_hint": "Tối đa 500 ký tự.",
     "admin.payments.inv_withdraw_check": "Trước khi rút, hãy kiểm tra trên Bkav: hóa đơn này phải chưa được xuất ở đó. Nếu đã xuất thì đừng rút, hãy nhập số hóa đơn.",
     "admin.payments.inv_withdraw_check_waiting": "Trước khi rút, hãy kiểm tra trên Bkav: hóa đơn này phải chưa được xuất ở đó. Nếu đã xuất thì đừng rút, hãy hỏi kế toán trước khi làm tiếp.",
-    "admin.payments.inv_withdrawn_already": "Yêu cầu này đã được rút nên không còn trong danh sách. Nếu hóa đơn đã xuất trên Bkav, hãy báo bộ phận kỹ thuật ghi lại.",
+    "admin.payments.inv_withdrawn_already": "Yêu cầu này đã được rút nên không còn trong danh sách. Nếu hóa đơn đã xuất trên Bkav, hãy mở nhóm «Đã rút» và bấm «Nhập số hóa đơn» để ghi lại.",
     "admin.payments.inv_result_issued": "Đã ghi hóa đơn :number (ký hiệu :series) của đơn :code là đã xuất. Email hóa đơn đang được gửi cho khách.",
     "admin.payments.inv_result_issued_no_mail": "Đã ghi hóa đơn :number (ký hiệu :series) của đơn :code là đã xuất. Chưa gửi được email hóa đơn cho khách.",
     "admin.payments.inv_result_reissued": "Đã yêu cầu xuất lại hóa đơn của đơn :code.",

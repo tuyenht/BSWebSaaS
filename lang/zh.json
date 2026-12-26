@@ -13463,7 +13463,7 @@
     "admin.payments.inv_f_reason_hint": "最多 500 个字符。",
     "admin.payments.inv_withdraw_check": "撤回前请在 Bkav 上确认这张发票尚未开具。如果已开具，请不要撤回，而是输入发票号码。",
     "admin.payments.inv_withdraw_check_waiting": "撤回前请在 Bkav 上确认这张发票尚未开具。如果已开具，请不要撤回，先咨询会计再继续。",
-    "admin.payments.inv_withdrawn_already": "该申请已被撤回，因此不再显示在列表中。如果发票已在 Bkav 上开具，请联系技术人员补录。",
+    "admin.payments.inv_withdrawn_already": "该申请已被撤回，因此不再显示在列表中。如果发票已在 Bkav 上开具，请打开“已撤回”分组，点按“输入发票号码”进行补录。",
     "admin.payments.inv_result_issued": "订单 :code 的发票 :number（代码 :series）已登记为已开具。发票邮件正在发送给客户。",
     "admin.payments.inv_result_issued_no_mail": "订单 :code 的发票 :number（代码 :series）已登记为已开具。未能向客户发送发票邮件。",
     "admin.payments.inv_result_reissued": "已重新申请开具订单 :code 的发票。",

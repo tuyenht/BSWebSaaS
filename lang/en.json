@@ -13463,7 +13463,7 @@
     "admin.payments.inv_f_reason_hint": "Up to 500 characters.",
     "admin.payments.inv_withdraw_check": "Before withdrawing, check on Bkav that this invoice has not been issued there. If it has, do not withdraw it: enter its number instead.",
     "admin.payments.inv_withdraw_check_waiting": "Before withdrawing, check on Bkav that this invoice has not been issued there. If it has, do not withdraw it: ask the accountant before going on.",
-    "admin.payments.inv_withdrawn_already": "This request has been withdrawn, so it is no longer in the list. If the invoice was already issued on Bkav, ask the technical team to record it.",
+    "admin.payments.inv_withdrawn_already": "This request has been withdrawn, so it is no longer in the list. If the invoice was already issued on Bkav, open the group “Withdrawn” and press “Enter invoice number” to record it.",
     "admin.payments.inv_result_issued": "Invoice :number (series :series) of order :code is recorded as issued. The invoice e-mail is on its way to the customer.",
     "admin.payments.inv_result_issued_no_mail": "Invoice :number (series :series) of order :code is recorded as issued. The invoice e-mail to the customer could not be sent.",
     "admin.payments.inv_result_reissued": "The invoice of order :code is requested again.",

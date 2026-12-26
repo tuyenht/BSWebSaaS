@@ -27,8 +27,8 @@
     @endif
 
     <x-bs-admin::card flush class="@container/pay min-w-0">
-        <div class="flex min-w-0 flex-col gap-3 px-4 pt-3 @min-[60rem]/pay:flex-row @min-[60rem]/pay:items-end @min-[60rem]/pay:justify-between">
-            <x-bs-admin::kind-tabs :tabs="$tabs" :active="$group" model="group" panel="inv-panel" :label="__('admin.payments.inv_groups')" />
+        <div class="flex min-w-0 flex-col gap-3 px-4 pt-3 @min-[60rem]/pay:flex-row @min-[60rem]/pay:items-center @min-[60rem]/pay:justify-between">
+            <x-bs-admin::kind-tabs :tabs="$tabs" :active="$group" model="group" panel="inv-panel" :label="__('admin.payments.inv_groups')" framed />
             @if ($issued)
                 <div class="min-w-0 text-body @min-[60rem]/pay:w-80" wire:key="inv-search-box">
                     <x-bs-admin::search id="inv-search" :label="__('admin.payments.inv_search')" maxlength="60" wire:model.live.debounce.400ms="search"

@@ -13463,7 +13463,7 @@
     "admin.payments.inv_f_reason_hint": "500文字まで。",
     "admin.payments.inv_withdraw_check": "取り下げる前に、この請求書が Bkav で発行されていないことを確認してください。発行済みの場合は取り下げず、請求書番号を入力してください。",
     "admin.payments.inv_withdraw_check_waiting": "取り下げる前に、この請求書が Bkav で発行されていないことを確認してください。発行済みの場合は取り下げず、先に経理担当者に確認してください。",
-    "admin.payments.inv_withdrawn_already": "この依頼は取り下げられたため、一覧にはありません。Bkav で既に発行済みの場合は、技術担当者に記録を依頼してください。",
+    "admin.payments.inv_withdrawn_already": "この依頼は取り下げられたため、一覧にはありません。Bkav で既に発行済みの場合は、「取り下げ済み」を開き、「請求書番号を入力」を押して記録してください。",
     "admin.payments.inv_result_issued": "注文 :code の請求書 :number（記号 :series）を発行済みとして記録しました。お客様に請求書のメールを送信しています。",
     "admin.payments.inv_result_issued_no_mail": "注文 :code の請求書 :number（記号 :series）を発行済みとして記録しました。お客様への請求書メールは送信できませんでした。",
     "admin.payments.inv_result_reissued": "注文 :code の請求書の再発行を依頼しました。",
