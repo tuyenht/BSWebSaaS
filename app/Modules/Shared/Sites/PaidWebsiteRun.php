@@ -7,8 +7,9 @@ namespace App\Modules\Shared\Sites;
 /**
  * How the making of a further, paid website is coming along (PaidWebsiteStarter::run()): waiting in the queue,
  * the website being made, its order being opened, done (with the order's reference, a ulid) or failed (with
- * the reason, one of PaidWebsiteRefused's). `lookMissed` names the website whose look was asked for and could
- * not be copied: the new one has the starter look, and its order stands all the same.
+ * the reason, one of PaidWebsiteRefused's). `lookMissed` names the website whose look was asked for, by this
+ * run or an earlier one of the same website, and could not be copied: the new one does not have it, and its
+ * order stands all the same.
  */
 final readonly class PaidWebsiteRun
 {

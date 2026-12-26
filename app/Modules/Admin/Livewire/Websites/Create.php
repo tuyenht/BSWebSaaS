@@ -205,7 +205,7 @@ final class Create extends Component
     #[Locked]
     public string $order = '';
 
-    /** The website whose look the run could not copy, as the run tells it; nothing when none was asked for or it was copied. */
+    /** The website whose look the new one was to get and does not have, as its run or its order tells it; else nothing. */
     #[Locked]
     public string $lookMissed = '';
 
@@ -441,7 +441,8 @@ final class Create extends Component
                 shownVnd: $this->quote['amount'],
                 buyer: $buyer,
                 composition: $this->quote['features'],
-                // one that is there already has its look: the choice is not on the screen then
+                // the choice is not on the screen for one that is there already: what an earlier run of it was
+                // asked for is the starter's to know, after a reload too
                 lookFrom: $this->website === '' ? self::text($this->lookFrom) : '',
             ));
         } catch (PaidWebsiteRefused $e) {
@@ -1208,6 +1209,7 @@ final class Create extends Component
         $waiting = $this->waiting();
         $this->orderUnread = $waiting === false;
         $this->order = $waiting instanceof PaidWebsiteOrder ? $waiting->order : '';
+        $this->lookMissed = $waiting instanceof PaidWebsiteOrder ? $waiting->lookMissed ?? '' : '';
     }
 
     /** The order on the screen waits no more: paid, cancelled, or gone. */

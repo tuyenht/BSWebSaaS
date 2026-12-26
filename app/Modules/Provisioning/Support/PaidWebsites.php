@@ -56,11 +56,16 @@ use Throwable;
  * never paid for (its run failed, was lost, is no longer kept, or its order ran out or was cancelled) goes on
  * with that website: it is known by what is stored (the customer's history says it was made to be paid for,
  * Billing that nobody paid), not by the run. It only gets a new order, once none is open: it is not opened, and
- * its free time does not start again. Any other website at that address is refused, the customer's own too.
+ * its free time does not start again. The look an earlier run of that website was asked for is still asked for
+ * then, unless the press names another: it is no new ask, and is not refused when its source is gone since (the
+ * run tells it). Any other website at that address is refused, the customer's own too.
  */
 final readonly class PaidWebsites implements PaidWebsiteStarter
 {
     private const int NAME_MAX = 255;
+
+    /** `via` of the audit row of a pause that kept a website made here from ever opening (MakePaidWebsite). */
+    public const string PAUSED_VIA = 'paid_website';
 
     /** The states of a website that a payment still opens or keeps open; staff stopped any other. */
     public const array PAYABLE = SitesMadeToBePaid::PAYABLE;
@@ -149,6 +154,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         }
         ['site' => $site, 'order' => $o, 'payment' => $payment] = $waiting;
         $transfer = $payment['transfer'] ?? null;
+        $run = $this->runs->ofSite($site['ulid']);
         // no way to pay it: a transfer is never asked for, whatever changed between the two reads
         $standing = $payment === null && $o['standing']->asksTransfer() ? OrderStanding::Expired : $o['standing'];
 
@@ -164,6 +170,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
                 && DomainName::isPlatformSubdomain($site['address']) && $this->unpaid($this->customer()['id'], $site['address']) === $site['ulid'],
             title: $o['title'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
+            lookMissed: $run !== null && $run['look_missed'] ? $run['look'] : null,
         );
     }
 
@@ -185,14 +192,20 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     /** @param  array{id: int, ulid: string, owner: int|null, site: string}  $customer */
     private function press(User $actor, array $customer, PaidWebsite $website, string $name, string $hostname, ?string $look): PaidWebsiteRun
     {
+        $site = $this->unpaid($customer['id'], $hostname);
+        $earlier = $site === null ? null : $this->runs->ofSite($site);
+        $lookFrom = $website->lookFrom;
+        if ($lookFrom === '' && $earlier !== null) {
+            [$lookFrom, $look] = [$earlier['look_from'], $earlier['look']];
+        }
         // a keyed digest: the invoice details never reach the record, and cannot be guessed from it
-        $asked = hash_hmac('sha256', json_encode([$actor->getKey(), $name, $hostname, $website->locale, $website->planCode, $website->cycle,
-            $website->shownVnd, $website->buyer, ...($website->composition === [] ? [] : [$website->composition]), ...($website->lookFrom === '' ? [] : [$website->lookFrom])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
+        $digest = static fn (string $lookFrom): string => hash_hmac('sha256', json_encode([$actor->getKey(), $name, $hostname, $website->locale, $website->planCode, $website->cycle,
+            $website->shownVnd, $website->buyer, ...($website->composition === [] ? [] : [$website->composition]), ...($lookFrom === '' ? [] : [$lookFrom])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
 
         $before = $this->runs->current($customer['ulid']);
-        $site = $this->unpaid($customer['id'], $hostname);
         if ($before !== null) {
-            $same = hash_equals($before['asked'], $asked);
+            // once paid, no earlier run is gone on with: the one done says itself which look it was asked for
+            $same = hash_equals($before['asked'], $digest($website->lookFrom === '' && $before['state'] === PaidWebsiteRun::DONE ? $before['look_from'] : $lookFrom));
             if (PaidWebsiteRuns::underWay($before)) {
                 return $same ? PaidWebsiteRuns::told($before) : throw new PaidWebsiteRefused(PaidWebsiteRefused::RUNNING);
             }
@@ -239,10 +252,11 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             buyer: $website->buyer,
             language: app()->getLocale(),
             composition: $website->composition,
-            lookFrom: $website->lookFrom,
+            lookFrom: $lookFrom,
         );
-        $this->runs->start($run, $customer['ulid'], $job->site, $hostname, $asked, $look);
-        DB::afterRollBack(fn () => $this->runs->undo($customer['ulid'], $run, $before['run'] ?? null));
+        $ofSite = $this->runs->ofSite($site)['run'] ?? null;
+        $this->runs->start($run, $customer['ulid'], $site, $hostname, $digest($lookFrom), $lookFrom, $look, $earlier !== null && $earlier['look_from'] === $lookFrom && $earlier['look_missed']);
+        DB::afterRollBack(fn () => $this->runs->undo($customer['ulid'], $site, $run, $before['run'] ?? null, $ofSite));
         DB::afterCommit(function () use ($job): void {
             try {
                 // none is under way (asked above): a one-run lock left by a run that was lost must not

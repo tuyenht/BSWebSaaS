@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Support;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Cms\Actions\Menus\SaveMenu;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
@@ -26,6 +29,7 @@ use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Provisioning\Data\WebsiteLook;
 use App\Modules\Provisioning\Data\WebsiteLookItem;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
@@ -43,20 +47,23 @@ use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
- * Gives a website still being made the look of another website of the same customer, in one language: the design
+ * Gives a website that never opened the look of another website of the same customer, in one language: the design
  * tokens, the heading decoration, two switches of the header and the menus the theme's areas show. No content,
  * no picture and no contact detail goes along.
  *
  * The source is read inside its own tenant context into plain values (WebsiteLook); the new website is written
- * inside its own, in one transaction: all of it or nothing. No query names both. Written once: the marker is in
- * the same transaction, and a website that is open already (its owner may have changed it) is left alone.
+ * inside its own, in one transaction: all of it or nothing. No query names both. Written once: the marker, which
+ * names the source, is in the same transaction. Only a website nobody could have changed is written: one still
+ * being made, or one paused by the run that made it instead of being opened (its admin opens to nobody before
+ * the website does). One that is open, or was, is left alone.
  *
  * What an item leads to decides whether it goes along:
  *  - a special link: as it is (the new website answers it from its own details);
- *  - an address: one outside every website of the customer, or a path the new website has;
+ *  - an address: one outside every website of the customer and the media libraries, or a path the new website has;
  *  - a category: made there, empty, with the ones above it; one with the same slug is used as it is;
  *  - the contact page: the new website's own. Any other page, post or product stays behind.
- * An item left behind gives its children to its parent, as narrowly shown as it was itself.
+ * An item left behind gives its children to its parent, as narrowly shown as it was itself. One deeper than any
+ * area showing the menu draws is on no page of the source: it is not read.
  *
  * @phpstan-import-type Options from WebsiteLook
  * @phpstan-import-type To from WebsiteLookItem
@@ -72,7 +79,7 @@ final readonly class CopyWebsiteLook
 
     public const string KEY = 'look_copied';
 
-    /** More design tokens or categories than any website's menus hold; the rest stays behind. */
+    /** More design tokens or categories (the ones above them counted too) than any website's menus hold; the rest stays behind. */
     private const int TOKENS_MAX = 200;
 
     private const int CATEGORIES_MAX = 100;
@@ -87,10 +94,16 @@ final readonly class CopyWebsiteLook
         private SiteTime $time,
     ) {}
 
+    /** Whether website $target got the look of website $source, by any call; whatever became of $source since. */
+    public function has(string $source, int $target): bool
+    {
+        return $this->tenancy->enter($target, static fn (): bool => self::copiedFrom() === $source);
+    }
+
     /**
      * Whether website $target, of customer $customerId, has the look of $source now (copied by this call or an
      * earlier one). False, nothing written, when $source is no live website of that customer (any more), or
-     * $target is no longer being made.
+     * $target has the look of another one, or may have been changed already.
      */
     public function handle(string $source, int $target, int $customerId, string $locale, int $actorId): bool
     {
@@ -99,7 +112,7 @@ final readonly class CopyWebsiteLook
             return false;
         }
         $look = $this->tenancy->enter($from['id'], fn (): WebsiteLook => $this->read($locale));
-        $own = self::ownHosts($look, $customerId);
+        $own = self::ownHosts($look, $customerId) + self::mediaHosts();
 
         $kept = false;
         $copied = $this->tenancy->enter($target, function () use ($look, $own, $locale, $source, $target, $customerId, $actorId, &$kept): bool {
@@ -143,11 +156,12 @@ final readonly class CopyWebsiteLook
         $wanted = [];
         $names = $areas === [] ? collect() : Menu::query()->whereKey(array_keys($areas))->pluck('name', 'id');
         foreach ($areas as $menuId => $regions) {
+            $depth = self::depth([...$regions, ...array_keys(array_intersect($follows, $regions))]);
             $items = MenuItem::query()->where('menu_id', $menuId)->orderBy('position')->orderBy('id')->limit(MenuRules::ITEMS_MAX)
                 ->with(['translations' => static fn ($query) => $query->where('locale', $locale)])
                 ->get(['id', 'site_id', 'parent_id', 'link_type', 'routable_type', 'routable_id', 'url', 'dynamic_key', 'meta']);
             $menus[] = ['name' => Cast::string($names->get($menuId)), 'areas' => $regions,
-                'items' => self::nodes($items->groupBy(static fn (MenuItem $item): int => $item->parent_id ?? 0), 0, 1, $locale, $contact, $wanted)];
+                'items' => self::nodes($items->groupBy(static fn (MenuItem $item): int => $item->parent_id ?? 0), 0, $depth, $locale, $contact, $wanted)];
         }
 
         return new WebsiteLook(
@@ -156,22 +170,32 @@ final readonly class CopyWebsiteLook
             header: array_filter(is_array($header) ? array_intersect_key($header, ['sticky' => 1, 'text_size' => 1]) : [], is_bool(...)),
             menus: $menus,
             follows: $follows,
-            categories: self::categories(array_slice(array_keys($wanted), 0, self::CATEGORIES_MAX), $locale),
+            categories: self::categories(array_keys($wanted), $locale),
         );
     }
 
     /**
-     * The items under $parent, as the website walks them: from the top, so one under a trashed item, in a loop
-     * or past the deepest level is not among them.
+     * The levels drawn by the one of $areas that draws the most.
+     *
+     * @param  non-empty-list<string>  $areas
+     */
+    private static function depth(array $areas): int
+    {
+        return min(MenuRules::MAX_DEPTH, max(array_map(static fn (string $area): int => MenuAreas::depth($area) ?? MenuAreas::FALLBACK_DEPTH, $areas)));
+    }
+
+    /**
+     * The items under $parent, $levels deep, as the website walks them: from the top, so one under a trashed
+     * item or in a loop is not among them.
      *
      * @param  Collection<int, \Illuminate\Database\Eloquent\Collection<int, MenuItem>>  $byParent
      * @param  array<int, true>  $wanted  the categories met, in the menu's order
      * @return list<WebsiteLookItem>
      */
-    private static function nodes(Collection $byParent, int $parent, int $level, string $locale, ?int $contact, array &$wanted): array
+    private static function nodes(Collection $byParent, int $parent, int $levels, string $locale, ?int $contact, array &$wanted): array
     {
         $nodes = [];
-        foreach ($level > MenuRules::MAX_DEPTH ? [] : $byParent->get($parent, []) as $item) {
+        foreach ($levels < 1 ? [] : $byParent->get($parent, []) as $item) {
             $category = $item->link_type === 'taxonomy' ? $item->routable_id : null;
             if ($category !== null) {
                 $wanted[$category] = true;
@@ -184,7 +208,7 @@ final readonly class CopyWebsiteLook
                 contact: $item->link_type === 'entry' && $contact !== null && $item->routable_id === $contact,
                 label: $item->translationFor($locale)->label ?? '',
                 options: self::options($item->meta ?? [], $locale),
-                children: self::nodes($byParent, $item->id, $level + 1, $locale, $contact, $wanted),
+                children: self::nodes($byParent, $item->id, $levels - 1, $locale, $contact, $wanted),
             );
         }
 
@@ -212,15 +236,16 @@ final readonly class CopyWebsiteLook
     }
 
     /**
-     * Categories $ids and every one above them, a parent before its children, siblings in their order; one the
-     * source does not write in $locale is not among them.
+     * Categories $ids and every one above them, a parent before its children, siblings in their order. One the
+     * source does not write in $locale is not among them, nor one under it; nor is one that would take them,
+     * those above it counted, past CATEGORIES_MAX.
      *
      * @param  list<int>  $ids
      * @return array<int, array{parent: int|null, vocabulary: string, name: string, slug: string}>
      */
     private static function categories(array $ids, string $locale): array
     {
-        $rows = [];
+        [$wanted, $rows] = [$ids, []];
         for ($level = 0; $ids !== [] && $level < TaxonomyRules::MAX_DEPTH; $level++) {
             $above = [];
             foreach (Taxonomy::query()->whereKey($ids)->whereIn('vocabulary', self::VOCABULARIES)->get(['id', 'parent_id', 'vocabulary', 'position']) as $row) {
@@ -235,15 +260,28 @@ final readonly class CopyWebsiteLook
             return [];
         }
         $words = TaxonomyTranslation::query()->where('locale', $locale)->whereIn('taxonomy_id', array_keys($rows))->get(['taxonomy_id', 'name', 'slug'])->keyBy('taxonomy_id');
+        $kept = [];
+        foreach ($wanted as $id) {
+            $chain = [];
+            for ($up = $id; $up !== null && ! isset($kept[$up]) && ! isset($chain[$up]); $up = $rows[$up]->parent_id) {
+                if (! isset($rows[$up]) || ! $words->has($up)) {
+                    continue 2;
+                }
+                $chain[$up] = $rows[$up];
+            }
+            if (count($kept) + count($chain) <= self::CATEGORIES_MAX) {
+                $kept += $chain;
+            }
+        }
+        $rows = $kept;
         uasort($rows, static fn (Taxonomy $a, Taxonomy $b): int => [$a->position, $a->id] <=> [$b->position, $b->id]);
 
         $out = [];
         do {
             $before = count($out);
             foreach ($rows as $id => $row) {
-                $word = $words->get($id);
-                if (! isset($out[$id]) && $word instanceof TaxonomyTranslation && ($row->parent_id === null || isset($out[$row->parent_id]))) {
-                    $out[$id] = ['parent' => $row->parent_id, 'vocabulary' => $row->vocabulary, 'name' => $word->name, 'slug' => $word->slug];
+                if (! isset($out[$id]) && ($row->parent_id === null || isset($out[$row->parent_id]))) {
+                    $out[$id] = ['parent' => $row->parent_id, 'vocabulary' => $row->vocabulary, 'name' => $words[$id]->name, 'slug' => $words[$id]->slug];
                 }
             }
         } while (count($out) > $before);
@@ -308,6 +346,23 @@ final readonly class CopyWebsiteLook
         return $own;
     }
 
+    /**
+     * The hosts of the media libraries, which no website has as its own, with and without `www.`: an address
+     * there names a file of the source, gone once the source deletes it.
+     *
+     * @return array<string, true>
+     */
+    private static function mediaHosts(): array
+    {
+        $hosts = [];
+        foreach (OwnHosts::mediaHosts() as $host) {
+            $bare = Str::chopStart($host, 'www.');
+            $hosts[$bare] = $hosts['www.'.$bare] = true;
+        }
+
+        return $hosts;
+    }
+
     /** @return list<string> every address the menus' items lead to */
     private static function addresses(WebsiteLook $look): array
     {
@@ -345,10 +400,12 @@ final readonly class CopyWebsiteLook
     private function write(WebsiteLook $look, array $own, string $locale, string $source, int $target, int $customerId, int $actorId): bool
     {
         SiteWriteLock::take();
-        if (SiteSetting::query()->where('group_name', self::GROUP)->where('key', self::KEY)->exists()) {
-            return true;
+        $from = self::copiedFrom();
+        if ($from !== null) {
+            return $from === $source;
         }
-        if (! DB::table('sites')->where('id', $target)->where('tenant_id', $customerId)->where('status', 'provisioning')->whereNull('deleted_at')->exists()) {
+        $status = DB::table('sites')->where('id', $target)->where('tenant_id', $customerId)->whereNull('deleted_at')->value('status');
+        if ($status !== 'provisioning' && ! ($status === 'paused' && self::neverOpened($target))) {
             return false;
         }
 
@@ -380,6 +437,27 @@ final readonly class CopyWebsiteLook
         event(new PublicSiteChanged($target));
 
         return true;
+    }
+
+    /** The source (a ulid) of the look the current website got, or null when it got none. */
+    private static function copiedFrom(): ?string
+    {
+        $marker = SiteSetting::query()->where('group_name', self::GROUP)->where('key', self::KEY)->first(['value'])?->value;
+
+        return $marker === null ? null : Cast::string($marker['from'] ?? null);
+    }
+
+    /**
+     * Whether paused website $target was never open: its newest pause on record is the one put on it in place of
+     * opening it. A pause of an open website is a later row, of another kind or without that `via`. (audit_logs
+     * has no row security: the website is a condition here.)
+     */
+    private static function neverOpened(int $target): bool
+    {
+        $pause = AuditLog::query()->where('site_id', $target)->whereIn('action', [TrialSiteGuard::AUDIT, PauseIdleTrialSites::AUDIT])
+            ->orderByDesc('created_at')->orderByDesc('id')->first(['action', 'meta']);
+
+        return $pause !== null && $pause->action === TrialSiteGuard::AUDIT && ($pause->meta['via'] ?? null) === PaidWebsites::PAUSED_VIA;
     }
 
     /** @param  array<string, mixed>  $value  what goes over the keys the new website has */
@@ -541,21 +619,18 @@ final readonly class CopyWebsiteLook
             MenuAssignment::query()->updateOrCreate(['region_key' => $area, 'locale' => $locale], ['menu_id' => $menu->id, 'same_as_region' => null]);
         }
 
-        $limits = MenuLimits::fromAreas([...$areas, ...array_keys(array_filter($follows, static fn (string $followed): bool => in_array($followed, $areas, true)))]);
+        $mega = MenuLimits::fromAreas([...$areas, ...array_keys(array_intersect($follows, $areas))])['mega'];
         $zone = $this->time->zone();
         $count = 0;
         $level = [[null, $items]];
-        for ($depth = 1; $level !== [] && $depth <= $limits['depth']; $depth++) {
+        for ($depth = 1; $level !== []; $depth++) {
             $rows = [];
             $placed = [];
             foreach ($level as [$parent, $children]) {
                 foreach ($children as $position => $item) {
-                    if ($count >= MenuRules::ITEMS_MAX) {
-                        break 2;
-                    }
                     $count++;
                     $ulid = (string) Str::ulid();
-                    $meta = self::meta($item->options, $locale, $depth === 1 && $limits['mega'], $zone);
+                    $meta = self::meta($item->options, $locale, $depth === 1 && $mega, $zone);
                     $rows[] = ['ulid' => $ulid, 'site_id' => $menu->site_id, 'menu_id' => $menu->id, 'parent_id' => $parent, 'position' => $position, ...($item->to ?? []),
                         'meta' => json_encode((object) $meta, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'created_at' => now(), 'updated_at' => now()];
                     $placed[$ulid] = $item;

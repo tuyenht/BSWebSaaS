@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Models\Entry;
@@ -11,6 +12,7 @@ use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Navigation\MenuRules;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Provisioning\Support\CopyWebsiteLook;
@@ -265,6 +267,119 @@ it('keeps no more levels than the areas that show the menu draw', function (): v
     cwlIn($this->newSite, fn () => expect(MenuItem::query()->count())->toBe(3));
 });
 
+it('leaves out an address on the host of the media libraries, however it is written', function (): void {
+    config(['media.cloudflare.base' => 'https://media.example.test/cdn', 'media.imgproxy.base' => 'http://www.img.example.test:8081']);
+    cwlMenu(['primary'], [
+        ['Tải catalogue', cwlUrl('https://media.example.test/aaaaaa/catalogue-0123456789ab.pdf')],
+        ['Chữ hoa, www, cổng', cwlUrl('HTTPS://WWW.Media.Example.Test.:8443/aaaaaa/catalogue-0123456789ab.pdf')],
+        ['Ảnh', cwlUrl('http://img.example.test/insecure/plain/aaaaaa/anh-0123456789ab.webp')],
+        ['Không giao thức', cwlUrl('//media.example.test/aaaaaa/catalogue-0123456789ab.pdf')],
+        ['Đối tác', cwlUrl('https://example.test/catalogue.pdf')],
+    ]);
+    expect(cwlCopy())->toBeTrue()->and(cwlTree())->toBe([['Đối tác', 'https://example.test/catalogue.pdf']]);
+});
+
+it('keeps the levels the deepest of the areas that show a menu draws', function (array $areas, ?string $follower, int $kept): void {
+    $tree = [['5', cwlUrl('https://doi-tac.example/5')]];
+    foreach (['4', '3', '2', '1'] as $n) {
+        $tree = [[$n, cwlUrl('https://doi-tac.example/'.$n), $tree]];
+    }
+    cwlMenu($areas, $tree);
+    if ($follower !== null) {
+        cwlIn(1, fn () => MenuAssignment::query()->create(['region_key' => $follower, 'locale' => 'vi', 'same_as_region' => $areas[0]]));
+    }
+    expect(cwlCopy())->toBeTrue();
+    cwlIn($this->newSite, fn () => expect(MenuItem::query()->where('url', 'like', 'https://doi-tac.example/%')->count())->toBe($kept));
+})->with([
+    'the footer alone' => [['footer'], null, 2],
+    'the header and the footer' => [['primary', 'footer'], null, 3],
+    'the header, and the handheld panel that follows it' => [['primary'], 'handheld', 4],
+]);
+
+it('keeps no label whose items are all deeper than its areas draw', function (): void {
+    $deep = cwlCategory('Sâu', 'sau');
+    cwlMenu(['footer'], [['Nhóm', cwlUrl('#'), [
+        ['Nhãn', cwlUrl('#'), [['Sâu', cwlTo('taxonomy', $deep->id)]]],
+        ['Nhóm con', ['link_type' => 'dynamic', 'dynamic_key' => 'group'], [['Đối tác sâu', cwlUrl('https://doi-tac.example/sau')]]],
+        ['Đối tác', cwlUrl('https://doi-tac.example/')],
+    ]]]);
+    expect(cwlCopy())->toBeTrue()->and(cwlTree('footer'))->toBe([['Nhóm', '#', [['Đối tác', 'https://doi-tac.example/']]]]);
+    // nor a category only such an item leads to
+    cwlIn($this->newSite, fn () => expect(Taxonomy::query()->count())->toBe(1));
+});
+
+it('hands the devices of an item left out down to what was under it', function (string $above, string $own, array $meta): void {
+    cwlMenu(['primary'], [['Gọi', cwlUrl('tel:0901234567', ['device' => $above]), [['Con', cwlUrl('https://doi-tac.example/', ['device' => $own])]]]]);
+    expect(cwlCopy())->toBeTrue()->and(cwlTree())->toBe([['Con', 'https://doi-tac.example/']]);
+    cwlIn($this->newSite, fn () => expect(MenuItem::query()->sole()->meta)->toEqual($meta));
+})->with([
+    'the one above on phones only' => ['phone', 'all', ['device' => 'phone']],
+    'the same for both' => ['phone', 'phone', ['device' => 'phone']],
+    'its own only' => ['all', 'desktop', ['device' => 'desktop']],
+    'on no device both are on' => ['phone', 'desktop', ['device' => 'desktop', 'hidden' => true]],
+]);
+
+it('takes over no menu that is shown elsewhere too', function (string $area, string $locale): void {
+    $starter = cwlIn($this->newSite, function () use ($area, $locale): int {
+        $menu = (int) MenuAssignment::query()->where('region_key', 'primary')->sole()->menu_id;
+        MenuAssignment::query()->create(['region_key' => $area, 'locale' => $locale, 'menu_id' => $menu]);
+
+        return $menu;
+    });
+    cwlMenu(['primary'], [['Đối tác', cwlUrl('https://doi-tac.example/')]]);
+    expect(cwlCopy())->toBeTrue()->and(cwlTree())->toBe([['Đối tác', 'https://doi-tac.example/']]);
+    cwlIn($this->newSite, fn () => expect(MenuAssignment::query()->where('region_key', $area)->where('locale', $locale)->sole()->menu_id)->toBe($starter)
+        ->and(MenuItem::query()->where('menu_id', $starter)->count())->toBe(2)->and(Menu::query()->count())->toBe(2));
+})->with(['in another area' => ['footer', 'vi'], 'in another language' => ['primary', 'en']]);
+
+it('leaves out a category under one the new website refuses, with its item', function (): void {
+    cwlIn($this->newSite, fn () => SiteRoute::query()->create(['locale' => 'vi', 'path' => '/thep', 'entry_id' => SiteRoute::query()->where('path', '/')->value('entry_id')]));
+    $plate = cwlCategory('Thép tấm', 'thep-tam', cwlCategory('Thép', 'thep'));
+    cwlMenu(['primary'], [['Thép tấm', cwlTo('taxonomy', $plate->id)], ['Đối tác', cwlUrl('https://doi-tac.example/')]]);
+    expect(cwlCopy())->toBeTrue()->and(cwlTree())->toBe([['Đối tác', 'https://doi-tac.example/']]);
+    cwlIn($this->newSite, fn () => expect(Taxonomy::query()->count())->toBe(1));
+});
+
+it('makes a category of products as one, and a tag not at all', function (): void {
+    $pumps = cwlCategory('Máy bơm', 'may-bom', cwlCategory('Máy', 'may', null, 'product_cat'), 'product_cat');
+    $tag = cwlCategory('Nhãn', 'nhan', null, 'post_tag');
+    cwlMenu(['primary'], [['Máy bơm', cwlTo('taxonomy', $pumps->id)], ['Nhãn', cwlTo('taxonomy', $tag->id)]]);
+    expect(cwlCopy())->toBeTrue()->and(cwlTree())->toBe([['Máy bơm', 'cat:may-bom']]);
+    cwlIn($this->newSite, fn () => expect(Taxonomy::query()->orderBy('id')->pluck('vocabulary')->all())->toBe(['post_cat', 'product_cat', 'product_cat']));
+});
+
+it('makes a hundred categories at most, the ones above them counted', function (): void {
+    $items = array_map(fn (int $n): array => ["Loại {$n}", cwlTo('taxonomy', cwlCategory("Loại {$n}", "loai-{$n}")->id)], range(1, 99));
+    $under = cwlCategory('Dưới', 'duoi', cwlCategory('Trên', 'tren'));
+    $last = cwlCategory('Cuối', 'cuoi');
+    $over = cwlCategory('Thừa', 'thua');
+    cwlMenu(['primary'], [...$items, ['Dưới', cwlTo('taxonomy', $under->id)], ['Cuối', cwlTo('taxonomy', $last->id)], ['Thừa', cwlTo('taxonomy', $over->id)]]);
+    expect(cwlCopy())->toBeTrue()->and(array_column(cwlTree(), 0))->toBe([...array_column($items, 0), 'Cuối']);
+    cwlIn($this->newSite, fn () => expect(Taxonomy::query()->count())->toBe(101)); // and the starter's news
+});
+
+it('copies no more items than a menu may hold', function (): void {
+    cwlMenu(['primary'], [['Đối tác', cwlUrl('https://doi-tac.example/')]]);
+    cwlIn(1, function (): void {
+        $first = MenuItem::query()->sole();
+        MenuItem::query()->insert(array_map(fn (int $n): array => ['site_id' => 1, 'menu_id' => $first->menu_id, 'position' => $n, 'link_type' => 'url', 'url' => 'https://doi-tac.example/'.$n, 'meta' => '{}', 'created_at' => now(), 'updated_at' => now()], range(1, MenuRules::ITEMS_MAX)));
+    });
+    expect(cwlCopy())->toBeTrue();
+    cwlIn($this->newSite, fn () => expect(MenuItem::query()->count())->toBe(MenuRules::ITEMS_MAX));
+});
+
+it('locks the website before it asks whether the look is there already', function (): void {
+    DB::enableQueryLog();
+    DB::flushQueryLog();
+    expect(cwlCopy())->toBeTrue();
+    $log = collect(DB::getQueryLog());
+    DB::disableQueryLog();
+    $locked = $log->search(fn (array $q): bool => str_contains($q['query'], 'from "sites"') && str_contains($q['query'], 'for no key update'));
+    $asked = $log->search(fn (array $q): bool => str_starts_with($q['query'], 'select') && in_array(CopyWebsiteLook::KEY, $q['bindings'], true));
+    expect($locked)->toBeInt()->and($asked)->toBeInt()->toBeGreaterThan($locked)
+        ->and($log[$locked]['bindings'])->toContain($this->newSite);
+});
+
 it('keeps the starter menu when the source has none in the language, or none of its items can go along', function (): void {
     $starter = [['Trang chủ', 'home'], ['Tin tức', 'cat:tin-tuc']];
     expect(cwlTree())->toBe($starter);
@@ -285,6 +400,32 @@ it('copies once, and never onto a website that is open', function (): void {
     $this->newSite = cwlTarget('chi-nhanh-2.platform.test');
     DB::table('sites')->where('id', $this->newSite)->update(['status' => 'active']);
     expect(cwlCopy())->toBeFalse()->and(cwlSetting('theme', 'tokens'))->toBeNull()->and(cwlSetting(CopyWebsiteLook::GROUP, CopyWebsiteLook::KEY))->toBeNull();
+});
+
+it('copies onto a website paused before it ever opened, not onto one paused after', function (): void {
+    cwlSet(1, 'theme', 'tokens', ['color-accent' => '#111111']);
+    $pause = fn (string $from, array $meta): bool => DB::transaction(fn (): bool => app(TrialSiteGuard::class)->pause($this->newSite, 'over_limit', $meta, $from));
+    expect($pause('provisioning', ['via' => 'paid_website']))->toBeTrue();
+    // it opened, and was paused again
+    DB::table('sites')->where('id', $this->newSite)->update(['status' => 'active']);
+    expect($pause('active', []))->toBeTrue()->and(cwlCopy())->toBeFalse()->and(cwlSetting('theme', 'tokens'))->toBeNull();
+
+    $this->newSite = cwlTarget('chi-nhanh-2.platform.test');
+    expect($pause('provisioning', ['via' => 'paid_website']))->toBeTrue()->and(cwlCopy())->toBeTrue()->and(cwlSetting('theme', 'tokens'))->toBe(['color-accent' => '#111111'])
+        ->and(DB::table('sites')->where('id', $this->newSite)->value('status'))->toBe('paused');
+
+    // paused with no word of why
+    $this->newSite = cwlTarget('chi-nhanh-3.platform.test');
+    DB::table('sites')->where('id', $this->newSite)->update(['status' => 'paused']);
+    expect(cwlCopy())->toBeFalse();
+});
+
+it('says which website\'s look is there, whatever became of that one', function (): void {
+    $looks = app(CopyWebsiteLook::class);
+    $b = (string) DB::table('sites')->where('id', 2)->value('ulid');
+    expect($looks->has($this->source, $this->newSite))->toBeFalse()->and(cwlCopy())->toBeTrue()->and(cwlCopy($b))->toBeFalse();
+    DB::table('sites')->where('id', 1)->update(['deleted_at' => now()]);
+    expect($looks->has($this->source, $this->newSite))->toBeTrue()->and($looks->has($b, $this->newSite))->toBeFalse();
 });
 
 it('reads no website that is not a live one of the customer', function (Closure $change, ?string $source = null, int $customer = 1): void {

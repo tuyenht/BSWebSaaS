@@ -1678,7 +1678,52 @@ it('tells nothing of a look that was copied, and offers none for a website that 
     $page = nwOpen($this->owner);
     nwIn(fn () => $page->call('again')->assertSet('step', 1)->assertSet('website', 'Chi nhánh Đà Nẵng')->assertDontSeeHtml('id="nw-look"')
         ->set('lookFrom', $a)->call('next')->call('next')->call('press')->assertSet('refusal', ''));
-    expect(nwJob()->lookFrom)->toBe('');
+    // the look it was asked for before goes on with it, and is there
+    expect(nwJob()->lookFrom)->toBe($a);
+    nwWork($page->get('run'));
+    nwIn(fn () => $page->call('look')->assertSet('made', true)->assertDontSeeHtml('data-nw-look-missed'));
+});
+
+it('keeps the look picked when the run fails and the page is loaded again before the next press', function (bool $gone): void {
+    [, $b] = nwSiteUlids();
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->set('lookFrom', $b)->call('press'));
+    $broken = false;
+    DB::listen(function (QueryExecuted $query) use (&$broken): void {
+        if (! $broken && str_starts_with($query->sql, 'insert into "site_profiles"')) {
+            $broken = true;
+            throw new RuntimeException('it breaks here');
+        }
+    });
+    expect(fn () => nwWork($page->get('run')))->toThrow(RuntimeException::class);
+    nwJob()->failed(new RuntimeException('it breaks here'));
+    nwIn(fn () => $page->call('look')->assertSet('refusal', PaidWebsiteRefused::ERROR)->assertSet('website', 'Chi nhánh Đà Nẵng'));
+    if ($gone) {
+        DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+    }
+
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->assertSet('lookFrom', '')->call('press')->assertSet('refusal', ''));
+    expect(nwJob()->lookFrom)->toBe($b);
+    nwWork($page->get('run'));
+    $words = 'Chưa chép được giao diện từ «B». Website đang dùng mẫu mới.';
+    nwIn(fn () => $page->call('look')->assertSet('made', true)->{$gone ? 'assertSee' : 'assertDontSee'}($words));
+    // and with the order found waiting, the run not in the address
+    nwOpen($this->owner)->assertSet('run', '')->assertSeeHtml('data-nw-mode="order"')->{$gone ? 'assertSee' : 'assertDontSee'}($words);
+})->with(['the website it is taken from still there' => false, 'gone since' => true]);
+
+it('tells nothing of the look one website is missing on the page of the order of another', function (): void {
+    [, $b] = nwSiteUlids();
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->set('lookFrom', $b)->call('press'));
+    app(PaidWebsiteRuns::class)->look($page->get('run'), true);
+    app(PaidWebsiteRuns::class)->fail($page->get('run'), PaidWebsiteRefused::UNAVAILABLE);
+    nwIn(fn () => $page->call('look')->assertSet('lookMissed', 'B'));
+
+    $other = nwAtConfirm($this->owner, 'Chi nhánh Huế');
+    nwIn(fn () => $other->call('press'));
+    nwWork($other->get('run'));
+    nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::WAITING)->assertSee('Chi nhánh Huế')->assertSeeHtml('data-nw-mode="order"')->assertDontSeeHtml('data-nw-look-missed'));
 });
 
 it('shows a member who may not order none of the customer\'s websites', function (): void {
