@@ -159,8 +159,8 @@ final readonly class CustomPlanOffer
     }
 
     /**
-     * Whether $features, exactly the ready plan $plan and priced $now, cost less neither without that plan nor as
-     * part of a larger ready plan, before tax and with it.
+     * Whether $features, exactly the ready plan $plan and priced $now, cost less neither without that plan nor
+     * joined with another ready plan, before tax and with it.
      *
      * @param  array<array-key, mixed>  $features
      * @param  array{price: int, exact: string|null, ...}  $now
@@ -170,15 +170,21 @@ final readonly class CustomPlanOffer
         $c = $this->catalog;
         $want = self::lowered($features);
         $total = $this->quotes->totalVnd($c, $want, $now);
-        $ways = [[new SiteCatalog($c->features, array_diff_key($c->plans, [mb_strtolower($plan) => true]), $c->includedCostVnd, $c->steps, $c->ai, $c->at), $want]];
+        $without = new SiteCatalog($c->features, array_diff_key($c->plans, [mb_strtolower($plan) => true]), $c->includedCostVnd, $c->steps, $c->ai, $c->at);
+        $ways = [[$without, $want, null]];
         foreach ($c->plans as $code => $other) {
-            if ($this->ready($code) && $other['components'] !== $want && array_all($want, static fn (int $quantity, string $feature): bool => $quantity <= ($other['components'][$feature] ?? 0))) {
-                $ways[] = [$c, $other['components']];
+            $joined = $want;
+            foreach ($other['components'] as $feature => $quantity) {
+                $joined[$feature] = max($quantity, $joined[$feature] ?? 0);
+            }
+            if ($this->ready($code) && $joined != $want) {
+                // one that holds them all is sold whole too, whatever is sold on its own
+                $ways[] = [$c, $joined, $joined == $other['components'] ? ['price' => $other['price']['vnd'] ?? 0, 'exact' => $other['code']] : null];
             }
         }
-        foreach ($ways as [$catalog, $wanted]) {
+        foreach ($ways as [$catalog, $wanted, $priced]) {
             try {
-                $priced = $this->quotes->price($catalog, $wanted);
+                $priced ??= $this->quotes->price($catalog, $wanted);
             } catch (QuoteRefused) {
                 continue;   // not sold that way
             }
@@ -192,7 +198,7 @@ final readonly class CustomPlanOffer
 
     /**
      * The next discount step and the tasks it takes; null when there is none, or when some way of reaching it would
-     * not give its percent (the price is raised, or refused, there).
+     * cost more than its percent leaves (the price raised, or that of a dearer ready plan), or is refused.
      *
      * @param  array<array-key, mixed>  $features  a composition priced()
      * @param  array{tasks: int, tier_bp: int, ...}  $now

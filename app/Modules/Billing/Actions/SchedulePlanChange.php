@@ -46,7 +46,7 @@ use Throwable;
  *
  * Who: as OpenCheckout (staff, or a member who may pay while checkout is switched on; never in a support
  * session). byHand(): staff only, with a reason, and none of the customer's limits (a bigger plan, a
- * commitment still running). Locks (BillingLocks): the running item, the one waiting, the target's items
+ * commitment still running, a plan sold by quote only). Locks (BillingLocks): the running item, the one waiting, the target's items
  * (and the custom plan, and the plan a composition is priced through), ascending; then the subscription,
  * read again: anything moved since the first read → plan_changed. Audit `billing.subscription.next_set`.
  *

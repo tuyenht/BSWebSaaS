@@ -33,7 +33,7 @@ final class QuoteRefused extends RuntimeException
     /** A code that is not an item of the kind asked for. */
     public const string UNKNOWN_ITEM = 'unknown_item';
 
-    /** An item not on sale (stopped, coming soon, quote only, or a plan not open). */
+    /** An item not on sale (stopped, coming soon, or a plan not open; quote only, to whoever orders). */
     public const string NOT_ON_SALE = 'not_on_sale';
 
     /** A feature every plan already includes: it is never bought on its own. */

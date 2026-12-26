@@ -153,7 +153,7 @@ final class Create extends Component
     #[Locked]
     public bool $own = false;
 
-    /** The code of the ready plan that plan of the customer's own was started from. */
+    /** The code of the ready plan whose features were ticked last as they are: what a plan of the customer's own starts from. */
     #[Locked]
     public string $startedFrom = '';
 
@@ -262,7 +262,6 @@ final class Create extends Component
                 $this->own = false;
             } elseif (! $this->own && ! $this->planPicked) {
                 $this->own = $this->ticked = true;
-                $this->startedFrom = NewWebsitePlans::chosen($this->cards() ?: [], self::text($this->planCode))['code'] ?? '';   // the one the page shows
             }
             if ($this->refusal === PaidWebsiteRefused::COMPOSITION) {
                 $this->refusal = '';
@@ -724,7 +723,8 @@ final class Create extends Component
     private function settle(CustomPlanOffer $offer): ?array
     {
         $cards = $this->cards() ?: [];
-        $start = $offer->startFrom(NewWebsitePlans::chosen($cards, self::text($this->planCode))['code'] ?? '');
+        $from = NewWebsitePlans::chosen($cards, self::text($this->planCode))['code'] ?? '';
+        $start = $offer->startFrom($from);
         // a plan sold only whole offers nothing to tick
         $changed = $this->own && ($start !== null || ! $this->ticked);
         $ticked = $changed ? NewWebsiteCustom::shaped($offer, $this->choice) : [];
@@ -739,7 +739,8 @@ final class Create extends Component
                     $this->dispatch('nw-reveal');
                 }
                 $this->planCode = $card['code'];
-                $start = $offer->startFrom($card['code']);
+                $from = $card['code'];
+                $start = $offer->startFrom($from);
                 $features = [];
             } elseif ($start !== null && $features == NewWebsiteCustom::shaped($offer, NewWebsiteCustom::keyed($offer, $start))) {
                 $features = [];
@@ -753,6 +754,8 @@ final class Create extends Component
         }
         $this->choice = NewWebsiteCustom::keyed($offer, $features === [] ? $start ?? [] : $features);
         if ($features === []) {
+            $this->startedFrom = $start === null ? '' : $from;
+
             return null;
         }
         $this->own = true;

@@ -170,19 +170,38 @@ it('calls a ready plan the best price only while its features cost no less witho
         ->and(cpoOffer()->quote(CPO_CHOICE)['figures']['next'])->toBeNull();
 });
 
-it('calls no ready plan the best price while a larger one costs less', function (): void {
-    $biz = [...CPO_CHOICE, 'feature.proj' => 1];
-    cpoCatalog(function ($admin): void {
+it('calls no ready plan the best price while more costs less, in a larger plan or joined with another', function (array $holds, bool $docsAlone, int $biz, int $ind): void {
+    $choice = [...CPO_CHOICE, 'feature.proj' => 1];
+    cpoCatalog(function ($admin) use ($holds, $docsAlone, $biz, $ind): void {
         $admin->table('plans')->where('key', 'ind')->update(['is_active' => true]);
         $admin->table('billing_items')->where('code', 'plan.ind')->update(['is_sold' => true, 'is_coming_soon' => false]);
         $admin->table('billing_plan_items')->where('plan_item_id', cpoItem('plan.ind'))->delete();
-        foreach (['intro', 'news', 'svc', 'proj', 'docs'] as $feature) {
+        foreach ($holds as $feature) {
             $admin->table('billing_plan_items')->insert(['plan_item_id' => cpoItem('plan.ind'), 'feature_item_id' => cpoItem('feature.'.$feature), 'qty' => 1]);
         }
-        $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.ind'))->update(['price_vnd' => 289_000]);
+        $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.ind'))->update(['price_vnd' => $ind]);
+        $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.biz'))->update(['price_vnd' => $biz]);
+        $admin->table('billing_items')->where('code', 'feature.docs')->update(['is_sold' => $docsAlone]);
     });
 
-    expect(cpoOffer()->quote($biz)['figures'])->toMatchArray(['price' => 299_000, 'best' => false]);
+    expect(cpoOffer()->quote($choice)['figures'])->toMatchArray(['price' => $biz, 'best' => false]);
+})->with([
+    'a larger plan' => [['intro', 'news', 'svc', 'proj', 'docs'], true, 299_000, 289_000],
+    'a larger plan sold only whole' => [['intro', 'news', 'svc', 'proj', 'docs'], false, 299_000, 289_000],
+    'joined with a plan that lacks one of them' => [['intro', 'news', 'svc', 'docs'], true, 379_000, 289_000],
+]);
+
+it('calls a ready plan the best price only by what is paid with tax too', function (): void {
+    // one by one 389 000, taxed at nothing; the plan 379 000 before its own tax
+    cpoCatalog(function ($admin): void {
+        $admin->table('billing_item_prices')->update(['vat_rate_bp' => 0]);
+        $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.biz'))->update(['price_vnd' => 379_000]);
+    });
+    $choice = [...CPO_CHOICE, 'feature.proj' => 1];
+    expect(cpoOffer()->quote($choice)['figures'])->toMatchArray(['price' => 379_000, 'best' => true]);
+    cpoCatalog(fn ($admin) => $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.biz'))->update(['vat_rate_bp' => 1_000]));
+
+    expect(cpoOffer()->quote($choice)['figures'])->toMatchArray(['price' => 379_000, 'best' => false]);
 });
 
 it('knows every base of one page', function (): void {

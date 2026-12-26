@@ -319,6 +319,17 @@ it('lets staff set the next period by hand, any plan, with a reason in the Audit
         ->and((int) DB::table('audit_logs')->where('action', 'billing.subscription.next_set')->value('actor_id'))->toBe($staff->id);
 });
 
+it('prices what is left of a custom plan without the ready plan it went through, once that is sold by quote only', function (): void {
+    $staff = nxpStaff();
+    $biz = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1];
+    nxpBuyCustom($staff, [...$biz, 'feature.jobs' => 1]);
+    DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);
+
+    $next = app(SchedulePlanChange::class)->byHand($staff, NXP_SITE, ['features' => $biz], 'Khách bỏ tuyển dụng');
+
+    expect($next->itemId)->not->toBe(nxpItem('plan.biz'))->and($next->lines)->toHaveCount(4);
+});
+
 it('sets a plan sold by quote only for the next period by hand alone', function (): void {
     nxpRunning('plan.ind');
     DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);

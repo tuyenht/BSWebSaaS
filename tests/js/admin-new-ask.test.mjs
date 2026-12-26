@@ -18,7 +18,7 @@ function asker(t, every, most) {
     t.after(() => mock.timers.reset());
     const page = { hidden: false, asked: 0 };
     const it = new Function('document', 'navigator', `return ${literal}`)(page, { onLine: true });
-    it.$wire = { look: () => { page.asked++; return Promise.resolve(); } };
+    it.$wire = { look: () => { page.asked++; return page.answers ?? Promise.resolve(); } };
     it.init();
 
     return { page, wait: async (ms) => { for (let gone = 0; gone < ms; gone += 500) { mock.timers.tick(500); await null; await null; } } };
@@ -30,6 +30,17 @@ test('asks no more than it may', async (t) => {
     assert.equal(page.asked, 2);
     await wait(300000);
     assert.equal(page.asked, 3);
+});
+
+test('asks once until the answer is there', async (t) => {
+    const { page, wait } = asker(t, 2500);
+    let answer;
+    page.answers = new Promise((yes) => { answer = yes; });
+    await wait(20000);
+    assert.equal(page.asked, 1);
+    answer();
+    await wait(5000);
+    assert.ok(page.asked > 1);
 });
 
 test('asks on without a limit when none is given, and not while the page is hidden', async (t) => {

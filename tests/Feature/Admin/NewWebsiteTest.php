@@ -937,14 +937,17 @@ it('orders the plan put together at the total shown, and names it until it is pa
     expect((int) DB::table('billing_checkouts')->sole()->amount_vnd)->toBe($quote['amount']);
 });
 
-it('names no other plan as the one a choice was started from when that one is on sale no more', function (): void {
+it('names no other plan as the one a choice was started from when that one is on sale no more', function (Closure $end): void {
     nwOnSale('ind');
     $page = nwAtPlans($this->owner);
     nwIn(fn () => $page->set('planCode', 'plan.biz')->set('choice.feature:proj', 0)->assertSet('own', true));
-    DB::connection('pgsql_admin')->table('plans')->where('key', 'biz')->update(['is_active' => false]);
+    $end();
     CatalogSettings::bumpVersion();
     nwIn(fn () => $page->call('next')->assertSet('step', 3)->assertSee('Gói tùy chỉnh')->assertDontSee('bắt đầu từ'));
-});
+})->with([
+    'off sale' => [fn () => DB::connection('pgsql_admin')->table('plans')->where('key', 'biz')->update(['is_active' => false])],
+    'coming soon' => [fn () => DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_coming_soon' => true])],
+]);
 
 it('names the plan a choice was started from after a step back, while the page has another one in its place', function (): void {
     nwOnSale('ind');
@@ -962,14 +965,18 @@ it('names the plan a choice was started from after a step back, while the page h
     nwIn(fn () => $page->call('next')->assertSet('step', 3)->assertSee('bắt đầu từ «Website doanh nghiệp, tổ chức»'));
 });
 
-it('starts a choice from the plan the page shows when the one picked is gone', function (): void {
+it('starts a choice from the plan the page showed, gone or not when it is changed', function (bool $shown, string $from, bool $named): void {
     nwOnSale('ind');
     $page = nwAtPlans($this->owner);
     nwIn(fn () => $page->set('planCode', 'plan.ind'));
     DB::connection('pgsql_admin')->table('plans')->where('key', 'ind')->update(['is_active' => false]);
     CatalogSettings::bumpVersion();
-    nwIn(fn () => $page->set('choice.feature:proj', 0)->assertSet('own', true)->assertSet('startedFrom', 'plan.biz'));
-});
+    if ($shown) {
+        nwIn(fn () => $page->call('$refresh'));
+    }
+    nwIn(fn () => $page->set('choice.feature:proj', 0)->assertSet('own', true)->assertSet('startedFrom', $from)->call('next')->assertSet('step', 3));
+    expect(str_contains($page->html(), 'bắt đầu từ «Website doanh nghiệp, tổ chức»'))->toBe($named)->and(substr_count($page->html(), 'bắt đầu từ'))->toBe($named ? 1 : 0);
+})->with(['changed before the page knows' => [false, 'plan.ind', false], 'shown again, with another plan' => [true, 'plan.biz', true]]);
 
 it('calls a plan the best price only while it is', function (): void {
     $page = nwAtPlans($this->owner);
