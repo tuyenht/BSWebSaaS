@@ -40,6 +40,21 @@ function cpoOffer(string $locale = 'vi'): CustomPlanOffer
     return CustomPlanOffer::read($locale);
 }
 
+/** Changes the stored catalog, past what its own checks take one step at a time. */
+function cpoCatalog(Closure $change): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->transaction(function () use ($admin, $change): void {
+        $admin->statement('set local session_replication_role = replica');
+        $change($admin);
+    });
+}
+
+function cpoItem(string $code): int
+{
+    return (int) DB::table('billing_items')->where('code', $code)->value('id');
+}
+
 /** @return array<string, array<string, mixed>> */
 function cpoRows(): array
 {
@@ -52,7 +67,7 @@ it('offers what is sold on its own, with its price, its unit and how many can be
 
     expect($offer->sellable)->toBeTrue()
         ->and($offer->name)->toBe('Gói tùy chỉnh')
-        ->and($offer->onePageBase)->toBe('feature.lp')
+        ->and($offer->onePageBases)->toBe(['feature.lp'])
         ->and($offer->severalPagesBase)->toBe('feature.intro')
         // neither one in every plan already nor one not sold yet
         ->and(array_intersect(['feature.seo', 'feature.vb', 'feature.cart'], array_keys($rows)))->toBe([])
@@ -72,6 +87,73 @@ it('starts from the features of a ready plan for sale', function (): void {
         ->and(cpoOffer()->startFrom('plan.shop'))->toBeNull()
         ->and(cpoOffer()->startFrom('plan.free'))->toBeNull()
         ->and(cpoOffer()->startFrom('khong-co'))->toBeNull();
+});
+
+it('starts from no ready plan whose features cannot be bought as they are', function (string $plan, Closure $change): void {
+    expect(cpoOffer()->startFrom($plan))->not->toBeNull();
+    cpoCatalog($change);
+    expect(cpoOffer()->startFrom($plan))->toBeNull();
+})->with([
+    'one no longer sold on its own' => ['plan.biz', fn ($admin) => $admin->table('billing_items')->where('code', 'feature.news')->update(['is_sold' => false])],
+    'two of what is held once' => ['plan.biz', fn ($admin) => $admin->table('billing_plan_items')->where(['plan_item_id' => cpoItem('plan.biz'), 'feature_item_id' => cpoItem('feature.news')])->update(['qty' => 2])],
+    'one that needs several pages, on one' => ['plan.lpk', fn ($admin) => $admin->table('billing_plan_items')->insert(['plan_item_id' => cpoItem('plan.lpk'), 'feature_item_id' => cpoItem('feature.news'), 'qty' => 1])],
+]);
+
+it('neither offers nor sells a plan sold by quote only, and says so of what is exactly that plan', function (): void {
+    cpoCatalog(fn ($admin) => $admin->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]));
+    $offer = cpoOffer();
+
+    expect($offer->quote(CPO_CHOICE)['tip'])->toBeNull()
+        ->and($offer->startFrom('plan.biz'))->toBeNull()
+        ->and($offer->quote([...CPO_CHOICE, 'feature.proj' => 1]))->toBe(['refusal' => __('billing.quote.refusal.quote_only', ['items' => 'Website doanh nghiệp, tổ chức']), 'figures' => null, 'tip' => null]);
+});
+
+it('points to a plan by what is paid with tax', function (int $rate, bool $told): void {
+    // the choice is 349 000 and taxed at nothing, the plan 299 000 before its own tax
+    cpoCatalog(function ($admin) use ($rate): void {
+        $admin->table('billing_item_prices')->update(['vat_rate_bp' => 0]);
+        $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.biz'))->update(['vat_rate_bp' => $rate]);
+    });
+
+    expect(cpoOffer()->quote(CPO_CHOICE)['tip'] !== null)->toBe($told);
+})->with(['328 900' => [1_000, true], '358 800' => [2_000, false]]);
+
+it('points to no plan that would leave fewer AI words or images', function (string $column): void {
+    cpoCatalog(fn ($admin) => $admin->table('billing_items')->where('code', 'plan.biz')->update([$column => 1]));
+
+    expect(cpoOffer()->quote(CPO_CHOICE)['tip'])->toBeNull();
+})->with(['ai_words_monthly', 'ai_images_monthly']);
+
+it('promises the next step only when every way of reaching it gives it', function (): void {
+    expect(cpoOffer()->quote(CPO_CHOICE)['figures']['next'])->toBe(['tasks' => 3, 'bp' => 800]);
+    // one of the features that can be added costs the platform more than it is sold for
+    DB::connection('pgsql_admin')->table('billing_item_costs')->insert(['item_id' => cpoItem('feature.jobs'),
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'cost_vnd' => 900_000]);
+
+    expect(cpoOffer()->quote(CPO_CHOICE)['figures'])->toMatchArray(['price' => 349_000, 'step_bp' => 500, 'next' => null]);
+});
+
+it('knows every base of one page', function (): void {
+    cpoCatalog(fn ($admin) => $admin->table('billing_item_grants')->where(['item_id' => cpoItem('feature.intro'), 'feature_key' => 'site.pages_max'])->update(['value' => '1']));
+    $offer = cpoOffer();
+
+    expect($offer->onePageBases)->toBe(['feature.lp', 'feature.intro'])
+        ->and($offer->quote(['feature.intro' => 1, 'feature.news' => 1])['refusal'])->toContain('Tin tức')
+        ->and($offer->quote(['feature.lp' => 1, 'feature.news' => 1])['refusal'])->toContain('Tin tức');
+});
+
+it('sells once what adds only to the AI of all the customer’s websites', function (string $key, int $max): void {
+    cpoCatalog(function ($admin) use ($key): void {
+        $admin->table('billing_item_grants')->where('item_id', cpoItem('feature.lang'))->delete();
+        $admin->table('billing_item_grants')->insert(['item_id' => cpoItem('feature.lang'), 'feature_key' => $key, 'value' => '1000']);
+    });
+
+    expect(cpoRows()['feature.lang'])->toMatchArray(['max' => $max, 'unit' => $max === 1 ? null : ['key' => $key, 'size' => 1000]]);
+})->with([['ai.words_monthly', 1], ['media.storage_mb', 20]]);
+
+it('names a feature by its short name when it refuses it', function (): void {
+    expect(cpoRows()['feature.proj']['name'])->toContain(' · ')
+        ->and(cpoOffer()->quote(['feature.lp' => 1, 'feature.proj' => 1])['refusal'])->not->toContain(' · ');
 });
 
 it('tells the price beside the features one by one, the step reached and the next', function (): void {

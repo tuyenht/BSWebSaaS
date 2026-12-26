@@ -12,29 +12,9 @@
 <div class="@container/nw mx-auto flex w-full max-w-[70rem] min-w-0 flex-col gap-4" data-nw-mode="{{ $mode }}"
      x-data="{
          go(at) { setTimeout(() => { const t = $el.querySelector(at); t?.focus(); t?.scrollIntoView({ block: 'nearest' }); }, 30); },
-         {{-- what is ticked shows at once and is sent once the customer pauses; until its price is back, nobody goes on --}}
+         {{-- written by the features' own script (admin-new-plan.js): a price is on its way; it could not be worked out --}}
          waits: false,
-         timer: null,
-         held(key) { return this.$wire.choice?.[key] ?? 0 },
-         step(el, by) {
-             const of = el.closest('[data-nw-feature]').dataset, n = this.held(of.nwFeature) + by;
-             if (n < 0 || n > Number(of.max)) { return }
-             this.tick(el, n);
-             this.$refs.count.textContent = of.name + ': ' + n;
-         },
-         tick(el, n) {
-             this.$wire.choice = { ...this.$wire.choice, [el.closest('[data-nw-feature]').dataset.nwFeature]: n };
-             this.waits = true;
-             this.price(500);
-         },
-         price(after) {
-             clearTimeout(this.timer);
-             const mine = this.timer = setTimeout(() => this.$wire.$refresh().then(
-                 () => { if (mine === this.timer) { this.waits = false } },
-                 () => { if (mine === this.timer) { this.price(4000) } },
-             ), after);
-         },
-         destroy() { clearTimeout(this.timer) },
+         stuck: false,
      }"
      x-on:nw-focus.window="go($event.detail.at)">
     <div class="min-w-0">
@@ -92,7 +72,7 @@
             </div>
         </div>
     @elseif ($mode === 'over')
-        @if ($end === 'paid' && $adminUrl === null)
+        @if ($end === 'paid' && $opens)
             {{-- paying opens a paused website a moment later: the link to it comes then --}}
             @include('admin::livewire.websites.partials.ask', ['every' => 30000])
         @endif
@@ -137,8 +117,10 @@
         <div class="{{ $card }} relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 p-4">
             {{-- read out by the live line, which holds the same words --}}
             <span class="min-w-0 text-small text-text-muted [overflow-wrap:anywhere]" aria-hidden="true" x-show="! waits">@foreach (explode(' · ', $foot) as $part)@if (! $loop->first) · @endif<span @class(['whitespace-nowrap' => ! $loop->first])>{{ $part }}</span>@endforeach</span>
-            <span class="text-small text-text-muted" x-show="waits" style="display: none">{{ __('admin.nw.own_counting') }}</span>
-            <x-bs-admin::sr-live>{{ $custom !== null && $custom['own'] ? $custom['live'] : $foot }}</x-bs-admin::sr-live>
+            <span class="text-small text-text-muted" x-show="waits && ! stuck" style="display: none">{{ __('admin.nw.own_counting') }}</span>
+            <span class="min-w-0 text-small text-danger-text [overflow-wrap:anywhere]" aria-hidden="true" x-show="stuck" style="display: none">{{ __('admin.nw.own_lost') }}</span>
+            {{-- the one line read out: how many of a feature there are now, then what the answer says --}}
+            <x-bs-admin::sr-live x-ref="say">{{ $custom !== null && $custom['own'] ? $custom['live'] : $foot }}</x-bs-admin::sr-live>
             <div class="flex flex-wrap gap-2">
                 @if ($step > 1)
                     <x-bs-admin::button variant="outline" color="secondary" wire:click="back" wire:loading.attr="disabled" wire:target="press"><x-bs-admin::icon name="ri-arrow-left" class="size-ic shrink-0" /> {{ __('admin.back') }}</x-bs-admin::button>

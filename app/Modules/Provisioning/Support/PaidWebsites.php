@@ -148,7 +148,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
         return new PaidWebsiteOrder(
             website: $site['ulid'], name: $site['name'], address: $site['address'],
-            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_column($waiting['lines'], 'label'),
+            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_map(static fn (array $line): string => $line['label'].($line['quantity'] > 1 ? ' × '.$line['quantity'] : ''), $waiting['lines']),
             netVnd: $o['net_vnd'], vatVnd: $o['vat_vnd'], amountVnd: $o['amount_vnd'],
             expiresAt: $o['expires_at'], late: $o['expires_at']->isPast(),
             websiteOpen: $site['status'] === 'active', standing: $standing->value, lateUntil: $o['late_until'],
@@ -173,7 +173,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         }
 
         return $ended === null ? null : new PaidWebsiteEnd($ended['paid'] ? PaidWebsiteEnd::PAID : PaidWebsiteEnd::CANCELLED,
-            $ended['name'], $ended['address'], $ended['status'] === 'active');
+            $ended['name'], $ended['address'], $ended['status'] === 'active', $ended['status'] === 'paused');
     }
 
     /** @param  array{id: int, ulid: string, owner: int|null, site: string}  $customer */

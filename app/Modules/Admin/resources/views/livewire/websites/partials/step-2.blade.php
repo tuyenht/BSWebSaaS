@@ -30,7 +30,7 @@
                      const row = this.$refs.row, one = row.querySelector('label');
                      row.scrollBy({ left: by * ((one?.getBoundingClientRect().width ?? 220) + 12), behavior: this.calm() ? 'auto' : 'smooth' });
                  },
-             }">
+             }" x-on:nw-reveal.window="setTimeout(() => reveal(true), 30)">
             <div class="flex items-center gap-1.5">
                 <span class="{{ $hint }} me-auto">{{ __('admin.nw.plans_slide', ['n' => count($cards)]) }}</span>
                 <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="slide(-1)" :aria-label="__('admin.nw.plans_prev')"><x-bs-admin::icon name="ri-arrow-left-s" class="size-ic shrink-0" /></x-bs-admin::button>

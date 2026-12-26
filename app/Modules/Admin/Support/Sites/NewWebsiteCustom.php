@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Billing\OrderText;
 use App\Modules\Admin\Support\Pricing\PricingBoard;
 use App\Modules\Billing\Support\CustomPlanOffer;
 use App\Modules\Billing\Support\Quote;
+use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Shared\Support\Cast;
 
 /**
@@ -52,18 +53,18 @@ final readonly class NewWebsiteCustom
      */
     public static function onItsBase(CustomPlanOffer $offer, array $features): array
     {
-        if ($offer->severalPagesBase === null || $offer->onePageBase === null || ! isset($features[$offer->onePageBase])
+        if ($offer->severalPagesBase === null || ! $offer->isOnePage($features)
             || ! array_any($offer->features, static fn (array $row): bool => $row['needs_pages'] && isset($features[$row['code']]))) {
             return $features;
         }
-        unset($features[$offer->onePageBase]);
 
-        return [...$features, $offer->severalPagesBase => 1];
+        return [...array_diff_key($features, array_flip($offer->onePageBases)), $offer->severalPagesBase => 1];
     }
 
     /**
-     * $features as the form holds them, with a 0 for each feature that is not among them: one ticked while a price
-     * is on its way back stays ticked.
+     * $features as the form holds them: a number for every feature on sale, the bases too, 0 for one that is not
+     * among them, always in the catalog's order. With the same keys in every answer the browser takes over each
+     * number on its own, so a feature ticked while a price is on its way back stays ticked.
      *
      * @param  array<string, int>  $features
      * @return array<string, int>
@@ -72,12 +73,7 @@ final readonly class NewWebsiteCustom
     {
         $keyed = [];
         foreach ($offer->features as $row) {
-            if (! $row['base']) {
-                $keyed[self::key($row['code'])] = 0;
-            }
-        }
-        foreach ($features as $code => $quantity) {
-            $keyed[self::key($code)] = $quantity;
+            $keyed[self::key($row['code'])] = $features[$row['code']] ?? 0;
         }
 
         return $keyed;
@@ -92,7 +88,7 @@ final readonly class NewWebsiteCustom
      */
     public static function block(CustomPlanOffer $offer, array $features, bool $own): array
     {
-        $onePage = self::isOnePage($offer, $features);
+        $onePage = $offer->isOnePage($features);
         $quote = $offer->quote($features);
         $figures = $quote['figures'];
         $tip = $quote['tip'];
@@ -118,7 +114,7 @@ final readonly class NewWebsiteCustom
             'hint' => $figures === null ? '' : self::hint($figures),
             'live' => $told === null ? '' : self::t('own_retail').': '.$told['retail'].'. '.$told['savedLabel'].': '.$told['saved'].'. '.$told['priceLabel'].': '.$told['price'].'.',
             'tip' => $tip === null ? null : self::t($tip['saved'] > 0 ? 'own_tip_less' : 'own_tip_same', [
-                'price' => OrderText::inline($tip['saved'] > 0 ? $tip['saved'] : $tip['price']), 'items' => implode(', ', $tip['adds']), 'plan' => $tip['plan']['name'],
+                'price' => OrderText::inline($tip['saved'] > 0 ? $tip['saved'] : $tip['price']), 'items' => implode(', ', array_map(QuoteCatalog::short(...), $tip['adds'])), 'plan' => $tip['plan']['name'],
             ]),
         ];
     }
@@ -135,7 +131,7 @@ final readonly class NewWebsiteCustom
         $lines = [[self::t('own_from', ['name' => $name, 'plan' => $planName]), '']];
         foreach ($quote->lines as $line) {
             $quantity = $line->line->quantity;
-            $lines[] = [$line->line->label.($quantity > 1 ? ' × '.$quantity : ''), OrderText::vnd($line->line->unitPriceVnd * $quantity - $line->tierSavingVnd)];
+            $lines[] = [QuoteCatalog::short($line->line->label).($quantity > 1 ? ' × '.$quantity : ''), OrderText::vnd($line->line->unitPriceVnd * $quantity - $line->tierSavingVnd)];
         }
         if ($figures['saved'] > 0) {
             $lines[] = [match (true) {
@@ -148,19 +144,13 @@ final readonly class NewWebsiteCustom
         return $lines;
     }
 
-    /** @param  array<string, int>  $features */
-    private static function isOnePage(CustomPlanOffer $offer, array $features): bool
-    {
-        return $offer->onePageBase !== null && isset($features[$offer->onePageBase]);
-    }
-
     /** What turns it into a website of several pages, by two of the features that do. */
     private static function onePage(CustomPlanOffer $offer): ?string
     {
         $base = array_find($offer->features, static fn (array $row): bool => $row['code'] === $offer->severalPagesBase);
-        $needing = array_column(array_filter($offer->features, static fn (array $row): bool => $row['needs_pages'] && $row['max'] === 1), 'name');
+        $needing = array_map(QuoteCatalog::short(...), array_column(array_filter($offer->features, static fn (array $row): bool => $row['needs_pages'] && $row['max'] === 1), 'name'));
 
-        return $base === null || $needing === [] ? null : self::t('own_one_page', ['items' => implode(', ', array_slice($needing, 0, 2)), 'base' => $base['name']]);
+        return $base === null || $needing === [] ? null : self::t('own_one_page', ['items' => implode(', ', array_slice($needing, 0, 2)), 'base' => QuoteCatalog::short($base['name'])]);
     }
 
     /**
@@ -177,7 +167,7 @@ final readonly class NewWebsiteCustom
             }
             $rows[] = [
                 'key' => self::key($row['code']),
-                'name' => $row['name'],
+                'name' => QuoteCatalog::short($row['name']),
                 'note' => implode(' · ', array_filter([$row['note'] ?? '', $onePage && $row['needs_pages'] ? self::t('own_needs_pages') : ''])),
                 'price' => '+'.OrderText::inline($row['price']),
                 'per' => self::per($row),

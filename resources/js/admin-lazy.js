@@ -49,6 +49,7 @@ const PARTS = {
     bsPasskeyStep: () => import('./admin-passkey.js'),
     bsPasskeyFirst: () => import('./admin-passkey-first.js'),
     bsConsentLeave: () => import('./admin-consent-notice.js'),
+    bsNewPlan: () => import('./admin-new-plan.js'),
     bsViewsChart: () => import('./admin-views-chart.js'),
     bsViewsDays: () => import('./admin-views-chart.js'),
 };

@@ -27,6 +27,9 @@ final class QuoteRefused extends RuntimeException
     /** A one-page website with features that need several pages (named in `items`). */
     public const string NEEDS_PAGES = 'needs_pages';
 
+    /** What is chosen is exactly a ready plan sold by quote only (named in `items`). */
+    public const string QUOTE_ONLY = 'quote_only';
+
     /** No custom plan can be sold for now, whatever is put together. */
     public const string CUSTOM_NOT_SOLD = 'custom_not_sold';
 

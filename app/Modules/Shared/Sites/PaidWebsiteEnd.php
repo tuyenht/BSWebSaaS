@@ -20,5 +20,6 @@ final readonly class PaidWebsiteEnd
         public string $name,
         public ?string $address,
         public bool $websiteOpen,
+        public bool $websitePaused = false,
     ) {}
 }

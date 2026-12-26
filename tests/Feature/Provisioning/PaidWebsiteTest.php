@@ -275,6 +275,15 @@ function pwRaisePrice(): void
     ]);
 }
 
+/** The news feature on its own costs more from a minute ago. */
+function pwRaiseNews(): void
+{
+    DB::connection('pgsql_admin')->table('billing_item_prices')->insert([
+        'item_id' => DB::table('billing_items')->where('code', 'feature.news')->value('id'),
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 199_000, 'apply_to' => 'renewal',
+    ]);
+}
+
 /** Every order and plan subscription of website $site ended unpaid. */
 function pwEndUnpaid(int $site): void
 {
@@ -537,6 +546,24 @@ describe('a plan the customer put together', function (): void {
         ]), PaidWebsiteRefused::TOTAL_CHANGED],
         'sold no more' => [fn () => DB::connection('pgsql_admin')->table('billing_items')->where('code', 'feature.news')->update(['is_sold' => false]), PaidWebsiteRefused::COMPOSITION],
     ]);
+
+    it('is not ordered when its price changes once the website is made', function (): void {
+        $run = pwPress($this->owner, pwComposed())->ulid;
+        pwOnce('INSERT INTO billing_accounts', fn () => pwRaiseNews());
+        pwWork(pwJob($run));
+
+        expect(pwRead($this->owner, $run)?->reason)->toBe(PaidWebsiteRefused::TOTAL_CHANGED)
+            ->and(pwSite()?->status)->toBe('active')
+            ->and(DB::table('billing_checkouts')->count())->toBe(0);
+    });
+
+    it('says how many of a feature the waiting order holds', function (): void {
+        $run = pwPress($this->owner, pwComposed([...PW_COMPOSED, 'feature.lang' => 3]))->ulid;
+        pwWork(pwJob($run));
+
+        expect(pwRead($this->owner, $run))->toMatchObject(['state' => PaidWebsiteRun::DONE])
+            ->and(pwWaiting($this->owner)?->labels)->toContain('Extra language × 3')->toContain('News');
+    });
 
     it('gives the same run whatever the order it was put together in, and refuses another composition meanwhile', function (): void {
         $first = pwPress($this->owner, pwComposed());
@@ -1216,4 +1243,14 @@ it('refuses the order of a plan put together at another total than the one shown
     expect(fn () => $open(383_901))->toThrow(CheckoutRefused::class, CheckoutRefused::TOTAL_CHANGED)
         ->and(DB::table('subscriptions')->count() + DB::table('billing_checkouts')->count())->toBe(0)
         ->and($open(383_900)->amountVnd)->toBe(383_900);
+});
+
+it('compares the total of a plan put together with the price it is ordered at, not with the one first read', function (): void {
+    DB::table('billing_accounts')->insert(['tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => PW_CUSTOMER, 'buyer_kind' => 'person',
+        'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test']);
+    pwOnce('"is_composition" = ? limit 1', fn () => pwRaiseNews());
+
+    expect(fn () => app(OpenCheckout::class)->composition($this->owner, 'SITEA000000000000000000001', PW_COMPOSED, null, 'monthly', 'https://a.test/admin', shownVnd: 383_900))
+        ->toThrow(CheckoutRefused::class, CheckoutRefused::TOTAL_CHANGED)
+        ->and(DB::table('billing_checkouts')->count())->toBe(0);
 });

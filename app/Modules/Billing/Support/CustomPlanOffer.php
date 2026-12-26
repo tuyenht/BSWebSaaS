@@ -33,17 +33,19 @@ final readonly class CustomPlanOffer
      * @param  bool  $sellable  whether a custom plan can be sold at all now
      * @param  string|null  $name  the custom plan's name in the catalog
      * @param  list<OfferRow>  $features  what can be taken, in the catalog's order: `second` the price of the second unit when it is another, `unit` what one unit adds (a limit's key and how much of it), `max` the most units
-     * @param  string|null  $onePageBase  the code of the base of one page on sale
+     * @param  list<string>  $onePageBases  the codes of the bases of one page on sale
      * @param  string|null  $severalPagesBase  the code of the base with the most pages on sale
      * @param  array<string, string>  $names  lower-case code → name of every feature and plan, in the catalog's order
+     * @param  list<string>  $byQuote  the lower-case codes of the plans sold by quote only
      */
     private function __construct(
         public bool $sellable,
         public ?string $name,
         public array $features,
-        public ?string $onePageBase,
+        public array $onePageBases,
         public ?string $severalPagesBase,
         private array $names,
+        private array $byQuote,
         private SiteCatalog $catalog,
         private QuoteSiteComposition $quotes,
     ) {}
@@ -56,7 +58,8 @@ final readonly class CustomPlanOffer
 
     /**
      * The features a composition starts from: those of the ready plan $planCode, or null when it is not one
-     * for sale.
+     * for sale, or they cannot be bought as they are (one is no longer sold on its own): such a plan is only
+     * sold whole.
      *
      * @return array<string, int>|null
      */
@@ -64,7 +67,22 @@ final readonly class CustomPlanOffer
     {
         $plan = $this->catalog->plans[mb_strtolower($planCode)] ?? null;
 
-        return $plan === null || ! self::ready($plan) || $plan['components'] === [] ? null : $plan['components'];
+        if ($plan === null || ! $this->ready($planCode)) {
+            return null;
+        }
+        try {
+            $this->priced($plan['components']);
+        } catch (QuoteRefused) {
+            return null;
+        }
+
+        return $plan['components'];
+    }
+
+    /** @param  array<array-key, mixed>  $features  feature item code → quantity */
+    public function isOnePage(array $features): bool
+    {
+        return array_intersect_key(array_change_key_case($features), array_flip($this->onePageBases)) !== [];
     }
 
     /**
@@ -86,21 +104,13 @@ final readonly class CustomPlanOffer
         }
         // a price that no step gave is told with no step, and none is promised for more tasks
         $stepped = $priced['exact'] === null && ! $priced['floor_raised'];
-        $next = null;
-        if ($stepped && $priced['via'] === null) {
-            foreach ($this->catalog->steps->steps(SiteCatalog::GROUP, 'task_count') as [$tasks, $bp]) {
-                if ($tasks > $priced['tasks'] && $bp > $priced['tier_bp']) {
-                    $next = ['tasks' => $tasks, 'bp' => $bp];
-                    break;
-                }
-            }
-        }
+        $next = $stepped && $priced['via'] === null ? $this->next($features, $priced) : null;
 
         return ['refusal' => null, 'figures' => [
             'price' => $priced['price'], 'retail' => $priced['retail'], 'saved' => max(0, $priced['retail'] - $priced['price']),
             'tasks' => $priced['tasks'], 'step_bp' => $stepped ? $priced['tier_bp'] : 0, 'next' => $next,
             'exact' => $this->named($priced['exact']), 'via' => $this->named($priced['via']),
-        ], 'tip' => $priced['exact'] === null ? $this->tip($features, $priced['price']) : null];
+        ], 'tip' => $priced['exact'] === null ? $this->tip($features, $priced) : null];
     }
 
     /**
@@ -115,7 +125,7 @@ final readonly class CustomPlanOffer
 
     /**
      * @param  array<array-key, mixed>  $features
-     * @return array{price: int, retail: int, tasks: int, tier_bp: int, exact: string|null, via: string|null, floor_raised: bool, ...}
+     * @return array{price: int, retail: int, tasks: int, tier_bp: int, exact: string|null, via: string|null, floor_raised: bool, words: int, images: int, ...}
      *
      * @throws QuoteRefused
      */
@@ -133,42 +143,103 @@ final readonly class CustomPlanOffer
         foreach ($this->features as $row) {
             $quantity = Cast::int($asked[$row['code']] ?? 0);
             if ($quantity > $row['max']) {
-                throw new QuoteRefused(QuoteRefused::INVALID, ['items' => [$row['name']]]);
+                throw new QuoteRefused(QuoteRefused::INVALID, ['items' => [QuoteCatalog::short($row['name'])]]);
             }
             if ($quantity > 0 && $row['needs_pages']) {
-                $needing[] = $row['name'];
+                $needing[] = QuoteCatalog::short($row['name']);
             }
         }
-        if ($needing !== [] && $this->onePageBase !== null && isset($asked[$this->onePageBase])) {
+        if ($needing !== [] && $this->isOnePage($asked)) {
             throw new QuoteRefused(QuoteRefused::NEEDS_PAGES, ['items' => $needing]);
         }
         if ($priced['exact'] === null && $this->name === null) {
             throw new QuoteRefused(QuoteRefused::CUSTOM_NOT_SOLD);
+        }
+        if ($priced['exact'] !== null && in_array(mb_strtolower($priced['exact']), $this->byQuote, true)) {
+            throw new QuoteRefused(QuoteRefused::QUOTE_ONLY, ['items' => [$this->names[mb_strtolower($priced['exact'])] ?? $priced['exact']]]);
         }
 
         return $priced;
     }
 
     /**
-     * The ready plan that, joined with $features, gives more for $price or less: the cheapest, then the one
-     * with the most tasks, then the first of the catalog.
+     * The next discount step and the tasks it takes; null when there is none, or when some way of reaching it would
+     * not give its percent (the price is raised, or refused, there).
      *
      * @param  array<array-key, mixed>  $features  a composition priced()
+     * @param  array{tasks: int, tier_bp: int, ...}  $now
+     * @return array{tasks: int, bp: int}|null
+     */
+    private function next(array $features, array $now): ?array
+    {
+        foreach ($this->catalog->steps->steps(SiteCatalog::GROUP, 'task_count') as [$tasks, $bp]) {
+            if ($tasks > $now['tasks'] && $bp > $now['tier_bp']) {
+                return $this->gives(self::lowered($features), $tasks - $now['tasks'], $bp) ? ['tasks' => $tasks, 'bp' => $bp] : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether $more tasks beside $chosen are priced by the step of $bp whichever they are: each one that can be
+     * added is tried, with those that leave the least above their cost beside it.
+     *
+     * @param  array<string, int>  $chosen
+     */
+    private function gives(array $chosen, int $more, int $bp): bool
+    {
+        $left = [];
+        $most = [];
+        foreach ($this->features as $row) {
+            $feature = $this->catalog->features[$row['code']];
+            if ($feature['role'] === 'task' && $row['max'] > ($chosen[$row['code']] ?? 0)) {
+                $left[$row['code']] = $row['price'] * (10_000 - $bp) - $feature['cost'] * 10_000;
+                $most[$row['code']] = $row['max'];
+            }
+        }
+        asort($left);
+        foreach (array_keys($left) as $first) {
+            $joined = $chosen;
+            $joined[$first] = ($joined[$first] ?? 0) + 1;
+            $open = $more - 1;
+            foreach (array_keys($left) as $code) {
+                $add = min($open, $most[$code] - ($joined[$code] ?? 0));
+                if ($add > 0) {
+                    $joined[$code] = ($joined[$code] ?? 0) + $add;
+                    $open -= $add;
+                }
+            }
+            try {
+                if ($open > 0 || $this->quotes->price($this->catalog, $joined)['floor_raised']) {
+                    return false;
+                }
+            } catch (QuoteRefused) {
+                return false;
+            }
+        }
+
+        return $left !== [];
+    }
+
+    /**
+     * The ready plan that, joined with $features, gives more for no more, before tax and with it: the cheapest with
+     * tax, then the one with the most tasks, then the first of the catalog. One that would leave fewer AI words or
+     * images is none.
+     *
+     * @param  array<array-key, mixed>  $features  a composition priced()
+     * @param  array{price: int, exact: string|null, words: int, images: int, ...}  $now
      * @return Tip|null
      */
-    private function tip(array $features, int $price): ?array
+    private function tip(array $features, array $now): ?array
     {
-        $chosen = [];
-        foreach ($features as $code => $quantity) {
-            $chosen[mb_strtolower((string) $code)] = Cast::int($quantity);
-        }
-        ksort($chosen, SORT_STRING);
-
+        $chosen = self::lowered($features);
+        $lowest = $this->quotes->totalVnd($this->catalog, $chosen, $now);
         $best = null;
         $tasks = 0;
         foreach ($this->names as $code => $name) {
             $plan = $this->catalog->plans[$code] ?? null;
-            if ($plan === null || ! self::ready($plan)) {
+            if ($plan === null || ! $this->ready($code)) {
                 continue;
             }
             $joined = $chosen;
@@ -187,17 +258,35 @@ final readonly class CustomPlanOffer
             } catch (QuoteRefused) {
                 continue;   // another base, or something not sold on its own
             }
-            if ($priced['price'] > $price || ($best !== null && ($priced['price'] > $best['price']
-                || ($priced['price'] === $best['price'] && $priced['tasks'] <= $tasks)))) {
+            if ($priced['price'] > $now['price'] || $priced['words'] < $now['words'] || $priced['images'] < $now['images']) {
+                continue;
+            }
+            $total = $this->quotes->totalVnd($this->catalog, $joined, $priced);
+            if ($total > $lowest || ($best !== null && $total === $lowest && $priced['tasks'] <= $tasks)) {
                 continue;
             }
             ksort($joined, SORT_STRING);
-            $tasks = $priced['tasks'];
+            [$lowest, $tasks] = [$total, $priced['tasks']];
             $best = ['features' => $joined, 'plan' => ['code' => $code, 'name' => $name], 'adds' => $adds,
-                'price' => $priced['price'], 'saved' => $price - $priced['price']];
+                'price' => $priced['price'], 'saved' => $now['price'] - $priced['price']];
         }
 
         return $best;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $features  a composition priced()
+     * @return array<string, int>
+     */
+    private static function lowered(array $features): array
+    {
+        $lowered = [];
+        foreach ($features as $code => $quantity) {
+            $lowered[mb_strtolower((string) $code)] = Cast::int($quantity);
+        }
+        ksort($lowered, SORT_STRING);
+
+        return $lowered;
     }
 
     /** @return Named|null */
@@ -206,10 +295,12 @@ final readonly class CustomPlanOffer
         return $code === null ? null : ['code' => mb_strtolower($code), 'name' => $this->names[mb_strtolower($code)] ?? $code];
     }
 
-    /** @param  array{on_sale: bool, free: bool, price: array<string, mixed>|null, ...}  $plan */
-    private static function ready(array $plan): bool
+    /** Whether the ready plan $code can be ordered online. */
+    private function ready(string $code): bool
     {
-        return $plan['on_sale'] && ! $plan['free'] && $plan['price'] !== null;
+        $plan = $this->catalog->plans[mb_strtolower($code)] ?? null;
+
+        return $plan !== null && $plan['on_sale'] && ! $plan['free'] && $plan['price'] !== null && ! in_array(mb_strtolower($code), $this->byQuote, true);
     }
 
     private static function of(SiteCatalog $catalog, string $locale): self
@@ -221,7 +312,7 @@ final readonly class CustomPlanOffer
 
         // each item's text as QuoteCatalog::labels() chooses it, with the note of that same text
         $items = DB::select(
-            "select i.id, i.code::text as code, i.is_composition, t.name, t.fit from billing_items i
+            "select i.id, i.code::text as code, i.is_composition, i.is_quote_only, t.name, t.fit from billing_items i
             left join lateral (
                 select n.name, n.fit from billing_item_translations n
                 where n.item_id = i.id and btrim(n.name) <> '' and (n.status = 'source' or (n.status = 'approved' and n.locale = ?))
@@ -235,6 +326,7 @@ final readonly class CustomPlanOffer
         $custom = null;
         $features = [];
         $pages = [];
+        $byQuote = [];
         foreach ($items as $item) {
             $r = (array) $item;
             $code = mb_strtolower(Cast::string($r['code']));
@@ -246,6 +338,9 @@ final readonly class CustomPlanOffer
                 continue;
             }
             $names[$code] = $name;
+            if (Cast::bool($r['is_quote_only']) && isset($catalog->plans[$code])) {
+                $byQuote[] = $code;
+            }
             $feature = $catalog->features[$code] ?? null;
             if ($feature === null || $feature['included'] || ! $feature['on_sale'] || $feature['price'] === null) {
                 continue;
@@ -267,12 +362,11 @@ final readonly class CustomPlanOffer
             ];
         }
 
-        $onePage = array_search(1, $pages, true);
         $several = array_filter($pages, static fn (int $most): bool => $most > 1);
         arsort($several);
 
         return new self($custom !== null && $catalog->ai !== null && $pages !== [], $custom, $features,
-            $onePage === false ? null : $onePage, array_key_first($several), $names, $catalog, new QuoteSiteComposition);
+            array_keys($pages, 1, true), array_key_first($several), $names, $byQuote, $catalog, new QuoteSiteComposition);
     }
 
     /** @param  array<string, mixed>  $grants */
@@ -288,17 +382,18 @@ final readonly class CustomPlanOffer
     }
 
     /**
-     * A second unit of a feature that switches something on, or grants nothing counted, would be paid for nothing.
+     * A second unit of a feature that switches something on, or adds to nothing one website holds, would be paid for
+     * nothing.
      *
      * @param  array<string, mixed>  $grants
      */
     private static function most(array $grants): int
     {
-        return $grants !== [] && array_filter($grants, is_int(...)) === $grants ? QuoteSiteComposition::MAX_QTY : 1;
+        return array_filter($grants, is_int(...)) === $grants && array_any(array_keys($grants), SiteComposition::ofOneWebsite(...)) ? QuoteSiteComposition::MAX_QTY : 1;
     }
 
     /**
-     * The limit one unit adds to; the AI words that come with one are not what it is sold by.
+     * The limit of the website one unit adds to; the AI words that come with one are not what it is sold by.
      *
      * @param  array<string, mixed>  $grants
      * @return array{key: string, size: int}|null
@@ -306,7 +401,7 @@ final readonly class CustomPlanOffer
     private static function unit(array $grants): ?array
     {
         foreach ($grants as $key => $size) {
-            if (is_int($size) && ! str_starts_with($key, 'ai.')) {
+            if (is_int($size) && ! str_starts_with($key, 'ai.') && SiteComposition::ofOneWebsite($key)) {
                 return ['key' => $key, 'size' => $size];
             }
         }

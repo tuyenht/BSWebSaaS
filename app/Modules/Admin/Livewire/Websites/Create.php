@@ -20,6 +20,7 @@ use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\CustomPlanOffer;
 use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\Quote;
+use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -205,13 +206,16 @@ final class Create extends Component
     /** For this request only: false when it cannot be read. */
     protected CustomPlanOffer|false|null $offer = null;
 
-    /** The browser ticked something in this request, or picked a plan, which starts from that plan again. */
+    /** Of this request: what is ticked became the customer's own in it; a plan was picked, which starts from that plan again. */
     protected bool $ticked = false;
 
     protected bool $planPicked = false;
 
-    /** @var array<string, true> what ticking changed besides, told once: `pages`, `monthly` */
+    /** @var array<string, string> what ticking changed besides, in words, told once */
     protected array $said = [];
+
+    /** For the fields written in this request: who writes them is asked once, however many there are. */
+    protected ?bool $writes = null;
 
     /** @var array{sub: string, error: string|null, website: string|null}|null for this request only: the last address looked up */
     protected ?array $looked = null;
@@ -234,7 +238,7 @@ final class Create extends Component
     public function updated(string $property): void
     {
         $this->tidy();
-        if ($this->access() !== null) {
+        if (! ($this->writes ??= $this->access() === null)) {
             return;
         }
         $this->resetErrorBag($property);
@@ -252,8 +256,8 @@ final class Create extends Component
             if ($property === 'planCode') {
                 $this->planPicked = true;
                 $this->own = false;
-            } else {
-                $this->ticked = true;
+            } elseif (! $this->own && ! $this->planPicked) {
+                $this->own = $this->ticked = true;
             }
             if ($this->refusal === PaidWebsiteRefused::COMPOSITION) {
                 $this->refusal = '';
@@ -327,6 +331,8 @@ final class Create extends Component
         $tip = $offer === false || $features === null ? null : $offer->quote($features)['tip'];
         if ($offer !== false && $tip !== null) {
             $this->choice = NewWebsiteCustom::keyed($offer, $tip['features']);
+            $this->refusal = '';
+            $this->say('tip');
             $this->dispatch('nw-focus', at: '[data-nw-custom]');
         }
     }
@@ -335,7 +341,7 @@ final class Create extends Component
     public function asPlan(): void
     {
         if ($this->access() === null && $this->filling() && $this->step === 2) {
-            $this->own = $this->ticked = false;
+            $this->own = false;
             $this->refusal = '';
             $this->dispatch('nw-focus', at: '[data-nw-custom]');
         }
@@ -548,7 +554,7 @@ final class Create extends Component
             'custom' => $custom,
             'fixed' => $offer?->sellable === true && $custom === null,
             'customRefused' => $custom['refusal'] ?? ($custom !== null && $this->refusal === PaidWebsiteRefused::COMPOSITION ? (new PaidWebsiteRefused($this->refusal))->text() : null),
-            'said' => array_map(static fn (string $what): string => Cast::string(__('admin.nw.own_said_'.$what)), array_keys($this->said)),
+            'said' => array_values($this->said),
             'lines' => $quote === [] || $plan === null ? [] : self::lines($quote, $plan),
             'rate' => ($quote['rate'] ?? null) === null ? null : OrderText::rate($quote['rate']),
             'account' => $account,
@@ -704,7 +710,7 @@ final class Create extends Component
     /**
      * Puts what is ticked in shape against $offer, and tells a plan of the customer's own from a ready one: its
      * features, or null when the ready plan picked is meant (nothing was changed, or what is ticked is exactly a
-     * ready plan, which is the one picked from now on). A feature that needs several pages brings their base, and
+     * ready plan, which is the one picked from now on: told, and brought into view, when it is another). A feature that needs several pages brings their base, and
      * such a plan is paid by the month: both are told. With no custom plan sold any more, that is the reason told
      * and the ready plan is back.
      *
@@ -714,7 +720,8 @@ final class Create extends Component
     {
         $cards = $this->cards() ?: [];
         $start = $offer->startFrom(NewWebsitePlans::chosen($cards, self::text($this->planCode))['code'] ?? '');
-        $changed = $this->own || ($this->ticked && ! $this->planPicked && $start !== null);
+        // a plan sold only whole offers nothing to tick
+        $changed = $this->own && ($start !== null || ! $this->ticked);
         $ticked = $changed ? NewWebsiteCustom::shaped($offer, $this->choice) : [];
         $features = NewWebsiteCustom::onItsBase($offer, $ticked);
         $this->own = false;
@@ -722,6 +729,10 @@ final class Create extends Component
             $exact = $offer->quote($features)['figures']['exact']['code'] ?? null;
             $card = $exact === null ? null : array_find($cards, static fn (array $card): bool => ! $card['soon'] && mb_strtolower($card['code']) === $exact);
             if ($card !== null) {
+                if ($card['code'] !== $this->planCode) {
+                    $this->say('plan', ['plan' => $card['name']]);
+                    $this->dispatch('nw-reveal');
+                }
                 $this->planCode = $card['code'];
                 $start = $offer->startFrom($card['code']);
                 $features = [];
@@ -732,8 +743,8 @@ final class Create extends Component
                 $features = [];
             }
         }
-        if ($changed && isset($ticked[$offer->onePageBase ?? '']) && ! isset(($features === [] ? $start ?? [] : $features)[$offer->onePageBase ?? ''])) {
-            $this->said['pages'] = true;
+        if ($changed && $offer->isOnePage($ticked) && ! $offer->isOnePage($features === [] ? $start ?? [] : $features)) {
+            $this->say('pages');
         }
         $this->choice = NewWebsiteCustom::keyed($offer, $features === [] ? $start ?? [] : $features);
         if ($features === []) {
@@ -742,10 +753,16 @@ final class Create extends Component
         $this->own = true;
         if ($this->cycle === 'yearly') {
             $this->cycle = 'monthly';
-            $this->said['monthly'] = true;
+            $this->say('monthly');
         }
 
         return $features;
+    }
+
+    /** @param  array<string, string>  $with */
+    private function say(string $what, array $with = []): void
+    {
+        $this->said[$what] = Cast::string(__('admin.nw.own_said_'.$what, $with));
     }
 
     /**
@@ -803,10 +820,12 @@ final class Create extends Component
 
             return false;
         }
+        $rates = array_unique(array_map(static fn (QuoteLine $line): int => $line->line->vatRateBp, $quote->lines));
         $this->quote = [
             'plan' => $code, 'features' => $features, 'cycle' => $cycle, 'name' => $name ?? $quote->lines[0]->line->label ?? '', 'lines' => $lines,
             'net' => $quote->totals['net'], 'vat' => $quote->totals['vat'], 'amount' => $quote->totals['amount'],
-            'rate' => $quote->lines[0]->line->vatRateBp ?? null,
+            // features taxed at different rates have none to name
+            'rate' => count($rates) === 1 ? $rates[0] : null,
         ];
 
         return true;
@@ -1055,17 +1074,17 @@ final class Create extends Component
      * What the order that waits no more ended as, and the admin of its website while that opens; without words of
      * its own when that is not known.
      *
-     * @return array{end: string, name: string, adminUrl: string|null}
+     * @return array{end: string, name: string, adminUrl: string|null, opens: bool}
      */
     private function ended(): array
     {
         $user = auth()->user();
         $end = $user instanceof User ? self::block(fn (): ?PaidWebsiteEnd => app(PaidWebsiteStarter::class)->ended($user, $this->order)) : null;
         if (! $end instanceof PaidWebsiteEnd) {
-            return ['end' => '', 'name' => '', 'adminUrl' => null];
+            return ['end' => '', 'name' => '', 'adminUrl' => null, 'opens' => false];
         }
 
-        return ['end' => $end->state, 'name' => $end->name, 'adminUrl' => self::adminOf($end->address, $end->websiteOpen, 'admin.dashboard')];
+        return ['end' => $end->state, 'name' => $end->name, 'adminUrl' => self::adminOf($end->address, $end->websiteOpen, 'admin.dashboard'), 'opens' => $end->websitePaused];
     }
 
     /** Page $route of the admin of the website at $address; null while that admin opens to nobody. */
