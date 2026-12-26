@@ -209,7 +209,7 @@ it('refuses a composition that cannot be bought, in plain words', function (): v
         ->and((new QuoteRefused(QuoteRefused::ONE_BASE))->text())->toContain('one website base');
 });
 
-it('sells a plan by quote only in no way: not as it is, nor as what a larger composition is priced through', function (): void {
+it('takes a plan sold by quote only as one off sale for an order, and prices it for staff', function (): void {
     $biz = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1];
     $more = [...$biz, 'feature.jobs' => 1];
     $quotes = app(QuoteSiteComposition::class);
@@ -217,7 +217,9 @@ it('sells a plan by quote only in no way: not as it is, nor as what a larger com
     DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);
 
     expect(qsRefusal(fn () => $quotes->plan('plan.biz')))->toBe([QuoteRefused::NOT_ON_SALE, ['items' => ['plan.biz']]])
-        ->and(qsRefusal(fn () => $quotes->composition($biz)))->toBe([QuoteRefused::QUOTE_ONLY, ['items' => ['plan.biz']]])
+        ->and($quotes->plan('plan.biz', byStaff: true)->totals['net'])->toBe(299_000)
+        ->and($quotes->composition($biz)->totals['net'])->toBe($quotes->sold($biz)->totals['net'])->toBeGreaterThan(299_000)
+        ->and($quotes->composition($biz)->composition['priced_as'] ?? null)->toBeNull()
         // retail 465 000, 4 tasks → 8 % → 419 000
         ->and($quotes->composition($more)->totals['net'])->toBe(419_000)
         ->and($quotes->composition($more)->composition['priced_as'] ?? null)->toBeNull()
@@ -287,7 +289,7 @@ it('quotes a new sale or a plan change only: the prices of the day for a new buy
 
     // a renewal prices from the rows the subscription holds (billing-pricing-spec §5), never from a quote
     expect(array_column(qsLines(app(QuoteSiteComposition::class)->composition($features)), 2))->toBe([229_000, 99_000, 29_000])
-        ->and($parameters(QuoteSiteComposition::class, 'plan'))->toBe(['planCode', 'cycle', 'locale'])
+        ->and($parameters(QuoteSiteComposition::class, 'plan'))->toBe(['planCode', 'cycle', 'locale', 'byStaff'])
         ->and($parameters(QuoteSiteComposition::class, 'composition'))->toBe(['features', 'commitmentMonths', 'cycle', 'locale'])
         ->and($parameters(QuoteOrder::class, 'handle'))->toBe(['items', 'commitmentMonths', 'locale'])
         ->and(app(QuoteSiteComposition::class)->composition($features)->composition)->not->toHaveKey('renewal');

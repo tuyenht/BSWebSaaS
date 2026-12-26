@@ -99,13 +99,14 @@ it('starts from no ready plan whose features cannot be bought as they are', func
     'one that needs several pages, on one' => ['plan.lpk', fn ($admin) => $admin->table('billing_plan_items')->insert(['plan_item_id' => cpoItem('plan.lpk'), 'feature_item_id' => cpoItem('feature.news'), 'qty' => 1])],
 ]);
 
-it('neither offers nor sells a plan sold by quote only, and says so of what is exactly that plan', function (): void {
+it('neither offers nor sells a plan sold by quote only, and prices what is exactly that plan by its features', function (): void {
     cpoCatalog(fn ($admin) => $admin->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]));
     $offer = cpoOffer();
 
     expect($offer->quote(CPO_CHOICE)['tip'])->toBeNull()
         ->and($offer->startFrom('plan.biz'))->toBeNull()
-        ->and($offer->quote([...CPO_CHOICE, 'feature.proj' => 1]))->toBe(['refusal' => __('billing.quote.refusal.quote_only', ['items' => 'Website doanh nghiệp, tổ chức']), 'figures' => null, 'tip' => null]);
+        ->and($offer->quote([...CPO_CHOICE, 'feature.proj' => 1]))->toMatchArray(['refusal' => null, 'tip' => null])
+        ->and($offer->quote([...CPO_CHOICE, 'feature.proj' => 1])['figures'])->toMatchArray(['price' => 389_000, 'tasks' => 3, 'step_bp' => 800, 'exact' => null, 'via' => null]);
 });
 
 it('points to a plan by what is paid with tax', function (int $rate, bool $told): void {
@@ -164,7 +165,24 @@ it('calls a ready plan the best price only while its features cost no less witho
     DB::connection('pgsql_admin')->table('billing_item_prices')->insert(['item_id' => cpoItem('plan.biz'),
         'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 420_000, 'yearly_months' => 10, 'apply_to' => 'renewal']);
 
-    expect(cpoOffer()->quote($biz)['figures'])->toMatchArray(['price' => 420_000, 'best' => false]);
+    expect(cpoOffer()->quote($biz)['figures'])->toMatchArray(['price' => 420_000, 'best' => false])
+        // nor is the next step's percent promised to who would complete that plan
+        ->and(cpoOffer()->quote(CPO_CHOICE)['figures']['next'])->toBeNull();
+});
+
+it('calls no ready plan the best price while a larger one costs less', function (): void {
+    $biz = [...CPO_CHOICE, 'feature.proj' => 1];
+    cpoCatalog(function ($admin): void {
+        $admin->table('plans')->where('key', 'ind')->update(['is_active' => true]);
+        $admin->table('billing_items')->where('code', 'plan.ind')->update(['is_sold' => true, 'is_coming_soon' => false]);
+        $admin->table('billing_plan_items')->where('plan_item_id', cpoItem('plan.ind'))->delete();
+        foreach (['intro', 'news', 'svc', 'proj', 'docs'] as $feature) {
+            $admin->table('billing_plan_items')->insert(['plan_item_id' => cpoItem('plan.ind'), 'feature_item_id' => cpoItem('feature.'.$feature), 'qty' => 1]);
+        }
+        $admin->table('billing_item_prices')->where('item_id', cpoItem('plan.ind'))->update(['price_vnd' => 289_000]);
+    });
+
+    expect(cpoOffer()->quote($biz)['figures'])->toMatchArray(['price' => 299_000, 'best' => false]);
 });
 
 it('knows every base of one page', function (): void {

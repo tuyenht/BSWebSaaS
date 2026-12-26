@@ -294,7 +294,7 @@ final readonly class ChangeSitePlanNow
         if (isset($to['plan'])) {
             $planCode = $to['plan'];
 
-            return fn (): Quote => $this->plans->plan($planCode, $running['cycle'], $locale);
+            return fn (): Quote => $this->plans->plan($planCode, $running['cycle'], $locale, byStaff: true);
         }
 
         throw new QuoteRefused(QuoteRefused::INVALID, ['field' => 'to']);

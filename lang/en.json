@@ -13759,7 +13759,6 @@
     "billing.quote.refusal.empty": "Nothing has been chosen yet. Please choose at least one item.",
     "billing.quote.refusal.one_base": "A website plan holds exactly one website base: a one-page or a multi-page website. Please choose one of them, and only one.",
     "billing.quote.refusal.needs_pages": "A one-page website does not have: :items. Please choose the multi-page website, or remove these.",
-    "billing.quote.refusal.quote_only": "What you chose is exactly the “:items” plan, which is sold by quote only. Please contact us for a quote, or add or remove a feature.",
     "billing.quote.refusal.custom_not_sold": "Custom plans cannot be ordered right now. Please choose a ready plan, or try again later.",
     "billing.quote.refusal.unknown_item": "One of the chosen items is no longer in the price list. Please reload the page and choose again.",
     "billing.quote.refusal.not_on_sale": "One of the chosen items is not on sale at the moment. Please remove it and try again.",

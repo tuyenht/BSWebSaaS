@@ -262,7 +262,7 @@ final class Create extends Component
                 $this->own = false;
             } elseif (! $this->own && ! $this->planPicked) {
                 $this->own = $this->ticked = true;
-                $this->startedFrom = self::text($this->planCode);
+                $this->startedFrom = NewWebsitePlans::chosen($this->cards() ?: [], self::text($this->planCode))['code'] ?? '';   // the one the page shows
             }
             if ($this->refusal === PaidWebsiteRefused::COMPOSITION) {
                 $this->refusal = '';
@@ -811,7 +811,7 @@ final class Create extends Component
                 if ($figures['exact'] === null) {
                     $name = $offer->name;
                     // on sale no more: the choice stands, and names no other plan in its place
-                    $from = array_find($this->cards() ?: [], fn (array $card): bool => $card['code'] === $this->startedFrom);
+                    $from = array_find($this->cards() ?: [], fn (array $card): bool => ! $card['soon'] && $card['code'] === $this->startedFrom);
                     $lines = NewWebsiteCustom::lines($quote, $figures, $name ?? '', $from['name'] ?? '');
                 }
 

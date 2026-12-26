@@ -13759,7 +13759,6 @@
     "billing.quote.refusal.empty": "まだ何も選択されていません。少なくとも 1 つ選択してください。",
     "billing.quote.refusal.one_base": "ウェブサイトのプランには、ウェブサイトの土台がちょうど 1 つ必要です（1 ページのサイトか複数ページのサイト）。どちらか 1 つだけを選んでください。",
     "billing.quote.refusal.needs_pages": "1ページのウェブサイトでは次の機能を利用できません：:items。複数ページのウェブサイトを選ぶか、これらを外してください。",
-    "billing.quote.refusal.quote_only": "選択内容は「:items」プランと同じです。このプランはお見積もりのみで販売しています。お問い合わせいただくか、機能を追加または削除してください。",
     "billing.quote.refusal.custom_not_sold": "現在、カスタムプランはご注文いただけません。既存のプランを選ぶか、後でもう一度お試しください。",
     "billing.quote.refusal.unknown_item": "選択した項目の中に、料金表にないものがあります。ページを再読み込みして、選び直してください。",
     "billing.quote.refusal.not_on_sale": "選択した項目の中に、現在販売していないものがあります。その項目を外して、もう一度お試しください。",

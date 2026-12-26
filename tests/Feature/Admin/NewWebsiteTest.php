@@ -946,6 +946,40 @@ it('names no other plan as the one a choice was started from when that one is on
     nwIn(fn () => $page->call('next')->assertSet('step', 3)->assertSee('Gói tùy chỉnh')->assertDontSee('bắt đầu từ'));
 });
 
+it('names the plan a choice was started from after a step back, while the page has another one in its place', function (): void {
+    nwOnSale('ind');
+    $sell = function (bool $biz): void {
+        DB::connection('pgsql_admin')->table('plans')->where('key', 'biz')->update(['is_active' => $biz]);
+        CatalogSettings::bumpVersion();
+    };
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('planCode', 'plan.biz')->set('choice.feature:proj', 0)->assertSet('own', true));
+    $sell(false);
+    // back to the first step, and on again: another plan is the page's now, the choice stands
+    nwIn(fn () => $page->call('back')->assertSet('step', 1)->call('next')->assertSet('step', 2)->assertSet('planCode', 'plan.ind')->assertSet('own', true)
+        ->call('next')->assertSet('step', 3)->assertDontSee('bắt đầu từ')->call('back'));
+    $sell(true);
+    nwIn(fn () => $page->call('next')->assertSet('step', 3)->assertSee('bắt đầu từ «Website doanh nghiệp, tổ chức»'));
+});
+
+it('starts a choice from the plan the page shows when the one picked is gone', function (): void {
+    nwOnSale('ind');
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->set('planCode', 'plan.ind'));
+    DB::connection('pgsql_admin')->table('plans')->where('key', 'ind')->update(['is_active' => false]);
+    CatalogSettings::bumpVersion();
+    nwIn(fn () => $page->set('choice.feature:proj', 0)->assertSet('own', true)->assertSet('startedFrom', 'plan.biz'));
+});
+
+it('calls a plan the best price only while it is', function (): void {
+    $page = nwAtPlans($this->owner);
+    nwIn(fn () => $page->assertSee('Đúng gói «Website doanh nghiệp, tổ chức», đã là giá tốt nhất'));
+    DB::connection('pgsql_admin')->table('billing_item_prices')->insert(['item_id' => DB::table('billing_items')->where('code', 'plan.biz')->value('id'),
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'price_vnd' => 420_000, 'yearly_months' => 10, 'apply_to' => 'renewal']);
+    CatalogSettings::bumpVersion();
+    nwIn(fn () => $page->call('$refresh')->assertSee('Đúng gói «Website doanh nghiệp, tổ chức».')->assertDontSee('đã là giá tốt nhất'));
+});
+
 it('reads the price list again when it changed between the two reads of one price', function (): void {
     $page = nwAtPlans($this->owner);
     nwIn(fn () => $page->set('choice.feature:proj', 0));
@@ -1152,8 +1186,8 @@ it('neither offers nor orders a plan sold by quote only', function (): void {
     CatalogSettings::bumpVersion();
     $page = nwAtPlans($this->owner);
     nwIn(fn () => $page->set('planCode', 'plan.ind')->set('choice', ['feature:intro' => 1, 'feature:news' => 1, 'feature:svc' => 1])->assertDontSeeHtml('data-nw-tip')
-        ->set('choice.feature:proj', 1)->assertSet('planCode', 'plan.ind')->assertSee('gói này chỉ bán theo báo giá')->assertDontSee('Đúng gói')
-        ->call('next')->assertSet('step', 2)->assertSet('quote', []));
+        ->set('choice.feature:proj', 1)->assertSet('own', true)->assertSet('planCode', 'plan.ind')->assertDontSee('Đúng gói')
+        ->call('next')->assertSet('step', 3)->assertSee('Gói tùy chỉnh'));
 });
 
 it('reads out one line for the count and the price, and not the tip', function (): void {

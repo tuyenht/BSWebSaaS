@@ -164,7 +164,7 @@ final readonly class SchedulePlanChange
             $quote = fn (): Quote => $this->plans->held($features, $held, $commitment, $locale);
         } elseif (isset($to['plan']) && mb_strtolower($to['plan']) !== mb_strtolower($running['code'])) {
             $planCode = $to['plan'];
-            $quote = fn (): Quote => $this->plans->plan($planCode, 'monthly', $locale);
+            $quote = fn (): Quote => $this->plans->plan($planCode, 'monthly', $locale, byStaff: $reason !== null);
         }
         if ($quote !== null) {
             $first = $quote();

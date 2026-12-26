@@ -86,10 +86,9 @@ final readonly class CustomPlanOffer
     /**
      * What $features cost, or why they cannot be bought, in words for the customer. `retail` is each feature at
      * its own price, `saved` what the price is under that, `step_bp` the discount step reached and `next` the
-     * next one with the number of tasks it takes; `exact` the ready plan it is, `best` whether
-     * the same features would cost no less without that plan, `via` the one it is priced through (its step is then
-     * that of the features beside the plan). `tip`: a ready plan joined with the
-     * choice that costs no more and holds more (what to choose, the features gained, what is saved).
+     * next one with the number of tasks it takes; `exact` the ready plan it is, `best` whether nothing that holds
+     * these features costs less, `via` the one it is priced through (its step is then that of the features beside
+     * the plan). `tip`: a ready plan joined with the choice that costs no more and holds more (what to choose, the features gained, what is saved).
      *
      * @param  array<array-key, mixed>  $features  feature item code → quantity
      * @return array{refusal: string|null, figures: Figures|null, tip: Tip|null}
@@ -108,7 +107,7 @@ final readonly class CustomPlanOffer
         return ['refusal' => null, 'figures' => [
             'price' => $priced['price'], 'retail' => $priced['retail'], 'saved' => max(0, $priced['retail'] - $priced['price']),
             'tasks' => $priced['tasks'], 'step_bp' => $stepped ? $priced['tier_bp'] : 0, 'next' => $next,
-            'exact' => $this->named($priced['exact']), 'best' => $priced['exact'] !== null && $this->isBest($features, $priced['exact'], $priced['price']),
+            'exact' => $this->named($priced['exact']), 'best' => $priced['exact'] !== null && $this->isBest($features, $priced['exact'], $priced),
             'via' => $this->named($priced['via']),
         ], 'tip' => $priced['exact'] === null ? $this->tip($features, $priced) : null];
     }
@@ -134,13 +133,8 @@ final readonly class CustomPlanOffer
         try {
             $priced = $this->quotes->price($this->catalog, $features);
         } catch (QuoteRefused $e) {
-            throw match ($e->reason) {
-                // a setting of the platform's is no word for a customer
-                QuoteRefused::AI_COSTING_MISSING => new QuoteRefused(QuoteRefused::CUSTOM_NOT_SOLD),
-                QuoteRefused::QUOTE_ONLY => new QuoteRefused(QuoteRefused::QUOTE_ONLY, ['items' => array_map(
-                    fn (mixed $code): string => $this->names[mb_strtolower(Cast::string($code))] ?? Cast::string($code), (array) ($e->details['items'] ?? []))]),
-                default => $e,
-            };
+            // a setting of the platform's is no word for a customer
+            throw $e->reason === QuoteRefused::AI_COSTING_MISSING ? new QuoteRefused(QuoteRefused::CUSTOM_NOT_SOLD) : $e;
         }
 
         $asked = array_change_key_case($features);
@@ -165,19 +159,35 @@ final readonly class CustomPlanOffer
     }
 
     /**
-     * Whether $features, exactly the ready plan $plan at $price, would cost no less without it.
+     * Whether $features, exactly the ready plan $plan and priced $now, cost less neither without that plan nor as
+     * part of a larger ready plan, before tax and with it.
      *
      * @param  array<array-key, mixed>  $features
+     * @param  array{price: int, exact: string|null, ...}  $now
      */
-    private function isBest(array $features, string $plan, int $price): bool
+    private function isBest(array $features, string $plan, array $now): bool
     {
         $c = $this->catalog;
-        $others = new SiteCatalog($c->features, array_diff_key($c->plans, [mb_strtolower($plan) => true]), $c->includedCostVnd, $c->steps, $c->ai, $c->at);
-        try {
-            return $this->quotes->price($others, $features)['price'] >= $price;
-        } catch (QuoteRefused) {
-            return true;   // sold as that plan only
+        $want = self::lowered($features);
+        $total = $this->quotes->totalVnd($c, $want, $now);
+        $ways = [[new SiteCatalog($c->features, array_diff_key($c->plans, [mb_strtolower($plan) => true]), $c->includedCostVnd, $c->steps, $c->ai, $c->at), $want]];
+        foreach ($c->plans as $code => $other) {
+            if ($this->ready($code) && $other['components'] !== $want && array_all($want, static fn (int $quantity, string $feature): bool => $quantity <= ($other['components'][$feature] ?? 0))) {
+                $ways[] = [$c, $other['components']];
+            }
         }
+        foreach ($ways as [$catalog, $wanted]) {
+            try {
+                $priced = $this->quotes->price($catalog, $wanted);
+            } catch (QuoteRefused) {
+                continue;   // not sold that way
+            }
+            if ($priced['price'] < $now['price'] || $this->quotes->totalVnd($catalog, $wanted, $priced) < $total) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -201,8 +211,8 @@ final readonly class CustomPlanOffer
 
     /**
      * Whether $more tasks beside $chosen are priced by the step of $bp, or lower, whichever they are: each one that
-     * can be added, and what is missing of each ready plan they would complete (its price may be lower than the
-     * step's), is tried with those beside it that leave the least above their cost, then with those that leave the
+     * can be added, and what is missing of each ready plan they would complete (that plan has a price of its own),
+     * is tried with those beside it that leave the least above their cost, then with those that leave the
      * least of the gross margin a price must keep.
      *
      * @param  array<string, int>  $chosen
@@ -249,11 +259,15 @@ final readonly class CustomPlanOffer
                         $open -= $add;
                     }
                 }
+                if ($open > 0) {
+                    return false;
+                }
                 try {
-                    if ($open > 0 || $this->quotes->price($this->catalog, $joined)['floor_raised']) {
-                        return false;
-                    }
+                    $priced = $this->quotes->price($this->catalog, $joined);
                 } catch (QuoteRefused) {
+                    return false;
+                }
+                if ($priced['price'] > QuoteSiteComposition::end9($priced['retail'] * (10_000 - $bp), 10_000)) {
                     return false;
                 }
             }
