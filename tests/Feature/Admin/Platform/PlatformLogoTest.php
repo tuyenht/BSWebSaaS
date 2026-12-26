@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -472,9 +473,22 @@ it('refuses a reference to an uploaded file it did not sign', function (): void 
     plgPage()->call('_finishUpload', 'logoFile', ['00000000:other.png'], false)->assertForbidden();
 });
 
-it('refuses an upload that names no file, or more than one', function (mixed $files): void {
-    plgPage()->call('_finishUpload', 'logoFile', $files, false)->assertForbidden();
-})->with(['none' => [[]], 'two' => [['a:b', 'c:d']], 'not a list' => ['a:b'], 'nothing' => [null]]);
+it('refuses an upload that names no file, or more than one', function (Closure $files): void {
+    // the references are signed ones, so that only their shape is refused
+    plgPage()->call('_finishUpload', 'logoFile', $files(TemporaryUploadedFile::signPath('a.png')), false)->assertForbidden();
+})->with([
+    'none' => [fn (string $signed): array => []], 'nothing' => [fn (string $signed): mixed => null],
+    'two' => [fn (string $signed): array => [$signed, $signed]], 'not a list' => [fn (string $signed): string => $signed],
+    'under another key' => [fn (string $signed): array => ['x' => $signed]], 'no text' => [fn (string $signed): array => [null]],
+    'a list inside' => [fn (string $signed): array => [[$signed]]],
+]);
+
+it('gives the page the upload address without drawing the page again', function (): void {
+    $page = plgPage()->call('_startUpload', 'logoFile', [['name' => 'a.png', 'size' => 10, 'type' => 'image/png']], false);
+
+    $page->assertDispatched('upload:generatedSignedUrl', name: 'logoFile');
+    expect($page->effects)->not->toHaveKey('html');
+});
 
 it('takes the file at the console\'s upload address, at most 1 MB, and gives no uploaded file an address', function (): void {
     FileUploadConfiguration::storage();
