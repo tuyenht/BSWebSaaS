@@ -23,12 +23,13 @@ final readonly class WebsiteVoiceRow
 
     /**
      * $change gets the stored value (null: there is no row) and gives the new one, or null to leave everything as it
-     * is. A person's save gives up when the lock is not free soon (SettingsWrite); $waits, for a job, until it is.
+     * is. It gives up when the lock is not free soon (SettingsWrite); $waits, for a job that keeps nobody waiting: not
+     * before it is.
      *
      * @param  Closure(array<array-key, mixed>|null): (array<array-key, mixed>|null)  $change
      * @return bool whether something was written
      *
-     * @throws SettingsChangeRejected
+     * @throws SettingsChangeRejected busy, never when $waits
      */
     public function change(Closure $change, bool $waits = false): bool
     {

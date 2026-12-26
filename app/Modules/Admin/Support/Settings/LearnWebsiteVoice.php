@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Settings;
 use App\Modules\Admin\Jobs\LearnSiteVoice;
 use App\Modules\Admin\Support\Ai\AiSiteVoice;
 use App\Modules\Admin\Support\Ai\AiVoiceRuns;
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Carbon\CarbonImmutable;
@@ -19,7 +20,8 @@ use Illuminate\Support\Str;
  * Names the website's source posts and starts learning its manner of writing from them (Admin\Jobs\LearnSiteVoice).
  * One at a time per website, AiVoiceRuns::A_DAY a day. A post too short refuses the start, naming it, before any AI
  * is asked. What was learned before stays in use until the new choices are there. The website's first learning
- * makes the row, switched on.
+ * makes the row, switched on. The start leaves an audit line of its own: the job, where nobody is signed in, can name
+ * the member alone, never the support staff who acted for them.
  */
 final readonly class LearnWebsiteVoice
 {
@@ -44,7 +46,8 @@ final readonly class LearnWebsiteVoice
         }
         $id = (string) Str::ulid();
 
-        $this->row->change(function (?array $was) use ($user, $posts, $id): array {
+        $read = 0;
+        $this->row->change(function (?array $was) use ($user, $posts, $id, &$read): array {
             if ((AiSiteVoice::run($was)['state'] ?? null) === AiSiteVoice::LEARNING) {
                 throw new SettingsChangeRejected('learning', AiSiteVoice::KEY);
             }
@@ -53,12 +56,14 @@ final readonly class LearnWebsiteVoice
                 throw new SettingsChangeRejected($named === [] ? 'posts_none' : 'post_gone', AiSiteVoice::KEY);
             }
             $this->runs->count();
+            $read = count($open);
             LearnSiteVoice::send($this->site->id(), $id);
 
             return [...['on' => true, 'notes' => [], 'made_at' => null, 'made_by' => null], ...($was ?? []), 'from' => $named, 'run' => [
                 'id' => $id, 'state' => AiSiteVoice::LEARNING, 'at' => CarbonImmutable::now()->toIso8601String(), 'by' => $user->id, 'posts' => array_keys($open),
             ]];
         });
+        Audit::record('settings.ai_voice.learning_started', ['meta' => ['posts' => $read]]);
 
         return $id;
     }

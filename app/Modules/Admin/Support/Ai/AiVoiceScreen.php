@@ -69,7 +69,11 @@ final readonly class AiVoiceScreen
 
         return [...$view, 'message' => match ($state) {
             'none' => '',
-            'learning' => self::text($kept ? 'learning_again' : 'learning', ['n' => $view['posts']]),
+            'learning' => self::text(match (true) {
+                ! $kept => 'learning',
+                $on => 'learning_again',
+                default => 'learning_again_off',
+            }, ['n' => $view['posts']]),
             'failed' => implode(' ', array_filter([
                 // the sentence of a post too short says by itself that nothing was learned
                 $view['reason'] === 'post_short' ? '' : self::text('failed'),

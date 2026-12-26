@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Ai\AiSiteVoice;
 use App\Modules\Admin\Support\Ai\AiVoiceRuns;
 use App\Modules\Admin\Support\Ai\AiVoiceSamples;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Admin\Support\Settings\WebsiteVoiceRow;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
@@ -20,6 +21,7 @@ use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\Writing\PostWriterException;
 use App\Modules\Shared\Ai\Writing\PostWriterFailure;
 use App\Modules\Shared\Ai\Writing\VoiceManner;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
@@ -32,18 +34,21 @@ use Throwable;
  * Learns the website's manner of writing from its source posts (AiSiteVoice), once: LearnWebsiteVoice starts it. No
  * post is touched, and nothing of their words is kept.
  *
- *  - Made for one run: when that was stopped, replaced, given up or went with the manner, the job writes nothing.
+ *  - Made for one run: when that was stopped, replaced, closed or went with the manner, the job writes nothing.
  *  - Its parts: a short transaction that asks everything again and reads the posts; the slot (AiGateway::acquire); a
  *    second one that marks the run as asked; the AI call, with no transaction open; a short one that asks the member's
  *    right and the plan once more, with nothing remembered; and a last one, under the website's settings lock, that
  *    records the cost and stores the choices together. A run asks the AI once, however often the job is handed out.
+ *  - The two that take the settings lock while the slot is held wait for it no longer than a person's save does
+ *    (SettingsWrite::LOCK_TIMEOUT), so that the call and both waits fit in the slot's life (AiGateway::lockSeconds).
+ *    Refused before the call, the run is put back; refused after it, the run fails, its cost recorded.
  *  - Free: held and settled with 0 words, the cost recorded all the same. A call that keeps nothing is recorded too
  *    and counts toward the website's pause (AiGateway::failed).
  *  - A post that left the website since the start is left out; one that became too short fails the run, naming it.
  *  - Whatever fails leaves the choices made before in use. The member who started it is told how it ended, by the
  *    bell, unless they stopped it or may no longer manage the settings.
  *  - No free slot: put back for some ten seconds, WAIT_SECONDS at most. A run that is not over after
- *    AiSiteVoice::RUN_SECONDS reads as failed.
+ *    AiSiteVoice::RUN_SECONDS reads as failed; its job, once handed out, closes it and tells the member.
  *  - $tries is 1: a worker killed in the middle leaves the job to be handed out once more after the connection's
  *    retry_after, which ends in failed().
  */
@@ -115,7 +120,8 @@ final class LearnSiteVoice implements ShouldQueue
         match ($outcome) {
             'busy' => $this->putBack($tenancy),
             'learned' => $this->tell($tenancy, $work['user'], ['count' => count($work['texts'])]),
-            'gone' => null,
+            'learned_off' => $this->tell($tenancy, $work['user'], ['count' => count($work['texts']), 'sentence' => 'off']),
+            'gone' => $this->rest($tenancy, 'fault'),   // closes one that ran out of time, no other
             default => $this->rest($tenancy, $outcome),
         };
     }
@@ -132,18 +138,19 @@ final class LearnSiteVoice implements ShouldQueue
 
     /**
      * What the call needs, read and asked again; `why`: the code of what stops it, with the post it is about; null
-     * when the run no longer waits for this job.
+     * when nothing is left for this job to end.
      *
      * @return array{why: string, post: string, user: int, limit: int, language: string, texts: list<string>}|null
      */
     private function prepare(AiGateway $ai): ?array
     {
-        $run = $this->current(app(AiSiteVoice::class)->stored());
+        $run = $this->open(app(AiSiteVoice::class)->stored());
         if ($run === null) {
             return null;
         }
         $work = ['why' => '', 'post' => '', 'user' => $run['by'], 'limit' => 0, 'language' => '', 'texts' => []];
-        $refusal = $run['asked'] ? 'fault' : self::refusal($run['by']);   // asked: the worker that did is gone
+        // asked: the worker that did is gone
+        $refusal = $run['asked'] || $run['state'] !== AiSiteVoice::LEARNING ? 'fault' : self::refusal($run['by']);
         if ($refusal !== null) {
             return [...$work, 'why' => $refusal];
         }
@@ -163,8 +170,8 @@ final class LearnSiteVoice implements ShouldQueue
     }
 
     /**
-     * Mark, ask, land: `learned`, `gone` when the run no longer takes the choices, `busy` to be put back, else the
-     * code of the fault.
+     * Mark, ask, land: `learned`, `learned_off` while the website's manner is switched off, `gone` when the run no
+     * longer takes the choices, `busy` to be put back, else the code of the fault.
      *
      * @param  array{user: int, limit: int, language: string, texts: list<string>, ...}  $work
      */
@@ -173,8 +180,12 @@ final class LearnSiteVoice implements ShouldQueue
         if ($ai->reserve($slot, 0, $work['limit'], $work['user']) !== AiReserve::Held) {
             return 'busy';
         }
-        if (! $tenancy->enter($this->siteId, $this->mark(...))) {
-            return 'gone';
+        try {
+            if (! $tenancy->enter($this->siteId, $this->mark(...))) {
+                return 'gone';
+            }
+        } catch (SettingsChangeRejected) {
+            return 'busy';   // the settings are being written
         }
         $slot->begin();
         try {
@@ -199,7 +210,7 @@ final class LearnSiteVoice implements ShouldQueue
 
             return 'fault';
         }
-        if ($landed !== 'learned') {
+        if (! in_array($landed, ['learned', 'learned_off'], true)) {
             $this->unkept($tenancy, $ai, $slot, 'skipped', $landed);
         }
 
@@ -213,7 +224,7 @@ final class LearnSiteVoice implements ShouldQueue
             $run = $this->current($was);
 
             return $was === null || $run === null || $run['asked'] ? null : [...$was, 'run' => [...$run, 'asked' => true]];
-        }, waits: true);
+        });
     }
 
     /**
@@ -234,14 +245,14 @@ final class LearnSiteVoice implements ShouldQueue
 
                 return null;
             }
-            $outcome = 'learned';
+            $outcome = ($was['on'] ?? null) === true ? 'learned' : 'learned_off';
 
             return [
                 ...array_diff_key($was, ['run' => true]),
                 'learned' => ['manner' => array_column($manner, 'value'), 'posts' => $posts, 'at' => CarbonImmutable::now()->toIso8601String()],
             ];
-        }, waits: true);
-        if ($outcome === 'learned') {
+        });
+        if (in_array($outcome, ['learned', 'learned_off'], true)) {
             Audit::record('settings.ai_voice.learned', [...self::actor($userId), 'meta' => ['posts' => $posts, 'choices' => count($manner)]]);
         }
 
@@ -276,13 +287,16 @@ final class LearnSiteVoice implements ShouldQueue
         }
     }
 
-    /** The run ended without choices, for the reason $code; nothing when it is no longer under way. */
+    /**
+     * The run ended without choices, for the reason $code, one that ran out of time included; nothing when it was
+     * ended already. It waits for the settings lock as long as it takes: the slot is free by then.
+     */
     private function rest(Tenancy $tenancy, string $code, string $post = ''): void
     {
         $by = $tenancy->enter($this->siteId, function () use ($code, $post): ?int {
             $run = null;
             app(WebsiteVoiceRow::class)->change(function (?array $was) use ($code, $post, &$run): ?array {
-                $run = $this->current($was);
+                $run = $this->open($was);
 
                 return $was === null || $run === null ? null : [...$was, 'run' => [...$run, 'state' => AiSiteVoice::FAILED, 'reason' => $code, 'post' => $post]];
             }, waits: true);
@@ -347,8 +361,22 @@ final class LearnSiteVoice implements ShouldQueue
      */
     private function current(?array $stored): ?array
     {
+        $run = $this->open($stored);
+
+        return ($run['state'] ?? null) === AiSiteVoice::LEARNING ? $run : null;
+    }
+
+    /**
+     * The run in a stored value while it is this job's and nothing has ended it; one that ran out of time has the
+     * state AiSiteVoice::FAILED.
+     *
+     * @param  array<array-key, mixed>|null  $stored
+     * @return array{id: string, state: string, at: string, by: int, posts: list<string>, asked: bool, reason: string, post: string}|null
+     */
+    private function open(?array $stored): ?array
+    {
         $run = AiSiteVoice::run($stored);
 
-        return $run !== null && $run['id'] === $this->run && $run['state'] === AiSiteVoice::LEARNING ? $run : null;
+        return $run !== null && $run['id'] === $this->run && (Cast::arr($stored['run'] ?? null)['state'] ?? null) === AiSiteVoice::LEARNING ? $run : null;
     }
 }
