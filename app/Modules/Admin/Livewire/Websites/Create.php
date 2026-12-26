@@ -23,6 +23,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsite;
+use App\Modules\Shared\Sites\PaidWebsiteEnd;
 use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
@@ -227,8 +228,11 @@ final class Create extends Component
             $this->editing = false;
             $this->resetErrorBag();
         } elseif ($property === 'run' && $this->run !== '') {
+            [$order, $pressed] = [$this->order, $this->pressed];
             $this->order = $this->pressed = '';
-            $this->follow(false);
+            if (! $this->follow(false)) {
+                [$this->order, $this->pressed] = [$order, $pressed];   // the run named is none of theirs: the page stays with what it had
+            }
         }
     }
 
@@ -355,7 +359,7 @@ final class Create extends Component
     /** A new order for the website whose order ran out, at the same address, while the server takes one. */
     public function again(): void
     {
-        $waiting = $this->access() === null ? $this->waiting($this->order === '' ? null : $this->order) : null;
+        $waiting = $this->access() === null && $this->order !== '' ? $this->waiting($this->order) : null;
         if (! $waiting instanceof PaidWebsiteOrder || ! $waiting->renewable) {
             return;
         }
@@ -370,7 +374,7 @@ final class Create extends Component
     /** «Tạo website khác», the order being over: what was typed before that order was found waiting is still there. */
     public function another(): void
     {
-        if ($this->access() !== null) {
+        if ($this->access() !== null || ! $this->isOver()) {
             return;
         }
         if ($this->refusal !== PaidWebsiteRefused::WAITING) {
@@ -383,7 +387,7 @@ final class Create extends Component
     /** Everything entered is dropped: «Bỏ» of the question asked before leaving. */
     public function discard(): void
     {
-        if ($this->access() === null) {
+        if ($this->access() === null && ($this->filling() || $this->isOver())) {
             $this->startOver();
             $this->goTo(1);
         }
@@ -413,7 +417,7 @@ final class Create extends Component
                 return self::unread('admin.nw.error_order');
             }
 
-            return $order === null ? ['mode' => 'over'] : ['mode' => 'order', ...self::payment($order), 'refused' => $this->refusal === PaidWebsiteRefused::WAITING, 'contact' => self::contact()];
+            return $order === null ? ['mode' => 'over', ...$this->ended()] : ['mode' => 'order', ...self::payment($order), 'refused' => $this->refusal === PaidWebsiteRefused::WAITING, 'contact' => self::contact()];
         }
         if ($this->run !== '') {
             return ['mode' => 'running', 'percent' => match ($this->state) {
@@ -433,11 +437,12 @@ final class Create extends Component
         if ($cards === false) {
             return self::unread('admin.nw.error_title');
         }
-        $plan = NewWebsitePlans::chosen($cards, self::text($this->planCode));
+        $quote = $this->step === 3 ? $this->quote : [];
+        // the last step tells what its price is for, whatever plan the browser marks since
+        $plan = NewWebsitePlans::chosen($cards, $quote['plan'] ?? self::text($this->planCode));
         if ($plan === null && ! ($this->step === 1 && $this->plansOpen)) {
             return ['mode' => 'closed', 'contact' => self::contact()];
         }
-        $quote = $this->step === 3 ? $this->quote : [];
         $account = $this->step === 3 ? self::block(self::account(...)) : null;
         if ($account === false) {
             return self::unread('admin.nw.error_account');
@@ -459,6 +464,7 @@ final class Create extends Component
             'account' => $account,
             'days' => OpenCheckout::OPEN_DAYS,
             'asksBuyer' => $this->editing || ($this->company === true ? ! $this->companyKnown : self::text($this->personName) === '' || self::text($this->personEmail) === ''),
+            'foot' => $this->foot($quote, $plan),
             'typed' => self::text($this->name) !== '' || self::text($this->address) !== '',
         ];
     }
@@ -630,13 +636,14 @@ final class Create extends Component
     /**
      * How the run is coming along. One that is not this customer's, or no longer kept, is let go: told as
      * unfinished when this page was following it ($known), in silence when it only came with the address.
+     * Whether there is such a run.
      */
-    private function follow(bool $known): void
+    private function follow(bool $known): bool
     {
         $user = auth()->user();
         $run = $user instanceof User ? self::block(fn (): ?PaidWebsiteRun => app(PaidWebsiteStarter::class)->run($user, self::text($this->run))) : null;
         if ($run === false) {
-            return;   // asked again by the page itself
+            return false;   // asked again by the page itself
         }
         if ($run === null) {
             $this->run = '';
@@ -644,7 +651,7 @@ final class Create extends Component
                 $this->stopped(PaidWebsiteRefused::ERROR);
             }
 
-            return;
+            return false;
         }
         $this->state = $run->state;
         if ($run->state === PaidWebsiteRun::FAILED) {
@@ -655,6 +662,8 @@ final class Create extends Component
             $this->made = true;
             $this->dispatch('nw-focus', at: '[data-nw-focus]');
         }
+
+        return true;
     }
 
     /** The run failed, for $reason: its website may be there all the same, and the invoice details it was sent may be stored. */
@@ -853,6 +862,35 @@ final class Create extends Component
         $this->order = $waiting instanceof PaidWebsiteOrder ? $waiting->order : '';
     }
 
+    /** The order on the screen waits no more: paid, cancelled, or gone. */
+    private function isOver(): bool
+    {
+        return $this->order !== '' && $this->waiting($this->order) === null;
+    }
+
+    /**
+     * What the order that waits no more ended as, and the admin of its website while that opens; without words of
+     * its own when that is not known.
+     *
+     * @return array{end: string, name: string, adminUrl: string|null}
+     */
+    private function ended(): array
+    {
+        $user = auth()->user();
+        $end = $user instanceof User ? self::block(fn (): ?PaidWebsiteEnd => app(PaidWebsiteStarter::class)->ended($user, $this->order)) : null;
+        if (! $end instanceof PaidWebsiteEnd) {
+            return ['end' => '', 'name' => '', 'adminUrl' => null];
+        }
+
+        return ['end' => $end->state, 'name' => $end->name, 'adminUrl' => self::adminOf($end->address, $end->websiteOpen, 'admin.dashboard')];
+    }
+
+    /** Page $route of the admin of the website at $address; null while that admin opens to nobody. */
+    private static function adminOf(?string $address, bool $open, string $route): ?string
+    {
+        return $address === null || ! $open ? null : request()->getScheme().'://'.$address.route($route, absolute: false);
+    }
+
     /** @return array{mode: 'error', unread: string} the error state, naming what could not be read */
     private static function unread(string $title): array
     {
@@ -905,9 +943,11 @@ final class Create extends Component
     {
         $lines = [];
         $months = $plan['months'];
-        if ($quote['cycle'] === 'yearly' && $months !== null && $quote['plan'] === $plan['code'] && $quote['net'] === $plan['monthly'] * $months) {
+        if ($months !== null && self::isYearOf($quote, $plan)) {
             $lines[] = [$quote['name'], Cast::string(__('admin.nw.per_month', ['price' => OrderText::vnd($plan['monthly'])]))];
-            $lines[] = [Cast::string(__('admin.nw.line_year', ['n' => $months])), '−'.OrderText::vnd($plan['monthly'] * (12 - $months))];
+            $lines[] = $months < 12
+                ? [Cast::string(__('admin.nw.line_year', ['n' => $months])), '−'.OrderText::vnd($plan['monthly'] * (12 - $months))]
+                : [Cast::string(__('admin.nw.line_year_plain')), OrderText::vnd($quote['net'])];
         } else {
             $price = OrderText::vnd($quote['net']);
             $lines[] = [$quote['name'], $quote['cycle'] === 'yearly' ? $price : Cast::string(__('admin.nw.per_month', ['price' => $price]))];
@@ -916,6 +956,42 @@ final class Create extends Component
         $lines[] = [$quote['rate'] === null ? Cast::string(__('admin.bl.vat')) : Cast::string(__('admin.nw.line_vat', ['rate' => OrderText::rate($quote['rate'])])), '+'.OrderText::vnd($quote['vat'])];
 
         return $lines;
+    }
+
+    /**
+     * Quote $quote is a year of $plan at the month and the months its card tells.
+     *
+     * @param  ShownQuote  $quote
+     * @param  PlanCard  $plan
+     */
+    private static function isYearOf(array $quote, array $plan): bool
+    {
+        return $quote['cycle'] === 'yearly' && $plan['months'] !== null && $quote['plan'] === $plan['code'] && $quote['net'] === $plan['monthly'] * $plan['months'];
+    }
+
+    /**
+     * The words beside the buttons: on the last step those of the price that is ordered, before it those of the
+     * plan and the term picked.
+     *
+     * @param  ShownQuote|array{}  $quote
+     * @param  PlanCard|null  $plan
+     */
+    private function foot(array $quote, ?array $plan): string
+    {
+        if ($this->step === 1 || $plan === null) {
+            return Cast::string(__('admin.nw.foot_step'));
+        }
+        if ($quote === []) {
+            return $this->cycleOf($plan) === 'yearly'
+                ? Cast::string(__('admin.nw.foot_year', ['plan' => $plan['name'], 'price' => $plan['price'], 'total' => OrderText::vnd($plan['monthly'] * ($plan['months'] ?? 0))]))
+                : Cast::string(__('admin.nw.foot_month', ['plan' => $plan['name'], 'price' => $plan['price']]));
+        }
+
+        return match (true) {
+            self::isYearOf($quote, $plan) => Cast::string(__('admin.nw.foot_year', ['plan' => $quote['name'], 'price' => $plan['price'], 'total' => OrderText::vnd($quote['net'])])),
+            $quote['cycle'] === 'yearly' => $quote['name'].' · '.OrderText::vnd($quote['net']),
+            default => Cast::string(__('admin.nw.foot_month', ['plan' => $quote['name'], 'price' => OrderText::vnd($quote['net'])])),
+        };
     }
 
     /** Where the money will be sent, in one line; null while no account receives it. */
@@ -938,7 +1014,6 @@ final class Create extends Component
         $asks = $standing->asksTransfer();
         $to = $asks ? $order->transfer : null;
         $bank = $to === null ? '' : BankName::of($to->bankBin) ?? $to->bankBin;
-        $admin = $order->address === null || ! $order->websiteOpen ? null : request()->getScheme().'://'.$order->address;
 
         return [
             'due' => $order,
@@ -952,8 +1027,8 @@ final class Create extends Component
                 ['key' => 'amount', 'value' => OrderText::inline($to->amountVnd), 'copy' => (string) $to->amountVnd, 'mono' => false],
                 ['key' => 'content', 'value' => $to->content, 'copy' => $to->content, 'mono' => true],
             ],
-            'adminUrl' => $admin === null ? null : $admin.route('admin.dashboard', absolute: false),
-            'billingUrl' => $admin === null ? null : $admin.route('admin.billing.index', absolute: false),
+            'adminUrl' => self::adminOf($order->address, $order->websiteOpen, 'admin.dashboard'),
+            'billingUrl' => self::adminOf($order->address, $order->websiteOpen, 'admin.billing.index'),
         ];
     }
 

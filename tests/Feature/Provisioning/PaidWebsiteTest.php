@@ -32,6 +32,7 @@ use App\Modules\Shared\Billing\GatewayUnavailable;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsite;
+use App\Modules\Shared\Sites\PaidWebsiteEnd;
 use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
@@ -530,6 +531,32 @@ describe('the order that waits', function (): void {
 
         pwPay(pwPlatformStaff(), $order);
         expect(pwWaiting($this->owner, $order))->toBeNull()->and(pwWaiting($this->owner))->toBeNull();
+    });
+
+    it('is told paid apart from cancelled once it waits no more, to the account owner alone', function (): void {
+        $other = pwOtherOwner();
+        $order = pwPausedOrder($this->owner);
+        $ended = fn (User $actor, string $order, int $site = 1): ?PaidWebsiteEnd => app(Tenancy::class)->enter($site, fn (): ?PaidWebsiteEnd => app(PaidWebsiteStarter::class)->ended($actor, $order));
+        expect($ended($this->owner, $order))->toBeNull();
+
+        pwPay(pwPlatformStaff(), $order);
+        $told = $ended($this->owner, $order);
+        expect([$told?->state, $told?->name, $told?->address])->toBe([PaidWebsiteEnd::PAID, 'Chi nhánh Đà Nẵng', PW_HOST])
+            ->and($told?->websiteOpen)->toBe(pwSite()?->status === 'active')
+            ->and($ended($other, $order, 3))->toBeNull()
+            ->and($ended(blockLibraryUser(1, 'payer', ['billing.manage']), $order))->toBeNull()
+            ->and($ended($this->owner, (string) Str::ulid()))->toBeNull()
+            ->and($ended($this->owner, 'không phải mã'))->toBeNull();
+
+        pwSupport($this->owner);
+        expect($ended($this->owner, $order))->toBeNull();
+    });
+
+    it('is told cancelled when it was', function (): void {
+        $order = pwPausedOrder($this->owner);
+        pwEndUnpaid((int) pwSite()?->id);
+        $told = app(Tenancy::class)->enter(1, fn (): ?PaidWebsiteEnd => app(PaidWebsiteStarter::class)->ended($this->owner, $order));
+        expect([$told?->state, $told?->websiteOpen])->toBe([PaidWebsiteEnd::CANCELLED, false]);
     });
 
     it('is not told in a support session', function (): void {

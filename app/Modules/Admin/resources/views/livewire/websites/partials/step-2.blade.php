@@ -8,7 +8,7 @@
             </div>
             @if ($plan['months'] !== null)
                 <div role="radiogroup" aria-label="{{ __('admin.nw.cycle') }}" class="inline-flex max-w-full flex-wrap overflow-hidden rounded border border-border-input">
-                    @foreach (['monthly' => __('admin.nw.monthly'), 'yearly' => __('admin.nw.yearly', ['n' => $plan['months']])] as $key => $label)
+                    @foreach (['monthly' => __('admin.nw.monthly'), 'yearly' => $plan['months'] < 12 ? __('admin.nw.yearly', ['n' => $plan['months']]) : __('admin.nw.yearly_plain')] as $key => $label)
                         <label class="{{ $seg }}" wire:key="nw-cycle-{{ $key }}"><input type="radio" name="nw-cycle" value="{{ $key }}" wire:model.live="cycle" class="sr-only">{{ $label }}</label>
                     @endforeach
                 </div>

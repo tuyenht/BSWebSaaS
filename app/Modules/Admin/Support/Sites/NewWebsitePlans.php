@@ -68,7 +68,7 @@ final readonly class NewWebsitePlans
     {
         $soon = $plan['state'] === 'soon';
         $monthly = $soon ? 0 : Cast::int($plan['monthly']);
-        $months = $soon || $plan['yearly_months'] === null || $plan['yearly_months'] >= 12 ? null : $plan['yearly_months'];
+        $months = $soon ? null : $plan['yearly_months'];
         $retail = $plan['separately'];
         $gives = $plan['adds'];
         if (count($gives) > self::NAMED) {

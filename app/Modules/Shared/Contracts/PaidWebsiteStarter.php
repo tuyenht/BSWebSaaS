@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Contracts;
 
 use App\Modules\Shared\Sites\PaidWebsite;
+use App\Modules\Shared\Sites\PaidWebsiteEnd;
 use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
@@ -42,4 +43,11 @@ interface PaidWebsiteStarter
      * order, one paid, cancelled or unknown, and when none waits.
      */
     public function waiting(Authenticatable $actor, ?string $order = null): ?PaidWebsiteOrder;
+
+    /**
+     * What became of order $order (the reference a run ends with), which waits no more: paid or cancelled, and
+     * the website it was for. Null for whoever waiting() answers null, for an order still to be paid, and for
+     * one unknown or of a website in the trash.
+     */
+    public function ended(Authenticatable $actor, string $order): ?PaidWebsiteEnd;
 }

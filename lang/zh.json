@@ -16272,5 +16272,13 @@
     "admin.nw.starts_paused": "所选套餐在我们确认收款后开始，工作时间内通常不到 30 分钟；在此之前网站处于暂停状态。",
     "admin.nw.pay_how": "请按以下信息转账 :amount（含增值税）；收款后电子发票会通过邮件发送。",
     "admin.nw.pay_due": "应付金额为 :amount（含增值税）。",
-    "admin.nw.see_again_here": "您可随时在此页面再次查看此订单。"
+    "admin.nw.see_again_here": "您可随时在此页面再次查看此订单。",
+    "admin.nw.paid_title": "已收到付款，谢谢您",
+    "admin.nw.paid_text": "网站“:name”的订单已付款。请在该网站后台的“付款与发票”中查看详情和发票。",
+    "admin.nw.cancelled_title": "此订单已取消",
+    "admin.nw.cancelled_text": "网站“:name”的订单已取消。请不要再为此订单转账。",
+    "admin.nw.yearly_plain": "按年付款",
+    "admin.nw.line_year_plain": "预付 12 个月",
+    "admin.nw.code_after_kept": "点击“创建网站，等待付款”后会立即显示订单号和二维码。付款期限以订单为准。",
+    "admin.nw.what_happens_kept": "网站“:name”在付款前保持现状。所选套餐在我们确认收款后开始，工作时间内通常不到 30 分钟；电子发票随后通过邮件发送。逾期未付款则订单过期，数据不会丢失。"
 }

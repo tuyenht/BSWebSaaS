@@ -14,6 +14,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Provisioning\Jobs\MakePaidWebsite;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsite;
+use App\Modules\Shared\Sites\PaidWebsiteEnd;
 use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
@@ -157,6 +158,21 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
                 && DomainName::isPlatformSubdomain($site['address']) && $this->unpaid($this->customer()['id'], $site['address']) === $site['ulid'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
         );
+    }
+
+    public function ended(Authenticatable $actor, string $order): ?PaidWebsiteEnd
+    {
+        if (! $actor instanceof User) {
+            return null;
+        }
+        try {
+            $ended = $this->billing->endedOrder($actor, $order);
+        } catch (AuthorizationException) {
+            return null;
+        }
+
+        return $ended === null ? null : new PaidWebsiteEnd($ended['paid'] ? PaidWebsiteEnd::PAID : PaidWebsiteEnd::CANCELLED,
+            $ended['name'], $ended['address'], $ended['status'] === 'active');
     }
 
     /** @param  array{id: int, ulid: string, owner: int|null, site: string}  $customer */

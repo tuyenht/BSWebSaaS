@@ -5,6 +5,7 @@ use App\Modules\Admin\Support\Billing\OrderText;
 use App\Modules\Admin\Support\PricePageContent;
 use App\Modules\Admin\Support\Sites\NewWebsiteAddress;
 use App\Modules\Admin\Support\Sites\NewWebsitePlans;
+use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
@@ -365,7 +366,7 @@ it('shows the order that waits when the page is opened, with how to pay it', fun
         ->assertSee('0123 4567 89')->assertDontSee('Lĩnh vực')->call('again')->assertSet('step', 1)->assertSee('đang chờ thanh toán'));
 
     CheckoutCancellation::run(null, $page->get('order'), 'billing.checkout.cancelled');
-    nwIn(fn () => $page->call('look')->assertSee('Đơn này không còn chờ thanh toán')->call('discard')->assertSee('Lĩnh vực'));
+    nwIn(fn () => $page->call('look')->assertSee('Đơn này đã bị hủy')->call('discard')->assertSee('Lĩnh vực'));
 });
 
 it('orders again for the same website once its order takes no money any more', function (): void {
@@ -672,7 +673,7 @@ it('gives back what was typed once the order that stood in the way is over', fun
     $order = nwOrdered($this->owner)->get('order');
     nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::WAITING)->assertSet('order', $order)->assertSee('Chưa mở được đơn')->assertSee('Chi nhánh Đà Nẵng'));
     CheckoutCancellation::run(null, $order, 'billing.checkout.cancelled');
-    nwIn(fn () => $page->call('look')->assertSee('Đơn này không còn chờ thanh toán')->assertSeeHtml('wire:click="another"')->call('another')->assertSet('step', 3)->assertSet('refusal', '')
+    nwIn(fn () => $page->call('look')->assertSee('Đơn này đã bị hủy')->assertSeeHtml('wire:click="another"')->call('another')->assertSet('step', 3)->assertSet('refusal', '')
         ->assertSet('name', 'Website thứ hai')->assertSet('companyName', 'Công ty TNHH An Vinh')->assertSee('Thanh toán bằng chuyển khoản'));
 });
 
@@ -731,4 +732,83 @@ it('keeps an amount and its unit on one line, brings the picked card into view a
     nwIn(fn () => $page->set('name', 'Chi nhánh')->call('next')->assertSeeHtml('reveal(true)')->assertSeeHtml('whitespace-nowrap text-lead')->assertSeeHtml('wire:model.live="planCode"'));
     expect(preg_match('/border-y border-border py-1\.5">\s*<\/span>/', $page->html()))->toBe(0);
     nwIn(fn () => $page->call('next')->assertSeeHtml('shrink-0 whitespace-nowrap text-end'));
+});
+
+it('tells on the last step the plan and the term that are ordered, whatever is marked since', function (): void {
+    nwOnSale('ind');
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh')->call('next')->set('planCode', 'plan.biz')->call('next')->assertSet('quote.plan', 'plan.biz'));
+    $foot = $page->viewData('foot');
+    expect($foot)->toContain($page->get('quote')['name'])->toContain(OrderText::vnd($page->get('quote')['net']));
+
+    nwIn(fn () => $page->set('planCode', 'plan.ind')->set('cycle', 'yearly')->assertSet('step', 3));
+    expect($page->viewData('foot'))->toBe($foot);
+});
+
+it('tells whom to ask when an order takes no money and no new one can be made', function (): void {
+    config(['support.email' => 'hotro@baoson.test']);
+    nwOrdered($this->owner);
+    nwAged(19, 'expired');
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->assertSeeHtml('wire:click="again"')->assertDontSeeHtml('data-nw-contact'));
+    nwSwitch(false);
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->assertSee('Đơn đã hết hạn.')->assertDontSeeHtml('wire:click="again"')->assertSeeHtml('data-nw-contact'));
+});
+
+it('thanks the customer once the order is paid and leads to the new website; a cancelled one is told apart', function (): void {
+    $page = nwOrdered($this->owner);
+    $order = $page->get('order');
+    $row = DB::table('billing_checkouts')->where('ulid', $order)->sole();
+    $staff = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('billing'));
+    app(PlatformAccess::class)->forgetMemo();
+    app(ConfirmPayment::class)->handle($staff->fresh() ?? $staff, $order, (int) $row->amount_vnd, 'FTNW00000001', now());
+    nwIn(fn () => $page->call('look')->assertSeeHtml('data-nw-end="paid"')->assertSee('Đã nhận thanh toán, cảm ơn bạn')->assertSee('Đơn của website «Chi nhánh Đà Nẵng» đã được thanh toán.')
+        ->assertSeeHtml('://chi-nhanh-da-nang.platform.test/admin')->assertDontSee('đã bị hủy'));
+});
+
+it('says that the order was cancelled, with no way into its website', function (): void {
+    $page = nwOrdered($this->owner);
+    CheckoutCancellation::run(null, $page->get('order'), 'billing.checkout.cancelled');
+    nwIn(fn () => $page->call('look')->assertSeeHtml('data-nw-end="cancelled"')->assertSee('Đơn này đã bị hủy')->assertDontSee('cảm ơn bạn')->assertDontSee('Mở trang quản trị website mới'));
+});
+
+it('sells a year that costs twelve months too, without telling of months given', function (): void {
+    nwPrice(0, 12);
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh')->call('next')->assertSee('Trả năm')->assertDontSee('Trả năm · tính')->set('cycle', 'yearly')->call('next')
+        ->assertSet('quote.cycle', 'yearly')->assertSee('Trả trước 12 tháng')->assertDontSee('chỉ tính')->assertSee('Phải trả cho 12 tháng (đã cộng VAT)'));
+    $month = (int) $page->viewData('plan')['monthly'];
+    expect($page->get('quote')['net'])->toBe($month * 12);
+});
+
+it('promises no days and no new website when it goes on with one already made', function (): void {
+    $page = nwAtConfirm($this->owner, 'Website mới tinh');
+    nwIn(fn () => $page->assertSee('Đơn giữ 7 ngày.')->assertSee('Website được tạo ngay'));
+
+    nwOrdered($this->owner);
+    nwAged(19, 'expired');
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->call('again')->call('next')->call('next')->assertSet('step', 3)->assertSee('Hạn trả ghi trên đơn.')->assertSee('giữ nguyên cho tới khi trả xong')
+        ->assertDontSee('Đơn giữ 7 ngày')->assertDontSee('Website được tạo ngay'));
+});
+
+it('keeps the order on the screen when a button that is not there is called', function (string $method): void {
+    $page = nwOrdered($this->owner);
+    $order = $page->get('order');
+    nwIn(fn () => $page->call($method)->assertSet('order', $order)->assertSeeHtml('data-nw-standing="waiting"'));
+})->with(['another', 'discard', 'again']);
+
+it('keeps following its run when a button that is not there is called', function (string $method): void {
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->call('press'));
+    $run = $page->get('run');
+    nwIn(fn () => $page->call($method)->assertSet('run', $run)->assertSet('name', 'Chi nhánh Đà Nẵng'));
+})->with(['another', 'discard', 'again']);
+
+it('keeps the order on the screen when a run that is not there is named', function (): void {
+    $page = nwOrdered($this->owner);
+    $order = $page->get('order');
+    nwIn(fn () => $page->set('run', (string) Str::ulid())->assertSet('order', $order)->assertSeeHtml('data-nw-standing="waiting"'));
 });

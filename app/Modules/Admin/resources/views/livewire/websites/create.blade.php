@@ -1,6 +1,5 @@
 @php
     // «Tạo website mới» (design board c-tao-website-chon-goi): details, plan, confirmation, then the order to pay.
-    use App\Modules\Admin\Support\Billing\OrderText;
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $body = 'flex min-w-0 flex-col gap-3.5 p-4';
     $h2 = 'm-0 text-lead font-semibold leading-[1.4] text-text-strong [overflow-wrap:anywhere]';
@@ -68,9 +67,18 @@
             </div>
         </div>
     @elseif ($mode === 'over')
-        <x-bs-admin::state-card state="empty" icon="ri-check" align="start" :title="__('admin.nw.over_title')" tabindex="-1" data-nw-focus>
-            <p>{{ __('admin.nw.over_text') }}</p>
-            <x-slot:actions><x-bs-admin::button variant="outline" color="secondary" wire:click="another">{{ __('admin.nw.another') }}</x-bs-admin::button></x-slot:actions>
+        @if ($end === 'paid' && $adminUrl === null)
+            {{-- paying opens a paused website a moment later: the link to it comes then --}}
+            @include('admin::livewire.websites.partials.ask', ['every' => 30000])
+        @endif
+        <x-bs-admin::state-card state="empty" icon="ri-check" align="start" :title="__($end === '' ? 'admin.nw.over_title' : 'admin.nw.'.$end.'_title')" tabindex="-1" data-nw-focus data-nw-end="{{ $end }}">
+            <p>{{ __($end === '' ? 'admin.nw.over_text' : 'admin.nw.'.$end.'_text', ['name' => $name]) }}</p>
+            <x-slot:actions>
+                @if ($end === 'paid' && $adminUrl !== null)
+                    <x-bs-admin::button color="primary" :href="$adminUrl" :navigate="false" target="_blank" rel="noopener"><x-bs-admin::icon name="ri-external-link" class="size-ic shrink-0" /> {{ __('admin.nw.open_admin') }}</x-bs-admin::button>
+                @endif
+                <x-bs-admin::button variant="outline" color="secondary" wire:click="another">{{ __('admin.nw.another') }}</x-bs-admin::button>
+            </x-slot:actions>
         </x-bs-admin::state-card>
     @elseif ($mode === 'order')
         @include('admin::livewire.websites.partials.pay')
@@ -101,13 +109,6 @@
 
         @include('admin::livewire.websites.partials.step-'.$step)
 
-        @php
-            $foot = match (true) {
-                $step === 1 => __('admin.nw.foot_step'),
-                $yearly => __('admin.nw.foot_year', ['plan' => $plan['name'], 'price' => $plan['price'], 'total' => OrderText::vnd($plan['monthly'] * $plan['months'])]),
-                default => __('admin.nw.foot_month', ['plan' => $plan['name'], 'price' => $plan['price']]),
-            };
-        @endphp
         <div class="{{ $card }} relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 p-4">
             {{-- read out by the live line, which holds the same words --}}
             <span class="min-w-0 text-small text-text-muted [overflow-wrap:anywhere]" aria-hidden="true">@foreach (explode(' · ', $foot) as $part)@if (! $loop->first) · @endif<span @class(['whitespace-nowrap' => ! $loop->first])>{{ $part }}</span>@endforeach</span>

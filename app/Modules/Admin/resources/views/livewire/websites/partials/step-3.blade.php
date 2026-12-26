@@ -61,8 +61,8 @@
                     <dt class="text-text-muted">{{ __('admin.nw.account') }}</dt><dd class="m-0 font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $account }}</dd>
                 </dl>
             @endif
-            <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-qr-code" class="mt-0.5 size-4 shrink-0" /><span>{{ __('admin.nw.code_after', ['days' => $days]) }}</span></p>
-            <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span>{{ __('admin.nw.what_happens', ['days' => $days]) }}</span></p>
+            <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-qr-code" class="mt-0.5 size-4 shrink-0" /><span>{{ $website === '' ? __('admin.nw.code_after', ['days' => $days]) : __('admin.nw.code_after_kept') }}</span></p>
+            <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span>{{ $website === '' ? __('admin.nw.what_happens', ['days' => $days]) : __('admin.nw.what_happens_kept', ['name' => $website]) }}</span></p>
         </div>
     </div>
 </div>

@@ -16272,5 +16272,13 @@
     "admin.nw.starts_paused": "The plan you chose starts when we confirm the money has arrived, usually within 30 minutes during working hours; until then the website is paused.",
     "admin.nw.pay_how": "Transfer :amount (VAT included) using the details below; the e-invoice is e-mailed once the money is received.",
     "admin.nw.pay_due": "The amount to pay is :amount (VAT included).",
-    "admin.nw.see_again_here": "See this order again at any time on this page."
+    "admin.nw.see_again_here": "See this order again at any time on this page.",
+    "admin.nw.paid_title": "Payment received, thank you",
+    "admin.nw.paid_text": "The order for the website “:name” has been paid. See the details and the invoice in that website’s admin, under Payments & invoices.",
+    "admin.nw.cancelled_title": "This order has been cancelled",
+    "admin.nw.cancelled_text": "The order for the website “:name” has been cancelled. Do not transfer any money for it.",
+    "admin.nw.yearly_plain": "Pay yearly",
+    "admin.nw.line_year_plain": "12 months paid ahead",
+    "admin.nw.code_after_kept": "The order code and QR code appear right after you press “Create website, pay by transfer”. The order shows when it is to be paid by.",
+    "admin.nw.what_happens_kept": "The website “:name” stays as it is until it is paid for. The plan you chose starts when we confirm the money has arrived, usually within 30 minutes during working hours; the e-invoice is e-mailed afterwards. If it is not paid in time the order expires, with no data lost."
 }

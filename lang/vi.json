@@ -16272,5 +16272,13 @@
     "admin.nw.starts_paused": "Gói đã chọn bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc; tới lúc đó website tạm dừng.",
     "admin.nw.pay_how": "Chuyển khoản :amount (đã cộng VAT) theo thông tin dưới đây; hóa đơn điện tử gửi qua email sau khi nhận tiền.",
     "admin.nw.pay_due": "Số tiền phải trả là :amount (đã cộng VAT).",
-    "admin.nw.see_again_here": "Xem lại đơn này bất cứ lúc nào ở trang này."
+    "admin.nw.see_again_here": "Xem lại đơn này bất cứ lúc nào ở trang này.",
+    "admin.nw.paid_title": "Đã nhận thanh toán, cảm ơn bạn",
+    "admin.nw.paid_text": "Đơn của website «:name» đã được thanh toán. Xem chi tiết và hóa đơn ở trang quản trị của website đó, mục Thanh toán & hóa đơn.",
+    "admin.nw.cancelled_title": "Đơn này đã bị hủy",
+    "admin.nw.cancelled_text": "Đơn của website «:name» đã bị hủy. Đừng chuyển khoản cho đơn này nữa.",
+    "admin.nw.yearly_plain": "Trả năm",
+    "admin.nw.line_year_plain": "Trả trước 12 tháng",
+    "admin.nw.code_after_kept": "Mã đơn và mã QR hiện ngay sau khi bấm «Tạo website, chờ thanh toán». Hạn trả ghi trên đơn.",
+    "admin.nw.what_happens_kept": "Website «:name» giữ nguyên cho tới khi trả xong. Gói đã chọn bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc; hóa đơn điện tử gửi qua email sau đó. Quá hạn chưa trả thì đơn hết hạn, không mất dữ liệu."
 }
