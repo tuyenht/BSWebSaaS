@@ -153,7 +153,7 @@ function eawHanded(Testable $editor): array
 {
     $card = $editor->viewData('aiWriter');
 
-    return ['ulid' => $editor->get('ulid'), 'title' => $editor->get('title'), 'category' => $card['category'], 'filled' => $card['filled'], 'marks' => $card['marks']];
+    return ['ulid' => $editor->get('ulid'), 'title' => $editor->get('title'), 'category' => $card['category'], 'filled' => $card['filled'], 'marks' => $card['marks'], 'page' => $card['page']];
 }
 
 /** The real panel of the editor, opened. */

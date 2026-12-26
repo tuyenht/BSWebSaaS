@@ -581,11 +581,12 @@ final readonly class AiTextRuns
             ->contains(static fn (AiTextRun $other): bool => $other->isBusy());
     }
 
-    /** Whether the run edits a draft that is being written: its row is locked by then (keepsDraft). */
+    /** Whether the run edits a draft that is being written, or whose stopped row may still come in: the draft is locked by then (keepsDraft). */
     private static function isOverWriting(AiTextRun $row): bool
     {
-        return $row->kind === AiTextRun::EDIT && $row->draft_id !== null
-            && AiPostDraft::query()->whereKey($row->draft_id)->first(['id', 'status', 'step_started_at'])?->isBusy() === true;
+        $draft = $row->kind === AiTextRun::EDIT && $row->draft_id !== null ? AiPostDraft::query()->whereKey($row->draft_id)->first(['id', 'status', 'step_started_at']) : null;
+
+        return $draft !== null && ($draft->isBusy() || $draft->isLanding());
     }
 
     /** Whether the person may still see and settle what was made of the text: its own rights only. */

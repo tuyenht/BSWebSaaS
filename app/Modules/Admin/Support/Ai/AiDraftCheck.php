@@ -68,11 +68,11 @@ use Illuminate\Support\Str;
  * @phpstan-type Found array{code: string, passage: string|null, row: string, text: string, numbers: array<string, int|float>}
  * @phpstan-type Fix array{by: string, key: string, most: int, why: string, label: string, tip: string}
  * @phpstan-type Changed array{key: string, was: string, now: string, stands: bool, kept: bool, to_read: list<string>, lost: list<string>}
- * @phpstan-type Check array{key: string, label: string, term: string, state: string, score: int|null, was: int|null, said: string, found: list<Found>, fix: Fix, job: array{state: string, error: string, charged: int}|null, changes: list<Changed>}
+ * @phpstan-type Check array{key: string, label: string, term: string, state: string, score: int|null, was: int|null, said: string, found: list<Found>, fix: Fix, job: array{state: string, error: string, charged: int}|null, work: string, changes: list<Changed>}
  * @phpstan-type All array{keys: list<string>, most: int}
  * @phpstan-type Reading array{state: string, error: string, may_ask: bool, why: string, saw: array{ulid: string, run: int, status: string, words_charged: int}|null}
- * @phpstan-type Run array{saw: array{ulid: string, run: int, status: string, words_charged: int}, status: string, error: string, words_charged: int, to_apply: int, left: list<string>}
- * @phpstan-type View array{ulid: string, run: int, least: int, average: float|null, low: int, criteria: list<Check>, lines: list<Check>, all: All, all_lines: All, figures: array{count: int, to_read: list<array{words: string, passage: string, row: string}>}, data: list<array{key: string, label: string}>, reading: Reading|null, fixes: Run|null, refusal: string, words_left: int}
+ * @phpstan-type Run array{saw: array{ulid: string, run: int, status: string, words_charged: int}, status: string, error: string, words_charged: int, coming: bool, to_apply: int, left: list<string>}
+ * @phpstan-type View array{ulid: string, run: int, print: string, least: int, average: float|null, low: int, criteria: list<Check>, lines: list<Check>, all: All, all_lines: All, figures: array{count: int, to_read: list<array{words: string, passage: string, row: string}>}, data: list<array{key: string, label: string}>, reading: Reading|null, fixes: Run|null, refusal: string, words_left: int}
  * @phpstan-type Read array{draft: AiPostDraft, entry: Entry|null, brief: PostBrief, outline: PostOutline, titles: list<string>, excerpt: string, source: AiTextSource, passages: list<Passage>, material: string}
  * @phpstan-type Answer array{ok: bool, code: string, run: RunView|null}
  * @phpstan-type Applied array{ok: bool, code: string, put: list<string>, there: list<string>, left: list<array{key: string, why: string}>}
@@ -190,6 +190,7 @@ final readonly class AiDraftCheck
                 'found' => array_map(static fn (CheckFinding $finding): array => self::found($finding, $read), $found),
                 'fix' => ! $low || $waits !== null ? self::noFix() : $this->fix($key, $by === null ? null : $jobs[$by->value] ?? null, $read, $form),
                 'job' => $job === null ? null : ['state' => $job['state'], 'error' => $job['error'], 'charged' => $job['charged']],
+                'work' => (string) $by?->value,   // whose texts `changes` are, for apply() and undo()
                 'changes' => $mine,
             ];
         };
@@ -221,7 +222,7 @@ final readonly class AiDraftCheck
         $scores = array_values(array_filter(array_column($criteria, 'score'), is_int(...)));
 
         return [
-            'ulid' => $draft->ulid, 'run' => $draft->run, 'least' => self::LEAST,
+            'ulid' => $draft->ulid, 'run' => $draft->run, 'print' => self::printOf($read), 'least' => self::LEAST,
             'average' => $scores === [] ? null : round(array_sum($scores) / count($scores), 1),
             'low' => count(array_filter($scores, static fn (int $score): bool => $score < self::LEAST)),
             'criteria' => $criteria, 'lines' => $lines,
@@ -238,25 +239,33 @@ final readonly class AiDraftCheck
 
     /**
      * Start the fixes $keys, one of a check or those of `all`: one run, a job each. $most is the price the person was
-     * shown for them: a run that could cost more is not started (`price`).
+     * shown for them: a run that could cost more is not started (`price`). None starts while a row is written anew, or
+     * was stopped and may still come in (`one`). $print is that of the view the person looks at: over a draft that moved on
+     * since, in its run or in its text, nothing starts (`changed`).
      *
      * @param  array<array-key, mixed>  $keys  as the browser sends them
      * @param  mixed  $saw  `fixes.saw` of the view the person looks at, null when it had none
      * @return Answer
      */
-    public function start(User $user, string $ulid, array $keys, int $most, mixed $saw = null): array
+    public function start(User $user, string $ulid, array $keys, int $most, string $print, mixed $saw = null): array
     {
         $read = $this->read($user, $ulid);
         if (is_string($read)) {
             return self::no($read);
         }
         $draft = $read['draft'];
+        if ($draft->isLanding()) {
+            return self::no('one');
+        }
         $runs = $this->runs->overDraft($user, $draft);
         if (isset($runs[AiTextRun::EDIT]) && AiTextStatus::from($runs[AiTextRun::EDIT]['view']['status'])->isActive()) {
             return self::no('one');
         }
         if (($this->made($read, null, $runs[AiTextRun::EDIT] ?? null)[1]['to_apply'] ?? 0) > 0) {
             return self::no('unapplied');
+        }
+        if (! hash_equals(self::printOf($read), $print)) {
+            return self::no('changed');
         }
         $all = self::jobs($read, $this->findings($read, new AiDraftForm, $this->verdict($read, $runs[AiTextRun::CHECK] ?? null)));
         $jobs = array_filter($all, static fn (string $key): bool => in_array($key, $keys, true), ARRAY_FILTER_USE_KEY);
@@ -269,6 +278,16 @@ final readonly class AiDraftCheck
         $started = $this->runs->start($user, self::subject($draft), $read['source'], array_values($jobs), $saw, AiPostDrafts::stateOf($draft));
 
         return ['ok' => $started['ok'], 'code' => $started['code'], 'run' => $started['run']];
+    }
+
+    /**
+     * The draft as it was read: its run and every text a fix works on and is priced by.
+     *
+     * @param  Read  $read
+     */
+    private static function printOf(array $read): string
+    {
+        return md5((string) json_encode([$read['draft']->ulid, $read['draft']->run, $read['source']->toStorage()]));
     }
 
     /**
@@ -486,7 +505,7 @@ final readonly class AiDraftCheck
             $read['draft']->locale, $passages, trim($read['brief']->keyword) === '' ? null : $read['brief']->keyword, $read['brief']->words(),
             trim($form->seoTitle) !== '' ? $form->seoTitle : ($read['titles'][$form->title] ?? $read['titles'][0] ?? ''), self::description($read, $form),
             $address === '' ? null : $address, TextChecks::innerLinks($own, []), $read['material'],
-            max(0, $form->pictures) + TextChecks::pictures($passages), $form->coverDescription, self::sources($read['brief']),
+            $form->pictures + TextChecks::pictures($passages), $form->coverDescription, self::sources($read['brief']),
         ));
         $findings = array_values(array_filter($findings, static fn (CheckFinding $finding): bool => $finding->code !== CheckCode::SectionWithoutAnswer
             || ($read['outline']->rows[(int) $passages[(int) $finding->passage]->place] ?? null)?->isContent() !== false));
@@ -683,7 +702,8 @@ final readonly class AiDraftCheck
             return [[], null, []];
         }
         ['view' => $view, 'row' => $row] = $run;
-        $fixes = ['saw' => AiTextRuns::state($view), 'status' => $view['status'], 'error' => $view['error'], 'words_charged' => $view['words_charged'], 'to_apply' => 0, 'left' => []];
+        $fixes = ['saw' => AiTextRuns::state($view), 'status' => $view['status'], 'error' => $view['error'], 'words_charged' => $view['words_charged'],
+            'coming' => array_any($view['jobs'], static fn (array $job): bool => $job['coming']), 'to_apply' => 0, 'left' => []];
         if ($run['gone']) {
             return [[], [...$fixes, 'status' => '', 'error' => '', 'words_charged' => 0], []];
         }
