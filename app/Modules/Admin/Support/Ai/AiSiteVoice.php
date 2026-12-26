@@ -8,13 +8,21 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Shared\Ai\Content\FigureKind;
 use App\Modules\Shared\Ai\Content\PostFigures;
 use App\Modules\Shared\Ai\Content\PostText;
+use App\Modules\Shared\Ai\Writing\VoiceManner;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Str;
+use Throwable;
 
 /**
- * The website's own manner of writing: a few short notes for every post the AI writes, and whether they count
- * unless a person says otherwise for one post. One row of the website's settings (GROUP, KEY), `{on, notes, from,
- * made_at, made_by}`, written by SetWebsiteVoice and DeleteWebsiteVoice alone. The notes are free text a member who
+ * The website's own manner of writing: a few short notes for every post the AI writes, the choices AI once made from
+ * posts the website named (VoiceManner, never a word of theirs), and whether they count unless a person says
+ * otherwise for one post. One row of the website's settings (GROUP, KEY), written through
+ * Settings\WebsiteVoiceRow alone: `on`; `notes`, with when and by whom they were made (`made_at`, `made_by`);
+ * `from`, the ulids of the posts named; `learned` ({manner, posts, at}: the choices, from how many posts and when),
+ * absent until something was learned; `run`, the learning under way or the one that failed last, absent after one
+ * that ended well or was stopped. A row without the last two reads as before. The notes are free text a member who
  * may manage the settings wrote about their own website, held to what can be told for certain (note()) at the save
  * and again at every read. A name in a note is not looked for: it stays, as its writer meant it.
  *
@@ -32,19 +40,108 @@ final readonly class AiSiteVoice
 
     public const int NOTE_CHARS = 120;
 
+    /** The most posts to learn from, and the least words of one: below that no manner can be told. */
+    public const int SOURCES = 5;
+
+    public const int SOURCE_WORDS = 600;
+
+    /**
+     * How long after its start a learning is taken for one whose worker died: it then reads as failed and lands
+     * nothing. Longer than LearnSiteVoice waits for a turn and its one call lasts.
+     */
+    public const int RUN_SECONDS = 1800;
+
+    public const string LEARNING = 'learning';
+
+    public const string FAILED = 'failed';
+
     public function __construct(private SettingsRepository $settings) {}
 
     /**
-     * Whether the notes count, and the notes; null when the website has none.
+     * The row as it is stored, to be read with the methods below; null when there is none.
      *
-     * @return array{on: bool, notes: non-empty-list<string>}|null
+     * @return array<array-key, mixed>|null
      */
-    public function current(): ?array
+    public function stored(): ?array
     {
-        $stored = $this->settings->get(self::GROUP, self::KEY);
-        $notes = $stored === null ? [] : self::notes($stored);
+        return $this->settings->get(self::GROUP, self::KEY);
+    }
 
-        return $notes === [] ? null : ['on' => ($stored['on'] ?? null) === true, 'notes' => $notes];
+    /**
+     * Whether they count, the notes, and the learned choices a text in $language can follow; null when the website
+     * has neither.
+     *
+     * @return array{on: bool, notes: list<string>, manner: list<VoiceManner>}|null
+     */
+    public function current(string $language): ?array
+    {
+        $stored = $this->stored();
+        $notes = self::notes($stored);
+        $manner = VoiceManner::read(self::learned($stored)['manner'] ?? [], $language);
+
+        return $notes === [] && $manner === [] ? null : ['on' => ($stored['on'] ?? null) === true, 'notes' => $notes, 'manner' => $manner];
+    }
+
+    /**
+     * The ulids of the posts named in a stored value.
+     *
+     * @return list<string>
+     */
+    public static function sources(mixed $stored): array
+    {
+        return array_slice(array_values(array_unique(array_filter(Cast::arr(Cast::arr($stored)['from'] ?? null), Str::isUlid(...)))), 0, self::SOURCES);
+    }
+
+    /**
+     * What was learned, as stored: the codes of the choices, from how many posts and when; null: nothing yet.
+     *
+     * @return array{manner: non-empty-list<string>, posts: int, at: string}|null
+     */
+    public static function learned(mixed $stored): ?array
+    {
+        $learned = Cast::arr(Cast::arr($stored)['learned'] ?? null);
+        $manner = array_values(array_filter(Cast::arr($learned['manner'] ?? null), is_string(...)));
+
+        return $manner === [] ? null : ['manner' => $manner, 'posts' => Cast::int($learned['posts'] ?? null), 'at' => Cast::string($learned['at'] ?? null)];
+    }
+
+    /**
+     * The learning under way, or the one that failed last with its reason (`post`: the ulid of the post it is about);
+     * null: neither. `by`: the member who started it; `asked`: its one call was made or is being made.
+     *
+     * @return array{id: string, state: string, at: string, by: int, posts: list<string>, asked: bool, reason: string, post: string}|null
+     */
+    public static function run(mixed $stored): ?array
+    {
+        $run = Cast::arr(Cast::arr($stored)['run'] ?? null);
+        $id = Cast::string($run['id'] ?? null);
+        if ($id === '') {
+            return null;
+        }
+        $at = Cast::string($run['at'] ?? null);
+        $learning = ($run['state'] ?? null) === self::LEARNING;
+        $died = $learning && self::isPast($at);
+
+        return [
+            'id' => $id,
+            'state' => $learning && ! $died ? self::LEARNING : self::FAILED,
+            'at' => $at,
+            'by' => Cast::int($run['by'] ?? null),
+            'posts' => array_values(array_filter(Cast::arr($run['posts'] ?? null), is_string(...))),
+            'asked' => ($run['asked'] ?? null) === true,
+            'reason' => $died ? 'fault' : Cast::string($run['reason'] ?? null),
+            'post' => Cast::string($run['post'] ?? null),
+        ];
+    }
+
+    /** Whether a learning started at $at ran out of time; one whose start cannot be read did. */
+    private static function isPast(string $at): bool
+    {
+        try {
+            return $at === '' || CarbonImmutable::parse($at)->addSeconds(self::RUN_SECONDS)->isPast();
+        } catch (Throwable) {
+            return true;
+        }
     }
 
     /**

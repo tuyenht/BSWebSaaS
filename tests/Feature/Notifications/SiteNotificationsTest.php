@@ -208,6 +208,42 @@ it('adds the kind of a member asking for a larger plan, and refuses to roll back
         ->and(fn () => $insert('member.upgrade_requested'))->not->toThrow(QueryException::class);
 });
 
+it('adds the kind of a website\'s manner learned beside the ones before it, and refuses to roll back while notices of it exist', function (): void {
+    /** @var Migration $migration */
+    $migration = require database_path('migrations/2203_01_01_000000_add_ai_voice_learned_notification_kind.php');
+    $user = User::factory()->create();
+    $insert = fn (string $kind) => DB::connection('pgsql_admin')->table('site_notifications')->insert([
+        'ulid' => (string) str()->ulid(), 'site_id' => 1, 'user_id' => $user->id, 'kind' => $kind, 'data' => '{}',
+    ]);
+    $insert('system.ai_voice_learned');
+    $insert('system.ai_topup_done');
+
+    $original = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_admin');
+    try {
+        expect(fn () => $migration->down())->toThrow(RuntimeException::class, '1 notices of the kind');
+        $kindsAfterRefusal = DB::table('site_notifications')->orderBy('kind')->pluck('kind')->all();
+
+        DB::table('site_notifications')->where('kind', 'system.ai_voice_learned')->delete();
+        $migration->down();
+        $listAfterDown = (string) DB::scalar("select pg_get_constraintdef(oid) from pg_constraint where conname = 'site_notifications_kind_check'");
+        $migration->up();
+        $migration->up();   // re-runnable after a mid-run failure
+        $listAfterUp = (string) DB::scalar("select pg_get_constraintdef(oid) from pg_constraint where conname = 'site_notifications_kind_check'");
+    } finally {
+        latestNotificationKinds();
+        DB::setDefaultConnection($original);
+    }
+
+    expect($kindsAfterRefusal)->toBe(['system.ai_topup_done', 'system.ai_voice_learned'])
+        ->and($listAfterDown)->not->toContain('system.ai_voice_learned')->toContain("'system.ai_topup_done'")
+        ->and(fn () => $insert('system.ai_voice_learned'))->not->toThrow(QueryException::class);
+    // no kind the registry can send is refused
+    foreach (array_keys(NotificationKinds::all()) as $kind) {
+        expect($listAfterUp)->toContain("'{$kind}'");
+    }
+});
+
 /**
  * The kind CHECK as the newest migration leaves it: a test that replays an older one must not leave
  * the shared database refusing kinds added since.
@@ -215,7 +251,7 @@ it('adds the kind of a member asking for a larger plan, and refuses to roll back
 function latestNotificationKinds(): void
 {
     /** @var Migration $latest */
-    $latest = require database_path('migrations/2200_01_01_000100_add_ai_topup_notification_kinds.php');
+    $latest = require database_path('migrations/2203_01_01_000000_add_ai_voice_learned_notification_kind.php');
     $latest->up();
 }
 

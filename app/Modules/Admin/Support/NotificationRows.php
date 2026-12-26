@@ -111,6 +111,7 @@ final class NotificationRows
             'member.upgrade_requested' => ['ri-vip-crown-2', 'info'],
             'member.role_changed' => ['ri-shield-user', 'info'],
             'system.ai_topup_done' => ['ri-customer-service-2', 'ok'],
+            'system.ai_voice_learned' => $sentence === 'failed' ? ['ri-quill-pen', 'warn'] : ['ri-quill-pen', 'ok'],
             'ai.topup_requested' => ['ri-customer-service-2', 'warn'],
             'promotion.submitted' => ['ri-coupon-3', 'warn'],
             'promotion.approved' => ['ri-checkbox-circle-line', 'ok'],

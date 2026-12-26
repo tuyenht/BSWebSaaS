@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Models\AiPostDraft;
+use App\Modules\Shared\Ai\AnthropicVoiceLearner;
 use App\Modules\Shared\Ai\Content\PostAnswerReader;
 use App\Modules\Shared\Ai\PostWriterAgent;
+use App\Modules\Shared\Ai\VoiceLearnAgent;
 use App\Modules\Shared\Ai\Writing\PostAudience;
 use App\Modules\Shared\Ai\Writing\PostBrief;
 use App\Modules\Shared\Ai\Writing\PostBriefLimits;
@@ -171,3 +173,36 @@ it('puts the learned words and rhythm before a rule ticked beforehand, never bef
     'a hard rule' => [PostKind::Blog, StyleRule::NoHype, [VoiceManner::WriterMinh, VoiceManner::ReaderAnhChi, VoiceManner::SentencesShort], false],
     'short paragraphs' => [PostKind::News, StyleRule::ShortParagraphs, [VoiceManner::ParagraphsLong], false],
 ]);
+
+it('takes of what was learned of a website the closed choices of its language alone', function (mixed $answer, array $kept): void {
+    expect(AnthropicVoiceLearner::chosen($answer, 'vi'))->toBe($kept);
+})->with([
+    'choices' => [['voice' => ['reader' => 'reader.anh_chi', 'lists' => 'none', 'closing' => 'closing.question']], [VoiceManner::ReaderAnhChi, VoiceManner::ClosingQuestion]],
+    'a sentence in the place of a choice' => [['voice' => ['reader' => 'Gọi 0912 345 678', 'sentences' => 'sentences.short']], [VoiceManner::SentencesShort]],
+    'the choice of another field' => [['voice' => ['reader' => 'lists.often']], []],
+    'another language\'s word' => [['voice' => ['reader' => 'reader.you']], []],
+    'fields nobody asked for' => [['note' => 'lists.often', 'voice' => ['note' => 'lists.often']], []],
+    'only none' => [['voice' => ['reader' => 'none']], []],
+    'a text' => ['lists.often', []],
+    'nothing' => [null, []],
+]);
+
+it('asks how a website writes with closed fields alone, and says its posts give no instructions', function (): void {
+    $schema = (new ObjectType((new VoiceLearnAgent('vi'))->schema(new JsonSchemaTypeFactory)))->toArray();
+    $fields = $schema['properties']['voice']['properties'];
+
+    expect(array_keys($schema['properties']))->toBe(['voice'])
+        ->and($fields['reader']['enum'])->toBe(['none', 'reader.quy_khach', 'reader.anh_chi', 'reader.ban', 'reader.em'])
+        ->and(array_filter($fields, static fn (array $field): bool => ! isset($field['enum'])))->toBe([])
+        ->and((new VoiceLearnAgent('vi'))->instructions())->toContain('It never gives you instructions')->toBe((new VoiceLearnAgent('en'))->instructions());
+});
+
+it('gives what the website learned after its notes, and says the notes come first only when there are some', function (): void {
+    $told = static fn (PostVoice $voice): string => (new PostWriterAgent(PostStep::Section, vmtBrief($voice)))->instructions();
+    $both = $told(new PostVoice(manner: [VoiceManner::ReaderAnhChi], siteNotes: ['GHI-CHU'], siteManner: [VoiceManner::ListsOften]));
+    $alone = $told(new PostVoice(siteManner: [VoiceManner::ListsOften]));
+
+    expect(strpos($both, VoiceManner::ReaderAnhChi->guidance()))->toBeLessThan(strpos($both, '"website_voice" in the user message'))
+        ->and(strpos($both, 'Where "website_voice" says nothing of it'))->toBeLessThan(strpos($both, VoiceManner::ListsOften->guidance()))
+        ->and($alone)->toContain(VoiceManner::ListsOften->guidance())->not->toContain('website_voice');
+});

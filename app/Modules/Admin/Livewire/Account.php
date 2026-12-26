@@ -139,6 +139,7 @@ final class Account extends Component
         'security.domain_taken_over' => ['domains.manage'],
         'system.storage_near_limit' => ['settings.manage', 'media.view'],
         'system.ai_topup_done' => ['settings.manage', 'billing.manage'],
+        'system.ai_voice_learned' => ['settings.manage'],
         'system.domain_problem' => ['domains.manage'],
         'member.access_requested' => ['users.manage'],
         'member.upgrade_requested' => ['billing.manage'],

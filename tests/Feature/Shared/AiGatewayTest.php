@@ -33,9 +33,9 @@ it('names every job with the capability its model needs and the book it is count
         ->and(AiTask::Research->capability())->toBe('web_search')
         ->and(AiTask::ImageGenerate->capability())->toBe('image_gen')
         ->and(AiTask::ImageGenerate->book())->toBe('images')
-        // a check has no name of its own in the ledgers; every other job is recorded as itself
-        ->and(array_values(array_filter(AiTask::cases(), fn (AiTask $t): bool => $t->recordedAs() !== $t->value)))->toBe([AiTask::Check])
-        ->and(AiTask::Check->recordedAs())->toBe('rewrite')
+        // a check and the learning of a manner have no name of their own in the ledgers; every other job is recorded as itself
+        ->and(array_values(array_filter(AiTask::cases(), fn (AiTask $t): bool => $t->recordedAs() !== $t->value)))->toBe([AiTask::Check, AiTask::LearnVoice])
+        ->and([AiTask::Check->recordedAs(), AiTask::LearnVoice->recordedAs()])->toBe(['rewrite', 'write_post'])
         ->and(array_map(fn (AiTask $t): string => $t->book(), array_values(array_filter(AiTask::cases(), fn (AiTask $t): bool => $t !== AiTask::ImageGenerate))))
         ->each->toBe('words');
 });

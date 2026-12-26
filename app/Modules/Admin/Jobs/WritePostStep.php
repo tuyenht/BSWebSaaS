@@ -26,6 +26,7 @@ use App\Modules\Shared\Ai\Writing\PostStorageException;
 use App\Modules\Shared\Ai\Writing\PostVoice;
 use App\Modules\Shared\Ai\Writing\PostWriterException;
 use App\Modules\Shared\Ai\Writing\PostWriterFailure;
+use App\Modules\Shared\Ai\Writing\VoiceManner;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenOutline;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
@@ -202,12 +203,17 @@ final class WritePostStep implements ShouldQueue
         }
 
         // read again now: a post gone, off the website or closed to the person since the start is left out, and so are
-        // the website's notes once they are deleted. The posts go with the outline alone, the manner found in them after it.
+        // the website's own manner once it is deleted. The posts go with the outline alone, the manner found in them after it.
         $learns = $this->step === 'outline';
+        $samples = $learns && $brief->samples !== [] ? app(AiVoiceSamples::class)->texts($user, $brief->language, $brief->samples) : [];
+        $site = $brief->siteVoice ? app(AiSiteVoice::class)->current($brief->language) : null;
+        // the post's own samples come first: while they are being read, and then on every axis they settled
+        $settled = array_map(static fn (VoiceManner $choice): string => $choice->axis(), $manner);
         $voice = new PostVoice(
-            samples: $learns && $brief->samples !== [] ? app(AiVoiceSamples::class)->texts($user, $brief->language, $brief->samples) : [],
+            samples: $samples,
             manner: $learns ? [] : $manner,
-            siteNotes: $brief->siteVoice ? (app(AiSiteVoice::class)->current()['notes'] ?? []) : [],
+            siteNotes: $site['notes'] ?? [],
+            siteManner: $samples !== [] ? [] : array_values(array_filter($site['manner'] ?? [], static fn (VoiceManner $choice): bool => $learns || ! in_array($choice->axis(), $settled, true))),
         );
 
         return ['user' => $draft->user_id, 'units' => $units, 'limit' => $state['limit'], 'brief' => $brief->withVoice($voice), 'outline' => $outline, 'sections' => $sections];

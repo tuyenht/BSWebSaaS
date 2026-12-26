@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Support\Ai\AiSiteVoice;
+use Carbon\CarbonImmutable;
 
 /*
  * The website's stored notes are held to what a note may hold at every read, whatever wrote them: what can be told
@@ -69,4 +70,38 @@ it('keeps the notes on one line, up to the most there may be', function (): void
         ->and(AiSiteVoice::notes(['notes' => $many]))->toBe(array_slice($many, 0, AiSiteVoice::NOTES))
         ->and(AiSiteVoice::notes(['notes' => 'Câu ngắn.']))->toBe([])
         ->and(AiSiteVoice::notes(null))->toBe([]);
+});
+
+it('reads a row written before anything could be learned', function (): void {
+    $old = ['on' => true, 'notes' => ['Câu ngắn.'], 'from' => [], 'made_at' => null, 'made_by' => null];
+
+    expect([AiSiteVoice::sources($old), AiSiteVoice::learned($old), AiSiteVoice::run($old)])->toBe([[], null, null])
+        ->and([AiSiteVoice::sources(null), AiSiteVoice::learned(null), AiSiteVoice::run(null)])->toBe([[], null, null]);
+});
+
+it('takes of the stored sources names of posts alone, each once, up to the most there may be', function (): void {
+    $ulids = array_map(static fn (int $i): string => '01JZZZZZZZZZZZZZZZZZZZZZZ'.$i, range(1, 7));
+
+    expect(AiSiteVoice::sources(['from' => [$ulids[0], $ulids[0], 7, "' or 1=1", ...$ulids]]))->toBe(array_slice($ulids, 0, AiSiteVoice::SOURCES))
+        ->and(AiSiteVoice::sources(['from' => $ulids[0]]))->toBe([]);
+});
+
+it('reads a learning as failed once its time is over, or when it cannot tell', function (?string $at, string $state, string $reason): void {
+    CarbonImmutable::setTestNow('2026-05-01 12:00:00');
+    $run = AiSiteVoice::run(['run' => ['id' => 'R', 'state' => 'learning', 'at' => $at, 'by' => 7, 'posts' => ['A', 3]]]);
+    CarbonImmutable::setTestNow();
+
+    expect($run)->toMatchArray(['id' => 'R', 'state' => $state, 'reason' => $reason, 'by' => 7, 'posts' => ['A'], 'asked' => false]);
+})->with([
+    'just started' => ['2026-05-01T12:00:00+00:00', 'learning', ''],
+    'at its last second' => ['2026-05-01T11:30:00+00:00', 'learning', ''],
+    'over' => ['2026-05-01T11:29:59+00:00', 'failed', 'fault'],
+    'no start' => [null, 'failed', 'fault'],
+    'a start that is no time' => ['hôm qua', 'failed', 'fault'],
+]);
+
+it('takes no choices for learned when there are none', function (): void {
+    expect(AiSiteVoice::learned(['learned' => ['manner' => [], 'posts' => 2, 'at' => 'x']]))->toBeNull()
+        ->and(AiSiteVoice::learned(['learned' => 'lists.often']))->toBeNull()
+        ->and(AiSiteVoice::learned(['learned' => ['manner' => ['lists.often', 7], 'posts' => 2, 'at' => 'x']]))->toBe(['manner' => ['lists.often'], 'posts' => 2, 'at' => 'x']);
 });
