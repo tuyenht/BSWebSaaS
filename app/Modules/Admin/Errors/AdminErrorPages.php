@@ -767,7 +767,7 @@ final class AdminErrorPages
         return response()->view('admin::errors.page', [
             'page' => $page,
             'chrome' => $this->chrome($status, $e),
-            'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
+            'brandTokens' => AdminBrandColor::cssVariables(app(PlatformBrand::class)->color()),
         ], $status, $headers);
     }
 

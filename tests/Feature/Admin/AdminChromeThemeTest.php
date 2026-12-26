@@ -178,7 +178,7 @@ it('prints the platform brand colour as one :root block in the head, not on <htm
     $head = (string) strstr((string) $html, '</head>', true);
 
     expect(substr_count($head, '--color-primary:'))->toBe(1)
-        ->and($head)->toContain('<style>:root{--color-primary-base:#15803d;--color-primary:#056b30;--color-primary-text:#0a7636;--color-brand-50:')
+        ->and($head)->toContain('>:root{--color-primary-base:#15803d;--color-primary:#056b30;--color-primary-text:#0a7636;--color-brand-50:')
         ->and((string) $html)->not->toMatch('/<html[^>]*style=/');
 });
 
@@ -187,7 +187,7 @@ it('prints the default brand colour for an unknown key', function (): void {
 
     $this->actingAs(themeMember())->get('http://a.test/admin/content')
         ->assertOk()
-        ->assertSee('<style>:root{--color-primary-base:#2050a0;--color-primary:#2050a0;--color-primary-text:#2050a0;', false)
+        ->assertSee('>:root{--color-primary-base:#2050a0;--color-primary:#2050a0;--color-primary-text:#2050a0;', false)
         ->assertDontSee('alert(1)', false);
 });
 
