@@ -9,6 +9,7 @@ use App\Modules\Admin\Livewire\GeneralSettings;
 use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Admin\Livewire\LoginSecuritySettings;
 use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Admin\Livewire\Settings\AiVoice;
 use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\WebsiteAppearanceSettings;
 use App\Modules\Admin\Support\LoginTurnstile;
@@ -69,6 +70,20 @@ function sbAdmin(): User
     return $admin->fresh();
 }
 
+/** A website admin whose website may have AI write its posts, so «Văn phong thương hiệu» is there. */
+function sbVoiceAdmin(): User
+{
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'bs-ai.write_post.enabled' => true]);
+    aiWordsPlan(10_000);
+    DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'], ['value', 'updated_at'],
+    );
+    app()->forgetScopedInstances();
+
+    return sbAdmin();
+}
+
 /** A website admin whose platform opened Google and Facebook, so quick sign-in's switches show. */
 function sbSocialAdmin(): User
 {
@@ -117,8 +132,8 @@ function sbClean(string $html): bool
     return $stateClean;
 }
 
-it('shows exactly one bar on every settings section that saves, with the shared words', function (string $path): void {
-    $html = (string) $this->actingAs(sbAdmin())->get('http://a.test'.$path)->assertOk()
+it('shows exactly one bar on every settings section that saves, with the shared words', function (string $path, ?Closure $who = null): void {
+    $html = (string) $this->actingAs($who instanceof Closure ? $who() : sbAdmin())->get('http://a.test'.$path)->assertOk()
         ->assertSee('role="region" aria-label="Lưu thay đổi"', false)
         ->assertSee('Chưa có thay đổi')
         ->assertSee('Bỏ thay đổi')
@@ -136,6 +151,7 @@ it('shows exactly one bar on every settings section that saves, with the shared 
     'email' => ['/admin/settings/email'],
     'quick sign-in' => ['/admin/settings/social'],
     'catalog' => ['/admin/settings/catalog'],
+    'brand writing style' => ['/admin/settings/ai-voice', fn () => sbVoiceAdmin()],
     'floating contact' => ['/admin/settings/floating-contact'],
     'integrations' => ['/admin/settings/integrations'],
 ]);
@@ -161,6 +177,7 @@ it('turns the bar on after one change, and "Bỏ thay đổi" puts the saved val
     'email' => [EmailSettings::class, fn (Testable $lw) => $lw->set('fromName', 'Cửa hàng A'), 'fromName', ''],
     'quick sign-in' => [SocialSettings::class, fn (Testable $lw) => $lw->call('toggle', 'google')->call('confirmAsk'), 'on.google', true, fn () => sbSocialAdmin()],
     'catalog' => [CatalogSettings::class, fn (Testable $lw) => $lw->set('mode', 'commerce'), 'mode', 'brochure'],
+    'brand writing style' => [AiVoice::class, fn (Testable $lw) => $lw->call('toggle'), 'on', true, fn () => sbVoiceAdmin()],
     'floating contact' => [FloatingContactSettings::class, fn (Testable $lw) => $lw->call('toggleEnabled'), 'enabled', false],
     'integrations' => [IntegrationsSettings::class, fn (Testable $lw) => $lw->set('tokens.google', 'abcdefghijklmnopqrstuvwxyz'), 'tokens.google', ''],
     'login security' => [LoginSecuritySettings::class, fn (Testable $lw) => $lw->set('turnstileLogin', false), 'turnstileLogin', true, fn () => sbOperator()],
@@ -183,6 +200,7 @@ it('goes back to nothing to save once the change is saved', function (string $pa
     'email' => [EmailSettings::class, fn (Testable $lw) => $lw->set('fromName', 'Cửa hàng A')],
     'quick sign-in' => [SocialSettings::class, fn (Testable $lw) => $lw->call('toggle', 'google')->call('confirmAsk'), fn () => sbSocialAdmin()],
     'catalog' => [CatalogSettings::class, fn (Testable $lw) => $lw->set('mode', 'commerce')],
+    'brand writing style' => [AiVoice::class, fn (Testable $lw) => $lw->call('addNote', 'Câu ngắn.'), fn () => sbVoiceAdmin()],
     'login security' => [LoginSecuritySettings::class, fn (Testable $lw) => $lw->set('turnstileLogin', false), fn () => sbOperator()],
     'website appearance: "Có tìm kiếm"' => [WebsiteAppearanceSettings::class, fn (Testable $lw) => $lw->call('toggleSearch'), fn () => sbHeaderAdmin()],
 ]);
@@ -217,8 +235,8 @@ it('keeps the section\'s message above the bar, never over "Lưu"', function ():
         ->assertSee('bottom-[max(1rem,calc(var(--sb-h,0px)+0.5rem),env(safe-area-inset-bottom),var(--toast-over,0px))]', false);
 });
 
-it('still refuses the save and the discard once the settings permission is gone', function (string $page, string $action, bool $operator = false): void {
-    $admin = $operator ? sbOperator() : sbAdmin();
+it('still refuses the save and the discard once the settings permission is gone', function (string $page, string $action, bool $operator = false, bool $voice = false): void {
+    $admin = $operator ? sbOperator() : ($voice ? sbVoiceAdmin() : sbAdmin());
 
     sbOn($page, function () use ($admin, $page, $action, $operator): void {
         $lw = Livewire::actingAs($admin)->test($page);
@@ -242,6 +260,8 @@ it('still refuses the save and the discard once the settings permission is gone'
     'quick sign-in discard' => [SocialSettings::class, 'resetChanges'],
     'catalog save' => [CatalogSettings::class, 'save'],
     'catalog discard' => [CatalogSettings::class, 'resetChanges'],
+    'brand writing style save' => [AiVoice::class, 'save', false, true],
+    'brand writing style discard' => [AiVoice::class, 'resetChanges', false, true],
     'floating contact save' => [FloatingContactSettings::class, 'save'],
     'floating contact discard' => [FloatingContactSettings::class, 'resetChanges'],
     'login security save (no longer super admin)' => [LoginSecuritySettings::class, 'save', true],
@@ -311,6 +331,7 @@ it('answers the bar with true only when a section really saved', function (strin
     'email' => [EmailSettings::class, fn (Testable $lw) => $lw->set('fromName', 'Cửa hàng A')],
     'quick sign-in' => [SocialSettings::class, fn (Testable $lw) => $lw->call('toggle', 'google')->call('confirmAsk'), fn () => sbSocialAdmin()],
     'catalog' => [CatalogSettings::class, fn (Testable $lw) => $lw->set('mode', 'commerce')],
+    'brand writing style' => [AiVoice::class, fn (Testable $lw) => $lw->call('addNote', 'Câu ngắn.'), fn () => sbVoiceAdmin()],
     'floating contact' => [FloatingContactSettings::class, fn (Testable $lw) => $lw->call('toggleEnabled')],
     'integrations' => [IntegrationsSettings::class, fn (Testable $lw) => $lw->set('tokens.google', 'abcdefghijklmnopqrstuvwxyz')],
     'login security' => [LoginSecuritySettings::class, fn (Testable $lw) => $lw->set('turnstileLogin', false), fn () => sbOperator()],

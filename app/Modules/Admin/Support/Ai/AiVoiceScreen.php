@@ -18,11 +18,13 @@ use Illuminate\Support\Facades\Gate;
  * What the settings screen of the website's manner of writing reads: how it stands, its source posts, the posts to
  * choose from, and the sentences of every code. It changes nothing: SetWebsiteVoice, LearnWebsiteVoice,
  * StopWebsiteVoiceLearning and DeleteWebsiteVoice do. Titles are raw text, to be escaped on output; no number of the
- * database is given. A source the member can no longer open is listed without its title and its words.
+ * database is given. A source that can no longer be learned from says why, with its title only for a member who sees
+ * that post in the admin (AiVoiceSamples::gone()).
  *
  * @phpstan-import-type Post from AiVoiceSamples
+ * @phpstan-import-type Gone from AiVoiceSamples
  *
- * @phpstan-type Source array{ulid: string, title: string, words: int, day: string, usable: bool, long: bool}
+ * @phpstan-type Source array{ulid: string, title: string, words: int, day: string, usable: bool, long: bool, gone: ''|'taken_off'|'deleted'|'closed'}
  * @phpstan-type State array{state: 'none'|'on'|'off'|'learning'|'failed', on: bool, notes: list<string>, sources: list<Source>, run: string, posts: int, reason: string, post: string, learned: array{posts: int, day: string}|null, left: int, message: string}
  * @phpstan-type Found array{posts: list<array{ulid: string, title: string, words: int, day: string, long: bool, chosen: bool}>, more: bool}
  */
@@ -57,7 +59,7 @@ final readonly class AiVoiceScreen
             'state' => $state,
             'on' => $on,
             'notes' => $notes,
-            'sources' => array_map(fn (string $ulid): array => $this->source($ulid, $open[$ulid] ?? null), $ulids),
+            'sources' => $this->rows($user, $ulids, $open),
             'run' => $run['id'] ?? '',
             'posts' => count($run['posts'] ?? []),
             'reason' => $run['reason'] ?? '',
@@ -81,20 +83,36 @@ final readonly class AiVoiceScreen
                 $kept ? self::text($on ? 'kept' : 'kept_off') : '',
             ])),
             'off' => self::text('off'),
-            'on' => $learned === null ? self::text('by_notes', ['n' => count($notes)]) : self::text('learned', ['n' => $learned['posts'], 'day' => $view['learned']['day'] ?? '']),
+            'on' => $learned === null ? self::text('by_notes', ['n' => count($notes)]) : self::text($view['left'] > 0 ? 'learned' : 'learned_day_used', [
+                'n' => $learned['posts'], 'day' => $view['learned']['day'] ?? '', 'used' => self::sentence('day_used'),
+            ]),
         }];
     }
 
     /**
+     * How the posts a form names stand, saved or not, in their order: AiSiteVoice::SOURCES at most.
+     *
+     * @param  list<string>  $ulids
+     * @return list<Source>
+     */
+    public function sources(array $ulids): array
+    {
+        $user = self::manager();
+        $ulids = array_slice($ulids, 0, AiSiteVoice::SOURCES);
+
+        return $this->rows($user, $ulids, $ulids === [] ? [] : $this->samples->posts($user, $this->locales->default(), $ulids));
+    }
+
+    /**
      * The posts to choose sources from: AiVoiceSamples::FOUND at most, newest first, and whether more fit; those past
-     * it are found by their title. One too short is listed, `long` false: it cannot be chosen.
+     * it are found by their title, or by going on after the last one shown ($after, its ulid). One too short is listed, `long` false: it cannot be chosen.
      *
      * @param  array<array-key, mixed>  $chosen  the ulids chosen on the screen
      * @return Found
      */
-    public function posts(string $query = '', array $chosen = []): array
+    public function posts(string $query = '', array $chosen = [], string $after = ''): array
     {
-        $found = $this->samples->search(self::manager(), $this->locales->default(), mb_substr($query, 0, 200));
+        $found = $this->samples->search(self::manager(), $this->locales->default(), mb_substr($query, 0, 200), $after);
 
         return ['posts' => array_map(fn (array $post): array => [
             'ulid' => $post['ulid'], 'title' => $post['title'], 'words' => $post['words'], 'day' => $this->day($post['at']),
@@ -125,14 +143,28 @@ final readonly class AiVoiceScreen
     }
 
     /**
+     * @param  list<string>  $ulids
+     * @param  array<string, Post>  $open  those that can be learned from now
+     * @return list<Source>
+     */
+    private function rows(User $user, array $ulids, array $open): array
+    {
+        $gone = $this->samples->gone($user, $this->locales->default(), array_values(array_diff($ulids, array_keys($open))));
+
+        return array_map(fn (string $ulid): array => $this->source($ulid, $open[$ulid] ?? null, $gone[$ulid] ?? null), $ulids);
+    }
+
+    /**
      * @param  Post|null  $post
+     * @param  Gone|null  $gone
      * @return Source
      */
-    private function source(string $ulid, ?array $post): array
+    private function source(string $ulid, ?array $post, ?array $gone): array
     {
         $words = $post['words'] ?? 0;
 
-        return ['ulid' => $ulid, 'title' => $post['title'] ?? '', 'words' => $words, 'day' => $this->day($post['at'] ?? ''), 'usable' => $post !== null, 'long' => $words >= AiSiteVoice::SOURCE_WORDS];
+        return ['ulid' => $ulid, 'title' => $post['title'] ?? $gone['title'] ?? '', 'words' => $words, 'day' => $this->day($post['at'] ?? ''), 'usable' => $post !== null, 'long' => $words >= AiSiteVoice::SOURCE_WORDS,
+            'gone' => $post === null ? ($gone['reason'] ?? 'deleted') : ''];
     }
 
     /** A stored time as the day it fell on for the website, '' for none. */
