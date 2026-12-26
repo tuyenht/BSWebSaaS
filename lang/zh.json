@@ -1265,6 +1265,7 @@
     "admin.look_compact_hint": "紧凑：只显示图标。",
     "admin.look_done": "完成",
     "admin.look_reset_all": "恢复默认（全部选项）",
+    "admin.look_reset_failed": "未能恢复默认。请检查网络后重试；如果仍然不行，请刷新页面。",
     "admin.look_side_note": "只有“竖排”和“两栏”菜单才有侧边栏。",
     "admin.look_topbar": "顶部栏颜色",
     "admin.look_topbar_auto": "自动：手机上深色，电脑上浅色。",

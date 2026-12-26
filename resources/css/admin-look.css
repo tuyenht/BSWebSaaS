@@ -71,6 +71,15 @@
     border-top: 1px solid var(--color-border);
 }
 
+.cz-fail {
+    flex-shrink: 0;
+    padding-inline: 20px;
+}
+
+.cz-fail > .cz-note {
+    margin-bottom: 12px;
+}
+
 .cz-title {
     margin: 0;
     font-size: calc(1rem + var(--user-text-boost));
