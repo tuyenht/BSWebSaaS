@@ -188,6 +188,23 @@ for (const [how, failure] of Object.entries(FAILURES)) {
     }
 }
 
+test('a request that hangs is given up: every one carries a time limit', async () => {
+    const store = page({ own: { text_size: 'xl' } });
+    const usual = globalThis.fetch;
+    const limits = [];
+    const watched = (...request) => {
+        limits.push(request[1].signal instanceof AbortSignal);
+        return usual(...request);
+    };
+    await failing([watched, watched, watched], async () => {
+        store.set('text_size', 'xxl');
+        store.resetTextSize();
+        store.reset();
+        await done(store);
+    });
+    assert.deepEqual(limits, [true, true, true]);
+});
+
 test('of two resets pressed one after the other the last one decides', async () => {
     const store = page({ own: { text_size: 'xl' } });
     await failing([FAILURES['no network']], async () => {

@@ -298,7 +298,8 @@ it('draws the four text sizes and the looks as cards in the panel, telling it th
         ->toContain('aria-describedby="ct-fs-h"', 'aria-label="'.e(__('admin.look_reset_all')).'"')
         // a reset the server did not take says so in the panel, in a region that is read out
         ->toMatch('/role="alert"[^>]*>\s*<template x-if="\$store\.adminTheme\.resetFailed">/')
-        ->toContain(e(__('admin.look_reset_failed')))
+        // closing the panel takes it away; opening does not, so a reset that failed after the panel was closed is still told
+        ->toContain(e(__('admin.look_reset_failed')), '(open) => { if (! open) $store.adminTheme.resetFailed = false }')
         // the account menu names a size other than the usual one, never whose choice it is
         ->and(Str::betweenFirst($html, 'data-look-meta', '</span>'))->toContain('state.text_size')->not->toContain('ownTextSize');
 
