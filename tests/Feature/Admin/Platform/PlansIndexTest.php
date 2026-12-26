@@ -665,6 +665,7 @@ it('says that a limit is not limited instead of the number that stands for it', 
     $max = FeatureRegistry::LIMIT_MAX;
     expect(PlanFeatureText::value('site.pages_max', $max))->toBe('Không giới hạn')
         ->and(PlanFeatureText::value('trial.ads_after_days', $max))->toBe('Không bao giờ')
+        ->and(PlanFeatureText::value('locales.max', $max + 2))->toBe('Không giới hạn')                     // a sum of the plan's and what was given
         ->and(PlanFeatureText::value('site.pages_max', $max - 1))->toBe('999.999.998')
         ->and(PlanFeatureText::sees('sites.max', $max))->toBe(PlanFeatureText::name('sites.max').': Không giới hạn')
         ->and(PlanFeatureText::short('sites.max', $max))->toBe(PlanFeatureText::name('sites.max').': Không giới hạn')

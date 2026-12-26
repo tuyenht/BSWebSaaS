@@ -565,10 +565,10 @@ it('tells every kind of change in a plain sentence, the website by its name then
     khInOrder($page->html(), array_map(e(...), [
         'Mở lại khách hàng', 'Lê Hoàng Nam',
         'Tạm ngưng khách hàng — Quá hạn thanh toán 45 ngày', 'Lê Hoàng Nam',
-        'Bỏ ghi đè "Số ngôn ngữ tối đa" của An Vinh, theo lại gói', 'Trần Thu Hà',
+        'Bỏ ghi đè "Số ngôn ngữ" của An Vinh, theo lại gói', 'Trần Thu Hà',
         'Ghi đè "Nhóm quyền tùy chỉnh" của An Vinh: '.__('admin.customers_value_yes'), 'Trần Thu Hà',
-        'Ghi đè "Dung lượng media (MB)" của An Vinh: '.__('admin.customers_value_mb', ['n' => '2.000']), 'Trần Thu Hà',
-        'Ghi đè "Số ngôn ngữ tối đa" của An Vinh: 5 — Khách cần thêm tiếng Hàn', 'Trần Thu Hà',
+        'Ghi đè "Dung lượng lưu trữ" của An Vinh: '.__('admin.customers_value_mb', ['n' => '2.000']), 'Trần Thu Hà',
+        'Ghi đè "Số ngôn ngữ" của An Vinh: 5 — Khách cần thêm tiếng Hàn', 'Trần Thu Hà',
         'Tạo website An Vinh Tuyển dụng', 'Hệ thống',
         'Tạo khách hàng, chưa có gói', 'Hệ thống',
         'Tạo khách hàng, gói Cơ bản', 'Hệ thống',

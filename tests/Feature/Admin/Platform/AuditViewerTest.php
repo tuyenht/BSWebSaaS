@@ -411,7 +411,7 @@ it('names a plan feature by its name, never its key, and keeps at most 50 choice
         ->assertSee('Số ngôn ngữ');
     expect($page->viewData('rows'))->toHaveCount(1);
 
-    // and so does the registry's name, still shown on a customer's own page
+    // and so does the registry's name, which staff read on these screens before
     expect($page->set('q', 'Số ngôn ngữ tối đa')->viewData('rows'))->toHaveCount(1);
 });
 

@@ -370,9 +370,16 @@ it('refuses a hand value for the languages bought: only what the customer pays f
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'locales.extra', 'value' => 1, 'reason' => 'Gói website khách đã mua']));
 
     // so both buttons of that row are locked, and say why when pressed; the row of what is given stays open
-    $html = html_entity_decode(Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->html(), ENT_QUOTES);
-    $start = (int) strpos($html, 'wire:key="sf-locales.extra"');
-    $row = substr($html, $start, (int) strpos($html, 'wire:key="sf-', $start + 10) - $start);
+    $tab = fn (User $as): string => html_entity_decode(Livewire::actingAs($as)->test(Features::class, ['ulid' => $this->ulid])->html(), ENT_QUOTES);
+    $rowOf = function (string $html): string {
+        $start = (int) strpos($html, 'wire:key="sf-locales.extra"');
+
+        return substr($html, $start, (int) strpos($html, 'wire:key="sf-', $start + 10) - $start);
+    };
+    $html = $tab($staff);
+    $row = $rowOf($html);
+    // whoever may not set the other rows either is told the same of this one: no role may
+    expect($rowOf($tab(sftStaff('support'))))->toContain((string) Js::from(__('admin.psites.feat_err_bought_only')));
     expect(substr_count($row, 'aria-disabled="true"'))->toBe(2)
         ->and($row)->not->toContain('wire:click=')
         ->and(substr_count($row, (string) Js::from(__('admin.psites.feat_err_bought_only'))))->toBe(2)
