@@ -7,6 +7,8 @@ namespace App\Modules\Provisioning\Support;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Actions\ReopenPaidSites;
+use App\Modules\Billing\Actions\ResumeIdleSite;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Cms\Actions\Menus\SaveMenu;
@@ -62,8 +64,8 @@ use RuntimeException;
  *  - an address: one outside every website of the customer and the media libraries, or a path the new website has;
  *  - a category: made there, empty, with the ones above it; one with the same slug is used as it is;
  *  - the contact page: the new website's own. Any other page, post or product stays behind.
- * An item left behind gives its children to its parent, as narrowly shown as it was itself. One deeper than any
- * area showing the menu draws is on no page of the source: it is not read.
+ * An item left behind gives its children to its parent, as narrowly shown as it was itself. One deeper than
+ * every area showing the menu is made for stays behind, with what is under it.
  *
  * @phpstan-import-type Options from WebsiteLook
  * @phpstan-import-type To from WebsiteLookItem
@@ -151,12 +153,21 @@ final readonly class CopyWebsiteLook
             }
         }
 
+        // an area with nothing of its own shows the menu of the one it can follow
+        $silent = [];
+        foreach (array_diff(MenuAreas::keys(), array_merge(...array_values($areas)), array_keys($follows)) as $area) {
+            $shows = MenuAreas::canSame($area);
+            if ($shows !== null) {
+                $silent[$area] = $shows;
+            }
+        }
+
         $contact = self::contactPage();
         $menus = [];
         $wanted = [];
         $names = $areas === [] ? collect() : Menu::query()->whereKey(array_keys($areas))->pluck('name', 'id');
         foreach ($areas as $menuId => $regions) {
-            $depth = self::depth([...$regions, ...array_keys(array_intersect($follows, $regions))]);
+            $depth = self::depth([...$regions, ...array_keys(array_intersect($follows + $silent, $regions))]);
             $items = MenuItem::query()->where('menu_id', $menuId)->orderBy('position')->orderBy('id')->limit(MenuRules::ITEMS_MAX)
                 ->with(['translations' => static fn ($query) => $query->where('locale', $locale)])
                 ->get(['id', 'site_id', 'parent_id', 'link_type', 'routable_type', 'routable_id', 'url', 'dynamic_key', 'meta']);
@@ -175,7 +186,7 @@ final readonly class CopyWebsiteLook
     }
 
     /**
-     * The levels drawn by the one of $areas that draws the most.
+     * The levels of the one of $areas that is made for the most.
      *
      * @param  non-empty-list<string>  $areas
      */
@@ -448,16 +459,17 @@ final readonly class CopyWebsiteLook
     }
 
     /**
-     * Whether paused website $target was never open: its newest pause on record is the one put on it in place of
-     * opening it. A pause of an open website is a later row, of another kind or without that `via`. (audit_logs
-     * has no row security: the website is a condition here.)
+     * Whether paused website $target was never open: the newest pause or opening on record is the pause put on it
+     * in place of opening it. An opening, and a pause of an open website, is a later row, of another kind or
+     * without that `via`. (audit_logs has no row security: the website is a condition here.)
      */
     private static function neverOpened(int $target): bool
     {
-        $pause = AuditLog::query()->where('site_id', $target)->whereIn('action', [TrialSiteGuard::AUDIT, PauseIdleTrialSites::AUDIT])
+        $last = AuditLog::query()->where('site_id', $target)
+            ->whereIn('action', [TrialSiteGuard::AUDIT, PauseIdleTrialSites::AUDIT, ResumeIdleSite::AUDIT, ReopenPaidSites::AUDIT])
             ->orderByDesc('created_at')->orderByDesc('id')->first(['action', 'meta']);
 
-        return $pause !== null && $pause->action === TrialSiteGuard::AUDIT && ($pause->meta['via'] ?? null) === PaidWebsites::PAUSED_VIA;
+        return $last !== null && $last->action === TrialSiteGuard::AUDIT && ($last->meta['via'] ?? null) === PaidWebsites::PAUSED_VIA;
     }
 
     /** @param  array<string, mixed>  $value  what goes over the keys the new website has */

@@ -2,7 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Actions\ReopenPaidSites;
+use App\Modules\Billing\Actions\ResumeIdleSite;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
@@ -263,8 +267,9 @@ it('keeps no more levels than the areas that show the menu draw', function (): v
         $tree = [[$n, cwlUrl('https://doi-tac.example/'.$n), $tree]];
     }
     cwlMenu(['primary'], $tree);
+    cwlMenu(['handheld'], [['Riêng', cwlUrl('https://dien-thoai.example/')]]);
     cwlCopy();
-    cwlIn($this->newSite, fn () => expect(MenuItem::query()->count())->toBe(3));
+    cwlIn($this->newSite, fn () => expect(MenuItem::query()->where('url', 'like', 'https://doi-tac.example/%')->count())->toBe(3));
 });
 
 it('leaves out an address on the host of the media libraries, however it is written', function (): void {
@@ -292,7 +297,8 @@ it('keeps the levels the deepest of the areas that show a menu draws', function 
     cwlIn($this->newSite, fn () => expect(MenuItem::query()->where('url', 'like', 'https://doi-tac.example/%')->count())->toBe($kept));
 })->with([
     'the footer alone' => [['footer'], null, 2],
-    'the header and the footer' => [['primary', 'footer'], null, 3],
+    'the header and the footer, the handheld panel showing the header\'s' => [['primary', 'footer'], null, 4],
+    'the header, and the handheld panel with nothing of its own' => [['primary'], null, 4],
     'the header, and the handheld panel that follows it' => [['primary'], 'handheld', 4],
 ]);
 
@@ -413,6 +419,14 @@ it('copies onto a website paused before it ever opened, not onto one paused afte
     $this->newSite = cwlTarget('chi-nhanh-2.platform.test');
     expect($pause('provisioning', ['via' => 'paid_website']))->toBeTrue()->and(cwlCopy())->toBeTrue()->and(cwlSetting('theme', 'tokens'))->toBe(['color-accent' => '#111111'])
         ->and(DB::table('sites')->where('id', $this->newSite)->value('status'))->toBe('paused');
+
+    // it opened, by itself or once paid, or was paused for being idle: the status alone says nothing of it
+    foreach ([PauseIdleTrialSites::AUDIT, ResumeIdleSite::AUDIT, ReopenPaidSites::AUDIT] as $i => $action) {
+        $this->newSite = cwlTarget('chi-nhanh-mo-'.$i.'.platform.test');
+        expect($pause('provisioning', ['via' => 'paid_website']))->toBeTrue();
+        Audit::record($action, ['site_id' => $this->newSite]);
+        expect(cwlCopy())->toBeFalse($action)->and(cwlSetting('theme', 'tokens'))->toBeNull();
+    }
 
     // paused with no word of why
     $this->newSite = cwlTarget('chi-nhanh-3.platform.test');
