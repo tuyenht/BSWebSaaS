@@ -617,6 +617,15 @@ it('does not tell the words of an earlier run for a press that failed since', fu
         ->call('back')->call('back')->assertSeeHtml('data-nw-address-note'));
 });
 
+it('still tells which address goes on when the new price cannot be read after the run', function (): void {
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->call('press'));
+    app(PaidWebsiteRuns::class)->fail($page->get('run'), PaidWebsiteRefused::TOTAL_CHANGED);
+    $mend = nwBreak('billing_items');
+    nwIn(fn () => $page->call('look')->assertSet('refusal', PaidWebsiteRefused::ERROR)->assertSet('unfinished', true));
+    $mend();
+});
+
 it('notes the earlier address too when the run ended because another order waits', function (): void {
     $page = nwAtConfirm($this->owner);
     nwIn(fn () => $page->call('press'));

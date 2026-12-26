@@ -674,7 +674,8 @@ final class Create extends Component
             $this->companyKnown = ($stored['buyer_kind'] ?? null) === 'company';
         }
         $this->refuse($reason);
-        $this->unfinished = $reason === PaidWebsiteRefused::ERROR;
+        // also when it ended on another total and the new price cannot be read
+        $this->unfinished = $this->refusal === PaidWebsiteRefused::ERROR && $this->ran !== null;
     }
 
     /** Nothing payable was made, for $reason: what was entered stays, and the step where it can be put right opens. */
