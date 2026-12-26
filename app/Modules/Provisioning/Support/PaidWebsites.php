@@ -10,6 +10,7 @@ use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\PaidSitePlans;
 use App\Modules\Billing\Support\QuoteCatalog;
+use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Provisioning\Jobs\MakePaidWebsite;
@@ -59,6 +60,13 @@ use Throwable;
  * its free time does not start again. The look an earlier run of that website was asked for is still asked for
  * then, unless the press names another: it is no new ask, and is not refused when its source is gone since (the
  * run tells it). Any other website at that address is refused, the customer's own too.
+ *
+ * A press may ask for the free trial instead (PaidWebsite::$trial): the same gates, no price, no invoice details, no
+ * order. Its website is made as one still to be paid for, so it is on the free plan whatever its customer pays for
+ * elsewhere and a later press with a plan goes on with it; but it needs a real place under the limit, and its owner
+ * and customer have one trial (TrialSiteGuard::askedFor(), asked again where the website opens). A website that is
+ * there already is gone on with only when an unfinished run of a trial left it: never one that is paused once made,
+ * which its owner opens by signing in to it (ResumeIdleSite).
  */
 final readonly class PaidWebsites implements PaidWebsiteStarter
 {
@@ -77,6 +85,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         private PaidWebsitePrice $price,
         private SiteLimit $limit,
         private CustomerBilling $billing,
+        private TrialSiteGuard $guard,
     ) {}
 
     public function start(Authenticatable $actor, PaidWebsite $website): PaidWebsiteRun
@@ -102,13 +111,16 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         if ($name === '' || mb_strlen($name) > self::NAME_MAX || ! in_array($website->locale, Cast::arr(config('locales.content')), true)) {
             throw new PaidWebsiteRefused(PaidWebsiteRefused::DETAILS);
         }
-        $look = $website->lookFrom === '' ? null : CustomerWebsites::find($customer['id'], $website->lookFrom);
-        if ($website->lookFrom !== '' && $look === null) {
+        $names = ! in_array($website->lookFrom, ['', PaidWebsite::NO_LOOK], true);
+        $look = $names ? CustomerWebsites::find($customer['id'], $website->lookFrom) : null;
+        if ($names && $look === null) {
             throw new PaidWebsiteRefused(PaidWebsiteRefused::DETAILS);
         }
         $hostname = self::hostname($website->hostname);
-        $this->price->assertShown($website->planCode, $website->cycle, $website->shownVnd, $website->composition);
-        SaveBillingAccount::buyer($customer['ulid'], $website->buyer);
+        if (! $website->trial) {
+            $this->price->assertShown($website->planCode, $website->cycle, $website->shownVnd, $website->composition);
+            SaveBillingAccount::buyer($customer['ulid'], $website->buyer);
+        }
 
         $lock = Cache::lock('paid-website:press:'.$customer['ulid'], 15);
         try {
@@ -133,10 +145,46 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             return null;
         }
         try {
-            return $record['customer'] === $this->customer()['ulid'] ? PaidWebsiteRuns::told($record) : null;
+            $customer = $this->customer();
         } catch (PaidWebsiteRefused) {
             return null;
         }
+        if ($record['customer'] !== $customer['ulid']) {
+            return null;
+        }
+        $owns = $customer['owner'] !== null && $customer['owner'] === Cast::int($actor->getAuthIdentifier());
+        $told = PaidWebsiteRuns::told($record, $owns);
+        if (! $record['trial'] || $told->state !== PaidWebsiteRun::DONE) {
+            return $told;
+        }
+        $site = DB::table('sites')->where('ulid', $record['site'])->where('tenant_id', $customer['id'])->whereNull('deleted_at')->where('status', 'active')->first(['name']);
+        if (! $site instanceof stdClass) {
+            return null;
+        }
+
+        return new PaidWebsiteRun($told->ulid, $told->state, lookMissed: $told->lookMissed,
+            name: $owns ? Cast::string($site->name) : null, address: $owns ? $record['hostname'] : null);
+    }
+
+    public function trialRefusal(Authenticatable $actor): ?string
+    {
+        if (! $actor instanceof User || ! $this->current->hasId() || ! Gate::forUser($actor)->allows('pay', CustomerBilling::class)) {
+            return PaidWebsiteRefused::NOT_ALLOWED;
+        }
+        $customer = $this->customer();
+
+        return $customer['owner'] === Cast::int($actor->getKey()) ? $this->noTrial($customer['id'], null) : PaidWebsiteRefused::OWNER_ONLY;
+    }
+
+    /** The reason a website is told not to be a trial for, from the guard's verdict on it (null: it may be one). */
+    public static function trialReason(string $verdict): ?string
+    {
+        return match ($verdict) {
+            TrialSiteGuard::OPEN => null,
+            TrialSiteGuard::CLAIMED => PaidWebsiteRefused::TRIAL_USED,
+            TrialSiteGuard::OVER_LIMIT => PaidWebsiteRefused::OVER_LIMIT,
+            default => PaidWebsiteRefused::TRIAL_UNCHECKED,
+        };
     }
 
     public function waiting(Authenticatable $actor, ?string $order = null): ?PaidWebsiteOrder
@@ -194,13 +242,13 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     {
         $site = $this->unpaid($customer['id'], $hostname);
         $earlier = $site === null ? null : $this->runs->ofSite($site);
-        $lookFrom = $website->lookFrom;
-        if ($lookFrom === '' && $earlier !== null) {
+        $lookFrom = $website->lookFrom === PaidWebsite::NO_LOOK ? '' : $website->lookFrom;
+        if ($website->lookFrom === '' && $earlier !== null) {
             [$lookFrom, $look] = [$earlier['look_from'], $earlier['look']];
         }
         // a keyed digest: the invoice details never reach the record, and cannot be guessed from it
         $digest = static fn (string $lookFrom): string => hash_hmac('sha256', json_encode([$actor->getKey(), $name, $hostname, $website->locale, $website->planCode, $website->cycle,
-            $website->shownVnd, $website->buyer, ...($website->composition === [] ? [] : [$website->composition]), ...($lookFrom === '' ? [] : [$lookFrom])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
+            $website->shownVnd, $website->buyer, ...($website->composition === [] ? [] : [$website->composition]), ...($lookFrom === '' ? [] : [$lookFrom]), ...($website->trial ? ['trial'] : [])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
 
         $before = $this->runs->current($customer['ulid']);
         if ($before !== null) {
@@ -209,8 +257,12 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             if (PaidWebsiteRuns::underWay($before)) {
                 return $same ? PaidWebsiteRuns::told($before) : throw new PaidWebsiteRefused(PaidWebsiteRefused::RUNNING);
             }
-            // done, and its order stands: open, or paid
-            if ($same && $before['state'] === PaidWebsiteRun::DONE
+            // done, and its order stands: open, or paid; a trial, while its website is open
+            if ($same && $before['state'] === PaidWebsiteRun::DONE && $website->trial) {
+                if (DB::table('sites')->where('ulid', $before['site'])->whereNull('deleted_at')->value('status') === 'active') {
+                    return PaidWebsiteRuns::told($before);
+                }
+            } elseif ($same && $before['state'] === PaidWebsiteRun::DONE
                 && (self::isOpen($this->billing->waitingOrder($actor, $before['order'])) || self::paid($before['site']))) {
                 return PaidWebsiteRuns::told($before);
             }
@@ -220,6 +272,14 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             $waiting = $this->billing->waitingOrder($actor);
             if ($waiting === null || self::isOpen($waiting) || $waiting['site']['ulid'] !== $site) {
                 throw new PaidWebsiteRefused(PaidWebsiteRefused::WAITING);
+            }
+        }
+
+        if ($website->trial) {
+            $left = $site === null || $earlier === null ? null : $this->leftByTrial($earlier, $site);
+            $refused = $this->noTrial($customer['id'], $left);
+            if ($refused !== null || ($site !== null && $left === null)) {
+                throw new PaidWebsiteRefused($refused ?? PaidWebsiteRefused::ADDRESS_TAKEN);
             }
         }
 
@@ -253,9 +313,10 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             language: app()->getLocale(),
             composition: $website->composition,
             lookFrom: $lookFrom,
+            trial: $website->trial,
         );
         $ofSite = $this->runs->ofSite($site)['run'] ?? null;
-        $this->runs->start($run, $customer['ulid'], $site, $hostname, $digest($lookFrom), $lookFrom, $look, $earlier !== null && $earlier['look_from'] === $lookFrom && $earlier['look_missed']);
+        $this->runs->start($run, $customer['ulid'], $site, $hostname, $digest($lookFrom), $lookFrom, $look, $earlier !== null && $earlier['look_from'] === $lookFrom && $earlier['look_missed'], $website->trial);
         DB::afterRollBack(fn () => $this->runs->undo($customer['ulid'], $site, $run, $before['run'] ?? null, $ofSite));
         DB::afterCommit(function () use ($job): void {
             try {
@@ -270,6 +331,37 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         });
 
         return new PaidWebsiteRun($run, PaidWebsiteRun::WAITING);
+    }
+
+    /**
+     * Why a website of customer $customerId cannot be asked for as a trial now, or null: what cannot be read (a claim
+     * key set wrong) is no yes. In a savepoint: a failed read leaves the request's transaction usable.
+     */
+    private function noTrial(int $customerId, ?int $exceptSiteId): ?string
+    {
+        try {
+            return self::trialReason(DB::transaction(fn (): string => $this->guard->askedFor($customerId, $exceptSiteId)));
+        } catch (Throwable $e) {
+            report($e);
+
+            return PaidWebsiteRefused::TRIAL_UNCHECKED;
+        }
+    }
+
+    /**
+     * Website $ulid (its id) when run $earlier, of a trial and not told as done, left it unfinished: still being made,
+     * paused before its setup was done, or opened just before the run was lost.
+     *
+     * @param  array{trial: bool, unfinished: bool, state: string, ...}  $earlier
+     */
+    private function leftByTrial(array $earlier, string $ulid): ?int
+    {
+        $site = $earlier['trial'] && $earlier['state'] !== PaidWebsiteRun::DONE ? DB::table('sites')->where('ulid', $ulid)->first(['id', 'status']) : null;
+        if (! $site instanceof stdClass) {
+            return null;
+        }
+
+        return $site->status !== 'paused' || $earlier['unfinished'] ? Cast::int($site->id) : null;
     }
 
     /**

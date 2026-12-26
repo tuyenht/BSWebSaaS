@@ -60,6 +60,12 @@ final class PaidWebsiteRefused extends RuntimeException
     /** Payments cannot be taken now: no account receives the money, the gateway takes no order. */
     public const string UNAVAILABLE = 'unavailable';
 
+    /** A trial was asked for, and the customer or its owner has had one: one per person. */
+    public const string TRIAL_USED = 'trial_used';
+
+    /** A trial was asked for, and whether one was had already cannot be told now. */
+    public const string TRIAL_UNCHECKED = 'trial_unchecked';
+
     /** Something unexpected, tried again already: pressing again finishes it. */
     public const string ERROR = 'error';
 
@@ -67,7 +73,7 @@ final class PaidWebsiteRefused extends RuntimeException
     public const array REASONS = [
         self::SUPPORT_SESSION, self::NOT_ALLOWED, self::OWNER_ONLY, self::NO_OWNER, self::CHECKOUT_OFF, self::WAITING, self::OVER_LIMIT,
         self::RUNNING, self::DETAILS, self::ADDRESS_INVALID, self::ADDRESS_TAKEN, self::PLAN_NOT_ON_SALE, self::COMPOSITION,
-        self::TOTAL_CHANGED, self::BUYER, self::UNAVAILABLE, self::ERROR,
+        self::TOTAL_CHANGED, self::BUYER, self::UNAVAILABLE, self::TRIAL_USED, self::TRIAL_UNCHECKED, self::ERROR,
     ];
 
     public function __construct(public readonly string $reason, ?Throwable $previous = null)

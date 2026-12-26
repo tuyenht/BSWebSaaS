@@ -1029,6 +1029,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $newRun = new PaidWebsiteRun((string) Str::ulid(), $state ?? PaidWebsiteRun::WAITING, $newOrder->order, $state === PaidWebsiteRun::FAILED ? PaidWebsiteRefused::ERROR : null);
         $starter->allows('start')->andReturn($newRun);
         $starter->allows('run')->andReturn($newRun);
+        $starter->allows('trialRefusal')->andReturn(null);
         app()->instance(PaidWebsiteStarter::class, $starter);
         $drawn = app(Tenancy::class)->enter(1, function () use ($owner, $name, $state): Testable {
             $page = Livewire::actingAs($owner->fresh() ?? $owner)->test(NewWebsitePage::class)->set('name', 'Chi nhánh Đà Nẵng')->call('next');
@@ -1038,6 +1039,24 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
                 ->set('companyTax', '0101234567')->set('companyAddress', 'Số 1 Tràng Tiền, Hà Nội')->set('companyEmail', 'ketoan@baoson.test');
 
             return $state === null ? $page : $page->call('press');
+        });
+        $swapIn($name, 'new-website-1', 'admin.websites.create', $drawn);
+    }
+    // the free plan: picked, used up, confirmed, and its website made
+    foreach (['new-website-2-free' => null, 'new-website-2-free-used' => PaidWebsiteRefused::TRIAL_USED, 'new-website-3-free' => null, 'new-website-free-made' => null] as $name => $off) {
+        $starter = Mockery::mock(PaidWebsiteStarter::class);
+        $starter->allows('waiting')->andReturn(null);
+        $starter->allows('trialRefusal')->andReturn($off);
+        $newRun = new PaidWebsiteRun((string) Str::ulid(), PaidWebsiteRun::DONE, name: 'Chi nhánh Đà Nẵng', address: 'chi-nhanh-da-nang.'.config('tenancy.primary_base'));
+        $starter->allows('start')->andReturn($newRun);
+        $starter->allows('run')->andReturn($newRun);
+        app()->instance(PaidWebsiteStarter::class, $starter);
+        $drawn = app(Tenancy::class)->enter(1, function () use ($owner, $name, $off): Testable {
+            $page = Livewire::actingAs($owner->fresh() ?? $owner)->test(NewWebsitePage::class)->set('name', 'Chi nhánh Đà Nẵng')->call('next');
+            $page = $off === null ? $page->set('planCode', 'plan.free') : $page->assertSeeHtml('data-nw-off="trial_used"');
+            $page = str_starts_with($name, 'new-website-2') ? $page : $page->call('next')->assertSeeHtml('data-nw-free');
+
+            return $name === 'new-website-free-made' ? $page->call('press')->assertSeeHtml('data-nw-opened') : $page;
         });
         $swapIn($name, 'new-website-1', 'admin.websites.create', $drawn);
     }

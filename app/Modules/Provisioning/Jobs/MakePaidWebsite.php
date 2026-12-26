@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\Jobs;
 
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Exceptions\BillingAccountRefused;
@@ -71,6 +72,11 @@ use Throwable;
  * if it made one, and does nothing else; not even that while the customer's current run is under way for the
  * same code, which would find its website paused in the middle of its setup.
  *
+ * Asked for as the free trial (`trial`), it goes the same way without step 4: the trial is asked for (one per
+ * person, TrialSiteGuard::askedFor()) before anything is made and again, for this very website, where it opens. The
+ * run is done, with no order, only once its website is open; one that is paused, by this run or since, ends it as
+ * failed with the reason and is not opened here.
+ *
  * What no new try can change ends the run as failed with its reason; anything else is thrown and tried again
  * (3 tries), and failed() ends the run once the tries are spent. The invoice details are personal data: the
  * job is encrypted on the queue, and a database error while they are saved is thrown on without its values.
@@ -95,8 +101,11 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
     /** The ulid of the website whose look the new one gets, or ''. Not promoted, for the same reason. */
     public string $lookFrom = '';
 
+    /** It starts as the free trial, with no plan, price, invoice details or order. Not promoted, for the same reason. */
+    public bool $trial = false;
+
     /**
-     * @param  string  $planCode  '' with a composition
+     * @param  string  $planCode  '' with a composition or a trial
      * @param  array<string, mixed>  $buyer  as SaveBillingAccount takes it
      * @param  array<array-key, mixed>  $composition
      */
@@ -121,9 +130,11 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
         public readonly string $language = 'vi',
         array $composition = [],
         string $lookFrom = '',
+        bool $trial = false,
     ) {
         $this->composition = $composition;
         $this->lookFrom = $lookFrom;
+        $this->trial = $trial;
     }
 
     public function uniqueId(): string
@@ -161,7 +172,12 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
         try {
             [$owner, $customer] = $this->starter($checkout);
             $made = $this->website();
-            $order = $made === null || ! $made['whole'] ? null : $this->order($made['id'], $owner);
+            if ($this->trial && $made !== null && $made['whole'] && in_array($made['status'], ['active', 'paused'], true)) {
+                $this->endTrial($runs, $made);
+
+                return;
+            }
+            $order = $this->trial || $made === null || ! $made['whole'] ? null : $this->order($made['id'], $owner);
             if ($order !== null) {
                 $this->copyLook($runs, $owner, $customer['id']);
                 $runs->done($this->run, $order);
@@ -172,7 +188,14 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
                 // staff stopped it since the press: paying would not open it, so nothing is ordered, as at the press
                 throw new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_TAKEN);
             }
-            $price->assertShown($this->planCode, $this->cycle, $this->shownVnd, $this->composition);
+            if ($this->trial) {
+                $refused = PaidWebsites::trialReason($guard->askedFor($customer['id'], $made['id'] ?? null));
+                if ($refused !== null) {
+                    throw new PaidWebsiteRefused($refused);
+                }
+            } else {
+                $price->assertShown($this->planCode, $this->cycle, $this->shownVnd, $this->composition);
+            }
 
             if ($made === null || ! $made['whole']) {
                 if ($made !== null) {
@@ -185,6 +208,11 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
             $this->copyLook($runs, $owner, $customer['id']);
             if (! $this->settle($runs, $guard)) {
                 return;   // the run in its place opens it and orders for it
+            }
+            if ($this->trial) {
+                $this->endTrial($runs, $this->website());
+
+                return;
             }
 
             $runs->move($this->run, PaidWebsiteRun::ORDERING);
@@ -210,6 +238,35 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
         }
     }
 
+    /**
+     * Ends a trial's run by what became of its website: done while that is open, else failed with why it is not.
+     *
+     * @param  array{id: int, status: string, whole: bool}|null  $made
+     */
+    private function endTrial(PaidWebsiteRuns $runs, ?array $made, string $reason = PaidWebsiteRefused::ERROR): void
+    {
+        if ($made !== null && $made['whole'] && $made['status'] === 'active') {
+            $runs->done($this->run, null);
+
+            return;
+        }
+        $runs->fail($this->run, $made !== null && $made['whole'] && $made['status'] === 'paused' ? self::whyPaused($made['id']) : $reason,
+            unfinished: $made !== null && ! $made['whole']);
+    }
+
+    /** Why website $siteId is paused, by the last pause on record; any but a trial's refusal is a trial that was had. */
+    private static function whyPaused(int $siteId): string
+    {
+        $pause = AuditLog::query()->where('site_id', $siteId)->where('action', TrialSiteGuard::AUDIT)
+            ->orderByDesc('created_at')->orderByDesc('id')->first(['meta']);
+
+        return match ($pause->meta['reason'] ?? null) {
+            TrialSiteGuard::OVER_LIMIT => PaidWebsiteRefused::OVER_LIMIT,
+            TrialSiteGuard::UNCHECKED, 'not_judged' => PaidWebsiteRefused::TRIAL_UNCHECKED,
+            default => PaidWebsiteRefused::TRIAL_USED,
+        };
+    }
+
     /** Spent every try: ended with its order when one was opened after all. */
     public function failed(?Throwable $e): void
     {
@@ -223,6 +280,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
     private function end(PaidWebsiteRuns $runs, TrialSiteGuard $guard, string $reason): void
     {
         $order = null;
+        $made = null;
         try {
             try {
                 $this->settle($runs, $guard);
@@ -236,9 +294,9 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
             $made = $this->website();
             if ($made !== null && $made['whole'] && $this->lookFrom !== '') {
                 // it may end before it came to copying: what the website has is what is told
-                rescue(fn () => $runs->look($this->run, ! app(CopyWebsiteLook::class)->has($this->lookFrom, $made['id'])));
+                rescue(fn () => $runs->look($this->run, ! app(CopyWebsiteLook::class)->hasOne($made['id'])));
             }
-            $owner = User::query()->find($this->userId);
+            $owner = $this->trial ? null : User::query()->find($this->userId);
             if ($made !== null && $made['whole'] && $owner instanceof User) {
                 $order = $this->order($made['id'], $owner);
             }
@@ -248,6 +306,11 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
             report($failure);
         }
         if (! $runs->goesOn($this->run)) {
+            return;
+        }
+        if ($this->trial) {
+            $this->endTrial($runs, $made, $reason);
+
             return;
         }
         $order === null ? $runs->fail($this->run, $reason) : $runs->done($this->run, $order);
@@ -374,7 +437,8 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
         $looks = app(CopyWebsiteLook::class);
         $copied = false;
         try {
-            $copied = $looks->has($this->lookFrom, $made['id']) || $looks->handle($this->lookFrom, $made['id'], $customerId, $this->siteLocale, $owner->id);
+            // the look of another website it got before stands: nothing was missed
+            $copied = $looks->hasOne($made['id']) || $looks->handle($this->lookFrom, $made['id'], $customerId, $this->siteLocale, $owner->id);
         } catch (Throwable $e) {
             // without the error itself: a database error names the values it was given
             report(new RuntimeException('The look of a website could not be copied ('.$e::class.($e instanceof PDOException ? ', SQLSTATE '.Cast::string($e->errorInfo[0] ?? $e->getCode()) : '').').'));
@@ -400,8 +464,9 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
             return true;
         }
         ['id' => $siteId, 'whole' => $whole] = $made;
-        DB::transaction(static function () use ($guard, $siteId, $whole): void {
-            $verdict = $whole ? $guard->judge($siteId, 'provisioning') : null;
+        $asked = $this->trial;
+        DB::transaction(static function () use ($guard, $siteId, $whole, $asked): void {
+            $verdict = $whole ? $guard->judge($siteId, 'provisioning', $asked) : null;
             if ($verdict === null || $verdict['trial'] !== TrialSiteGuard::OPEN) {
                 $guard->pause($siteId, $verdict['trial'] ?? 'not_judged', ['via' => PaidWebsites::PAUSED_VIA], 'provisioning');
 

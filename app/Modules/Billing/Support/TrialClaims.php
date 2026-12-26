@@ -112,12 +112,15 @@ final class TrialClaims
         return ! $verified || $row !== null;
     }
 
-    /** Whether $value already has a verified claim, under any live key and normalisation. */
-    public function isClaimed(TrialClaimKind $kind, string $value): bool
+    /**
+     * Whether $value already has a verified claim, under any live key and normalisation. With $record false
+     * nothing is written: the check value of a key used for the first time is left for the next claim to store.
+     */
+    public function isClaimed(TrialClaimKind $kind, string $value, bool $record = true): bool
     {
         $forms = $this->forms($kind, $value);
 
-        return $this->verifiedUnder($kind, self::digests($kind, $forms, $this->keys(record: true)['keys']));
+        return $this->verifiedUnder($kind, self::digests($kind, $forms, $this->keys(record: $record)['keys']));
     }
 
     /**

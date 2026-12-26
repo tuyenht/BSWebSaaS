@@ -272,6 +272,18 @@ it('keeps no more levels than the areas that show the menu draw', function (): v
     cwlIn($this->newSite, fn () => expect(MenuItem::query()->where('url', 'like', 'https://doi-tac.example/%')->count())->toBe(3));
 });
 
+it('keeps the levels of the header under a handheld menu with nothing to show', function (bool $post, int $kept): void {
+    $tree = [['5', cwlUrl('https://doi-tac.example/5')]];
+    foreach (['4', '3', '2', '1'] as $n) {
+        $tree = [[$n, cwlUrl('https://doi-tac.example/'.$n), $tree]];
+    }
+    cwlMenu(['primary'], $tree);
+    // a page stays behind with the website it is of
+    cwlMenu(['handheld'], $post ? [['Bài', cwlTo('entry', (int) cwlIn(1, fn () => SiteRoute::query()->where('path', '/')->value('entry_id')))]] : []);
+    expect(cwlCopy())->toBeTrue();
+    cwlIn($this->newSite, fn () => expect(MenuItem::query()->where('url', 'like', 'https://doi-tac.example/%')->count())->toBe($kept));
+})->with(['no item at all' => [false, 4], 'only a page that is not copied' => [true, 4]]);
+
 it('leaves out an address on the host of the media libraries, however it is written', function (): void {
     config(['media.cloudflare.base' => 'https://media.example.test/cdn', 'media.imgproxy.base' => 'http://www.img.example.test:8081']);
     cwlMenu(['primary'], [
@@ -420,7 +432,7 @@ it('copies onto a website paused before it ever opened, not onto one paused afte
     expect($pause('provisioning', ['via' => 'paid_website']))->toBeTrue()->and(cwlCopy())->toBeTrue()->and(cwlSetting('theme', 'tokens'))->toBe(['color-accent' => '#111111'])
         ->and(DB::table('sites')->where('id', $this->newSite)->value('status'))->toBe('paused');
 
-    // it opened, by itself or once paid, or was paused for being idle: the status alone says nothing of it
+    // a member or staff opened it, or paying did, or it was paused for being idle: the status alone says nothing of it
     foreach ([PauseIdleTrialSites::AUDIT, ResumeIdleSite::AUDIT, ReopenPaidSites::AUDIT] as $i => $action) {
         $this->newSite = cwlTarget('chi-nhanh-mo-'.$i.'.platform.test');
         expect($pause('provisioning', ['via' => 'paid_website']))->toBeTrue();
@@ -428,18 +440,26 @@ it('copies onto a website paused before it ever opened, not onto one paused afte
         expect(cwlCopy())->toBeFalse($action)->and(cwlSetting('theme', 'tokens'))->toBeNull();
     }
 
+    // the same website taken back to being made: what it was before still counts
+    DB::table('sites')->where('id', $this->newSite)->update(['status' => 'provisioning']);
+    expect(cwlCopy())->toBeFalse()->and(cwlSetting('theme', 'tokens'))->toBeNull();
+    $this->newSite = cwlTarget('chi-nhanh-lai.platform.test');
+    expect($pause('provisioning', ['via' => 'paid_website']))->toBeTrue();
+    DB::table('sites')->where('id', $this->newSite)->update(['status' => 'provisioning']);
+    expect(cwlCopy())->toBeTrue();
+
     // paused with no word of why
     $this->newSite = cwlTarget('chi-nhanh-3.platform.test');
     DB::table('sites')->where('id', $this->newSite)->update(['status' => 'paused']);
     expect(cwlCopy())->toBeFalse();
 });
 
-it('says which website\'s look is there, whatever became of that one', function (): void {
+it('says that a look was copied, whatever became of the website it is from', function (): void {
     $looks = app(CopyWebsiteLook::class);
     $b = (string) DB::table('sites')->where('id', 2)->value('ulid');
-    expect($looks->has($this->source, $this->newSite))->toBeFalse()->and(cwlCopy())->toBeTrue()->and(cwlCopy($b))->toBeFalse();
+    expect($looks->hasOne($this->newSite))->toBeFalse()->and(cwlCopy())->toBeTrue()->and(cwlCopy($b))->toBeFalse();
     DB::table('sites')->where('id', 1)->update(['deleted_at' => now()]);
-    expect($looks->has($this->source, $this->newSite))->toBeTrue()->and($looks->has($b, $this->newSite))->toBeFalse();
+    expect($looks->hasOne($this->newSite))->toBeTrue()->and(cwlSetting(CopyWebsiteLook::GROUP, CopyWebsiteLook::KEY))->toBe(['from' => $this->source]);
 });
 
 it('reads no website that is not a live one of the customer', function (Closure $change, ?string $source = null, int $customer = 1): void {

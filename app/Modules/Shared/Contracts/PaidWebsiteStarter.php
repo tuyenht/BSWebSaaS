@@ -25,14 +25,26 @@ interface PaidWebsiteStarter
      * the customer's own website that was made this way and never paid for goes on with that website, whatever
      * became of its run: a new order, at the price in force, once no other one waits.
      *
+     * With PaidWebsite::$trial the website starts as the free trial and has no order: refused (trial_used) when its
+     * customer or the owner has had one. The address of a website that is there already goes on only with one that
+     * an unfinished run of the same kind left; one that is paused is not opened here.
+     *
      * @throws PaidWebsiteRefused
      * @throws ValidationException an invoice detail refused, field by field
      */
     public function start(Authenticatable $actor, PaidWebsite $website): PaidWebsiteRun;
 
     /**
+     * Why the current website's customer cannot have a new website that starts as the free trial (one of
+     * PaidWebsiteRefused's reasons), or null when it can: what start() asks for a trial, without its name and address.
+     * Only reads. trial_unchecked: it cannot be told now.
+     */
+    public function trialRefusal(Authenticatable $actor): ?string;
+
+    /**
      * Run $run, for a member who may read what the current website's customer pays; null for any other member,
-     * another customer's run, and one that is unknown or no longer kept.
+     * another customer's run, and one that is unknown or no longer kept. Websites are named to the account owner
+     * alone; a trial's run that is done tells nothing more (null) once its website is not open any more.
      */
     public function run(Authenticatable $actor, string $run): ?PaidWebsiteRun;
 

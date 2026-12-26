@@ -113,7 +113,7 @@ final readonly class NewWebsiteServices
             // held for a minute while the mail is queued, and for CLAIM_HOURS only once it is
             if (! Cache::add($claim, 'going', now()->addMinute())) {
                 if (Cache::get($claim) === 'sent') {
-                    self::mark($run, $claim, true);
+                    rescue(static fn () => self::mark($run, $claim, true));
                 }
 
                 return;
@@ -155,9 +155,12 @@ final readonly class NewWebsiteServices
     /** Keep with run $run what could not be asked for ([]: all of it was), until the same is asked for after all. */
     private static function mark(string $run, string $claim, bool $sent): void
     {
-        $unsent = Cache::get(self::key($run));
-        $unsent = array_values(array_filter(is_array($unsent) ? $unsent : [], static fn (mixed $key): bool => is_string($key) && $key !== $claim));
-        Cache::put(self::key($run), $sent ? $unsent : [...$unsent, $claim], now()->addHours(self::CLAIM_HOURS));
+        // read, then written: two requests of one run (the same press in two windows) go one at a time
+        Cache::lock(self::key($run).':mark', 5)->block(3, static function () use ($run, $claim, $sent): void {
+            $unsent = Cache::get(self::key($run));
+            $unsent = array_values(array_filter(is_array($unsent) ? $unsent : [], static fn (mixed $key): bool => is_string($key) && $key !== $claim));
+            Cache::put(self::key($run), $sent ? $unsent : [...$unsent, $claim], now()->addHours(self::CLAIM_HOURS));
+        });
     }
 
     /** Logs the class alone: a message may carry an address. */

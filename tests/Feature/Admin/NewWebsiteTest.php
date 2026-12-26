@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Sites\AskForNewWebsite;
 use App\Modules\Admin\Support\Sites\NewWebsiteAddress;
 use App\Modules\Admin\Support\Sites\NewWebsitePlans;
 use App\Modules\Admin\Support\Sites\NewWebsiteServices;
+use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
@@ -17,6 +18,8 @@ use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomPlanOffer;
 use App\Modules\Billing\Support\TransferAccount;
+use App\Modules\Billing\Support\TrialClaimKind;
+use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
@@ -25,9 +28,11 @@ use App\Modules\Provisioning\Support\PaidWebsiteRuns;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
+use App\Modules\Shared\Sites\PaidWebsite;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Database\Events\QueryExecuted;
@@ -345,7 +350,7 @@ it('puts anything forged back in shape', function (): void {
     nwIn(fn () => $page->set('name', ['x'])->assertSet('name', '')->set('industry', 'nope')->assertSet('industry', 'fdi')->set('industry', ['x'])->assertSet('industry', 'fdi')
         ->set('cycle', 'weekly')->assertSet('cycle', 'monthly')->set('companyTax', ['x' => 1])->assertSet('companyTax', '')->set('company', 'yes')->assertSet('company', false)
         ->set('address', 5)->assertSet('address', '')->set('run', ['x'])->assertSet('run', '')
-        ->set('name', 'Chi nhánh')->set('address', 'chi-nhanh')->set('planCode', 'plan.free')->call('next')->assertSet('planCode', 'plan.biz')->call('next')->assertSet('quote.plan', 'plan.biz')
+        ->set('name', 'Chi nhánh')->set('address', 'chi-nhanh')->set('planCode', 'plan.nope')->call('next')->assertSet('planCode', 'plan.biz')->call('next')->assertSet('quote.plan', 'plan.biz')
         ->set('planCode', 'plan.ind')->call('press')->assertSet('refusal', ''));
     Queue::assertPushed(MakePaidWebsite::class, fn (MakePaidWebsite $job): bool => $job->planCode === 'plan.biz' && $job->cycle === 'monthly');
 });
@@ -1782,4 +1787,139 @@ it('tells a request as sent when the cache fails after the mail is queued, and d
     $run = $page->get('run');
     nwIn(fn () => app(NewWebsiteServices::class)->ask($this->owner, $run, 'Chi nhánh Đà Nẵng', 'chi-nhanh-da-nang.platform.test', NW_SERVICES));
     expect(nwQuoteMails())->toHaveCount(1)->and(NewWebsiteServices::sent($run))->toBeTrue()->and(nwAudited(NewWebsiteServices::ACTION))->toHaveCount(1);
+});
+
+/** The platform shows its ad on trial websites, from $days days on. */
+function nwAds(bool $shown = true, int $days = 15): void
+{
+    DB::connection('pgsql_admin')->table('plan_features')->updateOrInsert(
+        ['plan_id' => DB::table('plans')->where('key', 'free')->value('id'), 'feature_key' => 'trial.ads_after_days'], ['value' => json_encode($days)]);
+    CatalogSettings::bumpVersion();
+    config(['signup.trial_ad.enabled' => $shown, 'signup.trial_ad.url' => 'https://platform.example/bat-dau']);
+}
+
+/** The page on its last step with the free plan picked. */
+function nwAtTrial(User $user, bool $ads = true, int $days = 15): Testable
+{
+    nwAds($ads, $days);
+    $page = nwOpen($user);
+
+    return nwIn(fn (): Testable => $page->set('name', 'Chi nhánh Đà Nẵng')->call('next')->set('planCode', 'plan.free')->call('next')->assertSet('step', 3));
+}
+
+function nwTrialTaken(): void
+{
+    DB::transaction(fn (): bool => app(TrialClaims::class)->claim(TrialClaimKind::Email, test()->owner->email, 1, true));
+}
+
+it('offers the free plan first, never picked by itself, and with no term, no features to change', function (): void {
+    nwAds();
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh Đà Nẵng')->call('next')->assertSet('planCode', 'plan.biz')
+        ->assertSeeHtmlInOrder(['data-nw-plan="plan.free"', 'data-nw-plan="plan.biz"'])
+        ->assertSee('Dùng ngay ở tên miền con miễn phí; 15 ngày đầu không quảng cáo')->assertDontSeeHtml('data-nw-off=')
+        ->set('cycle', 'yearly')->set('planCode', 'plan.free')
+        ->assertSee('Gói Dùng thử miễn phí không tùy chỉnh được. Chọn một gói trả phí ở trên để thêm hoặc bỏ việc.')
+        ->assertSee('Trả năm')->assertSee('Dịch vụ thêm')->assertSee('Dùng thử miễn phí · miễn phí'));
+});
+
+it('makes a trial website without an invoice, a transfer or an order, and tells it is open', function (): void {
+    Notification::fake();
+    $page = nwAtTrial($this->owner);
+    nwIn(fn () => $page->assertSee('Không cần thanh toán')->assertSee('từ ngày 16 website hiện quảng cáo của nền tảng')->assertDontSeeHtml('data-nw-buyer')
+        ->assertDontSee('Chuyển khoản')->assertDontSee('VAT')->assertSeeHtml('data-nw-total>0 ₫')->assertSee('Tạo website')->assertDontSee('chờ thanh toán')
+        ->set('services', ['service.write'])->assertSee('Báo giá riêng')->call('press')->assertSet('refusal', ''));
+    $job = nwJob();
+    expect($job->trial)->toBeTrue()->and($job->planCode)->toBe('')->and($job->buyer)->toBe([]);
+    expect(nwQuoteMails())->toHaveCount(1);
+    nwWork($page->get('run'));
+    $host = 'chi-nhanh-da-nang.'.SiteWizard::base();
+    $done = fn (Testable $page): Testable => $page->assertSeeHtml('data-nw-mode="opened"')->assertSee('Đã tạo website «Chi nhánh Đà Nẵng»')
+        ->assertSeeHtml('://'.$host.'/admin')->assertSee('Mở trang quản trị website mới')->assertDontSee('Mã đơn');
+    nwIn(fn () => $done($page->call('look')));
+    // after a reload too
+    $done(nwOpen($this->owner, ['run' => $page->get('run')]));
+    // and the next website has none
+    $next = nwOpen($this->owner);
+    nwIn(fn () => $next->set('name', 'Chi nhánh Huế')->call('next')->assertSee('Đã dùng thử'));
+});
+
+it('tells that the trial is used, answers a press on it, and picks a paid plan instead', function (): void {
+    nwTrialTaken();
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh Đà Nẵng')->call('next')->assertSee('Đã dùng thử')->assertSee('Email này đã có một website dùng thử')
+        ->assertSeeHtml('data-nw-off="trial_used"')->assertSeeHtml('aria-disabled="true"')->assertDontSeeHtml('value="plan.free"')
+        // a value the page does not offer
+        ->set('planCode', 'plan.free')->call('next')->assertSet('step', 2)->assertSet('refusal', PaidWebsiteRefused::TRIAL_USED)->assertSet('planCode', 'plan.biz')
+        ->assertSee('Mỗi người chỉ có một website dùng thử. Hãy chọn một gói trả phí.')->call('next')->assertSet('step', 3)->assertSeeHtml('data-nw-buyer'));
+});
+
+it('goes back to the plans when the trial is taken before the press, or before the website opens', function (bool $pressed): void {
+    $page = nwAtTrial($this->owner);
+    if ($pressed) {
+        nwIn(fn () => $page->call('press'));
+    }
+    nwTrialTaken();
+    if ($pressed) {
+        nwWork($page->get('run'));
+    }
+    nwIn(fn () => $page->call($pressed ? 'look' : 'press')->assertSet('refusal', PaidWebsiteRefused::TRIAL_USED)->assertSet('step', 2)
+        ->assertSet('planCode', 'plan.biz')->assertSet('run', '')->assertSee('Gói Dùng thử không chọn được.')->assertDispatched('nw-focus', at: '[data-nw-notice]'));
+})->with(['before the press' => false, 'before it opens' => true]);
+
+it('offers no trial it cannot check, and sells the plans all the same', function (): void {
+    nwTrialTaken();
+    config(['billing.trial_claim_keys.current.key' => 'base64:'.base64_encode(str_repeat('z', 32))]);
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh Đà Nẵng')->call('next')->assertSeeHtml('data-nw-off="trial_unchecked"')->assertDontSee('Đã dùng thử')
+        ->call('next')->assertSet('step', 3));
+});
+
+it('stays closed while only the free plan is there to choose', function (): void {
+    DB::connection('pgsql_admin')->table('plans')->where('key', 'biz')->update(['is_active' => false]);
+    CatalogSettings::bumpVersion();
+    nwOpen($this->owner)->assertSeeHtml('data-nw-mode="closed"');
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('planCode', 'plan.free')->call('next')->assertSeeHtml('data-nw-mode="closed"'));
+});
+
+it('says of ads only what is set', function (int $days, bool $shown, string $said, string $not): void {
+    $page = nwAtTrial($this->owner, $shown, $days);
+    nwIn(fn () => $page->assertSee($said)->assertDontSee($not));
+})->with([
+    'seven days' => [7, true, 'từ ngày 8 website', '15 ngày'],
+    'at once' => [0, true, 'ngay từ đầu', 'ngày đầu'],
+    'never on this plan' => [FeatureRegistry::LIMIT_MAX, true, 'để gắn tên miền riêng.', 'quảng cáo'],
+    'no ads on the platform' => [15, false, 'để gắn tên miền riêng.', 'quảng cáo'],
+]);
+
+it('asks whether the trial was had on the step of the plans alone', function (): void {
+    $asked = 0;
+    DB::listen(function (QueryExecuted $query) use (&$asked): void {
+        $asked += (int) (str_contains($query->sql, 'trial_claim') || str_contains($query->sql, 'p.is_free'));
+    });
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->set('name', 'Chi nhánh Đà')->set('name', 'Chi nhánh Đà Nẵng')->set('address', 'chi-nhanh-da-nang'));
+    expect($asked)->toBe(0);
+    nwIn(fn () => $page->call('next'));
+    expect($asked)->toBeGreaterThan(0)->toBeLessThan(5);
+    nwIn(fn () => $page->call('next')->assertSet('step', 3));
+    $asked = 0;
+    nwIn(fn () => $page->set('company', true));
+    expect($asked)->toBe(0);
+});
+
+it('says to the starter that no look was chosen when the choice was on the screen', function (): void {
+    $page = nwAtConfirm($this->owner);
+    $asked = null;
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    $starter->allows('waiting')->andReturnNull();
+    $starter->allows('trialRefusal')->andReturnNull();
+    $starter->shouldReceive('start')->once()->andReturnUsing(function (User $user, PaidWebsite $website) use (&$asked): never {
+        $asked = $website->lookFrom;
+        throw new PaidWebsiteRefused(PaidWebsiteRefused::RUNNING);
+    });
+    app()->instance(PaidWebsiteStarter::class, $starter);
+    nwIn(fn () => $page->call('press'));
+    expect($asked)->toBe(PaidWebsite::NO_LOOK);
 });

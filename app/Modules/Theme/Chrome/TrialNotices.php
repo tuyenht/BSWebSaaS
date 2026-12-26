@@ -90,6 +90,12 @@ final readonly class TrialNotices
         return $host === null ? null : 'https://'.$signup.'/bao-lam-dung?'.http_build_query(['website' => $host, 'lang' => app()->getLocale()]);
     }
 
+    /** Whether the platform shows its ad on trial websites at all (when: TrialRules::ADS). */
+    public static function showsAds(): bool
+    {
+        return self::adAddress() !== null;
+    }
+
     /** Where the ad's button leads: the configured address, else the open sign-up host's page; null = no ad. */
     private static function adAddress(): ?string
     {

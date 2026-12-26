@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Support;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
@@ -37,7 +38,7 @@ final readonly class PublicPriceList
 
     /**
      * @param  bool  $checkoutOpen  whether customers can pay by themselves now (CheckoutSwitch)
-     * @param  array{name: string, limits: Limits|null}|null  $trial  the free plan, when it is open
+     * @param  array{code: string, name: string, fit: string|null, limits: Limits|null, ads_after_days: int|null, footer_notice: bool, adds: list<string>}|null  $trial  the free plan, when it is open; when its websites start to carry the platform's ad (null: never)
      * @param  list<PlanRow>  $plans
      * @param  list<FeatureRow>  $features
      * @param  list<PackRow>  $packs
@@ -114,7 +115,12 @@ final readonly class PublicPriceList
             $text = $texts[$id];
             if ($plan['free']) {
                 if ($plan['on_sale']) {
-                    $trial ??= ['name' => $text['name'], 'limits' => $limits];
+                    $days = Cast::int($grants[TrialRules::ADS] ?? FeatureRegistry::default(TrialRules::ADS));
+                    $holds = $plan['components'];
+                    $trial ??= ['code' => $plan['code'], 'name' => $text['name'], 'fit' => $text['fit'], 'limits' => $limits,
+                        'ads_after_days' => $days >= FeatureRegistry::LIMIT_MAX ? null : $days,
+                        'footer_notice' => Cast::bool($grants[TrialRules::FOOTER_NOTICE] ?? FeatureRegistry::default(TrialRules::FOOTER_NOTICE)),
+                        'adds' => array_column(array_filter($features, static fn (array $f): bool => isset($holds[mb_strtolower($f['code'])])), 'name')];
                 }
 
                 continue;
