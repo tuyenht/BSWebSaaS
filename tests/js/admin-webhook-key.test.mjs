@@ -191,6 +191,10 @@ test('a renewal asks first, masks the old key and shows only the new end', async
     const p = await shown();
     p.it.question();
     assert.equal(p.it.ask.danger, true);
+    p.it.keep();
+    assert.equal(p.it.ask, null);
+    assert.equal(p.calls.length, 1);
+    p.it.question();
     assert.equal(p.calls.length, 1);
     p.it.renew();
     assert.equal(p.it.ask, null);

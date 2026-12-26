@@ -72,7 +72,7 @@
                 </div>
             </div>
             <p class="mt-1.5 {{ $muted }}">{{ __('admin.int.wh_key_logged') }}</p>
-            <x-bs-admin::confirm-dialog state="ask" icon="ri-key-2" ok-icon="ri-refresh" confirm="renew()" cancel="ask = null">
+            <x-bs-admin::confirm-dialog state="ask" icon="ri-key-2" ok-icon="ri-refresh" confirm="renew()" cancel="keep()">
                 <p>{{ __('admin.int.wh_key_ask_line') }}</p>
             </x-bs-admin::confirm-dialog>
         </div>

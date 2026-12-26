@@ -214,6 +214,11 @@ window.Alpine.data('bsWebhookKey', (words) => ({
         }
     },
 
+    // «Hủy», Escape and the backdrop. The dialog needs a call here: its Escape line cannot hold an assignment.
+    keep() {
+        this.ask = null;
+    },
+
     async renew() {
         if (this.busy) {
             return;
