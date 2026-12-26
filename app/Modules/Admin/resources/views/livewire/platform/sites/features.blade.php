@@ -12,7 +12,7 @@
     $why = 'm-0 flex items-start gap-1.5 text-small text-text-muted';
     $sub = 'text-small text-text-muted [overflow-wrap:anywhere]';
     $customer = $site->tenant;
-    $lockToast = '$dispatch(\'bs-toast\', { text: '.Js::from($lockWhy).' })';
+    $lockToast = static fn (string $why): string => '$dispatch(\'bs-toast\', { text: '.Js::from($why).' })';
 
     // the dialog (board 04 «Ghi đè “…”»)
     $isSwitch = $editing !== null && $editing['kind'] === 'boolean';
@@ -67,7 +67,11 @@
             @php
                 $usedText = SiteFeatureRows::usedText($row);
                 $mine = ! $row['wide'] && $row['own'] !== null;
-                $locked = ! ($may[$row['key']] ?? false);
+                $mayEdit = $may[$row['key']] ?? false;
+                // what the customer pays for is never set by hand, whoever is signed in
+                $bought = FeatureRegistry::bought($row['key']);
+                $locked = ! $mayEdit || $bought;
+                $rowToast = $lockToast($bought ? __('admin.psites.feat_err_bought_only') : $lockWhy);
             @endphp
             <div wire:key="sf-{{ $row['key'] }}" class="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-3 last:border-b-0">
                 <div class="min-w-0 flex-[1_1_16.25rem]">
@@ -98,7 +102,7 @@
                             </x-bs-admin::button>
                         @endif
                     @elseif ($locked)
-                        <x-bs-admin::button variant="outline" color="secondary" size="sm" aria-disabled="true" :aria-label="__('admin.psites.feat_edit_aria', ['name' => $row['name']])" :data-sf-edit="$row['key']" x-on:click="{{ $lockToast }}">
+                        <x-bs-admin::button variant="outline" color="secondary" size="sm" aria-disabled="true" :aria-label="__('admin.psites.feat_edit_aria', ['name' => $row['name']])" :data-sf-edit="$row['key']" x-on:click="{{ $rowToast }}">
                             <x-bs-admin::icon name="ri-lock" class="size-4" />{{ __('admin.psites.feat_edit') }}
                         </x-bs-admin::button>
                     @else
@@ -108,7 +112,7 @@
                     @endif
                     @if ($mine)
                         @if ($locked)
-                            <x-bs-admin::button variant="ghost" color="secondary" size="sm" aria-disabled="true" :title="__('admin.psites.feat_clear')" :aria-label="__('admin.psites.feat_clear_aria', ['name' => $row['name']])" x-on:click="{{ $lockToast }}">
+                            <x-bs-admin::button variant="ghost" color="secondary" size="sm" aria-disabled="true" :title="__('admin.psites.feat_clear')" :aria-label="__('admin.psites.feat_clear_aria', ['name' => $row['name']])" x-on:click="{{ $rowToast }}">
                                 {{ __('admin.psites.feat_clear') }}
                             </x-bs-admin::button>
                         @else
