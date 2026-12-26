@@ -10,6 +10,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\Content\PostFigure;
+use App\Modules\Shared\Ai\Content\PostFigures;
 use App\Modules\Shared\Ai\Writing\PostBlock;
 use App\Modules\Shared\Ai\Writing\PostBrief;
 use App\Modules\Shared\Ai\Writing\PostBriefLimits;
@@ -17,6 +18,7 @@ use App\Modules\Shared\Ai\Writing\PostBriefProblem;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostOutlineRow;
 use App\Modules\Shared\Ai\Writing\PostStorageException;
+use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -346,6 +348,93 @@ final readonly class AiPostDrafts
 
             return ['ok' => true, 'message' => '', 'problem' => null, 'draft' => null];
         });
+    }
+
+    /**
+     * Change the texts of a finished draft (isFinished), under the draft's own lock: $make is given the draft and its
+     * rows and answers the rows and the excerpt as they are to be (null: as they are). What it answers is stored in the
+     * same transaction, so what $make itself stores stands or falls with it, and it may lock only what comes behind
+     * the draft's row. The figures to read again are read anew for a row that changed. A text that stays as it was
+     * changes nothing; any other makes a new run of the draft. No word is charged. May the person: the caller asks.
+     *
+     * @param  callable(AiPostDraft, list<array{heading: string, blocks: list<PostBlock>}>): array{rows?: list<array{heading: string, blocks: list<PostBlock>}>|null, excerpt?: string|null}  $make
+     * @return string '' when it is done, else a code: `gone`, `one` (it is being written), `unfinished`, `unreadable`
+     */
+    public function applyChanges(User $user, string $ulid, callable $make): string
+    {
+        return $this->alone($user, function () use ($user, $ulid, $make): string {
+            $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->lockForUpdate()->first();
+            if ($draft === null || $draft->isBusy()) {
+                return $draft === null ? 'gone' : 'one';
+            }
+            try {
+                if (! self::isFinished($draft)) {
+                    return 'unfinished';
+                }
+                $was = self::rowsOf($draft);
+                $outline = $draft->postOutline();
+                $finish = $draft->writtenFinish();
+                $material = self::material($draft->postBrief(), $outline);
+            } catch (PostStorageException $e) {
+                report($e);
+
+                return 'unreadable';
+            }
+            $made = $make($draft, $was);
+            $sections = $draft->sections;
+            $rows = $outline->rows ?? [];
+            $values = [];
+            foreach ($made['rows'] ?? [] as $i => $row) {
+                if (! isset($rows[$i], $was[$i]) || serialize($row) === serialize($was[$i])) {
+                    continue;
+                }
+                $old = $rows[$i];
+                // the words that count as the customer's own stay those they wrote
+                $rows[$i] = new PostOutlineRow($row['heading'], $old->question, $old->points, $old->words, $old->extra, $old->own);
+                $texts = array_map(static fn (PostBlock $block): string => implode("\n", $block->texts()), $row['blocks']);
+                $sections[$i] = (new WrittenSection($row['blocks'], PostFigures::unsupported($material, $texts)))->toStorage();
+                $values = ['sections' => $sections, 'outline' => (new PostOutline(array_values($rows)))->toStorage()];
+            }
+            $excerpt = $made['excerpt'] ?? null;
+            if ($finish !== null && $excerpt !== null && $excerpt !== $finish->excerpt) {
+                $values['finish'] = (new WrittenFinish($finish->titles, $excerpt, PostFigures::unsupported($material, [...$finish->titles, $excerpt])))->toStorage();
+            }
+            if ($values !== []) {
+                $draft->put([...$values, 'run' => $draft->run + 1]);
+            }
+
+            return '';
+        });
+    }
+
+    /**
+     * Whether every row, the titles and the excerpt are written and no step runs.
+     *
+     * @throws PostStorageException
+     */
+    public static function isFinished(AiPostDraft $draft): bool
+    {
+        return ! $draft->isBusy() && $draft->postOutline() !== null && $draft->nextStep() === null;
+    }
+
+    /**
+     * The rows of a finished draft, as its passages are read (AiTextSource::draft).
+     *
+     * @return list<array{heading: string, blocks: list<PostBlock>}>
+     *
+     * @throws PostStorageException
+     */
+    public static function rowsOf(AiPostDraft $draft): array
+    {
+        $sections = $draft->writtenSections();
+
+        return array_map(static fn (PostOutlineRow $row, int $i): array => ['heading' => $row->heading, 'blocks' => $sections[$i]->blocks ?? []], $draft->postOutline()->rows ?? [], array_keys($draft->postOutline()->rows ?? []));
+    }
+
+    /** All a figure of the post may come from: what the customer gave, and their own words in the outline. */
+    public static function material(PostBrief $brief, ?PostOutline $outline): string
+    {
+        return $brief->material()."\n".($outline?->ownText() ?? '');
     }
 
     /** The sentence of a code: of a refusal, or of what stopped a draft (`ai_post_drafts.error_code`). */

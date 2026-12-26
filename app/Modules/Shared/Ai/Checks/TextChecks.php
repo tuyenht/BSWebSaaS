@@ -39,6 +39,12 @@ final class TextChecks
     /** So many sentences in a row of one length are a rhythm. */
     public const int RHYTHM_SENTENCES = 4;
 
+    /**
+     * A year in an address: a part of four digits, 1990 to 2099, unless the part before it is a number of three
+     * digits or more («iso-9001-2015» is the name of a standard).
+     */
+    private const string YEAR = '/(?<![^\-_])(?<!\d{3}[\-_])(199\d|20\d\d)(?![^\-_])/';
+
     /** @return list<CheckFinding> */
     public static function findings(CheckInput $input): array
     {
@@ -89,6 +95,26 @@ final class TextChecks
         }
 
         return $count;
+    }
+
+    /**
+     * An address without its years and cut to ADDRESS_MOST characters between two words; «» when nothing is left.
+     * One that has nothing against it comes back as it is.
+     */
+    public static function shortAddress(string $address): string
+    {
+        while (self::address($address) !== []) {
+            $short = preg_replace(self::YEAR, '', $address, 1) ?? '';
+            $short = trim(preg_replace('/[\-_]{2,}/', '-', $short) ?? '', '-_');
+            if (mb_strlen($short) > self::ADDRESS_MOST) {
+                $head = mb_substr($short, 0, self::ADDRESS_MOST + 1);
+                $cut = mb_strrpos($head, '-');
+                $short = trim(mb_substr($head, 0, $cut === false || $cut === 0 ? self::ADDRESS_MOST : $cut), '-_');
+            }
+            $address = $short;
+        }
+
+        return $address;
     }
 
     /**
@@ -237,19 +263,14 @@ final class TextChecks
         return $findings;
     }
 
-    /**
-     * An address is short and holds no year: a part of four digits, 1990 to 2099, unless the part before it is
-     * a number of three digits or more («iso-9001-2015» is the name of a standard).
-     *
-     * @return list<CheckFinding>
-     */
+    /** @return list<CheckFinding> */
     private static function address(?string $address): array
     {
         $findings = [];
         if ($address !== null && ($length = mb_strlen($address)) > self::ADDRESS_MOST) {
             $findings[] = new CheckFinding(CheckCode::AddressTooLong, null, ['characters' => $length, 'most' => self::ADDRESS_MOST]);
         }
-        if ($address !== null && preg_match('/(?<![^\-_])(?<!\d{3}[\-_])(199\d|20\d\d)(?![^\-_])/', $address, $year) === 1) {
+        if ($address !== null && preg_match(self::YEAR, $address, $year) === 1) {
             $findings[] = new CheckFinding(CheckCode::AddressHoldsYear, null, ['year' => (int) $year[1]]);
         }
 
@@ -257,8 +278,9 @@ final class TextChecks
     }
 
     /**
-     * The passages with a figure the customer's material does not hold. Which figures they are is read by
-     * PostFigures::unsupported() from the same texts.
+     * The passages with a figure the customer's material does not hold, less those that name a source of the
+     * customer's by its title. Which figures they are is read by PostFigures::unsupported() from the same texts,
+     * and those a source is named for are still to be read again.
      *
      * @return list<CheckFinding>
      */
@@ -267,11 +289,18 @@ final class TextChecks
         if ($input->material === null) {
             return [];
         }
+        $sources = array_filter(array_map(TextMeasure::plain(...), $input->sources), PlainText::hasVisible(...));
         $count = [];
         foreach (PostFigures::unsupported($input->material, array_map(static fn (Passage $passage): string => $passage->text, $input->passages)) as $figure) {
             $count[$figure->place] = ($count[$figure->place] ?? 0) + 1;
         }
         ksort($count);
+        foreach ($sources === [] ? [] : array_keys($count) as $passage) {
+            $text = TextMeasure::plain($input->passages[$passage]->text);
+            if (array_any($sources, static fn (string $source): bool => TextMeasure::times($source, $text) > 0)) {
+                unset($count[$passage]);
+            }
+        }
 
         return array_map(static fn (int $passage, int $figures): CheckFinding => new CheckFinding(CheckCode::FigureWithoutSource, $passage, ['figures' => $figures]), array_keys($count), $count);
     }

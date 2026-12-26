@@ -96,6 +96,76 @@ final readonly class AiTextPlacing
     }
 
     /**
+     * A draft's text with those texts of the job $job that still stand in it taken back: what $source, the text
+     * the run read, holds there stands again, and a text added goes. `back`, their keys; `left`, those that
+     * somebody went on with since, which stay as they are. One that is not in the text is in neither.
+     *
+     * @param  list<Change>  $results
+     * @return array{source: AiTextSource, back: list<string>, left: list<string>}
+     */
+    public function giveBack(AiTextSource $source, array $results, string $job): array
+    {
+        $rows = $this->form->rows;
+        $back = $left = [];
+        foreach (array_filter($results, static fn (array $change): bool => $change['job'] === $job) as $key => $change) {
+            $adds = $change['action'] !== 'replace';
+            if ($adds) {
+                [$old, $is] = $this->behind($key, $change, $results);
+                $at = $is ? $this->added($old, $change) : [];
+            } else {
+                [$old, $new] = $this->stands($change['place'], $change['mark'], $change);
+                $at = $new === null ? [] : [$new];
+            }
+            if ($at === []) {
+                if ($old === null) {
+                    $left[] = (string) $key;
+                }
+
+                continue;
+            }
+            [$fromRow, $from] = explode('.', $change['place']);
+            foreach ($at as $i) {
+                [$row, $block] = explode('.', $this->now[$i]->place);
+                if ($adds) {
+                    unset($rows[(int) $row]['blocks'][(int) $block]);
+                } elseif ($block === 'h' && $from === 'h') {
+                    $rows[(int) $row]['heading'] = $source->rows[(int) $fromRow]['heading'];
+                } elseif ($block !== 'h' && $from !== 'h') {
+                    $rows[(int) $row]['blocks'][(int) $block] = $source->rows[(int) $fromRow]['blocks'][(int) $from];
+                }
+            }
+            $back[] = (string) $key;
+        }
+
+        return ['source' => AiTextSource::draft(array_values(array_map(static fn (array $row): array => ['heading' => $row['heading'], 'blocks' => array_values($row['blocks'])], $rows))), 'back' => $back, 'left' => $left];
+    }
+
+    /**
+     * The passages, side by side, that are the added text $change, looked for behind passage $behind, or near where
+     * it was to go when that one is not found.
+     *
+     * @param  Change  $change
+     * @return list<int>
+     */
+    private function added(?int $behind, array $change): array
+    {
+        $lines = self::linesOf($change['now']);
+        $near = $behind !== null ? array_slice($this->now, $behind + 1, preserve_keys: true) : $this->around($this->places[$change['place']] ?? 0, count($lines));
+        foreach (array_keys($near) as $from) {
+            $held = $at = [];
+            for ($i = $from; isset($near[$i]) && $this->isNew($near[$i]) && count($held) < count($lines); $i++) {
+                array_push($held, ...self::linesOf($near[$i]->text));
+                $at[] = $i;
+            }
+            if ($held === $lines) {
+                return $at;
+            }
+        }
+
+        return [];
+    }
+
+    /**
      * The lines a reader sees of a text, each with single spaces.
      *
      * @return list<string>

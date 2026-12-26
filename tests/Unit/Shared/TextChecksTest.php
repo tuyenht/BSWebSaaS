@@ -273,7 +273,7 @@ it('scores a text from its findings alone', function (): void {
         ->and(CheckScore::of([...$of(CheckCode::FigureWithoutSource, 1), ...$of(CheckCode::StockPhrase, 2)]))->toBe(6)
         ->and(CheckScore::of($of(CheckCode::TooThin, 4)))->toBe(0)
         ->and(CheckScore::byCriterion([...$of(CheckCode::FigureWithoutSource, 1), ...$of(CheckCode::LongSentence, 11), ...$of(CheckCode::TooThin, 1)]))
-        ->toBe(['trust' => 8, 'fact' => 8, 'cite' => 10, 'read' => 0, 'aivoice' => 10]);
+        ->toBe(['trust' => 8, 'cite' => 10, 'read' => 0, 'fact' => 8, 'aivoice' => 10]);
 });
 
 it('has points for every code, and none that cost nothing', function (CheckCode $code): void {
@@ -286,7 +286,7 @@ it('gives one text the same findings and score every time', function (): void {
 
     expect(TextChecks::findings($input))->toEqual($first)->and(count($first))->toBeGreaterThan(9)
         ->and(CheckScore::of(TextChecks::findings($input)))->toBe(CheckScore::of($first))
-        ->and(CheckCriterion::cases())->toHaveCount(5);
+        ->and(array_column(CheckCriterion::cases(), 'value'))->toBe(['intent', 'trust', 'cite', 'read', 'struct', 'fact', 'aivoice']);
 });
 
 it('reads broken text and an empty one without failing', function (): void {
@@ -346,3 +346,27 @@ it('stays quick on many short passages with a material to hold them against', fu
     // looking for every kind of figure in each, or putting the units together anew each time, takes three times as long
     expect((hrtime(true) - $start) / 1e9)->toBeLessThan(6.0);
 })->with(['no figure in any' => ['a', 32_768], 'a figure in each' => ['1', 16_384], 'a number word in each' => ['Một xưởng nhỏ', 16_384]]);
+
+it('takes the years out of an address and cuts it between two words', function (string $address, string $short): void {
+    expect(TextChecks::shortAddress($address))->toBe($short)
+        ->and(checkFound(new CheckInput('vi', [], address: $short === '' ? null : $short), CheckCode::AddressTooLong, CheckCode::AddressHoldsYear))->toBe([]);
+})->with([
+    'nothing against it' => ['gia-thep-hop', 'gia-thep-hop'],
+    'a year in it' => ['gia-2026-thep-hop', 'gia-thep-hop'],
+    'two years' => ['gia-thep-2024-2025', 'gia-thep'],
+    'a standard keeps its number' => ['iso-9001-2015', 'iso-9001-2015'],
+    'too long' => ['kinh-nghiem-chon-thep-hop-cho-nha-xuong-nho-va-vua', 'kinh-nghiem-chon-thep-hop-cho-nha-xuong-nho'],
+    'one long word' => [str_repeat('a', 60), str_repeat('a', 45)],
+    'a year alone' => ['2026', ''],
+]);
+
+it('takes a figure for sourced where its own passage names a link of the customer by its title', function (): void {
+    $found = static fn (array $sources): array => array_column(checkFound(new CheckInput('vi', [checkPassage('Theo Báo Cáo Kho Bãi, kho rộng 734 mét.'), checkPassage('Mái dài 52 mét.')], material: 'Kho.', sources: $sources), CheckCode::FigureWithoutSource), 'passage');
+
+    expect($found([]))->toBe([0, 1])->and($found(['Báo cáo kho bãi']))->toBe([1])->and($found(['Báo cáo', ' ']))->toBe([1])->and($found(['Bảng giá']))->toBe([0, 1]);
+});
+
+it('gives a criterion no score by code when only the model reads it', function (): void {
+    expect(CheckScore::byCriterion([]))->not->toHaveKeys(['intent', 'struct'])
+        ->and(CheckScore::of(CheckScore::ofCriterion(CheckCriterion::Intent, [new CheckFinding(CheckCode::QuestionUnanswered), new CheckFinding(CheckCode::PassageStrays), new CheckFinding(CheckCode::LongSentence)])))->toBe(7);
+});

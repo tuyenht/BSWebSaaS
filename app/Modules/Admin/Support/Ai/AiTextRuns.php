@@ -28,7 +28,8 @@ use Throwable;
  * The one door to what AI does in the background to a text that is there already: a run of jobs over a post, a
  * page or a draft of the panel (start), or the one question of its quality check (check); stopping it, running a
  * job again, keeping a new text or giving the old one back, and taking the kept ones for the form. The calls
- * themselves are Admin\Jobs\EditTextStep, one part each. Nothing here writes to an entry or a draft.
+ * themselves are Admin\Jobs\EditTextStep, one part each. Nothing here writes to an entry or a draft: what settle()
+ * answers for a draft is stored by its caller.
  *
  *  - Price: price() before, `most` in the state. Each part holds its most words before its call and is charged,
  *    in the transaction that stores its texts, for the words of exactly those texts. A text left unchanged, one
@@ -295,6 +296,71 @@ final readonly class AiTextRuns
         }
 
         return ['ok' => true, 'code' => '', ...AiTextPlacing::of($this->passages, $source, $form)->put($row->results)];
+    }
+
+    /**
+     * What the person has over the draft, which the caller has found theirs to edit: the run of each kind as the
+     * screen shows it (view) and as it is stored, by kind. One read. One over a draft started over since says
+     * `changed` and names no text of that one.
+     *
+     * @return array<string, array{view: View, row: AiTextRun, gone: bool}>
+     */
+    public function overDraft(User $user, AiPostDraft $draft): array
+    {
+        $runs = [];
+        foreach (AiTextRun::query()->where('user_id', $user->id)->whereNull('entry_id')->where('draft_id', $draft->id)->where('locale', $draft->locale)->get() as $row) {
+            $gone = $row->draft_ulid !== $draft->ulid;
+            $runs[$row->kind] = ['view' => $this->view($row, $gone), 'row' => $row, 'gone' => $gone];
+        }
+
+        return $runs;
+    }
+
+    /**
+     * The draft's text $now with the kept texts of its run put in, or, with $kept false, those of the job $job taken
+     * back where they still stand. A job named is marked kept or given back, whatever becomes of each text. `put`,
+     * the keys of the changes made; `there`, those the text holds already; `left`, those not touched because their
+     * passage was changed since, or for another reason (as take()). The rows are the caller's to store, in the same
+     * transaction and under the draft's own lock: the run's row is locked here, behind it.
+     *
+     * @param  mixed  $saw  the state() of the run the person looks at
+     * @return array{ok: bool, code: string, source: AiTextSource, put: list<string>, there: list<string>, left: list<array{key: string, why: string}>}
+     */
+    public function settle(User $user, AiPostDraft $draft, AiTextSource $now, mixed $saw, ?string $job = null, bool $kept = true): array
+    {
+        $no = static fn (string $code): array => ['ok' => false, 'code' => $code, 'source' => $now, 'put' => [], 'there' => [], 'left' => []];
+        if (! AiPostDraft::keepOn($draft->id, $draft->ulid)) {
+            return $no('changed');
+        }
+        $row = AiTextRun::query()->where('user_id', $user->id)->where('draft_id', $draft->id)->where('draft_ulid', $draft->ulid)
+            ->where('locale', $draft->locale)->where('kind', AiTextRun::EDIT)->lockForUpdate()->first();
+        if ($row === null || ! AiPostDrafts::isAt($saw, $this->view($row))) {
+            return $no('changed');
+        }
+        if ($row->isBusy()) {
+            return $no('one');
+        }
+        $results = array_map(static fn (array $change): array => $change['job'] === $job ? [...$change, 'kept' => $kept] : $change, $row->results);
+        if ($job === null ? ! $kept : ! in_array($job, array_column($results, 'job'), true)) {
+            return $no('nothing');
+        }
+        try {
+            $source = AiTextSource::fromStorage($row->source);
+        } catch (PostStorageException $e) {
+            report($e);
+
+            return $no('unreadable');
+        }
+        if ($results !== $row->results) {
+            $row->put(['results' => $results]);
+        }
+        $placing = AiTextPlacing::of($this->passages, $source, $now);
+        if ($kept) {
+            return ['ok' => true, 'code' => '', ...$placing->put($results)];
+        }
+        $done = $placing->giveBack($source, $results, (string) $job);
+
+        return ['ok' => true, 'code' => '', 'source' => $done['source'], 'put' => $done['back'], 'there' => [], 'left' => array_map(static fn (string $key): array => ['key' => $key, 'why' => 'changed'], $done['left'])];
     }
 
     /**

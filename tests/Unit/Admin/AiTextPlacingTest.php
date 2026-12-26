@@ -158,3 +158,26 @@ it('does not guess between passages that are alike', function (): void {
 it('reads the lines of a text as a reader sees them', function (): void {
     expect(AiTextPlacing::linesOf("Giá\u{00A0} tốt \n\n cho bạn"))->toBe(['Giá tốt', 'cho bạn']);
 });
+
+/** @return array{texts: list<string>, back: list<string>, left: list<string>} */
+function atlBack(array $read, array $form, array $changes, string $job): array
+{
+    $reader = (new ReflectionClass(EntryPassages::class))->newInstanceWithoutConstructor();
+    ['source' => $source] = $done = AiTextPlacing::of($reader, atlText($read), atlText($form))->giveBack(atlText($read), $changes, $job);
+    unset($done['source']);
+
+    return ['texts' => atlTexts($source), ...$done];
+}
+
+it('takes the texts of one job back, only where they still stand', function (): void {
+    $read = ['mở', 'hai', 'ba'];
+    $changes = [atlChange($read, 0, 'mở mới'), atlChange($read, 1, 'hai mới'), atlChange($read, 0, "lời đáp\nvà thêm", 'sections')];
+    $in = atlPut($read, $read, $changes)['texts'];
+    expect($in)->toBe(['mở mới', 'lời đáp', 'và thêm', 'hai mới', 'ba'])
+        ->and(atlBack($read, $in, $changes, 'polish'))->toBe(['texts' => ['mở', 'lời đáp', 'và thêm', 'hai', 'ba'], 'back' => ['0', '1'], 'left' => []])
+        ->and(atlBack($read, $in, $changes, 'sections'))->toBe(['texts' => ['mở mới', 'hai mới', 'ba'], 'back' => ['2'], 'left' => []])
+        // the person wrote over one of them
+        ->and(atlBack($read, ['mở mới', 'lời đáp', 'và thêm', 'chữ của tôi', 'ba'], $changes, 'polish'))->toBe(['texts' => ['mở', 'lời đáp', 'và thêm', 'chữ của tôi', 'ba'], 'back' => ['0'], 'left' => ['1']])
+        // nothing went in, so nothing is there to go
+        ->and(atlBack($read, $read, $changes, 'polish'))->toBe(['texts' => $read, 'back' => [], 'left' => []]);
+});
