@@ -35,10 +35,10 @@ final class SitesMadeToBePaid
             ." and b.kind = '{$changed}' and b.meta->>'site' = h.meta->>'site' order by b.id desc limit 1), 'false') <> 'true'";
     }
 
-    /** Whether website $siteId was made because its customer asked for it as the free trial (TenantHistory::ASKED_AS_TRIAL). */
+    /** Whether website $siteId is one of those and was asked for as the free trial (TenantHistory::ASKED_AS_TRIAL). */
     public static function askedAsTrial(int $siteId): bool
     {
-        return (bool) DB::scalar("select exists (select 1 from sites s join tenant_history h on h.tenant_id = s.tenant_id and h.meta->>'site' = s.ulid::text"
-            ." where s.id = ? and h.kind = ? and h.meta->>'".TenantHistory::ASKED_AS_TRIAL."' = 'true')", [$siteId, TenantHistory::KIND_SITE_CREATED]);
+        return (bool) DB::scalar("select exists (select 1 from sites s join tenant_history t on t.tenant_id = s.tenant_id and t.meta->>'site' = s.ulid::text"
+            ." where s.id = ? and t.kind = ? and t.meta->>'".TenantHistory::ASKED_AS_TRIAL."' = 'true' and s.ulid::text in (".self::ulids('s.tenant_id').'))', [$siteId, TenantHistory::KIND_SITE_CREATED]);
     }
 }

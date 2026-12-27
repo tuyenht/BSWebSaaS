@@ -93,9 +93,9 @@ final readonly class ResumeIdleSite
     }
 
     /**
-     * Whether the owner's other paused free trials would still open once website $siteId has: refusal()
-     * judges one website beside the OPEN ones only, so websites paused together do not count against each
-     * other there. False when the customer's paused trials do not all fit under its limit, when it has another one
+     * Whether website $siteId would still open once the owner's other paused free trials have: refusal()
+     * judges it beside the OPEN ones only, so websites paused together do not count against each other
+     * there. False when the customer's paused trials do not all fit under its limit, when it has another one
      * and asked for this website as its trial (which opens beside no other), or when the same owner has another
      * customer with one paused (one trial per person). Reads only.
      */

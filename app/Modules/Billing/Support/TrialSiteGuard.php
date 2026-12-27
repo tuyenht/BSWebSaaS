@@ -58,8 +58,9 @@ use stdClass;
  * must still be on offer too (not_offered), as the price list tells it (PublicPriceList::offersTrial()): only read,
  * so no lock is taken after the customer's.
  * Such a website is refused (claimed) while another website of the customer is open on the free plan, also later: once
- * it was paid for and is back on the free plan, and, paid for or not, whenever its owner signs in to it paused. Every
- * other website that falls back or is signed in to is judged by the limit and the claim alone.
+ * it was paid for and is back on the free plan, and, paid for or not, whenever its owner signs in to it paused; the
+ * limit is asked first then, as its answer names what is in the way. Every other website that falls back or is
+ * signed in to is judged by the limit and the claim alone.
  *
  * pause() is what a refusal leads to for an open website: `paused`, audited (billing.site.paused_unpaid,
  * naming `system`) in the same transaction and announced to the storefront. A paused website opens again
@@ -169,16 +170,20 @@ final readonly class TrialSiteGuard
             return null;
         }
 
-        // no claim may tell the trial of one that opens again (no key, an owner not verified): another one open does
-        if ($asked ? $this->hasOtherTrial($customerId, $siteId)
-            : SitesMadeToBePaid::askedAsTrial($siteId) && ($status === 'paused' || PaidSitePlans::everPaid($siteId)) && $this->hasOtherTrial($customerId, $siteId, openOnly: true)) {
+        if ($asked && $this->hasOtherTrial($customerId, $siteId)) {
             return ['trial' => self::CLAIMED, 'claim' => null];
         }
         if ($this->pastLimit($customerId, $siteId)) {
             return ['trial' => self::OVER_LIMIT, 'claim' => null];
         }
+        // no claim may tell the trial of one that opens again (no key, an owner not verified): another one open does
+        if (! $asked && SitesMadeToBePaid::askedAsTrial($siteId) && ($status === 'paused' || PaidSitePlans::everPaid($siteId))
+            && $this->hasOtherTrial($customerId, $siteId, openOnly: true)) {
+            return ['trial' => self::CLAIMED, 'claim' => null];
+        }
         // before the claim, so none is written. The website is there all the same: paused, on the free plan, it counts
-        // as its customer's trial (hasOtherTrial()) and opens when its owner signs in to it (ResumeIdleSite)
+        // as its customer's trial (hasOtherTrial()) and opens when its owner signs in to it (ResumeIdleSite) and no
+        // other one is open
         if ($asked && ! PublicPriceList::offersTrial()) {
             return ['trial' => self::NOT_OFFERED, 'claim' => null];
         }

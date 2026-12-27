@@ -48,8 +48,8 @@ final class TenantHistory extends Model
 
     /**
      * Beside AWAITS_PAYMENT: its customer asked for it as the free trial, not with a plan. Read back
-     * (SitesMadeToBePaid::askedAsTrial()) by a later press for a website left half made, and where one that was
-     * paid for falls back on the free plan.
+     * (SitesMadeToBePaid::askedAsTrial()) by a later press for a website left half made, where one that was paid for
+     * falls back on the free plan, and where a paused one is to open again. Ends with AWAITS_PAYMENT.
      */
     public const string ASKED_AS_TRIAL = 'asked_as_trial';
 

@@ -16,7 +16,7 @@ enum PausedRefusal
     /** The customer's owner: their other unpaid websites take every place of the limit. */
     case OwnerOverLimit;
 
-    /** The customer's owner: their trial went to another website. */
+    /** The customer's owner: their trial went to another website, or this one is the trial and another of theirs is open. */
     case OwnerTrialUsed;
 
     /** Any other owner or admin of the website, for either reason: which one is the customer's owner's alone to read. */

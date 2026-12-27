@@ -15,6 +15,7 @@ use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Billing\Support\Seller;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Billing\Support\TrialClaimKind;
@@ -43,6 +44,7 @@ use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
 use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
+use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Plan;
@@ -2113,6 +2115,30 @@ it('lets a trial never paid for stay open beside another free website, and not o
     'open' => ['active', TrialSiteGuard::OPEN],
     'paused' => ['paused', TrialSiteGuard::CLAIMED],
 ]);
+
+it('tells a paused trial that another open website takes the only place, before its trial is named', function (): void {
+    pwPlan(5);
+    pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
+    pwPlan(1);
+    pwOtherFree();
+    DB::table('sites')->where('id', pwSite()?->id)->update(['status' => 'paused']);
+
+    expect(app(ResumeIdleSite::class)->attempt((int) pwSite()?->id))->toBe(ResumeOutcome::OverLimit);
+});
+
+it('takes a trial website put back on its customer\'s plan for the trial no longer', function (): void {
+    $held = pwPlan(5);
+    pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
+    $site = (int) pwSite()?->id;
+    app(SetSitePlan::class)->backToCustomer($site, 'Dùng chung gói');
+    expect(pwSite()?->plan_id)->toBe($held);
+    // that plan is a free one later: both websites follow it
+    DB::connection('pgsql_admin')->table('plans')->where('id', $held)->update(['is_free' => true]);
+    DB::table('sites')->where('id', $site)->update(['status' => 'paused']);
+
+    expect(DB::table('sites')->where('id', 2)->value('status'))->toBe('active')
+        ->and(app(ResumeIdleSite::class)->attempt($site))->toBe(ResumeOutcome::Opened);
+});
 
 it('promises no opening of a paused trial once the other paused website is open', function (): void {
     pwPlan(5);
