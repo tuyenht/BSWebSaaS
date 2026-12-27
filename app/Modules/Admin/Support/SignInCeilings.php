@@ -57,7 +57,7 @@ final class SignInCeilings
     {
         $overEmail = $this->key !== null && RateLimiter::hit($this->key, self::DECAY_SECONDS) > self::MAX_ATTEMPTS;
         $overIp = ! $overEmail && RateLimiter::hit($this->ipKey, self::DECAY_SECONDS) > self::MAX_IP_ATTEMPTS;
-        $this->ipWindowEnd = LimiterGiveBack::windowEnd($this->ipKey);
+        $this->ipWindowEnd = rescue(fn (): ?int => LimiterGiveBack::windowEnd($this->ipKey));
         if (! $overEmail && ! $overIp) {
             return null;
         }
@@ -72,7 +72,8 @@ final class SignInCeilings
      * The try taken above was right. The per-email count is cleared. The per-address ceiling never is:
      * an attacker holding one valid account must not reset it between sprays; it decays on its own. It
      * counts failures only, so this try's own count is given back, and only into the window it was
-     * counted in: one that ran out or started over meanwhile has nothing of this try's to give.
+     * counted in: one that ran out or started over meanwhile has nothing of this try's to give. A store that
+     * fails here keeps the higher count (reported) and never stops the sign-in.
      */
     public function passed(): void
     {
@@ -80,7 +81,7 @@ final class SignInCeilings
             RateLimiter::clear($this->key);
         }
         if ($this->ipWindowEnd !== null) {
-            LimiterGiveBack::apply($this->ipKey, 1, $this->ipWindowEnd);
+            rescue(fn (): int => LimiterGiveBack::apply($this->ipKey, 1, $this->ipWindowEnd));
         }
     }
 

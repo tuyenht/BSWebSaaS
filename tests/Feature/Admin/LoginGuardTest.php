@@ -358,6 +358,20 @@ it('gives nothing back into a window that opens in the very second the try was c
     expect((int) RateLimiter::attempts($ipKey))->toBe(1);
 });
 
+it('lets a right try through with its count kept when the give-back finds no store', function (): void {
+    $ipKey = 'admin-login-ip:'.sha1('127.0.0.1');
+    RateLimiter::clear($ipKey);
+    $try = new SignInCeilings(null);
+    expect($try->take())->toBeNull();
+
+    $store = config('cache.limiter');
+    config(['cache.limiter' => 'no-such-store']);
+    $try->passed();
+    config(['cache.limiter' => $store]);
+
+    expect((int) RateLimiter::attempts($ipKey))->toBe(1);
+});
+
 it('leaves the address count as it was when the network ceiling refuses a try', function (): void {
     $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
     $seen = [];
