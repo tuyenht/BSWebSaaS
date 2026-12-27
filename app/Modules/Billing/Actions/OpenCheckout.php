@@ -16,6 +16,7 @@ use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\CustomPlan;
+use App\Modules\Billing\Support\FirstPayment;
 use App\Modules\Billing\Support\OpenedCheckout;
 use App\Modules\Billing\Support\PromotionBill;
 use App\Modules\Billing\Support\PromotionCodes;
@@ -31,6 +32,7 @@ use App\Modules\Shared\Billing\CheckoutRequest;
 use App\Modules\Shared\Billing\GatewayUnavailable;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Closure;
@@ -561,7 +563,8 @@ final readonly class OpenCheckout
      * null for the custom plan; $cycle; $commitment months): created `pending` when the website has none;
      * pointed at it when it has a pending one (nothing paid yet), its expired, unpaid checkouts cancelled
      * first (a late transfer could still pay them) and the custom plan's set it held retired. Refused while
-     * the website pays for a plan already, or a checkout of it is open.
+     * the website pays for a plan already, or a checkout of it is open, or its pending plan is in the last days
+     * kept for staff to confirm (FirstPayment::takenUntil): an order opened then could not be paid.
      *
      * A customer has at most one website waiting for its first plan to be paid: a website waiting for
      * payment does not count toward the customer's website limit (Tenancy\Entitlement\SiteLimit), so
@@ -575,7 +578,7 @@ final readonly class OpenCheckout
      * @param  array{id: int, tenant: int}  $site
      * @return array{purpose: string, subscription: int, cycle: string, replaced: list<string>}
      *
-     * @throws CheckoutRefused already_subscribed · open_exists · pending_site_exists
+     * @throws CheckoutRefused already_subscribed · open_exists · pending_site_exists · first_plan_ending
      */
     private static function holdPending(BillingLocks $locks, User $actor, array $site, int $itemId, ?int $priceId, string $cycle, ?int $commitment): array
     {
@@ -605,6 +608,12 @@ final readonly class OpenCheckout
         $subscriptionId = Cast::int($subscription->id);
         // what it holds now, before its expired checkouts and its set go
         $locks->counted($subscriptionId);
+        // asked first: an order still open is past its last day too, and is not to be paid any more
+        if (CarbonImmutable::now()->greaterThanOrEqualTo(FirstPayment::takenUntil($subscription->created_at))) {
+            throw new CheckoutRefused(CheckoutRefused::FIRST_PLAN_ENDING, null, [
+                'date' => FirstPayment::givenUp($subscription->created_at)->setTimezone(SiteTime::DEFAULT_ZONE)->format('d/m/Y'),
+            ]);
+        }
         $waiting = $locks->waitingCheckoutsOf($subscriptionId);
         foreach ($waiting as $checkout) {
             if ($checkout->status === 'open') {

@@ -329,7 +329,7 @@ final readonly class PaymentDesk
         return array_map(static function (stdClass $r) use ($subjects): array {
             $subject = $subjects[Cast::int($r->id)] ?? ['title' => '', 'term' => null];
             $own = CarbonImmutable::parse(Cast::string($r->expires_at));
-            // a first plan's order takes no money past the moment its plan may be ended, late days included
+            // a first plan's order takes no money in the last days of its plan, kept for staff to confirm, late days included
             $first = $r->purpose === 'new' && $r->plan_made !== null;
             $until = $first ? FirstPayment::deadline($r->expires_at, $r->plan_made) : $own;
 

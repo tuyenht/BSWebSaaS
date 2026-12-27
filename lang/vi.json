@@ -13662,6 +13662,7 @@
     "billing.refusal.open_exists": "Đã có một đơn cho việc này đang chờ thanh toán. Hãy trả đơn đó, hoặc nhờ bộ phận hỗ trợ hủy đơn trước khi mở đơn mới.",
     "billing.refusal.already_subscribed": "Website này đang trả tiền cho một gói. Muốn đổi gói, hãy dùng chức năng đổi gói.",
     "billing.refusal.pending_site_exists": "Một website khác của khách hàng này đang chờ thanh toán gói lần đầu. Hãy thanh toán đơn của website đó, hoặc nhờ bộ phận hỗ trợ hủy đơn trước khi mở đơn mới.",
+    "billing.refusal.first_plan_ending": "Đơn trước của website này đã hết hạn và đang ở những ngày cuối để đối chiếu tiền, nên chưa đặt lại được. Vui lòng đặt lại sau ngày :date, hoặc liên hệ chúng tôi nếu cần sớm hơn.",
     "billing.refusal.total_changed": "Giá vừa thay đổi so với số tiền bạn đã xem, nên chưa đặt đơn nào. Hãy xem lại giá mới rồi đặt lại.",
     "billing.refusal.not_cancellable": "Đơn này đã được thanh toán, nên không hủy được.",
     "billing.refusal.checkout_not_found": "Không tìm thấy đơn này. Vui lòng tải lại trang.",

@@ -505,8 +505,7 @@ final readonly class CustomerBilling
     /**
      * Whether staff still confirm a transfer that came in the late days of an order read with its plan, these being
      * over: a first plan's or one of services, for ExpireBilling::CONFIRM_DAYS days more, as the desk lists it
-     * (PaymentDesk), or until its plan is given up, which cancels the order. Not one whose late days were cut
-     * short: its plan is given up at that moment.
+     * (PaymentDesk), or until its plan is given up, which cancels the order.
      */
     private static function checking(object $row, ?CarbonImmutable $lateUntil): bool
     {
@@ -518,8 +517,7 @@ final readonly class CustomerBilling
 
         $now = CarbonImmutable::now();
 
-        return $waits && $lateUntil !== null && $lateUntil->equalTo(PaymentDesk::lateUntil($row->expires_at ?? null))
-            && $now->greaterThan($lateUntil) && $now->lessThanOrEqualTo($lateUntil->addDays(ExpireBilling::CONFIRM_DAYS));
+        return $waits && $lateUntil !== null && $now->greaterThan($lateUntil) && $now->lessThanOrEqualTo($lateUntil->addDays(ExpireBilling::CONFIRM_DAYS));
     }
 
     /** The order of this customer's website the caller names by its ulid or its order code, in any case; null when the text is neither. */

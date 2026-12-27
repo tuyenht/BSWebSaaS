@@ -263,7 +263,7 @@ final class BillingLocks
     {
         $this->enter('subscription');
         $row = DB::selectOne(<<<'SQL'
-            select id, ulid, tenant_id, site_id, item_id, price_id, cycle, status, commitment_months
+            select id, ulid, tenant_id, site_id, item_id, price_id, cycle, status, commitment_months, created_at
             from subscriptions
             where site_id = ? and kind = 'plan' and status in ('pending', 'active', 'past_due')
             for update

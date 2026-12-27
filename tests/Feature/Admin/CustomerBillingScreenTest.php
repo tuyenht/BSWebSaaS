@@ -294,19 +294,24 @@ it('tells until when a late transfer for a first plan still counts, without the 
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
 });
 
-it('tells the hour late money ends where a first plan is given up during that day', function (): void {
+it('tells the hour late money ends where the last days of a first plan begin during that day, then that it is checked', function (): void {
     TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
     $owner = cbsOwner();
     $plan = cbsPlan();
-    // ordered again and again: the plan's 28 days are over before the late days of its last order
-    $given = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $plan)->value('created_at'))->addDays(28);
+    // ordered again and again: the plan takes money for 25 days, over before the late days of its last order
+    $given = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $plan)->value('created_at'))->addDays(25);
     $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan, 'expires_at' => $given->subDays(3)], plan: true);
 
     Carbon::setTestNow($given->subDay());
     $told = $given->setTimezone('Asia/Ho_Chi_Minh');
     expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="late"')->toContain('đến '.$told->format('H:i').' ngày '.$told->format('d/m/Y'))->not->toContain('đến hết ngày');
 
-    Carbon::setTestNow($given->addSecond());
+    // staff still have their three days
+    foreach ([$given->addSecond(), $given->addDays(3)] as $now) {
+        Carbon::setTestNow($now);
+        expect(cbsShown($owner, $code))->toContain('data-bl-standing="checking"')->not->toContain('0123 4567 89');
+    }
+    Carbon::setTestNow($given->addDays(3)->addSecond());
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
 });
 
@@ -330,7 +335,7 @@ it('says a transfer is being checked until the plan it is for is given up', func
     TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
     $owner = cbsOwner();
     $plan = cbsPlan();
-    // its late days are whole, the days staff confirm in are not
+    // ordered again near the end: its late days are cut short, the days staff confirm in are whole
     $given = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $plan)->value('created_at'))->addDays(28);
     $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan, 'expires_at' => $given->subDays(9)], plan: true);
 

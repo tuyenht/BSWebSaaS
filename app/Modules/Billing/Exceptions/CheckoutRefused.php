@@ -100,6 +100,9 @@ final class CheckoutRefused extends RuntimeException
     /** The amount due is not the one the buyer was shown: nothing is ordered at another price. */
     public const string TOTAL_CHANGED = 'total_changed';
 
+    /** The website's first plan, never paid, is in its last days, kept for staff to confirm: no new order until it is given up (:date). */
+    public const string FIRST_PLAN_ENDING = 'first_plan_ending';
+
     public const string NOT_CANCELLABLE = 'not_cancellable';
 
     public const string CHECKOUT_NOT_FOUND = 'checkout_not_found';
@@ -192,7 +195,7 @@ final class CheckoutRefused extends RuntimeException
     public const string PROMOTION_THROTTLED = 'promotion_throttled';
 
     /**
-     * @param  array<string, string>  $params  what the reason's text names (:code, an order code; :minutes)
+     * @param  array<string, string>  $params  what the reason's text names (:code, an order code; :minutes; :date, a day in Vietnam)
      */
     public function __construct(public readonly string $reason, ?Throwable $previous = null, public readonly array $params = [])
     {

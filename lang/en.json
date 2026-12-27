@@ -13662,6 +13662,7 @@
     "billing.refusal.open_exists": "An order for this is already waiting for payment. Pay that order, or ask support to cancel it before opening a new one.",
     "billing.refusal.already_subscribed": "This website already pays for a plan. To switch plans, use the plan change instead.",
     "billing.refusal.pending_site_exists": "Another website of this customer is waiting for its first plan to be paid. Pay that website's order, or ask support to cancel it before opening a new one.",
+    "billing.refusal.first_plan_ending": "The previous order for this website has expired and is in its last days for checking payments, so a new one cannot be placed yet. Please order again after :date, or contact us if you need it sooner.",
     "billing.refusal.total_changed": "The price has changed from the amount you saw, so nothing was ordered. Please check the new price and order again.",
     "billing.refusal.not_cancellable": "This order has been paid, so it cannot be cancelled.",
     "billing.refusal.checkout_not_found": "This order cannot be found. Please reload the page.",

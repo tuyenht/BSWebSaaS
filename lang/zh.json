@@ -13662,6 +13662,7 @@
     "billing.refusal.open_exists": "此项已有一笔订单在等待付款。请支付该订单，或在创建新订单前请客服取消它。",
     "billing.refusal.already_subscribed": "此网站已在付费使用某个套餐。如需更换套餐，请使用更换套餐功能。",
     "billing.refusal.pending_site_exists": "该客户的另一个网站正在等待首次支付套餐费用。请支付该网站的订单，或在创建新订单前请客服取消它。",
+    "billing.refusal.first_plan_ending": "此网站的上一笔订单已过期，目前处于核对付款的最后几天，暂时无法重新下单。请在 :date 之后重新下单，如需提前，请联系我们。",
     "billing.refusal.total_changed": "价格与您看到的金额不同，因此尚未下单。请查看新价格后重新下单。",
     "billing.refusal.not_cancellable": "此订单已付款，无法取消。",
     "billing.refusal.checkout_not_found": "找不到此订单。请刷新页面。",

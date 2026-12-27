@@ -141,22 +141,31 @@ final readonly class FirstPayment
     }
 
     /**
-     * Until when a first plan's order is to be paid: its own time to pay ($expiresAt), and never past the
-     * moment ExpireBilling may end its subscription ($planMade, when that was made) and cancel the order with
-     * it, however late the plan was ordered again. Both as the database writes them.
+     * Until when a first plan's order is to be paid: its own time to pay ($expiresAt), and never past
+     * takenUntil(), however late the plan was ordered again. Both as the database writes them.
      */
     public static function deadline(mixed $expiresAt, mixed $planMade): CarbonImmutable
     {
-        return CarbonImmutable::parse(Cast::string($expiresAt))->min(self::givenUp($planMade));
+        return CarbonImmutable::parse(Cast::string($expiresAt))->min(self::takenUntil($planMade));
     }
 
     /** Until when, by the bank's time, a late transfer still pays a first plan's order: its late days, and never past that same moment. */
     public static function lateUntil(mixed $expiresAt, mixed $planMade): CarbonImmutable
     {
-        return PaymentDesk::lateUntil($expiresAt)->min(self::givenUp($planMade));
+        return PaymentDesk::lateUntil($expiresAt)->min(self::takenUntil($planMade));
     }
 
-    private static function givenUp(mixed $planMade): CarbonImmutable
+    /**
+     * The last moment, by the bank's time, a first plan made at $planMade takes money, whatever its orders say:
+     * staff keep their ExpireBilling::CONFIRM_DAYS to confirm it before the plan is given up.
+     */
+    public static function takenUntil(mixed $planMade): CarbonImmutable
+    {
+        return self::givenUp($planMade)->subDays(ExpireBilling::CONFIRM_DAYS);
+    }
+
+    /** When ExpireBilling gives up a first plan never paid, made at $planMade, and cancels its orders with it. */
+    public static function givenUp(mixed $planMade): CarbonImmutable
     {
         return CarbonImmutable::parse(Cast::string($planMade))->addDays(ExpireBilling::PENDING_MAX_DAYS);
     }
