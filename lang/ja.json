@@ -7670,6 +7670,7 @@
     "admin.pu.sold_soon_tip": "このプランはまだ販売していません",
     "admin.pu.lim.trial": "お試しウェブサイト",
     "admin.pu.lim_note.trial": "お一人につきお試しウェブサイト1つ",
+    "admin.pu.further": "ウェブサイトを追加",
     "admin.pu.buy": "利用枠を追加購入",
     "admin.pu.ask_text": "このウェブサイトではまだオンライン決済ができません。依頼を送ると、サポートが連絡し、ウェブサイトに追加します。",
     "admin.pu.ask_title": "追加購入のお問い合わせ",

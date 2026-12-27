@@ -17,6 +17,7 @@ use App\Modules\Billing\Support\PlansOnSale;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
+use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
 use Closure;
@@ -85,9 +86,9 @@ final class PlanUsage extends Component
         $meter = $aiOn ? self::block(static fn (): array => app(AiBookMeter::class)->meter('words')) : null;
         $current = is_array($plan) ? $plan['current'] : null;
         $user = auth()->user();
+        $place = is_array($plan) ? $plan['orders'] : null;
         // null alone is a yes: a reason and a failed read both leave the button out
-        $orders = is_array($plan) && $plan['orders'] && $user !== null
-            && self::block(static fn (): ?string => app(PaidWebsiteStarter::class)->orderRefusal($user)) === null;
+        $refusal = $place !== null && $user !== null ? self::block(static fn (): ?string => app(PaidWebsiteStarter::class)->orderRefusal($user)) : false;
         $sold = self::block(static fn (): array => PlansOnSale::read(app()->getLocale(), $current));
         $spent = $aiOn && $this->loaded ? self::block(static fn (): array => app(AiUsageLog::class)->spent()) : null;
         $latest = $aiOn && $this->loaded ? self::block(static fn (): array => AiUsageLog::lines(app(AiUsageLog::class)->latest(self::LATEST))) : null;
@@ -113,7 +114,13 @@ final class PlanUsage extends Component
                 && is_array($spent) && $spent['units'] > 0 && min($meter['limit'], $plan['words']) * 4 >= $spent['units'] * 5
                 ? Cast::string(__('admin.pu.fits', ['n' => PlanFeatureText::number($spent['units']), 'name' => $name])) : null,
             'mayBuy' => $billing,
-            'ordersWebsite' => $orders,
+            'ordersWebsite' => $place === 'trial' && $refusal === null,
+            // on a paid plan the row says who can order when it is not the one who looks; any other reason leaves it out
+            'furtherWebsite' => $place !== 'further' ? null : match ($refusal) {
+                null => 'order',
+                PaidWebsiteRefused::OWNER_ONLY, PaidWebsiteRefused::NOT_ALLOWED => 'owner_only',
+                default => null,
+            },
             'charge' => ['min' => PlanFeatureText::number(AiSeoRun::MIN_CHARGE), 'max' => PlanFeatureText::number(AiSeoRun::units())],
             'contact' => $support['mailto'] !== '' ? $support['mailto'] : $support['tel'],
         ]);

@@ -7670,6 +7670,7 @@
     "admin.pu.sold_soon_tip": "此套餐尚未开售",
     "admin.pu.lim.trial": "试用网站",
     "admin.pu.lim_note.trial": "每人一个试用网站",
+    "admin.pu.further": "添加网站",
     "admin.pu.buy": "加购用量",
     "admin.pu.ask_text": "此网站暂时无法在线付款。发送请求后，客服会联系您并为网站增加用量。",
     "admin.pu.ask_title": "联系我们加购",
