@@ -224,7 +224,7 @@ it('refuses staff in a support session, in the words they are told elsewhere', f
     $page = nwOpen($this->owner);
     nwIn(fn () => $page->assertSee(__('provisioning.paid_website.support_session'))->assertDontSee('Lĩnh vực')
         ->set('name', 'Chi nhánh')->assertSet('address', '')->call('next')->call('press')->call('again')->call('another')->call('reload')->assertSet('step', 1)->assertSet('order', '')
-        ->set('choice', ['feature:intro' => 1])->assertSet('own', false)->call('takeTip')->call('asPlan')->assertNotDispatched('nw-focus')->assertDontSeeHtml('data-nw-block'));
+        ->set('choice', ['feature:intro' => 1])->assertSet('own', false)->call('takeTip')->call('asPlan')->assertDispatched('nw-focus', at: '[data-nw-gate]')->assertDontSeeHtml('data-nw-block'));
     nwIn(fn () => $open->call('takeTip')->assertSet('own', true)->assertSet('choice.feature:proj', 0)->call('asPlan')->assertSet('own', true)->assertSet('choice.feature:proj', 0));
     Queue::assertNothingPushed();
 });
@@ -901,6 +901,17 @@ it('starts from the features of the plan picked, and of the next one picked', fu
     expect($of('plan.ind'))->toEqual($form('plan.ind'));
     nwIn(fn () => $page->update(updates: ['planCode' => 'plan.biz', 'choice.feature:lang' => 2])->assertSet('own', false));
     expect($of('plan.biz'))->toEqual($form('plan.biz'));
+});
+
+it('takes the focus to what stands when the right to order is lost, whatever is pressed', function (string $press): void {
+    $page = nwAtPlans($this->owner);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => User::factory()->create()->id]);
+    nwIn(fn () => $page->call($press)->assertDispatched('nw-focus', at: '[data-nw-gate]')->assertSeeHtml('data-nw-gate'));
+})->with(['next', 'back', 'press', 'takeTip', 'asPlan', 'editBuyer', 'reload', 'another', 'discard']);
+
+it('takes the focus to the order that stands when another website cannot be started yet', function (): void {
+    $page = nwOrdered($this->owner);
+    nwIn(fn () => $page->call('another')->assertDispatched('nw-focus', at: '[data-nw-focus]')->assertSeeHtml('data-nw-mode="order"'));
 });
 
 it('prices what is added or left out, and goes back to the plan', function (): void {

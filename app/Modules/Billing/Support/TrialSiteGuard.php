@@ -11,6 +11,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
+use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -56,6 +57,9 @@ use stdClass;
  * not in the trash, that is on the free plan and not paid up, whatever its status. Where it opens, the free plan
  * must still be on offer too (not_offered), as the price list tells it (PublicPriceList::offersTrial()): only read,
  * so no lock is taken after the customer's.
+ * Once such a website was paid for and is back on the free plan, here or when its owner signs in to it paused, it is
+ * refused (claimed) while another website of the customer is open on the free plan; every other website that falls
+ * back is judged by the limit and the claim alone.
  *
  * pause() is what a refusal leads to for an open website: `paused`, audited (billing.site.paused_unpaid,
  * naming `system`) in the same transaction and announced to the storefront. A paused website opens again
@@ -165,7 +169,9 @@ final readonly class TrialSiteGuard
             return null;
         }
 
-        if ($asked && $this->hasOtherTrial($customerId, $siteId)) {
+        // no claim may tell the trial of one that was paid for (no key, an owner not verified): another one open does
+        if ($asked ? $this->hasOtherTrial($customerId, $siteId)
+            : SitesMadeToBePaid::askedAsTrial($siteId) && PaidSitePlans::everPaid($siteId) && $this->hasOtherTrial($customerId, $siteId, openOnly: true)) {
             return ['trial' => self::CLAIMED, 'claim' => null];
         }
         if ($this->pastLimit($customerId, $siteId)) {
@@ -212,11 +218,11 @@ final readonly class TrialSiteGuard
         return $this->limit->counted($customerId, $siteId, openOnly: true) >= $this->limit->max($customerId);
     }
 
-    /** Whether the customer has another website, not in the trash, that is on the free plan and not paid up. */
-    private function hasOtherTrial(int $customerId, ?int $exceptSiteId): bool
+    /** Whether the customer has another website, not in the trash ($openOnly: open), that is on the free plan and not paid up. */
+    private function hasOtherTrial(int $customerId, ?int $exceptSiteId, bool $openOnly = false): bool
     {
         return (bool) DB::scalar(
-            'select exists (select 1 from sites s where s.tenant_id = ? and s.deleted_at is null'.($exceptSiteId === null ? '' : ' and s.id <> ?')
+            'select exists (select 1 from sites s where s.tenant_id = ? and s.deleted_at is null'.($exceptSiteId === null ? '' : ' and s.id <> ?').($openOnly ? " and s.status = 'active'" : '')
             .' and '.TrialRules::ON_FREE_PLAN.' and not '.PaidSitePlans::held('s', PaidSitePlans::OUTSIDE_TRIAL_GUARD).')',
             $exceptSiteId === null ? [$customerId] : [$customerId, $exceptSiteId],
         );

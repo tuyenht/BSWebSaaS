@@ -335,7 +335,7 @@ final class Create extends Component
     /** «Chọn gói», then «Tiếp tục»: on only when what this step asks for is there. */
     public function next(): void
     {
-        if ($this->access() !== null || ! $this->filling()) {
+        if ($this->rightLost() || ! $this->filling()) {
             return;
         }
         $this->refusal = '';
@@ -378,7 +378,7 @@ final class Create extends Component
 
     public function back(): void
     {
-        if ($this->access() !== null || ! $this->filling() || $this->step === 1) {
+        if ($this->rightLost() || ! $this->filling() || $this->step === 1) {
             return;
         }
         $this->refusal = '';
@@ -388,7 +388,7 @@ final class Create extends Component
     /** «Lấy thêm các việc này»: the ready plan joined with what is ticked, as the tip on the screen tells it. */
     public function takeTip(): void
     {
-        $offer = $this->access() === null && $this->filling() && $this->step === 2 ? $this->offer() : false;
+        $offer = ! $this->rightLost() && $this->filling() && $this->step === 2 ? $this->offer() : false;
         $features = $offer === false ? null : $this->settle($offer);
         $tip = $offer === false || $features === null ? null : $offer->quote($features)['tip'];
         if ($offer !== false && $tip !== null) {
@@ -402,7 +402,7 @@ final class Create extends Component
     /** «Về đúng gói»: the features of the plan picked, as it is sold. */
     public function asPlan(): void
     {
-        if ($this->access() === null && $this->filling() && $this->step === 2) {
+        if (! $this->rightLost() && $this->filling() && $this->step === 2) {
             $this->own = false;
             $this->refusal = '';
             $this->dispatch('nw-focus', at: '[data-nw-custom]');
@@ -412,7 +412,7 @@ final class Create extends Component
     /** «Sửa»: the invoice details in their fields. */
     public function editBuyer(): void
     {
-        if ($this->access() === null) {
+        if (! $this->rightLost()) {
             $this->editing = true;
             $this->dispatch('nw-focus', at: '[data-nw-buyer] input:not([type=checkbox])');
         }
@@ -422,7 +422,7 @@ final class Create extends Component
     public function reload(): void
     {
         $user = auth()->user();
-        if ($this->access() !== null || ! $user instanceof User) {
+        if ($this->rightLost() || ! $user instanceof User) {
             return;
         }
         if ($this->orderUnread) {
@@ -445,7 +445,7 @@ final class Create extends Component
     public function press(PaidWebsiteStarter $starter): void
     {
         $user = auth()->user();
-        if ($this->access() !== null || ! $user instanceof User || ! $this->filling() || $this->step !== 3 || $this->quote === []) {
+        if ($this->rightLost() || ! $user instanceof User || ! $this->filling() || $this->step !== 3 || $this->quote === []) {
             return;
         }
         $this->refusal = '';
@@ -579,6 +579,8 @@ final class Create extends Component
     public function another(): void
     {
         if ($this->access() !== null || ! $this->isOver()) {
+            $this->focusOnWhatStands();
+
             return;
         }
         if ($this->refusal !== PaidWebsiteRefused::WAITING) {
@@ -591,7 +593,7 @@ final class Create extends Component
     /** Everything entered is dropped: «Bỏ» of the question asked before leaving. */
     public function discard(): void
     {
-        if ($this->access() === null && ($this->filling() || $this->isOver())) {
+        if (! $this->rightLost() && ($this->filling() || $this->isOver())) {
             $this->startOver();
             $this->goTo(1);
         }
@@ -826,6 +828,17 @@ final class Create extends Component
     private function focusOnWhatStands(): void
     {
         $this->dispatch('nw-focus', at: $this->access() === null ? '[data-nw-focus]' : '[data-nw-gate]');
+    }
+
+    /** Whether this member may order no more: the answer draws that in place of what was pressed, and it gets the focus. */
+    private function rightLost(): bool
+    {
+        if ($this->access() === null) {
+            return false;
+        }
+        $this->focusOnWhatStands();
+
+        return true;
     }
 
     /** Whether the name and the address can be used; the first that cannot is told and gets the focus. */

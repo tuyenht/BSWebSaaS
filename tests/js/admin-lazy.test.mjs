@@ -2,6 +2,7 @@
 // downloaded, and the failed download's "Thử lại", in a DOM without a browser:
 // `node --test tests/js/admin-lazy.test.mjs`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { makeLazy } from '../../resources/js/admin-lazy.js';
@@ -130,4 +131,17 @@ test('a part that a redraw adds starts when the added element itself is scanned'
     await tick();
     assert.deepEqual(seen.started, [root]);
     assert.equal(root.hasAttribute('x-ignore'), false);
+});
+
+// The new-website page: «Thử lại» is hidden with its block by the press itself, so the page's root takes the focus
+// to the heading of what the part stands in, after the loader has run.
+test('the new-website page gives the focus a place when «Thử lại» goes away', () => {
+    const blade = readFileSync(new URL('../../app/Modules/Admin/resources/views/livewire/websites/create.blade.php', import.meta.url), 'utf8');
+    const pressed = new Function('$event', 'go', blade.match(/x-on:click="(if \(\$event\.target\.closest\('\[data-bs-lazy-retry\]'\)\)[^"]+)"/)[1]);
+    const { document } = new JSDOM(`<div data-bs-lazy="bsNewPlan"><button id="own" data-bs-lazy-retry><i></i></button></div>
+        <button id="sheet" data-bs-lazy-retry></button><button id="other"></button>`).window;
+    const to = (target) => { const seen = []; pressed({ target }, (at) => seen.push(at)); return seen; };
+    assert.deepEqual(to(document.querySelector('#own i')), ['[data-nw-custom]']);
+    assert.deepEqual(to(document.querySelector('#sheet')), ['[data-nw-focus]']);
+    assert.deepEqual(to(document.querySelector('#other')), []);
 });

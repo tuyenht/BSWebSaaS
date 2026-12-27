@@ -222,7 +222,7 @@ final readonly class ProvisionSite
                     throw new HostnameOwnedByAnotherTenantException($hostname);
                 }
 
-                $this->recordHistory($tenant, $site, $data->actorUserId, $data->awaitsPayment);
+                $this->recordHistory($tenant, $site, $data->actorUserId, $data->awaitsPayment, $data->askedAsTrial);
 
                 if ($overLimit) {
                     // never made past the limit unrecorded: the row is written in this transaction or nothing is
@@ -417,9 +417,10 @@ final readonly class ProvisionSite
      * customer's creation (with the plan it starts on), then the new website — by its ulid and its
      * name as given, never its bigint id. Both name the staff member who asked ($actorUserId, as
      * ChangeCustomerPlan does); with none (the console, a seeder) the row shows "Hệ thống". A website made
-     * to be paid for says so: that is how its customer's next press knows it again (PaidWebsites).
+     * to be paid for says so, and whether it was asked for as the free trial: that is how its customer's next
+     * press knows it again (PaidWebsites).
      */
-    private function recordHistory(Tenant $tenant, Site $site, ?int $actorUserId, bool $awaitsPayment): void
+    private function recordHistory(Tenant $tenant, Site $site, ?int $actorUserId, bool $awaitsPayment, bool $askedAsTrial): void
     {
         if ($tenant->wasRecentlyCreated) {
             TenantHistory::query()->create([
@@ -433,7 +434,8 @@ final readonly class ProvisionSite
         TenantHistory::query()->create([
             'tenant_id' => $tenant->id,
             'kind' => TenantHistory::KIND_SITE_CREATED,
-            'meta' => ['site' => $site->ulid, 'site_name' => $site->name, ...($awaitsPayment ? [TenantHistory::AWAITS_PAYMENT => true] : [])],
+            'meta' => ['site' => $site->ulid, 'site_name' => $site->name, ...($awaitsPayment ? [TenantHistory::AWAITS_PAYMENT => true] : []),
+                ...($askedAsTrial ? [TenantHistory::ASKED_AS_TRIAL => true] : [])],
             'actor_user_id' => $actorUserId,
         ]);
     }
