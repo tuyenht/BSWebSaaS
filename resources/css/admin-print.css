@@ -4,17 +4,13 @@
  | it is taken out, not only made unseen, so no empty page follows.
  |
  | The paper is the same whoever prints it: white with dark text in the dark theme and high contrast too, and at the
- | page's usual text size whatever the reader's own.
+ | usual text size whatever size the member chose for the admin.
  */
 @page sheet {
     margin: 12mm;
 }
 
 @media print {
-    :root:has([data-print-sheet]) {
-        font-size: 16px;
-    }
-
     body:has([data-print-sheet]) :not(:has([data-print-sheet]), [data-print-sheet], [data-print-sheet] *) {
         display: none !important;
     }
