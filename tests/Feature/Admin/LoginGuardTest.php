@@ -3,8 +3,11 @@
 use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Support\LoginTurnstile;
 use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SignInCeilings;
 use App\Modules\Identity\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
@@ -308,6 +311,31 @@ it('gives the network count of a right password back only into the window it was
 
     // the other try's count stays: nothing of this try's was in the new window to give back
     expect(RateLimiter::attempts($ipKey))->toBe(1);
+});
+
+it('gives the network count of a right try back whenever the second turns meanwhile', function (): void {
+    $ipKey = 'admin-login-ip:'.sha1('127.0.0.1');
+    $start = CarbonImmutable::parse('2026-12-27 08:00:00', 'UTC');
+    $left = [];
+    $turn = 0;
+    // the clock goes one second on after its first reading, then after its second, and so on past the last one
+    do {
+        $turn++;
+        $readings = 0;
+        RateLimiter::clear($ipKey);
+        Carbon::setTestNow(static function () use ($start, $turn, &$readings): CarbonImmutable {
+            return $start->addSeconds(++$readings > $turn ? 1 : 0);
+        });
+        $try = new SignInCeilings(null);
+        $refused = $try->take();
+        $try->passed();
+        $turned = $readings > $turn;
+        Carbon::setTestNow($start->addSecond());
+        $left[] = [$refused, (int) RateLimiter::attempts($ipKey)];
+    } while ($turned);
+
+    expect(count($left))->toBeGreaterThan(5)
+        ->and(array_unique($left, SORT_REGULAR))->toBe([[null, 0]]);
 });
 
 it('leaves the address count as it was when the network ceiling refuses a try', function (): void {

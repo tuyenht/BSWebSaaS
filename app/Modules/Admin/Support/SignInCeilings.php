@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
-use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
+use App\Modules\Shared\Support\LimiterGiveBack;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
@@ -31,8 +31,8 @@ final class SignInCeilings
 
     private readonly string $ipKey;
 
-    /** The end (to the second) of the address window this try was counted in. */
-    private int $ipWindowEnd = 0;
+    /** The latest moment the address window this try was counted in can end (LimiterGiveBack::endsBy()). */
+    private int $ipWindowEndsBy = 0;
 
     public function __construct(?string $email)
     {
@@ -57,7 +57,7 @@ final class SignInCeilings
     {
         $overEmail = $this->key !== null && RateLimiter::hit($this->key, self::DECAY_SECONDS) > self::MAX_ATTEMPTS;
         $overIp = ! $overEmail && RateLimiter::hit($this->ipKey, self::DECAY_SECONDS) > self::MAX_IP_ATTEMPTS;
-        $this->ipWindowEnd = now()->getTimestamp() + RateLimiter::availableIn($this->ipKey);
+        $this->ipWindowEndsBy = LimiterGiveBack::endsBy(self::DECAY_SECONDS);
         if (! $overEmail && ! $overIp) {
             return null;
         }
@@ -79,10 +79,7 @@ final class SignInCeilings
         if ($this->key !== null) {
             RateLimiter::clear($this->key);
         }
-        $sameWindow = now()->getTimestamp() + RateLimiter::availableIn($this->ipKey) === $this->ipWindowEnd;
-        if ($sameWindow && Cast::int(RateLimiter::attempts($this->ipKey)) > 0) {
-            RateLimiter::decrement($this->ipKey, self::DECAY_SECONDS);
-        }
+        LimiterGiveBack::apply($this->ipKey, 1, $this->ipWindowEndsBy);
     }
 
     private function wait(): int
