@@ -183,6 +183,9 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         if (! $this->limit->hasAwaiting($customerId)) {
             return null;
         }
+        if ($site === null) {
+            return $this->billing->waitingEnds($actor) ? PaidWebsiteRefused::LAST_DAYS : PaidWebsiteRefused::WAITING;
+        }
         $waiting = $this->billing->waitingOrder($actor);
         $itsOwn = $waiting !== null && ! self::isOpen($waiting) && $waiting['site']['ulid'] === $site;
 

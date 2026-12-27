@@ -903,6 +903,13 @@ describe('an unpaid website', function (): void {
             ->and(pwWaiting($this->owner)?->renewable)->toBeFalse()
             ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$order => $status])
             ->and(__('provisioning.paid_website.last_days', [], 'vi'))->toContain('sau '.ExpireBilling::CONFIRM_DAYS.' ngày');
+        // the plan screen asks this on every render: one read of the orders, never the whole order
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        pwOrderRefusal($this->owner);
+        $reads = array_filter(DB::getQueryLog(), static fn (array $query): bool => str_contains($query['query'], 'billing_checkouts'));
+        DB::disableQueryLog();
+        expect(count($reads))->toBe(1);
     })->with(['expired', 'open']);
 
     it('orders nothing for a website staff stopped after the press', function (string $status): void {

@@ -149,14 +149,8 @@ final readonly class CustomerBilling
     public function waitingOrder(User $actor, ?string $reference = null): ?array
     {
         $tenantId = $this->ownedBy($actor);
-        $waiting = DB::table('subscriptions as s')
-            ->join('billing_checkouts as c', 'c.subscription_id', '=', 's.id')
-            ->join('sites as w', 'w.id', '=', 's.site_id')
-            ->leftJoin('domains as d', static fn (JoinClause $join): JoinClause => $join->on('d.site_id', '=', 'w.id')->where('d.is_primary', true))
-            ->where('s.tenant_id', $tenantId)->where('s.kind', 'plan')->where('s.status', 'pending')
-            ->where('c.tenant_id', $tenantId)->whereColumn('c.site_id', 's.site_id')
-            ->where('c.purpose', 'new')->whereIn('c.status', ['open', 'expired'])
-            ->where('w.tenant_id', $tenantId)->whereNull('w.deleted_at');
+        $waiting = self::firstPlans($tenantId)
+            ->leftJoin('domains as d', static fn (JoinClause $join): JoinClause => $join->on('d.site_id', '=', 'w.id')->where('d.is_primary', true));
         if ($reference !== null) {
             $named = self::reference($reference);
             if ($named === null) {
@@ -179,8 +173,39 @@ final readonly class CustomerBilling
         return [
             'site' => ['ulid' => Cast::string($row->ulid), 'name' => Cast::string($row->name), 'address' => self::text($row->hostname), 'status' => Cast::string($row->status)],
             'order' => $detail['order'], 'lines' => $detail['lines'], 'payment' => self::howToPay($tenantId, $siteId, $checkout),
-            'ending' => CarbonImmutable::now()->greaterThanOrEqualTo(FirstPayment::takenUntil($row->plan_made)),
+            'ending' => self::ending($row->plan_made),
         ];
+    }
+
+    /**
+     * Whether the customer's order that waits for its website's first payment is in its plan's last days (waitingOrder()'s
+     * `ending`), and nothing else of it, in one read: false when none waits.
+     *
+     * @throws AuthorizationException as waitingOrder()
+     */
+    public function waitingEnds(User $actor): bool
+    {
+        $made = self::firstPlans($this->ownedBy($actor))->orderByDesc('c.created_at')->orderByDesc('c.id')->value('s.created_at');
+
+        return $made !== null && self::ending($made);
+    }
+
+    /** The orders of customer $tenantId that wait for the first payment of a website's plan: `s` the plan, `c` the order, `w` the website. */
+    private static function firstPlans(int $tenantId): Builder
+    {
+        return DB::table('subscriptions as s')
+            ->join('billing_checkouts as c', 'c.subscription_id', '=', 's.id')
+            ->join('sites as w', 'w.id', '=', 's.site_id')
+            ->where('s.tenant_id', $tenantId)->where('s.kind', 'plan')->where('s.status', 'pending')
+            ->where('c.tenant_id', $tenantId)->whereColumn('c.site_id', 's.site_id')
+            ->where('c.purpose', 'new')->whereIn('c.status', ['open', 'expired'])
+            ->where('w.tenant_id', $tenantId)->whereNull('w.deleted_at');
+    }
+
+    /** Whether a first plan made at $planMade is in its last days, kept for staff to confirm (FirstPayment::takenUntil). */
+    private static function ending(mixed $planMade): bool
+    {
+        return CarbonImmutable::now()->greaterThanOrEqualTo(FirstPayment::takenUntil($planMade));
     }
 
     /**

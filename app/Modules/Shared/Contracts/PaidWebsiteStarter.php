@@ -23,7 +23,8 @@ interface PaidWebsiteStarter
      * now, then queues the work once the caller's transaction commits. Pressing again with the same details
      * gives the same run while it is under way, or done with an order still to be paid or paid. The address of
      * the customer's own website that was made this way and never paid for goes on with that website, whatever
-     * became of its run: a new order, at the price in force, once no other one waits.
+     * became of its run: a new order, at the price in force, once no other one waits and outside the last days of
+     * its plan (PaidWebsiteRefused::LAST_DAYS).
      *
      * With PaidWebsite::$trial the website starts as the free trial and has no order: refused (trial_used) when its
      * customer or the owner has had one, and (plan_not_on_sale) while the free plan is not on offer. The address of a
