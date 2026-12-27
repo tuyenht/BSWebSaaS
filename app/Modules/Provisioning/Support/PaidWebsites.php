@@ -97,23 +97,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
     public function start(Authenticatable $actor, PaidWebsite $website): PaidWebsiteRun
     {
-        if ($this->support->active()) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::SUPPORT_SESSION);
-        }
-        if (! $actor instanceof User || ! $this->current->hasId() || ! Gate::forUser($actor)->allows('pay', CustomerBilling::class)) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::NOT_ALLOWED);
-        }
-        if (! CheckoutSwitch::enabled()) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::CHECKOUT_OFF);
-        }
-        $customer = $this->customer();
-        if ($customer['owner'] === null) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::NO_OWNER);
-        }
-        if ($customer['owner'] !== Cast::int($actor->getKey())) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::OWNER_ONLY);
-        }
-
+        [$actor, $customer] = $this->mayOrder($actor);
         $name = Str::squish($website->name);
         if ($name === '' || mb_strlen($name) > self::NAME_MAX || ! in_array($website->locale, Cast::arr(config('locales.content')), true)) {
             throw new PaidWebsiteRefused(PaidWebsiteRefused::DETAILS);
@@ -140,6 +124,66 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         } finally {
             $lock->release();
         }
+    }
+
+    public function orderRefusal(Authenticatable $actor): ?string
+    {
+        try {
+            [$actor, $customer] = $this->mayOrder($actor);
+        } catch (PaidWebsiteRefused $e) {
+            return $e->reason;
+        }
+        $before = $this->runs->current($customer['ulid']);
+
+        return match (true) {
+            $before !== null && PaidWebsiteRuns::underWay($before) => PaidWebsiteRefused::RUNNING,
+            $this->anotherWaits($actor, $customer['id'], null) => PaidWebsiteRefused::WAITING,
+            ! $this->limit->roomForAwaiting($customer['id']) => PaidWebsiteRefused::OVER_LIMIT,
+            default => null,
+        };
+    }
+
+    /**
+     * Who presses, when that member may order a website for the current website's customer, and that customer.
+     *
+     * @return array{0: User, 1: array{id: int, ulid: string, owner: int|null, site: string}}
+     *
+     * @throws PaidWebsiteRefused support_session · not_allowed · checkout_off · no_owner · owner_only
+     */
+    private function mayOrder(Authenticatable $actor): array
+    {
+        if ($this->support->active()) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::SUPPORT_SESSION);
+        }
+        if (! $actor instanceof User || ! $this->current->hasId() || ! Gate::forUser($actor)->allows('pay', CustomerBilling::class)) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::NOT_ALLOWED);
+        }
+        if (! CheckoutSwitch::enabled()) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::CHECKOUT_OFF);
+        }
+        $customer = $this->customer();
+        if ($customer['owner'] === null) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::NO_OWNER);
+        }
+        if ($customer['owner'] !== Cast::int($actor->getKey())) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::OWNER_ONLY);
+        }
+
+        return [$actor, $customer];
+    }
+
+    /**
+     * Whether an order waits that keeps the customer from one for its website $site (null: one at a new address): one
+     * open order at a time, and only the website whose order ran out gets another.
+     */
+    private function anotherWaits(User $actor, int $customerId, ?string $site): bool
+    {
+        if (! $this->limit->hasAwaiting($customerId)) {
+            return false;
+        }
+        $waiting = $site === null ? null : $this->billing->waitingOrder($actor);
+
+        return $waiting === null || self::isOpen($waiting) || $waiting['site']['ulid'] !== $site;
     }
 
     public function run(Authenticatable $actor, string $run): ?PaidWebsiteRun
@@ -339,12 +383,8 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
                 return PaidWebsiteRuns::told($before);
             }
         }
-        if ($this->limit->hasAwaiting($customer['id'])) {
-            // one open order at a time: only the website at this address, its order run out, gets another
-            $waiting = $this->billing->waitingOrder($actor);
-            if ($waiting === null || self::isOpen($waiting) || $waiting['site']['ulid'] !== $site) {
-                throw new PaidWebsiteRefused(PaidWebsiteRefused::WAITING);
-            }
+        if ($this->anotherWaits($actor, $customer['id'], $site)) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::WAITING);
         }
 
         // for a plan too: what a trial left half made stays known as that until its setup is done

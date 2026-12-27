@@ -37,6 +37,13 @@ interface PaidWebsiteStarter
     public function start(Authenticatable $actor, PaidWebsite $website): PaidWebsiteRun;
 
     /**
+     * Why $actor cannot order a further website, at a new address, for the current website's customer now (one of
+     * PaidWebsiteRefused's reasons), or null when start() would go on to what is asked for: for a page that leads to
+     * the order. Only reads.
+     */
+    public function orderRefusal(Authenticatable $actor): ?string;
+
+    /**
      * Why the current website's customer cannot have a website at $hostname (the full address, as typed) that starts as
      * the free trial (one of PaidWebsiteRefused's reasons), or null when it can: what start() answers for a trial at that
      * address, so one that start() goes on with there does not count against it. Whether the free plan is on offer is

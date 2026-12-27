@@ -9,15 +9,19 @@ use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Admin\Support\Ai\AiUsageLog;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Plans\WebsitePlanUsage;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Tenancy\Services\SiteCounters;
 use Carbon\CarbonImmutable;
 use Dom\Element;
 use Dom\HTMLDocument;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Lang;
@@ -33,6 +37,9 @@ use Livewire\Livewire;
  */
 
 const PUS_URL = 'http://a.test/admin/settings/plan-usage';
+
+/** What the page asks on the free plan for the account owner, while customers may not order a website themselves. */
+const PUS_FREE_QUERIES = 29;
 const PUS_LOG_URL = PUS_URL.'/log';
 
 beforeEach(function (): void {
@@ -162,6 +169,29 @@ function pusTrial(): void
 {
     $admin = DB::connection('pgsql_admin');
     $admin->table('plans')->where('id', $admin->table('tenants')->where('id', 1)->value('plan_id'))->update(['is_free' => true]);
+}
+
+/** The account owner of customer 1, on the free plan with $places websites, while customers may order one themselves ($on). */
+function pusMayOrder(int $places = 2, bool $on = true): User
+{
+    pusPlan(['sites.max' => $places]);
+    pusTrial();
+    $owner = pusOwner();
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('tenants')->where('id', 1)->update(['owner_user_id' => $owner->id]);
+    $admin->table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY], ['value' => $on ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]);
+
+    return $owner;
+}
+
+/** Where the button of the websites' row leads, and its words; null when there is none. */
+function pusNewWebsite(string $html): ?array
+{
+    $page = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $button = $page->querySelector('li[data-pu-limit="trial"] > :last-child[data-pu-new-website]');
+    expect($page->querySelectorAll('[data-pu-new-website]')->length)->toBe($button === null ? 0 : 1);
+
+    return $button === null ? null : [$button->getAttribute('href'), trim((string) $button->textContent)];
 }
 
 /** One charge (or a run that charged nothing) of website $site at $at, written as the ledger stores it. Returns its ulid. */
@@ -367,6 +397,71 @@ it('counts the trial websites only on the free plan, only for who may read the b
     $html = pusHtml($elsewhere->fresh());
     expect(pusLimit($html, 'trial')[0])->toBeNull()
         ->and($html)->not->toContain('Mỗi người một website dùng thử'); // the words above; «Website dùng thử» alone also opens a line of the closed-website box
+});
+
+it('leads the account owner from the row of the websites to a new one, and nobody a new one would be refused to', function (): void {
+    $owner = pusMayOrder();
+    expect(pusNewWebsite(pusHtml($owner)))->toBe([route('admin.websites.new'), 'Tạo website mới']);
+
+    // another member who may pay on this website, but whose websites the customer's are not
+    expect(pusNewWebsite(pusHtml(pusOwner())))->toBeNull();
+
+    // the two websites take both places, and the one past the limit that a payment waits for
+    pusMayOrder(1);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => $owner->id]);
+    $html = pusHtml($owner);
+    expect(pusLimit($html, 'trial')[0])->toBe('2 / 1')->and(pusNewWebsite($html))->toBeNull();
+});
+
+it('leads nobody to a new website in a support session', function (): void {
+    $owner = pusMayOrder();
+    $draw = static fn (): string => app(Tenancy::class)->enter(1, static fn (): string => Livewire::actingAs($owner)->test(PlanUsage::class)->html());
+    expect(pusNewWebsite($draw()))->not->toBeNull();
+
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($owner);
+    app(SupportSession::class)->start(User::factory()->create(), $owner, 1, 'Hỗ trợ kiểm tra gói', now()->addMinutes(30));
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+    expect(pusNewWebsite($draw()))->toBeNull();
+});
+
+it('shows the row of the websites without the button when that cannot be read, a failed query included', function (): void {
+    $owner = pusMayOrder();
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    $starter->shouldReceive('orderRefusal')->once()->andReturnUsing(static fn () => DB::select('select no_such_column from sites'));
+    app()->instance(PaidWebsiteStarter::class, $starter);
+
+    $html = pusHtml($owner);
+    expect(pusNewWebsite($html))->toBeNull()
+        ->and(pusLimit($html, 'trial')[0])->toBe('2 / 2')
+        ->and(pusLimit($html, 'domains')[0])->not->toBeNull()
+        ->and($html)->not->toContain('data-pu-notice="failed-');
+});
+
+it('asks nothing more and adds nothing to the row while customers may not order a website themselves', function (): void {
+    $owner = pusMayOrder(on: false);
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    $starter->shouldNotReceive('orderRefusal');
+    app()->instance(PaidWebsiteStarter::class, $starter);
+
+    pusHtml($owner);
+    $html = '';
+    $off = countQueries(static function () use ($owner, &$html): void {
+        $html = pusHtml($owner);
+    });
+    // as many as with the switch never read for the row: it rides the statement that reads the website's plan
+    fwrite(STDERR, "\nplan-usage queries, free plan, ordering off: {$off}\n");
+    expect($off)->toBe(PUS_FREE_QUERIES)
+        ->and(pusNewWebsite($html))->toBeNull();
+
+    // not even the marker a redraw needs for a part that comes and goes
+    preg_match('/<li[^>]+data-pu-limit="trial".*?<\/li>/s', $html, $row);
+    expect(substr_count($row[0], '<!--[if'))->toBe(4);
 });
 
 it('reads the words meter in each state', function (int $limit, int $used, ?array $lot, array $expected): void {

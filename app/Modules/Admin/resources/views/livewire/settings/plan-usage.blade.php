@@ -90,7 +90,7 @@
                             @if ($x['state'] !== null)
                                 <span data-pu-state="{{ $x['state'] }}" class="{{ $chip }} {{ $tone[$limitChip[$x['state']][0]] }}"><x-bs-admin::icon :name="$limitChip[$x['state']][1]" :class="$glyph" />{{ __('admin.pu.state.'.$x['state']) }}</span>
                             @endif
-                        </li>
+                        @includeWhen($ordersWebsite && $x['key'] === 'trial', 'admin::livewire.settings.partials.plan-usage-new-website')</li>
                     @endforeach
                     @foreach ($plan['switches'] as $x)
                         <li class="{{ $row }}" data-pu-switch="{{ $x['key'] }}">

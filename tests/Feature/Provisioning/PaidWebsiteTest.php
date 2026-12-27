@@ -1644,6 +1644,30 @@ function pwClaimed(int $site = 1): void
     DB::transaction(fn (): bool => app(TrialClaims::class)->claim(TrialClaimKind::Email, test()->owner->email, $site, true));
 }
 
+/** What a page that leads to the order is told for $actor. */
+function pwOrderRefusal(User $actor): ?string
+{
+    return app(Tenancy::class)->enter(1, static fn (): ?string => app(PaidWebsiteStarter::class)->orderRefusal($actor));
+}
+
+it('tells a page whether a further website may be ordered as a press for a new address answers', function (): void {
+    $owner = pwOwner();
+    $more = ['hostname' => 'mot-dia-chi-khac.platform.test'];
+    expect(pwOrderRefusal($owner))->toBeNull();
+
+    $run = pwPress($owner);
+    expect(pwOrderRefusal($owner))->toBe(PaidWebsiteRefused::RUNNING)->toBe(pwRefusal($owner, $more));
+
+    pwWork(pwJob($run->ulid));
+    expect(pwOrderRefusal($owner))->toBe(PaidWebsiteRefused::WAITING)->toBe(pwRefusal($owner, $more));
+
+    pwPay(pwPlatformStaff(), (string) pwRead($owner, $run->ulid)?->order);
+    expect(pwOrderRefusal($owner))->toBeNull();
+
+    DB::connection('pgsql_admin')->table('platform_settings')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+    expect(pwOrderRefusal($owner))->toBe(PaidWebsiteRefused::CHECKOUT_OFF)->toBe(pwRefusal($owner, $more));
+});
+
 function pwTrialRefusal(User $actor, string $host = PW_HOST): ?string
 {
     return app(Tenancy::class)->enter(1, fn (): ?string => app(PaidWebsiteStarter::class)->trialRefusal($actor, $host));
