@@ -86,8 +86,9 @@ final readonly class CustomPlanOffer
     /**
      * What $features cost, or why they cannot be bought, in words for the customer. `retail` is each feature at
      * its own price, `saved` what the price is under that, `step_bp` the discount step reached and `next` the
-     * next one with the number of tasks it takes; `exact` the ready plan it is, `best` whether nothing that holds
-     * these features costs less, `via` the one it is priced through (its step is then that of the features beside
+     * next one with the number of tasks it takes; `exact` the ready plan it is, `best` whether neither the
+     * same features without that plan nor any ready plan that can be ordered online joined with them costs less (one
+     * sold by quote only is as one off sale to whoever orders; what staff do for a customer is not told here), `via` the one it is priced through (its step is then that of the features beside
      * the plan). `tip`: a ready plan joined with the choice that costs no more and holds more (what to choose, the features gained, what is saved).
      *
      * @param  array<array-key, mixed>  $features  feature item code → quantity

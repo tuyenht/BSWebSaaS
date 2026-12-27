@@ -8,7 +8,7 @@
     <div class="{{ $body }}">
         <h2 class="{{ $h2 }}" id="nw-custom-h" tabindex="-1" data-nw-custom>{{ __('admin.nw.own_title') }} <span class="text-small font-normal text-text-muted">· {{ __('admin.nw.own_lead') }}</span></h2>
         @if ($custom === null)
-            <p class="{{ $hint }}" data-nw-fixed>{{ __('admin.nw.own_fixed', ['plan' => $plan['name']]) }}</p>
+            <p class="{{ $hint }}" data-nw-fixed>{{ __($plan['free'] ? 'admin.nw.own_free' : 'admin.nw.own_fixed', ['plan' => $plan['name']]) }}</p>
         @else
             <div x-ignore wire:ignore.self wire:key="nw-own" data-bs-lazy="bsNewPlan" data-bs-lazy-keep x-data="bsNewPlan()" x-on:online.window="again()" x-on:visibilitychange.document="again()" x-init="['planCode', 'cycle'].forEach(of => $watch('$wire.' + of, () => mend()))" class="flex min-w-0 flex-col gap-3.5">
                 <div data-bs-lazy-error>

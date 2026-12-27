@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Support;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
@@ -14,6 +15,7 @@ use Closure;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use LogicException;
+use RuntimeException;
 use stdClass;
 
 /**
@@ -48,6 +50,13 @@ use stdClass;
  * second trial unseen. A key set but refused (too short, APP_KEY, changed under its version) throws, and
  * the caller's transaction rolls back: the next pass tries again.
  *
+ * A website its customer asks for as a trial (askedFor(), and judge() with $asked) is held to more than one that
+ * falls back: the one trial of a person is this very website or it is refused (claimed). Any verified claim of the
+ * owner's email refuses it, one made for this customer included, and so does another website of the customer,
+ * not in the trash, that is on the free plan and not paid up, whatever its status. Where it opens, the free plan
+ * must still be on offer too (not_offered), as the price list tells it (PublicPriceList::offersTrial()): only read,
+ * so no lock is taken after the customer's.
+ *
  * pause() is what a refusal leads to for an open website: `paused`, audited (billing.site.paused_unpaid,
  * naming `system`) in the same transaction and announced to the storefront. A paused website opens again
  * through ResumeIdleSite (judged again here) or a paid plan put on it (ReopenPaidSites).
@@ -61,6 +70,8 @@ final readonly class TrialSiteGuard
     public const string CLAIMED = 'claimed';
 
     public const string UNCHECKED = 'unchecked';
+
+    public const string NOT_OFFERED = 'not_offered';
 
     public const string AUDIT = 'billing.site.paused_unpaid';
 
@@ -100,11 +111,45 @@ final readonly class TrialSiteGuard
     }
 
     /**
-     * Judges website $siteId, which has status $status, inside the caller's transaction (see the class).
+     * Whether customer $customerId may be given a website that starts as the free trial (see the class): OPEN, or
+     * why not. Read only and without a lock: for a page and a press; judge() with $asked asks it again where the
+     * website opens. $exceptSiteId: the website that is meant, when it is there already; the claim made for it is
+     * its own. Whether the free plan is on offer is not asked here (the page tells it from the list it draws).
+     *
+     * @throws RuntimeException a claim key that is set but refused: nothing is known then
+     */
+    public function askedFor(int $customerId, ?int $exceptSiteId = null): string
+    {
+        if ($this->hasOtherTrial($customerId, $exceptSiteId)) {
+            return self::CLAIMED;
+        }
+        $email = Cast::string(DB::table('tenants as t')->join('users as u', 'u.id', '=', 't.owner_user_id')->where('t.id', $customerId)->value('u.email'));
+        if (! $this->claims->configured()) {
+            if ($email !== '' && $this->claims->anyVerified()) {
+                return self::UNCHECKED;
+            }
+        } elseif ($email !== '') {
+            try {
+                if ($this->claims->isClaimed(TrialClaimKind::Email, $email, record: false, exceptSiteId: $exceptSiteId)) {
+                    return self::CLAIMED;
+                }
+            } catch (InvalidArgumentException) {
+                // an address the claim rule refuses: the limit alone holds, as in claim()
+            }
+        }
+
+        return $this->limit->counted($customerId, $exceptSiteId, openOnly: true) >= $this->limit->max($customerId) ? self::OVER_LIMIT : self::OPEN;
+    }
+
+    /**
+     * Judges website $siteId, which has status $status, inside the caller's transaction (see the class). $asked:
+     * its customer asked for it as a trial, so it opens only when the trial recorded is its own.
      *
      * @return array{trial: string, claim: string|null}|null null: no trial to judge
+     *
+     * @throws QuoteRefused catalog_changing, with $asked: whether the free plan is on offer cannot be told now
      */
-    public function judge(int $siteId, string $status): ?array
+    public function judge(int $siteId, string $status, bool $asked = false): ?array
     {
         $customer = $this->lockCustomer($siteId);
         if ($customer === null) {
@@ -120,11 +165,19 @@ final readonly class TrialSiteGuard
             return null;
         }
 
+        if ($asked && $this->hasOtherTrial($customerId, $siteId)) {
+            return ['trial' => self::CLAIMED, 'claim' => null];
+        }
         if ($this->pastLimit($customerId, $siteId)) {
             return ['trial' => self::OVER_LIMIT, 'claim' => null];
         }
+        // before the claim, so none is written. The website is there all the same: paused, on the free plan, it counts
+        // as its customer's trial (hasOtherTrial()) and opens when its owner signs in to it (ResumeIdleSite)
+        if ($asked && ! PublicPriceList::offersTrial()) {
+            return ['trial' => self::NOT_OFFERED, 'claim' => null];
+        }
 
-        return $this->claim($siteId, $customer);
+        return $this->claim($siteId, $customer, $asked);
     }
 
     /**
@@ -159,6 +212,16 @@ final readonly class TrialSiteGuard
         return $this->limit->counted($customerId, $siteId, openOnly: true) >= $this->limit->max($customerId);
     }
 
+    /** Whether the customer has another website, not in the trash, that is on the free plan and not paid up. */
+    private function hasOtherTrial(int $customerId, ?int $exceptSiteId): bool
+    {
+        return (bool) DB::scalar(
+            'select exists (select 1 from sites s where s.tenant_id = ? and s.deleted_at is null'.($exceptSiteId === null ? '' : ' and s.id <> ?')
+            .' and '.TrialRules::ON_FREE_PLAN.' and not '.PaidSitePlans::held('s', PaidSitePlans::OUTSIDE_TRIAL_GUARD).')',
+            $exceptSiteId === null ? [$customerId] : [$customerId, $exceptSiteId],
+        );
+    }
+
     /** The customer of website $siteId (id, owner_user_id, contact_phone), its row locked FOR NO KEY UPDATE; null when there is none. */
     private function lockCustomer(int $siteId): ?stdClass
     {
@@ -174,7 +237,7 @@ final readonly class TrialSiteGuard
     }
 
     /** @return array{trial: string, claim: string|null} */
-    private function claim(int $siteId, stdClass $customer): array
+    private function claim(int $siteId, stdClass $customer, bool $asked): array
     {
         $owner = $customer->owner_user_id === null ? null
             : User::query()->whereKey(Cast::int($customer->owner_user_id))->first(['id', 'email', 'email_verified_at']);
@@ -189,7 +252,7 @@ final readonly class TrialSiteGuard
 
         $email = Cast::string($owner->email);
         try {
-            if ($this->claims->heldBy(TrialClaimKind::Email, $email, Cast::int($customer->id))) {
+            if (! $asked && $this->claims->heldBy(TrialClaimKind::Email, $email, Cast::int($customer->id))) {
                 return ['trial' => self::OPEN, 'claim' => 'held'];
             }
             if ($this->claims->isClaimed(TrialClaimKind::Email, $email)

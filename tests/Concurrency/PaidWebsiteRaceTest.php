@@ -4,6 +4,8 @@ use App\Modules\Billing\Actions\QuoteSiteComposition;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\TransferAccount;
+use App\Modules\Billing\Support\TrialClaimKind;
+use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
@@ -11,8 +13,11 @@ use App\Modules\Provisioning\Exceptions\SiteAwaitsPaymentException;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
 use App\Modules\Provisioning\Jobs\MakePaidWebsite;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsite;
+use App\Modules\Shared\Sites\PaidWebsiteRefused;
+use App\Modules\Shared\Sites\PaidWebsiteRun;
 use App\Modules\Tenancy\Context\Tenancy;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +30,8 @@ use Symfony\Component\Process\Process;
  * Two real sessions at once: a website that waits for its first payment is made while another session has
  * written, and not committed, what takes that place: another website of the customer, or an order that makes
  * one wait. The new one waits on the customer's row, then counts what the other committed and is refused.
- * And the same button pressed twice at once, in two processes: one run, one job.
+ * And the same button pressed twice at once, in two processes: one run, one job. And two free trials of one
+ * person, for two customers of theirs, made at once in two processes: one of them opens.
  */
 
 const PWR_MARK = 730_214_611;
@@ -49,7 +55,7 @@ afterEach(function (): void {
 
 function pwrReset(): void
 {
-    DB::connection('pgsql_admin')->statement('truncate tenant_history, billing_discount_groups, audit_logs restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate trial_claims, trial_claim_keys, tenant_history, billing_discount_groups, audit_logs restart identity cascade');
     truncateRbac();
     seedTenancy();
     deleteAllPlans();
@@ -220,4 +226,83 @@ it('queues one run for the same press made twice at once', function (): void {
     expect(json_decode($rival->getOutput(), true) ?? $rival->getOutput().$rival->getErrorOutput())
         ->toBe(['run' => $ours->ulid, 'held' => true, 'queued' => 1]);
     Queue::assertNotPushed(MakePaidWebsite::class);
+});
+
+/**
+ * The other trial: boots the application, presses as user $argv[2] on website 3 and runs the job it queued. Once it
+ * has written the claim, and not committed it, it says so with a file in $argv[3] and commits only when another
+ * session waits on it. Prints how its run ended and whether anyone waited.
+ */
+const PWR_TRIAL = <<<'PHP'
+    require $argv[1].'/vendor/autoload.php';
+    $app = require $argv[1].'/bootstrap/app.php';
+    $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+    [, , $user, $dir, $key] = $argv;
+    config(['cache.default' => 'array', 'billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => $key], 'previous' => ['version' => 0, 'key' => '']]]);
+    Illuminate\Support\Facades\Queue::fake();
+    $claimed = $waited = false;
+    Illuminate\Support\Facades\DB::listen(function ($query) use (&$claimed, &$waited, $dir): void {
+        if ($claimed || ! str_contains($query->sql, 'insert into trial_claims')) {
+            return;
+        }
+        $claimed = true;
+        touch($dir.'/claimed');
+        for ($i = 0; $i < 2000 && ! $waited; $i++) {
+            usleep(10_000);
+            $waited = (bool) Illuminate\Support\Facades\DB::scalar('select exists (select 1 from pg_locks l where not l.granted and pg_backend_pid() = any (pg_blocking_pids(l.pid)))');
+        }
+    });
+    $actor = App\Modules\Identity\Models\User::query()->findOrFail((int) $user);
+    $run = app(App\Modules\Tenancy\Context\Tenancy::class)->enter(3, fn () => app(App\Modules\Shared\Contracts\PaidWebsiteStarter::class)->start($actor,
+        new App\Modules\Shared\Sites\PaidWebsite('Cửa hàng', 'cua-hang.platform.test', 'vi', '', '', 0, [], trial: true)));
+    app()->call([Illuminate\Support\Facades\Queue::pushed(App\Modules\Provisioning\Jobs\MakePaidWebsite::class)->last(), 'handle']);
+    $told = app(App\Modules\Tenancy\Context\Tenancy::class)->enter(3, fn () => app(App\Modules\Shared\Contracts\PaidWebsiteStarter::class)->run($actor, $run->ulid));
+    echo json_encode(['state' => $told?->state, 'waited' => $waited]);
+    PHP;
+
+it('opens one of two trials that one person asks for at once, for two customers', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    CatalogSettings::bumpVersion();
+    DB::table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    $plan = (int) $admin->table('plans')->where('key', 'pwr-held')->value('id');
+    $admin->table('plan_features')->where('plan_id', $plan)->where('feature_key', 'sites.max')->update(['value' => '3']);
+    $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'plan_id' => $plan, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 2, 'code' => 'cccccc', 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+    $owner = blockLibraryUser(1, 'owner');
+    app(Tenancy::class)->enter(3, fn () => grantRole($owner, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
+    app(TeamContext::class)->forget();
+    $admin->table('tenants')->whereIn('id', [1, 2])->update(['owner_user_id' => $owner->id]);
+    $key = 'base64:'.base64_encode(str_repeat('w', 32));
+    config(['cache.default' => 'array', 'billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => $key], 'previous' => ['version' => 0, 'key' => '']]]);
+    // the key is in use already: the two meet on the claim itself, not on the first use of the key
+    app(TrialClaims::class)->isClaimed(TrialClaimKind::Email, 'someone@else.test');
+    Queue::fake();
+    $dir = sys_get_temp_dir().'/pwr-'.bin2hex(random_bytes(6));
+    File::ensureDirectoryExists($dir);
+
+    $rival = new Process([PHP_BINARY, '-r', PWR_TRIAL, '--', base_path(), (string) $owner->id, $dir, $key]);
+    $rival->setTimeout(60);
+    $rival->start();
+    try {
+        for ($i = 0; $i < 3000 && $rival->isRunning() && ! file_exists($dir.'/claimed'); $i++) {
+            usleep(10_000);
+            clearstatcache();
+        }
+        expect(file_exists($dir.'/claimed'))->toBeTrue($rival->getOutput().$rival->getErrorOutput());
+        $run = app(Tenancy::class)->enter(1, fn () => app(PaidWebsiteStarter::class)->start($owner, new PaidWebsite('Chi nhánh', 'chinhanh.platform.test', 'vi', '', '', 0, [], trial: true)));
+        app()->call([Queue::pushed(MakePaidWebsite::class)->last(), 'handle']);
+        $rival->wait();
+    } finally {
+        if ($rival->isRunning()) {
+            $rival->stop(0);
+        }
+        File::deleteDirectory($dir);
+    }
+    $told = app(Tenancy::class)->enter(1, fn () => app(PaidWebsiteStarter::class)->run($owner, $run->ulid));
+
+    expect(json_decode($rival->getOutput(), true) ?? $rival->getOutput().$rival->getErrorOutput())->toBe(['state' => PaidWebsiteRun::DONE, 'waited' => true])
+        ->and([$told?->state, $told?->reason])->toBe([PaidWebsiteRun::FAILED, PaidWebsiteRefused::TRIAL_USED])
+        ->and(DB::table('sites as s')->join('domains as d', 'd.site_id', '=', 's.id')->whereIn('d.hostname', ['chinhanh.platform.test', 'cua-hang.platform.test'])
+            ->orderBy('d.hostname')->pluck('s.status', 'd.hostname')->all())->toBe(['chinhanh.platform.test' => 'paused', 'cua-hang.platform.test' => 'active'])
+        ->and(DB::table('trial_claims')->where('verified', true)->count())->toBe(1);
 });

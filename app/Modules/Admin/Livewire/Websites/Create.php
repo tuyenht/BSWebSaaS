@@ -73,6 +73,10 @@ use Throwable;
  * A new website may start with the look of another one of the customer's (CustomerWebsites), whose names only the
  * account owner is shown. The starter asks again whether the one picked is the customer's.
  *
+ * The free plan may be picked instead, never by the page itself: no price, no invoice details, no order. Whether this
+ * customer may still have it, at the address typed, is the starter's to say (PaidWebsiteStarter::trialRefusal()), read
+ * with the second step alone and asked again by the press; the website is then told as made once it is open.
+ *
  * The services ticked are a request for a quote beside the order (NewWebsiteServices), never a part of it. A
  * member who may not order is offered to ask the account owner to (AskForNewWebsite).
  *
@@ -80,7 +84,7 @@ use Throwable;
  * @phpstan-import-type CustomBlock from NewWebsiteCustom
  *
  * @phpstan-type Buyer array{buyer_kind: string, buyer_name: string, tax_code: string|null, address: string|null, invoice_email: string}
- * @phpstan-type ShownQuote array{plan: string, features: array<string, int>, cycle: string, name: string, lines: list<array{0: string, 1: string}>, net: int, vat: int, amount: int, rate: int|null}
+ * @phpstan-type ShownQuote array{plan: string, features: array<string, int>, cycle: string, name: string, lines: list<array{0: string, 1: string}>, net: int, vat: int, amount: int, rate: int|null, trial?: bool}
  */
 #[Layout('admin::layouts.app')]
 final class Create extends Component
@@ -213,6 +217,13 @@ final class Create extends Component
     #[Locked]
     public bool $made = false;
 
+    /** The website a trial's run made, which is open: its address and its name. */
+    #[Locked]
+    public string $openAt = '';
+
+    #[Locked]
+    public string $openName = '';
+
     /** The invoice details stored could not be read: nothing is ordered, or it would replace them unseen. */
     #[Locked]
     public bool $buyerUnread = false;
@@ -232,6 +243,9 @@ final class Create extends Component
     /** @var list<PlanCard>|false|null for this request only: false when they cannot be read */
     protected array|false|null $cards = null;
 
+    /** For this request only: why the free plan cannot be had, '' when it can. */
+    protected ?string $trialOff = null;
+
     /** For this request only: false when it cannot be read. */
     protected CustomPlanOffer|false|null $offer = null;
 
@@ -245,6 +259,10 @@ final class Create extends Component
 
     /** @var array<string, string> what ticking changed besides, in words, told once */
     protected array $said = [];
+
+    /** The first step offered a look to choose, for the address then typed. */
+    #[Locked]
+    public bool $looksOffered = false;
 
     /** For the fields written in this request: who writes them is asked once, however many there are. */
     protected ?bool $writes = null;
@@ -340,7 +358,11 @@ final class Create extends Component
                 return;
             }
             $plan = $this->pick();
-            if ($plan !== null && $this->ask($plan['code'], $this->cycleOf($plan))) {
+            if ($plan !== null && $plan['free']) {
+                $this->quote = ['plan' => $plan['code'], 'features' => [], 'cycle' => '', 'name' => $plan['name'], 'lines' => [],
+                    'net' => 0, 'vat' => 0, 'amount' => 0, 'rate' => null, 'trial' => true];
+                $this->goTo(3);
+            } elseif ($plan !== null && $this->ask($plan['code'], $this->cycleOf($plan))) {
                 $this->goTo(3);
             }
         }
@@ -425,7 +447,9 @@ final class Create extends Component
 
             return;
         }
-        $buyer = $this->buyerToSend($user);
+        // a page opened before the free plan could be picked has no such word
+        $trial = $this->quote['trial'] ?? false;
+        $buyer = $trial ? [] : $this->buyerToSend($user);
         if ($buyer === null) {
             return;
         }
@@ -436,14 +460,19 @@ final class Create extends Component
                 name: $this->website !== '' ? $this->website : Str::squish(self::text($this->name)),
                 hostname: NewWebsiteAddress::host(self::text($this->address)),
                 locale: in_array($locale, Cast::arr(config('locales.content')), true) ? $locale : 'vi',
-                planCode: $this->quote['plan'],
+                planCode: $trial ? '' : $this->quote['plan'],
                 cycle: $this->quote['cycle'],
                 shownVnd: $this->quote['amount'],
                 buyer: $buyer,
                 composition: $this->quote['features'],
                 // the choice is not on the screen for one that is there already: what an earlier run of it was
-                // asked for is the starter's to know, after a reload too
-                lookFrom: $this->website === '' ? self::text($this->lookFrom) : '',
+                // asked for is the starter's to know, after a reload too. One left at «none» is an answer
+                lookFrom: match (true) {
+                    $this->website !== '' || ! $this->looksOffered => '',
+                    self::text($this->lookFrom) === '' => PaidWebsite::NO_LOOK,
+                    default => self::text($this->lookFrom),
+                },
+                trial: $trial,
             ));
         } catch (PaidWebsiteRefused $e) {
             $this->refuse($e->reason);
@@ -456,7 +485,7 @@ final class Create extends Component
         }
 
         $this->editing = false;
-        $this->buyerSent = self::digest(self::asStored(Cast::string($this->customer()['ulid']), $buyer));
+        $this->buyerSent = $trial ? '' : self::digest(self::asStored(Cast::string($this->customer()['ulid']), $buyer));
         $this->pressed = self::text($this->address);
         $this->run = $run->ulid;
         app(NewWebsiteServices::class)->ask($user, $run->ulid,
@@ -491,7 +520,7 @@ final class Create extends Component
     /** Asked again by the page itself: how the run is coming along, or (the draw alone) whether the order still waits. */
     public function look(): void
     {
-        if ($this->access() === null && $this->run !== '' && $this->order === '') {
+        if ($this->access() === null && $this->run !== '' && $this->order === '' && $this->openAt === '') {
             $this->follow(true);
         }
     }
@@ -562,6 +591,13 @@ final class Create extends Component
             return $order === null ? ['mode' => 'over', ...$this->ended()] : ['mode' => 'order', ...self::payment($order), 'refused' => $this->refusal === PaidWebsiteRefused::WAITING, 'contact' => self::contact(),
                 'servicesSent' => $this->run === '' ? null : NewWebsiteServices::sent(self::text($this->run))];
         }
+        if ($this->run !== '' && $this->openAt !== '') {
+            $list = $this->priceList();
+            $trial = $list === false ? null : $list->trial;
+
+            return ['mode' => 'opened', 'adminUrl' => self::adminOf($this->openAt, true, 'admin.dashboard'), 'text' => $trial === null ? '' : NewWebsitePlans::trialText($trial, true),
+                'contact' => self::contact(), 'servicesSent' => NewWebsiteServices::sent(self::text($this->run))];
+        }
         if ($this->run !== '') {
             return ['mode' => 'running', 'percent' => match ($this->state) {
                 PaidWebsiteRun::MAKING => 55,
@@ -597,7 +633,8 @@ final class Create extends Component
             $start = $plan === null ? null : $offer->startFrom($plan['code']);
             $custom = $offer->sellable && ($features ?? $start) !== null ? NewWebsiteCustom::block($offer, $features ?? $start, $features !== null) : null;
         }
-        $account = $this->step === 3 ? self::block(self::account(...)) : null;
+        $free = $quote['trial'] ?? false;
+        $account = $this->step === 3 && ! $free ? self::block(self::account(...)) : null;
         if ($account === false) {
             return self::unread('admin.nw.error_account');
         }
@@ -607,6 +644,8 @@ final class Create extends Component
         // the plans just read it: the services cost no read of their own
         $list = $this->step === 1 ? false : $this->priceList();
         $services = $list === false ? [] : NewWebsiteServices::rows($list);
+        // the free plan has no term: the other cards keep the one picked
+        $term = $plan !== null && $plan['free'] ? NewWebsitePlans::chosen($cards, '') : $plan;
 
         return [
             'mode' => 'form',
@@ -615,7 +654,10 @@ final class Create extends Component
             'pricePage' => $this->step === 2 && PricePage::enabled() ? PricePage::url(app()->getLocale()) : null,
             'cards' => $cards,
             'plan' => $plan,
-            'yearly' => $plan !== null && $this->cycleOf($plan) === 'yearly',
+            'months' => $term['months'] ?? null,
+            'yearly' => $term !== null && $this->cycleOf($term) === 'yearly',
+            'free' => $free,
+            'freeText' => $free && $list !== false && $list->trial !== null ? NewWebsitePlans::trialText($list->trial) : '',
             'base' => SiteWizard::base(),
             // an address nobody has given yet is asked for on going on, not told as wrong
             'addressError' => $this->step === 1 && ($this->address !== '' || $this->addressTyped) ? $this->lookUp()['error'] : null,
@@ -625,6 +667,7 @@ final class Create extends Component
             'contact' => self::contact(),
             'custom' => $custom,
             'fixed' => $offer?->sellable === true && $custom === null,
+            'offReasons' => array_map(static fn (array $card): string => $card['off'] === '' ? '' : (new PaidWebsiteRefused($card['off']))->text(), array_column($cards, null, 'code')),
             'customRefused' => $custom['refusal'] ?? ($custom !== null && $this->refusal === PaidWebsiteRefused::COMPOSITION ? (new PaidWebsiteRefused($this->refusal))->text() : null),
             'said' => array_values($this->said),
             'lines' => $quote === [] || $plan === null ? [] : self::lines($quote, $plan, array_values(NewWebsiteServices::chosen($services, $this->tickedServices()))),
@@ -710,6 +753,7 @@ final class Create extends Component
             return [];
         }
         $looks = self::block(static fn (): array => CustomerWebsites::of(Cast::int(app(CurrentSite::class)->id()), self::LOOKS_MAX)) ?: [];
+        $this->looksOffered = $looks !== [];
         if (! in_array($this->lookFrom, array_column($looks, 'ulid'), true)) {
             $this->lookFrom = '';
         }
@@ -800,6 +844,13 @@ final class Create extends Component
         $picked = self::text($this->planCode);
         $plan = NewWebsitePlans::chosen($cards, $picked);
         $this->planCode = $plan['code'] ?? '';
+        $free = $picked === '' ? null : array_find($cards, static fn (array $card): bool => $card['free'] && $card['code'] === $picked);
+        if ($free !== null && $free['off'] !== '') {
+            $this->refusal = $free['off'];
+            $this->dispatch('nw-focus', at: '[data-nw-notice]');
+
+            return null;
+        }
         // a plan of the customer's own stands without the one it was started from
         if ($picked !== '' && $picked !== $this->planCode && ! $this->own) {
             $this->refusal = PaidWebsiteRefused::PLAN_NOT_ON_SALE;
@@ -822,11 +873,31 @@ final class Create extends Component
     {
         if ($this->cards === null) {
             $list = $this->priceList();
-            $this->cards = $list === false ? false : self::block(fn (): array => NewWebsitePlans::read(self::text($this->industry), app()->getLocale(), $list));
+            $this->cards = $list === false ? false : self::block(fn (): array => NewWebsitePlans::read(self::text($this->industry), app()->getLocale(), $list, $list->trial === null ? '' : $this->trialOff()));
             $this->plansOpen = $this->cards !== false && NewWebsitePlans::chosen($this->cards, '') !== null;
         }
 
         return $this->cards;
+    }
+
+    /**
+     * Why the free plan cannot be had, or ''. Read for the step that offers it alone: the first shows no plan, the
+     * last one tells what was picked, and the press asks again. What cannot be read is no yes, and the plans on sale
+     * stand all the same.
+     */
+    private function trialOff(): string
+    {
+        $user = auth()->user();
+        if ($this->step !== 2 || ! $user instanceof User) {
+            return '';
+        }
+
+        if ($this->trialOff === null) {
+            $refused = self::block(fn (): ?string => app(PaidWebsiteStarter::class)->trialRefusal($user, NewWebsiteAddress::host(self::text($this->address))));
+            $this->trialOff = $refused === false ? PaidWebsiteRefused::TRIAL_UNCHECKED : $refused ?? '';
+        }
+
+        return $this->trialOff;
     }
 
     /** The price list the plans and the services are told from; false when it cannot be read. */
@@ -1004,6 +1075,7 @@ final class Create extends Component
             $this->stopped(in_array($run->reason, PaidWebsiteRefused::REASONS, true) ? $run->reason : PaidWebsiteRefused::ERROR);
         } elseif ($run->state === PaidWebsiteRun::DONE) {
             $this->order = $run->order ?? '';
+            [$this->openAt, $this->openName] = [$run->address ?? '', $run->name ?? ''];
             $this->made = true;
             $this->dispatch('nw-focus', at: '[data-nw-focus]');
         }
@@ -1014,7 +1086,8 @@ final class Create extends Component
     /** The run failed, for $reason: its website may be there all the same, and the invoice details it was sent may be stored. */
     private function stopped(string $reason): void
     {
-        if (! in_array($reason, self::NOTHING_MADE, true)) {
+        // a trial past the limit is found so once its website is there, and may be found so before
+        if (! in_array($reason, self::NOTHING_MADE, true) || ($reason === PaidWebsiteRefused::OVER_LIMIT && ($this->quote['trial'] ?? false))) {
             $this->ran = $this->pressed;
         }
         $this->pressed = '';
@@ -1056,6 +1129,16 @@ final class Create extends Component
             case PaidWebsiteRefused::COMPOSITION:
                 $this->step = min($this->step, 2);
                 $this->quote = [];
+                break;
+            case PaidWebsiteRefused::TRIAL_USED:
+            case PaidWebsiteRefused::TRIAL_UNCHECKED:
+            case PaidWebsiteRefused::OVER_LIMIT:
+                if ($reason !== PaidWebsiteRefused::OVER_LIMIT || ($this->quote['trial'] ?? false)) {
+                    // to the plans: a paid one is what is left, and the page shows one picked
+                    $this->step = min($this->step, 2);
+                    $this->quote = [];
+                    $this->planCode = NewWebsitePlans::chosen($this->cards() ?: [], '')['code'] ?? '';
+                }
                 break;
             case PaidWebsiteRefused::TOTAL_CHANGED:
                 if ($this->quote !== [] && ! $this->ask($this->quote['plan'], $this->quote['cycle'], $this->quote['features'])) {
@@ -1250,7 +1333,7 @@ final class Create extends Component
     /**
      * What the last press is told: how it looks, its heading, its words, and what the button does.
      *
-     * @return array{color: 'danger'|'warning', icon: string, title: string, text: string, does: 'press'|'contact'|null}|null
+     * @return array{color: 'danger'|'warning'|'info', icon: string, title: string, text: string, does: 'press'|'contact'|null}|null
      */
     private function notice(): ?array
     {
@@ -1271,10 +1354,12 @@ final class Create extends Component
             PaidWebsiteRefused::ERROR => ['danger', 'ri-error-warning', $this->unfinished ? 'not_finished' : 'not_made', 'press'],
             self::BUYER_CHANGED => ['warning', 'ri-information', 'buyer_changed', null],
             PaidWebsiteRefused::RUNNING => ['warning', 'ri-time', 'not_made', 'press'],
-            PaidWebsiteRefused::BUYER, PaidWebsiteRefused::OVER_LIMIT => ['warning', 'ri-information', 'not_made', null],
+            // past the limit, only a trial has a website that is there already
+            PaidWebsiteRefused::BUYER, PaidWebsiteRefused::OVER_LIMIT => ['warning', 'ri-information', $this->refusal === PaidWebsiteRefused::OVER_LIMIT && $this->website !== '' ? 'free_refused' : 'not_made', null],
             PaidWebsiteRefused::WAITING => ['warning', 'ri-time', 'no_order', null],
             PaidWebsiteRefused::TOTAL_CHANGED => ['warning', 'ri-price-tag-3', 'price_changed', null],
             PaidWebsiteRefused::PLAN_NOT_ON_SALE, PaidWebsiteRefused::COMPOSITION => ['warning', 'ri-price-tag-3', 'cannot_buy', null],
+            PaidWebsiteRefused::TRIAL_USED, PaidWebsiteRefused::TRIAL_UNCHECKED => ['info', 'ri-information', 'free_refused', null],
             default => ['warning', 'ri-bank-card', 'cannot_buy', 'contact'],
         };
 
@@ -1294,6 +1379,10 @@ final class Create extends Component
     {
         $lines = [];
         $months = $plan['months'];
+        if ($quote['trial'] ?? false) {
+            return [[$quote['name'], Cast::string(__('admin.nw.free_price'))],
+                ...($services === [] ? [] : [[Cast::string(__('admin.nw.svc_line', ['names' => implode(', ', $services)])), Cast::string(__('admin.nw.svc_line_price'))]])];
+        }
         $apart = $services === [] ? [] : [[Cast::string(__('admin.nw.svc_line', ['names' => implode(', ', $services)])), Cast::string(__('admin.nw.svc_line_price'))]];
         if ($quote['lines'] !== []) {
             $lines = [...$quote['lines'], ...$apart];
@@ -1336,6 +1425,9 @@ final class Create extends Component
     {
         if ($this->step === 1 || $plan === null) {
             return Cast::string(__('admin.nw.foot_step'));
+        }
+        if ($quote === [] ? $plan['free'] : ($quote['trial'] ?? false)) {
+            return ($quote['name'] ?? $plan['name']).' · '.OrderText::vnd(0);
         }
         if ($quote === []) {
             return $this->cycleOf($plan) === 'yearly'

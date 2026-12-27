@@ -96,10 +96,10 @@ final readonly class CopyWebsiteLook
         private SiteTime $time,
     ) {}
 
-    /** Whether website $target got the look of website $source, by any call; whatever became of $source since. */
-    public function has(string $source, int $target): bool
+    /** Whether website $target got the look of another website, by any call: it keeps it, whatever became of that one since. */
+    public function hasOne(int $target): bool
     {
-        return $this->tenancy->enter($target, static fn (): bool => self::copiedFrom() === $source);
+        return $this->tenancy->enter($target, static fn (): bool => self::copiedFrom() !== null);
     }
 
     /**
@@ -153,24 +153,35 @@ final readonly class CopyWebsiteLook
             }
         }
 
-        // an area with nothing of its own shows the menu of the one it can follow
+        $contact = self::contactPage();
+        $menus = [];
+        $wanted = [];
+        $names = $areas === [] ? collect() : Menu::query()->whereKey(array_keys($areas))->pluck('name', 'id');
+        $itemsOf = [];
+        $speaking = [];
+        foreach ($areas as $menuId => $regions) {
+            $itemsOf[$menuId] = MenuItem::query()->where('menu_id', $menuId)->orderBy('position')->orderBy('id')->limit(MenuRules::ITEMS_MAX)
+                ->with(['translations' => static fn ($query) => $query->where('locale', $locale)])
+                ->get(['id', 'site_id', 'parent_id', 'link_type', 'routable_type', 'routable_id', 'url', 'dynamic_key', 'meta']);
+            // a menu of nothing but pages, posts and products that stay behind is not there on the new website
+            if ($itemsOf[$menuId]->contains(static fn (MenuItem $item): bool => $item->link_type !== 'entry' && $item->link_type !== 'product'
+                || ($contact !== null && $item->link_type === 'entry' && $item->routable_id === $contact))) {
+                array_push($speaking, ...$regions);
+            }
+        }
+
+        // an area with nothing of its own to show, no menu or one without an item, shows the menu of the one it can follow
         $silent = [];
-        foreach (array_diff(MenuAreas::keys(), array_merge(...array_values($areas)), array_keys($follows)) as $area) {
+        foreach (array_diff(MenuAreas::keys(), $speaking, array_keys($follows)) as $area) {
             $shows = MenuAreas::canSame($area);
             if ($shows !== null) {
                 $silent[$area] = $shows;
             }
         }
 
-        $contact = self::contactPage();
-        $menus = [];
-        $wanted = [];
-        $names = $areas === [] ? collect() : Menu::query()->whereKey(array_keys($areas))->pluck('name', 'id');
         foreach ($areas as $menuId => $regions) {
             $depth = self::depth([...$regions, ...array_keys(array_intersect($follows + $silent, $regions))]);
-            $items = MenuItem::query()->where('menu_id', $menuId)->orderBy('position')->orderBy('id')->limit(MenuRules::ITEMS_MAX)
-                ->with(['translations' => static fn ($query) => $query->where('locale', $locale)])
-                ->get(['id', 'site_id', 'parent_id', 'link_type', 'routable_type', 'routable_id', 'url', 'dynamic_key', 'meta']);
+            $items = $itemsOf[$menuId];
             $menus[] = ['name' => Cast::string($names->get($menuId)), 'areas' => $regions,
                 'items' => self::nodes($items->groupBy(static fn (MenuItem $item): int => $item->parent_id ?? 0), 0, $depth, $locale, $contact, $wanted)];
         }
@@ -416,7 +427,7 @@ final readonly class CopyWebsiteLook
             return $from === $source;
         }
         $status = DB::table('sites')->where('id', $target)->where('tenant_id', $customerId)->whereNull('deleted_at')->value('status');
-        if ($status !== 'provisioning' && ! ($status === 'paused' && self::neverOpened($target))) {
+        if (! is_string($status) || ! self::neverOpened($target, $status)) {
             return false;
         }
 
@@ -459,17 +470,21 @@ final readonly class CopyWebsiteLook
     }
 
     /**
-     * Whether paused website $target was never open: the newest pause or opening on record is the pause put on it
-     * in place of opening it. An opening, and a pause of an open website, is a later row, of another kind or
-     * without that `via`. (audit_logs has no row security: the website is a condition here.)
+     * Whether website $target, which has status $status, was never open: the newest pause or opening on record is the
+     * pause put on it in place of opening it, or there is none and it is still being made (a run takes a paused one
+     * back to that when its setup is not done, whatever it was before). An opening, and a pause of an open website, is
+     * a later row, of another kind or without that `via`. (audit_logs has no row security: the website is a condition here.)
      */
-    private static function neverOpened(int $target): bool
+    private static function neverOpened(int $target, string $status): bool
     {
+        if (! in_array($status, ['provisioning', 'paused'], true)) {
+            return false;
+        }
         $last = AuditLog::query()->where('site_id', $target)
             ->whereIn('action', [TrialSiteGuard::AUDIT, PauseIdleTrialSites::AUDIT, ResumeIdleSite::AUDIT, ReopenPaidSites::AUDIT])
             ->orderByDesc('created_at')->orderByDesc('id')->first(['action', 'meta']);
 
-        return $last !== null && $last->action === TrialSiteGuard::AUDIT && ($last->meta['via'] ?? null) === PaidWebsites::PAUSED_VIA;
+        return $last === null ? $status === 'provisioning' : $last->action === TrialSiteGuard::AUDIT && ($last->meta['via'] ?? null) === PaidWebsites::PAUSED_VIA;
     }
 
     /** @param  array<string, mixed>  $value  what goes over the keys the new website has */

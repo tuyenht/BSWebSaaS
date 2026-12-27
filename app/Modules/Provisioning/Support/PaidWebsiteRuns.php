@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Cache;
  * the new one does not have that look (PaidWebsiteRun::$lookMissed); the last run of each website is found by
  * the website's code, so that a new press for it goes on with the look too. The invoice details are never in it.
  *
- * @phpstan-type Run array{run: string, customer: string, site: string, hostname: string, asked: string, state: string, order: string|null, reason: string|null, look_from: string, look: string|null, look_missed: bool, at: int}
+ * @phpstan-type Run array{run: string, customer: string, site: string, hostname: string, asked: string, state: string, order: string|null, reason: string|null, look_from: string, look: string|null, look_missed: bool, trial: bool, unfinished: bool, at: int}
  */
 final readonly class PaidWebsiteRuns
 {
@@ -33,11 +33,14 @@ final readonly class PaidWebsiteRuns
      * @param  string  $lookFrom  the code of the website whose look was asked for, or ''
      * @param  string|null  $look  its name
      * @param  bool  $missed  an earlier run of this website could not copy it
+     * @param  bool  $trial  it makes a free trial, with no order
+     * @param  bool  $unfinished  its website is there, left by a trial, and is not known to be set up: kept from run to
+     *                            run, whatever kind the next one is, until whole() or one is done
      */
-    public function start(string $run, string $customer, string $site, string $hostname, string $asked, string $lookFrom = '', ?string $look = null, bool $missed = false): void
+    public function start(string $run, string $customer, string $site, string $hostname, string $asked, string $lookFrom = '', ?string $look = null, bool $missed = false, bool $trial = false, bool $unfinished = false): void
     {
         $this->write(['run' => $run, 'customer' => $customer, 'site' => $site, 'hostname' => $hostname, 'asked' => $asked,
-            'state' => PaidWebsiteRun::WAITING, 'order' => null, 'reason' => null, 'look_from' => $lookFrom, 'look' => $look, 'look_missed' => $missed, 'at' => 0]);
+            'state' => PaidWebsiteRun::WAITING, 'order' => null, 'reason' => null, 'look_from' => $lookFrom, 'look' => $look, 'look_missed' => $missed, 'trial' => $trial, 'unfinished' => $unfinished, 'at' => 0]);
         $this->store()->put(self::customerKey($customer), $run, now()->addHours(self::HOURS));
         $this->store()->put(self::siteKey($site), $run, now()->addHours(self::HOURS));
     }
@@ -93,6 +96,8 @@ final readonly class PaidWebsiteRuns
             'look_from' => is_string($r['look_from'] ?? null) ? $r['look_from'] : '',
             'look' => is_string($r['look'] ?? null) ? $r['look'] : null,
             'look_missed' => ($r['look_missed'] ?? false) === true,
+            'trial' => ($r['trial'] ?? false) === true,
+            'unfinished' => ($r['unfinished'] ?? false) === true,
             'at' => Cast::int($r['at'] ?? null),
         ];
     }
@@ -121,14 +126,22 @@ final readonly class PaidWebsiteRuns
         $this->change($run, ['state' => $state]);
     }
 
-    public function done(string $run, string $order): void
+    /** @param  string|null  $order  its reference; none for a trial */
+    public function done(string $run, ?string $order): void
     {
         $this->change($run, ['state' => PaidWebsiteRun::DONE, 'order' => $order]);
     }
 
-    public function fail(string $run, string $reason): void
+    /** @param  bool|null  $unfinished  a trial's website is there, and was paused before its setup was done; null: as it was known */
+    public function fail(string $run, string $reason, ?bool $unfinished = null): void
     {
-        $this->change($run, ['state' => PaidWebsiteRun::FAILED, 'reason' => $reason]);
+        $this->change($run, ['state' => PaidWebsiteRun::FAILED, 'reason' => $reason, ...($unfinished === null ? [] : ['unfinished' => $unfinished])]);
+    }
+
+    /** The setup of its website is done. */
+    public function whole(string $run): void
+    {
+        $this->change($run, ['unfinished' => false]);
     }
 
     /** Whether the website does not have the look that was asked for, as the last try knows it. */
@@ -150,18 +163,19 @@ final readonly class PaidWebsiteRuns
     }
 
     /**
-     * The run as it is told: one lost on the way is a failure that pressing again gets past.
+     * The run as it is told: one lost on the way is a failure that pressing again gets past. The website whose look
+     * was missed is named to the customer's account owner alone.
      *
      * @param  Run  $record
      */
-    public static function told(array $record): PaidWebsiteRun
+    public static function told(array $record, bool $toOwner = true): PaidWebsiteRun
     {
         return self::ended($record) || self::underWay($record)
-            ? new PaidWebsiteRun($record['run'], $record['state'], $record['order'], $record['reason'], $record['look_missed'] ? $record['look'] : null)
+            ? new PaidWebsiteRun($record['run'], $record['state'], $record['order'], $record['reason'], $toOwner && $record['look_missed'] ? $record['look'] : null)
             : new PaidWebsiteRun($record['run'], PaidWebsiteRun::FAILED, null, PaidWebsiteRefused::ERROR);
     }
 
-    /** @param  array{state?: string, order?: string, reason?: string, look_missed?: bool}  $changes */
+    /** @param  array{state?: string, order?: string|null, reason?: string, unfinished?: bool, look_missed?: bool}  $changes */
     private function change(string $run, array $changes): void
     {
         $record = $this->find($run);

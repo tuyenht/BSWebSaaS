@@ -76,6 +76,8 @@
                 @endif
             </div>
         </div>
+    @elseif ($mode === 'opened')
+        @include('admin::livewire.websites.partials.opened')
     @elseif ($mode === 'over')
         @if ($end === 'paid' && $opens)
             {{-- paying opens a paused website a moment later: the link to it comes then; one still paused after ten minutes is paused for another reason --}}
@@ -117,7 +119,7 @@
             </x-bs-admin::alert>
         @endif
 
-        @include('admin::livewire.websites.partials.step-'.$step)
+        @include('admin::livewire.websites.partials.step-'.$step.($free ? '-free' : ''))
 
         <div class="{{ $card }} relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 p-4">
             {{-- read out by the live line, which holds the same words --}}
@@ -132,7 +134,7 @@
                 @endif
                 <x-bs-admin::button variant="ghost" color="secondary" :href="route('admin.dashboard')">{{ __('admin.cancel') }}</x-bs-admin::button>
                 @if ($step === 3)
-                    <x-bs-admin::button color="primary" wire:click="press" wire:loading.attr="disabled" wire:target="press,back" data-nw-press>{{ __('admin.nw.press') }}</x-bs-admin::button>
+                    <x-bs-admin::button color="primary" wire:click="press" wire:loading.attr="disabled" wire:target="press,back" data-nw-press>{{ __($free ? 'admin.nw.free_press' : 'admin.nw.press') }}</x-bs-admin::button>
                 @else
                     <x-bs-admin::button color="primary" wire:click="next" x-bind:disabled="waits" wire:loading.attr="disabled" wire:target="next,back,planCode,cycle,asPlan,takeTip" data-nw-next>{{ __($step === 1 ? 'admin.nw.next_plan' : 'admin.nw.next') }} <x-bs-admin::icon name="ri-arrow-right" class="size-ic shrink-0" /></x-bs-admin::button>
                 @endif

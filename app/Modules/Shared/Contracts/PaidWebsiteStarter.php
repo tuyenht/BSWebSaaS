@@ -25,14 +25,30 @@ interface PaidWebsiteStarter
      * the customer's own website that was made this way and never paid for goes on with that website, whatever
      * became of its run: a new order, at the price in force, once no other one waits.
      *
+     * With PaidWebsite::$trial the website starts as the free trial and has no order: refused (trial_used) when its
+     * customer or the owner has had one, and (plan_not_on_sale) while the free plan is not on offer. The address of a
+     * website that is there already goes on only with one that a trial's run left before it was told as done (one open
+     * by then ends the new run as done), also after a press with a plan that set nothing up; one that is paused once
+     * made is not opened here.
+     *
      * @throws PaidWebsiteRefused
      * @throws ValidationException an invoice detail refused, field by field
      */
     public function start(Authenticatable $actor, PaidWebsite $website): PaidWebsiteRun;
 
     /**
+     * Why the current website's customer cannot have a website at $hostname (the full address, as typed) that starts as
+     * the free trial (one of PaidWebsiteRefused's reasons), or null when it can: what start() answers for a trial at that
+     * address, so one that start() goes on with there does not count against it. Whether the free plan is on offer is
+     * left to the price list, the address itself to start(): one that cannot be used, is free, or is another customer's
+     * changes nothing here and is not told. Only reads. trial_unchecked: it cannot be told now.
+     */
+    public function trialRefusal(Authenticatable $actor, string $hostname): ?string;
+
+    /**
      * Run $run, for a member who may read what the current website's customer pays; null for any other member,
-     * another customer's run, and one that is unknown or no longer kept.
+     * another customer's run, and one that is unknown or no longer kept. Websites are named to the account owner
+     * alone; a trial's run that is done tells nothing more (null) once its website is not open any more.
      */
     public function run(Authenticatable $actor, string $run): ?PaidWebsiteRun;
 
