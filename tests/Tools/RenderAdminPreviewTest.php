@@ -1748,8 +1748,22 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $puSwap('plan-usage-none', '/admin/settings/plan-usage', $puLoaded);
     config(['bs-ai.words_monthly' => 20000]);
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $puTenantPlan]);
+    // on the free plan, for the account owner while a further website may be ordered: the button in the websites' row
+    $puTenant = DB::connection('pgsql_admin')->table('tenants')->where('id', 1);
+    $puOwner = (clone $puTenant)->value('owner_user_id');
+    $puOrdering = DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY);
+    $puSwitch = (clone $puOrdering)->value('value');
+    $puFree = (int) DB::connection('pgsql_admin')->table('plans')->insertGetId(['key' => 'pu-new-website', 'name' => 'Dùng thử', 'is_active' => false, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $puFree, 'feature_key' => 'sites.max', 'value' => '50']);
+    (clone $puTenant)->update(['plan_id' => $puFree, 'owner_user_id' => $owner->id]);
+    DB::connection('pgsql_admin')->table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    $puSwap('plan-usage-new-website', '/admin/settings/plan-usage', $puLoaded);
+    (clone $puTenant)->update(['plan_id' => $puTenantPlan, 'owner_user_id' => $puOwner]);
+    $puSwitch === null ? (clone $puOrdering)->delete() : (clone $puOrdering)->update(['value' => $puSwitch]);
+    DB::connection('pgsql_admin')->table('plan_features')->where('plan_id', $puFree)->delete();
+    DB::connection('pgsql_admin')->table('plans')->where('id', $puFree)->delete();
     foreach (['over' => 'data-pu-notice="over"', 'empty' => 'data-pu-uses-empty', 'loaded' => 'data-pu-use="other"', 'log' => 'data-pu-older', 'log-empty' => 'data-pu-empty',
-        'failed' => 'data-pu-notice="failed-uses"', 'none' => 'data-pu-notice="none"'] as $state => $mark) {
+        'failed' => 'data-pu-notice="failed-uses"', 'none' => 'data-pu-notice="none"', 'new-website' => 'data-pu-new-website'] as $state => $mark) {
         expect((string) file_get_contents($dir.'/plan-usage-'.$state.'.html'))->toContain($mark);
     }
     DB::connection('pgsql_admin')->table('plans')->whereIn('id', $puUnsold)->update(['is_active' => false]);

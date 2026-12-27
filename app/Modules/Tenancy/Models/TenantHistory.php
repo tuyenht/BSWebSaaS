@@ -21,7 +21,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null $to_plan_id
  * @property string|null $reason
  * @property int|null $actor_user_id
- * @property array{site?: string, site_name?: string, feature?: string, value?: bool|int|null, awaits_payment?: bool, back_on_customer_plan?: bool}|null $meta
+ * @property array{site?: string, site_name?: string, feature?: string, value?: bool|int|null, awaits_payment?: bool, asked_as_trial?: bool, back_on_customer_plan?: bool}|null $meta
  * @property CarbonImmutable $created_at
  */
 final class TenantHistory extends Model
@@ -45,6 +45,13 @@ final class TenantHistory extends Model
      * (Provisioning\Support\PaidWebsites), while its latest plan row is no BACK_ON_CUSTOMER_PLAN one.
      */
     public const string AWAITS_PAYMENT = 'awaits_payment';
+
+    /**
+     * Beside AWAITS_PAYMENT: its customer asked for it as the free trial, not with a plan. Read back
+     * (SitesMadeToBePaid::askedAsTrial()) by a later press for a website left half made, where one that was paid for
+     * falls back on the free plan, and where a paused one is to open again. Ends with AWAITS_PAYMENT.
+     */
+    public const string ASKED_AS_TRIAL = 'asked_as_trial';
 
     /**
      * In the meta of a website's `plan_changed` row: it was put back on its customer's plan, not a free one

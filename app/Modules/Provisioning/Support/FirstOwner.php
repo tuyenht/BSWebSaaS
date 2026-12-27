@@ -27,8 +27,12 @@ final class FirstOwner
 
     public function id(): ?int
     {
-        $siteId = $this->site->id();
+        return $this->of($this->site->id());
+    }
 
+    /** The first owner of website $siteId, whichever website is current: role assignments have no row security. */
+    public function of(int $siteId): ?int
+    {
         if (! array_key_exists($siteId, $this->known)) {
             $id = DB::table('model_has_roles')
                 ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Plans;
 
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Support\Bytes;
 use App\Modules\Shared\Support\Cast;
@@ -46,8 +47,10 @@ final readonly class WebsitePlanUsage
      * `state`: null (room left), `low` (from 80 %), `full`, or `none` (the plan gives none of it).
      *
      * `words`: the AI words this plan gives this website alone, null when other websites share them.
+     * `orders`: the row of the customer's websites is there and customers may order a website themselves now; who
+     * of them may is not asked here.
      *
-     * @return array{plan: string|null, current: int|null, words: int|null, limits: list<array{key: string, icon: string, text: string, pct: int, state: 'none'|'low'|'full'|null}>, switches: list<array{key: string, icon: string, on: bool}>}
+     * @return array{plan: string|null, current: int|null, words: int|null, orders: bool, limits: list<array{key: string, icon: string, text: string, pct: int, state: 'none'|'low'|'full'|null}>, switches: list<array{key: string, icon: string, on: bool}>}
      */
     public function read(bool $withWebsites): array
     {
@@ -55,7 +58,8 @@ final readonly class WebsitePlanUsage
         $site = $this->site($siteId);
         $limits = [];
 
-        if ($withWebsites && $site['trial'] && $site['customer'] !== null) {
+        $websites = $withWebsites && $site['trial'] && $site['customer'] !== null;
+        if ($websites) {
             // one trial website of one is the rule, not a limit running out: never marked
             $limits[] = [...self::count('trial', 'ri-global', $this->sites->counted($site['customer']), $this->sites->max($site['customer'])), 'state' => null];
         }
@@ -71,13 +75,14 @@ final readonly class WebsitePlanUsage
             $switches[] = ['key' => $key, 'icon' => $icon, 'on' => $site['switches'][$feature]];
         }
 
-        return ['plan' => $site['plan'], 'current' => $site['current'], 'words' => $site['plan_words'], 'limits' => $limits, 'switches' => $switches];
+        return ['plan' => $site['plan'], 'current' => $site['current'], 'words' => $site['plan_words'], 'orders' => $websites && $site['ordering'], 'limits' => $limits, 'switches' => $switches];
     }
 
     /**
-     * The website's customer, plan name, switched-on languages, domain limit and switches, in one statement.
+     * The website's customer, plan name, switched-on languages, domain limit and switches, and whether customers may order a
+     * website themselves, in one statement.
      *
-     * @return array{customer: int|null, plan: string|null, current: int|null, trial: bool, plan_words: int|null, locales: int, domains_max: int, switches: array<string, bool>}
+     * @return array{customer: int|null, plan: string|null, current: int|null, trial: bool, ordering: bool, plan_words: int|null, locales: int, domains_max: int, switches: array<string, bool>}
      */
     private function site(int $siteId): array
     {
@@ -88,6 +93,7 @@ final readonly class WebsitePlanUsage
             ->leftJoin('plans', 'plans.id', '=', DB::raw('coalesce(sites.plan_id, tenants.plan_id)'))
             ->select(['sites.tenant_id as customer', 'plans.name as plan', 'plans.id as current', 'plans.is_free as trial'])
             ->selectSub(SiteLocale::query()->where('enabled', true)->selectRaw('count(*)'), 'locales')
+            ->selectSub(CheckoutSwitch::on()->selectRaw('true'), 'ordering')
             // of this plan alone: Entitlement reads the words as the sum over the customer's websites
             ->selectRaw('(select pf.value from plan_features pf where pf.plan_id = plans.id and pf.feature_key = ?) as plan_words', [AiWordQuota::FEATURE])
             // a plan without the per-website switch gives its words once, to all of the customer's active websites
@@ -114,6 +120,7 @@ final readonly class WebsitePlanUsage
             'plan' => $plan === '' ? null : $plan,
             'current' => isset($row['current']) ? Cast::int($row['current']) : null,
             'trial' => Cast::bool($row['trial'] ?? null),
+            'ordering' => Cast::bool($row['ordering'] ?? null),
             'plan_words' => Cast::bool($row['words_shared'] ?? null) ? null : (int) $this->entitlement->valueFrom($row['plan_words'] ?? null, AiWordQuota::FEATURE),
             'locales' => Cast::int($row['locales'] ?? null),
             'domains_max' => (int) $domains,

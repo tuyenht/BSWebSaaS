@@ -16,6 +16,8 @@
          waits: false,
          stuck: false,
      }"
+     {{-- «Thử lại» of a part that did not arrive goes away with its press: to the heading of what it stands in --}}
+     x-on:click="if ($event.target.closest('[data-bs-lazy-retry]')) go($event.target.closest('[data-bs-lazy=bsNewPlan]') ? '[data-nw-custom]' : '[data-nw-focus]')"
      x-on:nw-focus.window="go($event.detail.at)">
     <div class="min-w-0">
         <h1 class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.nw.title') }}</h1>

@@ -207,7 +207,6 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
                 }
                 $this->make($provision, $owner, $customer);
             }
-            $runs->whole($this->run);
             $this->copyLook($runs, $owner, $customer['id']);
             if (! $this->settle($runs, $guard)) {
                 return;   // the run in its place opens it and orders for it
@@ -253,8 +252,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
 
             return;
         }
-        $runs->fail($this->run, $made !== null && $made['whole'] && $made['status'] === 'paused' ? self::whyPaused($made['id']) : $reason,
-            unfinished: $made === null ? null : ! $made['whole']);
+        $runs->fail($this->run, $made !== null && $made['whole'] && $made['status'] === 'paused' ? self::whyPaused($made['id']) : $reason);
     }
 
     /** Why website $siteId is paused, by the last pause on record; any but a trial's refusal is a trial that was had. */
@@ -317,7 +315,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
 
             return;
         }
-        $order === null ? $runs->fail($this->run, $reason, unfinished: $made !== null && $made['whole'] ? false : null) : $runs->done($this->run, $order);
+        $order === null ? $runs->fail($this->run, $reason) : $runs->done($this->run, $order);
     }
 
     /**
@@ -412,6 +410,7 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
                 deferActivation: true,
                 awaitsPayment: true,
                 newSiteUlid: $this->site,
+                askedAsTrial: $this->trial,
             ));
         } catch (SiteAwaitsPaymentException $e) {
             throw new PaidWebsiteRefused(PaidWebsiteRefused::WAITING, $e);

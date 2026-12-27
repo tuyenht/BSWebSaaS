@@ -16,7 +16,7 @@ enum ResumeOutcome
     /** Refused: the customer's other unpaid websites take every place of its limit (TrialSiteGuard::OVER_LIMIT). */
     case OverLimit;
 
-    /** Refused: the owner's trial went to another website (TrialSiteGuard::CLAIMED). */
+    /** Refused: the owner's trial went to another website, or this one is the trial and another is open (TrialSiteGuard::CLAIMED). */
     case TrialUsed;
 
     /** Refused: whether the trial was used cannot be told now (TrialSiteGuard::UNCHECKED). */

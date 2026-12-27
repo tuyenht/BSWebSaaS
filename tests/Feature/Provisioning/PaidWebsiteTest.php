@@ -9,11 +9,13 @@ use App\Modules\Billing\Actions\ReturnSiteToCustomerPlan;
 use App\Modules\Billing\Actions\RollPeriod;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\SiteReturnRefused;
+use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Billing\Support\Seller;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Billing\Support\TrialClaimKind;
@@ -42,6 +44,7 @@ use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
 use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
+use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Plan;
@@ -1644,6 +1647,30 @@ function pwClaimed(int $site = 1): void
     DB::transaction(fn (): bool => app(TrialClaims::class)->claim(TrialClaimKind::Email, test()->owner->email, $site, true));
 }
 
+/** What a page that leads to the order is told for $actor. */
+function pwOrderRefusal(User $actor): ?string
+{
+    return app(Tenancy::class)->enter(1, static fn (): ?string => app(PaidWebsiteStarter::class)->orderRefusal($actor));
+}
+
+it('tells a page whether a further website may be ordered as a press for a new address answers', function (): void {
+    $owner = pwOwner();
+    $more = ['hostname' => 'mot-dia-chi-khac.platform.test'];
+    expect(pwOrderRefusal($owner))->toBeNull();
+
+    $run = pwPress($owner);
+    expect(pwOrderRefusal($owner))->toBe(PaidWebsiteRefused::RUNNING)->toBe(pwRefusal($owner, $more));
+
+    pwWork(pwJob($run->ulid));
+    expect(pwOrderRefusal($owner))->toBe(PaidWebsiteRefused::WAITING)->toBe(pwRefusal($owner, $more));
+
+    pwPay(pwPlatformStaff(), (string) pwRead($owner, $run->ulid)?->order);
+    expect(pwOrderRefusal($owner))->toBeNull();
+
+    DB::connection('pgsql_admin')->table('platform_settings')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+    expect(pwOrderRefusal($owner))->toBe(PaidWebsiteRefused::CHECKOUT_OFF)->toBe(pwRefusal($owner, $more));
+});
+
 function pwTrialRefusal(User $actor, string $host = PW_HOST): ?string
 {
     return app(Tenancy::class)->enter(1, fn (): ?string => app(PaidWebsiteStarter::class)->trialRefusal($actor, $host));
@@ -1947,6 +1974,15 @@ it('tells a page the same for the address typed as the press', function (Closure
         pwHalfMade();
         pwClaimed();
     }, PaidWebsiteRefused::TRIAL_USED],
+    'half made, and nothing is kept of its run' => [function (): void {
+        pwHalfMade();
+        Cache::flush();
+    }, null],
+    'half made by a press with a plan' => [fn () => pwFails(pwPress(test()->owner)->ulid, 'insert into "site_profiles"'), PaidWebsiteRefused::TRIAL_USED],
+    'nothing is there, and paused websites take the place a new one needs' => [function (): void {
+        pwPlan(1);
+        DB::connection('pgsql_admin')->table('sites')->whereIn('id', [1, 2])->update(['status' => 'paused']);
+    }, PaidWebsiteRefused::OVER_LIMIT],
     'half made, and no place is left' => [function (): void {
         pwHalfMade();
         pwPlan(2);
@@ -1971,6 +2007,14 @@ it('tells a page the same for the address typed as the press', function (Closure
     }, PaidWebsiteRefused::ADDRESS_TAKEN],
 ]);
 
+it('answers for the address of a finished website of another customer as for a free one', function (): void {
+    $other = pwOtherOwner(); // its website is number 3
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 2)->update(['plan_id' => pwPlan(3)]);
+    pwWork(pwJob(pwPress($other, ['hostname' => 'cua-ho.platform.test'], 3)->ulid));
+    expect(pwSite('cua-ho.platform.test'))->not->toBeNull()->and(DB::table('sites')->where('tenant_id', 2)->count())->toBe(2)
+        ->and(pwTrialRefusal($this->owner, 'cua-ho.platform.test'))->toBeNull();
+});
+
 it('tells a page nothing of an address that cannot be used or is not the customer\'s, and leaves out only the website there', function (): void {
     $other = pwOtherOwner(); // its website is number 3
     DB::connection('pgsql_admin')->table('tenants')->where('id', 2)->update(['plan_id' => pwPlan(3)]);
@@ -1984,6 +2028,133 @@ it('tells a page nothing of an address that cannot be used or is not the custome
     }
     expect(pwTrialRefusal($this->owner, strtoupper(PW_HOST)))->toBeNull();
     expect(app(Tenancy::class)->enter(3, fn (): ?string => app(PaidWebsiteStarter::class)->trialRefusal($other, PW_HOST)))->toBeNull();
+});
+
+it('reads what a trial left without leaving the website the page stands on', function (): void {
+    pwHalfMade();
+    [$refused, $site, $setting] = app(Tenancy::class)->enter(1, fn (): array => [
+        app(PaidWebsiteStarter::class)->trialRefusal($this->owner, PW_HOST),
+        app(CurrentSite::class)->id(), DB::scalar("select current_setting('app.current_site_id')"),
+    ]);
+    expect($refused)->toBeNull()->and($site)->toBe(1)->and($setting)->toBe('1');
+});
+
+it('goes on with the website a trial left half made though a late job, no longer the current one, paused it', function (): void {
+    $run = pwPress($this->owner, PW_TRIAL)->ulid;
+    $job = pwJob($run);
+    pwOnce('insert into "site_profiles"', static fn () => throw new RuntimeException('it breaks here'));
+    pwWorkThrows($job);
+    expect(pwSite()?->status)->toBe('provisioning');
+
+    $this->travel(PaidWebsiteRuns::STALE_MINUTES + 1)->minutes();
+    $other = pwPress($this->owner, ['hostname' => 'khac.platform.test'])->ulid;
+    pwWork($job);
+    app(PaidWebsiteRuns::class)->fail($other, PaidWebsiteRefused::ERROR);
+
+    expect(pwSite()?->status)->toBe('paused')->and(pwTrialRefusal($this->owner))->toBeNull();
+    pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
+    expect(pwSite()?->status)->toBe('active');
+});
+
+/** The website at PW_HOST, asked for with $first, is paid for, and its paid plan is over; its id. */
+function pwPaidAndOver(array $first): int
+{
+    pwPlan(5);
+    pwWork(pwJob(pwPress(test()->owner, $first)->ulid));
+    $order = pwRead(test()->owner, $first === [] ? (string) app(PaidWebsiteRuns::class)->current((string) DB::table('tenants')->where('id', 1)->value('ulid'))['run'] : pwPressed())?->order;
+    pwPay(pwPlatformStaff(), (string) $order);
+    $site = (int) pwSite()?->id;
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($site): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('subscriptions')->where('site_id', $site)->update(['status' => 'cancelled']);
+        $admin->table('sites')->where('id', $site)->update(['status' => 'active', 'plan_id' => DB::table('plans')->where('key', 'free')->value('id')]);
+    });
+
+    return $site;
+}
+
+/** A press with a plan for the website that is there, worked through; its run. */
+function pwPressed(): string
+{
+    $run = pwPress(test()->owner)->ulid;
+    pwWork(pwJob($run));
+
+    return $run;
+}
+
+it('pauses a trial that was paid for and falls back while another website of the customer is open on the free plan', function (array $first, Closure $other, string $verdict): void {
+    $site = pwPaidAndOver($first);
+    $other();
+    $guard = app(TrialSiteGuard::class);
+    $trial = BillingLocks::run(static fn (BillingLocks $locks): ?array => $guard->fallBack($locks, $site, ['via' => 'test']));
+
+    expect($trial['trial'] ?? null)->toBe($verdict)
+        ->and(DB::table('sites')->where('id', $site)->value('status'))->toBe($verdict === TrialSiteGuard::OPEN ? 'active' : 'paused')
+        // its owner signs in to it: the answer is the same
+        ->and($verdict === TrialSiteGuard::OPEN ? $verdict : (DB::transaction(static fn (): ?array => $guard->judge($site, 'paused'))['trial'] ?? null))->toBe($verdict);
+})->with([
+    'a trial, another one open' => [PW_TRIAL, fn () => pwOtherFree(), TrialSiteGuard::CLAIMED],
+    'a trial, no other one' => [PW_TRIAL, fn () => null, TrialSiteGuard::OPEN],
+    'a trial, the other one paused' => [PW_TRIAL, function (): void {
+        pwOtherFree();
+        DB::table('sites')->where('id', 2)->update(['status' => 'paused']);
+    }, TrialSiteGuard::OPEN],
+    'made with a plan, another one open' => [[], fn () => pwOtherFree(), TrialSiteGuard::OPEN],
+]);
+
+it('lets a trial never paid for stay open beside another free website, and not open again beside it', function (string $status, string $verdict): void {
+    pwPlan(5);
+    pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
+    $site = (int) pwSite()?->id;
+    expect(pwSite()?->status)->toBe('active');
+    pwOtherFree();
+    DB::table('sites')->where('id', $site)->update(['status' => $status]);
+
+    expect(DB::transaction(static fn (): ?array => app(TrialSiteGuard::class)->judge($site, $status))['trial'] ?? null)->toBe($verdict);
+})->with([
+    'open' => ['active', TrialSiteGuard::OPEN],
+    'paused' => ['paused', TrialSiteGuard::CLAIMED],
+]);
+
+it('tells a paused trial that another open website takes the only place, before its trial is named', function (): void {
+    pwPlan(5);
+    pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
+    pwPlan(1);
+    pwOtherFree();
+    DB::table('sites')->where('id', pwSite()?->id)->update(['status' => 'paused']);
+
+    expect(app(ResumeIdleSite::class)->attempt((int) pwSite()?->id))->toBe(ResumeOutcome::OverLimit);
+});
+
+it('takes a trial website put back on its customer\'s plan for the trial no longer', function (): void {
+    $held = pwPlan(5);
+    pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
+    $site = (int) pwSite()?->id;
+    app(SetSitePlan::class)->backToCustomer($site, 'Dùng chung gói');
+    expect(pwSite()?->plan_id)->toBe($held);
+    // that plan is a free one later: both websites follow it
+    DB::connection('pgsql_admin')->table('plans')->where('id', $held)->update(['is_free' => true]);
+    DB::table('sites')->where('id', $site)->update(['status' => 'paused']);
+
+    expect(DB::table('sites')->where('id', 2)->value('status'))->toBe('active')
+        ->and(app(ResumeIdleSite::class)->attempt($site))->toBe(ResumeOutcome::Opened);
+});
+
+it('promises no opening of a paused trial once the other paused website is open', function (): void {
+    pwPlan(5);
+    pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
+    $site = (int) pwSite()?->id;
+    $resume = app(ResumeIdleSite::class);
+    DB::table('sites')->where('id', $site)->update(['status' => 'paused']);
+    expect($resume->opensWithTheOthers($site))->toBeTrue();
+
+    pwOtherFree();
+    DB::table('sites')->where('id', 2)->update(['status' => 'paused']);
+    expect($resume->opensWithTheOthers($site))->toBeFalse()
+        // the other was not asked for as the trial: there is room for both
+        ->and($resume->opensWithTheOthers(2))->toBeTrue()
+        ->and($resume->handle(2))->toBeTrue()
+        ->and($resume->handle($site))->toBeFalse();
 });
 
 it('goes on with a half made trial website after a press with a plan that set nothing up', function (Closure $paid): void {
@@ -2034,7 +2205,7 @@ it('takes a half made trial website for one no longer once a press with a plan s
         $run = pwPress(test()->owner)->ulid;
         $runs = app(PaidWebsiteRuns::class);
         pwFails($run);
-        $runs->fail($run, PaidWebsiteRefused::ERROR, unfinished: true);
+        $runs->fail($run, PaidWebsiteRefused::ERROR);
         $runs->move($run, PaidWebsiteRun::MAKING);
         pwJob($run)->failed(new RuntimeException('it breaks here'));
         expect(pwRead(test()->owner, $run)?->state)->toBe(PaidWebsiteRun::FAILED);
@@ -2044,7 +2215,6 @@ it('takes a half made trial website for one no longer once a press with a plan s
 it('takes a trial website for half made no longer once its setup is done', function (): void {
     pwFails(pwPress($this->owner, PW_TRIAL)->ulid, 'insert into "site_profiles"');
     $second = pwPress($this->owner, PW_TRIAL)->ulid;
-    expect(app(PaidWebsiteRuns::class)->find($second)['unfinished'] ?? null)->toBeTrue();
     pwWork(pwJob($second));
     pwLost($second);
     // it was open, and is paused since: only signing in to it opens it

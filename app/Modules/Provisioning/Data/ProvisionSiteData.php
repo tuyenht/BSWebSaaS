@@ -38,6 +38,8 @@ final readonly class ProvisionSiteData
      *                               the customer's limit (SiteLimit::roomForAwaiting), refused while another waits
      *                               (SiteAwaitsPaymentException). Only with $deferActivation: the caller judges
      *                               whether it may be open before it is paid for.
+     * @param  bool  $askedAsTrial  with $awaitsPayment: its customer asked for it as the free trial, which its history
+     *                              keeps (TenantHistory::ASKED_AS_TRIAL)
      * @param  ?string  $newSiteUlid  the code (a ulid) a NEW website gets, chosen by the caller so a later run can
      *                                tell the website it made from any other
      *
@@ -66,5 +68,6 @@ final readonly class ProvisionSiteData
         public bool $deferActivation = false,
         public bool $awaitsPayment = false,
         public ?string $newSiteUlid = null,
+        public bool $askedAsTrial = false,
     ) {}
 }

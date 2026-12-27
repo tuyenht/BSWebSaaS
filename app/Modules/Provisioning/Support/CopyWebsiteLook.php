@@ -475,7 +475,7 @@ final readonly class CopyWebsiteLook
      * back to that when its setup is not done, whatever it was before). An opening, and a pause of an open website, is
      * a later row, of another kind or without that `via`. (audit_logs has no row security: the website is a condition here.)
      */
-    private static function neverOpened(int $target, string $status): bool
+    public static function neverOpened(int $target, string $status): bool
     {
         if (! in_array($status, ['provisioning', 'paused'], true)) {
             return false;

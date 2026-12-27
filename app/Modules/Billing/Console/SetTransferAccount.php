@@ -17,7 +17,7 @@ use InvalidArgumentException;
  * go on, so a mistyped digit is caught by reading it back; --yes answers for a script, and with
  * --no-interaction and no --yes nothing is written. A change is written with its line of the Audit log,
  * named `console`; the same account again writes nothing and asks nothing. With no option, prints the
- * account set.
+ * account set, or says that none is, or that the one stored cannot be read (setting it again replaces it).
  */
 final class SetTransferAccount extends Command
 {
@@ -42,7 +42,9 @@ final class SetTransferAccount extends Command
         if ($given === []) {
             $current = TransferAccount::current();
             if ($current === null) {
-                $this->warn('No transfer account is set: checkouts by transfer are refused.');
+                $this->warn(TransferAccount::isStored()
+                    ? 'A transfer account is stored but cannot be read: checkouts by transfer are refused. Give --bin, --number and --name to set it again; that replaces the stored one.'
+                    : 'No transfer account is set: checkouts by transfer are refused.');
 
                 return self::SUCCESS;
             }

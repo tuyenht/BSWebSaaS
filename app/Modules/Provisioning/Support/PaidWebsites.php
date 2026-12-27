@@ -70,9 +70,9 @@ use Throwable;
  * order. Its website is made as one still to be paid for, so it is on the free plan whatever its customer pays for
  * elsewhere and a later press with a plan goes on with it; but it needs a real place under the limit, and its owner
  * and customer have one trial (TrialSiteGuard::askedFor(), asked again where the website opens); and the free plan is
- * on offer, as a paid one is on sale. A website that is there already is gone on with only when a run of a trial that
- * was not told as done left it: half made, also when a press with a plan came to nothing since, or open already, which
- * the new run then ends with as done. Never one that is paused once made, which its owner opens by signing in to it
+ * on offer, as a paid one is on sale. A website that is there already is gone on with only when it was asked for as
+ * a trial and is half made, which is read from the website itself (leftByTrial()), or a run lost before it was told as
+ * done opened it, and the new run then ends with it as done. Never one that is paused once made, which its owner opens by signing in to it
  * (ResumeIdleSite). A page is told the same for the address typed (trialRefusal()).
  */
 final readonly class PaidWebsites implements PaidWebsiteStarter
@@ -97,23 +97,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
     public function start(Authenticatable $actor, PaidWebsite $website): PaidWebsiteRun
     {
-        if ($this->support->active()) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::SUPPORT_SESSION);
-        }
-        if (! $actor instanceof User || ! $this->current->hasId() || ! Gate::forUser($actor)->allows('pay', CustomerBilling::class)) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::NOT_ALLOWED);
-        }
-        if (! CheckoutSwitch::enabled()) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::CHECKOUT_OFF);
-        }
-        $customer = $this->customer();
-        if ($customer['owner'] === null) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::NO_OWNER);
-        }
-        if ($customer['owner'] !== Cast::int($actor->getKey())) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::OWNER_ONLY);
-        }
-
+        [$actor, $customer] = $this->mayOrder($actor);
         $name = Str::squish($website->name);
         if ($name === '' || mb_strlen($name) > self::NAME_MAX || ! in_array($website->locale, Cast::arr(config('locales.content')), true)) {
             throw new PaidWebsiteRefused(PaidWebsiteRefused::DETAILS);
@@ -140,6 +124,66 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         } finally {
             $lock->release();
         }
+    }
+
+    public function orderRefusal(Authenticatable $actor): ?string
+    {
+        try {
+            [$actor, $customer] = $this->mayOrder($actor);
+        } catch (PaidWebsiteRefused $e) {
+            return $e->reason;
+        }
+        $before = $this->runs->current($customer['ulid']);
+
+        return match (true) {
+            $before !== null && PaidWebsiteRuns::underWay($before) => PaidWebsiteRefused::RUNNING,
+            $this->anotherWaits($actor, $customer['id'], null) => PaidWebsiteRefused::WAITING,
+            ! $this->limit->roomForAwaiting($customer['id']) => PaidWebsiteRefused::OVER_LIMIT,
+            default => null,
+        };
+    }
+
+    /**
+     * Who presses, when that member may order a website for the current website's customer, and that customer.
+     *
+     * @return array{0: User, 1: array{id: int, ulid: string, owner: int|null, site: string}}
+     *
+     * @throws PaidWebsiteRefused support_session · not_allowed · checkout_off · no_owner · owner_only
+     */
+    private function mayOrder(Authenticatable $actor): array
+    {
+        if ($this->support->active()) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::SUPPORT_SESSION);
+        }
+        if (! $actor instanceof User || ! $this->current->hasId() || ! Gate::forUser($actor)->allows('pay', CustomerBilling::class)) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::NOT_ALLOWED);
+        }
+        if (! CheckoutSwitch::enabled()) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::CHECKOUT_OFF);
+        }
+        $customer = $this->customer();
+        if ($customer['owner'] === null) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::NO_OWNER);
+        }
+        if ($customer['owner'] !== Cast::int($actor->getKey())) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::OWNER_ONLY);
+        }
+
+        return [$actor, $customer];
+    }
+
+    /**
+     * Whether an order waits that keeps the customer from one for its website $site (null: one at a new address): one
+     * open order at a time, and only the website whose order ran out gets another.
+     */
+    private function anotherWaits(User $actor, int $customerId, ?string $site): bool
+    {
+        if (! $this->limit->hasAwaiting($customerId)) {
+            return false;
+        }
+        $waiting = $site === null ? null : $this->billing->waitingOrder($actor);
+
+        return $waiting === null || self::isOpen($waiting) || $waiting['site']['ulid'] !== $site;
     }
 
     public function run(Authenticatable $actor, string $run): ?PaidWebsiteRun
@@ -188,7 +232,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             $site = null;   // no address: the step that asks for it tells that
         }
 
-        return $this->noTrialAt($customer['id'], $site, $this->leftByTrial($site === null ? null : $this->runs->ofSite($site)));
+        return $this->noTrialAt($customer['id'], $site, $this->leftByTrial($site, $site === null ? null : $this->runs->ofSite($site)));
     }
 
     /** The reason a website is told not to be a trial for, from the guard's verdict on it (null: it may be one). */
@@ -339,17 +383,12 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
                 return PaidWebsiteRuns::told($before);
             }
         }
-        if ($this->limit->hasAwaiting($customer['id'])) {
-            // one open order at a time: only the website at this address, its order run out, gets another
-            $waiting = $this->billing->waitingOrder($actor);
-            if ($waiting === null || self::isOpen($waiting) || $waiting['site']['ulid'] !== $site) {
-                throw new PaidWebsiteRefused(PaidWebsiteRefused::WAITING);
-            }
+        if ($this->anotherWaits($actor, $customer['id'], $site)) {
+            throw new PaidWebsiteRefused(PaidWebsiteRefused::WAITING);
         }
 
-        // for a plan too: what a trial left half made stays known as that until its setup is done
-        $left = $this->leftByTrial($earlier);
         if ($website->trial) {
+            $left = $this->leftByTrial($site, $earlier);
             $refused = $this->noTrialAt($customer['id'], $site, $left);
             if ($refused !== null) {
                 throw new PaidWebsiteRefused($refused);
@@ -392,8 +431,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             trial: $website->trial,
         );
         $ofSite = $this->runs->ofSite($site)['run'] ?? null;
-        $this->runs->start($run, $customer['ulid'], $site, $hostname, $digest($lookFrom), $lookFrom, $look, $earlier !== null && $earlier['look_from'] === $lookFrom && $earlier['look_missed'], $website->trial,
-            unfinished: $left !== null && ! self::isOpened($left));
+        $this->runs->start($run, $customer['ulid'], $site, $hostname, $digest($lookFrom), $lookFrom, $look, $earlier !== null && $earlier['look_from'] === $lookFrom && $earlier['look_missed'], $website->trial);
         DB::afterRollBack(fn () => $this->runs->undo($customer['ulid'], $site, $run, $before['run'] ?? null, $ofSite));
         DB::afterCommit(function () use ($job): void {
             try {
@@ -412,7 +450,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
     /**
      * Why customer $customerId cannot ask for a trial at the address where its website $site stands (null: none that a
-     * press goes on with), or null: the one answer of the page and of the press. $left: that website, when a trial left
+     * press goes on with, so a new one, which needs a place), or null: the one answer of the page and of the press. $left: that website, when a trial left
      * it (leftByTrial()).
      *
      * @param  array{id: int, status: string}|null  $left
@@ -424,7 +462,11 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             $refused = null;   // it is open: it has its place
         }
 
-        return $refused ?? ($site !== null && $left === null ? PaidWebsiteRefused::ADDRESS_TAKEN : null);
+        return $refused ?? match (true) {
+            $site === null => $this->limit->roomForAwaiting($customerId) ? null : PaidWebsiteRefused::OVER_LIMIT,
+            $left === null => PaidWebsiteRefused::ADDRESS_TAKEN,
+            default => null,
+        };
     }
 
     /** @param  array{id: int, status: string}|null  $left  a leftByTrial() */
@@ -449,22 +491,29 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     }
 
     /**
-     * The website (its id and status) of $earlier, its last run, when a trial not told as done left it unfinished: still
-     * being made, paused before its setup was done, or opened just before the run was lost. $earlier is that trial's
-     * run, or one with a plan that found the website half made and did not set it up either.
+     * The website with code $site (one unpaid() gave) when it was asked for as the trial and never was one its owner
+     * could open: its id and status. Still being made, or paused before its setup was done, by whichever run that was
+     * and however long ago: read from the website itself, never from a run's record. Or opened just before $earlier,
+     * its last run, was lost: that record alone tells such a trial from one that was told as done.
      *
-     * @param  array{site: string, trial: bool, unfinished: bool, state: string, ...}|null  $earlier
+     * @param  array{trial: bool, state: string, ...}|null  $earlier
      * @return array{id: int, status: string}|null
      */
-    private function leftByTrial(?array $earlier): ?array
+    private function leftByTrial(?string $site, ?array $earlier): ?array
     {
-        $site = $earlier !== null && ($earlier['trial'] || $earlier['unfinished']) && $earlier['state'] !== PaidWebsiteRun::DONE
-            ? DB::table('sites')->where('ulid', $earlier['site'])->first(['id', 'status']) : null;
-        if (! $site instanceof stdClass) {
+        $row = $site === null ? null : DB::table('sites')->where('ulid', $site)->first(['id', 'status']);
+        if (! $row instanceof stdClass) {
             return null;
         }
+        [$id, $status] = [Cast::int($row->id), Cast::string($row->status)];
+        $left = match ($status) {
+            'provisioning' => true,
+            // its setup gives it its owner; read without entering it, for this request is another website's
+            'paused' => CopyWebsiteLook::neverOpened($id, $status) && app(FirstOwner::class)->of($id) === null,
+            default => $earlier !== null && $earlier['trial'] && $earlier['state'] !== PaidWebsiteRun::DONE,
+        };
 
-        return $site->status !== 'paused' || $earlier['unfinished'] ? ['id' => Cast::int($site->id), 'status' => Cast::string($site->status)] : null;
+        return $left && SitesMadeToBePaid::askedAsTrial($id) ? ['id' => $id, 'status' => $status] : null;
     }
 
     /**
