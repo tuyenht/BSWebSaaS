@@ -2,23 +2,8 @@
 // pause, nobody goes on before their price is back, asked again by itself only while no answer comes at all.
 // `node --test tests/js/admin-new-plan.test.mjs`.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
 import { mock, test } from 'node:test';
-
-// a stylesheet the script brings along: noted here, and nothing to node
-const styles = [];
-registerHooks({
-    resolve: (name, context, next) => {
-        if (!name.endsWith('.css')) {
-            return next(name, context);
-        }
-        styles.push(name);
-
-        return { url: 'data:text/javascript,', shortCircuit: true };
-    },
-});
-const { bsNewPlan, bsPrintSheet } = await import('../../resources/js/admin-new-plan.js');
+import { bsNewPlan } from '../../resources/js/admin-new-plan.js';
 
 const settle = async () => { for (let i = 0; i < 5; i++) { await Promise.resolve(); } };
 let online = true;
@@ -174,17 +159,4 @@ test('another plan, or back to the plan as it is, ends a price that could not be
     sent[1].answer();
     await settle();
     assert.deepEqual([it.waits, it.stuck], [false, false]);
-});
-
-test('hands the payment request to the browser to print', () => {
-    let printed = 0;
-    globalThis.window = { print: () => { printed++; } };
-    bsPrintSheet().print();
-    delete globalThis.window;
-    assert.equal(printed, 1);
-});
-
-test('brings the look of the paper along, which no other page loads', () => {
-    assert.deepEqual(styles, ['../css/admin-print.css']);
-    assert.doesNotMatch(readFileSync(new URL('../../resources/css/app.css', import.meta.url), 'utf8'), /admin-print/);
 });

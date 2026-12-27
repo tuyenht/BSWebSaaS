@@ -81,6 +81,12 @@ final readonly class Seller
         }
     }
 
+    /** Whether a value is stored at all: with no current() beside it, one that cannot be read. */
+    public static function isStored(): bool
+    {
+        return DB::table('platform_settings')->where('group_name', CatalogSettings::GROUP)->where('key', self::KEY)->exists();
+    }
+
     /**
      * Keeps this seller as the one set, in one transaction with its line of the Audit log (the old and the new
      * values, and who changed it: $actorLabel names a writer with no signed-in user, `console` from the command).

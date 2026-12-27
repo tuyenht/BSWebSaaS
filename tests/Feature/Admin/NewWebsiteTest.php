@@ -2140,6 +2140,75 @@ it('opens no payment request for one who lost the right to order, and shows an o
     nwIn(fn () => $open->call('look')->assertSeeHtml('data-nw-gate')->assertDontSee('Bán Hàng Thử'));
 });
 
+it('answers a press on a button whose order has changed since, with the focus on what stands there now', function (string $press, Closure $change, string $focus, string $shows): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    if ($press === 'closeSheet') {
+        nwIn(fn () => $page->call('openSheet')->assertSet('sheet', true));
+    }
+    $change($page->get('order'));
+    nwIn(fn () => $page->call($press)->assertSet('sheet', false)->assertDispatched('nw-focus', at: $focus)->assertNotDispatched('nw-focus', at: '[data-nw-sheet-open]')
+        ->assertSeeHtml($shows)->assertSeeHtml(trim($focus, '[]'))->assertDontSeeHtml('data-print-sheet'));
+})->with(['openSheet', 'closeSheet'])->with([
+    'paid' => [fn (string $order) => nwPay($order), '[data-nw-focus]', 'data-nw-end="paid"'],
+    'cancelled' => [fn (string $order) => CheckoutCancellation::run(null, $order, 'billing.checkout.cancelled'), '[data-nw-focus]', 'data-nw-end="cancelled"'],
+    'late' => [fn () => nwAged(8, 'expired'), '[data-nw-focus]', 'data-nw-standing="late"'],
+    'no seller any more' => [fn () => DB::table('platform_settings')->where('key', Seller::KEY)->delete(), '[data-nw-focus]', 'data-nw-standing="waiting"'],
+    'the right to order lost' => [fn () => DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => blockLibraryUser(1, 'owner')->id]), '[data-nw-gate]', 'data-nw-mode="gate"'],
+]);
+
+it('answers «Đặt lại đơn» pressed for an order that is over by now, with the focus on what stands there', function (): void {
+    $page = nwOrdered($this->owner);
+    nwAged(8, 'expired');
+    nwIn(fn () => $page->call('look')->assertSeeHtml('wire:click="again"'));
+    nwAged(0, 'cancelled');
+    nwIn(fn () => $page->call('again')->assertSeeHtml('data-nw-mode="over"')->assertDispatched('nw-focus', at: '[data-nw-focus]'));
+});
+
+it('keeps the payment request open over a look at the order that failed', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    nwIn(fn () => $page->call('openSheet'));
+    $mend = nwBreak('billing_checkouts');
+    nwIn(fn () => $page->call('look')->assertSeeHtml('data-nw-mode="error"')->assertSet('sheet', true)->assertDontSeeHtml('data-print-sheet')->assertDontSeeHtml('data-nw-sheet-open'));
+    $mend();
+    nwIn(fn () => $page->call('reload')->assertSeeHtml('data-print-sheet')->assertDispatched('nw-focus', at: '[data-nw-focus]'));
+});
+
+it('shows another order with its payment request closed', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    nwIn(fn () => $page->call('openSheet')->assertSet('sheet', true));
+    $first = $page->get('order');
+    CheckoutCancellation::run(null, $first, 'billing.checkout.cancelled');
+    $next = nwOrdered($this->owner);
+    expect($next->get('order'))->not->toBe('')->not->toBe($first);
+    nwIn(fn () => $page->set('run', $next->get('run'))->assertSet('order', $next->get('order'))->assertSet('sheet', false)
+        ->assertSeeHtml('data-nw-sheet-open')->assertDontSeeHtml('data-print-sheet'));
+});
+
+it('turns the print button on only once its script and the look of the paper are there, and offers a lost one again', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    $html = nwIn(fn () => $page->call('openSheet'))->html();
+    // what the browser then does is tests/js/admin-lazy.test.mjs and tests/js/admin-print-sheet.test.mjs
+    $part = Str::before(Str::after($html, 'wire:key="nw-print"'), 'data-print-sheet');
+    expect($part)->toContain('data-bs-lazy="bsPrintSheet"')
+        ->and(preg_match('/<button[^>]*data-nw-print[^>]*>/', $part, $print))->toBe(1)
+        ->and($print[0])->toContain('data-bs-lazy-wait')->toMatch('/\sdisabled[\s>=]/')->toContain('x-bind:disabled="false"')->toContain('aria-busy="true"')->toContain('x-bind:aria-busy="null"')
+        ->and(Str::between($part, 'data-bs-lazy-error', 'data-nw-print'))->toContain('Mạng chậm hoặc máy chủ đang bận')->toContain('data-bs-lazy-retry')->toContain('Thử lại');
+});
+
+it('prints the seller, the website and the buyer in that order, and keeps the transfer in one piece', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    $sheet = Str::after(nwIn(fn () => $page->call('openSheet'))->html(), 'data-print-sheet');
+    $told = static fn (string ...$one): string => '/'.implode('.*', array_map(static fn (string $word): string => preg_quote($word, '/'), $one)).'/su';
+    expect($sheet)->toMatch($told('Bên bán', 'Công ty Bán Hàng Thử', '0109999999', 'Số 9 Phố Thử, Hà Nội', 'Website', 'Chi nhánh Đà Nẵng', 'Bên mua', 'Công ty TNHH An Vinh', '0101234567', 'data-nw-sheet-lines'))
+        ->and(Str::after($sheet, 'data-nw-sheet-total'))->toMatch($told('data-print-whole', '<figure', 'Số tiền', 'Nội dung', '0123 4567 89'))
+        ->and(Str::before($sheet, 'data-nw-sheet-total'))->not->toContain('data-print-whole');
+});
+
 it('prints every line of the order, adding up to its total, with no more queries for more lines', function (): void {
     nwSeller();
     $page = nwOrdered($this->owner);

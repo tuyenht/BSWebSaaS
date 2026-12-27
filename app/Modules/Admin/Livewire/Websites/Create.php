@@ -539,16 +539,22 @@ final class Create extends Component
         $order = $this->access() === null && $this->order !== '' ? $this->waiting($this->order) : null;
         if ($order instanceof PaidWebsiteOrder && $order->request !== null) {
             $this->sheet = true;
-            $this->dispatch('nw-focus', at: '[data-nw-focus]');
         }
+        $this->focusOnWhatStands();
     }
 
-    /** «Quay lại»: from the payment request to its order, on the button that opened it. */
+    /** «Quay lại»: from the payment request to its order, on the button that opened it while that is still there. */
     public function closeSheet(): void
     {
-        if ($this->access() === null && $this->sheet) {
-            $this->sheet = false;
+        if (! $this->sheet) {
+            return;
+        }
+        $order = $this->access() === null ? $this->waiting($this->order) : null;
+        $this->sheet = false;
+        if ($order instanceof PaidWebsiteOrder && $order->request !== null) {
             $this->dispatch('nw-focus', at: '[data-nw-sheet-open]');
+        } else {
+            $this->focusOnWhatStands();
         }
     }
 
@@ -557,6 +563,8 @@ final class Create extends Component
     {
         $waiting = $this->access() === null && $this->order !== '' ? $this->waiting($this->order) : null;
         if (! $waiting instanceof PaidWebsiteOrder || ! $waiting->renewable) {
+            $this->focusOnWhatStands();
+
             return;
         }
         $this->startOver();
@@ -812,6 +820,12 @@ final class Create extends Component
             $this->quote = [];
         }
         $this->dispatch('nw-focus', at: '[data-nw-focus]');
+    }
+
+    /** The focus to the head of what this answer draws: the button pressed may be gone with what it stood for. */
+    private function focusOnWhatStands(): void
+    {
+        $this->dispatch('nw-focus', at: $this->access() === null ? '[data-nw-focus]' : '[data-nw-gate]');
     }
 
     /** Whether the name and the address can be used; the first that cannot is told and gets the focus. */

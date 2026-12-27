@@ -81,6 +81,16 @@ it('sets the seller from the command, with its Audit line, and writes nothing fo
     $this->artisan('billing:seller')->expectsOutputToContain('Tax code: 0101234567')->assertSuccessful();
 });
 
+it('tells a stored seller that cannot be read from none, and setting it again replaces it', function (string $stored): void {
+    DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => Seller::KEY, 'value' => $stored, 'created_at' => now(), 'updated_at' => now()]);
+
+    $this->artisan('billing:seller')->expectsOutputToContain('stored but cannot be read')->expectsOutputToContain('replaces the stored one')
+        ->doesntExpectOutputToContain('No seller is set')->doesntExpectOutputToContain('Thử')->assertSuccessful();
+    $this->artisan('billing:seller', [...SELLER_GIVEN, '--yes' => true])->expectsOutputToContain('Seller saved')->assertSuccessful();
+    $this->artisan('billing:seller')->expectsOutputToContain('Tax code: 0101234567')->assertSuccessful();
+    expect(sellerAudit())->toHaveCount(1);
+})->with(['{"name": "Thử", "tax_code": "1", "address": "Thử"}', '"Thử"', 'null']);
+
 it('writes nothing when a value is missing or wrong, or the answer is no', function (): void {
     $this->artisan('billing:seller', ['--name' => 'A', '--address' => 'B'])->expectsOutputToContain('Give --name, --tax-code and --address together')->assertFailed();
     $this->artisan('billing:seller', [...SELLER_GIVEN, '--tax-code' => '123'])->expectsOutputToContain('Nothing was changed')->assertFailed();

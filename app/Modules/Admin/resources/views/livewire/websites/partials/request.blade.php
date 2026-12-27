@@ -9,7 +9,11 @@
 @include('admin::livewire.websites.partials.ask', ['every' => 30000])
 <div class="flex flex-wrap items-center gap-2">
     <x-bs-admin::button variant="outline" color="secondary" wire:click="closeSheet" wire:loading.attr="disabled" wire:target="closeSheet"><x-bs-admin::icon name="ri-arrow-left" class="size-ic shrink-0" /> {{ __('admin.back') }}</x-bs-admin::button>
-    <span x-ignore wire:ignore.self wire:key="nw-print" data-bs-lazy="bsPrintSheet" data-bs-lazy-keep x-data="bsPrintSheet"><x-bs-admin::button color="primary" x-on:click="print()" data-nw-print><x-bs-admin::icon name="ri-printer" class="size-ic shrink-0" /> {{ __('admin.nw.sheet_print') }}</x-bs-admin::button></span>
+    {{-- off and busy until the script and the look of the paper are there --}}
+    <div x-ignore wire:ignore.self wire:key="nw-print" data-bs-lazy="bsPrintSheet" data-bs-lazy-keep x-data="bsPrintSheet" class="min-w-0">
+        @include('admin::livewire.websites.partials.lost')
+        <x-bs-admin::button color="primary" data-bs-lazy-wait disabled x-bind:disabled="false" aria-busy="true" x-bind:aria-busy="null" x-on:click="print()" data-nw-print><x-bs-admin::icon name="ri-printer" class="size-ic shrink-0" /> {{ __('admin.nw.sheet_print') }}</x-bs-admin::button>
+    </div>
     <span class="{{ $hint }} min-w-0 flex-[1_1_16.25rem]">{{ __('admin.nw.sheet_print_hint') }}</span>
 </div>
 <div class="{{ $card }} w-full max-w-[50rem]" data-print-sheet data-nw-sheet>
@@ -20,12 +24,12 @@
             <dt class="text-text-muted">{{ __('admin.nw.sheet_seller') }}</dt><dd class="{{ $value }}">{{ $says->sellerName }}</dd>
             <dt class="text-text-muted">{{ __('admin.nw.sheet_tax_code') }}</dt><dd class="{{ $value }}">{{ $says->sellerTaxCode }}</dd>
             <dt class="text-text-muted">{{ __('admin.nw.sheet_address') }}</dt><dd class="{{ $value }}">{{ $says->sellerAddress }}</dd>
+            <dt class="text-text-muted">{{ __('admin.nw.sheet_website') }}</dt><dd class="{{ $value }}">{{ $due->name }}</dd>
             @foreach (['admin.nw.sheet_buyer' => $says->buyer['name'] ?? null, 'admin.nw.sheet_tax_code' => $says->buyer['tax_code'] ?? null, 'admin.nw.sheet_address' => $says->buyer['address'] ?? null] as $what => $told)
                 @if ($told !== null)
                     <dt class="text-text-muted" data-nw-sheet-buyer>{{ __($what) }}</dt><dd class="{{ $value }}">{{ $told }}</dd>
                 @endif
             @endforeach
-            <dt class="text-text-muted">{{ __('admin.nw.sheet_website') }}</dt><dd class="{{ $value }}">{{ $due->name }}</dd>
         </dl>
         <dl class="m-0 divide-y divide-border overflow-hidden rounded-md border border-border text-body" data-nw-sheet-lines>
             @foreach ($paper['lines'] as [$what, $amount])
@@ -33,7 +37,7 @@
             @endforeach
             <div class="{{ $row }} bg-surface-muted text-lead"><dt class="min-w-0">{{ __($due->cycle === 'yearly' ? 'admin.nw.total_year' : 'admin.nw.total_month') }}</dt><dd class="m-0 shrink-0 whitespace-nowrap text-end font-semibold tabular-nums text-text-strong" data-nw-sheet-total>{{ OrderText::vnd($due->amountVnd) }}</dd></div>
         </dl>
-        <div class="flex flex-wrap items-start gap-4">
+        <div class="flex flex-wrap items-start gap-4" data-print-whole>
             @if ($qr !== null)
                 <figure class="m-0 flex w-[10.5rem] shrink-0 flex-col items-center gap-1.5 rounded-md border border-border bg-white p-2">
                     <img src="{{ $qr }}" width="150" height="150" alt="{{ __('admin.bl.qr_alt', ['amount' => OrderText::vnd($due->amountVnd), 'code' => $due->code]) }}">

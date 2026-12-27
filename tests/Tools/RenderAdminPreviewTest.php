@@ -1043,7 +1043,6 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         });
         $swapIn($name, 'new-website-1', 'admin.websites.create', $drawn);
     }
-    // the free plan: picked, used up, confirmed, and its website made
     // the payment request: twelve lines, a promotion, and long names that wrap, the buyer's too
     $paperLines = array_map(static fn (int $n): array => ['label' => $n === 1 ? 'Website doanh nghiệp nhiều trang, có tin tức, tuyển dụng và danh mục sản phẩm theo từng ngành hàng' : "Tính năng thêm số {$n}", 'amount' => 100_000 * $n], range(1, 12));
     $paperOrder = new PaidWebsiteOrder(website: (string) Str::ulid(), name: 'Công ty Cổ phần Đầu tư Xây dựng và Thương mại Dịch vụ Kỹ thuật Miền Trung, chi nhánh Đà Nẵng', address: null, order: $newOrder->order,
@@ -1056,6 +1055,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $starter->allows('waiting')->andReturn($paperOrder);
     app()->instance(PaidWebsiteStarter::class, $starter);
     $swapIn('new-website-print', 'new-website-1', 'admin.websites.create', app(Tenancy::class)->enter(1, fn (): Testable => Livewire::actingAs($owner->fresh() ?? $owner)->test(NewWebsitePage::class)->call('openSheet')->assertSeeHtml('data-print-sheet')));
+    // the free plan: picked, used up, confirmed, and its website made
     foreach (['new-website-2-free' => null, 'new-website-2-free-used' => PaidWebsiteRefused::TRIAL_USED, 'new-website-3-free' => null, 'new-website-free-made' => null] as $name => $off) {
         $starter = Mockery::mock(PaidWebsiteStarter::class);
         $starter->allows('waiting')->andReturn(null);

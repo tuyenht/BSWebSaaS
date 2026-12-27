@@ -14,7 +14,8 @@ use InvalidArgumentException;
  * or the whole command is refused, nothing written. Before a change is written the command prints what it will save
  * and asks to go on; --yes answers for a script, and with --no-interaction and no --yes nothing is written. A change
  * is written with its line of the Audit log, named `console`; the same seller again writes nothing and asks nothing.
- * With no option, prints the seller set, or says that none is and what that leaves out.
+ * With no option, prints the seller set, or says that none is, or that the one stored cannot be read (setting it
+ * again replaces it), and what that leaves out.
  */
 final class SetSeller extends Command
 {
@@ -38,7 +39,9 @@ final class SetSeller extends Command
         if ($given === []) {
             $current = Seller::current();
             if ($current === null) {
-                $this->warn('No seller is set: customers are offered no payment request to print.');
+                $this->warn(Seller::isStored()
+                    ? 'A seller is stored but cannot be read: customers are offered no payment request to print. Give --name, --tax-code and --address to set it again; that replaces the stored one.'
+                    : 'No seller is set: customers are offered no payment request to print.');
 
                 return self::SUCCESS;
             }

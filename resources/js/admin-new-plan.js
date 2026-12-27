@@ -5,8 +5,6 @@
 // the server answers with stops it: the page says so (`stuck`) and offers to ask again. `waits` and `stuck` are the
 // page's own (create.blade.php), whose button and live line use them.
 
-import '../css/admin-print.css';
-
 const PAUSE = 500;
 const AGAIN = 4000;
 
@@ -107,15 +105,6 @@ export function bsNewPlan() {
 
 const reachable = () => navigator.onLine && !document.hidden;
 
-// The payment request of an order (partials.request): the browser prints it, or keeps it as a PDF.
-// How it looks on paper (admin-print.css) comes with this script and is there before the button works.
-export const bsPrintSheet = () => ({
-    print() {
-        window.print();
-    },
-});
-
 if (typeof window !== 'undefined' && window.Alpine) {
     window.Alpine.data('bsNewPlan', bsNewPlan);
-    window.Alpine.data('bsPrintSheet', bsPrintSheet);
 }
