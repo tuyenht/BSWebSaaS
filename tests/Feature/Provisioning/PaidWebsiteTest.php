@@ -2100,6 +2100,37 @@ it('pauses a trial that was paid for and falls back while another website of the
     'made with a plan, another one open' => [[], fn () => pwOtherFree(), TrialSiteGuard::OPEN],
 ]);
 
+it('lets a trial never paid for stay open beside another free website, and not open again beside it', function (string $status, string $verdict): void {
+    pwPlan(5);
+    pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
+    $site = (int) pwSite()?->id;
+    expect(pwSite()?->status)->toBe('active');
+    pwOtherFree();
+    DB::table('sites')->where('id', $site)->update(['status' => $status]);
+
+    expect(DB::transaction(static fn (): ?array => app(TrialSiteGuard::class)->judge($site, $status))['trial'] ?? null)->toBe($verdict);
+})->with([
+    'open' => ['active', TrialSiteGuard::OPEN],
+    'paused' => ['paused', TrialSiteGuard::CLAIMED],
+]);
+
+it('promises no opening of a paused trial once the other paused website is open', function (): void {
+    pwPlan(5);
+    pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
+    $site = (int) pwSite()?->id;
+    $resume = app(ResumeIdleSite::class);
+    DB::table('sites')->where('id', $site)->update(['status' => 'paused']);
+    expect($resume->opensWithTheOthers($site))->toBeTrue();
+
+    pwOtherFree();
+    DB::table('sites')->where('id', 2)->update(['status' => 'paused']);
+    expect($resume->opensWithTheOthers($site))->toBeFalse()
+        // the other was not asked for as the trial: there is room for both
+        ->and($resume->opensWithTheOthers(2))->toBeTrue()
+        ->and($resume->handle(2))->toBeTrue()
+        ->and($resume->handle($site))->toBeFalse();
+});
+
 it('goes on with a half made trial website after a press with a plan that set nothing up', function (Closure $paid): void {
     $site = pwHalfMade();
     $paid();

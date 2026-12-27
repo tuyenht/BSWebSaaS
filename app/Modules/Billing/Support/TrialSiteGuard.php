@@ -57,9 +57,9 @@ use stdClass;
  * not in the trash, that is on the free plan and not paid up, whatever its status. Where it opens, the free plan
  * must still be on offer too (not_offered), as the price list tells it (PublicPriceList::offersTrial()): only read,
  * so no lock is taken after the customer's.
- * Once such a website was paid for and is back on the free plan, here or when its owner signs in to it paused, it is
- * refused (claimed) while another website of the customer is open on the free plan; every other website that falls
- * back is judged by the limit and the claim alone.
+ * Such a website is refused (claimed) while another website of the customer is open on the free plan, also later: once
+ * it was paid for and is back on the free plan, and, paid for or not, whenever its owner signs in to it paused. Every
+ * other website that falls back or is signed in to is judged by the limit and the claim alone.
  *
  * pause() is what a refusal leads to for an open website: `paused`, audited (billing.site.paused_unpaid,
  * naming `system`) in the same transaction and announced to the storefront. A paused website opens again
@@ -169,9 +169,9 @@ final readonly class TrialSiteGuard
             return null;
         }
 
-        // no claim may tell the trial of one that was paid for (no key, an owner not verified): another one open does
+        // no claim may tell the trial of one that opens again (no key, an owner not verified): another one open does
         if ($asked ? $this->hasOtherTrial($customerId, $siteId)
-            : SitesMadeToBePaid::askedAsTrial($siteId) && PaidSitePlans::everPaid($siteId) && $this->hasOtherTrial($customerId, $siteId, openOnly: true)) {
+            : SitesMadeToBePaid::askedAsTrial($siteId) && ($status === 'paused' || PaidSitePlans::everPaid($siteId)) && $this->hasOtherTrial($customerId, $siteId, openOnly: true)) {
             return ['trial' => self::CLAIMED, 'claim' => null];
         }
         if ($this->pastLimit($customerId, $siteId)) {

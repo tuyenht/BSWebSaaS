@@ -13,6 +13,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
+use App\Modules\Tenancy\Support\SitesMadeToBePaid;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -94,8 +95,9 @@ final readonly class ResumeIdleSite
     /**
      * Whether the owner's other paused free trials would still open once website $siteId has: refusal()
      * judges one website beside the OPEN ones only, so websites paused together do not count against each
-     * other there. False when the customer's paused trials do not all fit under its limit, or the same owner
-     * has another customer with one paused (one trial per person). Reads only.
+     * other there. False when the customer's paused trials do not all fit under its limit, when it has another one
+     * and asked for this website as its trial (which opens beside no other), or when the same owner has another
+     * customer with one paused (one trial per person). Reads only.
      */
     public function opensWithTheOthers(int $siteId): bool
     {
@@ -107,7 +109,8 @@ final readonly class ResumeIdleSite
         $pausedTrial = "s.status = 'paused' and s.deleted_at is null and ".TrialRules::ON_FREE_PLAN.' and not '.PaidSitePlans::held('s', PaidSitePlans::PAID);
 
         $others = Cast::int(DB::scalar('select count(*) from sites s where s.tenant_id = ? and s.id <> ? and '.$pausedTrial, [$customerId, $siteId]));
-        if ($others > 0 && $this->limit->counted($customerId, $siteId, openOnly: true) + $others >= $this->limit->max($customerId)) {
+        if ($others > 0 && (SitesMadeToBePaid::askedAsTrial($siteId)
+            || $this->limit->counted($customerId, $siteId, openOnly: true) + $others >= $this->limit->max($customerId))) {
             return false;
         }
 
