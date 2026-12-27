@@ -555,8 +555,11 @@ it('opens no new order for a first plan in its last days, kept for staff to conf
 
         return;
     }
-    // the pass that marks it expired may still be to come
-    DB::table('billing_checkouts')->where('ulid', $first)->update(['status' => $status]);
+    // the pass that marks it expired may still be to come (an expired order never opens again: guards off)
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($first, $status): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('billing_checkouts')->where('ulid', $first)->update(['status' => $status]);
+    });
     $refused = null;
     try {
         $open();

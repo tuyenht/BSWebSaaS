@@ -114,7 +114,7 @@ final class PaymentBand
 
     /**
      * Past its time to pay: until when money sent late still counts, by the hour when its last day does not
-     * count whole (a plan given up during it).
+     * count whole (the last days of its plan, kept for staff to confirm, begin during it).
      *
      * @param  Order  $order
      * @return Band|null

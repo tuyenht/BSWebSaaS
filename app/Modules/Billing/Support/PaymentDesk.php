@@ -31,7 +31,7 @@ use stdClass;
  *  - `late_until`: until when money received after the time to pay counts as late money (lateUntil()), the last an
  *    order of services or a first plan takes (ConfirmPayment). None for a change of a running plan (`late_until` = `pay_until`):
  *    only money the bank received in time pays it (ApplyPaidCheckout::changeStillFits), and it waits as long for
- *    staff to confirm such money. For a first plan never past the moment ExpireBilling may end it
+ *    staff to confirm such money. For a first plan never into its last days, kept for staff to confirm
  *    (FirstPayment::lateUntil). None either for a renewal: it is paid as long as its plan waits, with no date to
  *    promise;
  *  - each list goes newest first and grows by PAGE rows at a time, to PAGES_MAX pages, never by an offset; what

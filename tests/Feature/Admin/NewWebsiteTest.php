@@ -284,7 +284,7 @@ it('tells each refusal at the press and keeps what was entered', function (strin
         ->assertSet('name', 'Chi nhánh Đà Nẵng')->assertSet('companyTax', '0101234567')->assertDontSee('provisioning.paid_website'));
 })->with([
     [PaidWebsiteRefused::SUPPORT_SESSION, 3], [PaidWebsiteRefused::NOT_ALLOWED, 3], [PaidWebsiteRefused::OWNER_ONLY, 3], [PaidWebsiteRefused::NO_OWNER, 3],
-    [PaidWebsiteRefused::CHECKOUT_OFF, 3], [PaidWebsiteRefused::WAITING, 3], [PaidWebsiteRefused::OVER_LIMIT, 3], [PaidWebsiteRefused::RUNNING, 3],
+    [PaidWebsiteRefused::CHECKOUT_OFF, 3], [PaidWebsiteRefused::WAITING, 3], [PaidWebsiteRefused::LAST_DAYS, 3], [PaidWebsiteRefused::OVER_LIMIT, 3], [PaidWebsiteRefused::RUNNING, 3],
     [PaidWebsiteRefused::DETAILS, 1], [PaidWebsiteRefused::ADDRESS_INVALID, 1], [PaidWebsiteRefused::ADDRESS_TAKEN, 1], [PaidWebsiteRefused::PLAN_NOT_ON_SALE, 2], [PaidWebsiteRefused::COMPOSITION, 2],
     [PaidWebsiteRefused::TOTAL_CHANGED, 3], [PaidWebsiteRefused::BUYER, 3], [PaidWebsiteRefused::UNAVAILABLE, 3], [PaidWebsiteRefused::ERROR, 3],
 ]);
@@ -297,7 +297,7 @@ it('tells why a run failed and keeps what was entered', function (string $reason
         ->assertSet('name', 'Chi nhánh Đà Nẵng')->assertSet('companyName', 'Công ty TNHH An Vinh'));
 })->with([
     [PaidWebsiteRefused::ADDRESS_TAKEN, 1], [PaidWebsiteRefused::PLAN_NOT_ON_SALE, 2], [PaidWebsiteRefused::OVER_LIMIT, 3],
-    [PaidWebsiteRefused::UNAVAILABLE, 3], [PaidWebsiteRefused::ERROR, 3], [PaidWebsiteRefused::TOTAL_CHANGED, 3],
+    [PaidWebsiteRefused::UNAVAILABLE, 3], [PaidWebsiteRefused::ERROR, 3], [PaidWebsiteRefused::TOTAL_CHANGED, 3], [PaidWebsiteRefused::LAST_DAYS, 3],
 ]);
 
 it('shows the new price when it changed, makes nothing, and orders at it on the next press', function (): void {
@@ -604,6 +604,24 @@ it('tells an order past its time to pay as its own page does: the last day, no a
 
     nwAged(0, 'expired');
     nwIn(fn () => $page->call('look')->assertSeeHtml('data-nw-standing="late"')->assertSee('Đặt lại đơn')->call('again')->assertSee('Lĩnh vực'));
+});
+
+it('offers no new order in the last days of a plan ordered again and again, and tells the hour before which its money counts', function (): void {
+    nwOrdered($this->owner);
+    // a plan made 26 days ago takes money for 25; its last order was due the day before that
+    nwAged(26, 'expired');
+    DB::connection('pgsql_admin')->transaction(function ($admin): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update("update billing_checkouts set created_at = created_at + interval '17 days', expires_at = expires_at + interval '17 days'");
+    });
+    $order = nwIn(fn () => app(PaidWebsiteStarter::class)->waiting($this->owner));
+    expect($order?->standing)->toBe('checking')->and($order?->renewable)->toBeFalse();
+    $told = OrderText::time($order->lateUntil).' ngày '.OrderText::day($order->lateUntil);
+
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->assertSeeHtml('data-nw-standing="checking"')->assertSee("trước {$told}, chúng tôi đang kiểm tra")
+        ->assertDontSee('Đặt lại đơn')->assertDontSee('0123 4567 89')->assertSeeHtml('data-nw-contact')
+        ->call('again')->assertSeeHtml('data-nw-standing="checking"')->assertDontSee('Lĩnh vực'));
 });
 
 it('does not take a missing receiving account for an order that ran out', function (): void {

@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Settings\Billing;
 use App\Modules\Admin\Livewire\Settings\BillingOrder;
 use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\SettingsMenu;
+use App\Modules\Admin\Support\Billing\OrderText;
 use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Exceptions\BillingAccountRefused;
 use App\Modules\Billing\Jobs\SaveCustomerBuyer;
@@ -309,7 +310,9 @@ it('tells the hour late money ends where the last days of a first plan begin dur
     // staff still have their three days
     foreach ([$given->addSecond(), $given->addDays(3)] as $now) {
         Carbon::setTestNow($now);
-        expect(cbsShown($owner, $code))->toContain('data-bl-standing="checking"')->not->toContain('0123 4567 89');
+        expect(cbsShown($owner, $code))->toContain('data-bl-standing="checking"')->not->toContain('0123 4567 89')
+            // to the hour: money sent later that day starts nothing
+            ->toContain('trước '.OrderText::time($given).' ngày '.OrderText::day($given).', chúng tôi đang kiểm tra');
     }
     Carbon::setTestNow($given->addDays(3)->addSecond());
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');

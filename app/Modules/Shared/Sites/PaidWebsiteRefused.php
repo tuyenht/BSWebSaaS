@@ -31,6 +31,9 @@ final class PaidWebsiteRefused extends RuntimeException
     /** A website of the customer waits for its first payment already: one at a time. */
     public const string WAITING = 'waiting';
 
+    /** The first order of a website of the customer is past its last day, and staff still have days to confirm its money: no new order until those end. */
+    public const string LAST_DAYS = 'last_days';
+
     /** The customer holds more websites that are not paid for than its plan allows. */
     public const string OVER_LIMIT = 'over_limit';
 
@@ -71,7 +74,7 @@ final class PaidWebsiteRefused extends RuntimeException
 
     /** @var list<string> */
     public const array REASONS = [
-        self::SUPPORT_SESSION, self::NOT_ALLOWED, self::OWNER_ONLY, self::NO_OWNER, self::CHECKOUT_OFF, self::WAITING, self::OVER_LIMIT,
+        self::SUPPORT_SESSION, self::NOT_ALLOWED, self::OWNER_ONLY, self::NO_OWNER, self::CHECKOUT_OFF, self::WAITING, self::LAST_DAYS, self::OVER_LIMIT,
         self::RUNNING, self::DETAILS, self::ADDRESS_INVALID, self::ADDRESS_TAKEN, self::PLAN_NOT_ON_SALE, self::COMPOSITION,
         self::TOTAL_CHANGED, self::BUYER, self::UNAVAILABLE, self::TRIAL_USED, self::TRIAL_UNCHECKED, self::ERROR,
     ];

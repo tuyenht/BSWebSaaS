@@ -37,12 +37,20 @@ final class OrderText
         return $at->setTimezone(SiteTime::DEFAULT_ZONE)->format('H:i');
     }
 
-    /** Whether $at ends its day, so the day is told without an hour (the late days, unless a first plan is given up during the last one). */
+    /** Whether $at ends its day, so the day is told without an hour (the late days, unless the last days of a first plan, kept for staff to confirm, begin during the last one). */
     public static function wholeDay(CarbonImmutable $at): bool
     {
         $at = $at->setTimezone(SiteTime::DEFAULT_ZONE);
 
         return $at->equalTo($at->endOfDay());
+    }
+
+    /** That money sent until $lateUntil is being checked: before the day after it, or by the hour when that day does not count whole. */
+    public static function checking(CarbonImmutable $lateUntil): string
+    {
+        return Cast::string(self::wholeDay($lateUntil)
+            ? __('admin.bl.checking_text', ['date' => self::day($lateUntil->addDay())])
+            : __('admin.bl.checking_text_hour', ['time' => self::time($lateUntil), 'date' => self::day($lateUntil)]));
     }
 
     /** A VAT rate from its basis points: 1000 is «10», 850 is «8,5». */
