@@ -16,8 +16,10 @@
 # What the people of a website see: no menu entry, button or link is new. The page of a further website (/admin/websites/new)
 #   answers whoever types its address: with customers' own ordering switched off it says that nothing can be ordered yet, or,
 #   to anyone but the account owner, whom to ask. It shows no step, no price and no button that orders or sends anything, and
-#   the server refuses an order, a trial website and a request to the account owner in that state too. What the page does
-#   once ordering is on is in the seven pull requests; it waits for the owner's word.
+#   the server refuses an order, a trial website and a request to the account owner in that state too. An
+#   account owner with an order that still waits for its first payment would see that order, as on the billing page; none was
+#   stored when this file was written. What the page does once ordering is on is in the seven pull requests; it waits for the
+#   owner's word.
 #
 # What changes in parts already in use:
 #   - A plan marked «by quote only» is priced for staff alone, and a composition that equals it costs its features (#2491). No
@@ -51,8 +53,8 @@
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What the
 #   releases before this one add, and what is not shown without them, is in the headers of their files.
 # Do not run 03:10–05:50, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs). The job that measures the limits starts
-#   at 05:40 and may go on until 06:40: step 7 gives a running job 100 seconds and then cuts it off, and the next night goes on
-#   with what is left.
+#   at 05:40 and may go on until 06:40: step 7 stops the scheduler, which cuts off a scheduled command within about 10 seconds, and
+#   the next night goes on with what is left. Only a queued job, in Horizon, gets up to 100 seconds.
 #
 # After the release. Step 8 checks: the session cookie, the new build on both sign-in pages, the new page's address, the
 #   switches, Horizon, the failed jobs, the app log, the cards of six lists by their links and order, and the buttons of the
@@ -262,7 +264,9 @@ release_smoke() { # after the engine asked every address of PAGES again
     s=$(rel_public "https://${HOST}/build/$css") || die "không đọc được tệp CSS mới"
     expect "tệp CSS đang phục vụ có phần mới của bản này ($REL_MARK)" "$([ "$(grep -cF -- "$REL_MARK" <<<"$s" || true)" -ge 1 ] && echo 1 || echo 0)" "1"
     s=$(rel_inside "$HOST" /admin/websites/new status) || die "không gọi được trang «Tạo website mới» trong máy chủ"
-    expect "người chưa đăng nhập mở /admin/websites/new thì về trang đăng nhập" "$s" "302 https://${HOST}/admin/login"
+    # the same as an older page behind the same gates gives, whatever a website's own limits make of it
+    n=$(rel_inside "$HOST" /admin/settings/billing status) || die "không gọi được trang thanh toán của quản trị trong máy chủ"
+    expect "người chưa đăng nhập mở /admin/websites/new được trả như trang thanh toán của quản trị" "$s" "$n"
     rel_switches "Bản mới đang phục vụ. Nhắn AI ngay. $REL_BACK"
     RESUME=
 
