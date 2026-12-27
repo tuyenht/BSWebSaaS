@@ -40,7 +40,7 @@ use Throwable;
  * A plan change paid now (ChangeSitePlan): plan_not_running (the website has no plan in its paid period to
  * change: buy one, or pay the renewal first) · not_an_upgrade (the plan asked for costs no more than the one
  * running, or an add-on takes away something the custom plan holds: that change waits for the next
- * period) · nothing_added (a custom plan asked for that adds nothing to the one running) · two_tax_rates
+ * period) · nothing_added (a custom plan asked for that adds nothing to the plan running) · two_tax_rates
  * (the two plans are taxed at different rates: staff change it by hand) · plan_changed (the running plan
  * changed while the order was being made: try again) · period_ending (the period's last day is under way:
  * change the plan in the next period).
