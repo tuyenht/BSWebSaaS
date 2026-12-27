@@ -92,6 +92,7 @@
                             @endif
                         @includeWhen($ordersWebsite && $x['key'] === 'trial', 'admin::livewire.settings.partials.plan-usage-new-website')</li>
                     @endforeach
+                    @includeWhen($furtherWebsite !== null, 'admin::livewire.settings.partials.plan-usage-further-website')
                     @foreach ($plan['switches'] as $x)
                         <li class="{{ $row }}" data-pu-switch="{{ $x['key'] }}">
                             <x-bs-admin::icon :name="$x['icon']" :class="$glyph.' text-text-muted'" />
