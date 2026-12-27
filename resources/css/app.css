@@ -45,9 +45,6 @@
 /* «Đang mở trang…» while a wire:navigate page is on its way (<x-bs-admin::nav-loading>): bar, layer, ring. */
 @import './admin-nav-loading.css';
 
-/* The sheet of a page that is printed on its own (data-print-sheet). */
-@import './admin-print.css';
-
 /* Scan module Blade + bundled theme Blade + framework/runtime views so utility classes aren't purged. */
 @source '../../app/Modules/**/*.blade.php';
 @source '../../themes/**/*.blade.php';

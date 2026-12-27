@@ -765,6 +765,52 @@ describe('the order that waits', function (): void {
             ->and(array_sum(array_column($told?->request?->lines ?? [], 'amount')) - 50_000 + (int) $told?->vatVnd)->toBe($told?->amountVnd);
     });
 
+    it('names as buyer on the payment request who the invoice would be made out to now', function (array $kept, array $told, array $later): void {
+        Seller::tidy('Công ty Thử Nghiệm', '0109999999', 'Số 1 Phố Thử, Hà Nội')->save();
+        $order = pwPausedOrder($this->owner);
+        $accounts = DB::connection('pgsql_admin')->table('billing_accounts')->where('tenant_id', 1);
+        expect((clone $accounts)->update($kept))->toBe(1);
+        expect(pwWaiting($this->owner, $order)?->request?->buyer)->toBe($told);
+
+        // the details change while the order waits: the next read tells the new ones, as the invoice then does
+        (clone $accounts)->update(['buyer_name' => 'Tên Mới']);
+        expect(pwWaiting($this->owner, $order)?->request?->buyer)->toBe($later);
+        pwPay(pwPlatformStaff(), $order);
+        $invoice = json_decode((string) DB::table('einvoices')->sole()->buyer_snapshot, true);
+        expect(['name' => $invoice['buyer_name'], 'tax_code' => $invoice['tax_code'] ?? null, 'address' => $invoice['address'] ?? null])->toBe($later);
+    })->with([
+        'a company' => [
+            ['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Số 1 Tràng Tiền, Hà Nội'],
+            ['name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Số 1 Tràng Tiền, Hà Nội'],
+            ['name' => 'Tên Mới', 'tax_code' => '0101234567', 'address' => 'Số 1 Tràng Tiền, Hà Nội'],
+        ],
+        'a person' => [
+            ['buyer_kind' => 'person', 'buyer_name' => ' Lê Thị Thử ', 'tax_code' => null, 'address' => ' '],
+            ['name' => 'Lê Thị Thử', 'tax_code' => null, 'address' => null],
+            ['name' => 'Tên Mới', 'tax_code' => null, 'address' => null],
+        ],
+    ]);
+
+    it('names no buyer on the payment request when the customer has no details, and never another customer’s', function (): void {
+        Seller::tidy('Công ty Thử Nghiệm', '0109999999', 'Số 1 Phố Thử, Hà Nội')->save();
+        $order = pwPausedOrder($this->owner);
+        pwOtherOwner();
+        expect(DB::connection('pgsql_admin')->table('billing_accounts')->where('tenant_id', 1)->update(['tenant_id' => 2]))->toBe(1);
+
+        expect(pwWaiting($this->owner, $order)?->request)->not->toBeNull()->and(pwWaiting($this->owner, $order)?->request?->buyer)->toBeNull();
+    });
+
+    it('still tells the order and its payment request when the buyer cannot be read', function (): void {
+        Seller::tidy('Công ty Thử Nghiệm', '0109999999', 'Số 1 Phố Thử, Hà Nội')->save();
+        $order = pwPausedOrder($this->owner);
+        Exceptions::fake();
+        pwOnce('from "billing_accounts" as "a"', fn () => DB::select('select 1/0'));
+
+        [$told, $goesOn] = app(Tenancy::class)->enter(1, fn (): array => [app(PaidWebsiteStarter::class)->waiting($this->owner, $order), DB::scalar('select 7')]);
+        expect($told?->request)->not->toBeNull()->and($told?->request?->buyer)->toBeNull()->and($goesOn)->toBe(7);
+        Exceptions::assertReported(QueryException::class);
+    });
+
     it('is not told in a support session', function (): void {
         $order = pwPausedOrder($this->owner);
         pwSupport($this->owner);

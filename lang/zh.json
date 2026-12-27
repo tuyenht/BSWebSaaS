@@ -16313,6 +16313,7 @@
     "admin.nw.sheet_dates": "日期 :made · 付款期限 :day :time",
     "admin.nw.sheet_no_invoice": "不能代替增值税发票",
     "admin.nw.sheet_seller": "卖方",
+    "admin.nw.sheet_buyer": "买方",
     "admin.nw.sheet_tax_code": "税号",
     "admin.nw.sheet_address": "地址",
     "admin.nw.sheet_website": "网站",

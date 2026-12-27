@@ -16313,6 +16313,7 @@
     "admin.nw.sheet_dates": "Ngày :made · Hạn thanh toán :time ngày :day",
     "admin.nw.sheet_no_invoice": "Không thay cho hóa đơn VAT",
     "admin.nw.sheet_seller": "Bên bán",
+    "admin.nw.sheet_buyer": "Bên mua",
     "admin.nw.sheet_tax_code": "Mã số thuế",
     "admin.nw.sheet_address": "Địa chỉ",
     "admin.nw.sheet_website": "Website",

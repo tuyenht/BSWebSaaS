@@ -20,6 +20,11 @@
             <dt class="text-text-muted">{{ __('admin.nw.sheet_seller') }}</dt><dd class="{{ $value }}">{{ $says->sellerName }}</dd>
             <dt class="text-text-muted">{{ __('admin.nw.sheet_tax_code') }}</dt><dd class="{{ $value }}">{{ $says->sellerTaxCode }}</dd>
             <dt class="text-text-muted">{{ __('admin.nw.sheet_address') }}</dt><dd class="{{ $value }}">{{ $says->sellerAddress }}</dd>
+            @foreach (['admin.nw.sheet_buyer' => $says->buyer['name'] ?? null, 'admin.nw.sheet_tax_code' => $says->buyer['tax_code'] ?? null, 'admin.nw.sheet_address' => $says->buyer['address'] ?? null] as $what => $told)
+                @if ($told !== null)
+                    <dt class="text-text-muted" data-nw-sheet-buyer>{{ __($what) }}</dt><dd class="{{ $value }}">{{ $told }}</dd>
+                @endif
+            @endforeach
             <dt class="text-text-muted">{{ __('admin.nw.sheet_website') }}</dt><dd class="{{ $value }}">{{ $due->name }}</dd>
         </dl>
         <dl class="m-0 divide-y divide-border overflow-hidden rounded-md border border-border text-body" data-nw-sheet-lines>

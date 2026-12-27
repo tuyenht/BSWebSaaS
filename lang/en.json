@@ -16313,6 +16313,7 @@
     "admin.nw.sheet_dates": "Date :made · Pay by :time on :day",
     "admin.nw.sheet_no_invoice": "Does not replace a VAT invoice",
     "admin.nw.sheet_seller": "Seller",
+    "admin.nw.sheet_buyer": "Buyer",
     "admin.nw.sheet_tax_code": "Tax code",
     "admin.nw.sheet_address": "Address",
     "admin.nw.sheet_website": "Website",

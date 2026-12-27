@@ -16313,6 +16313,7 @@
     "admin.nw.sheet_dates": "日付 :made · お支払い期限 :day :time",
     "admin.nw.sheet_no_invoice": "VAT 請求書に代わるものではありません",
     "admin.nw.sheet_seller": "販売者",
+    "admin.nw.sheet_buyer": "購入者",
     "admin.nw.sheet_tax_code": "税番号",
     "admin.nw.sheet_address": "住所",
     "admin.nw.sheet_website": "ウェブサイト",

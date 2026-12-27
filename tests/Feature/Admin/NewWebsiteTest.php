@@ -2072,8 +2072,8 @@ it('opens the payment request in the order’s place and goes back to its button
         ->assertSee('Ngày '.OrderText::day(CarbonImmutable::parse($order->created_at)).' · Hạn thanh toán')
         ->assertSee('Công ty Bán Hàng Thử')->assertSee('0109999999')->assertSee('Số 9 Phố Thử, Hà Nội')->assertSee('Chi nhánh Đà Nẵng')
         ->assertSee('0123 4567 89')->assertSeeHtml('data:image/svg+xml;base64,')->assertSeeHtml('data-nw-ask="30000"')
-        // an order stores no buyer: the customer's details of today are not told as its own
-        ->assertDontSee('Công ty TNHH An Vinh')->assertDontSee('ketoan@anvinh.test')
+        // the buyer the invoice would name now, without the address its invoices are mailed to
+        ->assertSee('Bên mua')->assertSee('Công ty TNHH An Vinh')->assertSee('0101234567')->assertSee('Số 1 Tràng Tiền, Hà Nội')->assertDontSee('ketoan@anvinh.test')
         ->assertDontSeeHtml('data-nw-standing'));
     $told = nwSheetAmounts($page);
     expect($told['total'])->toBe((int) $order->amount_vnd)->and(array_sum($told['lines']))->toBe($told['total']);
@@ -2093,6 +2093,23 @@ it('offers no payment request without a seller, without an account, or once the 
     'no account' => [fn () => DB::table('platform_settings')->where('key', TransferAccount::KEY)->delete()],
     'late' => [fn () => nwAged(8, 'expired')],
 ]);
+
+it('leaves out of the payment request what the buyer has not given, and the whole buyer when none is kept', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    $rows = fn (): int => substr_count(nwIn(fn () => $page->call('look')->assertSeeHtml('data-print-sheet'))->html(), 'data-nw-sheet-buyer');
+    nwIn(fn () => $page->call('openSheet'));
+    expect($rows())->toBe(3);
+
+    $accounts = DB::connection('pgsql_admin')->table('billing_accounts')->where('tenant_id', 1);
+    (clone $accounts)->update(['buyer_kind' => 'person', 'buyer_name' => 'Lê Thị Thử', 'tax_code' => null, 'address' => null]);
+    expect($rows())->toBe(1);
+    $page->assertSee('Lê Thị Thử')->assertDontSee('Công ty TNHH An Vinh');
+
+    (clone $accounts)->delete();
+    expect($rows())->toBe(0);
+    $page->assertDontSee('Bên mua')->assertSee('Bên bán');
+});
 
 it('offers no payment request with a trial website', function (): void {
     nwSeller();
@@ -2160,7 +2177,7 @@ it('prints what a promotion took off on a line of its own, and still adds up', f
 
 it('tells the payment request in each language of the admin', function (): void {
     $keys = array_values(array_filter(array_keys(json_decode((string) file_get_contents(lang_path('vi.json')), true)), static fn (string $key): bool => str_starts_with($key, 'admin.nw.sheet_')));
-    expect($keys)->toHaveCount(12)->and(__('admin.nw.sheet_no_invoice', locale: 'vi'))->toBe('Không thay cho hóa đơn VAT');
+    expect($keys)->toHaveCount(13)->and(__('admin.nw.sheet_no_invoice', locale: 'vi'))->toBe('Không thay cho hóa đơn VAT');
     foreach (['en', 'ja', 'zh'] as $locale) {
         $texts = json_decode((string) file_get_contents(lang_path($locale.'.json')), true);
         foreach ($keys as $key) {

@@ -15,6 +15,8 @@ use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Provisioning\Jobs\MakePaidWebsite;
+use App\Modules\Shared\Billing\BillingCustomer;
+use App\Modules\Shared\Billing\BuyerKind;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsite;
 use App\Modules\Shared\Sites\PaidWebsiteEnd;
@@ -233,7 +235,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             title: $o['title'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
             lookMissed: $run !== null && $run['look_missed'] ? $run['look'] : null,
-            request: $standing->asksTransfer() && $transfer !== null ? self::request($o['created_at'], $waiting['lines']) : null,
+            request: $standing->asksTransfer() && $transfer !== null ? $this->request($actor, $o['created_at'], $waiting['lines']) : null,
         );
     }
 
@@ -244,11 +246,12 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     }
 
     /**
-     * What the payment request of an order says besides, from the order's own lines; null while no seller is set.
+     * What the payment request of an order says besides, from the order's own lines, to the $actor who may read that
+     * order; null while no seller is set.
      *
      * @param  list<array{label: string, quantity: int, net_vnd: int, promotion_vnd: int, vat_rate_bp: int, ...}>  $lines
      */
-    private static function request(CarbonImmutable $madeAt, array $lines): ?PaymentRequest
+    private function request(User $actor, CarbonImmutable $madeAt, array $lines): ?PaymentRequest
     {
         $seller = Seller::current();
         if ($seller === null) {
@@ -262,7 +265,33 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             lines: array_map(static fn (array $line): array => ['label' => self::label($line), 'amount' => $line['net_vnd'] + $line['promotion_vnd']], $lines),
             promotionVnd: array_sum(array_column($lines, 'promotion_vnd')),
             vatRateBp: count($rates) === 1 ? $rates[0] : null,
+            buyer: $this->buyer($actor),
         );
+    }
+
+    /**
+     * Who the e-invoice would be made out to if the payment came now: the customer's invoice details, put in the
+     * spelling an invoice keeps. Null when there are none, or none an invoice can be made of; a failed read is null
+     * too, in a savepoint, so that the request's transaction goes on and the order is still told.
+     *
+     * @return array{name: string, tax_code: string|null, address: string|null}|null
+     */
+    private function buyer(User $actor): ?array
+    {
+        try {
+            $kept = DB::transaction(fn (): ?array => $this->billing->buyer($actor));
+            if ($kept === null) {
+                return null;
+            }
+            // the customer's reference is the gateway's alone: any will do to read the details
+            $buyer = new BillingCustomer(str_repeat('0', 26), BuyerKind::from($kept['buyer_kind']), $kept['buyer_name'], $kept['tax_code'], $kept['address'], $kept['invoice_email']);
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
+
+        return ['name' => $buyer->buyerName, 'tax_code' => $buyer->taxCode, 'address' => $buyer->address];
     }
 
     public function ended(Authenticatable $actor, string $order): ?PaidWebsiteEnd

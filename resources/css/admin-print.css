@@ -1,7 +1,8 @@
 /*
  | A sheet of a page that is printed on its own: while an element marked `data-print-sheet` is on the screen, the
  | browser prints that element and nothing else (menu, top bar, buttons, messages, floating parts). What is around
- | it is taken out, not only made unseen, so no empty page follows.
+ | it is taken out, not only made unseen, so no empty page follows. Loaded with the
+ | script that prints (admin-new-plan.js).
  |
  | The paper is the same whoever prints it: white with dark text in the dark theme and high contrast too, and at the
  | usual text size whatever size the member chose for the admin.
@@ -45,12 +46,16 @@
         break-inside: avoid;
     }
 
-    /* twelve lines, the seller and the QR code stay on one A4 page */
+    /* twelve lines, the seller, the buyer and the QR code stay on one A4 page */
     [data-print-sheet] > * {
         padding: 0;
     }
 
+    [data-print-sheet] dl {
+        row-gap: 2px;
+    }
+
     [data-print-sheet] dl > div {
-        padding-block: 3px;
+        padding-block: 2px;
     }
 }
