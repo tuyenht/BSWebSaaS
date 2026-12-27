@@ -77,6 +77,8 @@ use Throwable;
  * customer may still have it, at the address typed, is the starter's to say (PaidWebsiteStarter::trialRefusal()), read
  * with the second step alone and asked again by the press; the website is then told as made once it is open.
  *
+ * The order to pay has a payment request to print or keep as a PDF, on this page and by the browser's own print.
+ *
  * The services ticked are a request for a quote beside the order (NewWebsiteServices), never a part of it. A
  * member who may not order is offered to ask the account owner to (AskForNewWebsite).
  *
@@ -217,6 +219,10 @@ final class Create extends Component
     #[Locked]
     public bool $made = false;
 
+    /** The payment request of that order is on the screen, in the order's place. */
+    #[Locked]
+    public bool $sheet = false;
+
     /** The website a trial's run made, which is open: its address and its name. */
     #[Locked]
     public string $openAt = '';
@@ -320,6 +326,8 @@ final class Create extends Component
             $this->order = $this->pressed = '';
             if (! $this->follow(false)) {
                 [$this->order, $this->pressed] = [$order, $pressed];   // the run named is none of theirs: the page stays with what it had
+            } elseif ($this->order !== $order) {
+                $this->sheet = false;
             }
         }
     }
@@ -525,11 +533,38 @@ final class Create extends Component
         }
     }
 
+    /** «Tải đề nghị thanh toán (PDF)»: the payment request in the order's place, while the order has one. */
+    public function openSheet(): void
+    {
+        $order = $this->access() === null && $this->order !== '' ? $this->waiting($this->order) : null;
+        if ($order instanceof PaidWebsiteOrder && $order->request !== null) {
+            $this->sheet = true;
+        }
+        $this->focusOnWhatStands();
+    }
+
+    /** «Quay lại»: from the payment request to its order, on the button that opened it while that is still there. */
+    public function closeSheet(): void
+    {
+        if (! $this->sheet) {
+            return;
+        }
+        $order = $this->access() === null ? $this->waiting($this->order) : null;
+        $this->sheet = false;
+        if ($order instanceof PaidWebsiteOrder && $order->request !== null) {
+            $this->dispatch('nw-focus', at: '[data-nw-sheet-open]');
+        } else {
+            $this->focusOnWhatStands();
+        }
+    }
+
     /** A new order for the website whose order ran out, at the same address, while the server takes one. */
     public function again(): void
     {
         $waiting = $this->access() === null && $this->order !== '' ? $this->waiting($this->order) : null;
         if (! $waiting instanceof PaidWebsiteOrder || ! $waiting->renewable) {
+            $this->focusOnWhatStands();
+
             return;
         }
         $this->startOver();
@@ -587,8 +622,13 @@ final class Create extends Component
             if ($order === false) {
                 return self::unread('admin.nw.error_order');
             }
+            if ($this->sheet && $order?->request === null) {
+                // paid, cancelled or late meanwhile: nobody is left with a paper that asks for its money
+                $this->sheet = false;
+                $this->dispatch('nw-focus', at: '[data-nw-focus]');
+            }
 
-            return $order === null ? ['mode' => 'over', ...$this->ended()] : ['mode' => 'order', ...self::payment($order), 'refused' => $this->refusal === PaidWebsiteRefused::WAITING, 'contact' => self::contact(),
+            return $order === null ? ['mode' => 'over', ...$this->ended()] : ['mode' => 'order', ...self::payment($order), 'paper' => $this->sheet ? self::paper($order) : null, 'refused' => $this->refusal === PaidWebsiteRefused::WAITING, 'contact' => self::contact(),
                 'servicesSent' => $this->run === '' ? null : NewWebsiteServices::sent(self::text($this->run))];
         }
         if ($this->run !== '' && $this->openAt !== '') {
@@ -780,6 +820,12 @@ final class Create extends Component
             $this->quote = [];
         }
         $this->dispatch('nw-focus', at: '[data-nw-focus]');
+    }
+
+    /** The focus to the head of what this answer draws: the button pressed may be gone with what it stood for. */
+    private function focusOnWhatStands(): void
+    {
+        $this->dispatch('nw-focus', at: $this->access() === null ? '[data-nw-focus]' : '[data-nw-gate]');
     }
 
     /** Whether the name and the address can be used; the first that cannot is told and gets the focus. */
@@ -1447,7 +1493,12 @@ final class Create extends Component
     {
         $to = TransferAccount::current();
 
-        return $to === null ? null : implode(' · ', [BankName::of($to->bankBin) ?? $to->bankBin, trim(chunk_split($to->accountNumber, 4, ' ')), $to->accountName]);
+        return $to === null ? null : self::receiver($to->bankBin, $to->accountNumber, $to->accountName);
+    }
+
+    private static function receiver(string $bankBin, string $number, string $name): string
+    {
+        return implode(' · ', [BankName::of($bankBin) ?? $bankBin, trim(chunk_split($number, 4, ' ')), $name]);
     }
 
     /**
@@ -1478,6 +1529,26 @@ final class Create extends Component
             'adminUrl' => self::adminOf($order->address, $order->websiteOpen, 'admin.dashboard'),
             'billingUrl' => self::adminOf($order->address, $order->websiteOpen, 'admin.billing.index'),
         ];
+    }
+
+    /**
+     * The payment request of the order: its lines and its tax add up to its total, all as stored with the order. The
+     * account is told as on the last step.
+     *
+     * @return array{lines: list<array{0: string, 1: string}>, account: string}
+     */
+    private static function paper(PaidWebsiteOrder $order): array
+    {
+        $request = $order->request;
+        $to = $order->transfer;
+        $lines = array_map(static fn (array $line): array => [$line['label'], OrderText::vnd($line['amount'])], $request->lines ?? []);
+        if (($request->promotionVnd ?? 0) > 0) {
+            $lines[] = [Cast::string(__('admin.nw.sheet_promotion')), '−'.OrderText::vnd($request->promotionVnd ?? 0)];
+        }
+        $rate = $request?->vatRateBp;
+        $lines[] = [$rate === null ? Cast::string(__('admin.bl.vat')) : Cast::string(__('admin.bl.vat_rate', ['rate' => OrderText::rate($rate)])), '+'.OrderText::vnd($order->vatVnd)];
+
+        return ['lines' => $lines, 'account' => $to === null ? '' : self::receiver($to->bankBin, $to->accountNumber, $to->accountName)];
     }
 
     private static function contact(): string

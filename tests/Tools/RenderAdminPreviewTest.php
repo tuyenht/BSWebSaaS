@@ -176,6 +176,7 @@ use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
+use App\Modules\Shared\Sites\PaymentRequest;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Models\ContactClickDaily;
@@ -1042,6 +1043,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         });
         $swapIn($name, 'new-website-1', 'admin.websites.create', $drawn);
     }
+    // the payment request: twelve lines, a promotion, and long names that wrap, the buyer's too
+    $paperLines = array_map(static fn (int $n): array => ['label' => $n === 1 ? 'Website doanh nghiệp nhiều trang, có tin tức, tuyển dụng và danh mục sản phẩm theo từng ngành hàng' : "Tính năng thêm số {$n}", 'amount' => 100_000 * $n], range(1, 12));
+    $paperOrder = new PaidWebsiteOrder(website: (string) Str::ulid(), name: 'Công ty Cổ phần Đầu tư Xây dựng và Thương mại Dịch vụ Kỹ thuật Miền Trung, chi nhánh Đà Nẵng', address: null, order: $newOrder->order,
+        code: 'K7M2QX9P', cycle: 'monthly', labels: array_column($paperLines, 'label'), netVnd: 7_500_000, vatVnd: 750_000, amountVnd: 8_250_000, expiresAt: now()->addDays(7)->toImmutable(), late: false,
+        websiteOpen: false, standing: 'waiting', lateUntil: now()->addDays(14)->toImmutable(), renewable: false, title: 'Mua gói tùy chỉnh',
+        transfer: new TransferInstructions('970436', '0123456789', 'Công ty TNHH Bảo Sơn', 8_250_000, 'BSW K7M2QX9P'), qrText: 'x', qrSvg: $newOrder->qrSvg,
+        request: new PaymentRequest('Công ty Trách nhiệm hữu hạn Một thành viên Thử Nghiệm Giải pháp Công nghệ và Truyền thông', '0109999999-001', 'Tầng 12, Tòa nhà Thử Nghiệm, số 123 Đường Mẫu Kéo Dài, Phường Ví Dụ, Quận Minh Họa, Thành phố Hồ Chí Minh', now()->toImmutable(), $paperLines, 300_000, 1000,
+            ['name' => 'Công ty Trách nhiệm hữu hạn Sản xuất Thương mại và Dịch vụ Xuất nhập khẩu Khách Hàng Thử', 'tax_code' => '0108888888-002', 'address' => 'Lô 45, Đường số 6, Khu công nghiệp Minh Họa mở rộng, Xã Ví Dụ, Huyện Mẫu, Tỉnh Bà Rịa - Vũng Tàu']));
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    $starter->allows('waiting')->andReturn($paperOrder);
+    app()->instance(PaidWebsiteStarter::class, $starter);
+    $swapIn('new-website-print', 'new-website-1', 'admin.websites.create', app(Tenancy::class)->enter(1, fn (): Testable => Livewire::actingAs($owner->fresh() ?? $owner)->test(NewWebsitePage::class)->call('openSheet')->assertSeeHtml('data-print-sheet')));
     // the free plan: picked, used up, confirmed, and its website made
     foreach (['new-website-2-free' => null, 'new-website-2-free-used' => PaidWebsiteRefused::TRIAL_USED, 'new-website-3-free' => null, 'new-website-free-made' => null] as $name => $off) {
         $starter = Mockery::mock(PaidWebsiteStarter::class);

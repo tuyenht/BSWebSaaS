@@ -74,10 +74,17 @@
         @endif
         {{-- the admin of a website that is paused until it is paid for opens to nobody: only this page tells the order --}}
         <p class="{{ $hint }}">{{ __($adminUrl === null ? 'admin.nw.see_again_here' : 'admin.nw.see_again') }}</p>
-        @if ($adminUrl !== null)
+        @if ($adminUrl !== null || $due->request !== null)
             <div class="flex flex-wrap gap-2">
+                @if ($adminUrl !== null)
                 <x-bs-admin::button :color="$asks ? 'primary' : 'secondary'" :variant="$asks ? 'solid' : 'outline'" :href="$adminUrl" :navigate="false" target="_blank" rel="noopener"><x-bs-admin::icon name="ri-external-link" class="size-ic shrink-0" /> {{ __('admin.nw.open_admin') }}</x-bs-admin::button>
+                @endif
+                @if ($due->request !== null)
+                    <x-bs-admin::button variant="outline" color="secondary" wire:click="openSheet" wire:loading.attr="disabled" wire:target="openSheet" data-nw-sheet-open><x-bs-admin::icon name="ri-file-download" class="size-ic shrink-0" /> {{ __('admin.nw.sheet_open') }}</x-bs-admin::button>
+                @endif
+                @if ($adminUrl !== null)
                 <x-bs-admin::button variant="outline" color="secondary" :href="$billingUrl" :navigate="false" target="_blank" rel="noopener">{{ __('admin.nw.open_billing') }}</x-bs-admin::button>
+                @endif
             </div>
         @endif
     </div>

@@ -11,14 +11,7 @@
             <p class="{{ $hint }}" data-nw-fixed>{{ __($plan['free'] ? 'admin.nw.own_free' : 'admin.nw.own_fixed', ['plan' => $plan['name']]) }}</p>
         @else
             <div x-ignore wire:ignore.self wire:key="nw-own" data-bs-lazy="bsNewPlan" data-bs-lazy-keep x-data="bsNewPlan()" x-on:online.window="again()" x-on:visibilitychange.document="again()" x-init="['planCode', 'cycle'].forEach(of => $watch('$wire.' + of, () => mend()))" class="flex min-w-0 flex-col gap-3.5">
-                <div data-bs-lazy-error>
-                    <x-bs-admin::alert color="danger" icon="ri-wifi-off" role="status">
-                        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-                            <span class="min-w-0 flex-[1_1_16.25rem]">{{ __('admin.nw.error_text') }}</span>
-                            <x-bs-admin::button size="sm" variant="outline" color="secondary" data-bs-lazy-retry>{{ __('admin.nw.retry') }}</x-bs-admin::button>
-                        </div>
-                    </x-bs-admin::alert>
-                </div>
+                @include('admin::livewire.websites.partials.lost')
                 @if ($custom['onePage'] !== null)
                     <p class="{{ $hint }}">{{ $custom['onePage'] }}</p>
                 @endif

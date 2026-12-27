@@ -93,7 +93,7 @@
             </x-slot:actions>
         </x-bs-admin::state-card>
     @elseif ($mode === 'order')
-        @include('admin::livewire.websites.partials.pay')
+        @include('admin::livewire.websites.partials.'.($paper === null ? 'pay' : 'request'))
     @else
         <ol class="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="{{ __('admin.nw.steps') }}">
             @foreach ([1, 2, 3] as $n)

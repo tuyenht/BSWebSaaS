@@ -17,6 +17,7 @@ use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomPlanOffer;
+use App\Modules\Billing\Support\Seller;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
@@ -34,6 +35,7 @@ use App\Modules\Shared\Sites\PaidWebsiteRun;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
+use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Database\Events\QueryExecuted;
@@ -343,7 +345,7 @@ it('starts from the invoice details stored: a company stays one until the owner 
 it('keeps the browser from writing the step, the price or the order', function (string $property, mixed $value): void {
     $page = nwOpen($this->owner);
     nwIn(fn () => $page->set($property, $value));
-})->with([['step', 3], ['quote', ['amount' => 1]], ['quote.amount', 1], ['order', 'x'], ['refusal', 'error'], ['made', true], ['companyKnown', true], ['editing', true],
+})->with([['step', 3], ['quote', ['amount' => 1]], ['quote.amount', 1], ['order', 'x'], ['refusal', 'error'], ['made', true], ['sheet', true], ['companyKnown', true], ['editing', true],
     ['state', 'done'], ['buyerUnread', false], ['buyerSeen', 'x'], ['buyerSent', 'x'], ['orderUnread', false], ['addressTyped', true], ['website', 'x'], ['pressed', 'x'], ['ran', 'x'], ['plansOpen', true], ['own', true], ['quote.features', ['feature.news' => 1]]])->throws(CannotUpdateLockedPropertyException::class);
 
 it('puts anything forged back in shape', function (): void {
@@ -843,7 +845,7 @@ it('keeps the order on the screen when a button that is not there is called', fu
     $page = nwOrdered($this->owner);
     $order = $page->get('order');
     nwIn(fn () => $page->call($method)->assertSet('order', $order)->assertSeeHtml('data-nw-standing="waiting"'));
-})->with(['another', 'discard', 'again']);
+})->with(['another', 'discard', 'again', 'openSheet', 'closeSheet']);
 
 it('keeps following its run when a button that is not there is called', function (string $method): void {
     $page = nwAtConfirm($this->owner);
@@ -2029,3 +2031,226 @@ it('still counts the trial website of an earlier run for another address, and an
     DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['plan_id' => DB::table('plans')->where('key', 'free')->value('id')]);
     nwIn(fn () => $page->call('back')->set('address', 'chi-nhanh-da-nang')->call('next')->assertSet('step', 2)->assertSeeHtml('data-nw-off="trial_used"'));
 })->with(['half made' => false, 'open already' => true]);
+
+function nwSeller(): void
+{
+    Seller::tidy('Công ty Bán Hàng Thử', '0109999999', 'Số 9 Phố Thử, Hà Nội')->save();
+}
+
+/** $more further lines of 10.000 đồng on the one order, its totals moved with them. */
+function nwMoreLines(int $more): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($more): void {
+        $admin->statement('set local session_replication_role = replica');
+        $order = (int) $admin->table('billing_checkouts')->sole()->id;
+        $items = $admin->table('billing_items')->whereNotIn('id', $admin->table('billing_checkout_lines')->select('item_id'))->orderBy('id')->limit($more)->pluck('id');
+        expect($items)->toHaveCount($more);
+        foreach ($items as $n => $item) {
+            $admin->table('billing_checkout_lines')->insert(['checkout_id' => $order, 'item_id' => $item, 'label' => 'Việc làm thêm '.($n + 1), 'quantity' => 1, 'unit_price_vnd' => 10_000, 'net_vnd' => 10_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000]);
+        }
+        $admin->update('update billing_checkouts set net_vnd = net_vnd + ?, vat_vnd = vat_vnd + ?, amount_vnd = amount_vnd + ?', [$more * 10_000, $more * 1_000, $more * 11_000]);
+    });
+}
+
+/** The amounts printed on the sheet, line by line, then its total. @return array{lines: list<int>, total: int} */
+function nwSheetAmounts(Testable $page): array
+{
+    $html = Str::before(Str::after($page->html(), 'data-nw-sheet-lines'), '</dl>');
+    preg_match_all('/<dd[^>]*>\s*([−+]?)([\d.]+) ₫/u', $html, $m, PREG_SET_ORDER);
+    $amounts = array_map(static fn (array $one): int => ($one[1] === '−' ? -1 : 1) * (int) str_replace('.', '', $one[2]), $m);
+
+    return ['total' => (int) array_pop($amounts), 'lines' => $amounts];
+}
+
+it('opens the payment request in the order’s place and goes back to its button', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    $order = DB::table('billing_checkouts')->sole();
+    nwIn(fn () => $page->assertSeeHtml('data-nw-sheet-open')->assertDontSeeHtml('data-print-sheet')
+        ->call('openSheet')->assertSet('sheet', true)->assertDispatched('nw-focus', at: '[data-nw-focus]')
+        ->assertSee('Đề nghị thanh toán '.$order->code)->assertSee('Không thay cho hóa đơn VAT')
+        ->assertSee('Ngày '.OrderText::day(CarbonImmutable::parse($order->created_at)).' · Hạn thanh toán')
+        ->assertSee('Công ty Bán Hàng Thử')->assertSee('0109999999')->assertSee('Số 9 Phố Thử, Hà Nội')->assertSee('Chi nhánh Đà Nẵng')
+        ->assertSee('0123 4567 89')->assertSeeHtml('data:image/svg+xml;base64,')->assertSeeHtml('data-nw-ask="30000"')
+        // the buyer the invoice would name now, without the address its invoices are mailed to
+        ->assertSee('Bên mua')->assertSee('Công ty TNHH An Vinh')->assertSee('0101234567')->assertSee('Số 1 Tràng Tiền, Hà Nội')->assertDontSee('ketoan@anvinh.test')
+        ->assertDontSeeHtml('data-nw-standing'));
+    $told = nwSheetAmounts($page);
+    expect($told['total'])->toBe((int) $order->amount_vnd)->and(array_sum($told['lines']))->toBe($told['total']);
+
+    nwIn(fn () => $page->call('closeSheet')->assertSet('sheet', false)->assertDispatched('nw-focus', at: '[data-nw-sheet-open]')->assertSeeHtml('data-nw-standing="waiting"'));
+});
+
+it('offers no payment request without a seller, without an account, or once the order takes no new transfer', function (Closure $without): void {
+    nwSeller();
+    nwOrdered($this->owner);
+    $without();
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->assertSeeHtml('data-nw-standing')->assertDontSeeHtml('data-nw-sheet-open')->assertDontSee('đề nghị thanh toán')
+        ->call('openSheet')->assertSet('sheet', false)->assertDontSeeHtml('data-print-sheet'));
+})->with([
+    'no seller' => [fn () => DB::table('platform_settings')->where('key', Seller::KEY)->delete()],
+    'no account' => [fn () => DB::table('platform_settings')->where('key', TransferAccount::KEY)->delete()],
+    'late' => [fn () => nwAged(8, 'expired')],
+]);
+
+it('leaves out of the payment request what the buyer has not given, and the whole buyer when none is kept', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    $rows = fn (): int => substr_count(nwIn(fn () => $page->call('look')->assertSeeHtml('data-print-sheet'))->html(), 'data-nw-sheet-buyer');
+    nwIn(fn () => $page->call('openSheet'));
+    expect($rows())->toBe(3);
+
+    $accounts = DB::connection('pgsql_admin')->table('billing_accounts')->where('tenant_id', 1);
+    (clone $accounts)->update(['buyer_kind' => 'person', 'buyer_name' => 'Lê Thị Thử', 'tax_code' => null, 'address' => null]);
+    expect($rows())->toBe(1);
+    $page->assertSee('Lê Thị Thử')->assertDontSee('Công ty TNHH An Vinh');
+
+    (clone $accounts)->delete();
+    expect($rows())->toBe(0);
+    $page->assertDontSee('Bên mua')->assertSee('Bên bán');
+});
+
+it('offers no payment request with a trial website', function (): void {
+    nwSeller();
+    $page = nwAtTrial($this->owner);
+    nwIn(fn () => $page->call('press'));
+    nwWork($page->get('run'));
+    nwIn(fn () => $page->call('look')->assertSeeHtml('data-nw-opened')->assertDontSeeHtml('data-nw-sheet-open')->call('openSheet')->assertSet('sheet', false));
+});
+
+it('leaves the payment request for the order’s own state when that changes meanwhile', function (Closure $change, string $shows): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    nwIn(fn () => $page->call('openSheet')->assertSeeHtml('data-print-sheet'));
+    $change($page->get('order'));
+    nwIn(fn () => $page->call('look')->assertSet('sheet', false)->assertDontSeeHtml('data-print-sheet')->assertDispatched('nw-focus', at: '[data-nw-focus]')->assertSeeHtml($shows));
+})->with([
+    'paid' => [fn (string $order) => nwPay($order), 'data-nw-end="paid"'],
+    'cancelled' => [fn (string $order) => CheckoutCancellation::run(null, $order, 'billing.checkout.cancelled'), 'data-nw-end="cancelled"'],
+    'late' => [fn () => nwAged(8, 'expired'), 'data-nw-standing="late"'],
+]);
+
+it('opens no payment request for one who lost the right to order, and shows an open one no more', function (): void {
+    nwSeller();
+    [$page, $open] = [nwOrdered($this->owner), nwOpen($this->owner)];
+    nwIn(fn () => $open->call('openSheet')->assertSet('sheet', true));
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => blockLibraryUser(1, 'owner')->id]);
+    nwIn(fn () => $page->call('openSheet')->assertSet('sheet', false)->assertDontSee('Bán Hàng Thử'));
+    nwIn(fn () => $open->call('look')->assertSeeHtml('data-nw-gate')->assertDontSee('Bán Hàng Thử'));
+});
+
+it('answers a press on a button whose order has changed since, with the focus on what stands there now', function (string $press, Closure $change, string $focus, string $shows): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    if ($press === 'closeSheet') {
+        nwIn(fn () => $page->call('openSheet')->assertSet('sheet', true));
+    }
+    $change($page->get('order'));
+    nwIn(fn () => $page->call($press)->assertSet('sheet', false)->assertDispatched('nw-focus', at: $focus)->assertNotDispatched('nw-focus', at: '[data-nw-sheet-open]')
+        ->assertSeeHtml($shows)->assertSeeHtml(trim($focus, '[]'))->assertDontSeeHtml('data-print-sheet'));
+})->with(['openSheet', 'closeSheet'])->with([
+    'paid' => [fn (string $order) => nwPay($order), '[data-nw-focus]', 'data-nw-end="paid"'],
+    'cancelled' => [fn (string $order) => CheckoutCancellation::run(null, $order, 'billing.checkout.cancelled'), '[data-nw-focus]', 'data-nw-end="cancelled"'],
+    'late' => [fn () => nwAged(8, 'expired'), '[data-nw-focus]', 'data-nw-standing="late"'],
+    'no seller any more' => [fn () => DB::table('platform_settings')->where('key', Seller::KEY)->delete(), '[data-nw-focus]', 'data-nw-standing="waiting"'],
+    'the right to order lost' => [fn () => DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => blockLibraryUser(1, 'owner')->id]), '[data-nw-gate]', 'data-nw-mode="gate"'],
+]);
+
+it('answers «Đặt lại đơn» pressed for an order that is over by now, with the focus on what stands there', function (): void {
+    $page = nwOrdered($this->owner);
+    nwAged(8, 'expired');
+    nwIn(fn () => $page->call('look')->assertSeeHtml('wire:click="again"'));
+    nwAged(0, 'cancelled');
+    nwIn(fn () => $page->call('again')->assertSeeHtml('data-nw-mode="over"')->assertDispatched('nw-focus', at: '[data-nw-focus]'));
+});
+
+it('keeps the payment request open over a look at the order that failed', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    nwIn(fn () => $page->call('openSheet'));
+    $mend = nwBreak('billing_checkouts');
+    nwIn(fn () => $page->call('look')->assertSeeHtml('data-nw-mode="error"')->assertSet('sheet', true)->assertDontSeeHtml('data-print-sheet')->assertDontSeeHtml('data-nw-sheet-open'));
+    $mend();
+    nwIn(fn () => $page->call('reload')->assertSeeHtml('data-print-sheet')->assertDispatched('nw-focus', at: '[data-nw-focus]'));
+});
+
+it('shows another order with its payment request closed', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    nwIn(fn () => $page->call('openSheet')->assertSet('sheet', true));
+    $first = $page->get('order');
+    CheckoutCancellation::run(null, $first, 'billing.checkout.cancelled');
+    $next = nwOrdered($this->owner);
+    expect($next->get('order'))->not->toBe('')->not->toBe($first);
+    nwIn(fn () => $page->set('run', $next->get('run'))->assertSet('order', $next->get('order'))->assertSet('sheet', false)
+        ->assertSeeHtml('data-nw-sheet-open')->assertDontSeeHtml('data-print-sheet'));
+});
+
+it('turns the print button on only once its script and the look of the paper are there, and offers a lost one again', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    $html = nwIn(fn () => $page->call('openSheet'))->html();
+    // what the browser then does is tests/js/admin-lazy.test.mjs and tests/js/admin-print-sheet.test.mjs
+    $part = Str::before(Str::after($html, 'wire:key="nw-print"'), 'data-print-sheet');
+    expect($part)->toContain('data-bs-lazy="bsPrintSheet"')
+        ->and(preg_match('/<button[^>]*data-nw-print[^>]*>/', $part, $print))->toBe(1)
+        ->and($print[0])->toContain('data-bs-lazy-wait')->toMatch('/\sdisabled[\s>=]/')->toContain('x-bind:disabled="false"')->toContain('aria-busy="true"')->toContain('x-bind:aria-busy="null"')
+        ->and(Str::between($part, 'data-bs-lazy-error', 'data-nw-print'))->toContain('Mạng chậm hoặc máy chủ đang bận')->toContain('data-bs-lazy-retry')->toContain('Thử lại');
+});
+
+it('prints the seller, the website and the buyer in that order, and keeps the transfer in one piece', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    $sheet = Str::after(nwIn(fn () => $page->call('openSheet'))->html(), 'data-print-sheet');
+    $told = static fn (string ...$one): string => '/'.implode('.*', array_map(static fn (string $word): string => preg_quote($word, '/'), $one)).'/su';
+    expect($sheet)->toMatch($told('Bên bán', 'Công ty Bán Hàng Thử', '0109999999', 'Số 9 Phố Thử, Hà Nội', 'Website', 'Chi nhánh Đà Nẵng', 'Bên mua', 'Công ty TNHH An Vinh', '0101234567', 'data-nw-sheet-lines'))
+        ->and(Str::after($sheet, 'data-nw-sheet-total'))->toMatch($told('data-print-whole', '<figure', 'Số tiền', 'Nội dung', '0123 4567 89'))
+        ->and(Str::before($sheet, 'data-nw-sheet-total'))->not->toContain('data-print-whole');
+});
+
+it('prints every line of the order, adding up to its total, with no more queries for more lines', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    nwIn(fn () => $page->call('openSheet'));
+    $count = fn (): int => nwIn(function () use ($page): int {
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $page->call('look');
+        $n = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $n;
+    });
+    $few = $count();
+    nwMoreLines(11);
+    expect($count())->toBe($few);
+    $told = nwSheetAmounts($page);
+    expect($told['lines'])->toHaveCount(13)->and(array_sum($told['lines']))->toBe($told['total'])
+        ->and($told['total'])->toBe((int) DB::table('billing_checkouts')->sole()->amount_vnd);
+});
+
+it('prints what a promotion took off on a line of its own, and still adds up', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    $before = (int) DB::table('billing_checkouts')->sole()->amount_vnd;
+    DB::connection('pgsql_admin')->transaction(function ($admin): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update('update billing_checkout_lines set discount_vnd = discount_vnd + 50000, promotion_discount_vnd = 50000, net_vnd = net_vnd - 50000');
+        $admin->update('update billing_checkouts set net_vnd = net_vnd - 50000, vat_vnd = vat_vnd - 5000, amount_vnd = amount_vnd - 55000');
+    });
+    nwIn(fn () => $page->call('openSheet')->assertSee('Khuyến mãi')->assertSee('−50.000 ₫'));
+    $told = nwSheetAmounts($page);
+    expect($told['lines'])->toContain(-50_000)->and($told['total'])->toBe($before - 55_000)->and(array_sum($told['lines']))->toBe($told['total']);
+});
+
+it('tells the payment request in each language of the admin', function (): void {
+    $keys = array_values(array_filter(array_keys(json_decode((string) file_get_contents(lang_path('vi.json')), true)), static fn (string $key): bool => str_starts_with($key, 'admin.nw.sheet_')));
+    expect($keys)->toHaveCount(13)->and(__('admin.nw.sheet_no_invoice', locale: 'vi'))->toBe('Không thay cho hóa đơn VAT');
+    foreach (['en', 'ja', 'zh'] as $locale) {
+        $texts = json_decode((string) file_get_contents(lang_path($locale.'.json')), true);
+        foreach ($keys as $key) {
+            expect($texts[$key] ?? '')->not->toBe('', "{$locale}: {$key}");
+        }
+    }
+});

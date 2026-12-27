@@ -10,16 +10,20 @@ use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\PaidSitePlans;
 use App\Modules\Billing\Support\QuoteCatalog;
+use App\Modules\Billing\Support\Seller;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Provisioning\Jobs\MakePaidWebsite;
+use App\Modules\Shared\Billing\BillingCustomer;
+use App\Modules\Shared\Billing\BuyerKind;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsite;
 use App\Modules\Shared\Sites\PaidWebsiteEnd;
 use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
+use App\Modules\Shared\Sites\PaymentRequest;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Domains\DomainName;
@@ -28,6 +32,7 @@ use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Support\CustomerWebsites;
 use App\Modules\Tenancy\Support\SitesMadeToBePaid;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -219,7 +224,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
         return new PaidWebsiteOrder(
             website: $site['ulid'], name: $site['name'], address: $site['address'],
-            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_map(static fn (array $line): string => QuoteCatalog::short($line['label']).($line['quantity'] > 1 ? ' × '.$line['quantity'] : ''), $waiting['lines']),
+            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_map(self::label(...), $waiting['lines']),
             netVnd: $o['net_vnd'], vatVnd: $o['vat_vnd'], amountVnd: $o['amount_vnd'],
             expiresAt: $o['expires_at'], late: $o['expires_at']->isPast(),
             websiteOpen: $site['status'] === 'active', standing: $standing->value, lateUntil: $o['late_until'],
@@ -230,7 +235,63 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             title: $o['title'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
             lookMissed: $run !== null && $run['look_missed'] ? $run['look'] : null,
+            request: $standing->asksTransfer() && $transfer !== null ? $this->request($actor, $o['created_at'], $waiting['lines']) : null,
         );
+    }
+
+    /** @param  array{label: string, quantity: int, ...}  $line  a line of an order, without the detail of its label */
+    private static function label(array $line): string
+    {
+        return QuoteCatalog::short($line['label']).($line['quantity'] > 1 ? ' × '.$line['quantity'] : '');
+    }
+
+    /**
+     * What the payment request of an order says besides, from the order's own lines, to the $actor who may read that
+     * order; null while no seller is set.
+     *
+     * @param  list<array{label: string, quantity: int, net_vnd: int, promotion_vnd: int, vat_rate_bp: int, ...}>  $lines
+     */
+    private function request(User $actor, CarbonImmutable $madeAt, array $lines): ?PaymentRequest
+    {
+        $seller = Seller::current();
+        if ($seller === null) {
+            return null;
+        }
+        $rates = array_unique(array_column($lines, 'vat_rate_bp'));
+
+        return new PaymentRequest(
+            sellerName: $seller->name, sellerTaxCode: $seller->taxCode, sellerAddress: $seller->address, madeAt: $madeAt,
+            // a promotion is told on a line of its own, so each line is given before it
+            lines: array_map(static fn (array $line): array => ['label' => self::label($line), 'amount' => $line['net_vnd'] + $line['promotion_vnd']], $lines),
+            promotionVnd: array_sum(array_column($lines, 'promotion_vnd')),
+            vatRateBp: count($rates) === 1 ? $rates[0] : null,
+            buyer: $this->buyer($actor),
+        );
+    }
+
+    /**
+     * Who the e-invoice would be made out to if the payment came now: the customer's invoice details, put in the
+     * spelling an invoice keeps. Null when there are none, or none an invoice can be made of; a failed read is null
+     * too, in a savepoint, so that the request's transaction goes on and the order is still told.
+     *
+     * @return array{name: string, tax_code: string|null, address: string|null}|null
+     */
+    private function buyer(User $actor): ?array
+    {
+        try {
+            $kept = DB::transaction(fn (): ?array => $this->billing->buyer($actor));
+            if ($kept === null) {
+                return null;
+            }
+            // the customer's reference is the gateway's alone: any will do to read the details
+            $buyer = new BillingCustomer(str_repeat('0', 26), BuyerKind::from($kept['buyer_kind']), $kept['buyer_name'], $kept['tax_code'], $kept['address'], $kept['invoice_email']);
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
+
+        return ['name' => $buyer->buyerName, 'tax_code' => $buyer->taxCode, 'address' => $buyer->address];
     }
 
     public function ended(Authenticatable $actor, string $order): ?PaidWebsiteEnd

@@ -234,6 +234,10 @@
       "js": 580,
       "css": 0
     },
+    "resources/js/admin-print-sheet.js": {
+      "js": 115,
+      "css": 346
+    },
     "resources/js/admin-picker-wait-frame.js": {
       "js": 2848,
       "css": 0
