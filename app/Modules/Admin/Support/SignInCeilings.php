@@ -31,8 +31,8 @@ final class SignInCeilings
 
     private readonly string $ipKey;
 
-    /** The latest moment the address window this try was counted in can end (LimiterGiveBack::endsBy()). */
-    private int $ipWindowEndsBy = 0;
+    /** When the address window this try was counted in ends, as its counter keeps it; null: not known, nothing is given back. */
+    private ?int $ipWindowEnd = null;
 
     public function __construct(?string $email)
     {
@@ -57,7 +57,7 @@ final class SignInCeilings
     {
         $overEmail = $this->key !== null && RateLimiter::hit($this->key, self::DECAY_SECONDS) > self::MAX_ATTEMPTS;
         $overIp = ! $overEmail && RateLimiter::hit($this->ipKey, self::DECAY_SECONDS) > self::MAX_IP_ATTEMPTS;
-        $this->ipWindowEndsBy = LimiterGiveBack::endsBy(self::DECAY_SECONDS);
+        $this->ipWindowEnd = LimiterGiveBack::windowEnd($this->ipKey);
         if (! $overEmail && ! $overIp) {
             return null;
         }
@@ -79,7 +79,9 @@ final class SignInCeilings
         if ($this->key !== null) {
             RateLimiter::clear($this->key);
         }
-        LimiterGiveBack::apply($this->ipKey, 1, $this->ipWindowEndsBy);
+        if ($this->ipWindowEnd !== null) {
+            LimiterGiveBack::apply($this->ipKey, 1, $this->ipWindowEnd);
+        }
     }
 
     private function wait(): int

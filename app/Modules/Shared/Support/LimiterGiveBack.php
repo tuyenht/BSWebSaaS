@@ -24,7 +24,9 @@ use Throwable;
  * through. Production runs on Valkey.
  *
  * A count goes back to the window it was taken in: with $endsBy (endsBy(), read right after counting) a
- * counter whose window ends later is a new one that never held it, and is left alone.
+ * counter whose window ends later is a new one that never held it, and is left alone. endsBy() is the latest that
+ * end can be, so a new window that starts in the very second of the count passes for the old one; where that
+ * matters, windowEnd() gives the counter's own end.
  */
 final class LimiterGiveBack
 {
@@ -50,6 +52,15 @@ final class LimiterGiveBack
     public static function endsBy(int $seconds): int
     {
         return now()->getTimestamp() + $seconds;
+    }
+
+    /** When the window of counter $key (a RateLimiter key) ends, as the counter keeps it: read it right after the count. Null: no window is open. */
+    public static function windowEnd(string $key): ?int
+    {
+        $limiter = config('cache.limiter');
+        $end = Cast::int(Cache::store(is_string($limiter) ? $limiter : null)->get(RateLimiter::cleanRateLimiterKey($key).':timer'));
+
+        return $end > 0 ? $end : null;
     }
 
     /**
@@ -95,7 +106,7 @@ final class LimiterGiveBack
         if ($current <= 0) {
             return 0;
         }
-        if ($endsBy !== null && Cast::int(Cache::store(is_string($limiter) ? $limiter : null)->get(RateLimiter::cleanRateLimiterKey($key).':timer')) > $endsBy) {
+        if ($endsBy !== null && (self::windowEnd($key) ?? 0) > $endsBy) {
             return $current;
         }
 

@@ -338,6 +338,26 @@ it('gives the network count of a right try back whenever the second turns meanwh
         ->and(array_unique($left, SORT_REGULAR))->toBe([[null, 0]]);
 });
 
+it('gives nothing back into a window that opens in the very second the try was counted', function (): void {
+    $ipKey = 'admin-login-ip:'.sha1('127.0.0.1');
+    $opened = CarbonImmutable::parse('2026-12-27 08:00:00.500', 'UTC');
+    RateLimiter::clear($ipKey);
+    Carbon::setTestNow($opened);
+    RateLimiter::hit($ipKey, 60);
+
+    // counted 0.2 seconds before that window runs out
+    Carbon::setTestNow($opened->addMilliseconds(59_800));
+    $try = new SignInCeilings(null);
+    expect($try->take())->toBeNull()->and((int) RateLimiter::attempts($ipKey))->toBe(2);
+
+    // another try opens the next one 0.4 seconds later, before the answer to the first
+    Carbon::setTestNow($opened->addMilliseconds(60_200));
+    expect(RateLimiter::hit($ipKey, 60))->toBe(1);
+    $try->passed();
+
+    expect((int) RateLimiter::attempts($ipKey))->toBe(1);
+});
+
 it('leaves the address count as it was when the network ceiling refuses a try', function (): void {
     $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
     $seen = [];
