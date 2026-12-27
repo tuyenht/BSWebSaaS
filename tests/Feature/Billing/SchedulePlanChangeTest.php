@@ -330,6 +330,20 @@ it('prices what is left of a custom plan without the ready plan it went through,
     expect($next->itemId)->not->toBe(nxpItem('plan.biz'))->and($next->lines)->toHaveCount(4);
 });
 
+it('sets features that do not work together for the next period by hand alone', function (array $features, string $reason): void {
+    $staff = nxpStaff();
+    $sub = nxpRunning('plan.ind');
+    $schedule = app(SchedulePlanChange::class);
+    DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+
+    expect(fn () => $schedule->composition(blockLibraryUser(1, 'owner'), NXP_SITE, $features))->toThrow(QuoteRefused::class, $reason)
+        ->and(nxpSets($sub))->toBe([])
+        ->and($schedule->byHand($staff, NXP_SITE, ['features' => $features], 'Theo yêu cầu của khách')->lines)->toHaveCount(2);
+})->with([
+    'news twice' => [['feature.intro' => 1, 'feature.news' => 2], QuoteRefused::INVALID],
+    'one page, and news' => [['feature.lp' => 1, 'feature.news' => 1], QuoteRefused::NEEDS_PAGES],
+]);
+
 it('sets a plan sold by quote only for the next period by hand alone', function (): void {
     nxpRunning('plan.ind');
     DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);

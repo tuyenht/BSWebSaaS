@@ -138,6 +138,25 @@ final readonly class CustomPlanOffer
             throw $e->reason === QuoteRefused::AI_COSTING_MISSING ? new QuoteRefused(QuoteRefused::CUSTOM_NOT_SOLD) : $e;
         }
 
+        $this->assertFits($features);
+        if ($priced['exact'] === null && $this->name === null) {
+            throw new QuoteRefused(QuoteRefused::CUSTOM_NOT_SOLD);
+        }
+
+        return $priced;
+    }
+
+    /**
+     * That $features work together on one website, none paid for nothing: no more of one than adds anything, and
+     * none that needs several pages with a base of one. Prices nothing; a feature no longer sold is not judged
+     * (a website may hold it).
+     *
+     * @param  array<array-key, mixed>  $features  feature item code → quantity
+     *
+     * @throws QuoteRefused invalid · needs_pages
+     */
+    public function assertFits(array $features): void
+    {
         $asked = array_change_key_case($features);
         $needing = [];
         foreach ($this->features as $row) {
@@ -152,11 +171,6 @@ final readonly class CustomPlanOffer
         if ($needing !== [] && $this->isOnePage($asked)) {
             throw new QuoteRefused(QuoteRefused::NEEDS_PAGES, ['items' => $needing]);
         }
-        if ($priced['exact'] === null && $this->name === null) {
-            throw new QuoteRefused(QuoteRefused::CUSTOM_NOT_SOLD);
-        }
-
-        return $priced;
     }
 
     /**

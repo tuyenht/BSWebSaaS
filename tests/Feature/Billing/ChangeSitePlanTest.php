@@ -276,6 +276,8 @@ it('holds a move to the custom plan as a set waiting on the checkout, in force a
 it('refuses a move from a ready plan no longer sold to a custom plan that holds nothing more, however much dearer', function (Closure $close): void {
     $staff = chgStaff();
     chgRunning('plan.biz', 'monthly', "now() - interval '5 days'", "now() + interval '25 days' + interval '1 hour'");
+    // the plan holds one more language too: the one feature here that can be held more than once
+    DB::table('billing_plan_items')->insert(['plan_item_id' => chgItem('plan.biz'), 'feature_item_id' => chgItem('feature.lang'), 'qty' => 1]);
     $close();
     CatalogSettings::bumpVersion();
     $held = DB::table('billing_plan_items as pi')->join('billing_items as f', 'f.id', '=', 'pi.feature_item_id')
@@ -288,7 +290,7 @@ it('refuses a move from a ready plan no longer sold to a custom plan that holds 
     $less = chgRefusal(fn () => $move($fewer));
     $cheaper = chgRefusal(fn () => $move(['feature.intro' => 1]));
     $none = DB::table('billing_checkouts')->count();
-    $opened = $move([...$fewer, 'feature.lang' => ($held['feature.lang'] ?? 0) + 2]);
+    $opened = $move([...$held, 'feature.lang' => 2]);
 
     // both would cost more than the plan running
     expect($held)->toHaveKey('feature.news')->and(min($nets))->toBeGreaterThan(299_000)
@@ -296,12 +298,41 @@ it('refuses a move from a ready plan no longer sold to a custom plan that holds 
         // a smaller plan that costs less waits for the next period, as from any plan
         ->and($cheaper?->reason)->toBe(CheckoutRefused::NOT_AN_UPGRADE)
         ->and($none)->toBe(0)
-        // another mix, with more of one feature, is a change the customer may pay for
+        // more of a feature the plan holds is a change the customer may pay for
         ->and(chgCheckout($opened))->toMatchArray(['purpose' => 'upgrade', 'status' => 'open']);
 })->with([
     'taken off sale' => [fn () => DB::connection('pgsql_admin')->table('plans')->where('key', 'biz')->update(['is_active' => false])],
     'sold by quote only' => [fn () => DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true])],
 ]);
+
+it('refuses a dearer move to fewer features than a ready plan still sold holds', function (): void {
+    $staff = chgStaff();
+    chgRunning('plan.biz', 'monthly', "now() - interval '5 days'", "now() + interval '25 days' + interval '1 hour'");
+    $fewer = ['feature.intro' => 1, 'feature.svc' => 1, 'feature.proj' => 1];
+
+    expect(app(QuoteSiteComposition::class)->composition($fewer)->totals['net'])->toBeGreaterThan(299_000)
+        ->and(chgRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, $fewer, CHG_RETURN))?->reason)->toBe(CheckoutRefused::NOTHING_ADDED)
+        ->and(DB::table('billing_checkouts')->count())->toBe(0);
+});
+
+it('sells no change to features that do not work together, nor one feature more often than it adds anything', function (array $features, string $reason): void {
+    $staff = chgStaff();
+    chgRunning('plan.lpk', 'monthly', "now() - interval '5 days'", "now() + interval '25 days' + interval '1 hour'");
+
+    expect(chgQuoteRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, $features, CHG_RETURN))[0] ?? null)->toBe($reason)
+        ->and(DB::table('billing_checkouts')->count())->toBe(0);
+})->with([
+    'news twice' => [['feature.intro' => 1, 'feature.news' => 2], QuoteRefused::INVALID],
+    'one page, and news' => [['feature.lp' => 1, 'feature.news' => 1], QuoteRefused::NEEDS_PAGES],
+]);
+
+it('sells no add-on of a feature the custom plan already has in full', function (): void {
+    $staff = chgStaff();
+    $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.news' => 1]);
+
+    expect(chgQuoteRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, ['feature.intro' => 1, 'feature.news' => 2], CHG_RETURN))[0] ?? null)->toBe(QuoteRefused::INVALID)
+        ->and(chgSets($sub))->toBe(['current']);
+});
 
 it('adds to a custom plan as an add-on, and refuses one that takes a feature away', function (): void {
     $staff = chgStaff();
