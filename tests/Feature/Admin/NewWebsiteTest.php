@@ -1840,8 +1840,9 @@ it('offers the free plan first, never picked by itself, and with no term, no fea
 it('makes a trial website without an invoice, a transfer or an order, and tells it is open', function (): void {
     Notification::fake();
     $page = nwAtTrial($this->owner);
+    expect($page->html(true))->not->toMatch('/\bVAT\b/');   // as a word: a random id of the page may hold the three letters
     nwIn(fn () => $page->assertSee('Không cần thanh toán')->assertSee('từ ngày 16 website hiện quảng cáo của nền tảng')->assertDontSeeHtml('data-nw-buyer')
-        ->assertDontSee('Chuyển khoản')->assertDontSee('VAT')->assertSeeHtml('data-nw-total>0 ₫')->assertSee('Dùng thử miễn phí · 0 ₫')->assertSeeHtml('>Miễn phí<')->assertSee('Tạo website')->assertDontSee('chờ thanh toán')
+        ->assertDontSee('Chuyển khoản')->assertSeeHtml('data-nw-total>0 ₫')->assertSee('Dùng thử miễn phí · 0 ₫')->assertSeeHtml('>Miễn phí<')->assertSee('Tạo website')->assertDontSee('chờ thanh toán')
         ->set('services', ['service.write'])->assertSee('Báo giá riêng')->call('press')->assertSet('refusal', ''));
     $job = nwJob();
     expect($job->trial)->toBeTrue()->and($job->planCode)->toBe('')->and($job->buyer)->toBe([]);
