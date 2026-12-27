@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
-use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
+use App\Modules\Shared\Support\LimiterGiveBack;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
@@ -31,8 +31,8 @@ final class SignInCeilings
 
     private readonly string $ipKey;
 
-    /** The end (to the second) of the address window this try was counted in. */
-    private int $ipWindowEnd = 0;
+    /** When the address window this try was counted in ends, as its counter keeps it; null: not known, nothing is given back. */
+    private ?int $ipWindowEnd = null;
 
     public function __construct(?string $email)
     {
@@ -57,7 +57,7 @@ final class SignInCeilings
     {
         $overEmail = $this->key !== null && RateLimiter::hit($this->key, self::DECAY_SECONDS) > self::MAX_ATTEMPTS;
         $overIp = ! $overEmail && RateLimiter::hit($this->ipKey, self::DECAY_SECONDS) > self::MAX_IP_ATTEMPTS;
-        $this->ipWindowEnd = now()->getTimestamp() + RateLimiter::availableIn($this->ipKey);
+        $this->ipWindowEnd = rescue(fn (): ?int => LimiterGiveBack::windowEnd($this->ipKey));
         if (! $overEmail && ! $overIp) {
             return null;
         }
@@ -72,16 +72,16 @@ final class SignInCeilings
      * The try taken above was right. The per-email count is cleared. The per-address ceiling never is:
      * an attacker holding one valid account must not reset it between sprays; it decays on its own. It
      * counts failures only, so this try's own count is given back, and only into the window it was
-     * counted in: one that ran out or started over meanwhile has nothing of this try's to give.
+     * counted in: one that ran out or started over meanwhile has nothing of this try's to give. A store that
+     * fails here keeps the higher count (reported) and never stops the sign-in.
      */
     public function passed(): void
     {
         if ($this->key !== null) {
             RateLimiter::clear($this->key);
         }
-        $sameWindow = now()->getTimestamp() + RateLimiter::availableIn($this->ipKey) === $this->ipWindowEnd;
-        if ($sameWindow && Cast::int(RateLimiter::attempts($this->ipKey)) > 0) {
-            RateLimiter::decrement($this->ipKey, self::DECAY_SECONDS);
+        if ($this->ipWindowEnd !== null) {
+            rescue(fn (): int => LimiterGiveBack::apply($this->ipKey, 1, $this->ipWindowEnd));
         }
     }
 
