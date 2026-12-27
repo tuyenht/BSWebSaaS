@@ -344,6 +344,13 @@ it('sets features that do not work together for the next period by hand alone', 
     'one page, and news' => [['feature.lp' => 1, 'feature.news' => 1], QuoteRefused::NEEDS_PAGES],
 ]);
 
+it('drops a feature from the next period of a custom plan whose others do not work together', function (): void {
+    $staff = nxpStaff();
+    nxpBuyCustom($staff, ['feature.lp' => 1, 'feature.news' => 1, 'feature.lang' => 1]);
+
+    expect(app(SchedulePlanChange::class)->composition($staff, NXP_SITE, ['feature.lp' => 1, 'feature.news' => 1])->lines)->toHaveCount(2);
+});
+
 it('sets a plan sold by quote only for the next period by hand alone', function (): void {
     nxpRunning('plan.ind');
     DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true]);

@@ -63,7 +63,7 @@ use Throwable;
  * not the held one with fewer features), committed (a commitment running past this period, unless only
  * the cycle changes; a paid move up keeps it), reason_required (byHand); QuoteRefused for what the catalog
  * does not sell (a yearly custom plan, a ready plan whose price row in force when the period ends has no
- * yearly figure, one not on sale) and, but by hand, for features that do not work together or are taken more
+ * yearly figure, one not on sale) and, but by hand, for features added that do not work together or are taken more
  * often than adds anything (CustomPlanOffer::assertFits()).
  *
  * The next period's renewal order, when one waits (open, or expired and payable late: OpenRenewal), prices
@@ -163,16 +163,21 @@ final readonly class SchedulePlanChange
             // what the custom plan holds keeps its price rows; its commitment counts while it runs then
             $held = $running['custom'] && $running['set'] !== null ? self::heldRows($running['set']) : [];
             $commitment = $running['custom'] && $running['committed'] ? $running['commitment'] : null;
-            $quote = fn (): Quote => $this->plans->held($features, $held, $commitment, $locale);
+            $holds = $running['custom'] && $running['set'] !== null ? self::setFeatures($running['set']) : [];
+            $quote = function () use ($features, $held, $holds, $commitment, $reason, $locale): Quote {
+                $quote = $this->plans->held($features, $held, $commitment, $locale);
+                if ($reason === null) {
+                    CustomPlanOffer::read($locale)->assertFits($features, $holds);
+                }
+
+                return $quote;
+            };
         } elseif (isset($to['plan']) && mb_strtolower($to['plan']) !== mb_strtolower($running['code'])) {
             $planCode = $to['plan'];
             $quote = fn (): Quote => $this->plans->plan($planCode, 'monthly', $locale, byStaff: $reason !== null);
         }
         if ($quote !== null) {
             $first = $quote();
-            if (isset($to['features']) && $reason === null) {
-                CustomPlanOffer::read($locale)->assertFits($to['features']);
-            }
             foreach ($first->lines as $line) {
                 $codes[] = $line->line->itemCode;
             }

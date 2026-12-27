@@ -326,6 +326,27 @@ it('sells no change to features that do not work together, nor one feature more 
     'one page, and news' => [['feature.lp' => 1, 'feature.news' => 1], QuoteRefused::NEEDS_PAGES],
 ]);
 
+it('adds to a custom plan that staff gave features that do not work together, judging only what is added', function (array $held): void {
+    $staff = chgStaff();
+    $sub = chgBuyCustom($staff, $held);
+    $change = fn (array $more) => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, [...$held, ...$more], CHG_RETURN);
+
+    expect(chgQuoteRefusal(fn () => $change(['feature.news' => 3]))[0] ?? null)->toBe(QuoteRefused::INVALID)
+        ->and(chgCheckout($change(['feature.rfq' => 1]))['purpose'])->toBe('addon')
+        ->and(chgSets($sub))->toBe(['current', 'staged']);
+})->with([
+    'news twice' => [['feature.intro' => 1, 'feature.news' => 2]],
+    'one page, and news' => [['feature.lp' => 1, 'feature.news' => 1]],
+]);
+
+it('sells no other feature that needs several pages to a custom plan of one page', function (): void {
+    $staff = chgStaff();
+    chgBuyCustom($staff, ['feature.lp' => 1, 'feature.news' => 1]);
+
+    expect(chgQuoteRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, ['feature.lp' => 1, 'feature.news' => 1, 'feature.docs' => 1], CHG_RETURN))[0] ?? null)
+        ->toBe(QuoteRefused::NEEDS_PAGES);
+});
+
 it('sells no add-on of a feature the custom plan already has in full', function (): void {
     $staff = chgStaff();
     $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.news' => 1]);

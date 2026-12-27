@@ -148,23 +148,27 @@ final readonly class CustomPlanOffer
 
     /**
      * That $features work together on one website, none paid for nothing: no more of one than adds anything, and
-     * none that needs several pages with a base of one. Prices nothing; a feature no longer sold is not judged
-     * (a website may hold it).
+     * none that needs several pages with a base of one. Only what $held does not hold already is judged (staff may
+     * have set by hand what does not fit: its website still takes more, or less). Prices nothing; a feature no
+     * longer sold is not judged.
      *
      * @param  array<array-key, mixed>  $features  feature item code → quantity
+     * @param  array<string, int>  $held  what the custom plan running holds, lower-case code → quantity
      *
      * @throws QuoteRefused invalid · needs_pages
      */
-    public function assertFits(array $features): void
+    public function assertFits(array $features, array $held = []): void
     {
         $asked = array_change_key_case($features);
+        $newBase = ! $this->isOnePage($held);
         $needing = [];
         foreach ($this->features as $row) {
             $quantity = Cast::int($asked[$row['code']] ?? 0);
-            if ($quantity > $row['max']) {
+            $has = $held[$row['code']] ?? 0;
+            if ($quantity > max($row['max'], $has)) {
                 throw new QuoteRefused(QuoteRefused::INVALID, ['items' => [QuoteCatalog::short($row['name'])]]);
             }
-            if ($quantity > 0 && $row['needs_pages']) {
+            if ($quantity > 0 && $row['needs_pages'] && ($newBase || $has === 0)) {
                 $needing[] = QuoteCatalog::short($row['name']);
             }
         }

@@ -64,8 +64,8 @@ use stdClass;
  * an add-on that drops or lowers a feature (not_an_upgrade: a smaller plan waits for the next period), an add-on that adds
  * nothing, or a dearer move from a ready plan to a custom one that holds no more of anything than that plan's
  * composition (nothing_added: the same features, of a plan no longer sold, or fewer can come dearer than the
- * plan; its AI is not compared, and a plan with no composition stored holds nothing here), features that do
- * not work together or are taken more often than adds anything (QuoteRefused, CustomPlanOffer::assertFits()), an open checkout of the subscription (open_exists; one expired, by its status or
+ * plan; its AI is not compared, and a plan with no composition stored holds nothing here), features added
+ * that do not work together or are taken more often than adds anything (QuoteRefused, CustomPlanOffer::assertFits()), an open checkout of the subscription (open_exists; one expired, by its status or
  * its expiry time, is cancelled as replaced, and so is a renewal order, open or not: the next renewal pass
  * opens it again), the next period paid already (renewal_paid), and the running plan or its set in force
  * changing between the first read and its lock (plan_changed).
@@ -115,9 +115,15 @@ final readonly class ChangeSitePlan
     {
         return $this->checkouts->change($actor, $siteUlid, function (array $site) use ($actor, $features, $locale): array {
             $running = self::running($site['id']);
-            $quote = fn (): Quote => $this->plans->composition($features, $running['commitment'], $running['cycle'], $locale);
+            $holds = $running['set'] === null ? [] : self::setFeatures($running['set']);
+            // asked again under the locks, with the price
+            $quote = function () use ($features, $holds, $running, $locale): Quote {
+                $quote = $this->plans->composition($features, $running['commitment'], $running['cycle'], $locale);
+                CustomPlanOffer::read($locale)->assertFits($features, $holds);
+
+                return $quote;
+            };
             $first = $quote();
-            CustomPlanOffer::read($locale)->assertFits($features);
             $custom = CustomPlan::item();
             if (OpenCheckout::exactPlan($first) === null && $custom === null) {
                 throw new CheckoutRefused(CheckoutRefused::CUSTOM_PLAN_MISSING);
@@ -139,9 +145,8 @@ final readonly class ChangeSitePlan
             $locked = [];
             $heldToday = null;
             if ($running['set'] !== null && OpenCheckout::exactPlan($first) === null) {
-                $held = self::setFeatures($running['set']);
-                $quoteHeld = fn (): Quote => $this->plans->sold($held, $running['commitment'], $running['cycle'], $locale);
-                array_push($codes, ...array_keys($held));
+                $quoteHeld = fn (): Quote => $this->plans->sold($holds, $running['commitment'], $running['cycle'], $locale);
+                array_push($codes, ...array_keys($holds));
                 $heldAs = $quoteHeld()->composition['priced_as'] ?? null;
                 if (is_string($heldAs)) {
                     $codes[] = $heldAs;
