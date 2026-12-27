@@ -2,6 +2,7 @@
 
 use App\Modules\Billing\Actions\CancelSubscription;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
 use App\Modules\Billing\Actions\ResumeIdleSite;
@@ -303,6 +304,16 @@ function pwEndUnpaid(int $site): void
         $admin->statement('set local session_replication_role = replica');
         $admin->table('subscriptions')->where('site_id', $site)->update(['status' => 'cancelled']);
         $admin->table('billing_checkouts')->where('site_id', $site)->update(['status' => 'cancelled']);
+    });
+}
+
+/** The first plan waiting, as made $days days and $more ago, its order $status and past its time to pay. */
+function pwPlanMade(string $status, int $days, string $more): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($status, $days, $more): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update('update subscriptions set created_at = now() - make_interval(days => ?) - ?::interval', [$days, $more]);
+        $admin->update("update billing_checkouts set status = ?, created_at = now() - interval '8 days', expires_at = now() - interval '1 day'", [$status]);
     });
 }
 
@@ -871,6 +882,35 @@ describe('an unpaid website', function (): void {
         expect(pwSite()?->status)->toBe('active')
             ->and(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::ADDRESS_TAKEN);
     });
+
+    it('gets no new order in the last days of its plan, kept for staff to confirm, and is told so whatever the state of its order', function (string $status): void {
+        $order = pwPausedOrder($this->owner);
+        $more = ['hostname' => 'mot-dia-chi-khac.platform.test'];
+        // pressed just before those days, worked once they began
+        pwPlanMade($status, ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, '-1 hour');
+        Cache::flush();
+        $run = $status === 'expired' ? pwPress($this->owner)->ulid : null;
+        pwPlanMade($status, ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, '1 hour');
+        if ($run !== null) {
+            pwWork(pwJob($run));
+            expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::FAILED)->and(pwRead($this->owner, $run)?->reason)->toBe(PaidWebsiteRefused::LAST_DAYS);
+        }
+
+        expect(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::LAST_DAYS)
+            ->and(pwRefusal($this->owner, $more))->toBe(PaidWebsiteRefused::LAST_DAYS)
+            ->and(pwOrderRefusal($this->owner))->toBe(PaidWebsiteRefused::LAST_DAYS)
+            ->and(pwWaiting($this->owner)?->order)->toBe($order)
+            ->and(pwWaiting($this->owner)?->renewable)->toBeFalse()
+            ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$order => $status])
+            ->and(__('provisioning.paid_website.last_days', [], 'vi'))->toContain('sau '.ExpireBilling::CONFIRM_DAYS.' ngày');
+        // the plan screen asks this on every render: one read of the orders, never the whole order
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        pwOrderRefusal($this->owner);
+        $reads = array_filter(DB::getQueryLog(), static fn (array $query): bool => str_contains($query['query'], 'billing_checkouts'));
+        DB::disableQueryLog();
+        expect(count($reads))->toBe(1);
+    })->with(['expired', 'open']);
 
     it('orders nothing for a website staff stopped after the press', function (string $status): void {
         pwPausedOrder($this->owner);

@@ -165,9 +165,9 @@ it('names the days of a waiting order in Vietnam time to the billing right alone
     'the deadline, before the nightly pass' => ['2027-03-10 15:00:00+07', FirstPaymentState::Late],
 ]);
 
-it('never gives a first plan ordered again a deadline past the day its subscription is given up', function (): void {
+it('never gives a first plan ordered again a deadline in the last days of its subscription, kept for staff to confirm', function (): void {
     $made = CarbonImmutable::parse('2027-03-01 15:00:00+07')->utc();
-    $end = $made->addDays(ExpireBilling::PENDING_MAX_DAYS);
+    $end = $made->addDays(ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS);
     // the third order of the same plan, two days before its end, with a week of its own to pay
     $ulid = fppOrder(order: ['created_at' => $end->subDays(2), 'expires_at' => $end->addDays(5)], plan: ['created_at' => $made]);
     $owner = blockLibraryUser(1, 'owner');

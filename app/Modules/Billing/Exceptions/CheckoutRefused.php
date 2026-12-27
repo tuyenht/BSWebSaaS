@@ -21,7 +21,9 @@ use Throwable;
  * yet) · site_not_found · open_exists (a checkout for that subscription or website is waiting for payment
  * already, or was opened at the same moment: staff cancel it first) · already_subscribed (the website pays
  * for a plan already: changing it is a plan change) · pending_site_exists (another website of the customer
- * waits for its first plan to be paid: a customer has one such website at a time) · total_changed (the
+ * waits for its first plan to be paid: a customer has one such website at a time) · first_plan_ending (:date: the
+ * website's first plan, never paid, takes no money any more and staff still confirm what came: a new one after
+ * that day) · total_changed (the
  * amount due is no longer the one the buyer was shown) · not_cancellable (the checkout is paid already) ·
  * checkout_not_found · reference_taken (that transfer already paid another checkout) · underpaid (less
  * was received than is due) · custom_plan_missing (a custom plan is asked for while the catalog holds no
@@ -72,7 +74,7 @@ use Throwable;
  * applies to what is bought, or nothing can be taken off its price) · promotion_throttled (:minutes, and
  * `seconds`: too many codes that do not work were tried).
  *
- * A reason may name an order code (:code); params() holds it for text().
+ * A reason may name an order code (:code), minutes or a day (:date); params() holds them for text().
  */
 final class CheckoutRefused extends RuntimeException
 {
@@ -99,6 +101,9 @@ final class CheckoutRefused extends RuntimeException
 
     /** The amount due is not the one the buyer was shown: nothing is ordered at another price. */
     public const string TOTAL_CHANGED = 'total_changed';
+
+    /** The website's first plan, never paid, is in its last days, kept for staff to confirm: no new order until it is given up (:date). */
+    public const string FIRST_PLAN_ENDING = 'first_plan_ending';
 
     public const string NOT_CANCELLABLE = 'not_cancellable';
 
@@ -192,7 +197,7 @@ final class CheckoutRefused extends RuntimeException
     public const string PROMOTION_THROTTLED = 'promotion_throttled';
 
     /**
-     * @param  array<string, string>  $params  what the reason's text names (:code, an order code; :minutes)
+     * @param  array<string, string>  $params  what the reason's text names (:code, an order code; :minutes; :date, a day in Vietnam)
      */
     public function __construct(public readonly string $reason, ?Throwable $previous = null, public readonly array $params = [])
     {

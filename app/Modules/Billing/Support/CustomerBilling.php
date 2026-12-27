@@ -136,26 +136,21 @@ final readonly class CustomerBilling
      * the customer's websites is the current one: that website (its reference, name, address and status), the order
      * with its lines, and how to pay it (as payment() gives it). $reference (the order's ulid or code) null:
      * the one waiting, whatever its reference (a customer has one such website at a time). Only for the
-     * customer's account owner, signed in himself.
+     * customer's account owner, signed in himself. `ending`: that website's plan is in the last days kept for staff
+     * to confirm (FirstPayment::takenUntil), so it takes no money and no new order until it is given up.
      *
      * Null when no website of this customer has such an order: another customer's, one paid or cancelled, one
      * of a website in the trash and one that does not exist are answered the same.
      *
-     * @return array{site: array{ulid: string, name: string, address: string|null, status: string}, order: OrderRow, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int, promotion_vnd: int}>, payment: Payment|null}|null
+     * @return array{site: array{ulid: string, name: string, address: string|null, status: string}, order: OrderRow, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int, promotion_vnd: int}>, payment: Payment|null, ending: bool}|null
      *
      * @throws AuthorizationException without billing.manage on the current website, with no website context, for anyone but the account owner, or in a support session
      */
     public function waitingOrder(User $actor, ?string $reference = null): ?array
     {
         $tenantId = $this->ownedBy($actor);
-        $waiting = DB::table('subscriptions as s')
-            ->join('billing_checkouts as c', 'c.subscription_id', '=', 's.id')
-            ->join('sites as w', 'w.id', '=', 's.site_id')
-            ->leftJoin('domains as d', static fn (JoinClause $join): JoinClause => $join->on('d.site_id', '=', 'w.id')->where('d.is_primary', true))
-            ->where('s.tenant_id', $tenantId)->where('s.kind', 'plan')->where('s.status', 'pending')
-            ->where('c.tenant_id', $tenantId)->whereColumn('c.site_id', 's.site_id')
-            ->where('c.purpose', 'new')->whereIn('c.status', ['open', 'expired'])
-            ->where('w.tenant_id', $tenantId)->whereNull('w.deleted_at');
+        $waiting = self::firstPlans($tenantId)
+            ->leftJoin('domains as d', static fn (JoinClause $join): JoinClause => $join->on('d.site_id', '=', 'w.id')->where('d.is_primary', true));
         if ($reference !== null) {
             $named = self::reference($reference);
             if ($named === null) {
@@ -164,7 +159,7 @@ final readonly class CustomerBilling
             $waiting->where($named[0], $named[1]);
         }
         $row = $waiting->orderByDesc('c.created_at')->orderByDesc('c.id')
-            ->first(['c.ulid as checkout', 'w.id', 'w.ulid', 'w.name', 'w.status', 'd.hostname']);
+            ->first(['c.ulid as checkout', 'w.id', 'w.ulid', 'w.name', 'w.status', 'd.hostname', 's.created_at as plan_made']);
         if ($row === null) {
             return null;
         }
@@ -178,7 +173,39 @@ final readonly class CustomerBilling
         return [
             'site' => ['ulid' => Cast::string($row->ulid), 'name' => Cast::string($row->name), 'address' => self::text($row->hostname), 'status' => Cast::string($row->status)],
             'order' => $detail['order'], 'lines' => $detail['lines'], 'payment' => self::howToPay($tenantId, $siteId, $checkout),
+            'ending' => self::ending($row->plan_made),
         ];
+    }
+
+    /**
+     * Whether the customer's order that waits for its website's first payment is in its plan's last days (waitingOrder()'s
+     * `ending`), and nothing else of it, in one read: false when none waits.
+     *
+     * @throws AuthorizationException as waitingOrder()
+     */
+    public function waitingEnds(User $actor): bool
+    {
+        $made = self::firstPlans($this->ownedBy($actor))->orderByDesc('c.created_at')->orderByDesc('c.id')->value('s.created_at');
+
+        return $made !== null && self::ending($made);
+    }
+
+    /** The orders of customer $tenantId that wait for the first payment of a website's plan: `s` the plan, `c` the order, `w` the website. */
+    private static function firstPlans(int $tenantId): Builder
+    {
+        return DB::table('subscriptions as s')
+            ->join('billing_checkouts as c', 'c.subscription_id', '=', 's.id')
+            ->join('sites as w', 'w.id', '=', 's.site_id')
+            ->where('s.tenant_id', $tenantId)->where('s.kind', 'plan')->where('s.status', 'pending')
+            ->where('c.tenant_id', $tenantId)->whereColumn('c.site_id', 's.site_id')
+            ->where('c.purpose', 'new')->whereIn('c.status', ['open', 'expired'])
+            ->where('w.tenant_id', $tenantId)->whereNull('w.deleted_at');
+    }
+
+    /** Whether a first plan made at $planMade is in its last days, kept for staff to confirm (FirstPayment::takenUntil). */
+    private static function ending(mixed $planMade): bool
+    {
+        return CarbonImmutable::now()->greaterThanOrEqualTo(FirstPayment::takenUntil($planMade));
     }
 
     /**
@@ -505,8 +532,7 @@ final readonly class CustomerBilling
     /**
      * Whether staff still confirm a transfer that came in the late days of an order read with its plan, these being
      * over: a first plan's or one of services, for ExpireBilling::CONFIRM_DAYS days more, as the desk lists it
-     * (PaymentDesk), or until its plan is given up, which cancels the order. Not one whose late days were cut
-     * short: its plan is given up at that moment.
+     * (PaymentDesk), or until its plan is given up, which cancels the order.
      */
     private static function checking(object $row, ?CarbonImmutable $lateUntil): bool
     {
@@ -518,8 +544,7 @@ final readonly class CustomerBilling
 
         $now = CarbonImmutable::now();
 
-        return $waits && $lateUntil !== null && $lateUntil->equalTo(PaymentDesk::lateUntil($row->expires_at ?? null))
-            && $now->greaterThan($lateUntil) && $now->lessThanOrEqualTo($lateUntil->addDays(ExpireBilling::CONFIRM_DAYS));
+        return $waits && $lateUntil !== null && $now->greaterThan($lateUntil) && $now->lessThanOrEqualTo($lateUntil->addDays(ExpireBilling::CONFIRM_DAYS));
     }
 
     /** The order of this customer's website the caller names by its ulid or its order code, in any case; null when the text is neither. */

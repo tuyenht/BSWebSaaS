@@ -191,28 +191,28 @@ it('counts the days and prints the dates as the order\'s own page does, whatever
     expect(pbandBand($owner)[1])->toContain('đã quá hạn ngày 10/03/2027.', 'đến hết ngày 17/03/2027');
 });
 
-it('gives the hour late money stops when the plan is given up during its last day', function (): void {
-    pbandOrder(['created_at' => '2027-03-20 15:00:00+07', 'expires_at' => '2027-03-27 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
+it('gives the hour late money stops when the last days of the plan, kept for staff to confirm, begin during its last day', function (): void {
+    pbandOrder(['created_at' => '2027-03-17 15:00:00+07', 'expires_at' => '2027-03-24 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
 
-    $this->travelTo(CarbonImmutable::parse('2027-03-29 14:59:59+07'));
-    expect(pbandBand($owner)[1])->toContain('nhận tiền về muộn đến 15:00 ngày 29/03/2027. Đơn được xác nhận sau khi chúng tôi thấy tiền về.');
-    $this->travelTo(CarbonImmutable::parse('2027-03-29 15:00:00+07'));
+    $this->travelTo(CarbonImmutable::parse('2027-03-26 14:59:59+07'));
+    expect(pbandBand($owner)[1])->toContain('nhận tiền về muộn đến 15:00 ngày 26/03/2027. Đơn được xác nhận sau khi chúng tôi thấy tiền về.');
+    $this->travelTo(CarbonImmutable::parse('2027-03-26 15:00:00+07'));
     expect(pbandBand($owner))->toBeNull();
 });
 
 it('gives the hour on the last day of an order that takes nothing after it', function (): void {
-    pbandOrder(['created_at' => '2027-03-27 15:00:00+07', 'expires_at' => '2027-04-03 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
+    pbandOrder(['created_at' => '2027-03-24 15:00:00+07', 'expires_at' => '2027-03-31 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
     // nor is «nothing more to do» said the days before: a transfer the bank credits after that hour does not count
-    foreach (['27 16:00', '28 09:00'] as $day) {
+    foreach (['24 16:00', '25 09:00'] as $day) {
         $this->travelTo(CarbonImmutable::parse("2027-03-{$day}:00+07"));
         expect(pbandBand($owner)[1])->toEndWith('dữ liệu giữ nguyên.');
     }
-    $this->travelTo(CarbonImmutable::parse('2027-03-29 09:00:00+07'));
+    $this->travelTo(CarbonImmutable::parse('2027-03-26 09:00:00+07'));
 
-    expect(pbandBand($owner)[1])->toEndWith('Hôm nay (29/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn.');
-    $this->travelTo(CarbonImmutable::parse('2027-03-29 15:00:00+07'));
+    expect(pbandBand($owner)[1])->toEndWith('Hôm nay (26/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn.');
+    $this->travelTo(CarbonImmutable::parse('2027-03-26 15:00:00+07'));
     expect(pbandBand($owner))->toBeNull();
 });
 

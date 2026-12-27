@@ -61,7 +61,8 @@ use Throwable;
  * done as long as its order is open or paid. Any other press for the address of a website made this way and
  * never paid for (its run failed, was lost, is no longer kept, or its order ran out or was cancelled) goes on
  * with that website: it is known by what is stored (the customer's history says it was made to be paid for,
- * Billing that nobody paid), not by the run. It only gets a new order, once none is open: it is not opened, and
+ * Billing that nobody paid), not by the run. It only gets a new order, once none is open and while its plan
+ * is not in its last days (PaidWebsiteRefused::LAST_DAYS): it is not opened, and
  * its free time does not start again. The look an earlier run of that website was asked for is still asked for
  * then, unless the press names another: it is no new ask, and is not refused when its source is gone since (the
  * run tells it). Any other website at that address is refused, the customer's own too.
@@ -137,7 +138,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
         return match (true) {
             $before !== null && PaidWebsiteRuns::underWay($before) => PaidWebsiteRefused::RUNNING,
-            $this->anotherWaits($actor, $customer['id'], null) => PaidWebsiteRefused::WAITING,
+            ($held = $this->heldBy($actor, $customer['id'], null)) !== null => $held,
             ! $this->limit->roomForAwaiting($customer['id']) => PaidWebsiteRefused::OVER_LIMIT,
             default => null,
         };
@@ -173,17 +174,26 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     }
 
     /**
-     * Whether an order waits that keeps the customer from one for its website $site (null: one at a new address): one
-     * open order at a time, and only the website whose order ran out gets another.
+     * Why an order that waits keeps the customer from one for its website $site (null: one at a new address), or null:
+     * one open order at a time, and only the website whose order ran out gets another, until the last days of its plan
+     * (`ending`); a trial there ($trial) orders nothing, so those days do not hold it.
      */
-    private function anotherWaits(User $actor, int $customerId, ?string $site): bool
+    private function heldBy(User $actor, int $customerId, ?string $site, bool $trial = false): ?string
     {
         if (! $this->limit->hasAwaiting($customerId)) {
-            return false;
+            return null;
         }
-        $waiting = $site === null ? null : $this->billing->waitingOrder($actor);
+        if ($site === null) {
+            return $this->billing->waitingEnds($actor) ? PaidWebsiteRefused::LAST_DAYS : PaidWebsiteRefused::WAITING;
+        }
+        $waiting = $this->billing->waitingOrder($actor);
+        $itsOwn = $waiting !== null && ! self::isOpen($waiting) && $waiting['site']['ulid'] === $site;
 
-        return $waiting === null || self::isOpen($waiting) || $waiting['site']['ulid'] !== $site;
+        return match (true) {
+            $itsOwn && ($trial || ! $waiting['ending']) => null,
+            $waiting !== null && $waiting['ending'] => PaidWebsiteRefused::LAST_DAYS,
+            default => PaidWebsiteRefused::WAITING,
+        };
     }
 
     public function run(Authenticatable $actor, string $run): ?PaidWebsiteRun
@@ -272,9 +282,9 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             netVnd: $o['net_vnd'], vatVnd: $o['vat_vnd'], amountVnd: $o['amount_vnd'],
             expiresAt: $o['expires_at'], late: $o['expires_at']->isPast(),
             websiteOpen: $site['status'] === 'active', standing: $standing->value, lateUntil: $o['late_until'],
-            // what a press for its address asks (press()): ordering is on, the order is open no more, and the
-            // website was made to be paid for, never was, and is not stopped by staff
-            renewable: ! self::isOpen($waiting) && CheckoutSwitch::enabled() && $site['address'] !== null
+            // what a press for its address asks (press()): ordering is on, the order is open no more, its plan is not
+            // in its last days, and the website was made to be paid for, never was, and is not stopped by staff
+            renewable: ! self::isOpen($waiting) && ! $waiting['ending'] && CheckoutSwitch::enabled() && $site['address'] !== null
                 && DomainName::isPlatformSubdomain($site['address']) && $this->unpaid($this->customer()['id'], $site['address']) === $site['ulid'],
             title: $o['title'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
@@ -383,8 +393,9 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
                 return PaidWebsiteRuns::told($before);
             }
         }
-        if ($this->anotherWaits($actor, $customer['id'], $site)) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::WAITING);
+        $held = $this->heldBy($actor, $customer['id'], $site, $website->trial);
+        if ($held !== null) {
+            throw new PaidWebsiteRefused($held);
         }
 
         if ($website->trial) {

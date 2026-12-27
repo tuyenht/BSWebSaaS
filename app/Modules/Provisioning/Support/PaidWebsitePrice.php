@@ -74,6 +74,7 @@ final readonly class PaidWebsitePrice
             CheckoutRefused::CUSTOM_PLAN_MISSING => PaidWebsiteRefused::COMPOSITION,
             CheckoutRefused::TOTAL_CHANGED => PaidWebsiteRefused::TOTAL_CHANGED,
             CheckoutRefused::PENDING_SITE_EXISTS, CheckoutRefused::OPEN_EXISTS, CheckoutRefused::ALREADY_SUBSCRIBED => PaidWebsiteRefused::WAITING,
+            CheckoutRefused::FIRST_PLAN_ENDING => PaidWebsiteRefused::LAST_DAYS,
             default => PaidWebsiteRefused::UNAVAILABLE,
         };
     }

@@ -507,13 +507,14 @@ it('holds a first plan to its late days by the bank\'s time, though the pass tha
     'a minute later' => [1, ConfirmedPayment::RECORDED, 'late', 'pending'],
 ]);
 
-it('takes no money for a first plan past the moment it is given up, though its order was due later, and names no late days', function (int $minutes, string $result, ?string $why): void {
+it('takes no money for a first plan in the last days kept for staff, though its order was due later, and names no late days', function (int $minutes, string $result, ?string $why): void {
     $staff = cfpStaff();
-    // made 28 days and an hour ago: given up an hour ago, its last order due only yesterday
-    $given = CarbonImmutable::now()->startOfMinute()->subHour();
-    $ulid = cpOldFirstPlan($given->subDay(), $given->subDays(ExpireBilling::PENDING_MAX_DAYS));
+    // confirmed on the last of those days: its last money came two days ago, its last order was due the day before
+    $last = CarbonImmutable::now()->startOfMinute()->subDays(ExpireBilling::CONFIRM_DAYS)->addHour();
+    $ulid = cpOldFirstPlan($last->subDay(), $last->subDays(ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS));
+    expect(app(ExpireBilling::class)->pendingSubscriptions())->toBe(0);
 
-    $done = app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTFIRST', $given->addMinutes($minutes));
+    $done = app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTFIRST', $last->addMinutes($minutes));
 
     expect([$done->result, $done->why])->toBe([$result, $why]);
 })->with(['that minute' => [0, ConfirmedPayment::APPLIED, null], 'a minute later' => [1, ConfirmedPayment::RECORDED, 'ended']]);

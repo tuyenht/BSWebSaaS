@@ -29,7 +29,7 @@
             @if ($standing === 'late' && $late !== null)
                 <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $day]) }}</b> {{ __($lateKey, ['time' => OrderText::time($late), 'date' => OrderText::day($late)]) }}</x-bs-admin::alert>
             @elseif ($standing === 'checking' && $late !== null)
-                <x-bs-admin::alert color="info" icon="ri-search-eye" role="status"><b>{{ __('admin.bl.late', ['date' => $day]) }}</b> {{ __('admin.bl.checking_text', ['date' => OrderText::day($late->addDay())]) }}</x-bs-admin::alert>
+                <x-bs-admin::alert color="info" icon="ri-search-eye" role="status"><b>{{ __('admin.bl.late', ['date' => $day]) }}</b> {{ OrderText::checking($late) }}</x-bs-admin::alert>
             @else
                 <x-bs-admin::alert color="info" icon="ri-close-circle" role="status"><b>{{ __('admin.bl.over_expired') }}</b> {{ __('admin.bl.over_text') }}</x-bs-admin::alert>
             @endif

@@ -69,7 +69,8 @@ final readonly class ExpireBilling
     /**
      * How many days a website's first plan may wait for its payment at most, however often it is ordered
      * again: twice one order's whole life (OpenCheckout::OPEN_DAYS to pay + LATE_DAYS for a late transfer),
-     * so a customer may order again once with all its days, and no website stays out of the limit longer.
+     * so a customer may order again once, and no website stays out of the limit longer. The last CONFIRM_DAYS
+     * of them take no money and no new order (FirstPayment::takenUntil): staff confirm what came before.
      */
     public const int PENDING_MAX_DAYS = 2 * (OpenCheckout::OPEN_DAYS + self::LATE_DAYS);
 

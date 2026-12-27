@@ -482,14 +482,14 @@ final class Index extends Component
      * under the date. An order still waiting past its `late_until` is overdue, and nothing is said about a late
      * transfer: from the minute its time is over for a change of a running plan (it takes no late money) and for a
      * renewal (it is paid as long as its plan waits, with no date to promise); once its late days end for a
-     * first plan and an order of services, listed ExpireBilling::CONFIRM_DAYS more for staff to confirm, unless its plan is given up first.
+     * first plan and an order of services, listed ExpireBilling::CONFIRM_DAYS more for staff to confirm.
      *
      * @param  array{status: string, pay_until: CarbonImmutable, late_until: CarbonImmutable}  $order
      * @return array{color: string, badge: string, date: string, note: string}
      */
     public static function due(array $order, string $list, CarbonImmutable $now): array
     {
-        // the last day of late money, all of it; with the hour where a first plan is given up during that day
+        // the last day of late money, all of it; with the hour where the last days of a first plan begin during that day
         $last = $order['late_until']->setTimezone(self::ZONE);
         $day = $order['pay_until']->setTimezone(self::ZONE);
         $left = (int) $now->setTimezone(self::ZONE)->startOfDay()->diffInDays($day->startOfDay());

@@ -164,14 +164,14 @@ it('takes late money for a first plan no longer than its plan may still wait', f
 
     $row = app(PaymentDesk::class)->order(pdkStaff(), $ulid);
     expect($row['pay_until'])->toEqual($made->addDays($payDay))
-        // to the end of that day in Vietnam, or to the moment the plan is given up
-        ->and($row['late_until'])->toEqual($lateDay === ExpireBilling::PENDING_MAX_DAYS ? $made->addDays($lateDay) : $made->addDays($lateDay)->setTimezone('Asia/Ho_Chi_Minh')->endOfDay()->utc())
-        ->and($row['late_until']->lessThanOrEqualTo($made->addDays(ExpireBilling::PENDING_MAX_DAYS)))->toBeTrue();
+        // to the end of that day in Vietnam, or to the moment the plan's last days begin, kept for staff to confirm
+        ->and($row['late_until'])->toEqual($lateDay === ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS ? $made->addDays($lateDay) : $made->addDays($lateDay)->setTimezone('Asia/Ho_Chi_Minh')->endOfDay()->utc())
+        ->and($row['late_until']->lessThanOrEqualTo($made->addDays(ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS)))->toBeTrue();
 })->with([
     'its first order: all 7 days' => [10, 3, 7, 14],
-    'ordered again near the end: the days that are left' => [26, 2, 24, 28],
-    'due on the plan\'s last day: none' => [29, 1, 28, 28],
-    'due after the plan\'s last day: that day' => [20, -10, 28, 28],
+    'ordered again near the end: the days that are left' => [24, 2, 22, 25],
+    'due on the plan\'s last day: none' => [26, 1, 25, 25],
+    'due after the plan\'s last day: that day' => [20, -10, 25, 25],
 ]);
 
 it('finds an order by its code, the transfer\'s content or the amount, however it is typed', function (string $typed, array $codes): void {

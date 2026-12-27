@@ -23,7 +23,7 @@ final readonly class PaidWebsiteOrder
      * @param  bool  $websiteOpen  the website runs, so its admin opens; one paused opens once it is paid for
      * @param  string  $standing  where the order stands, as the website's own page of it tells (Billing's OrderStanding)
      * @param  CarbonImmutable|null  $lateUntil  the end of the days a transfer sent in time still counts
-     * @param  bool  $renewable  a new order for this same website is taken now, in place of this one
+     * @param  bool  $renewable  a new order for this same website is taken now, in place of this one (not in the last days, kept for staff to confirm its money)
      * @param  list<string>  $labels  what is bought, line by line
      * @param  string  $title  what the order buys, in one line, as the website's own page of it says it
      */
