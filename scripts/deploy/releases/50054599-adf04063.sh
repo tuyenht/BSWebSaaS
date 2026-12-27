@@ -321,7 +321,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     # ---- what only a person can check
     echo "     !! Ai đang mở sẵn trang quản trị từ trước lúc nạp lại thì tải lại trang đó (lưu trước nếu đang viết dở). Chưa tải lại thì vài nút có thể không chạy."
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
-    echo "       1. đăng nhập trang quản trị một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh: vào được như mọi khi"
+    echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
     echo "       2. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       3. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
     echo "       4. chủ tài khoản hoặc quản trị viên mở màn «Gói & mức dùng» của một website: các dòng như trước, chưa có nút «Tạo website mới» hay dòng «Thêm website». Chỉ xem, đừng gửi yêu cầu mua thêm"
