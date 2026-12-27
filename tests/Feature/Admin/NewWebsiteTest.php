@@ -2144,6 +2144,20 @@ it('prints every line of the order, adding up to its total, with no more queries
         ->and($told['total'])->toBe((int) DB::table('billing_checkouts')->sole()->amount_vnd);
 });
 
+it('prints what a promotion took off on a line of its own, and still adds up', function (): void {
+    nwSeller();
+    $page = nwOrdered($this->owner);
+    $before = (int) DB::table('billing_checkouts')->sole()->amount_vnd;
+    DB::connection('pgsql_admin')->transaction(function ($admin): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update('update billing_checkout_lines set discount_vnd = discount_vnd + 50000, promotion_discount_vnd = 50000, net_vnd = net_vnd - 50000');
+        $admin->update('update billing_checkouts set net_vnd = net_vnd - 50000, vat_vnd = vat_vnd - 5000, amount_vnd = amount_vnd - 55000');
+    });
+    nwIn(fn () => $page->call('openSheet')->assertSee('Khuyến mãi')->assertSee('−50.000 ₫'));
+    $told = nwSheetAmounts($page);
+    expect($told['lines'])->toContain(-50_000)->and($told['total'])->toBe($before - 55_000)->and(array_sum($told['lines']))->toBe($told['total']);
+});
+
 it('tells the payment request in each language of the admin', function (): void {
     $keys = array_values(array_filter(array_keys(json_decode((string) file_get_contents(lang_path('vi.json')), true)), static fn (string $key): bool => str_starts_with($key, 'admin.nw.sheet_')));
     expect($keys)->toHaveCount(12)->and(__('admin.nw.sheet_no_invoice', locale: 'vi'))->toBe('Không thay cho hóa đơn VAT');

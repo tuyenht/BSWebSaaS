@@ -2,7 +2,7 @@
 @php
     use App\Modules\Admin\Support\Billing\OrderText;
     $says = $due->request;
-    $pairs = 'm-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-body';
+    $pairs = 'm-0 grid grid-cols-[fit-content(45%)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-body';
     $row = 'flex items-baseline justify-between gap-3 px-3 py-2';
     $value = 'm-0 font-semibold text-text-strong [overflow-wrap:anywhere]';
 @endphp

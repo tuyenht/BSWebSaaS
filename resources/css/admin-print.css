@@ -26,6 +26,7 @@
         margin: 0 !important;
         padding: 0 !important;
         background: #fff !important;
+        transition: none !important; /* a page still easing out of its screen layout would be printed so */
     }
 
     [data-print-sheet] {
@@ -46,5 +47,14 @@
 
     [data-print-sheet] :is(figure, dl > *) {
         break-inside: avoid;
+    }
+
+    /* twelve lines, the seller and the QR code stay on one A4 page */
+    [data-print-sheet] > * {
+        padding: 0;
+    }
+
+    [data-print-sheet] dl > div {
+        padding-block: 3px;
     }
 }
