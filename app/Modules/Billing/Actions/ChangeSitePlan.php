@@ -61,7 +61,9 @@ use stdClass;
  * Refused: a website whose plan is not active in a paid period (plan_not_running), its last day under way
  * (period_ending: the time to pay would be over before the order opens), a change that costs no more, or
  * an add-on that drops or lowers a feature (not_an_upgrade: a smaller plan waits for the next period), an add-on that adds
- * nothing (nothing_added), an open checkout of the subscription (open_exists; one expired, by its status or
+ * nothing, or a dearer move from a ready plan to a custom one that holds no more of anything than that plan's
+ * composition (nothing_added: a plan no longer sold is not quoted as itself, so its own features would come
+ * back at the sum of their prices), an open checkout of the subscription (open_exists; one expired, by its status or
  * its expiry time, is cancelled as replaced, and so is a renewal order, open or not: the next renewal pass
  * opens it again), the next period paid already (renewal_paid), and the running plan or its set in force
  * changing between the first read and its lock (plan_changed).
@@ -271,6 +273,9 @@ final readonly class ChangeSitePlan
             if ($newNet <= $held['net'] || ($targetId === $running['item'] && ! $custom)) {
                 throw new CheckoutRefused(CheckoutRefused::NOT_AN_UPGRADE);
             }
+            if ($custom && $purpose === 'upgrade' && ! self::holdsMore($quote, $running['item'])) {
+                throw new CheckoutRefused(CheckoutRefused::NOTHING_ADDED);
+            }
             $taxes = $held['taxes'];
             foreach ($custom ? $staged : $quote->lines as $line) {
                 $taxes[$line->line->taxCode->value.':'.$line->line->vatRateBp] = [$line->line->taxCode, $line->line->vatRateBp];
@@ -334,6 +339,19 @@ final readonly class ChangeSitePlan
             return ['purpose' => $purpose, 'subscription' => $subscriptionId, 'cycle' => $running['cycle'], 'replaced' => $replaced, 'set' => $set,
                 'bill' => $bill, 'expires_at' => Cast::string($period->expires_at)];
         };
+    }
+
+    /** Whether the custom plan $quote holds a feature, or more of one, that the composition of the ready plan $planItemId does not. */
+    private static function holdsMore(Quote $quote, int $planItemId): bool
+    {
+        $plan = DB::table('billing_plan_items')->where('plan_item_id', $planItemId)->pluck('qty', 'feature_item_id');
+        foreach ($quote->lines as $line) {
+            if ($line->line->quantity > Cast::int($plan[$line->itemId] ?? 0)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
