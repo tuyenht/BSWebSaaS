@@ -2102,6 +2102,39 @@ it('pauses a trial that was paid for and falls back while another website of the
     'made with a plan, another one open' => [[], fn () => pwOtherFree(), TrialSiteGuard::OPEN],
 ]);
 
+it('answers the same at the real end of the paid period, for a customer who is on the free plan', function (array $first, int $places, bool $other, string $verdict): void {
+    pwPlan(5);
+    $staff = pwPlatformStaff();
+    pwWork(pwJob(pwPress($this->owner, $first)->ulid));
+    $order = (string) pwRead($this->owner, $first === [] ? (string) app(PaidWebsiteRuns::class)->current((string) DB::table('tenants')->where('id', 1)->value('ulid'))['run'] : pwPressed())?->order;
+    pwPay($staff, $order);
+    [$site, $subscription] = [pwSite(), (int) DB::table('billing_checkouts')->where('ulid', $order)->value('subscription_id')];
+    $admin = DB::connection('pgsql_admin');
+    $free = (int) $admin->table('plans')->where('key', 'free')->value('id');
+    $admin->table('plan_features')->updateOrInsert(['plan_id' => $free, 'feature_key' => 'sites.max'], ['value' => json_encode($places)]);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $free]);
+    // the customer's other websites: one open on the free plan, or none open at all
+    $admin->table('sites')->whereIn('id', [1, 2])->update(['plan_id' => $free, 'status' => 'paused']);
+    $admin->table('sites')->where('id', 2)->update(['status' => $other ? 'active' : 'paused']);
+    app(CancelSubscription::class)->atPeriodEnd($staff, (string) $site?->ulid);
+    $admin->transaction(function ($admin) use ($subscription): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update("update subscriptions set current_period_start = now() - interval '1 month' - interval '1 minute', current_period_end = now() - interval '1 minute' where id = ?", [$subscription]);
+    });
+
+    app(RollPeriod::class)->handle($subscription);
+
+    $told = json_decode((string) $admin->table('audit_logs')->where('action', 'billing.subscription.ended')->orderByDesc('id')->value('meta'), true);
+    expect($told['trial'] ?? null)->toBe($verdict)
+        ->and(pwSite()?->plan_id)->toBe($free)
+        ->and(pwSite()?->status)->toBe($verdict === TrialSiteGuard::OPEN ? 'active' : 'paused');
+})->with([
+    'a trial, one place and another one open' => [PW_TRIAL, 1, true, TrialSiteGuard::OVER_LIMIT],
+    'a trial, room left but another one open' => [PW_TRIAL, 5, true, TrialSiteGuard::CLAIMED],
+    'a trial, no other one open' => [PW_TRIAL, 1, false, TrialSiteGuard::OPEN],
+    'made with a plan, room left and another one open' => [[], 5, true, TrialSiteGuard::OPEN],
+]);
+
 it('lets a trial never paid for stay open beside another free website, and not open again beside it', function (string $status, string $verdict): void {
     pwPlan(5);
     pwWork(pwJob(pwPress($this->owner, PW_TRIAL)->ulid));
