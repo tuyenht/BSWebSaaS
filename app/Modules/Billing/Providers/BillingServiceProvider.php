@@ -19,6 +19,7 @@ use App\Modules\Billing\Console\RederivePlans;
 use App\Modules\Billing\Console\RenewSubscriptions;
 use App\Modules\Billing\Console\RollPeriods;
 use App\Modules\Billing\Console\SetAiCosting;
+use App\Modules\Billing\Console\SetSeller;
 use App\Modules\Billing\Console\SetTransferAccount;
 use App\Modules\Billing\Events\CheckoutPaid;
 use App\Modules\Billing\Gateways\SelfGateway;
@@ -75,7 +76,7 @@ final class BillingServiceProvider extends ServiceProvider
 
         if ($this->app->runningInConsole()) {
             $this->commands([PauseIdleTrials::class]);
-            $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class,
+            $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class, SetSeller::class,
                 SetAiCosting::class, FillCatalogDefaults::class, FillPriceTiers::class, MoveGiftLanguages::class, IssueRequestedInvoices::class]);
             $this->commands([RenewSubscriptions::class, RollPeriods::class, ExpireBillingCommand::class, CheckTrialClaimKeys::class, ReconcilePromotions::class]);
         }

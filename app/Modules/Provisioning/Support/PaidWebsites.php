@@ -10,6 +10,7 @@ use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\PaidSitePlans;
 use App\Modules\Billing\Support\QuoteCatalog;
+use App\Modules\Billing\Support\Seller;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -20,6 +21,7 @@ use App\Modules\Shared\Sites\PaidWebsiteEnd;
 use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
+use App\Modules\Shared\Sites\PaymentRequest;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Domains\DomainName;
@@ -28,6 +30,7 @@ use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Support\CustomerWebsites;
 use App\Modules\Tenancy\Support\SitesMadeToBePaid;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -219,7 +222,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
         return new PaidWebsiteOrder(
             website: $site['ulid'], name: $site['name'], address: $site['address'],
-            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_map(static fn (array $line): string => QuoteCatalog::short($line['label']).($line['quantity'] > 1 ? ' × '.$line['quantity'] : ''), $waiting['lines']),
+            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_map(self::label(...), $waiting['lines']),
             netVnd: $o['net_vnd'], vatVnd: $o['vat_vnd'], amountVnd: $o['amount_vnd'],
             expiresAt: $o['expires_at'], late: $o['expires_at']->isPast(),
             websiteOpen: $site['status'] === 'active', standing: $standing->value, lateUntil: $o['late_until'],
@@ -230,6 +233,35 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             title: $o['title'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
             lookMissed: $run !== null && $run['look_missed'] ? $run['look'] : null,
+            request: $standing->asksTransfer() && $transfer !== null ? self::request($o['created_at'], $waiting['lines']) : null,
+        );
+    }
+
+    /** @param  array{label: string, quantity: int, ...}  $line  a line of an order, without the detail of its label */
+    private static function label(array $line): string
+    {
+        return QuoteCatalog::short($line['label']).($line['quantity'] > 1 ? ' × '.$line['quantity'] : '');
+    }
+
+    /**
+     * What the payment request of an order says besides, from the order's own lines; null while no seller is set.
+     *
+     * @param  list<array{label: string, quantity: int, net_vnd: int, promotion_vnd: int, vat_rate_bp: int, ...}>  $lines
+     */
+    private static function request(CarbonImmutable $madeAt, array $lines): ?PaymentRequest
+    {
+        $seller = Seller::current();
+        if ($seller === null) {
+            return null;
+        }
+        $rates = array_unique(array_column($lines, 'vat_rate_bp'));
+
+        return new PaymentRequest(
+            sellerName: $seller->name, sellerTaxCode: $seller->taxCode, sellerAddress: $seller->address, madeAt: $madeAt,
+            // a promotion is told on a line of its own, so each line is given before it
+            lines: array_map(static fn (array $line): array => ['label' => self::label($line), 'amount' => $line['net_vnd'] + $line['promotion_vnd']], $lines),
+            promotionVnd: array_sum(array_column($lines, 'promotion_vnd')),
+            vatRateBp: count($rates) === 1 ? $rates[0] : null,
         );
     }
 

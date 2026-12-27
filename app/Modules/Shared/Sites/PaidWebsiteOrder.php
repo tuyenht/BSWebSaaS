@@ -12,7 +12,8 @@ use Carbon\CarbonImmutable;
  * its name, its address and whether it is open), the order (its reference, the code staff know it by, whole đồng,
  * tax included, until when it is to be paid, UTC, and where it stands) and how to pay it by transfer: to whom, the
  * VietQR text and its image. No transfer is given while no account receives the money. `lookMissed` is that of
- * the website's last run (PaidWebsiteRun), while it is kept.
+ * the website's last run (PaidWebsiteRun), while it is kept. `request` is there while a payment request of the order
+ * can be printed: a transfer is asked for, an account receives it and the seller is set.
  */
 final readonly class PaidWebsiteOrder
 {
@@ -48,5 +49,6 @@ final readonly class PaidWebsiteOrder
         public ?string $qrText = null,
         public ?string $qrSvg = null,
         public ?string $lookMissed = null,
+        public ?PaymentRequest $request = null,
     ) {}
 }

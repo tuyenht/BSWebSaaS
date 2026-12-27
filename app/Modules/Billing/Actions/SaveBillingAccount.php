@@ -65,7 +65,7 @@ final readonly class SaveBillingAccount
     public const array FIELDS = ['buyer_kind', 'buyer_name', 'tax_code', 'address', 'invoice_email'];
 
     /** billing_accounts_tax_code_check (2121): 10 digits, 10-3 for a branch, or 12. */
-    private const string TAX_CODE = '/\A(?:[0-9]{10}(?:-[0-9]{3})?|[0-9]{12})\z/';
+    public const string TAX_CODE = '/\A(?:[0-9]{10}(?:-[0-9]{3})?|[0-9]{12})\z/';
 
     /** An address mail is delivered to: a local part, @, and a domain with a top-level label, ASCII only. */
     private const string EMAIL = '/\A[A-Za-z0-9.!#$%&\'*+\/=?^_`{|}~-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\z/';

@@ -74,3 +74,7 @@ What to do:
 - Invoices waiting: the tab «Hóa đơn», or on the database `select status, count(*) from einvoices where status = 'requested' or (status = 'failed' and kind = 'original') group by status`.
 - Paid orders with no original and no open `buyer_details` item should be 0: `select c.code from billing_checkouts c where c.status = 'paid' and not exists (select 1 from einvoices e where e.checkout_id = c.id and e.kind = 'original') and not exists (select 1 from billing_attention_items i where i.checkout_id = c.id and i.kind = 'buyer_details' and i.resolved_at is null)`.
 - The sweep runs: `php artisan schedule:list` in the scheduler container lists `billing:issue-invoices`.
+
+## The seller on payment requests
+
+`php artisan billing:seller --name=… --tax-code=… --address=…` sets the company printed as the seller on a customer's payment request («Đề nghị thanh toán», on the order page of a new website). Give all three as registered; the command prints them back and asks before it saves (`--yes` answers for a script), and each change has its Audit line (`billing.seller.set`). With no option it shows the one set. While no seller is set, or no account receives transfers (`billing:transfer-account`), customers are offered no payment request; ordering and paying go on as before. The payment request does not stand in for a VAT invoice, and it names no buyer: an order stores none until it is paid.

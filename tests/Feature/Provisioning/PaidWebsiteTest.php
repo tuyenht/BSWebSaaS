@@ -14,6 +14,7 @@ use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Billing\Support\Seller;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
@@ -725,6 +726,43 @@ describe('the order that waits', function (): void {
         pwEndUnpaid((int) pwSite()?->id);
         $told = app(Tenancy::class)->enter(1, fn (): ?PaidWebsiteEnd => app(PaidWebsiteStarter::class)->ended($this->owner, $order));
         expect([$told?->state, $told?->websiteOpen])->toBe([PaidWebsiteEnd::CANCELLED, false]);
+    });
+
+    it('has a payment request to print once the seller is set: who sells, its day and its own lines, which add up', function (): void {
+        $order = pwPausedOrder($this->owner);
+        expect(pwWaiting($this->owner, $order))->not->toBeNull()->and(pwWaiting($this->owner, $order)?->request)->toBeNull();
+
+        Seller::tidy('Công ty Thử Nghiệm', '0109999999', 'Số 1 Phố Thử, Hà Nội')->save();
+        $made = DB::table('billing_checkouts')->where('ulid', $order)->sole();
+        pwRaisePrice();
+        $told = pwWaiting($this->owner, $order);
+        $request = $told?->request;
+        expect([$request?->sellerName, $request?->sellerTaxCode, $request?->sellerAddress])->toBe(['Công ty Thử Nghiệm', '0109999999', 'Số 1 Phố Thử, Hà Nội'])
+            ->and($request?->madeAt->equalTo($made->created_at))->toBeTrue()
+            ->and(array_column($request->lines ?? [], 'label'))->toBe($told?->labels)
+            ->and(array_sum(array_column($request->lines ?? [], 'amount')) + (int) $told?->vatVnd)->toBe((int) $made->amount_vnd)
+            ->and([$request?->promotionVnd, $request?->vatRateBp])->toBe([0, 1000])
+            ->and(pwWaiting(pwOtherOwner(), $order, 3))->toBeNull()
+            ->and(pwWaiting(blockLibraryUser(1, 'payer', ['billing.manage']), $order))->toBeNull();
+
+        DB::table('platform_settings')->where('key', TransferAccount::KEY)->delete();
+        expect(pwWaiting($this->owner, $order))->not->toBeNull()->and(pwWaiting($this->owner, $order)?->request)->toBeNull();
+    });
+
+    it('tells what a promotion took off apart from the lines of the payment request', function (): void {
+        Seller::tidy('Công ty Thử Nghiệm', '0109999999', 'Số 1 Phố Thử, Hà Nội')->save();
+        $order = pwPausedOrder($this->owner);
+        $before = pwWaiting($this->owner, $order);
+        DB::connection('pgsql_admin')->transaction(function ($admin): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->update('update billing_checkout_lines set discount_vnd = discount_vnd + 50000, promotion_discount_vnd = 50000, net_vnd = net_vnd - 50000');
+            $admin->update('update billing_checkouts set net_vnd = net_vnd - 50000, vat_vnd = vat_vnd - 5000, amount_vnd = amount_vnd - 55000');
+        });
+
+        $told = pwWaiting($this->owner, $order);
+        expect($told?->request?->lines)->toBe($before?->request?->lines)
+            ->and($told?->request?->promotionVnd)->toBe(50_000)
+            ->and(array_sum(array_column($told?->request?->lines ?? [], 'amount')) - 50_000 + (int) $told?->vatVnd)->toBe($told?->amountVnd);
     });
 
     it('is not told in a support session', function (): void {

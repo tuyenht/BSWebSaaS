@@ -1,0 +1,50 @@
+/*
+ | A sheet of a page that is printed on its own: while an element marked `data-print-sheet` is on the screen, the
+ | browser prints that element and nothing else (menu, top bar, buttons, messages, floating parts). What is around
+ | it is taken out, not only made unseen, so no empty page follows.
+ |
+ | The paper is the same whoever prints it: white with dark text in the dark theme and high contrast too, and at the
+ | page's usual text size whatever the reader's own.
+ */
+@page sheet {
+    margin: 12mm;
+}
+
+@media print {
+    :root:has([data-print-sheet]) {
+        font-size: 16px;
+    }
+
+    body:has([data-print-sheet]) :not(:has([data-print-sheet]), [data-print-sheet], [data-print-sheet] *) {
+        display: none !important;
+    }
+
+    :has([data-print-sheet]) {
+        display: block !important;
+        min-height: 0 !important;
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #fff !important;
+    }
+
+    [data-print-sheet] {
+        --user-text-boost: 0rem;
+        --color-surface: #fff;
+        --color-surface-muted: #fff;
+        --color-border: #c4c9d6;
+        --color-text: #212529;
+        --color-text-strong: #212529;
+        --color-text-muted: #495057;
+
+        page: sheet;
+        max-width: none !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        color: #212529;
+    }
+
+    [data-print-sheet] :is(figure, dl > *) {
+        break-inside: avoid;
+    }
+}

@@ -105,6 +105,14 @@ export function bsNewPlan() {
 
 const reachable = () => navigator.onLine && !document.hidden;
 
+// The payment request of an order (partials.request): the browser prints it, or keeps it as a PDF.
+export const bsPrintSheet = () => ({
+    print() {
+        window.print();
+    },
+});
+
 if (typeof window !== 'undefined' && window.Alpine) {
     window.Alpine.data('bsNewPlan', bsNewPlan);
+    window.Alpine.data('bsPrintSheet', bsPrintSheet);
 }

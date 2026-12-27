@@ -49,7 +49,7 @@ use Illuminate\Support\Facades\Gate;
  * (CarbonImmutable): the caller shows them in Vietnam's time, the clock an order's time to pay is counted on.
  *
  * @phpstan-type OrderRow array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable, cancelled_at: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, title: string, term: string|null, standing: OrderStanding, late_until: CarbonImmutable|null}
- * @phpstan-type OrderDetail array{order: OrderRow, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int}>, invoices: list<array{ulid: string, kind: string, replaces: string|null, status: string, series: string|null, number: int|null, issued_at: CarbonImmutable|null, lookup_code: string|null, lookup_url: string|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null}>}
+ * @phpstan-type OrderDetail array{order: OrderRow, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int, promotion_vnd: int}>, invoices: list<array{ulid: string, kind: string, replaces: string|null, status: string, series: string|null, number: int|null, issued_at: CarbonImmutable|null, lookup_code: string|null, lookup_url: string|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null}>}
  * @phpstan-type Payment array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late: bool, late_until: CarbonImmutable|null, transfer: array{to: TransferInstructions, qr_text: string, qr_svg: string}|null}
  */
 final readonly class CustomerBilling
@@ -141,7 +141,7 @@ final readonly class CustomerBilling
      * Null when no website of this customer has such an order: another customer's, one paid or cancelled, one
      * of a website in the trash and one that does not exist are answered the same.
      *
-     * @return array{site: array{ulid: string, name: string, address: string|null, status: string}, order: OrderRow, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int}>, payment: Payment|null}|null
+     * @return array{site: array{ulid: string, name: string, address: string|null, status: string}, order: OrderRow, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int, promotion_vnd: int}>, payment: Payment|null}|null
      *
      * @throws AuthorizationException without billing.manage on the current website, with no website context, for anyone but the account owner, or in a support session
      */
@@ -231,7 +231,7 @@ final readonly class CustomerBilling
         $lines = array_values(self::checkouts($tenantId, $siteId)->where('c.id', $checkoutId)
             ->join('billing_checkout_lines as l', 'l.checkout_id', '=', 'c.id')
             ->orderBy('l.id')
-            ->get(['l.label', 'l.quantity', 'l.unit_price_vnd', 'l.discount_vnd', 'l.net_vnd', 'l.tax_code', 'l.vat_rate_bp'])
+            ->get(['l.label', 'l.quantity', 'l.unit_price_vnd', 'l.discount_vnd', 'l.net_vnd', 'l.tax_code', 'l.vat_rate_bp', 'l.promotion_discount_vnd'])
             ->map(static fn (object $l): array => [
                 'label' => Cast::string($l->label),
                 'quantity' => Cast::int($l->quantity),
@@ -240,6 +240,7 @@ final readonly class CustomerBilling
                 'net_vnd' => Cast::int($l->net_vnd),
                 'tax_code' => Cast::string($l->tax_code),
                 'vat_rate_bp' => Cast::int($l->vat_rate_bp),
+                'promotion_vnd' => Cast::int($l->promotion_discount_vnd),    // the part of discount_vnd a promotion gave
             ])->all());
 
         $invoices = array_values(array_map(self::invoiceRow(...), self::invoices($tenantId, $siteId)->where('c.id', $checkoutId)->orderBy('e.id')->get(self::invoiceColumns())->all()));

@@ -3,7 +3,7 @@
 // `node --test tests/js/admin-new-plan.test.mjs`.
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
-import { bsNewPlan } from '../../resources/js/admin-new-plan.js';
+import { bsNewPlan, bsPrintSheet } from '../../resources/js/admin-new-plan.js';
 
 const settle = async () => { for (let i = 0; i < 5; i++) { await Promise.resolve(); } };
 let online = true;
@@ -159,4 +159,12 @@ test('another plan, or back to the plan as it is, ends a price that could not be
     sent[1].answer();
     await settle();
     assert.deepEqual([it.waits, it.stuck], [false, false]);
+});
+
+test('hands the payment request to the browser to print', () => {
+    let printed = 0;
+    globalThis.window = { print: () => { printed++; } };
+    bsPrintSheet().print();
+    delete globalThis.window;
+    assert.equal(printed, 1);
 });

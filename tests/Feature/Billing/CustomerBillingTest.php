@@ -120,7 +120,7 @@ it('shows a website only its own orders, never another customer\'s or another we
         ->and($order['order']['status'])->toBe('paid')
         ->and($order['order']['amount_vnd'])->toBe(110_000)
         ->and($order['lines'])->toBe([[
-            'label' => 'Dịch vụ', 'quantity' => 1, 'unit_price_vnd' => 100_000, 'discount_vnd' => 0, 'net_vnd' => 100_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+            'label' => 'Dịch vụ', 'quantity' => 1, 'unit_price_vnd' => 100_000, 'discount_vnd' => 0, 'net_vnd' => 100_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000, 'promotion_vnd' => 0,
         ]])
         ->and(array_column($order['invoices'], 'ulid'))->toBe([$mine['invoice']])
         ->and(array_key_exists('id', $order['order']))->toBeFalse();
