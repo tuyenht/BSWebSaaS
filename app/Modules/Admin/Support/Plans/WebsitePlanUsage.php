@@ -47,10 +47,11 @@ final readonly class WebsitePlanUsage
      * `state`: null (room left), `low` (from 80 %), `full`, or `none` (the plan gives none of it).
      *
      * `words`: the AI words this plan gives this website alone, null when other websites share them.
-     * `orders`: the row of the customer's websites is there and customers may order a website themselves now; who
-     * of them may is not asked here.
+     * `orders`: where the card leads to a further website while customers may order one themselves: `trial` in the
+     * row of the customer's trial websites, `further` in a row of its own on a paid plan, null nowhere. Who of them
+     * may is not asked here.
      *
-     * @return array{plan: string|null, current: int|null, words: int|null, orders: bool, limits: list<array{key: string, icon: string, text: string, pct: int, state: 'none'|'low'|'full'|null}>, switches: list<array{key: string, icon: string, on: bool}>}
+     * @return array{plan: string|null, current: int|null, words: int|null, orders: 'trial'|'further'|null, limits: list<array{key: string, icon: string, text: string, pct: int, state: 'none'|'low'|'full'|null}>, switches: list<array{key: string, icon: string, on: bool}>}
      */
     public function read(bool $withWebsites): array
     {
@@ -75,7 +76,14 @@ final readonly class WebsitePlanUsage
             $switches[] = ['key' => $key, 'icon' => $icon, 'on' => $site['switches'][$feature]];
         }
 
-        return ['plan' => $site['plan'], 'current' => $site['current'], 'words' => $site['plan_words'], 'orders' => $websites && $site['ordering'], 'limits' => $limits, 'switches' => $switches];
+        $orders = match (true) {
+            ! $site['ordering'] || $site['customer'] === null => null,
+            $websites => 'trial',
+            $site['current'] !== null && ! $site['trial'] => 'further',
+            default => null,
+        };
+
+        return ['plan' => $site['plan'], 'current' => $site['current'], 'words' => $site['plan_words'], 'orders' => $orders, 'limits' => $limits, 'switches' => $switches];
     }
 
     /**

@@ -1758,12 +1758,19 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     (clone $puTenant)->update(['plan_id' => $puFree, 'owner_user_id' => $owner->id]);
     DB::connection('pgsql_admin')->table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
     $puSwap('plan-usage-new-website', '/admin/settings/plan-usage', $puLoaded);
+    // on a paid plan: a row of its own, for the account owner and for any other
+    (clone $puTenant)->update(['plan_id' => $puPlan]);
+    $puSwap('plan-usage-further', '/admin/settings/plan-usage', $puLoaded);
+    $puOther = User::factory()->create();
+    (clone $puTenant)->update(['owner_user_id' => $puOther->id]);
+    $puSwap('plan-usage-further-ask', '/admin/settings/plan-usage', $puLoaded);
     (clone $puTenant)->update(['plan_id' => $puTenantPlan, 'owner_user_id' => $puOwner]);
+    DB::connection('pgsql_admin')->table('users')->where('id', $puOther->id)->delete();
     $puSwitch === null ? (clone $puOrdering)->delete() : (clone $puOrdering)->update(['value' => $puSwitch]);
     DB::connection('pgsql_admin')->table('plan_features')->where('plan_id', $puFree)->delete();
     DB::connection('pgsql_admin')->table('plans')->where('id', $puFree)->delete();
     foreach (['over' => 'data-pu-notice="over"', 'empty' => 'data-pu-uses-empty', 'loaded' => 'data-pu-use="other"', 'log' => 'data-pu-older', 'log-empty' => 'data-pu-empty',
-        'failed' => 'data-pu-notice="failed-uses"', 'none' => 'data-pu-notice="none"', 'new-website' => 'data-pu-new-website'] as $state => $mark) {
+        'failed' => 'data-pu-notice="failed-uses"', 'none' => 'data-pu-notice="none"', 'new-website' => 'data-pu-new-website', 'further' => 'data-pu-further="order"', 'further-ask' => 'data-pu-further="owner_only"'] as $state => $mark) {
         expect((string) file_get_contents($dir.'/plan-usage-'.$state.'.html'))->toContain($mark);
     }
     DB::connection('pgsql_admin')->table('plans')->whereIn('id', $puUnsold)->update(['is_active' => false]);

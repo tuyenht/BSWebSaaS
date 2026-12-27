@@ -15,6 +15,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
+use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Tenancy\Services\SiteCounters;
@@ -171,11 +172,13 @@ function pusTrial(): void
     $admin->table('plans')->where('id', $admin->table('tenants')->where('id', 1)->value('plan_id'))->update(['is_free' => true]);
 }
 
-/** The account owner of customer 1, on the free plan with $places websites, while customers may order one themselves ($on). */
-function pusMayOrder(int $places = 2, bool $on = true): User
+/** The account owner of customer 1, on the free plan ($trial) with $places websites, while customers may order one themselves ($on). */
+function pusMayOrder(int $places = 2, bool $on = true, bool $trial = true): User
 {
     pusPlan(['sites.max' => $places]);
-    pusTrial();
+    if ($trial) {
+        pusTrial();
+    }
     $owner = pusOwner();
     $admin = DB::connection('pgsql_admin');
     $admin->table('tenants')->where('id', 1)->update(['owner_user_id' => $owner->id]);
@@ -192,6 +195,25 @@ function pusNewWebsite(string $html): ?array
     expect($page->querySelectorAll('[data-pu-new-website]')->length)->toBe($button === null ? 0 : 1);
 
     return $button === null ? null : [$button->getAttribute('href'), trim((string) $button->textContent)];
+}
+
+/** The row of a paid plan for a further website: what it offers, its words, and where its button leads; null when there is none. */
+function pusFurther(string $html): ?array
+{
+    $page = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $rows = $page->querySelectorAll('[data-pu-further]');
+    $buttons = $page->querySelectorAll('[data-pu-new-website]');
+    expect($rows->length)->toBeLessThan(2);
+    $row = $rows->item(0);
+    if ($row === null) {
+        expect($buttons->length)->toBe(0);
+
+        return null;
+    }
+    expect($row->previousElementSibling?->hasAttribute('data-pu-limit'))->toBeTrue()
+        ->and($buttons->length)->toBe($row->querySelectorAll('[data-pu-new-website]')->length);
+
+    return [$row->getAttribute('data-pu-further'), trim((string) preg_replace('/\s+/u', ' ', (string) $row->textContent)), $buttons->item(0)?->getAttribute('href')];
 }
 
 /** One charge (or a run that charged nothing) of website $site at $at, written as the ledger stores it. Returns its ulid. */
@@ -411,6 +433,56 @@ it('leads the account owner from the row of the websites to a new one, and nobod
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => $owner->id]);
     $html = pusHtml($owner);
     expect(pusLimit($html, 'trial')[0])->toBe('2 / 1')->and(pusNewWebsite($html))->toBeNull();
+});
+
+it('has a row for a further website on a paid plan: the button for the account owner, who to ask for any other', function (): void {
+    $owner = pusMayOrder(trial: false);
+    $lead = 'Thêm website Mỗi website có một gói riêng. Từ AI của mọi gói cộng chung cho cả tài khoản. ';
+    $ask = $lead.'Tạo website mới phát sinh thanh toán, nên chỉ chủ tài khoản làm được. Hãy nhờ chủ tài khoản tạo.';
+    expect(pusFurther(pusHtml($owner)))->toBe(['order', $lead.'Tạo website mới', route('admin.websites.new')]);
+
+    // one who may pay on this website, and one who manages its settings alone
+    expect(pusFurther(pusHtml(pusOwner())))->toBe(['owner_only', $ask, null])
+        ->and(pusFurther(pusHtml(pusMember())))->toBe(['owner_only', $ask, null]);
+
+    // the free plan keeps its own row, whoever looks
+    pusTrial();
+    expect(pusHtml($owner))->not->toContain('data-pu-further')
+        ->and(pusHtml(pusMember()))->not->toContain('data-pu-further');
+});
+
+it('has no row for a further website without a plan, or while none can be ordered whoever asks', function (): void {
+    $owner = pusMayOrder(trial: false);
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    app()->instance(PaidWebsiteStarter::class, $starter);
+    $reasons = [PaidWebsiteRefused::RUNNING, PaidWebsiteRefused::WAITING, PaidWebsiteRefused::OVER_LIMIT, PaidWebsiteRefused::NO_OWNER, PaidWebsiteRefused::SUPPORT_SESSION, PaidWebsiteRefused::CHECKOUT_OFF];
+    $starter->shouldReceive('orderRefusal')->times(count($reasons))->andReturn(...$reasons);
+    foreach ($reasons as $reason) {
+        expect(pusFurther(pusHtml($owner)))->toBeNull($reason);
+    }
+
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    $starter->shouldReceive('orderRefusal')->once()->andReturnUsing(static fn () => DB::select('select no_such_column from sites'));
+    app()->instance(PaidWebsiteStarter::class, $starter);
+    $html = pusHtml($owner);
+    expect(pusFurther($html))->toBeNull()
+        ->and(pusLimit($html, 'domains')[0])->not->toBeNull()
+        ->and($html)->not->toContain('data-pu-notice="failed-');
+
+    // no plan, then ordering off: not even asked
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    $starter->shouldNotReceive('orderRefusal');
+    app()->instance(PaidWebsiteStarter::class, $starter);
+    $admin = DB::connection('pgsql_admin');
+    $plans = [$admin->table('tenants')->where('id', 1)->value('plan_id'), $admin->table('sites')->where('id', 1)->value('plan_id')];
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => null]);
+    expect(pusFurther(pusHtml($owner)))->toBeNull();
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $plans[0]]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $plans[1]]);
+    pusMayOrder(on: false, trial: false);
+    $admin->table('tenants')->where('id', 1)->update(['owner_user_id' => $owner->id]);
+    expect(pusFurther(pusHtml($owner)))->toBeNull();
 });
 
 it('leads nobody to a new website in a support session', function (): void {
