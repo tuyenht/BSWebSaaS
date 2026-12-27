@@ -21,15 +21,16 @@
 #
 # What changes in parts already in use:
 #   - A plan marked «by quote only» is priced for staff alone, and a composition that equals it costs its features (#2491). No
-#     plan is marked so on production when this file was written (five services are; the rule asks plans alone), so no
-#     price and no bill changes.
-#   - An invoice line read for a screen also tells the part of its discount that a promotion gave; production holds no order.
+#     plan is marked so on production when this file was written, so no price and no bill changes.
+#   - An invoice line read for a screen also tells the part of its discount that a promotion gave; no screen in
+#     use shows it.
 #   - The rule of one free trial per person answers a sign-up as before; it can now also be asked without writing anything.
 #   - New command `billing:seller`: the seller printed on a payment request. This release does not run it; it prints nothing
 #     anywhere while ordering is off.
 #
 # The engine (#2489) runs a release for the first time: Horizon is stopped with up to 100 seconds for the job it is in, then
-#   started again, in place of a restart that cut the job off. No migration here, so its other new part, Horizon held down
+#   started again, in place of a restart that cut the job off. Until then, a few seconds as a rule, a mail or another job that
+#   is asked for waits, a mail with a sign-in code included. No migration here, so its other new part, Horizon held down
 #   around a change of a table, is not used.
 #
 # Switched off, and it stays off:
@@ -216,6 +217,7 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
         note "!! $REL_BACK"
         note "Bản này không đổi gì trong cơ sở dữ liệu: không bảng mới, không sửa, không xoá"
         note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): ai mở một màn quản trị, lưu bài hay làm việc khác trong trang quản trị có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại và giây máy chủ chạy lại, trang nào cũng có thể lỗi. Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
+        note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
     fi
@@ -330,7 +332,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
-    echo "       3. gõ thêm /admin/websites/new sau tên miền của một website, khi đang đăng nhập: trang «Tạo website mới» chỉ hiện câu «Chưa đặt mua được.», hoặc «Bạn chưa được tạo website mới» khi không phải chủ tài khoản. Không có bước chọn gói, không có giá, không có nút đặt mua"
+    echo "       3. gõ thêm /admin/websites/new sau tên miền của một website, khi đang đăng nhập: trang «Tạo website mới» hiện câu «Chưa đặt mua được.» (kèm nút «Liên hệ» nếu có), hoặc «Bạn chưa được tạo website mới» khi không phải chủ tài khoản, và nút «Về Tổng quan». Không có bước chọn gói, không có giá, không có nút đặt mua"
     echo "       4. quản trị nền tảng, «Giá & bán hàng»: các gói và giá vẫn như trước. Chỉ xem, đừng bấm «Lưu»: đó là giá thật"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
