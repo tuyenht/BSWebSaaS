@@ -251,8 +251,17 @@ start_again() { # start_again <container>. The stop comes first once more: one c
 }
 
 # ---------------------------------------------------------------- the pieces: each is left alone when it already runs that image
+keys_ok() { # what put_backends counted before the swap, also in a run cut off before it could compare. Looked at once
+    local k n age
+    [ -s "$STATE/keys" ] || return 0
+    k=$(cat "$STATE/keys") age=$(( $(date +%s) - $(stat -c %Y "$STATE/keys") )) n=$(dbsize)
+    rm -f "$STATE/keys" || true
+    if [ "$n" -gt 0 ] && [ "$n" -ge $(( k - k / 10 - 20 )) ]; then echo "OK   số khóa Valkey: trước $k, sau $n"
+    elif [ "$n" -gt 0 ] && [ "$age" -gt 600 ]; then echo "LƯU Ý số khóa Valkey từ $k còn $n sau $((age / 60)) phút: khóa hết hạn trong lúc đó cũng làm giảm. Nhắn AI xem"
+    else die "số khóa Valkey từ $k còn $n: có thể mất dữ liệu. Nhắn AI (bản sao: $(cat "$STATE/copy" || true))"; fi
+}
 put_backends() { # put_backends <PgBouncer image id> <Valkey image id>; Horizon and the scheduler are down
-    local k n
+    local k
     # -t 2: PgBouncer waits for its clients on SIGTERM and Octane workers never leave
     runs pgbouncer "$1" || up -t 2 pgbouncer
     wait_for "PgBouncer, truy vấn thật có chuẩn bị sẵn" 'prepared true' pgb_query
@@ -263,12 +272,7 @@ put_backends() { # put_backends <PgBouncer image id> <Valkey image id>; Horizon 
         up -t 60 valkey
     fi
     wait_for Valkey PONG vk PING
-    if [ -s "$STATE/keys" ]; then   # also from a run cut off before it could compare. Compared once: a stop here must not come back for ever
-        k=$(cat "$STATE/keys") n=$(dbsize)
-        rm -f "$STATE/keys" || true
-        [ "$n" -gt 0 ] && [ "$n" -ge $(( k - k / 10 - 20 )) ] || die "số khóa Valkey từ $k còn $n: có thể mất dữ liệu. Nhắn AI (bản sao: $(cat "$STATE/copy" || true))"
-        echo "OK   số khóa Valkey: trước $k, sau $n"
-    fi
+    keys_ok
     expect "PgBouncer (hộp | đang chạy)" "$(ctr pgbouncer)" "$1 true"
     expect "Valkey (hộp | đang chạy)" "$(ctr valkey)" "$2 true"
 }
@@ -377,12 +381,13 @@ target_ok() { # everything about OLD..TARGET that git and GitHub can say
     x=$(jq -r 'if length > 0 and all(.status == "completed" and .conclusion == "success") and any(.event == "schedule" or .event == "workflow_dispatch") then "xanh" else "chưa" end' <<<"$x")
     expect "CI đầy đủ (schedule / workflow_dispatch) trên ${TARGET:0:8}" "$x" "xanh"
 }
+back_closed() { [ ! -e "$STATE/back" ] || { NEXT=rollback; die "lần lùi trước chưa xong: chỉ còn chạy lại lệnh lùi"; }; }
 begin() { # begin <the mark the step before leaves> <that step>: what every step after 0 needs
     take_lock
     need target 0
     OLD=$(cat "$STATE/old") TARGET=$(cat "$STATE/target")
     hold_free
-    [ ! -e "$STATE/back" ] || { NEXT=rollback; die "lần lùi trước chưa xong: chỉ còn chạy lại lệnh lùi"; }
+    back_closed
     [ ! -s "$STATE/done" ] || { NEXT=rollback; die "đợt này đã XONG lúc $(cat "$STATE/done"): không còn bước nào phải chạy, chỉ còn lệnh lùi"; }
     need "$1" "$2"
     hold_ours || [ "$(( $(date +%s) - $(stat -c %Y "$STATE/s0-ok") ))" -le "$MAX_AGE" ] || { NEXT=0; die "lần kiểm tra ở bước 0 đã quá 2 giờ"; }
@@ -394,11 +399,14 @@ s0() {
     for x in docker git gh jq curl timeout flock diff sha256sum; do command -v "$x" >/dev/null || die "máy chưa có lệnh $x"; done
     if [ "$CUR" = 0 ]; then
         take_lock
-        ! hold_ours || { NEXT=rollback; [ -e "$STATE/back" ] || HINT="Chạy tiếp bằng 2 hoặc 3, hoặc rollback"; die "prod đang đổi dở: không làm lại từ đầu"; }
+        back_closed
+        ! hold_ours || { NEXT=rollback; HINT="Chạy tiếp bằng 2 hoặc 3, hoặc rollback"; die "prod đang đổi dở: không làm lại từ đầu"; }
         [ ! -s "$STATE/done" ] || { NEXT=rollback; die "đợt này đã XONG lúc $(cat "$STATE/done"); không làm lại"; }
         hours_ok
         rm -f "$STATE"/s*-ok "$STATE"/t-* "$STATE/pgb-ini" "$STATE/keys"
-    else note "Không chạy trong các giờ (Việt Nam, giờ phút viết liền): ${CLOSED[*]}"
+    else
+        back_closed
+        note "Không chạy trong các giờ (Việt Nam, giờ phút viết liền): ${CLOSED[*]}"
     fi
     hold_free
     x=$(git -C "$PROD" rev-parse HEAD)
@@ -576,7 +584,7 @@ rollback() { # each piece that is not on its old image, the website first
     [ -z "$gitbad" ] || die "app, horizon, scheduler đã chạy hộp cũ; cây code trong prod chưa về ${OLD:0:8} (lỗi của git ở trên; đĩa đầy hoặc khóa git còn đó, ĐỪNG tự xóa khóa) nên PgBouncer và Valkey chưa lùi"
     apps_ok "$OLD_IMAGE" "$FP_LINE_OLD"
     if [ -n "$IMGONLY" ]; then echo "LƯU Ý prod đã ở ${head:0:8}, sau đích: chỉ lùi hộp app; code, PgBouncer và Valkey giữ nguyên"
-    else backends_ok "$PGB_OLD" "$PGB_OLD_VER" "$VK_OLD" "$VK_OLD_VER"; fi
+    else keys_ok; backends_ok "$PGB_OLD" "$PGB_OLD_VER" "$VK_OLD" "$VK_OLD_VER"; fi
     hold_off   # nothing is left half changed; a page that fails below must not keep the engine held
     HINT=
     sleep 20   # as in step 3
