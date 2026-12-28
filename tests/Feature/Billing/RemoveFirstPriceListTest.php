@@ -98,6 +98,7 @@ it('leaves a customer\'s history as if the old plans had never been there', func
     $created = $row('customer_created', null, $this->old['doanh-nghiep']['plan'], null);
     $row('plan_changed', null, $this->old['chuyen-nghiep']['plan'], 'cũ');
     $row('plan_changed', $this->old['co-ban']['plan'], $this->old['chuyen-nghiep']['plan'], 'cũ');
+    $row('plan_changed', $this->old['mien-phi']['plan'], null, 'bỏ gói');
     $toKept = $row('plan_changed', $this->old['chuyen-nghiep']['plan'], $kept, 'ngừng gói cũ');
     $other = $row('plan_changed', $kept, $kept, 'gia hạn');
 
@@ -118,18 +119,28 @@ it('removes the audit rows about the old plans and keeps every other one', funct
         rfpAudit('provisioning.plan.updated', ['plan' => 'mien-phi', 'sold' => false]),
         rfpAudit('provisioning.plan.features_changed', ['plan' => 'khoi-dau', 'feature' => 'users.max']),
         rfpAudit('provisioning.customer.plan_changed', ['to' => 'chuyen-nghiep', 'customer' => 'A', 'reason' => 'cũ']),
+        rfpAudit('tenancy.plan.updated', ['plan' => 'doanh-nghiep', 'sold' => false]),
+        rfpAudit('tenancy.plan.duplicated', ['plan' => 'co-ban', 'from' => 'ind-kept']),
+        rfpAudit('tenancy.customer.plan_changed', ['from' => 'ind-kept', 'to' => 'co-ban']),
+        rfpAudit('tenancy.customer.plan_changed', ['from' => 'co-ban', 'reason' => 'bỏ gói']),
+        rfpAudit('billing.item.updated', ['item' => 'plan.co-ban', 'set' => ['sort_order' => 2]]),
+        rfpAudit('billing.plan.composition_saved', ['plan' => 'plan.mien-phi']),
     ];
+    $copy = rfpAudit('tenancy.plan.duplicated', ['plan' => 'ind-kept', 'from' => 'co-ban']);
     $moved = rfpAudit('provisioning.customer.plan_changed', ['from' => 'chuyen-nghiep', 'to' => 'ind-kept', 'customer' => 'A', 'reason' => 'ngừng gói cũ']);
     $same = [
         rfpAudit('provisioning.plan.updated', ['plan' => 'ind-kept', 'sold' => true]),
         rfpAudit('provisioning.customer.plan_changed', ['from' => 'ind-kept', 'to' => 'free', 'reason' => 'khác']),
+        rfpAudit('tenancy.plan.updated', ['plan' => 'goi-co-ban', 'sold' => true]),
+        rfpAudit('billing.item.updated', ['item' => 'plan.ind-kept', 'set' => ['sort_order' => 2]]),
         rfpAudit('cms.entry.updated', ['plan' => 'co-ban', 'slug' => 'co-ban']),
     ];
     $before = array_map(rfpMeta(...), $same);
 
     rfpMigrate();
 
-    expect(array_map(rfpMeta(...), $gone))->toBe([null, null, null, null])
+    expect(array_map(rfpMeta(...), $gone))->each->toBeNull()
+        ->and(rfpMeta($copy))->toBe(['plan' => 'ind-kept'])
         ->and(rfpMeta($moved))->toEqual(['to' => 'ind-kept', 'customer' => 'A'])
         ->and(array_map(rfpMeta(...), $same))->toBe($before);
 });
@@ -145,7 +156,7 @@ it('changes nothing while a customer or a website, trashed or not, still holds o
 })->with([['tenants', false], ['tenants', true], ['sites', false], ['sites', true]]);
 
 it('changes nothing when one of them carries a price', function (): void {
-    rfpAdmin()->table('billing_item_prices')->insert(['item_id' => $this->old['co-ban']['item'], 'price_vnd' => 100_000]);
+    rfpAdmin()->table('billing_item_prices')->insert(['item_id' => $this->old['co-ban']['item'], 'effective_from' => now()->subDay(), 'price_vnd' => 100_000]);
     $audit = rfpAudit('provisioning.plan.created', ['plan' => 'mien-phi']);
 
     expect(fn () => rfpMigrate())->toThrow(QueryException::class, 'billing_item_prices')
