@@ -68,7 +68,7 @@ final readonly class FirstPayment
      * state() with no order. $seen is the mark of the order they have put away: nothing
      * more is told of it.
      *
-     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}|null}
+     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null}|null}
      */
     public function forPage(User $actor, ?string $seen = null): array
     {
@@ -93,10 +93,11 @@ final readonly class FirstPayment
      *  - content is what the transfer must say, null while no transfer can be told of (no receiving account
      *    set, or an order of another gateway);
      *  - invoiced: its e-invoice is asked for or made (none while staff wait for the buyer's details);
-     *  - on_trial: the website is open on the free plan now.
+     *  - on_trial: the website is open on the free plan now;
+     *  - again_after is orderAgainAfter(), null once the plan waits no more.
      * Times are UTC, as CustomerBilling's.
      *
-     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}|null}
+     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null}|null}
      *
      * @throws AuthorizationException without billing.manage on the current website, or with no website context
      */
@@ -113,7 +114,7 @@ final readonly class FirstPayment
     /**
      * What figures() answers for $row; the caller has authorized its reader.
      *
-     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}|null}
+     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null}|null}
      */
     private static function withOrder(?stdClass $row): array
     {
@@ -137,6 +138,7 @@ final readonly class FirstPayment
             'content' => $row->gateway === SelfGateway::KEY ? TransferAccount::read($row->account)?->contentFor($code) : null,
             'invoiced' => (bool) $row->invoiced,
             'on_trial' => (bool) $row->free && $row->site_status === 'active',
+            'again_after' => $row->plan_status === 'pending' ? self::orderAgainAfter($row->plan_made) : null,
         ]];
     }
 
@@ -168,6 +170,30 @@ final readonly class FirstPayment
     public static function givenUp(mixed $planMade): CarbonImmutable
     {
         return CarbonImmutable::parse(Cast::string($planMade))->addDays(ExpireBilling::PENDING_MAX_DAYS);
+    }
+
+    /**
+     * Null while a new order is taken for a first plan made at $planMade, as the database writes it:
+     * ExpireBilling::ORDER_HOURS or more are left to pay it before takenUntil(). Else the moment by which that plan is
+     * surely given up, so that one is taken again, at the latest: a plan whose orders all ran out early is given up
+     * before. ExpireBilling runs every hour, so an hour after givenUp(), or after now when the pass is late. A person is
+     * told «after» its day in Vietnam. Nothing of an order open already: that one is paid until its deadline().
+     */
+    public static function orderAgainAfter(mixed $planMade): ?CarbonImmutable
+    {
+        $now = CarbonImmutable::now();
+        if ($now->lessThanOrEqualTo(self::takenUntil($planMade)->subHours(ExpireBilling::ORDER_HOURS))) {
+            return null;
+        }
+        $after = self::givenUp($planMade)->addHour();
+
+        return $after->greaterThan($now) ? $after : $now->addHour();
+    }
+
+    /** Whether a first plan's order, $status, still waits within its time to pay: it is to be paid, whatever orderAgainAfter() says. */
+    public static function stillToPay(string $status, mixed $expiresAt, mixed $planMade): bool
+    {
+        return $status === 'open' && self::deadline($expiresAt, $planMade)->greaterThan(CarbonImmutable::now());
     }
 
     private function newest(): ?stdClass

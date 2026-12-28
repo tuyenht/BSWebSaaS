@@ -309,7 +309,7 @@ final class BillingLocks
     {
         $this->enter('checkout');
         $rows = DB::select(<<<'SQL'
-            select id, ulid, code, purpose, status, amount_vnd from billing_checkouts
+            select id, ulid, code, purpose, status, amount_vnd, expires_at from billing_checkouts
             where subscription_id = ? and status in ('open', 'expired')
             order by id
             for update
