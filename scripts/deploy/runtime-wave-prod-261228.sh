@@ -157,7 +157,10 @@ COMMIT;
 SQL
 }
 pgb_ini() { inside 15 "${P}pgbouncer" grep -vE '^[[:space:]]*(#|$)' /etc/pgbouncer/pgbouncer.ini; }   # holds no password
-backends_answer() { [ "$(pgb_query 2>&1 || true)" = 'prepared true' ] && [ "$(vk PING 2>&1 || true)" = PONG ]; }
+backends_answer() { # asked twice: one slow answer on a busy server is no dead one
+    for _ in 1 2; do ! { [ "$(pgb_query 2>&1 || true)" = 'prepared true' ] && [ "$(vk PING 2>&1 || true)" = PONG ]; } || return 0; done
+    return 1
+}
 wait_for() { # wait_for <what> <wanted> <command…>: by the clock, for a try that gets no answer takes seconds itself
     local x='' end=$((SECONDS + BACK_WAIT))
     while [ "$SECONDS" -lt "$end" ]; do x=$("${@:3}" 2>&1 || true); [ "$x" != "$2" ] || { echo "OK   $1: $x"; return 0; }; sleep 0.5; done
@@ -244,7 +247,8 @@ put_backends() { # put_backends <PgBouncer image id> <Valkey image id>; Horizon 
     runs pgbouncer "$1" || up -t 2 pgbouncer
     wait_for "PgBouncer, truy vấn thật có chuẩn bị sẵn" 'prepared true' pgb_query
     if ! runs valkey "$2"; then
-        k=$(dbsize) || k=0   # 0: an earlier run was cut off here, with nothing left to count
+        k=$(dbsize) || { sleep 1; k=$(dbsize); } || k=0   # 0: an earlier run was cut off here, with nothing left to count
+        [ "$k" != 0 ] || echo "LƯU Ý không đếm được số khóa của Valkey trước khi đổi: lần này không so được dữ liệu trước và sau"
         up -t 60 valkey
         wait_for Valkey PONG vk PING
         n=$(dbsize)
