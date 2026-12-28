@@ -70,7 +70,8 @@ final readonly class ExpireBilling
      * How many days a website's first plan may wait for its payment at most, however often it is ordered
      * again: twice one order's whole life (OpenCheckout::OPEN_DAYS to pay + LATE_DAYS for a late transfer),
      * so a customer may order again once, and no website stays out of the limit longer. The last CONFIRM_DAYS
-     * of them take no money and no new order (FirstPayment::takenUntil): staff confirm what came before.
+     * of them take no money (FirstPayment::takenUntil): staff confirm what came before. The last new order is
+     * taken ORDER_HOURS before those begin.
      */
     public const int PENDING_MAX_DAYS = 2 * (OpenCheckout::OPEN_DAYS + self::LATE_DAYS);
 
@@ -88,6 +89,12 @@ final readonly class ExpireBilling
      * included. Within PENDING_MAX_DAYS.
      */
     public const int CONFIRM_DAYS = 3;
+
+    /**
+     * The least time to pay a new order of a first plan is opened with, in hours: with less left before its plan
+     * takes no money any more, none is opened (FirstPayment::orderAgainAfter). One open already is not cut short.
+     */
+    public const int ORDER_HOURS = 24;
 
     /**
      * The checkouts changeCheckouts() ends, once their time to pay ended LATE_DAYS days ago: a plan change's, and

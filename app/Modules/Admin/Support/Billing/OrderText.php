@@ -45,12 +45,36 @@ final class OrderText
         return $at->equalTo($at->endOfDay());
     }
 
-    /** That money sent until $lateUntil is being checked: before the day after it, or by the hour when that day does not count whole. */
-    public static function checking(CarbonImmutable $lateUntil): string
+    /**
+     * That an order takes only money sent already, until $lateUntil: whoever sent none is led to a new order while one is
+     * taken ($orders), and else told not to pay this one and, with $againAfter, after which day a new one is taken.
+     */
+    public static function late(CarbonImmutable $lateUntil, bool $orders, ?CarbonImmutable $againAfter): string
+    {
+        return Cast::string(__(self::lateKey($lateUntil, $orders), ['time' => self::time($lateUntil), 'date' => self::day($lateUntil)])).self::again($againAfter);
+    }
+
+    /** The text of late() without that day (:date, :time). */
+    public static function lateKey(CarbonImmutable $lateUntil, bool $orders): string
+    {
+        return ($orders ? 'admin.bl.late_text' : 'admin.nw.late_sent').(self::wholeDay($lateUntil) ? '' : '_hour');
+    }
+
+    /**
+     * That money sent until $lateUntil is being checked: before the day after it, or by the hour when that day does not
+     * count whole. With $againAfter, no new order is taken now: after which day one is.
+     */
+    public static function checking(CarbonImmutable $lateUntil, ?CarbonImmutable $againAfter = null): string
     {
         return Cast::string(self::wholeDay($lateUntil)
             ? __('admin.bl.checking_text', ['date' => self::day($lateUntil->addDay())])
-            : __('admin.bl.checking_text_hour', ['time' => self::time($lateUntil), 'date' => self::day($lateUntil)]));
+            : __('admin.bl.checking_text_hour', ['time' => self::time($lateUntil), 'date' => self::day($lateUntil)]))
+            .self::again($againAfter);
+    }
+
+    private static function again(?CarbonImmutable $after): string
+    {
+        return $after === null ? '' : ' '.Cast::string(__('admin.bl.checking_again', ['date' => self::day($after)]));
     }
 
     /** A VAT rate from its basis points: 1000 is «10», 850 is «8,5». */

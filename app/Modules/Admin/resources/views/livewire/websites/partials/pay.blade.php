@@ -3,7 +3,6 @@
     use App\Modules\Admin\Support\Billing\OrderText;
     $day = OrderText::day($due->expiresAt);
     $late = $due->lateUntil;
-    $lateKey = ($due->renewable ? 'admin.bl.late_text' : 'admin.nw.late_sent').($late === null || OrderText::wholeDay($late) ? '' : '_hour');
 @endphp
 @if ($asks)
     @include('admin::livewire.websites.partials.ask', ['every' => 30000])
@@ -17,7 +16,7 @@
     <x-bs-admin::alert color="warning" icon="ri-mail-send" role="status" data-nw-services-unsent>{{ __('admin.nw.svc_unsent') }} @if ($contact !== '')<a href="{{ $contact }}" class="font-semibold underline">{{ __('admin.nw.contact') }}</a>@endif</x-bs-admin::alert>
 @endif
 @if ($refused)
-    <x-bs-admin::alert color="warning" icon="ri-time" role="status" data-nw-notice tabindex="-1"><b>{{ __('admin.nw.no_order') }}</b> {{ $asks ? __('provisioning.paid_website.waiting') : __('admin.nw.unpaid_first', ['name' => $due->name]) }}</x-bs-admin::alert>
+    <x-bs-admin::alert color="warning" icon="ri-time" role="status" data-nw-notice tabindex="-1"><b>{{ __($trialRefused ? 'admin.nw.not_made' : 'admin.nw.no_order') }}</b> {{ $asks ? __('provisioning.paid_website.waiting') : __('admin.nw.unpaid_first', ['name' => $due->name]) }}</x-bs-admin::alert>
 @elseif (! $made && $asks)
     <x-bs-admin::alert color="info" icon="ri-time" role="status" data-nw-found>{{ __('admin.nw.found') }}</x-bs-admin::alert>
 @endif
@@ -27,9 +26,9 @@
         <h2 class="{{ $h2 }}" tabindex="-1" data-nw-focus>{{ __($asks ? ($made ? 'admin.nw.made' : 'admin.nw.waits') : 'admin.nw.unpaid', ['name' => $due->name]) }}</h2>
         @if (! $asks)
             @if ($standing === 'late' && $late !== null)
-                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $day]) }}</b> {{ __($lateKey, ['time' => OrderText::time($late), 'date' => OrderText::day($late)]) }}</x-bs-admin::alert>
+                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $day]) }}</b> {{ OrderText::late($late, $due->renewable, $due->againAfter) }}</x-bs-admin::alert>
             @elseif ($standing === 'checking' && $late !== null)
-                <x-bs-admin::alert color="info" icon="ri-search-eye" role="status"><b>{{ __('admin.bl.late', ['date' => $day]) }}</b> {{ OrderText::checking($late) }}</x-bs-admin::alert>
+                <x-bs-admin::alert color="info" icon="ri-search-eye" role="status"><b>{{ __('admin.bl.late', ['date' => $day]) }}</b> {{ OrderText::checking($late, $due->againAfter) }}</x-bs-admin::alert>
             @else
                 <x-bs-admin::alert color="info" icon="ri-close-circle" role="status"><b>{{ __('admin.bl.over_expired') }}</b> {{ __('admin.bl.over_text') }}</x-bs-admin::alert>
             @endif
