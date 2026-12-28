@@ -33,8 +33,8 @@ set -Eeuo pipefail
 PR=1632
 # Known only once the image is built: `docker image inspect -f '{{.Id}}'`, and the first line of `frankenphp version` in it.
 # While one is empty this script does nothing at all.
-CANDIDATE=
-FP_LINE_NEW=
+CANDIDATE=sha256:926f2ea239bbedea2536ebc9c9de2589d49b8e6f71e6e7b9b1e9b243a7a40242
+FP_LINE_NEW='FrankenPHP v1.14.3 PHP 8.5.14 Caddy v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE='
 CANDIDATE_TAG=bsweb/app:wave261228-candidate
 OLD_IMAGE=sha256:5f291d7e7708fa8e3f2b8b7e253a4d7d8af1c6f121a17fd390b05054825518c9   # bsweb/app:prod since 01/12
 FP_LINE_OLD='FrankenPHP v1.13.6 PHP 8.5.13 Caddy v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE='
