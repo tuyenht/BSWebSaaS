@@ -88,7 +88,7 @@ final readonly class CategoryContent
             [$shown, $shownBindings] = $this->hidden->postsSql();
             // one category of the branch at a time, up to its first post: as a plain join the planner reads every
             // filing of the website again for each category
-            $any[] = "(taxonomies.path <@ (select top.path from taxonomies top where top.id = ?) and exists (select 1 from taxonomies below
+            $any[] = "(taxonomies.path <@ (select top.path from taxonomies top where top.site_id = taxonomies.site_id and top.id = ?) and exists (select 1 from taxonomies below
                 where below.site_id = taxonomies.site_id and below.path <@ taxonomies.path and (below.id = taxonomies.id or {$branch})
                     and cardinality(array(select 1 from entry_taxonomies et
                         join entries e on e.site_id = et.site_id and e.id = et.entry_id and e.type = 'post' and e.status = 'published' and e.deleted_at is null
@@ -101,30 +101,25 @@ final readonly class CategoryContent
     }
 
     /**
-     * Whether the category's list shows its whole branch: a card layout, its own or, where it follows the category
-     * above, the nearest one above that fits it (CategoryTemplates::list(), as a condition on the row).
+     * Whether the category's list shows its whole branch: a card layout, its own or the one above it that it follows
+     * (CategoryTemplates::list(), as a condition on the row). One step up is enough: a category on the lowest level
+     * (TaxonomyRules::MAX_DEPTH, 3) has no branch but itself, and the one above a second level is at the top.
      *
      * @return array{0: literal-string, 1: list<string>}
      */
     private function listsBranch(): array
     {
-        $kinds = [];
+        $cards = [];
         foreach ([TemplateCatalog::KIND_PRODUCT, TemplateCatalog::KIND_POST] as $kind) {
-            $fits = TemplateCatalog::names(TemplateCatalog::ROLE_LIST, $kind);
-            $kinds[] = [self::names($fits), self::names(array_values(array_filter($fits, static fn (string $name): bool => TemplateCatalog::cards($name) !== null)))];
+            $names = array_filter(TemplateCatalog::names(TemplateCatalog::ROLE_LIST, $kind), static fn (string $name): bool => TemplateCatalog::cards($name) !== null);
+            $cards[] = '{'.implode(',', $names).'}';
         }
-        $of = "case when taxonomies.vocabulary = 'product_cat' then ?::text[] else ?::text[] end";
 
         return [
-            "coalesce(case when taxonomies.list_template = ? then (select coalesce(
-                    case when up1.list_template = any({$of}) then up1.list_template end,
-                    case when up2.list_template = any({$of}) then up2.list_template end,
-                    case when up3.list_template = any({$of}) then up3.list_template end)
-                from taxonomies up1 left join taxonomies up2 on up2.site_id = up1.site_id and up2.id = up1.parent_id
-                    left join taxonomies up3 on up3.site_id = up2.site_id and up3.id = up2.parent_id
-                where up1.site_id = taxonomies.site_id and up1.id = taxonomies.parent_id)
-                else taxonomies.list_template end = any({$of}), false)",
-            [TemplateCatalog::PARENT, $kinds[0][0], $kinds[1][0], $kinds[0][0], $kinds[1][0], $kinds[0][0], $kinds[1][0], $kinds[0][1], $kinds[1][1]],
+            "coalesce(case when taxonomies.list_template = ?
+                then (select up.list_template from taxonomies up where up.site_id = taxonomies.site_id and up.id = taxonomies.parent_id)
+                else taxonomies.list_template end = any(case when taxonomies.vocabulary = 'product_cat' then ?::text[] else ?::text[] end), false)",
+            [TemplateCatalog::PARENT, ...$cards],
         ];
     }
 
@@ -132,11 +127,5 @@ final readonly class CategoryContent
     private static function ids(array $ids): string
     {
         return '{'.implode(',', $ids).'}';
-    }
-
-    /** @param  list<string>  $names  names of layouts: letters and hyphens */
-    private static function names(array $names): string
-    {
-        return '{'.implode(',', $names).'}';
     }
 }

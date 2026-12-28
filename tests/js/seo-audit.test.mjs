@@ -2,7 +2,7 @@
 // `node --test tests/js/seo-audit.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { entryFilePaths, listedItems, staysBehindFile, firstImageLazy, hreflangIssues, mixedContent, pageFacts, placeholderHits, sitemapIssues, validHreflang } from '../../scripts/storefront/seo-audit.mjs';
+import { entryFilePaths, fewLinksTo, linkedPages, listedItems, losesQuery, mainWords, staysBehindFile, firstImageLazy, hreflangIssues, mixedContent, pageFacts, placeholderHits, sitemapIssues, validHreflang } from '../../scripts/storefront/seo-audit.mjs';
 
 const page = (url, alternates, canonical = url) => ({ url, canonical, alternates: alternates.map(([lang, href]) => ({ lang, href })) });
 const A = 'https://x.test/';
@@ -141,4 +141,28 @@ test('a list page names its members; one with none counts 0, any other page is n
     assert.equal(listedItems(page([crumbs, { '@type': 'WebPage' }])), null);
     assert.equal(listedItems('<script type="application/ld+json">{broken</script>'), null);
     assert.equal(listedItems('<p>no data</p>'), null);
+});
+
+test('the words of a page are the ones in its main part', () => {
+    assert.equal(mainWords('<body><header>Trang chủ</header><main><h1>Đồ gá &amp; khuôn</h1><p>Chưa có bài viết.</p><script>var a = 1;</script></main><footer>Liên hệ</footer></body>'), 7);
+    assert.equal(mainWords('<body><p>no main</p></body>'), 0);
+});
+
+test('a page few others link to is named', () => {
+    const links = linkedPages('<a href="/tin?x=1#a">Tin</a><a href="https://x.test/tin">Tin</a><a href="https://y.test/khac">Khác</a><a href="/">Trang chủ</a><a href="mailto:a@x.test">Thư</a><a href="//">hỏng</a>', A);
+    assert.deepEqual(links, ['/tin']);
+    const pages = ['', 'a', 'b', 'c', 'tin'].map((path) => ({ url: A + path, links: path === 'tin' ? [] : links }));
+    pages[1].links = ['/tin', '/b'];
+    assert.deepEqual(fewLinksTo(pages), ['/', '/a', '/b', '/c']);
+    assert.deepEqual(fewLinksTo(pages, 1), ['/', '/a', '/c']);
+});
+
+test('a redirect keeps the query of the address, or it is named', () => {
+    const at = 'https://x.test/vi/tin?utm_source=zalo';
+    for (const [status, location] of [[301, '/tin?utm_source=zalo'], [301, 'https://y.test/tin'], [200, null], [404, null], [301, null]]) {
+        assert.equal(losesQuery(status, location, at, 'utm_source'), false, `${status} ${location}`);
+    }
+    for (const location of ['/tin', 'https://x.test/tin?page=2']) {
+        assert.equal(losesQuery(301, location, at, 'utm_source'), true, location);
+    }
 });

@@ -2,14 +2,17 @@
 
 declare(strict_types=1);
 
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
-use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\ContentSectionCategory;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\StorefrontCards;
@@ -50,11 +53,16 @@ function ecOnSite(int $site, Closure $work): mixed
     return app(Tenancy::class)->enter($site, $work);
 }
 
-/** A post published in $category as an editor's save publishes it, counted. */
+/** A post published in $category. */
 function ecPost(Taxonomy $category, string $slug): void
 {
-    $post = StorefrontCards::post($category, 'Bài '.$slug, $slug);
-    app(CategoryPublicCounts::class)->track('entry_taxonomies', [$post->id], fn () => null);
+    StorefrontCards::post($category, 'Bài '.$slug, $slug);
+}
+
+/** A product published in $category with Vietnamese words alone. */
+function ecProduct(Taxonomy $category): Product
+{
+    return StorefrontCards::product('Đồ gá A', 'do-ga-a', $category);
 }
 
 beforeEach(function (): void {
@@ -149,18 +157,60 @@ it('goes by what the list shows: a list of titles its own items, a card layout t
     'follows a layout the theme has not' => ['gone', '@parent', false],
 ]);
 
+it('lists the products that have words in the language, and offers the category by them', function (?string $template): void {
+    ecOnSite($this->site, function () use ($template): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['enabled' => true, 'is_public' => true]);
+        $shop = StorefrontCards::category('Sản phẩm', 'san-pham', null, $template, vocabulary: 'product_cat');
+        StorefrontCards::catalog($shop);
+        $branch = StorefrontCards::category('Đồ gá', 'do-ga', $shop, $template === null ? null : '@parent', vocabulary: 'product_cat');
+        foreach (['san-pham' => $shop, 'do-ga' => $branch] as $slug => $category) {
+            $category->translations()->create(['locale' => 'en', 'name' => 'Section '.$slug, 'slug' => $slug]);
+            SiteRoute::query()->create(['locale' => 'en', 'path' => '/'.$slug, 'taxonomy_id' => $category->id]);
+        }
+        ecProduct($branch);
+    });
+    $english = fn (string $path): array => ecOffered($path, llms: '/en/llms.txt');
+
+    expect(ecOffered('/san-pham'))->toBe(ecAll(true))->and(ecOffered('/do-ga'))->toBe(ecAll(true))
+        ->and($english('/en/san-pham'))->toBe(ecAll(false))->and($english('/en/do-ga'))->toBe(ecAll(false));
+
+    ecOnSite($this->site, fn () => Product::query()->firstOrFail()->translations()->create(['locale' => 'en', 'name' => 'Jig A', 'slug' => 'jig-a']));
+    expect($english('/en/san-pham'))->toBe(ecAll(true))->and($english('/en/do-ga'))->toBe(ecAll(true));
+})->with(['titles' => [null], 'cards' => ['grid-product']]);
+
+it('keeps offering a category whose products are all sold out and hidden for a while', function (): void {
+    ecOnSite($this->site, function (): void {
+        $shop = StorefrontCards::category('Sản phẩm', 'san-pham', null, 'grid-product', vocabulary: 'product_cat');
+        StorefrontCards::catalog($shop);
+        ecProduct($shop)->update(['stock' => 0]);
+        foreach (['mode' => ['value' => CatalogMode::COMMERCE], CatalogMode::DISPLAY => ['out_of_stock' => CatalogMode::OUT_HIDE]] as $key => $value) {
+            SiteSetting::query()->updateOrCreate(['group_name' => CatalogMode::GROUP, 'key' => $key], ['value' => $value]);
+        }
+    });
+
+    expect(ecOffered('/san-pham'))->toBe(ecAll(true));
+});
+
 it('offers the official documents by the ones their pages list', function (): void {
     DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => $this->site, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
-    [$laws, $circulars] = ecOnSite($this->site, function (): array {
+    [$circulars, $forms] = ecOnSite($this->site, function (): array {
         $laws = StorefrontCards::category('Văn bản', 'van-ban');
-        ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $laws->id]);
+        $section = ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $laws->id]);
+        // one the section covers beside its own category, not below it
+        $forms = StorefrontCards::category('Biểu mẫu', 'bieu-mau');
+        ContentSectionCategory::query()->create(['content_section_id' => $section->id, 'taxonomy_id' => $forms->id]);
 
-        return [$laws, StorefrontCards::category('Thông tư', 'thong-tu', $laws)];
+        return [StorefrontCards::category('Thông tư', 'thong-tu', $laws), $forms];
     });
-    expect(ecOffered('/van-ban'))->toBe(ecAll(false))->and(ecOffered('/thong-tu'))->toBe(ecAll(false));
+    foreach (['/van-ban', '/thong-tu', '/bieu-mau'] as $path) {
+        expect(ecOffered($path))->toBe(ecAll(false));
+    }
+
+    ecOnSite($this->site, fn () => ecPost($forms, 'mau-1'));
+    expect(ecOffered('/van-ban'))->toBe(ecAll(true))->and(ecOffered('/bieu-mau'))->toBe(ecAll(true))->and(ecOffered('/thong-tu'))->toBe(ecAll(false));
 
     ecOnSite($this->site, fn () => ecPost($circulars, 'thong-tu-1'));
-    expect(ecOffered('/van-ban'))->toBe(ecAll(true))->and(ecOffered('/thong-tu'))->toBe(ecAll(true));
+    expect(ecOffered('/thong-tu'))->toBe(ecAll(true));
 });
 
 it('knows no other website’s items', function (): void {

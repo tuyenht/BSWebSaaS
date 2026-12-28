@@ -234,6 +234,49 @@ export const listedItems = (html) => {
     return items;
 };
 
+// A list page's own words, its heading and introduction included; under THIN_LIST it says next to nothing.
+export const THIN_LIST = 40;
+export const mainWords = (html) => {
+    const at = html.search(/<main[\s>]/i);
+    const end = html.search(/<\/main>/i);
+    return at < 0 ? 0 : visibleText(html.slice(at, end > at ? end : undefined)).split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+};
+
+// The pages of the same site a page links to, itself left out, each once, without what follows ? or #.
+export const linkedPages = (html, url) => {
+    const own = new URL(url);
+    const found = new Set();
+    for (const t of tags(html, 'a')) {
+        if (t.href && URL.canParse(t.href, url)) {
+            const to = new URL(t.href, url);
+            if (to.host === own.host && to.pathname !== own.pathname) {
+                found.add(to.pathname);
+            }
+        }
+    }
+    return [...found];
+};
+
+// pages: [{ url, links }]; the ones fewer than `least` others link to.
+export const fewLinksTo = (pages, least = 3) => {
+    const count = new Map();
+    for (const p of pages) {
+        for (const to of p.links) {
+            count.set(to, (count.get(to) || 0) + 1);
+        }
+    }
+    return pages.map((p) => new URL(p.url).pathname).filter((path) => (count.get(path) || 0) < least);
+};
+
+// Whether a redirect of an address that carries `name` in its query leads on without it (another site is told nothing).
+export const losesQuery = (status, location, url, name) => {
+    if (status < 300 || status >= 400 || !location || !URL.canParse(location, url)) {
+        return false;
+    }
+    const to = new URL(location, url);
+    return to.host === new URL(url).host && !to.searchParams.has(name);
+};
+
 // ---- The audit itself (runs only when this file is started directly) ----
 
 const NODE_ONLY = new Set(['@type', '@id', 'name', 'url']);
@@ -334,7 +377,7 @@ const main = async () => {
         const robots = `${meta('robots')} ${r.headers.get('x-robots-tag') || ''}`;
         const canonical = (tags(head, 'link').find((t) => (t.rel || '').split(/\s+/).includes('canonical')) || {}).href || '';
         const facts = pageFacts(h, url);
-        fetched.push({ url, status: r.status, canonical: facts.canonicalHref, alternates: facts.alternates });
+        fetched.push({ url, status: r.status, canonical: facts.canonicalHref, alternates: facts.alternates, links: linkedPages(h, url) });
         pages.push({
             url: path,
             status: r.status,
@@ -356,6 +399,7 @@ const main = async () => {
             ld,
             ldBroken,
             list: listedItems(h) !== null,
+            words: mainWords(h),
             noindex: /noindex/i.test(robots),
             etag: r.headers.has('etag') || r.headers.has('last-modified'),
         });
@@ -393,6 +437,7 @@ const main = async () => {
         'template text in the visible page ({{, undefined, NaN; code samples in pre/code are skipped)': (p) => p.placeholders.some((n) => n === '{{' || n === 'undefined' || n === 'NaN'),
         'HTML over 2 MB (reported limit: Googlebot reads only the first 2 MB of HTML)': (p) => p.bytes > HTML_LIMIT,
         'first content image is loading="lazy" (hurts LCP)': (p) => p.lazyFirst,
+        'a list page says next to nothing (under 40 words with its items)': (p) => p.list && p.words < THIN_LIST,
         'title over 60 characters (may be cut in results; Google sets no hard limit)': (p) => p.titleLong,
     };
     const failures = [];
@@ -511,6 +556,25 @@ const main = async () => {
         }
     }
     site(failures, 'a list page past the last item answers 200 with nothing on it (must be 404)', endless);
+
+    const known = fetched.filter((p) => p.status === 200);
+    if (known.length > 3) {
+        site(warnings, 'fewer than 3 other pages of the sitemap link to the page', fewLinksTo(known));
+    }
+
+    // An advert's link keeps saying where the visitor came from when the address is redirected.
+    const plain = ok.find((p) => p.url !== '/' && p.lang && !p.url.toLowerCase().startsWith(`/${p.lang.toLowerCase()}/`));
+    if (plain) {
+        const path = `/${plain.lang.toLowerCase()}${plain.url}?utm_source=seo-audit`;
+        try {
+            const r = await get(origin + path);
+            if (losesQuery(r.status, r.headers.get('location'), origin + path, 'utm_source')) {
+                site(warnings, 'a redirect drops what the address asked (utm_source is lost)', [path]);
+            }
+        } catch (e) {
+            warnings.push({ rule: 'an address behind its language\'s code could not be fetched', pages: 1, sample: [`${path}: ${e.message}`] });
+        }
+    }
 
     const types = {};
     for (const p of ok) {

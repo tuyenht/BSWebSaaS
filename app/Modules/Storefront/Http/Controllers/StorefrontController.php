@@ -79,7 +79,7 @@ final readonly class StorefrontController
     /** The request attribute that carries the resolved language to the plain 404 view. */
     public const string NOT_FOUND_LOCALE = 'storefront.not_found_locale';
 
-    /** A list's own place: on the address of an older website these counted another list's pages. */
+    /** A list's own place: on an old address these counted the pages of a list that is not the one there now. */
     private const array LIST_POSITION = ['page', 'sau'];
 
     public function __construct(
@@ -139,7 +139,7 @@ final readonly class StorefrontController
         app()->setLocale($locale);
 
         if ($dotted) {
-            $followed = $this->follow($request, $this->resolver->redirect($locale, $path), $locale, self::LIST_POSITION);
+            $followed = $this->follow($request, $this->resolver->redirect($locale, $path), $locale);
             if ($followed !== null) {
                 return $followed;
             }
@@ -347,12 +347,10 @@ final readonly class StorefrontController
      * (`//host`, `/\\host`, a row under a sign-in or /admin address, an outside address with the
      * switch off) is ignored: the request goes on as if there were no row. So is a row that leads to its
      * own old address, the default language's code or the server's file in front of it or not: it would open that address again.
-     * A path on this site is given what the visitor's address asked (RawQuery::carriedTo) without the keys of
-     * $except; another website is told nothing of it.
-     *
-     * @param  list<string>  $except
+     * A path on this site is given what the visitor's address asked (RawQuery::carriedTo), but for the place in a
+     * list: the new list may be shorter, and a page past its end is missing. Another website is told nothing.
      */
-    private function follow(Request $request, ?Redirect $redirect, string $locale, array $except = []): ?Response
+    private function follow(Request $request, ?Redirect $redirect, string $locale): ?Response
     {
         if (! $redirect instanceof Redirect || ! $this->redirectRules->follows($redirect)) {
             return null;
@@ -363,7 +361,7 @@ final readonly class StorefrontController
                 return null;
             }
 
-            return redirect()->to(RawQuery::carriedTo($request, $this->paths->publicUrl($redirect->to_path, $locale), $except), $redirect->status_code);
+            return redirect()->to(RawQuery::carriedTo($request, $this->paths->publicUrl($redirect->to_path, $locale), self::LIST_POSITION), $redirect->status_code);
         }
 
         return redirect()->away($redirect->to_path, $redirect->status_code);
@@ -631,6 +629,8 @@ final readonly class StorefrontController
 
         $query = app(CatalogMode::class)->listed(Product::query())
             ->where('status', 'published')
+            // one without words in this language has no page here: it is no row of the list, nor of its page numbers
+            ->whereHas('translations', fn (Builder $words) => $words->where('locale', $locale))
             ->with($cards ? ['translations', 'taxonomies.translations', 'images.media'] : ['translations', 'taxonomies']);
         if ($filtered) {
             $ids = $cards ? $this->lists->subtree($taxonomy) : [$taxonomy->id];

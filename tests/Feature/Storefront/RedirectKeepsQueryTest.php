@@ -43,6 +43,7 @@ it('hands on what the visitor’s address asked', function (string $asked, strin
     rkqAsk('http://mot.platform.test'.$asked)->assertStatus($code)->assertHeader('Location', 'http://mot.platform.test'.$target);
 })->with([
     'a moved page' => ['/bai-cu?utm_source=zalo&gclid=abc', '/bai-moi?utm_source=zalo&gclid=abc', 301],
+    'a list, without the page of the old one' => ['/bai-cu?page=5&sau=01ABC&utm_source=zalo', '/bai-moi?utm_source=zalo', 301],
     'nothing asked' => ['/bai-cu', '/bai-moi', 301],
     'a new address that asks something itself' => ['/loc-cu?loai=nhom&utm_source=zalo', '/loc?loai=thep&utm_source=zalo#bang', 301],
     'a redirect for a while' => ['/tam?fbclid=x', '/lien-he?fbclid=x', 302],
