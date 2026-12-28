@@ -268,6 +268,13 @@ export const fewLinksTo = (pages, least = 3) => {
     return pages.map((p) => new URL(p.url).pathname).filter((path) => (count.get(path) || 0) < least);
 };
 
+// The page of the default language, spelled behind that language's code, with a query to carry; '' when none is known.
+// pages: [{ url: path, lang }]; a page already under its language's code, its home too, is of another language.
+export const codedAddress = (pages) => {
+    const p = pages.find((page) => page.url !== '/' && page.lang && !`${page.url}/`.toLowerCase().startsWith(`/${page.lang.toLowerCase()}/`));
+    return p ? `/${p.lang.toLowerCase()}${p.url}?utm_source=seo-audit` : '';
+};
+
 // Whether a redirect of an address that carries `name` in its query leads on without it (another site is told nothing).
 export const losesQuery = (status, location, url, name) => {
     if (status < 300 || status >= 400 || !location || !URL.canParse(location, url)) {
@@ -563,9 +570,8 @@ const main = async () => {
     }
 
     // An advert's link keeps saying where the visitor came from when the address is redirected.
-    const plain = ok.find((p) => p.url !== '/' && p.lang && !p.url.toLowerCase().startsWith(`/${p.lang.toLowerCase()}/`));
-    if (plain) {
-        const path = `/${plain.lang.toLowerCase()}${plain.url}?utm_source=seo-audit`;
+    const path = codedAddress(ok);
+    if (path) {
         try {
             const r = await get(origin + path);
             if (losesQuery(r.status, r.headers.get('location'), origin + path, 'utm_source')) {

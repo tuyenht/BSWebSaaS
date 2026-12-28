@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
@@ -23,14 +24,15 @@ use Tests\Fixtures\StorefrontCards;
  */
 
 /** @return array{page: bool, sitemap: bool, llms: bool} whether each of the three offers the category's address */
-function ecOffered(string $path, string $host = 'mau.platform.test', string $llms = '/llms.txt'): array
+function ecOffered(string $path, string $host = 'mau.platform.test', string $llms = '/llms.txt', ?Closure $before = null): array
 {
-    $ask = function (string $address) use ($host): string {
+    $ask = function (string $address) use ($host, $before): string {
         app()->forgetScopedInstances();
         foreach (app('router')->getRoutes() as $route) {
             $route->flushController();
         }
         Cache::flush();
+        $before === null || $before();
 
         return (string) test()->withoutExceptionHandling()->get('http://'.$host.$address)->assertOk()->getContent();
     };
@@ -157,7 +159,7 @@ it('goes by what the list shows: a list of titles its own items, a card layout t
     'follows a layout the theme has not' => ['gone', '@parent', false],
 ]);
 
-it('lists the products that have words in the language, and offers the category by them', function (?string $template): void {
+it('lists the products that have words in the language, and offers the category by them', function (?string $template, bool $few): void {
     ecOnSite($this->site, function () use ($template): void {
         SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['enabled' => true, 'is_public' => true]);
         $shop = StorefrontCards::category('Sản phẩm', 'san-pham', null, $template, vocabulary: 'product_cat');
@@ -169,14 +171,19 @@ it('lists the products that have words in the language, and offers the category 
         }
         ecProduct($branch);
     });
-    $english = fn (string $path): array => ecOffered($path, llms: '/en/llms.txt');
+    // both ways of reading a language (ProductsInLanguage): its few words first, or the products in their order
+    $english = fn (string $path): array => ecOffered($path, llms: '/en/llms.txt', before: fn () => ecOnSite($this->site, fn () => app(ProductsInLanguage::class)->learn('en', $few)));
 
     expect(ecOffered('/san-pham'))->toBe(ecAll(true))->and(ecOffered('/do-ga'))->toBe(ecAll(true))
         ->and($english('/en/san-pham'))->toBe(ecAll(false))->and($english('/en/do-ga'))->toBe(ecAll(false));
 
     ecOnSite($this->site, fn () => Product::query()->firstOrFail()->translations()->create(['locale' => 'en', 'name' => 'Jig A', 'slug' => 'jig-a']));
     expect($english('/en/san-pham'))->toBe(ecAll(true))->and($english('/en/do-ga'))->toBe(ecAll(true));
-})->with(['titles' => [null], 'cards' => ['grid-product']]);
+})->with([
+    'titles' => [null, false],
+    'cards' => ['grid-product', false],
+    'cards, few words' => ['grid-product', true],
+]);
 
 it('keeps offering a category whose products are all sold out and hidden for a while', function (): void {
     ecOnSite($this->site, function (): void {

@@ -18,7 +18,7 @@ use App\Modules\Theme\Rendering\TemplateCatalog;
  *
  * The items are the kept totals (CategoryPublicCounts), so none is counted here: the category's own for a list
  * of titles, its whole branch for a card layout, for the catalog root (which lists every product) and in the
- * «Văn bản» section. The site's default blocks do not count: every category shows the same ones.
+ * «Văn bản» section. Products sold out and hidden for a while still count. The site's default blocks do not count: every category shows the same ones.
  *
  * While a website has no published product the branch of its products section lists posts, which the kept totals
  * do not hold: only then the posts of that branch are looked for, up to the first one.

@@ -2,7 +2,7 @@
 // `node --test tests/js/seo-audit.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { entryFilePaths, fewLinksTo, linkedPages, listedItems, losesQuery, mainWords, staysBehindFile, firstImageLazy, hreflangIssues, mixedContent, pageFacts, placeholderHits, sitemapIssues, validHreflang } from '../../scripts/storefront/seo-audit.mjs';
+import { codedAddress, entryFilePaths, fewLinksTo, linkedPages, listedItems, losesQuery, mainWords, staysBehindFile, firstImageLazy, hreflangIssues, mixedContent, pageFacts, placeholderHits, sitemapIssues, validHreflang } from '../../scripts/storefront/seo-audit.mjs';
 
 const page = (url, alternates, canonical = url) => ({ url, canonical, alternates: alternates.map(([lang, href]) => ({ lang, href })) });
 const A = 'https://x.test/';
@@ -155,6 +155,12 @@ test('a page few others link to is named', () => {
     pages[1].links = ['/tin', '/b'];
     assert.deepEqual(fewLinksTo(pages), ['/', '/a', '/b', '/c']);
     assert.deepEqual(fewLinksTo(pages, 1), ['/', '/a', '/c']);
+});
+
+test('the redirect is tried on a page of the default language, never on another language\'s home', () => {
+    const pages = [{ url: '/', lang: 'vi' }, { url: '/en', lang: 'en' }, { url: '/en/news', lang: 'en' }, { url: '/tin', lang: 'vi' }];
+    assert.equal(codedAddress(pages), '/vi/tin?utm_source=seo-audit');
+    assert.equal(codedAddress(pages.slice(0, 3)), '');
 });
 
 test('a redirect keeps the query of the address, or it is named', () => {

@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Http\Controllers;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductIndexLink;
+use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
@@ -630,7 +631,7 @@ final readonly class StorefrontController
         $query = app(CatalogMode::class)->listed(Product::query())
             ->where('status', 'published')
             // one without words in this language has no page here: it is no row of the list, nor of its page numbers
-            ->whereHas('translations', fn (Builder $words) => $words->where('locale', $locale))
+            ->tap(fn (Builder $products) => app(ProductsInLanguage::class)->worded($products, $locale))
             ->with($cards ? ['translations', 'taxonomies.translations', 'images.media'] : ['translations', 'taxonomies']);
         if ($filtered) {
             $ids = $cards ? $this->lists->subtree($taxonomy) : [$taxonomy->id];
