@@ -46,9 +46,15 @@ final class OrderText
     }
 
     /**
-     * The text (:date, :time) of an order that takes only money sent already, until $lateUntil: whoever sent none is led
-     * to a new order while one is taken ($orders), and else told only not to pay this one.
+     * That an order takes only money sent already, until $lateUntil: whoever sent none is led to a new order while one is
+     * taken ($orders), and else told not to pay this one and, with $againAfter, after which day a new one is taken.
      */
+    public static function late(CarbonImmutable $lateUntil, bool $orders, ?CarbonImmutable $againAfter): string
+    {
+        return Cast::string(__(self::lateKey($lateUntil, $orders), ['time' => self::time($lateUntil), 'date' => self::day($lateUntil)])).self::again($againAfter);
+    }
+
+    /** The text of late() without that day (:date, :time). */
     public static function lateKey(CarbonImmutable $lateUntil, bool $orders): string
     {
         return ($orders ? 'admin.bl.late_text' : 'admin.nw.late_sent').(self::wholeDay($lateUntil) ? '' : '_hour');
@@ -63,7 +69,12 @@ final class OrderText
         return Cast::string(self::wholeDay($lateUntil)
             ? __('admin.bl.checking_text', ['date' => self::day($lateUntil->addDay())])
             : __('admin.bl.checking_text_hour', ['time' => self::time($lateUntil), 'date' => self::day($lateUntil)]))
-            .($againAfter === null ? '' : ' '.Cast::string(__('admin.bl.checking_again', ['date' => self::day($againAfter)])));
+            .self::again($againAfter);
+    }
+
+    private static function again(?CarbonImmutable $after): string
+    {
+        return $after === null ? '' : ' '.Cast::string(__('admin.bl.checking_again', ['date' => self::day($after)]));
     }
 
     /** A VAT rate from its basis points: 1000 is «10», 850 is «8,5». */

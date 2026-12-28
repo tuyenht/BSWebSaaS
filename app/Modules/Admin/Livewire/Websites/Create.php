@@ -1425,7 +1425,7 @@ final class Create extends Component
             PaidWebsiteRefused::RUNNING => ['warning', 'ri-time', 'not_made', 'press'],
             // past the limit, only a trial has a website that is there already
             PaidWebsiteRefused::BUYER, PaidWebsiteRefused::OVER_LIMIT => ['warning', 'ri-information', $this->refusal === PaidWebsiteRefused::OVER_LIMIT && $this->website !== '' ? 'free_refused' : 'not_made', null],
-            PaidWebsiteRefused::WAITING => ['warning', 'ri-time', 'no_order', null],
+            PaidWebsiteRefused::WAITING => ['warning', 'ri-time', $this->trialRefused ? 'not_made' : 'no_order', null],
             PaidWebsiteRefused::TOTAL_CHANGED => ['warning', 'ri-price-tag-3', 'price_changed', null],
             PaidWebsiteRefused::PLAN_NOT_ON_SALE => ['warning', 'ri-price-tag-3', $this->trialRefused ? 'free_refused' : 'cannot_buy', null],
             PaidWebsiteRefused::COMPOSITION => ['warning', 'ri-price-tag-3', 'cannot_buy', null],

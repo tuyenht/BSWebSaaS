@@ -639,6 +639,23 @@ it('says that the money of another website of the customer is being checked, not
     'the pass that gives it up late' => [3 * 24 * 60 + 300, true],
 ]);
 
+it('takes a new order after the day told, once the pass of that hour has run', function (): void {
+    $staff = ocStaff();
+    [$subscription, $first] = ocExpiredFirstPlan();
+    $order = fn (): string => app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN)->ulid;
+
+    ocMadeAgo($subscription, ExpireBilling::PENDING_MAX_DAYS * 24 * 60 - 10);
+    app(ExpireBilling::class)->pendingSubscriptions();
+    expect(ocRefusal($order))->toBe(CheckoutRefused::FIRST_PLAN_ENDING);
+
+    ocMadeAgo($subscription, ExpireBilling::PENDING_MAX_DAYS * 24 * 60 + 60);
+    expect(app(ExpireBilling::class)->pendingSubscriptions())->toBe(1);
+    $new = $order();
+    expect(DB::table('billing_checkouts')->where('ulid', $new)->value('status'))->toBe('open')
+        ->and(DB::table('subscriptions')->where('id', $subscription)->value('status'))->toBe('expired')
+        ->and($new)->not->toBe($first);
+});
+
 it('expires a first plan ordered again and again once it is PENDING_MAX_DAYS old, so a website never stays out of the limit', function (bool $over): void {
     $days = ExpireBilling::PENDING_MAX_DAYS - ($over ? 0 : 1);
     $staff = ocStaff();

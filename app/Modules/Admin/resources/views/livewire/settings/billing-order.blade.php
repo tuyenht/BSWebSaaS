@@ -48,7 +48,7 @@
                                 <x-bs-admin::alert color="warning" icon="ri-alarm-warning" role="status"><b>{{ __('admin.bl.today', ['date' => $due]) }}</b> {{ __('admin.bl.today_text', ['time' => OrderText::time($order['expires_at'])]) }}</x-bs-admin::alert>
                                 @break
                             @case ('late')
-                                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ __(OrderText::lateKey($lateUntil, $order['again_after'] === null), ['time' => OrderText::time($lateUntil), 'date' => OrderText::day($lateUntil)]) }}</x-bs-admin::alert>
+                                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ OrderText::late($lateUntil, $order['again_after'] === null, $order['again_after']) }}</x-bs-admin::alert>
                                 @break
                             @case ('checking')
                                 <x-bs-admin::alert color="info" icon="ri-search-eye" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ OrderText::checking($lateUntil, $order['again_after']) }}</x-bs-admin::alert>

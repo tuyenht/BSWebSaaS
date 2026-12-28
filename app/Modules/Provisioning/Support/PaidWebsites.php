@@ -276,6 +276,10 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         $run = $this->runs->ofSite($site['ulid']);
         // no way to pay it: a transfer is never asked for, whatever changed between the two reads
         $standing = $payment === null && $o['standing']->asksTransfer() ? OrderStanding::Expired : $o['standing'];
+        // what a press for its address asks (press()): ordering is on, and the website was made to be paid for, never was,
+        // and is not stopped by staff; asked only of an order open no more, or one whose plan leaves no time for a new one
+        $orders = (! self::isOpen($waiting) || $waiting['ending']) && CheckoutSwitch::enabled() && $site['address'] !== null
+            && DomainName::isPlatformSubdomain($site['address']) && $this->unpaid($this->customer()['id'], $site['address']) === $site['ulid'];
 
         return new PaidWebsiteOrder(
             website: $site['ulid'], name: $site['name'], address: $site['address'],
@@ -283,15 +287,12 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             netVnd: $o['net_vnd'], vatVnd: $o['vat_vnd'], amountVnd: $o['amount_vnd'],
             expiresAt: $o['expires_at'], late: $o['expires_at']->isPast(),
             websiteOpen: $site['status'] === 'active', standing: $standing->value, lateUntil: $o['late_until'],
-            // what a press for its address asks (press()): ordering is on, the order is open no more, its plan leaves the
-            // time to pay a new one, and the website was made to be paid for, never was, and is not stopped by staff
-            renewable: ! self::isOpen($waiting) && ! $waiting['ending'] && CheckoutSwitch::enabled() && $site['address'] !== null
-                && DomainName::isPlatformSubdomain($site['address']) && $this->unpaid($this->customer()['id'], $site['address']) === $site['ulid'],
+            renewable: $orders && ! $waiting['ending'],
             title: $o['title'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
             lookMissed: $run !== null && $run['look_missed'] ? $run['look'] : null,
             request: $standing->asksTransfer() && $transfer !== null ? $this->request($actor, $o['created_at'], $waiting['lines']) : null,
-            againAfter: $o['again_after'],
+            againAfter: $orders ? $o['again_after'] : null,
         );
     }
 

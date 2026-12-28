@@ -311,7 +311,7 @@ it('tells the hour late money ends where the last days of a first plan begin dur
     // a day is not left to pay a new one: nobody is led to it
     Carbon::setTestNow($given->subDay()->addSecond());
     expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="late"')->toContain('đến '.$told->format('H:i').' ngày '.$told->format('d/m/Y'))
-        ->toContain('Chưa chuyển thì đừng chuyển cho đơn này nữa.')->not->toContain('hãy tạo đơn mới');
+        ->toContain('Chưa chuyển thì đừng chuyển cho đơn này nữa. Sau ngày '.OrderText::day($given->addDays(3)->addHour()).' bạn đặt được đơn mới.')->not->toContain('hãy tạo đơn mới');
 
     // staff still have their three days
     foreach ([$given->addSecond(), $given->addDays(3)] as $now) {

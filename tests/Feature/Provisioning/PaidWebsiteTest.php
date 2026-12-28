@@ -912,6 +912,18 @@ describe('an unpaid website', function (): void {
         expect(count($reads))->toBe(1);
     })->with(['expired', 'open'])->with(['an hour less than that time left' => '-23 hours', 'in its last days' => '1 hour', 'the pass that gives it up late' => '3 days 5 hours']);
 
+    it('is told no day to order again while ordering is off', function (): void {
+        $order = pwPausedOrder($this->owner);
+        pwPlanMade('expired', ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, '1 hour');
+        Cache::flush();
+        expect(pwWaiting($this->owner)?->againAfter)->not->toBeNull();
+
+        DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+        expect(pwWaiting($this->owner)?->order)->toBe($order)
+            ->and(pwWaiting($this->owner)?->againAfter)->toBeNull()
+            ->and(pwWaiting($this->owner)?->renewable)->toBeFalse();
+    });
+
     it('is told to pay an order that is still to be paid, and is opened by it, though no new one is taken any more', function (): void {
         $order = pwPausedOrder($this->owner);
         pwPlanMade('open', ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, '-1 hour');

@@ -17,7 +17,7 @@ use Illuminate\Support\HtmlString;
  * plan stands, in days of Vietnam's clock as on the order's own page, for a member who may pay; for any other, and in a
  * support session, only that the website waits to be paid. Null when no sentence is true of the state:
  *
- *  - once money sent late no longer counts (lateUntil()), though the nightly pass has not ended the order yet;
+ *  - once money sent late no longer counts (lateUntil()), though the hourly pass has not ended the order yet;
  *  - a paused website (nobody opens its admin);
  *  - money received, or an order over, for a member who may not see orders.
  *
@@ -126,7 +126,9 @@ final class PaymentBand
             return null;
         }
         $day = self::day($until);
-        $counts = Cast::string(__(OrderText::lateKey($until, $order['again_after'] === null), ['time' => self::hour($until), 'date' => $day]));
+        $again = $order['again_after'];
+        $counts = Cast::string(__(OrderText::lateKey($until, $again === null), ['time' => self::hour($until), 'date' => $day]))
+            .($again === null ? '' : ' '.Cast::string(__('admin.bl.checking_again', ['date' => self::day($again)])));
 
         return self::band('late', 'warning', 'ri-time', [
             [self::t('late', ['code' => $order['code'], 'date' => self::day($order['expires_at'])]), true],

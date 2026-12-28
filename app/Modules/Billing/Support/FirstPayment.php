@@ -173,10 +173,11 @@ final readonly class FirstPayment
     }
 
     /**
-     * Null while a new order is taken for a first plan made at $planMade: ExpireBilling::ORDER_HOURS or more are left
-     * to pay it before takenUntil(). Else the moment by which that plan is surely given up, so that one is taken
-     * again: ExpireBilling runs every hour, so an hour after givenUp(), or after now when the pass is late. A person
-     * is told «after» its day in Vietnam. Nothing of an order open already: that one is paid until its deadline().
+     * Null while a new order is taken for a first plan made at $planMade, as the database writes it:
+     * ExpireBilling::ORDER_HOURS or more are left to pay it before takenUntil(). Else the moment by which that plan is
+     * surely given up, so that one is taken again, at the latest: a plan whose orders all ran out early is given up
+     * before. ExpireBilling runs every hour, so an hour after givenUp(), or after now when the pass is late. A person is
+     * told «after» its day in Vietnam. Nothing of an order open already: that one is paid until its deadline().
      */
     public static function orderAgainAfter(mixed $planMade): ?CarbonImmutable
     {

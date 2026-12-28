@@ -197,7 +197,7 @@ it('gives the hour late money stops when the last days of the plan, kept for sta
 
     $late = 'nhận tiền về muộn đến 15:00 ngày 26/03/2027. Đơn được xác nhận sau khi chúng tôi thấy tiền về. ';
     // a new order is led to only while a day is left to pay it
-    foreach (['25 15:00:00' => 'Chưa chuyển thì hãy tạo đơn mới.', '25 15:00:01' => 'Chưa chuyển thì đừng chuyển cho đơn này nữa.', '26 14:59:59' => 'Chưa chuyển thì đừng chuyển cho đơn này nữa.'] as $now => $then) {
+    foreach (['25 15:00:00' => 'Chưa chuyển thì hãy tạo đơn mới.', '25 15:00:01' => 'Chưa chuyển thì đừng chuyển cho đơn này nữa. Sau ngày 29/03/2027 bạn đặt được đơn mới.', '26 14:59:59' => 'Chưa chuyển thì đừng chuyển cho đơn này nữa. Sau ngày 29/03/2027 bạn đặt được đơn mới.'] as $now => $then) {
         $this->travelTo(CarbonImmutable::parse("2027-03-{$now}+07"));
         expect(pbandBand($owner)[1])->toEndWith($late.$then);
     }

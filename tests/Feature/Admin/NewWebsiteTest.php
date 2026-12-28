@@ -1934,6 +1934,12 @@ it('does not say of a free trial refused that nothing could be bought', function
     nwIn(fn () => $page->call('press')->assertSet('refusal', $reason)->assertSee('Chưa đặt mua được.')->assertDontSee('Chưa tạo được website.'));
 })->with([PaidWebsiteRefused::LAST_DAYS, PaidWebsiteRefused::UNAVAILABLE, PaidWebsiteRefused::OWNER_ONLY]);
 
+it('does not say of a free trial held by an unpaid website that its order was not opened', function (): void {
+    nwRefuses(PaidWebsiteRefused::WAITING);
+    $page = nwAtTrial($this->owner);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::WAITING)->assertSee('Chưa tạo được website.')->assertDontSee('Chưa mở được đơn.'));
+});
+
 it('goes back to the plans, the free one gone from them, when it is taken off offer before the press or before anything is made', function (bool $pressed, bool $announced): void {
     $page = nwAtTrial($this->owner);
     if ($pressed) {

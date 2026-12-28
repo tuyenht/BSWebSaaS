@@ -190,10 +190,9 @@ it('never gives a first plan ordered again a deadline in the last days of its su
 });
 
 it('takes a new order of a first plan while a whole day is left to pay it, else after the day the hourly pass has surely given the plan up', function (string $now, ?string $after): void {
-    $made = CarbonImmutable::parse('2027-03-01 15:00:00+07');
     $this->travelTo(CarbonImmutable::parse($now));
 
-    expect(FirstPayment::orderAgainAfter($made)?->getTimestamp())->toBe($after === null ? null : CarbonImmutable::parse($after)->getTimestamp());
+    expect(FirstPayment::orderAgainAfter('2027-03-01 15:00:00+07')?->getTimestamp())->toBe($after === null ? null : CarbonImmutable::parse($after)->getTimestamp());
 })->with([
     'a second more than a day' => ['2027-03-25 14:59:59+07', null],
     'a day' => ['2027-03-25 15:00:00+07', null],

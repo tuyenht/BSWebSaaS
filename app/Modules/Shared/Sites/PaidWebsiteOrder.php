@@ -24,7 +24,7 @@ final readonly class PaidWebsiteOrder
      * @param  string  $standing  where the order stands, as the website's own page of it tells (Billing's OrderStanding)
      * @param  CarbonImmutable|null  $lateUntil  the end of the days a transfer sent in time still counts
      * @param  bool  $renewable  a new order for this same website is taken now, in place of this one (not once its plan leaves too little time to pay one)
-     * @param  CarbonImmutable|null  $againAfter  the moment after whose day a new order is taken, when its plan leaves too little time to pay one now
+     * @param  CarbonImmutable|null  $againAfter  the moment after whose day a new order is taken, when only the time its plan leaves holds one back now
      * @param  list<string>  $labels  what is bought, line by line
      * @param  string  $title  what the order buys, in one line, as the website's own page of it says it
      */

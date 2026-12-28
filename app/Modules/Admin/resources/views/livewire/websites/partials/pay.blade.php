@@ -26,7 +26,7 @@
         <h2 class="{{ $h2 }}" tabindex="-1" data-nw-focus>{{ __($asks ? ($made ? 'admin.nw.made' : 'admin.nw.waits') : 'admin.nw.unpaid', ['name' => $due->name]) }}</h2>
         @if (! $asks)
             @if ($standing === 'late' && $late !== null)
-                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $day]) }}</b> {{ __(OrderText::lateKey($late, $due->renewable), ['time' => OrderText::time($late), 'date' => OrderText::day($late)]) }}</x-bs-admin::alert>
+                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $day]) }}</b> {{ OrderText::late($late, $due->renewable, $due->againAfter) }}</x-bs-admin::alert>
             @elseif ($standing === 'checking' && $late !== null)
                 <x-bs-admin::alert color="info" icon="ri-search-eye" role="status"><b>{{ __('admin.bl.late', ['date' => $day]) }}</b> {{ OrderText::checking($late, $due->againAfter) }}</x-bs-admin::alert>
             @else

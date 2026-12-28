@@ -99,11 +99,11 @@ final class CheckoutRefused extends RuntimeException
     /** Another website of the customer waits for its first plan to be paid: one such website at a time. */
     public const string PENDING_SITE_EXISTS = 'pending_site_exists';
 
-    /** The amount due is not the one the buyer was shown: nothing is ordered at another price. */
-    public const string TOTAL_CHANGED = 'total_changed';
-
     /** The same, and that website can neither pay its order nor get a new one: its money is being checked until its plan is given up (:date). */
     public const string PENDING_SITE_ENDING = 'pending_site_ending';
+
+    /** The amount due is not the one the buyer was shown: nothing is ordered at another price. */
+    public const string TOTAL_CHANGED = 'total_changed';
 
     /** The website's first plan, never paid, leaves too little time to pay a new order: none until it is given up (:date). */
     public const string FIRST_PLAN_ENDING = 'first_plan_ending';
