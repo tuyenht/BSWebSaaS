@@ -5,5 +5,5 @@
     @foreach (\App\Modules\Admin\Support\Builder\LookRows::frame((string) ($block['type'] ?? ''), $fgSchema, is_array($block['props'] ?? null) ? $block['props'] : []) as $row)
         @include('admin::livewire.entries.partials.look-choice', ['row' => $row])
     @endforeach
-    <p class="m-0 text-caption text-text-muted">{{ __('entries.pb.frame_alt') }}</p>
+    <p class="m-0 text-caption text-text-muted">{{ __('entries.pb.pic_alt') }}</p>
 </div>

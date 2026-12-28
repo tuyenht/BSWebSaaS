@@ -164,13 +164,14 @@ it('sorts an older address into its kind without a word, and keeps it until chan
     });
 });
 
-it('says how an older address was sorted when it opens no page of the website', function (): void {
+it('says once that the page an older address named is gone, without the note on how it was sorted', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         actionPage('Liên hệ', '/lien-he');
 
         actionBuilder()
             ->set('blocks', [['type' => 'hero', 'props' => ['cta_label' => 'Bảng giá', 'cta_url' => '/bang-gia-cu']]])
-            ->assertSee('Nút này có liên kết cũ “/bang-gia-cu” nên đã được tự xếp vào kiểu “Mở trang trong website”. Chưa đúng thì bấm “Đổi”.');
+            ->assertSee(__('entries.btn_err_page_gone', ['page' => '/bang-gia-cu']))
+            ->assertDontSee('Nút này có liên kết cũ');
     });
 });
 
