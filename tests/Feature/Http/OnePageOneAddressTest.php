@@ -131,6 +131,16 @@ it('refuses the server’s file alone as an old address, which no visitor would 
     });
 });
 
+it('takes the same name as an old address of another language, where a visitor meets it behind the code', function (): void {
+    app(Tenancy::class)->enter(2, function (): void {
+        $book = app(RedirectBook::class);
+        expect($book->problems(null, 'en', '/en/index.php', '/about', []))->toBe([])
+            ->and($book->save(null, 'en', '/en/index.php', '/about', 301, [])?->from_path)->toBe('/index.php');
+    });
+
+    opaOpen('http://b.test/en/index.php')->assertStatus(301)->assertHeader('Location', 'http://b.test/en/about');
+});
+
 it('runs a redirect from a name like the server’s file that the server does not take for its own', function (string $typed): void {
     app(Tenancy::class)->enter(1, function () use ($typed): void {
         $book = app(RedirectBook::class);
@@ -148,7 +158,9 @@ it('sees a circle behind the file and the codes left on an old address', functio
     app(Tenancy::class)->enter(1, function (): void {
         $book = app(RedirectBook::class);
         expect($book->oldPath('/vi/index.php/x', 'vi', []))->toBe('/index.php/x')
-            ->and($book->problems(null, 'vi', '/vi/index.php/x', '/vi/index.php/vi/index.php/x', []))->toBe(['to' => __('admin.rd.err_same')]);
+            ->and($book->problems(null, 'vi', '/vi/index.php/x', '/vi/index.php/vi/index.php/x', []))->toBe(['to' => __('admin.rd.err_same')])
+            // the file alone is the home page
+            ->and($book->problems(null, 'vi', '/', '/index.php', [])['to'] ?? null)->toBe(__('admin.rd.err_same'));
     });
 });
 
@@ -158,6 +170,7 @@ it('keeps a stored address as it is when another field of the redirect is change
         foreach (['/en/index.php/old' => '/index.php/old', '/en/en/old' => '/en/old'] as $typed => $stored) {
             $row = $book->save(null, 'en', $typed, '/about', 301, []);
             expect($row?->from_path)->toBe($stored)
+                ->and($book->oldPathOf($row?->ulid, 'en', $stored, []))->toBe($stored)->not->toBe($book->oldPath($stored, 'en', []))
                 ->and($book->problems($row?->ulid, 'en', $stored, '/about', []))->toBe([])
                 ->and($book->save($row?->ulid, 'en', $stored, '/about', 302, [])?->only(['from_path', 'status_code']))->toBe(['from_path' => $stored, 'status_code' => 302]);
         }

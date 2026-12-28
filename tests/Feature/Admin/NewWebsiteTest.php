@@ -1824,7 +1824,7 @@ function nwSiteUlids(): array
 function nwOtherCustomersSite(): void
 {
     $admin = DB::connection('pgsql_admin');
-    $admin->table('tenants')->insert(['id' => 2, 'ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
     $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 2, 'code' => 'cccccc', 'name' => 'Của khách khác', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
 }
 
