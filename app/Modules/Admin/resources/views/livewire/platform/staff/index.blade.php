@@ -228,7 +228,7 @@
                   x-on:beforeunload.window="$wire.inviteOpen && [...$el.querySelectorAll('input.field')].some((i) => i.value.trim()) && $event.preventDefault()">
                 <div>
                     <label for="staff-email" class="mb-1.5 block text-body font-medium text-text-strong">{{ __('staff.email') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ __('staff.required') }}</span></label>
-                    <input id="staff-email" type="email" inputmode="email" autocomplete="off" autofocus maxlength="255" wire:model.blur="inviteEmail" placeholder="{{ Words::exampleEmail() }}"
+                    <input id="staff-email" type="email" inputmode="email" autocomplete="off" autofocus maxlength="255" wire:model.live.blur="inviteEmail" placeholder="{{ Words::exampleEmail() }}"
                            class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" aria-invalid="{{ $errors->has('inviteEmail') ? 'true' : 'false' }}" @error('inviteEmail') aria-describedby="staff-email-err" @enderror>
                     @error('inviteEmail')<x-bs-admin::field-error id="staff-email-err">{{ $message }}</x-bs-admin::field-error>@enderror
                 </div>

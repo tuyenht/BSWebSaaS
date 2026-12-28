@@ -16,6 +16,7 @@ paths:
 - New code may use Livewire 4 tools: `#[Computed]` for expensive derived data, `wire:show`, `wire:intersect`, form objects for new multi-step forms, islands only for a measured slowdown. Refactoring green code needs evidence and is its own gated change.
 - JS ↔ Livewire:
   - `Livewire.find(id)` returns `$wire` itself — never chain `.$wire`.
+  - A field the server checks as it is left takes `wire:model.live.blur` (sent only when its text changed). `wire:model.blur` alone keeps the text in the browser until the next request, so its `updated…` hook does not run on leaving (guard: `tests/Arch/AdminSharedPartsTest.php`).
   - `$wire.$set(name, value)` is live by default (one request per keystroke) — never use it for editors.
   - Third-party JS talks to Livewire only through the DOM: content out = a hidden `<input data-rich-sync wire:model>` outside `wire:ignore` + dispatch `input`; action in = `.click()` on a hidden `wire:click` button (`[data-rich-action]`). Reference: `resources/js/admin-rich-editor.js` + `rich-editor.blade.php` (the host component needs `WithMediaLibraryPicker`).
   - A PHP `dispatch()` is one bubbling DOM event — listen through ONE path (`Livewire.on` or a DOM listener), never both.

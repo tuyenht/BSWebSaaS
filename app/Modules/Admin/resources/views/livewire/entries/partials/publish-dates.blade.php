@@ -14,7 +14,7 @@
         </div>
         <div id="entry-pd-box" class="flex flex-col gap-1.5" x-show="pd" x-cloak>
             <label for="entry-pd" class="{{ $label }}">{{ __('entries.ed.pd_label_card', ['doc' => __('entries.ed.doc_post')]) }}</label>
-            <input type="date" id="entry-pd" x-ref="pd" wire:model.blur="displayDate" max="{{ app(\App\Modules\Tenancy\Context\SiteTime::class)->now()->format('Y-m-d') }}"
+            <input type="date" id="entry-pd" x-ref="pd" wire:model.live.blur="displayDate" max="{{ app(\App\Modules\Tenancy\Context\SiteTime::class)->now()->format('Y-m-d') }}"
                    @readonly($sharedLock) @if ($sharedLock) aria-readonly="true" title="{{ $sharedWhy }}" @endif
                    aria-describedby="@error('displayDate') entry-pd-e @enderror entry-pd-h" @error('displayDate') aria-invalid="true" @enderror
                    class="field {{ $fieldLook }}">
@@ -33,7 +33,7 @@
 @if ($expiry !== null)
     <div class="flex flex-col gap-1.5" data-entry-exp>
         <label for="entry-exp-at" class="{{ $label }}">{{ __('entries.ed.exp_label') }} <span class="font-normal text-text-muted">{{ $expiry['zone'] }}</span></label>
-        <input type="datetime-local" id="entry-exp-at" wire:model.blur="expiresAt"
+        <input type="datetime-local" id="entry-exp-at" wire:model.live.blur="expiresAt"
                @readonly(! $expiry['editable']) @if (! $expiry['editable']) aria-readonly="true" @if ($sharedLock) title="{{ $sharedWhy }}" @endif @endif
                aria-describedby="@error('expiresAt') entry-exp-e @enderror entry-exp-h" @error('expiresAt') aria-invalid="true" @enderror
                class="field {{ $fieldLook }}">
