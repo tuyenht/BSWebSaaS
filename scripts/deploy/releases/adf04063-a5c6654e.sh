@@ -8,11 +8,11 @@
 #   Between the change of the files in step 5 and the reload in step 7, about a minute here because the PHP packages change too,
 #   a worker of the old code may read a class or a view of the new one for the first time: a page or an action of the admin
 #   screens or a background job may then answer with an error; in the last second or two before the reload any page may. At the
-#   reload itself pages wait for about two seconds, and work that has run for more than about five seconds may be cut off (both
-#   measured on a private copy of the server). Should the server not take that order, its container starts again and the website is
+#   reload itself pages wait for about two seconds, at most about eight, and work that still needs more than about five seconds may
+#   be cut off (measured on a private copy of the server). Should the server not take that order, its container starts again and the website is
 #   away for a few seconds. Done again when step 7 has ended, it works.
 #   The scheduler goes on until step 7: a scheduled command that starts while step 5 puts the packages in place may fail, and runs
-#   again at its next time. So do not start this release in the last five minutes before a full hour, when the hourly ones start.
+#   again at its next time. So do not start this release in the last five minutes before a full hour, when most of the hourly ones start.
 #
 # What visitors of a website see: the same pages.
 #
@@ -26,7 +26,7 @@
 #   - Browser packages (#2509, pnpm-lock.yaml; patch versions, the bundler under Vite, rolldown, 1.5.1 → 1.6.0): sweetalert2 (the
 #     questions and short messages of the admin), the words of Uppy (uploads), altcha, and Vite with its Laravel plugin, which build the files.
 #   - Money, only for orders and changes of plan, which nobody can start while ordering is off: no screen and no command opens an
-#     order or changes a plan, for staff either. A custom plan asked for as a move up holds
+#     order or changes a plan, for staff either (an order for a first plan stored earlier would follow #2506 at once). A custom plan asked for as a move up holds
 #     more than the plan running, and what it adds works together (#2504); a first plan's orders take money for at most 25 of its 28
 #     days, and the last three are for staff to confirm (#2506); a new order is taken only while 24 hours are left to pay it, and
 #     the page tells the day one can be placed again (#2512). No price changes.
@@ -214,9 +214,9 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
         note "Bản này không đổi gì trong cơ sở dữ liệu: không bảng mới, không sửa, không xoá"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng một phút, vì lần này đổi cả thư viện): ai mở một màn quản trị, lưu bài hay làm việc khác trong trang quản trị có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại, trang nào cũng có thể lỗi; đúng lúc nạp lại, trang chờ chừng hai giây, việc nào đang chạy quá khoảng năm giây có thể bị cắt (nếu máy chủ không nhận lệnh nạp lại thì nó tự khởi động lại, website ngắt vài giây). Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng một phút, vì lần này đổi cả thư viện): ai mở một màn quản trị, lưu bài hay làm việc khác trong trang quản trị có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại, trang nào cũng có thể lỗi; đúng lúc nạp lại, trang chờ chừng hai giây (lâu nhất chừng tám giây), việc nào còn cần quá khoảng năm giây nữa có thể bị cắt (nếu máy chủ không nhận lệnh nạp lại thì nó tự khởi động lại, website ngắt vài giây). Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
-        note "!! Đừng chạy trong 5 phút cuối trước giờ chẵn: việc hẹn giờ bắt đầu đúng lúc đang thay thư viện có thể lỗi, tới lần hẹn sau mới chạy lại"
+        note "!! Đừng bắt đầu từ phút 55 tới phút 59 của mỗi giờ: việc hẹn giờ bắt đầu đúng lúc đang thay thư viện có thể lỗi, tới lần hẹn sau mới chạy lại"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
     fi
