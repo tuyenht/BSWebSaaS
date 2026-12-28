@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Billing;
 
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\FirstPayment;
 use App\Modules\Billing\Support\FirstPaymentState;
 use App\Modules\Identity\Models\User;
@@ -84,7 +85,7 @@ final class PaymentBand
         $parts[] = [self::t('stop'), false];
 
         // a plan ordered again as late as it may be takes nothing after its hour: no «nothing more to do»
-        $last = $order['late_until']->lessThanOrEqualTo($order['expires_at']);
+        $last = OrderText::endsAtHour($order['expires_at'], $order['late_until']);
         if ($state === FirstPaymentState::DueToday) {
             $time = ['time' => self::hour($order['expires_at'])];
 
@@ -103,9 +104,7 @@ final class PaymentBand
             $parts = [...$parts, [' ', false], [self::t('tomorrow', ['date' => $date]), true]];
         }
         $parts[] = [' '.($state === FirstPaymentState::DueTomorrow ? self::t('tomorrow_text') : self::t('wait_text', ['date' => $date])), false];
-        if (! $last) {
-            $parts[] = [' '.self::t('sent'), false];
-        }
+        $parts[] = [' '.($last ? self::t('before', ['time' => self::hour($order['expires_at']), 'date' => $date]) : self::t('sent')), false];
 
         return $state === FirstPaymentState::DueTomorrow
             ? self::band('tomorrow', 'warning', 'ri-alarm-warning', $parts, $order['code'], true)
@@ -126,8 +125,10 @@ final class PaymentBand
             return null;
         }
         $day = self::day($until);
-        $again = $order['again_after'];
-        $counts = Cast::string(__(OrderText::lateKey($until, $again === null), ['time' => self::hour($until), 'date' => $day]))
+        // a new order is spoken of only while customers may place one
+        $ordering = CheckoutSwitch::enabled();
+        $again = $ordering ? $order['again_after'] : null;
+        $counts = Cast::string(__(OrderText::lateKey($until, $ordering && $again === null), ['time' => self::hour($until), 'date' => $day]))
             .($again === null ? '' : ' '.Cast::string(__('admin.bl.checking_again', ['date' => self::day($again)])));
 
         return self::band('late', 'warning', 'ri-time', [

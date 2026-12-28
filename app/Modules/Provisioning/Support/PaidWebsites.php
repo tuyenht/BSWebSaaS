@@ -177,7 +177,8 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
      * Why an order that waits keeps the customer from one for its website $site (null: one at a new address), or null:
      * one open order at a time, and only the website whose order ran out gets another, until its plan leaves too little
      * time to pay one (`ending`); a trial there ($trial) orders nothing, so that does not hold it. An order still to
-     * be paid is told as one waiting (WAITING), then too.
+     * be paid is told as one waiting (WAITING), then too; one past its time then is over, though the hourly pass has not
+     * marked it.
      */
     private function heldBy(User $actor, int $customerId, ?string $site, bool $trial = false): ?string
     {
@@ -188,11 +189,12 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             return $this->billing->waitingEnds($actor) !== null ? PaidWebsiteRefused::LAST_DAYS : PaidWebsiteRefused::WAITING;
         }
         $waiting = $this->billing->waitingOrder($actor);
-        $itsOwn = $waiting !== null && ! self::isOpen($waiting) && $waiting['site']['ulid'] === $site;
+        $over = $waiting !== null && (! self::isOpen($waiting) || ($waiting['ending'] && ! $waiting['order']['expires_at']->isFuture()));
+        $itsOwn = $over && $waiting['site']['ulid'] === $site;
 
         return match (true) {
             $itsOwn && ($trial || ! $waiting['ending']) => null,
-            $waiting !== null && $waiting['ending'] && ! (self::isOpen($waiting) && $waiting['order']['expires_at']->isFuture()) => PaidWebsiteRefused::LAST_DAYS,
+            $over && $waiting['ending'] => PaidWebsiteRefused::LAST_DAYS,
             default => PaidWebsiteRefused::WAITING,
         };
     }

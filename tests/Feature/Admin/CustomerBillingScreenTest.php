@@ -9,6 +9,7 @@ use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Exceptions\BillingAccountRefused;
 use App\Modules\Billing\Jobs\SaveCustomerBuyer;
 use App\Modules\Billing\Support\BuyerSave;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\TransferAccount;
@@ -52,6 +53,7 @@ beforeEach(function (): void {
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
+    DB::table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
 });
 
 afterEach(function (): void {
@@ -322,6 +324,25 @@ it('tells the hour late money ends where the last days of a first plan begin dur
     }
     Carbon::setTestNow($given->addDays(3)->addSecond());
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
+});
+
+it('tells the hour a last order is due wherever its due day is told, and no new order while customers may place none', function (): void {
+    TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
+    $owner = cbsOwner();
+    $plan = cbsPlan();
+    $given = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $plan)->value('created_at'))->addDays(25);
+    // ordered again two days before its plan stops taking money
+    $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan, 'expires_at' => $given->addDays(5)], plan: true);
+    $at = OrderText::time($given).' ngày '.OrderText::day($given);
+
+    Carbon::setTestNow($given->subDays(2));
+    expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="waiting"')->toContain('hạn trả '.$at);
+    $row = app(Tenancy::class)->enter(1, fn (): array => app(CustomerBilling::class)->orders($owner)['rows'][0]);
+    expect(OrderText::date($row))->toBe('Hạn '.$at);
+
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+    Carbon::setTestNow($given->addSecond());
+    expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="checking"')->toContain('sẽ báo cho bạn.')->not->toContain('đặt được đơn mới');
 });
 
 it('shows no account for a first plan\'s order once its plan runs already', function (): void {

@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\PaymentBand;
 use App\Modules\Admin\Support\Billing\PaymentBand as Words;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\FirstPayment;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
@@ -37,6 +38,7 @@ beforeEach(function (): void {
     app(PlatformAccess::class)->forgetMemo();
     app()->setLocale('vi');
     TransferAccount::tidy('970436', '0123456789', 'CONG TY DEMO', 'BSW')->save();
+    DB::table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
 
     $admin = DB::connection('pgsql_admin');
     $free = $admin->table('plans')->insertGetId(['key' => 'pbd-free', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
@@ -205,13 +207,22 @@ it('gives the hour late money stops when the last days of the plan, kept for sta
     expect(pbandBand($owner))->toBeNull();
 });
 
-it('gives the hour on the last day of an order that takes nothing after it', function (): void {
+it('speaks of no new order while customers may place none', function (string $now): void {
+    pbandOrder(['created_at' => '2027-03-17 15:00:00+07', 'expires_at' => '2027-03-24 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+    $owner = blockLibraryUser(1, 'owner');
+    $this->travelTo(CarbonImmutable::parse($now));
+
+    expect(pbandBand($owner)[1])->toContain('đến 15:00 ngày 26/03/2027')->toEndWith('Chưa chuyển thì đừng chuyển cho đơn này nữa.');
+})->with(['a new one could be paid' => '2027-03-25 15:00:00+07', 'too little time is left for one' => '2027-03-25 15:00:01+07']);
+
+it('gives the hour, from the first day, of an order that takes nothing after it', function (): void {
     pbandOrder(['created_at' => '2027-03-24 15:00:00+07', 'expires_at' => '2027-03-31 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
     // nor is «nothing more to do» said the days before: a transfer the bank credits after that hour does not count
     foreach (['24 16:00', '25 09:00'] as $day) {
         $this->travelTo(CarbonImmutable::parse("2027-03-{$day}:00+07"));
-        expect(pbandBand($owner)[1])->toEndWith('dữ liệu giữ nguyên.');
+        expect(pbandBand($owner)[1])->toEndWith('dữ liệu giữ nguyên. Chuyển khoản trước 15:00 ngày 26/03/2027 để giữ đơn.');
     }
     $this->travelTo(CarbonImmutable::parse('2027-03-26 09:00:00+07'));
 
