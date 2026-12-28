@@ -591,6 +591,17 @@ function failed(error, key) {
     }, 0);
 }
 
+// The answer is no page (a file to save): Livewire leaves it to the browser and says nothing more. The browser
+// has a moment to go there; when this page is still on screen after it, it is usable again and its guards ask again.
+function leftToBrowser(key) {
+    setTimeout(() => {
+        if (state() !== null && state() !== 'failed' && target === key && ! waiting()) {
+            end();
+            guardAgain();
+        }
+    }, RETURN_MS);
+}
+
 const cancelled = () => new DOMException('The page request was cancelled.', 'AbortError');
 
 // The browser went offline while a page was on its way: the card.
@@ -631,6 +642,9 @@ export function watchFetch(win) {
                 return step(text.call(this)).then((words) => {
                     requests.delete(request);
                     errorPage = response.status < 200 || response.status > 299;
+                    if (! /^\s*text\/html\s*(;|$)/i.test(response.headers?.get('Content-Type') ?? 'text/html')) {
+                        leftToBrowser(key);
+                    }
                     return words;
                 });
             };
