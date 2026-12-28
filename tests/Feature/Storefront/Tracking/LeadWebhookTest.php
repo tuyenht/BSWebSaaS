@@ -555,6 +555,8 @@ it('signs a lead with the key read as it is sent: a renewed key signs new leads 
     lwhPost();
     [$waiting] = lwhQueued();
 
+    truncateRbac();
+    $this->artisan('rbac:sync')->assertSuccessful(); // the permissions themselves: no other test file leaves them here
     $manager = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($manager, 'site-admin', ['settings.manage']));
     $this->actingAs($manager->fresh());
