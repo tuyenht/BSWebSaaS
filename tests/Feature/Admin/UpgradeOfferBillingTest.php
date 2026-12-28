@@ -175,8 +175,8 @@ it('sends who handles the payments but not the settings to the support mailbox, 
         return Blade::render('<x-bs-admin::read-only-strip title="T" text="X" />');
     });
 
-    expect($strip())->toContain('href="mailto:hotro@example.test"', e(__('admin.ro_strip.cta')))
-        ->not->toContain('#pu-plans')->not->toContain('data-plan-lock-ask');
+    expect($strip())->toContain('href="mailto:hotro@example.test"', e(__('admin.pu.contact')))
+        ->not->toContain(e(__('admin.ro_strip.cta')))->not->toContain('#pu-plans')->not->toContain('data-plan-lock-ask');
 });
 
 it('names who can upgrade in every sentence that says so to whoever reads it', function (string $locale, string $who): void {

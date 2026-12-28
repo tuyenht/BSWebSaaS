@@ -604,10 +604,10 @@ describe('products in a plan without them', function (): void {
         app(UpgradeInvitation::class)->set(true);
         plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee(__('catalog.ro_text_up'))->assertSee(__('admin.plan_lock.ask')));
         $keeper = User::factory()->create();
-        plwIn(1, fn () => grantRole($keeper, 'plw-keeper', ['catalog.view', 'catalog.manage', 'billing.manage']));
+        plwIn(1, fn () => grantRole($keeper, 'plw-keeper', ['catalog.view', 'catalog.manage', 'billing.manage', 'settings.manage']));
         app(TeamContext::class)->forget();
         $keeper = $keeper->fresh();
-        plwIn(1, fn () => Livewire::actingAs($keeper)->test(ProductEditor::class)->assertSee(__('admin.ro_strip.cta'))->assertSee(__('catalog.ro_text_up')));
+        plwIn(1, fn () => Livewire::actingAs($keeper)->test(ProductEditor::class)->assertSee(__('admin.pu.contact'))->assertSee(__('catalog.ro_text_up')));
         plwIn(1, fn () => Livewire::actingAs($keeper)->test(ProductIndex::class)->assertSee(__('admin.ro_strip.cta'))->assertSee(__('catalog.ro_text_up'))->assertSee(__('catalog.ro_empty_text_up')));
         plwIn(1, fn () => Livewire::actingAs($member)->test(ProductIndex::class)->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee(__('catalog.ro_text_up'))->assertSee(__('admin.plan_lock.ask')));
     });

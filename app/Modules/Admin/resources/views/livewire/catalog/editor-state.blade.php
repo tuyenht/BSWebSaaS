@@ -45,7 +45,7 @@
                     </x-bs-admin::button>
                 @elseif ($screen === 'ronew' && $supportMail !== '' && $upsell)
                     <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">
-                        <span>{{ __('admin.ro_strip.cta') }}</span><x-bs-admin::icon name="ri-arrow-right-up" class="size-4" />
+                        <span>{{ __('admin.pu.contact') }}</span><x-bs-admin::icon name="ri-arrow-right-up" class="size-4" />
                     </x-bs-admin::button>
                 @elseif ($screen === 'plan' && $offer !== null)
                     @if ($offer['href'] !== null)

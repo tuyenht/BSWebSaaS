@@ -32,7 +32,8 @@
     </div>
     @if ($to !== false && $to !== '')
         <x-bs-admin::button size="sm" variant="outline" color="secondary" class="max-w-full shrink-0 self-center" :href="$to">
-            <span>{{ __('admin.ro_strip.cta') }}</span><x-bs-admin::icon name="ri-arrow-right-up" class="size-4 shrink-0" />
+            {{-- the button names where it goes: the plan screen, or else the support mailbox --}}
+            <span>{{ __($href !== null || \Illuminate\Support\Facades\Gate::allows('settings.manage') ? 'admin.ro_strip.cta' : 'admin.pu.contact') }}</span><x-bs-admin::icon name="ri-arrow-right-up" class="size-4 shrink-0" />
         </x-bs-admin::button>
     @endif
 </div>
