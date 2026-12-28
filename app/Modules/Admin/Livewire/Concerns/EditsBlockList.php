@@ -24,6 +24,7 @@ use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\ListDisplay;
+use App\Modules\Theme\Components\MapLink;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Components\SectionText;
 use App\Modules\Theme\Components\SlideButtons;
@@ -1206,10 +1207,16 @@ trait EditsBlockList
      * A typed link anchor becomes a valid one ("Liên hệ" → "lien-he"); blank clears it. One that another
      * block or the page layout already uses gets a number ("lien-he-2"), so a link never lands on the
      * wrong place. Text with no Latin letter or digit (お問い合わせ, emoji) stays as typed, with a message
-     * saying how to fix it, instead of vanishing. Other keys are left alone.
+     * saying how to fix it, instead of vanishing. A map pasted as Google's whole code becomes its
+     * address (settleMap). Other keys are left alone.
      */
     private function settleAnchor(mixed $value, ?string $key): void
     {
+        if ($key !== null && preg_match('/\A(0|[1-9]\d*)\.props\.map_embed\z/', $key, $match) === 1) {
+            $this->settleMap((int) $match[1], $value);
+
+            return;
+        }
         if ($key === null || preg_match('/\A(0|[1-9]\d*)\.props\.anchor_id\z/', $key, $match) !== 1) {
             return;
         }
@@ -1238,6 +1245,15 @@ trait EditsBlockList
             $props['anchor_id'] = $this->freeAnchor($anchor, $index);
         }
         $this->setBlockProp("{$index}.props", $props);
+    }
+
+    /** What the map field took: the address the page can show; one it cannot stays as typed, and the field says so. */
+    private function settleMap(int $index, mixed $typed): void
+    {
+        $address = is_string($typed) ? MapLink::embed($typed) : null;
+        if ($address !== null && $address !== $typed && array_key_exists($index, $this->blocks) && ! BlockReference::is($this->blocks[$index])) {
+            $this->setBlockProp("{$index}.props.map_embed", $address);
+        }
     }
 
     abstract private function authorizeEditing(): void;

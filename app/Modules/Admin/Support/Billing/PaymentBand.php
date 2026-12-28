@@ -17,13 +17,13 @@ use Illuminate\Support\HtmlString;
  * plan stands, in days of Vietnam's clock as on the order's own page, for a member who may pay; for any other, and in a
  * support session, only that the website waits to be paid. Null when no sentence is true of the state:
  *
- *  - once money sent late no longer counts (lateUntil()), though the nightly pass has not ended the order yet;
+ *  - once money sent late no longer counts (lateUntil()), though the hourly pass has not ended the order yet;
  *  - a paused website (nobody opens its admin);
  *  - money received, or an order over, for a member who may not see orders.
  *
  * What is said of the free plan is left out for a website that is on another one.
  *
- * @phpstan-type Order array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}
+ * @phpstan-type Order array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null, ordering: bool}
  * @phpstan-type Band array{kind: string, tone: string, icon: string, text: HtmlString, code: string|null, pay: bool, mark: string|null}
  */
 final class PaymentBand
@@ -64,6 +64,8 @@ final class PaymentBand
             FirstPaymentState::Received => self::received($order, $told['mark']),
             FirstPaymentState::BackOnTrial => self::band('over', 'warning', 'ri-information', [
                 [self::t('over'), true], [' '.self::t('over_text', ['code' => $order['code']]), false],
+                // a new order is spoken of only while customers may place one
+                [$order['ordering'] ? ' '.self::t('over_again') : '', false],
             ], $order['code'], false, $told['mark']),
             default => null,
         };
@@ -83,8 +85,8 @@ final class PaymentBand
         }
         $parts[] = [self::t('stop'), false];
 
-        // a plan ordered again as late as it may be takes nothing after its hour: no «nothing more to do»
-        $last = $order['late_until']->lessThanOrEqualTo($order['expires_at']);
+        // money that comes in late on the last day may not count: no «nothing more to do»
+        $last = OrderText::endsAtHour($order['expires_at'], $order['late_until']);
         if ($state === FirstPaymentState::DueToday) {
             $time = ['time' => self::hour($order['expires_at'])];
 
@@ -103,9 +105,7 @@ final class PaymentBand
             $parts = [...$parts, [' ', false], [self::t('tomorrow', ['date' => $date]), true]];
         }
         $parts[] = [' '.($state === FirstPaymentState::DueTomorrow ? self::t('tomorrow_text') : self::t('wait_text', ['date' => $date])), false];
-        if (! $last) {
-            $parts[] = [' '.self::t('sent'), false];
-        }
+        $parts[] = [' '.($last ? self::t('before', ['time' => self::hour($order['expires_at']), 'date' => $date]) : self::t('sent')), false];
 
         return $state === FirstPaymentState::DueTomorrow
             ? self::band('tomorrow', 'warning', 'ri-alarm-warning', $parts, $order['code'], true)
@@ -126,9 +126,10 @@ final class PaymentBand
             return null;
         }
         $day = self::day($until);
-        $counts = Cast::string(OrderText::wholeDay($until)
-            ? __('admin.bl.late_text', ['date' => $day])
-            : __('admin.bl.late_text_hour', ['time' => self::hour($until), 'date' => $day]));
+        // a new order is spoken of only while customers may place one
+        $again = $order['ordering'] ? $order['again_after'] : null;
+        $counts = Cast::string(__(OrderText::lateKey($until, $order['ordering'] && $again === null), ['time' => self::hour($until), 'date' => $day]))
+            .($again === null ? '' : ' '.Cast::string(__('admin.bl.checking_again', ['date' => self::day($again)])));
 
         return self::band('late', 'warning', 'ri-time', [
             [self::t('late', ['code' => $order['code'], 'date' => self::day($order['expires_at'])]), true],

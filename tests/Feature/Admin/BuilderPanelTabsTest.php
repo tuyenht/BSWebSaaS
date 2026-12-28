@@ -434,7 +434,7 @@ it('draws the picture with its own buttons, and a phone and an email with their 
         $contact = bptTab(bptOpen([['type' => 'contact', 'props' => ['phone' => '0901 234 567', 'email' => 'a@b.vn', 'map_embed' => '']]]), 'content');
         expect($contact)->toMatch('/<input type="tel" inputmode="tel"[^>]*wire:model="blocks\.0\.props\.phone"/')
             ->toMatch('/<input type="email" inputmode="email"[^>]*wire:model="blocks\.0\.props\.email"/')
-            ->toMatch('/<input type="url" wire:model="blocks\.0\.props\.map_embed"/')
+            ->toMatch('/<input type="url" wire:model\.live\.blur="blocks\.0\.props\.map_embed"/')
             ->toContain(Cast::string(__('entries.pb.bad_phone')))
             // told, never a mistake the save waits for
             ->not->toContain('aria-invalid');
@@ -445,7 +445,7 @@ it('marks an anchor that cannot be used, so the focus finds it', function (): vo
     app(Tenancy::class)->enter(1, function (): void {
         $look = bptTab(bptOpen([['type' => 'about', 'props' => ['heading' => 'Về chúng tôi']]])->set('blocks.0.props.anchor_id', 'お問い合わせ'), 'look');
 
-        expect($look)->toMatch('/<input type="text" wire:model\.blur="blocks\.0\.props\.anchor_id"[^>]*aria-invalid="true" aria-describedby="pb-look-0-anchor-e"/')
+        expect($look)->toMatch('/<input type="text" wire:model\.blur\.live\.blur="blocks\.0\.props\.anchor_id"[^>]*aria-invalid="true" aria-describedby="pb-look-0-anchor-e"/')
             ->toContain('id="pb-look-0-anchor-e"');
     });
 });

@@ -8,6 +8,6 @@
         @endif
     </span>
     @if ($planOffer)
-        <x-bs-admin::plan-lock icon="ri-vip-crown" />
+        <x-bs-admin::plan-lock icon="ri-vip-crown" :offer="true" />
     @endif
 </div>

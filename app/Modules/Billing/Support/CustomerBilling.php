@@ -48,7 +48,7 @@ use Illuminate\Support\Facades\Gate;
  * (no site_id: AI packs) are not shown here; they come with what first sells them. Times are UTC
  * (CarbonImmutable): the caller shows them in Vietnam's time, the clock an order's time to pay is counted on.
  *
- * @phpstan-type OrderRow array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable, cancelled_at: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, title: string, term: string|null, standing: OrderStanding, late_until: CarbonImmutable|null}
+ * @phpstan-type OrderRow array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable, cancelled_at: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, title: string, term: string|null, standing: OrderStanding, late_until: CarbonImmutable|null, again_after: CarbonImmutable|null}
  * @phpstan-type OrderDetail array{order: OrderRow, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int, promotion_vnd: int}>, invoices: list<array{ulid: string, kind: string, replaces: string|null, status: string, series: string|null, number: int|null, issued_at: CarbonImmutable|null, lookup_code: string|null, lookup_url: string|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null}>}
  * @phpstan-type Payment array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late: bool, late_until: CarbonImmutable|null, transfer: array{to: TransferInstructions, qr_text: string, qr_svg: string}|null}
  */
@@ -80,7 +80,9 @@ final readonly class CustomerBilling
      * In each order (order() too): `title` is what it buys and `term` the period it pays for (OrderSubject); `received_vnd` what came in for a paid one, and
      * `overpaid_vnd` how much of that is over what was due, until staff have settled it; `cancelled_at` is null
      * for a cancelled order touched since (money that came in after), whose own time is not kept. `standing` is
-     * where it stands now, and `late_until` until when it takes money (as payment()).
+     * where it stands now, and `late_until` until when it takes money (as payment()). `again_after`, of a first plan's
+     * order that waits: the moment after whose day a new one is taken (FirstPayment::orderAgainAfter); null while one
+     * is taken now, and for any other order.
      *
      * @return array{rows: list<OrderRow>, next: string|null}
      *
@@ -136,8 +138,8 @@ final readonly class CustomerBilling
      * the customer's websites is the current one: that website (its reference, name, address and status), the order
      * with its lines, and how to pay it (as payment() gives it). $reference (the order's ulid or code) null:
      * the one waiting, whatever its reference (a customer has one such website at a time). Only for the
-     * customer's account owner, signed in himself. `ending`: that website's plan is in the last days kept for staff
-     * to confirm (FirstPayment::takenUntil), so it takes no money and no new order until it is given up.
+     * customer's account owner, signed in himself. `ending`: no new order is taken for that website until its plan is
+     * given up (the order's `again_after`); the one that waits may still be to be paid, as its own dates tell.
      *
      * Null when no website of this customer has such an order: another customer's, one paid or cancelled, one
      * of a website in the trash and one that does not exist are answered the same.
@@ -159,7 +161,7 @@ final readonly class CustomerBilling
             $waiting->where($named[0], $named[1]);
         }
         $row = $waiting->orderByDesc('c.created_at')->orderByDesc('c.id')
-            ->first(['c.ulid as checkout', 'w.id', 'w.ulid', 'w.name', 'w.status', 'd.hostname', 's.created_at as plan_made']);
+            ->first(['c.ulid as checkout', 'w.id', 'w.ulid', 'w.name', 'w.status', 'd.hostname']);
         if ($row === null) {
             return null;
         }
@@ -173,21 +175,24 @@ final readonly class CustomerBilling
         return [
             'site' => ['ulid' => Cast::string($row->ulid), 'name' => Cast::string($row->name), 'address' => self::text($row->hostname), 'status' => Cast::string($row->status)],
             'order' => $detail['order'], 'lines' => $detail['lines'], 'payment' => self::howToPay($tenantId, $siteId, $checkout),
-            'ending' => self::ending($row->plan_made),
+            'ending' => $detail['order']['again_after'] !== null,
         ];
     }
 
     /**
-     * Whether the customer's order that waits for its website's first payment is in its plan's last days (waitingOrder()'s
-     * `ending`), and nothing else of it, in one read: false when none waits.
+     * The moment after whose day the customer can order again, when the order that waits for its website's first
+     * payment is past its time to pay and no new one is taken (waitingOrder()'s `ending`): in one read of the orders.
+     * Null when none waits, when that order is still to be paid, and when a new one is taken for its website now.
      *
      * @throws AuthorizationException as waitingOrder()
      */
-    public function waitingEnds(User $actor): bool
+    public function waitingEnds(User $actor): ?CarbonImmutable
     {
-        $made = self::firstPlans($this->ownedBy($actor))->orderByDesc('c.created_at')->orderByDesc('c.id')->value('s.created_at');
+        $row = self::firstPlans($this->ownedBy($actor))->orderByDesc('c.created_at')->orderByDesc('c.id')
+            ->first(['c.status', 'c.expires_at', 's.created_at as plan_made']);
 
-        return $made !== null && self::ending($made);
+        return $row === null || FirstPayment::stillToPay(Cast::string($row->status), $row->expires_at, $row->plan_made)
+            ? null : FirstPayment::orderAgainAfter($row->plan_made);
     }
 
     /** The orders of customer $tenantId that wait for the first payment of a website's plan: `s` the plan, `c` the order, `w` the website. */
@@ -200,12 +205,6 @@ final readonly class CustomerBilling
             ->where('c.tenant_id', $tenantId)->whereColumn('c.site_id', 's.site_id')
             ->where('c.purpose', 'new')->whereIn('c.status', ['open', 'expired'])
             ->where('w.tenant_id', $tenantId)->whereNull('w.deleted_at');
-    }
-
-    /** Whether a first plan made at $planMade is in its last days, kept for staff to confirm (FirstPayment::takenUntil). */
-    private static function ending(mixed $planMade): bool
-    {
-        return CarbonImmutable::now()->greaterThanOrEqualTo(FirstPayment::takenUntil($planMade));
     }
 
     /**
@@ -618,6 +617,8 @@ final readonly class CustomerBilling
             'term' => $subject['term'],
             'standing' => OrderStanding::of($status, ($overpaid ?? 0) > 0, isset($payable[$id]), $until, $lateUntil, self::checking($row, $lateUntil)),
             'late_until' => $lateUntil,
+            'again_after' => ($row->purpose ?? null) === 'new' && ($row->plan_status ?? null) === 'pending' && in_array($status, ['open', 'expired'], true)
+                ? FirstPayment::orderAgainAfter($row->plan_made ?? null) : null,
         ];
     }
 

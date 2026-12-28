@@ -77,7 +77,7 @@
                     <x-bs-admin::alert color="warning" icon="ri-scales-3" role="note">{{ $need->legalBasis ? __('admin.promo_over_ceiling', ['off' => $off, 'limit' => PromotionText::percent(PromotionNeed::ceilingBp())]) : __('admin.promo_over_ceiling_then', ['off' => $off]) }}</x-bs-admin::alert>
                     <div class="flex flex-col gap-1.5">
                         <label for="km-basis" class="{{ $label }}">{{ __('admin.promo_basis') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">({{ __('admin.plans_required') }})</span></label>
-                        <textarea id="km-basis" rows="3" maxlength="{{ Show::BASIS_MAX }}" class="{{ $area }}" wire:model.blur="basis" aria-invalid="{{ isset($refused['basis']) ? 'true' : 'false' }}" @isset($refused['basis']) aria-describedby="km-basis-e" @endisset></textarea>
+                        <textarea id="km-basis" rows="3" maxlength="{{ Show::BASIS_MAX }}" class="{{ $area }}" wire:model.blur.live.blur="basis" aria-invalid="{{ isset($refused['basis']) ? 'true' : 'false' }}" @isset($refused['basis']) aria-describedby="km-basis-e" @endisset></textarea>
                         @isset($refused['basis'])
                             <x-bs-admin::field-error id="km-basis-e">{{ $refused['basis'] }}</x-bs-admin::field-error>
                         @endisset
@@ -85,7 +85,7 @@
                 @endif
                 <div class="flex flex-col gap-1.5">
                     <label for="km-reason" class="{{ $label }}">{{ __('admin.promo_reason') }}</label>
-                    <textarea id="km-reason" rows="2" maxlength="{{ Show::REASON_MAX }}" class="{{ $area }}" placeholder="{{ __('admin.promo_reason_ph') }}" wire:model.blur="reason" aria-invalid="{{ isset($refused['reason']) ? 'true' : 'false' }}" aria-describedby="{{ isset($refused['reason']) ? 'km-reason-e ' : '' }}km-reason-h"></textarea>
+                    <textarea id="km-reason" rows="2" maxlength="{{ Show::REASON_MAX }}" class="{{ $area }}" placeholder="{{ __('admin.promo_reason_ph') }}" wire:model.blur.live.blur="reason" aria-invalid="{{ isset($refused['reason']) ? 'true' : 'false' }}" aria-describedby="{{ isset($refused['reason']) ? 'km-reason-e ' : '' }}km-reason-h"></textarea>
                     @isset($refused['reason'])
                         <x-bs-admin::field-error id="km-reason-e">{{ $refused['reason'] }}</x-bs-admin::field-error>
                     @endisset

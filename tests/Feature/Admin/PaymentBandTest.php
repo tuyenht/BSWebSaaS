@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\PaymentBand;
 use App\Modules\Admin\Support\Billing\PaymentBand as Words;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\FirstPayment;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
@@ -37,6 +38,7 @@ beforeEach(function (): void {
     app(PlatformAccess::class)->forgetMemo();
     app()->setLocale('vi');
     TransferAccount::tidy('970436', '0123456789', 'CONG TY DEMO', 'BSW')->save();
+    DB::table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
 
     $admin = DB::connection('pgsql_admin');
     $free = $admin->table('plans')->insertGetId(['key' => 'pbd-free', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
@@ -195,25 +197,49 @@ it('gives the hour late money stops when the last days of the plan, kept for sta
     pbandOrder(['created_at' => '2027-03-17 15:00:00+07', 'expires_at' => '2027-03-24 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
 
-    $this->travelTo(CarbonImmutable::parse('2027-03-26 14:59:59+07'));
-    expect(pbandBand($owner)[1])->toContain('nhận tiền về muộn đến 15:00 ngày 26/03/2027. Đơn được xác nhận sau khi chúng tôi thấy tiền về.');
+    $late = 'nhận tiền về muộn đến 15:00 ngày 26/03/2027. Đơn được xác nhận sau khi chúng tôi thấy tiền về. ';
+    // a new order is led to only while a day is left to pay it
+    foreach (['25 15:00:00' => 'Chưa chuyển thì hãy tạo đơn mới.', '25 15:00:01' => 'Chưa chuyển thì đừng chuyển cho đơn này nữa. Sau ngày 29/03/2027 bạn đặt được đơn mới.', '26 14:59:59' => 'Chưa chuyển thì đừng chuyển cho đơn này nữa. Sau ngày 29/03/2027 bạn đặt được đơn mới.'] as $now => $then) {
+        $this->travelTo(CarbonImmutable::parse("2027-03-{$now}+07"));
+        expect(pbandBand($owner)[1])->toEndWith($late.$then);
+    }
     $this->travelTo(CarbonImmutable::parse('2027-03-26 15:00:00+07'));
     expect(pbandBand($owner))->toBeNull();
 });
 
-it('gives the hour on the last day of an order that takes nothing after it', function (): void {
+it('speaks of no new order while customers may place none', function (string $now): void {
+    pbandOrder(['created_at' => '2027-03-17 15:00:00+07', 'expires_at' => '2027-03-24 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+    $owner = blockLibraryUser(1, 'owner');
+    $this->travelTo(CarbonImmutable::parse($now));
+
+    expect(pbandBand($owner)[1])->toContain('đến 15:00 ngày 26/03/2027')->toEndWith('Chưa chuyển thì đừng chuyển cho đơn này nữa.');
+})->with(['a new one could be paid' => '2027-03-25 15:00:00+07', 'too little time is left for one' => '2027-03-25 15:00:01+07']);
+
+it('gives the hour, from the first day, of an order that takes nothing after it', function (): void {
     pbandOrder(['created_at' => '2027-03-24 15:00:00+07', 'expires_at' => '2027-03-31 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
     // nor is «nothing more to do» said the days before: a transfer the bank credits after that hour does not count
     foreach (['24 16:00', '25 09:00'] as $day) {
         $this->travelTo(CarbonImmutable::parse("2027-03-{$day}:00+07"));
-        expect(pbandBand($owner)[1])->toEndWith('dữ liệu giữ nguyên.');
+        expect(pbandBand($owner)[1])->toEndWith('dữ liệu giữ nguyên. Chuyển khoản trước 15:00 ngày 26/03/2027 để giữ đơn.');
     }
     $this->travelTo(CarbonImmutable::parse('2027-03-26 09:00:00+07'));
 
     expect(pbandBand($owner)[1])->toEndWith('Hôm nay (26/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn.');
     $this->travelTo(CarbonImmutable::parse('2027-03-26 15:00:00+07'));
     expect(pbandBand($owner))->toBeNull();
+});
+
+it('gives the hour too where late money stops counting later on the due day', function (): void {
+    pbandOrder(['created_at' => '2027-03-19 09:00:00+07', 'expires_at' => '2027-03-26 09:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
+    $owner = blockLibraryUser(1, 'owner');
+    $this->travelTo(CarbonImmutable::parse('2027-03-20 09:00:00+07'));
+    expect(pbandBand($owner)[1])->toEndWith('dữ liệu giữ nguyên. Chuyển khoản trước 09:00 ngày 26/03/2027 để giữ đơn.');
+    $this->travelTo(CarbonImmutable::parse('2027-03-26 08:00:00+07'));
+    expect(pbandBand($owner)[1])->toEndWith('Chuyển khoản trước 09:00 để giữ đơn.');
+    $this->travelTo(CarbonImmutable::parse('2027-03-26 10:00:00+07'));
+    expect(pbandBand($owner)[1])->toContain('đến 15:00 ngày 26/03/2027');
 });
 
 it('says nothing of the free plan to a website on another one, nor what to write while there is no account', function (): void {
@@ -319,6 +345,10 @@ it('says that an order ran out while the website is on the free plan, unless its
     $code = pbandOrder(['status' => 'cancelled', 'created_at' => now()->subDays(20), 'expires_at' => now()->subDays(13)], ['status' => 'expired']);
     $owner = blockLibraryUser(1, 'owner');
     expect(pbandBand($owner))->toBe(['over', "Website đang dùng gói Dùng thử vì đơn {$code} hết hạn mà chưa nhận được tiền. Dữ liệu giữ nguyên. Muốn dùng gói trả phí, hãy chọn lại gói.", 'Đã hiểu']);
+    // nobody is sent to choose a plan while customers may order none
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+    expect(pbandBand($owner)[1])->toContain('Dữ liệu giữ nguyên.')->not->toContain('chọn lại gói');
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'true']);
 
     DB::connection('pgsql_admin')->transaction(function ($admin): void {
         $admin->statement('set local session_replication_role = replica');
@@ -507,6 +537,9 @@ it('adds one query to a page with nothing to say, and two when it says something
     });
     expect([$count($owner), $count($admin)])->toBe([1, 1]);
 
+    // late: whether customers may place a new order is read with it
+    pbandOrder(['created_at' => now()->subDays(8), 'expires_at' => now()->subDay()], ['created_at' => now()->subDays(8)]);
+    expect([$count($owner), $count($admin)])->toBe([2, 2]);
     pbandOrder();
     expect([$count($owner), $count($admin)])->toBe([2, 2]);
     pbandOrder(...pbandPaid());

@@ -174,7 +174,7 @@
             </div>
         @endif
         @if (count($langBar) > 1)
-            @include('admin::partials.ai-lang-bar', ['focus' => 'entry-title', 'planOn' => false])
+            @include('admin::partials.ai-lang-bar', ['focus' => 'entry-title'])
         @endif
 
         <div class="flex min-w-0 flex-wrap items-start gap-5">
@@ -515,7 +515,7 @@
                                     <label for="entry-sched-at" class="{{ $label }} mb-1.5">
                                         {{ __('entries.sched_title') }} <span class="font-normal text-text-muted">· {{ $schedule['zone'] }}</span>
                                     </label>
-                                    <input type="datetime-local" id="entry-sched-at" wire:model.blur="scheduleAt" aria-required="true"
+                                    <input type="datetime-local" id="entry-sched-at" wire:model.blur.live.blur="scheduleAt" aria-required="true"
                                            aria-describedby="entry-sched-n @error('scheduleAt') entry-sched-e @enderror" @error('scheduleAt') aria-invalid="true" @enderror
                                            class="field {{ $fieldLook }}">
                                     @error('scheduleAt')

@@ -232,8 +232,13 @@ it('tells an owner or admin who is not the customer\'s owner only that the trial
     $html = (string) $this->actingAs(pzMember($role))->get('http://a.test/admin')->assertForbidden()->getContent();
 
     $card = pzCard($html, 'paused-trial');
-    expect($card)->toContain(pzIdle('Website này chưa mở lại được ở gói dùng thử.'), e(__('errors.paused.plan')), 'data-plan-lock-cta')
-        ->not->toContain('Bạn')->not->toContain('hủ website')->not->toContain('website khác')
+    expect($card)->toContain(pzIdle('Website này chưa mở lại được ở gói dùng thử.'))
+        // a paid plan is offered to who may pay for it; the admin reads whom to ask
+        ->and(str_contains($card, e(__('errors.paused.plan'))))->toBe($role === 'owner')
+        ->and(str_contains($card, 'data-plan-lock-cta'))->toBe($role === 'owner')
+        ->and(str_contains($card, 'mailto:'))->toBe($role === 'owner')
+        ->and(str_contains($card, e(__('errors.paused.plan_ask_billing'))))->toBe($role === 'admin')
+        ->and($card)->not->toContain('Bạn')->not->toContain('hủ website')->not->toContain('website khác')
         ->and(pzStatus())->toBe('paused');
 })->with(['owner', 'admin'])->with(['another website takes the place' => false, 'trial used elsewhere' => true]);
 

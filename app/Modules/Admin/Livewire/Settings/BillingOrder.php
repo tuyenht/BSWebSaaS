@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Settings;
 
 use App\Modules\Admin\Support\Billing\OrderText;
 use App\Modules\Billing\Support\BankName;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Identity\Models\User;
@@ -28,8 +29,8 @@ use Livewire\Component;
  * one staff have confirmed the transfer to, does not stay on the screen.
  * A first plan's order and one of services, past their time to pay, are told until when a transfer already sent
  * still counts, without the account, and then, while staff still confirm such a transfer, that it is being
- * checked; a renewal paid late keeps the account, as its reminder mail does; a plan change takes no money past its
- * time to pay, so it is over at once.
+ * checked, in both with the day after which a new order is taken when none is now; a renewal paid late keeps the
+ * account, as its reminder mail does; a plan change takes no money past its time to pay, so it is over at once.
  */
 #[Layout('admin::layouts.app')]
 final class BillingOrder extends Component
@@ -68,7 +69,7 @@ final class BillingOrder extends Component
      *
      * @param  array{standing: OrderStanding, late_until: CarbonImmutable|null}  $order
      * @param  array{transfer: array{to: TransferInstructions, qr_text: string, qr_svg: string}|null}|null  $pay
-     * @return array{standing: string, chip: 'open'|'paid'|'expired'|'cancelled', lateUntil: CarbonImmutable|null, pays: bool, transfer: list<array{key: string, value: string, copy: string, mono: bool}>, qr: string|null}
+     * @return array{standing: string, chip: 'open'|'paid'|'expired'|'cancelled', lateUntil: CarbonImmutable|null, ordering: bool, pays: bool, transfer: list<array{key: string, value: string, copy: string, mono: bool}>, qr: string|null}
      */
     private static function standing(array $order, ?array $pay): array
     {
@@ -82,6 +83,8 @@ final class BillingOrder extends Component
             'standing' => $standing->value,
             'chip' => OrderText::state($standing),
             'lateUntil' => $order['late_until'],
+            // a new order is spoken of only while customers may place one
+            'ordering' => in_array($standing, [OrderStanding::Late, OrderStanding::Checking], true) && CheckoutSwitch::enabled(),
             'pays' => $pays,
             'transfer' => $to === null ? [] : [
                 ['key' => 'bank', 'value' => BankName::of($to->bankBin) ?? $to->bankBin, 'copy' => BankName::of($to->bankBin) ?? $to->bankBin, 'mono' => false],

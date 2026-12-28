@@ -285,7 +285,7 @@
                 </span>
                 @if ($trialMail['owner'])
                     @if ($trialMail['upgrade'] !== '')
-                        <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" :href="$trialMail['upgrade']" />
+                        <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" :href="$trialMail['upgrade']" :offer="true" />
                     @endif
                 @else
                     <span>{{ __('leads.trial_ask') }}</span>

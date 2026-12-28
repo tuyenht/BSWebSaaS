@@ -351,16 +351,19 @@ EOF
         printf '%s\n' "$@"
     } > "$REL"
 }
-launch() { # launch [step]: the owner's line, exactly as plan prints it, with the test profile; output in $OUT
+launch() { # launch [step]: the owner's line, exactly as plan prints it, with the test profile; output in $OUT. A run that hangs is killed (RC 137)
     OUT=$S/out-$RANDOM.txt
     ( export DEPLOY_PROFILE=$S/profile DEPLOY_DEV_REPO=$SRC DEPLOY_RUNS_DIR=$RUNS FAKE FAKE_PROD=$PROD PATH="$STUB:$PATH"
-      bash -c "$(git -C "$SRC" show "$ECOMMIT:scripts/deploy/launch.sh")" launch "${LBLOB_COMMIT:-$ECOMMIT}" "${LBLOB:-$EBLOB}" "$REL" "${LSHA:-$(sha256sum "$REL" | cut -d' ' -f1)}" "$@" ) > "$OUT" 2>&1
+      timeout -s KILL 120 bash -c "$(git -C "$SRC" show "$ECOMMIT:scripts/deploy/launch.sh")" launch "${LBLOB_COMMIT:-$ECOMMIT}" "${LBLOB:-$EBLOB}" "$REL" "${LSHA:-$(sha256sum "$REL" | cut -d' ' -f1)}" "$@" ) > "$OUT" 2>&1
     RC=$?
 }
 head_is() { [ "$(git -C "$PROD" rev-parse HEAD)" = "$1" ]; }
 calls() { grep -c -- "$1" "$FAKE/calls.log" 2>/dev/null || true; }
 line_of() { grep -n -- "$1" "$FAKE/calls.log" | sed -n "${2:-1}p" | cut -d: -f1; }
 says() { grep -qF -- "$1" "$OUT"; }
+RELOAD="exec fake_deploy_app curl .*-X POST http://localhost:2019/frankenphp/workers/restart"
+AGAIN="docker restart -t 10 fake_deploy_app"   # the way out when the server does not reload its workers
+both_up() { [ ! -e "$FAKE/down-fake_deploy_horizon" ] && [ ! -e "$FAKE/down-fake_deploy_scheduler" ]; }
 
 echo "== classify: every kind"
 EXP="migration A database/migrations/2200_01_01_000000_x.php
@@ -444,7 +447,7 @@ ok '[ ! -s "$FAKE/calls.log" ]' "plan called no docker, gh or pnpm"
 ok 'grep -q "2100_01_01_000000_add_col: \[table\] PgBouncer: restart" "$PLAN"' "add_col flagged table only (down() and comments ignored), restart"
 ok 'grep -q "add_idx: \[raw nonadd table concurrent\] PgBouncer: no-restart (PGB_SKIP: index only)" "$PLAN"' "add_idx raw + concurrent, restart narrowed"
 ok 'grep -qF "launch $ECOMMIT $EBLOB $REL $(sha256sum "$REL" | cut -d" " -f1)" "$PLAN"' "the owner line carries commit, engine blob and release sha256"
-ok 'grep -q "một lần trước khi nạp lại.*: early" "$PLAN" && grep -q "optimize (trừ view), một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): early, view:clear, octane:reload, view:clear" "$PLAN"' "the plan names the pre-reload one-off between optimize and octane:reload"
+ok 'grep -q "một lần trước khi nạp lại.*: early" "$PLAN" && grep -q "optimize (trừ view), một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): early, view:clear, nạp lại worker (không được thì khởi động lại container app), view:clear" "$PLAN"' "the plan names the pre-reload one-off between optimize and the reload"
 release 'unset "MIG_OK[2100_01_01_000100_add_idx]"'
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
 ok '[ "$RC" = 1 ] && grep -q "MIG_OK" "$PLAN"' "raw SQL migration without a reviewed reason stops"
@@ -523,14 +526,14 @@ ok 'says "0 would change on 1 site(s)." && [ "$(calls "cms:resanitize-bodies --d
 ok '[ "$(cat "$FAKE/oneoff-count")" = 0 ] && says "OK   sample xem lại sau khi chạy (còn đổi) = 0"' "one-off: preview → apply → re-preview 0"
 ok 'says "chỉ mục mới hợp lệ" && says "+ idx|sites|sites_extra_idx|valid"' "schema delta printed and checked"
 ok '[ -e "$FAKE/verified" ]' "one-off: apply got the preview count, verify ran"
-O=$(line_of "artisan optimize"); P=$(line_of "artisan fake:pre"); L=$(line_of "artisan octane:reload"); Q1=$(line_of "artisan fake:oneoff")
-ok '[ -n "$O" ] && [ -n "$P" ] && [ -n "$L" ] && [ "$O" -lt "$P" ] && [ "$P" -lt "$L" ] && [ "$L" -lt "$Q1" ]' "pre-reload one-off ran after optimize, before octane:reload; the other one-off after it ($O < $P < $L < $Q1)"
+O=$(line_of "artisan optimize"); P=$(line_of "artisan fake:pre"); L=$(line_of "$RELOAD"); Q1=$(line_of "artisan fake:oneoff")
+ok '[ -n "$O" ] && [ -n "$P" ] && [ -n "$L" ] && [ "$O" -lt "$P" ] && [ "$P" -lt "$L" ] && [ "$L" -lt "$Q1" ]' "pre-reload one-off ran after optimize, before the reload; the other one-off after it ($O < $P < $L < $Q1)"
 ok '[ "$(cat "$FAKE/pre-count")" = 0 ] && [ -e "$FAKE/pre-verified" ] && says "OK   early xem lại sau khi chạy (còn đổi) = 0" && [ -s "$RUNS/${OLD:0:7}-${FULL:0:8}/oneoff-pre-early" ]' "pre-reload one-off: preview 2 → apply 2 → re-preview 0 → verify, its own mark"
-O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:reload"); V2=$(line_of "artisan view:clear" 2); V3=$(line_of "artisan view:clear" 3); C=$(line_of "artisan view:cache")
-ok '[ -n "$O" ] && [ -n "$V2" ] && [ -n "$V3" ] && [ -n "$C" ] && [ "$(calls "artisan optimize$")" = 0 ] && [ "$L" -lt "$V2" ] && [ "$V2" -lt "$V3" ] && [ "$V3" -lt "$C" ]' "no compiled view crosses the reload: optimize skips views, view:clear right after octane:reload, view:clear + view:cache at the end ($O; $L < $V2 < $V3 < $C)"
-L=$(line_of "artisan octane:reload"); E=$(line_of "artisan storefront:purge-edge --all")
+O=$(line_of "artisan optimize --except=views"); L=$(line_of "$RELOAD"); V2=$(line_of "artisan view:clear" 2); V3=$(line_of "artisan view:clear" 3); C=$(line_of "artisan view:cache")
+ok '[ -n "$O" ] && [ -n "$V2" ] && [ -n "$V3" ] && [ -n "$C" ] && [ "$(calls "artisan optimize$")" = 0 ] && [ "$L" -lt "$V2" ] && [ "$V2" -lt "$V3" ] && [ "$V3" -lt "$C" ]' "no compiled view crosses the reload: optimize skips views, view:clear right after the reload, view:clear + view:cache at the end ($O; $L < $V2 < $V3 < $C)"
+L=$(line_of "$RELOAD"); E=$(line_of "artisan storefront:purge-edge --all")
 ok '[ -n "$E" ] && [ "$L" -lt "$E" ] && [ "$(calls "artisan storefront:purge-edge --all")" = 1 ]' "the edge purge is queued once, after the reload ($L < $E)"
-S1=$(line_of "docker stop fake_deploy_scheduler"); V1=$(line_of "artisan view:clear"); O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:reload"); R=$(line_of "docker restart fake_deploy_scheduler"); H=$(line_of "docker stop -t 100 fake_deploy_horizon" 2); H2=$(line_of "docker start fake_deploy_horizon" 2); K=$(line_of "restart -t 2 fake_deploy_pgbouncer" 2)
+S1=$(line_of "docker stop fake_deploy_scheduler"); V1=$(line_of "artisan view:clear"); O=$(line_of "artisan optimize --except=views"); L=$(line_of "$RELOAD"); R=$(line_of "docker restart fake_deploy_scheduler"); H=$(line_of "docker stop -t 100 fake_deploy_horizon" 2); H2=$(line_of "docker start fake_deploy_horizon" 2); K=$(line_of "restart -t 2 fake_deploy_pgbouncer" 2)
 ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$S1" -lt "$O" ] && [ "$O" -lt "$V1" ] && [ "$V1" -lt "$L" ] && [ "$L" -lt "$H" ] && [ "$H" -lt "$K" ] && [ "$K" -lt "$H2" ] && [ "$H2" -lt "$R" ] && [ "$(calls "docker start fake_deploy_horizon")" = 2 ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started last; after the reload Horizon ends its jobs, PgBouncer restarts, Horizon starts; the views the old workers draw go only right before the reload ($S1 < $O < $V1 < $L < $H < $K < $H2 < $R)"
 ok '[ "$(calls "VIEWS held")" = 1 ]' "the compiled views of the serving code are kept in use when the new files land"
 ok '! says "Bỏ qua xoá trang lưu ở Cloudflare"' "a long command list (the writer cut off by an early reader) does not make the purge look missing"
@@ -561,7 +564,7 @@ rm -f "$FAKE/no-purge-command"
 ok '[ "$RC" = 0 ] && head_is "$OLD"' "rollback puts the code back on OLD"
 ok '[ "$(calls "VIEWS held")" = 2 ]' "a rollback keeps the compiled views of the outgoing code in use too"
 ok '[ "$(calls "MIGRATED")" = 2 ]' "rollback ran no migration"
-ok '[ "$(calls "artisan fake:pre")" = 1 ] && [ "$(calls "artisan octane:reload")" = 2 ]' "rollback reloads without the pre-reload one-off"
+ok '[ "$(calls "artisan fake:pre")" = 1 ] && [ "$(calls "$RELOAD")" = 2 ]' "rollback reloads without the pre-reload one-off"
 B=$PROD/public/build/assets
 ok '[ -s "$B/storefront.css-${OLD:0:7}" ] && [ -s "$B/storefront.css-${FULL:0:7}" ] && [ -s "$B/app.js-${FULL:0:7}" ] && [ -s "$B/served-before.css" ]' "the rollback build keeps TARGET's files (pages it drew stay styled) beside OLD's"
 launch 5
@@ -671,7 +674,7 @@ git -C "$PROD" reset -q --hard "$OLD"; : > "$M"; rm -r "$PROD/$V"; launch 5
 ok '[ "$RC" = 0 ] && head_is "$FULL" && says "không giữ được giao diện đã dịch sẵn" && [ ! -e "$M" ]' "step 5 with the mark and no folder of compiled views says so and goes on"
 echo "== pre-reload one-off: a stop at the reload, then resume at 7"
 fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
-ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan fake:pre")" = 1 ]' "octane:reload fails after the pre-reload one-off applied"
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan fake:pre")" = 1 ]' "a reload that fails, the container's restart too, after the pre-reload one-off applied"
 ok '[ "$(calls "docker stop fake_deploy_scheduler")" = 2 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler" 2)" -lt "$(line_of "docker start fake_deploy_scheduler")" ]' "a stop between the scheduler's stop and its restart starts it again"
 launch 7
 ok '[ "$RC" = 0 ] && says "Bỏ qua early: đã chạy" && [ "$(calls "artisan fake:pre")" = 1 ] && [ "$(calls "artisan fake:oneoff")" = 1 ]' "resume at 7 skips the marked pre-reload one-off and finishes"
@@ -682,7 +685,7 @@ ok '[ "$RC" = 3 ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 2 ] && [
 fresh "$FULL"; touch "$FAKE/exit-in-pre" "$FAKE/fail-start"; launch
 ok '[ "$RC" = 3 ] && says "Lịch chạy nền (fake_deploy_scheduler) đang dừng và chưa bật lại được"' "a failed start on that exit is said in the log"
 fresh "$FULL"; touch "$FAKE/fail-reload-once" "$FAKE/fail-start"; launch
-ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && says "chưa bật lại được" && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ]' "a failed start after a stop through die is said, and not tried twice"
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && says "chưa bật lại được" && [ "$(calls "docker start fake_deploy_scheduler")" = 3 ]' "a failed start after a stop through die is said, and its three tries are not made twice"
 
 echo "== release guard before every step, a resume included"
 fresh "$FULL"; touch "$FAKE/past-deadline"; launch
@@ -752,7 +755,78 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không đọc được d
 fresh "$FULL"; launch; rm "$PROD/storage/logs/laravel.log"; launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD"' "a rollback goes on without the log file"
 
+echo "== the reload: the server starts its workers anew; when it does not, the container starts again"
+fresh "$FULL"; launch
+ok '[ "$RC" = 0 ] && [ "$(calls "$RELOAD")" = 1 ] && [ "$(calls "curl .*-m 45 .*workers/restart")" = 1 ] && [ "$(calls "$AGAIN")" = 0 ] && says "OK   nạp lại worker" && ! says "lệnh nạp lại worker trả"' "a 200 is enough: one call with a time limit, and the container stays up"
+for a in 503 405 timeout no-exec; do
+    fresh "$FULL"; echo "$a" > "$FAKE/workers-answer"; launch
+    case "$a" in timeout) GOT=000 ;; no-exec) GOT="không có câu trả lời" ;; *) GOT=$a ;; esac
+    L=$(line_of "$RELOAD"); K=$(line_of "$AGAIN"); V2=$(line_of "artisan view:clear" 2)
+    ok '[ "$RC" = 0 ] && says "===== XONG" && says "lệnh nạp lại worker trả '"'"'$GOT'"'"' (cần 200): khởi động lại container fake_deploy_app" && ! says "OK   nạp lại worker" && [ "$(calls "$AGAIN")" = 1 ] && [ "$L" -lt "$K" ] && [ "$K" -lt "$V2" ] && says "OK   container và trang chủ sẵn sàng" && both_up' "answer $a: said, the container starts again before anything else goes on ($L < $K < $V2), and the run finishes"
+done
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && says "chạy ngay docker restart -t 10 fake_deploy_app, rồi nhắn AI" && says "thêm \"7\" ở cuối" && both_up' "the container's restart fails too: step 7 stops with the command to type, Horizon and the scheduler up"
+launch 7
+ok '[ "$RC" = 0 ] && says "===== XONG" && [ "$(calls "$RELOAD")" = 2 ] && [ "$(calls "$AGAIN")" = 1 ]' "a resume at 7 reloads and finishes"
+echo 503 > "$FAKE/workers-answer"; launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && says "khởi động lại container fake_deploy_app" && [ "$(calls "$AGAIN")" = 2 ] && both_up' "a rollback has the same way out"
+launch 5; touch "$FAKE/fail-reload-once"; launch rollback
+ok '[ "$RC" = 1 ] && says "DỪNG (bước rollback)" && says "chạy ngay docker restart -t 10 fake_deploy_app, rồi nhắn AI" && says "thêm \"rollback\" ở cuối" && both_up' "a rollback that cannot reload stops with the same command, Horizon and the scheduler up"
+fresh "$PERM"; release 'DECLARED=(permission)'; echo 503 > "$FAKE/workers-answer"; launch
+ok '[ "$RC" = 0 ] && [ "$(calls "$AGAIN")" = 2 ] && [ "$(line_of "artisan rbac:sync")" -lt "$(line_of "$AGAIN" 2)" ] && [ "$(line_of "$AGAIN" 2)" -lt "$(line_of "docker stop -t 100 fake_deploy_horizon" 2)" ]' "the reload after rbac:sync has it too"
+launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "$AGAIN")" = 4 ]' "and so has the one after the sync back of a rollback"
+fresh "$PERM"; release 'DECLARED=(permission)'; touch "$FAKE/fail-reload-after-sync"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && says "chạy ngay docker restart -t 10 fake_deploy_app, rồi nhắn AI" && both_up' "a second reload that fails both ways stops with the command to type"
+for n in 1 2; do
+    fresh "$PERM"; release 'DECLARED=(permission)'; echo "HOME_WAIT=1" >> "$S/profile"; echo "$n" > "$FAKE/dead-code-at-reload"; launch
+    ok '[ "$RC" = 1 ] && says "OK   nạp lại worker" && says "DỪNG (bước 7)" && says "trang chủ chưa trả 200 sau 1 giây" && [ "$(calls "$RELOAD")" = "$n" ] && both_up' "reload $n answers 200 but the code serves no page: step 7 stops"
+done
+fresh "$PERM"; release 'DECLARED=(permission)'; echo "HOME_WAIT=4" >> "$S/profile"; echo 1 > "$FAKE/dead-code-at-reload"; echo 3 > "$FAKE/dead-page-takes"; launch
+ok '[ "$RC" = 1 ] && says "trang chủ chưa trả 200 sau 4 giây" && [ "$(sed "1,/workers.restart/d" "$FAKE/calls.log" | grep -c "http://localhost:80/$")" = 1 ]' "the wait for the home page is by the clock: a try of 3 s and its pause use up 4 s"
+fresh "$PERM"; release 'DECLARED=(permission)'; echo "HOME_WAIT=1" >> "$S/profile"; launch; echo 2 > "$FAKE/dead-code-at-reload"; launch rollback
+ok '[ "$RC" = 1 ] && says "DỪNG (bước rollback)" && says "trang chủ chưa trả 200 sau 1 giây" && [ "$(calls "$RELOAD")" = 4 ] && both_up' "the second reload of a rollback is waited for too"
+fresh "$FULL"; echo "INT $AGAIN" > "$FAKE/signal-at"; echo 503 > "$FAKE/workers-answer"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7): bị ngắt bằng Ctrl-C" && both_up' "Ctrl-C while the container starts again leaves Horizon and the scheduler up"
+
+echo "== a container still going down is started again only once it is down"
+fresh "$FULL"; launch; echo "INT docker stop -t 100 fake_deploy_horizon" > "$FAKE/signal-at"; echo 2 > "$FAKE/slow-stop-fake_deploy_horizon"; echo 1 > "$FAKE/slow-stop-fake_deploy_scheduler"; launch 7
+ok '[ "$RC" = 1 ] && says "bị ngắt bằng Ctrl-C" && both_up && ! says "chưa dừng hẳn"' "Ctrl-C during the stop of Horizon: both are started after Docker says that they are down"
+launch 7
+ok '[ "$RC" = 0 ]' "a resume at 7 finishes after it"
+fresh "$FULL"; launch; echo "HORIZON_GRACE=-8" >> "$S/profile"; echo 9 > "$FAKE/slow-stop-fake_deploy_scheduler"; touch "$FAKE/fail-reload-once"; launch 7
+ok '[ "$RC" = 1 ] && says "fake_deploy_scheduler chưa dừng hẳn sau 2 giây chờ" && says "thì chạy docker start fake_deploy_scheduler" && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ]' "the wait has an end, and says the command to type"
+
+for n in 2 3; do
+    fresh "$FULL"; launch; echo "$n" > "$FAKE/fail-start-times-fake_deploy_scheduler"; touch "$FAKE/fail-reload-once"; launch 7
+    case "$n" in 2) ok '[ "$RC" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 3 ] && both_up && ! says "chưa bật lại được"' "a start that is cut off twice is tried a third time" ;;
+        3) ok '[ "$RC" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 3 ] && says "(fake_deploy_scheduler) đang dừng và chưa bật lại được"' "after three tries it is said that the container is down" ;; esac
+done
+fresh "$FULL"; launch; touch "$FAKE/fail-inspect-fake_deploy_scheduler" "$FAKE/fail-reload-once"; T=$SECONDS; launch 7; T=$((SECONDS - T))
+ok '[ "$RC" = 1 ] && says "Docker không trả lời về fake_deploy_scheduler" && says "thì chạy docker start fake_deploy_scheduler" && ! says "chưa dừng hẳn" && [ "$T" -lt 40 ] && both_up' "no answer from Docker: said as that after a few tries, not after the whole wait ($T s), and the start is tried all the same"
+
+echo "== a signal ends the run and frees the deploy lock, also while a step writes a file"
+for x in "INT 0 docker exec fake_deploy_app php artisan --version" "TERM 0 docker exec fake_deploy_app php artisan --version" "HUP 0 docker exec fake_deploy_app php artisan --version" \
+    "TERM 7 docker exec fake_deploy_app php artisan optimize --except=views" "TERM 7 docker restart fake_deploy_scheduler" "TERM 7 docker stop -t 100 fake_deploy_horizon"; do
+    read -r sig n at <<< "$x"
+    fresh "$FULL"; [ "$n" = 0 ] || launch; echo "$sig $at" > "$FAKE/signal-at"; launch "$n"
+    ok '[ "$RC" = 1 ] && says "DỪNG (bước $n)" && says "($sig)" && both_up && flock -n "$RUNS/.lock" true' "$sig in step $n at: $at"
+done
+fresh "$FULL"; touch "$FAKE/no-sql"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 3)" && flock -n "$RUNS/.lock" true' "so does a query that fails while its answer goes to a file"
+
 echo "== Horizon and PgBouncer at the reload"
+fresh "$FULL"; echo 2 > "$FAKE/fail-pgbouncer-at-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && says "KHÔNG khởi động lại được PgBouncer: chạy ngay docker restart fake_deploy_pgbouncer" && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 3 ] && [ "$(line_of "restart -t 2 fake_deploy_pgbouncer" 3)" -lt "$(line_of "docker start fake_deploy_horizon" 2)" ] && both_up' "a restart of PgBouncer that fails twice is said with the command to type, and Horizon and the scheduler start all the same"
+launch 7
+ok '[ "$RC" = 0 ] && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 4 ]' "a resume at 7 restarts PgBouncer once more and finishes"
+for n in 1 2; do
+    fresh "$FULL"; echo "$n" > "$FAKE/fail-pgbouncer"; launch
+    case "$n" in 1) GOT="Code cũ vẫn phục vụ website (trang chủ trả 200)" ;; 2) GOT="KHÔNG khởi động lại được PgBouncer: chạy ngay docker restart fake_deploy_pgbouncer" ;; esac
+    ok '[ "$RC" = 1 ] && says "DỪNG (bước 4)" && head_is "$OLD" && says "$GOT" && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 2 ] && [ "$(line_of "restart -t 2 fake_deploy_pgbouncer" 2)" -lt "$(line_of "docker start fake_deploy_horizon")" ] && both_up' "step 4, a restart of PgBouncer that fails $n time(s): tried once more by the stop, not twice, then Horizon starts"
+    launch 4
+    ok '[ "$RC" = 0 ] && head_is "$FULL" && [ "$(calls "MIGRATED 2100_01_01_000000_add_col")" = 1 ]' "a resume at 4 finishes"
+done
 fresh "$FULL"; touch "$FAKE/fail-pgbouncer-at-reload"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "docker start fake_deploy_horizon")" = 2 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 3 ] && [ "$(line_of "restart -t 2 fake_deploy_pgbouncer" 3)" -lt "$(line_of "docker start fake_deploy_horizon" 2)" ] && ! says "chưa bật lại được"' "a restart of PgBouncer that fails while Horizon is down is done over, then Horizon and the scheduler start again"
 touch "$FAKE/fail-start-horizon"; launch 7
@@ -869,14 +943,14 @@ ok '[ "$RC" = 1 ] && says "nhóm cần khai báo: thấy '"'"'worker'"'"'"' "an 
 fresh "$WORKER"; release 'DECLARED=(worker)'; launch
 ok '[ "$RC" = 0 ]' "a declared media Worker change lets the app deploy go on"
 fresh "$PERM"; release 'DECLARED=(permission)'; launch
-L1=$(line_of "artisan octane:reload"); S=$(line_of "artisan rbac:sync"); L2=$(line_of "artisan octane:reload" 2)
-ok '[ "$RC" = 0 ] && [ "$(calls "artisan rbac:sync")" = 1 ] && [ "$(calls "artisan octane:reload")" = 2 ] && [ -n "$L1" ] && [ -n "$S" ] && [ -n "$L2" ] && [ "$L1" -lt "$S" ] && [ "$S" -lt "$L2" ] && [ "$(line_of "docker start fake_deploy_horizon" 2)" -gt "$L2" ]' "a permission change syncs once after the reload, then reloads again so no worker keeps the old list ($L1 < $S < $L2)"
+L1=$(line_of "$RELOAD"); S=$(line_of "artisan rbac:sync"); L2=$(line_of "$RELOAD" 2)
+ok '[ "$RC" = 0 ] && [ "$(calls "artisan rbac:sync")" = 1 ] && [ "$(calls "$RELOAD")" = 2 ] && [ -n "$L1" ] && [ -n "$S" ] && [ -n "$L2" ] && [ "$L1" -lt "$S" ] && [ "$S" -lt "$L2" ] && [ "$(line_of "docker start fake_deploy_horizon" 2)" -gt "$L2" ]' "a permission change syncs once after the reload, then reloads again so no worker keeps the old list ($L1 < $S < $L2)"
 fresh "$PERM"; release 'DECLARED=(permission)'; touch "$FAKE/fail-reload-after-sync"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan rbac:sync")" = 1 ]' "the reload after rbac:sync fails"
 launch 7
-ok '[ "$RC" = 0 ] && says "Bỏ qua rbac:sync: đã chạy" && [ "$(calls "artisan rbac:sync")" = 1 ] && [ "$(calls "artisan octane:reload")" = 4 ]' "resume at 7 skips the done rbac:sync and still reloads after it"
+ok '[ "$RC" = 0 ] && says "Bỏ qua rbac:sync: đã chạy" && [ "$(calls "artisan rbac:sync")" = 1 ] && [ "$(calls "$RELOAD")" = 4 ]' "resume at 7 skips the done rbac:sync and still reloads after it"
 launch rollback
-ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ] && [ "$(calls "artisan octane:reload")" = 6 ] && [ "$(line_of "docker start fake_deploy_horizon" "$(calls "docker start fake_deploy_horizon")")" -gt "$(line_of "artisan octane:reload" 6)" ]' "a rollback after a permission sync syncs back to the old list and reloads again"
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ] && [ "$(calls "$RELOAD")" = 6 ] && [ "$(line_of "docker start fake_deploy_horizon" "$(calls "docker start fake_deploy_horizon")")" -gt "$(line_of "$RELOAD" 6)" ]' "a rollback after a permission sync syncs back to the old list and reloads again"
 launch 5
 ok '[ "$RC" = 0 ] && says "XONG" && [ "$(calls "artisan rbac:sync")" = 3 ]' "going forward again after that rollback syncs the new list again"
 fresh "$PERM"; release 'DECLARED=(permission)'; touch "$FAKE/fail-sync-once"; launch
@@ -884,7 +958,7 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan rbac:sync"
 launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ]' "a rollback after a half-done sync still syncs back to the old list"
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
-ok '[ "$RC" = 0 ] && grep -q "octane:reload, view:clear, khởi động lại scheduler, dừng horizon (chờ việc đang chạy xong, tối đa 100 giây) rồi bật lại, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi octane:reload và dừng, bật horizon lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
+ok '[ "$RC" = 0 ] && grep -q "nạp lại worker (không được thì khởi động lại container app), view:clear, khởi động lại scheduler, dừng horizon (chờ việc đang chạy xong, tối đa 100 giây) rồi bật lại, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi nạp lại worker và dừng, bật horizon lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
 fresh "$ENVK"; shplan
 ok '[ "$RC" = 0 ] && grep -q "LƯU Ý bước 1 sẽ dừng nếu .env trên prod chưa có: NEW_KEY " "$PLAN"' "the plan names a new env key the release does not allow to default"
 launch
@@ -947,7 +1021,7 @@ ok '[ "$RC" = 1 ] && says "config/octane.php"' "a deleted octane.php stops even 
 fresh "$FULL"; release "$OPIN"; plan_out
 ok '[ "$RC" = 1 ] && says "SERVER_OK nêu tệp không được sửa trong bản này: config/octane.php"' "a pin for a file the release leaves alone stops"
 fresh "$OCT"; release "$OPIN"; launch
-ok '[ "$RC" = 0 ] && says "===== XONG" && head_is "$OCT" && [ "$(calls "artisan octane:reload")" = 1 ]' "a run with it pinned ends XONG with one reload (rc $RC)"
+ok '[ "$RC" = 0 ] && says "===== XONG" && head_is "$OCT" && [ "$(calls "$RELOAD")" = 1 ]' "a run with it pinned ends XONG with one reload (rc $RC)"
 fresh "$OCT"; release "${OPIN/$OCT_SHA/$ZERO}"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && head_is "$OLD" && [ "$(calls "pg_dump")" = 0 ]' "a wrong sha stops the run in step 1, before any dump or write"
 

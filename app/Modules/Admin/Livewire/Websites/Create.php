@@ -39,6 +39,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Support\CustomerWebsites;
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -203,6 +204,10 @@ final class Create extends Component
     #[Locked]
     public string $refusal = '';
 
+    /** The refusal told is of the free trial, which buys nothing. */
+    #[Locked]
+    public bool $trialRefused = false;
+
     /** How far the run is (one of PaidWebsiteRun's states). */
     #[Locked]
     public string $state = '';
@@ -339,6 +344,7 @@ final class Create extends Component
             return;
         }
         $this->refusal = '';
+        $this->trialRefused = false;
         if ($this->step === 1) {
             if ($this->detailsStand()) {
                 $this->goTo(2);
@@ -906,6 +912,7 @@ final class Create extends Component
         $free = $picked === '' ? null : array_find($cards, static fn (array $card): bool => $card['free'] && $card['code'] === $picked);
         if ($free !== null && $free['off'] !== '') {
             $this->refusal = $free['off'];
+            $this->trialRefused = true;
             $this->dispatch('nw-focus', at: '[data-nw-notice]');
 
             return null;
@@ -913,6 +920,7 @@ final class Create extends Component
         // a plan of the customer's own stands without the one it was started from
         if ($picked !== '' && $picked !== $this->planCode && ! $this->own) {
             $this->refusal = PaidWebsiteRefused::PLAN_NOT_ON_SALE;
+            $this->trialRefused = false;
             $this->dispatch('nw-focus', at: '[data-nw-notice]');
 
             return null;
@@ -1091,7 +1099,7 @@ final class Create extends Component
         });
         if (! $quote instanceof Quote) {
             $this->refusal = $refused ?? PaidWebsiteRefused::ERROR;
-            $this->unfinished = false;
+            $this->trialRefused = $this->unfinished = false;
             $this->dispatch('nw-focus', at: '[data-nw-notice]');
 
             return false;
@@ -1168,6 +1176,7 @@ final class Create extends Component
     private function refuse(string $reason): void
     {
         $this->refusal = $reason;
+        $this->trialRefused = $this->quote['trial'] ?? false;   // read before the price is dropped below
         $this->unfinished = false;
         $focus = '[data-nw-notice]';
         switch ($reason) {
@@ -1402,6 +1411,7 @@ final class Create extends Component
         $words = match (true) {
             $this->refusal === self::BUYER_CHANGED => Cast::string(__('admin.nw.buyer_changed_text')),
             $this->refusal === PaidWebsiteRefused::TOTAL_CHANGED && $this->step === 3 => Cast::string(__('admin.nw.price_changed_text')),
+            $this->refusal === PaidWebsiteRefused::LAST_DAYS => self::lastDays(),
             $this->refusal !== PaidWebsiteRefused::ERROR => (new PaidWebsiteRefused($this->refusal))->text(),
             // only a run may have left its website half done; only its own address goes on with it
             ! $this->unfinished, $this->ran === null => Cast::string(__('admin.nw.error_nothing')),
@@ -1415,15 +1425,30 @@ final class Create extends Component
             PaidWebsiteRefused::RUNNING => ['warning', 'ri-time', 'not_made', 'press'],
             // past the limit, only a trial has a website that is there already
             PaidWebsiteRefused::BUYER, PaidWebsiteRefused::OVER_LIMIT => ['warning', 'ri-information', $this->refusal === PaidWebsiteRefused::OVER_LIMIT && $this->website !== '' ? 'free_refused' : 'not_made', null],
-            PaidWebsiteRefused::WAITING => ['warning', 'ri-time', 'no_order', null],
+            PaidWebsiteRefused::WAITING => ['warning', 'ri-time', $this->trialRefused ? 'not_made' : 'no_order', null],
             PaidWebsiteRefused::TOTAL_CHANGED => ['warning', 'ri-price-tag-3', 'price_changed', null],
-            PaidWebsiteRefused::PLAN_NOT_ON_SALE, PaidWebsiteRefused::COMPOSITION => ['warning', 'ri-price-tag-3', 'cannot_buy', null],
+            PaidWebsiteRefused::PLAN_NOT_ON_SALE => ['warning', 'ri-price-tag-3', $this->trialRefused ? 'free_refused' : 'cannot_buy', null],
+            PaidWebsiteRefused::COMPOSITION => ['warning', 'ri-price-tag-3', 'cannot_buy', null],
             PaidWebsiteRefused::TRIAL_USED, PaidWebsiteRefused::TRIAL_UNCHECKED => ['info', 'ri-information', 'free_refused', null],
-            default => ['warning', 'ri-bank-card', 'cannot_buy', 'contact'],
+            default => ['warning', 'ri-bank-card', $this->trialRefused ? 'not_made' : 'cannot_buy', 'contact'],
         };
 
         return ['color' => $color, 'icon' => $icon, 'title' => Cast::string(__('admin.nw.'.$title)), 'text' => $words,
             'does' => $does === 'press' && $this->step !== 3 ? null : $does];
+    }
+
+    /**
+     * That an earlier order's money is being checked, with the day after which one can be placed again, read now: a
+     * run keeps its reason alone. Without that day once there is none, or when it cannot be read.
+     */
+    private static function lastDays(): string
+    {
+        $user = auth()->user();
+        $after = $user instanceof User ? self::block(static fn (): ?CarbonImmutable => app(CustomerBilling::class)->waitingEnds($user)) : null;
+
+        return $after instanceof CarbonImmutable
+            ? Cast::string(__('provisioning.paid_website.last_days_date', ['date' => OrderText::day($after)]))
+            : (new PaidWebsiteRefused(PaidWebsiteRefused::LAST_DAYS))->text();
     }
 
     /**

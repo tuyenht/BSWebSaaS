@@ -31,6 +31,8 @@ ASSET_KEEP_DAYS=2
 # how long a stop of Horizon waits for the jobs under way: above every job's own limit but that of an AI step (300 s),
 # which may be cut (the text is then marked as stopped by a fault). No job under way: it ends within a few seconds.
 HORIZON_GRACE=100
+# how long the home page may take to answer 200 once the containers run; a test profile may set it
+HOME_WAIT=60
 load_profile() {
     if [ -z "${DEPLOY_PROFILE:-}" ]; then
         PROD=$PROD_PATH PREFIX=$PROD_PREFIX COMPOSE_PROJECT=bsweb-prod
@@ -71,14 +73,34 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
     fi
     exit 1
 }
+start_again() { # start_again <container> [docker stop option…]: start a container that a step stopped. The stop comes first
+    # again: one cut off by Ctrl-C goes on inside Docker, and a start meanwhile would find the container still running and
+    # do nothing. This stop can be cut off too, so the start waits until Docker says that the container is down, for as
+    # long as the longest stop may take, unless Docker itself gives no answer. A start can be cut off as well: three tries
+    local c=$1 r='' i mute=0 n=$((HORIZON_GRACE + 10)); shift
+    printf '!!!!! Bật lại %s: chờ nó dừng hẳn trước (thường khoảng 10 giây)...\n' "$c" >&2
+    docker stop "$@" "$c" >/dev/null 2>&1 || true
+    while [ "$n" -gt 0 ] && [ "$mute" -lt 5 ]; do
+        if r=$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null); then mute=0; else r='' mute=$((mute + 1)); fi
+        [ "$r" != false ] || break
+        n=$((n - 1)); sleep 1 || true
+    done
+    case "$r" in
+        false) ;;
+        '') printf '!!!!! Docker không trả lời về %s, không rõ nó đang chạy hay dừng: xem docker ps, không thấy nó thì chạy docker start %s\n' "$c" "$c" >&2 ;;
+        *) printf '!!!!! %s chưa dừng hẳn sau %s giây chờ, có thể dừng sau lệnh bật dưới đây: xem docker ps, không thấy nó thì chạy docker start %s\n' "$c" "$((HORIZON_GRACE + 10))" "$c" >&2 ;;
+    esac
+    for i in 1 2 3; do
+        if docker start "$c" >/dev/null 2>&1; then return 0; fi
+        [ "$i" = 3 ] || sleep 1 || true
+    done
+    return 1
+}
 sched_up() { # start the scheduler the reload stopped, once (die, or an exit that skips die); a failed start is
-    # said, never silent: nothing else would notice that scheduled work stopped until the next deploy. The stop comes
-    # first again: one cut off by Ctrl-C goes on inside Docker, and a start meanwhile would find the container still
-    # running and do nothing
+    # said, never silent: nothing else would notice that scheduled work stopped until the next deploy
     [ -n "$SCHED_DOWN" ] || return 0
     SCHED_DOWN=
-    docker stop "${PREFIX}scheduler" >/dev/null 2>&1 || true
-    docker start "${PREFIX}scheduler" >/dev/null 2>&1 \
+    start_again "${PREFIX}scheduler" \
         || printf '!!!!! Lịch chạy nền (%sscheduler) đang dừng và chưa bật lại được: việc hẹn giờ không chạy. Nhắn AI ngay.\n' "$PREFIX" >&2 \
         || true   # never a failure of its own: inside the EXIT trap it would cut the log's last lines
 }
@@ -92,8 +114,7 @@ horizon_up() { # the same for Horizon, after a restart of PgBouncer that was cut
             || printf '!!!!! KHÔNG khởi động lại được PgBouncer: chạy ngay docker restart %spgbouncer, rồi nhắn AI.\n' "$PREFIX" >&2 \
             || true
     fi
-    docker stop -t 10 "${PREFIX}horizon" >/dev/null 2>&1 || true
-    docker start "${PREFIX}horizon" >/dev/null 2>&1 \
+    start_again "${PREFIX}horizon" -t 10 \
         || printf '!!!!! Việc nền (%shorizon) đang dừng và chưa bật lại được: thư và việc xếp hàng không chạy. Nhắn AI ngay.\n' "$PREFIX" >&2 \
         || true
 }
@@ -188,18 +209,30 @@ tick_start() { # a line a minute while migrate runs: a long CREATE INDEX CONCURR
     TICK=$!
 }
 tick_stop() { if [ -n "${TICK:-}" ]; then kill "$TICK" 2>/dev/null || true; TICK=; fi; }
+workers_restart() { # every worker starts anew on the code on disk, with nothing compiled before, and requests that arrive
+    # meanwhile are held, not refused. No other answer than 200 counts: then the whole container starts again, which needs
+    # nothing from the server in it. A 200 does not say that the new code starts: wait_up follows every call.
+    # No wait for a quiet moment first: the old workers would serve beside the new files for longer
+    local c
+    c=$(docker exec "${PREFIX}app" curl -s -m 45 -o /dev/null -w '%{http_code}' -X POST http://localhost:2019/frankenphp/workers/restart) || true
+    if [ "$c" = 200 ]; then echo "OK   nạp lại worker"; return 0; fi
+    echo "CẢNH BÁO: lệnh nạp lại worker trả '${c:-không có câu trả lời}' (cần 200): khởi động lại container ${PREFIX}app, website ngắt vài giây"
+    docker restart -t 10 "${PREFIX}app" \
+        || die "KHÔNG khởi động lại được container app, website có thể đang ngắt: chạy ngay docker restart -t 10 ${PREFIX}app, rồi nhắn AI"
+}
 wait_up() { # postgres answers, the app runs PHP, the home page serves through PgBouncer
-    local ok=
+    local ok='' end
     for _ in $(seq 1 60); do
         if docker exec "${PREFIX}pg" pg_isready -q && docker exec "${PREFIX}app" php -r 'echo 1;' >/dev/null 2>&1; then ok=1; break; fi
         sleep 2
     done
     [ -n "$ok" ] || die "container chưa lên sau 120 giây"
-    for _ in $(seq 1 30); do
+    end=$((SECONDS + HOME_WAIT))   # by the clock: a page that never answers takes 10 s a try
+    while [ "$SECONDS" -lt "$end" ]; do
         if [ "$(code / '%{http_code}' || true)" = 200 ]; then echo "OK   container và trang chủ sẵn sàng"; return 0; fi
         sleep 2
     done
-    die "trang chủ chưa trả 200 sau 60 giây"
+    die "trang chủ chưa trả 200 sau $HOME_WAIT giây"
 }
 
 # ---------------------------------------------------------------- classification (pure git: plan and run share it)
@@ -742,7 +775,7 @@ drop_mixed_views() { # the mark stays when the views could not be dropped; no fo
 }
 drop_mixed_warn() { echo "CẢNH BÁO: chưa xoá được giao diện dịch lẫn; tới lúc nạp lại có trang có thể báo lỗi"; }
 serving() { if [ -s "$STATE/serving" ]; then cat "$STATE/serving"; else echo "$OLD"; fi; }   # the commit of the last reload of this release; none yet: OLD
-s5() { # from the merge to octane:reload in step 7 the old workers serve beside the new files: no slow call in between
+s5() { # from the merge to the reload in step 7 the old workers serve beside the new files: no slow call in between
     dump_fresh; need_state s4-ok 4
     if [ "$(git -C "$PROD" rev-parse HEAD)" != "$TARGET" ]; then
         hold_views
@@ -850,13 +883,13 @@ log_before() { # the bytes the log gained from the release's first step to the r
 log_errors() { # stdin: a part of the app log; prints time and level only, since a message can hold personal data
     LC_ALL=C sed -nE 's/^(\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] (production|laravel)\.(ERROR|CRITICAL|ALERT|EMERGENCY)):.*/\1/p'
 }
-reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_PRE between optimize and octane:reload
+reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_PRE between optimize and workers_restart
     local k minute
     date -u +%FT%TZ > "$STATE/t7"
     stat -c %s "$PROD/storage/logs/laravel.log" > "$STATE/log-from" 2>/dev/null || echo 0 > "$STATE/log-from"   # never stops a rollback
     # The scheduler starts a fresh artisan process every minute, which boots from the cache files cleared and
     # rewritten below: one started in between found the route cache gone (release 33). It stays stopped until
-    # the restart after octane:reload (die starts it on a stop in between). A task it was running is cut off
+    # the restart after workers_restart (die starts it on a stop in between). A task it was running is cut off
     # here instead of at that restart. A run due at a minute that begins meanwhile is lost: said below, since no log
     # line shows it. A wait for a quiet minute would keep the old workers beside the new files for longer.
     minute=$(date +%H:%M)
@@ -876,7 +909,7 @@ reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_
     # workers that already run the code on disk compile its own views again: no mark, and an old one has no reason left
     if [ "$(serving)" != "$(git -C "$PROD" rev-parse HEAD)" ]; then : > "$STATE/views-cleared"; art view:clear
     else art view:clear; rm -f "$STATE/views-cleared"; fi
-    art octane:reload
+    workers_restart
     git -C "$PROD" rev-parse HEAD > "$STATE/serving"
     rm -f "$STATE/views-cleared"
     art view:clear
@@ -939,7 +972,7 @@ s7() {
         # Each worker keeps the permission list it loaded first in its own memory (the package's Octane
         # reset listener is off), so a worker that started before the sync would keep the old list until it
         # retires: reload once more, now that the new code serves alone. Horizon's workers never retire either.
-        art octane:reload
+        workers_restart
         horizon_again
         wait_up
     fi
@@ -1035,7 +1068,7 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
         # goes first: going forward again must sync the new list again, also when this stops half-way; its other
         # name lets a second rollback finish the sync back
         [ ! -s "$STATE/rbac-ok" ] || mv -f "$STATE/rbac-ok" "$STATE/rbac-back"
-        art rbac:sync; art octane:reload; horizon_again; wait_up
+        art rbac:sync; workers_restart; horizon_again; wait_up
         rm -f "$STATE/rbac-back"
     fi
     for p in / /admin/login; do expect "trang $p" "$(code "$p" '%{http_code}')" "200"; done
@@ -1093,7 +1126,7 @@ mode_plan() { # git only, on the dev repo; prod is never touched (docker/gh/ssh/
         done
     else note "3–4 không có migration (chỉ kiểm không còn chờ)"; fi
     note "5 giữ giao diện đã dịch sẵn cho worker cũ, đổi code + composer install · 6 pnpm install + build ($(wc -w <<< "$VITE") input), rồi đặt lại cạnh bản mới tệp CSS/JS của mọi bản build đã phục vụ trong $ASSET_KEEP_DAYS ngày (trang lưu ở Cloudflare hay tab đang mở vẫn đủ giao diện); build lỗi thì trả lại tệp và manifest đang phục vụ rồi dừng"
-    note "7 dừng lịch chạy nền, optimize (trừ view),${ONEOFFS_PRE[*]:+ một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): ${ONEOFFS_PRE[*]},} view:clear, octane:reload, view:clear, $(if restart_needed_plan; then echo "dừng horizon (chờ việc đang chạy xong, tối đa $HORIZON_GRACE giây), khởi động lại PgBouncer, bật horizon, khởi động lại scheduler"; else echo "khởi động lại scheduler, dừng horizon (chờ việc đang chạy xong, tối đa $HORIZON_GRACE giây) rồi bật lại"; fi), view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare$(case " $CLASSES " in *" permission "*) echo ', rbac:sync rồi octane:reload và dừng, bật horizon lần nữa' ;; esac)$(case " $CLASSES " in *" sanitizer "*) echo ", resanitize ${RESANITIZE}" ;; esac)${ONEOFFS[*]:+, một lần: ${ONEOFFS[*]}}"
+    note "7 dừng lịch chạy nền, optimize (trừ view),${ONEOFFS_PRE[*]:+ một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): ${ONEOFFS_PRE[*]},} view:clear, nạp lại worker (không được thì khởi động lại container app), view:clear, $(if restart_needed_plan; then echo "dừng horizon (chờ việc đang chạy xong, tối đa $HORIZON_GRACE giây), khởi động lại PgBouncer, bật horizon, khởi động lại scheduler"; else echo "khởi động lại scheduler, dừng horizon (chờ việc đang chạy xong, tối đa $HORIZON_GRACE giây) rồi bật lại"; fi), view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare$(case " $CLASSES " in *" permission "*) echo ', rbac:sync rồi nạp lại worker và dừng, bật horizon lần nữa' ;; esac)$(case " $CLASSES " in *" sanitizer "*) echo ", resanitize ${RESANITIZE}" ;; esac)${ONEOFFS[*]:+, một lần: ${ONEOFFS[*]}}"
     note "8 kiểm sau: trang như trước, CSS mới, lịch chạy (+${SCHEDULE_ADDED[*]:-} −${SCHEDULE_REMOVED[*]:-}), mật khẩu superuser, cached plan"
     echo "Dòng anh chạy (giữ nguyên; muốn chạy tiếp từ một bước thì thêm số bước trước dấu ;):"
     local envp=; [ "$dev" = /opt/bswebsaas/dev ] || envp="DEPLOY_DEV_REPO=$dev "
@@ -1130,7 +1163,9 @@ mode_run() {
     TEE=$!
     # an exit that skips die (an unset variable, an exit inside a release one-off) must not leave Horizon or the scheduler
     # stopped: a stopped container stays down even across a reboot (restart: unless-stopped)
-    trap 'trap "" INT TERM HUP; horizon_up; sched_up; tick_stop; exec >&- 2>&-; wait "$TEE"' EXIT
+    # An exit inside "function > file" leaves the copy of the log pipe that bash saved open (file descriptor 10 and up): tee
+    # ends only once it is closed too, and until then this run would wait for it with the deploy lock in its hand
+    trap 'trap "" INT TERM HUP; horizon_up; sched_up; tick_stop; for fd in {10..19}; do exec {fd}>&-; done; exec >&- 2>&-; wait "$TEE"' EXIT
     trap 'die "lệnh ở dòng $LINENO lỗi (mã $?)"' ERR
     trap 'die "bị ngắt bằng Ctrl-C (INT)"' INT
     trap 'die "bị dừng từ bên ngoài (TERM)"' TERM

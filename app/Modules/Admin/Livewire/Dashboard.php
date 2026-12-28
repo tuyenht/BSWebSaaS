@@ -15,6 +15,7 @@ use App\Modules\Admin\Support\Dashboard\ViewsRange;
 use App\Modules\Admin\Support\GoogleSteps;
 use App\Modules\Admin\Support\SiteReopenedNotice;
 use App\Modules\Admin\Support\UpgradeInvitation;
+use App\Modules\Billing\Policies\CustomerBillingPolicy;
 use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
@@ -100,6 +101,9 @@ final class Dashboard extends Component
 
     /** Whether the platform invites upgrades, read once per request for the locked cards (null: not read yet). */
     private ?bool $invites = null;
+
+    /** Whether this member may take a higher plan, read once per request like $invites (null: not read yet). */
+    private ?bool $mayTake = null;
 
     public function mount(): void
     {
@@ -277,8 +281,11 @@ final class Dashboard extends Component
         $view = view('admin::livewire.dashboard', [
             'siteName' => $site instanceof Site ? $site->name : '',
             'room' => $room,
-            'roomManage' => $room !== null && $user->can('settings.manage'),
-            'roomOffer' => $room !== null && $user->can('settings.manage') && $this->invites(),
+            // told whom to ask: who may not take a plan; who runs the website, only while the platform invites to one
+            'roomAsk' => $room !== null && ! $this->mayTake() && (! $user->can('settings.manage') || $this->invites()),
+            'roomOffer' => $room !== null && $this->mayTake() && $this->invites(),
+            // the locked cards' button: only for a member who may take a higher plan
+            'planOffer' => ($stats['upsell'] || ($storage['upsell'] ?? false)) && $this->mayTake(),
             'todo' => $todo,
             'domains' => $groups !== null ? $reader->domainProblems($groups) : [],
             'start' => $start,
@@ -388,6 +395,16 @@ final class Dashboard extends Component
     private function invites(): bool
     {
         return $this->invites ??= $this->read(fn (): bool => app(UpgradeInvitation::class)->isOn())['data'] === true;
+    }
+
+    /**
+     * UpgradeInvitation::mayTake(), read once in a savepoint (when it cannot be read, no plan is offered), and only for
+     * a member whose permissions, loaded already, hold the right: nobody else costs the page a statement.
+     */
+    private function mayTake(): bool
+    {
+        return $this->mayTake ??= Gate::allows(CustomerBillingPolicy::PERMISSION)
+            && $this->read(fn (): bool => UpgradeInvitation::mayTake())['data'] === true;
     }
 
     /**

@@ -189,6 +189,31 @@ it('never gives a first plan ordered again a deadline in the last days of its su
         ->and(fppAs($owner, 1, fn (CustomerBilling $b, User $u) => $b->order($u, $ulid)['order']['expires_at'])->getTimestamp())->toBe($at);
 });
 
+it('takes a new order of a first plan while a whole day is left to pay it, else after the day the hourly pass has surely given the plan up', function (string $now, ?string $after): void {
+    $this->travelTo(CarbonImmutable::parse($now));
+
+    expect(FirstPayment::orderAgainAfter('2027-03-01 15:00:00+07')?->getTimestamp())->toBe($after === null ? null : CarbonImmutable::parse($after)->getTimestamp());
+})->with([
+    'a second more than a day' => ['2027-03-25 14:59:59+07', null],
+    'a day' => ['2027-03-25 15:00:00+07', null],
+    'a second less' => ['2027-03-25 15:00:01+07', '2027-03-29 16:00:00+07'],
+    'the last days' => ['2027-03-26 15:00:00+07', '2027-03-29 16:00:00+07'],
+    'given up, the pass still to come' => ['2027-03-29 15:59:59+07', '2027-03-29 16:00:00+07'],
+    'the pass late' => ['2027-03-29 16:00:00+07', '2027-03-29 17:00:00+07'],
+    'late into the next day' => ['2027-03-29 23:30:00+07', '2027-03-30 00:30:00+07'],
+]);
+
+it('has an open order paid until its plan takes no money any more, also once no new one is taken', function (string $now, string $status, bool $pays): void {
+    $this->travelTo(CarbonImmutable::parse($now));
+
+    expect(FirstPayment::stillToPay($status, '2027-03-30 15:00:00+07', '2027-03-01 15:00:00+07'))->toBe($pays);
+})->with([
+    'no new one taken' => ['2027-03-25 15:00:01+07', 'open', true],
+    'the last second' => ['2027-03-26 14:59:59+07', 'open', true],
+    'the last days' => ['2027-03-26 15:00:00+07', 'open', false],
+    'expired' => ['2027-03-25 15:00:01+07', 'expired', false],
+]);
+
 it('is late while a transfer still starts an expired order\'s plan, and says nothing once none does', function (): void {
     $midnight = now('Asia/Ho_Chi_Minh')->startOfDay()->subDays(7)->utc();
     fppOrder(order: ['status' => 'expired', 'created_at' => now()->subDays(16), 'expires_at' => $midnight]);

@@ -31,7 +31,11 @@ final class PaidWebsiteRefused extends RuntimeException
     /** A website of the customer waits for its first payment already: one at a time. */
     public const string WAITING = 'waiting';
 
-    /** The first order of a website of the customer is past its last day, and staff still have days to confirm its money: no new order until those end. */
+    /**
+     * The first order of a website of the customer is past its time to pay, and its plan leaves too little time to pay a
+     * new one: staff check its money until that plan is given up. text() names no day: a page adds the one
+     * CustomerBilling::waitingEnds() gives (`provisioning.paid_website.last_days_date`).
+     */
     public const string LAST_DAYS = 'last_days';
 
     /** The customer holds more websites that are not paid for than its plan allows. */

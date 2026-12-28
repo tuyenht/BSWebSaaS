@@ -59,8 +59,8 @@
                 @endif
                 <h2 class="m-0 text-[calc(1rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.pl.lock_title') }}</h2>
                 <p class="m-0 text-text-muted">{{ $upsell ? __('admin.pl.lock_up') : __('admin.pl.lock_off') }}</p>
-                @if ($upsell && $supportMail !== '')
-                    <x-bs-admin::plan-lock size="md" icon="ri-vip-crown" :href="'mailto:'.$supportMail" :label="__('admin.pl.lock_upgrade')" />
+                @if ($upsell)
+                    <x-bs-admin::plan-lock size="md" icon="ri-vip-crown" :href="$supportMail !== '' ? 'mailto:'.$supportMail : ''" :label="__('admin.pl.lock_upgrade')" />
                 @endif
             </div>
         @else
@@ -220,7 +220,7 @@
                                 <label for="{{ $pid }}" class="mb-1.5 block text-body font-medium text-text-strong">{{ __('admin.pl.prefix') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ __('admin.pl.required') }}</span></label>
                                 <div class="flex items-center gap-1.5">
                                     <span class="font-mono text-small text-text-muted" aria-hidden="true">/</span>
-                                    <input id="{{ $pid }}" type="text" wire:model.blur="draft.{{ $k }}.base" placeholder="{{ $t['example_base'] }}" spellcheck="false" autocapitalize="off" autocomplete="off" dir="ltr"
+                                    <input id="{{ $pid }}" type="text" wire:model.blur.live.blur="draft.{{ $k }}.base" placeholder="{{ $t['example_base'] }}" spellcheck="false" autocapitalize="off" autocomplete="off" dir="ltr"
                                         aria-describedby="{{ $pdid }}" @if ($errText !== '') aria-invalid="true" @endif @disabled($readOnly)
                                         class="field min-w-0 flex-1 rounded border border-border-input bg-surface px-3 font-mono text-text-strong transition-colors focus:border-primary-text aria-invalid:border-danger-text disabled:cursor-not-allowed disabled:bg-surface-muted">
                                     <span class="font-mono text-small text-text-muted" aria-hidden="true">/…</span>

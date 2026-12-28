@@ -30,11 +30,11 @@ before the dump.
 
 | Kind | Classes | What the engine does |
 |---|---|---|
-| auto | code, view, text, assets, config, routes, queue, composer, env-doc, public, tooling | always: `composer install`, `pnpm install --frozen-lockfile` + build (every build that served within `ASSET_KEEP_DAYS`, default 2, keeps its CSS/JS beside the new build, so a page drawn before the reload still finds them; see Kept build files); before the code moves, date the compiled views ahead (`hold_views`), so the workers in service draw their own views until the `view:clear` right before the reload; stop the scheduler (its every-minute run boots from the caches rebuilt next; a stop in between starts it again), `optimize --except=views`, `view:clear`, `octane:reload`, `view:clear` again, stop Horizon (`HORIZON_GRACE`, 100 s at most, for the jobs under way; an AI step may run longer and is then cut, which is said), after a flagged migration restart PgBouncer, start Horizon, restart the scheduler (without such a migration the scheduler goes first, as it has nothing to wait for; a stop of the engine in between starts both again, a `kill -9` or a reboot of the host does not: then a resume at the step it stopped in or a rollback does, and step 0 names the container that is down), `view:clear` + `view:cache` once the new workers serve (no compiled view crosses a reload: Blaze-compiled admin components only run on the code that compiled them), then `storefront:purge-edge --all` queues the purge of every site's pages at the Cloudflare edge (skipped when the code has no such command; a failure only warns) |
+| auto | code, view, text, assets, config, routes, queue, composer, env-doc, public, tooling | always: `composer install`, `pnpm install --frozen-lockfile` + build (every build that served within `ASSET_KEEP_DAYS`, default 2, keeps its CSS/JS beside the new build, so a page drawn before the reload still finds them; see Kept build files); before the code moves, date the compiled views ahead (`hold_views`), so the workers in service draw their own views until the `view:clear` right before the reload; stop the scheduler (its every-minute run boots from the caches rebuilt next; a stop in between starts it again), `optimize --except=views`, `view:clear`, reload the workers (`workers_restart`, see The reload), `view:clear` again, stop Horizon (`HORIZON_GRACE`, 100 s at most, for the jobs under way; an AI step may run longer and is then cut, which is said), after a flagged migration restart PgBouncer, start Horizon, restart the scheduler (without such a migration the scheduler goes first, as it has nothing to wait for; a stop of the engine in between starts both again, a `kill -9` or a reboot of the host does not: then a resume at the step it stopped in or a rollback does, and step 0 names the container that is down), `view:clear` + `view:cache` once the new workers serve (no compiled view crosses a reload: Blaze-compiled admin components only run on the code that compiled them), then `storefront:purge-edge --all` queues the purge of every site's pages at the Cloudflare edge (skipped when the code has no such command; a failure only warns) |
 | declare (must be listed in `DECLARED`) | migration | stage each file from TARGET (blob checked) and run it alone while the old code serves; for a flagged file Horizon is down from before the first attempt until after the last restart, and PgBouncer gets a `restart -t 2` after every attempt (mail waits that long: a file that only builds indexes belongs in `PGB_SKIP`, and the plan warns of one that does not), each attempt started between second 8 and 40 of a minute (the scheduler's commands start at second 0); retry a lock timeout 3 times; schema delta before/after (new indexes valid, new FKs validated); every page of step 0 (`PAGES` plus `release_pages`) answers as before on the old code; removed or changed snapshot lines must equal `SCHEMA_REMOVED_OK` exactly (lines as the snapshot prints them: `col\|table\|column\|type\|null`, `idx\|table\|index\|valid`, `con\|table\|name\|type\|validated`; a column type keeps its spaces, e.g. `timestamp(0) with time zone`) |
 | | schedule | `schedule:list` before and after: the added and removed jobs must equal `SCHEDULE_ADDED` / `SCHEDULE_REMOVED` |
 | | sanitizer | `cms:resanitize-bodies --dry-run`; it writes only with `RESANITIZE=apply`, then runs `media:reconcile-content-usage` |
-| | permission | `rbac:sync` after the reload, then `octane:reload` once more (each worker keeps the permission list it first loads); once per release, and again after a rollback, which syncs the old list back |
+| | permission | `rbac:sync` after the reload, then the workers reloaded once more (each worker keeps the permission list it first loads); once per release, and again after a rollback, which syncs the old list back |
 | | composer-lock, npm, data, content-pack, ops-script | listed for review; content packs are reported only, never loaded |
 | | worker (`deploy/media-worker/`) | listed for review only: the media Worker on Cloudflare is deployed apart (`docs/runbooks/media-worker-deploy.md`), never by this engine |
 | stop | migration-edit (edited or deleted migration; an edited one passes only when `MIG_EDIT_OK` pins its exact bytes, see below), server (docker, deploy/ other than deploy/media-worker/, compose, Dockerfile, `config/octane.php` unless `SERVER_OK` pins its exact bytes, see below, artisan, any `public/*.php`, `.phtml`, `.phar` or `.htaccess`), unknown (also a name with a tab or newline) | stop |
@@ -87,7 +87,7 @@ whose old code undoes such work removes its mark (`oneoff-<name>`) in `release_r
 again applies it again.
 
 `ONEOFFS_PRE` lists one-off commands that must finish before the new code serves its first request (a fill
-the new code reads). They run in step 7 between `optimize` and `octane:reload`: a fresh `artisan` exec there
+the new code reads). They run in step 7 between `optimize` and the reload: a fresh `artisan` exec there
 runs the new code with the new config cache, while the old Octane workers still serve. Same sequence and
 functions (`oneoff_<name>`) as `ONEOFFS`, with their own marks (`oneoff-pre-<name>`), so a resume at 7 skips
 the ones already done; a name may be in only one of the two lists. Rollback never runs them. **What they
@@ -106,6 +106,19 @@ the deploy must not pass here), `release_before` (step 0),
 `BUILD_DYNAMIC` lists lazy chunks the manifest must mark `isDynamicEntry`; `BUILD_MARKERS` lists
 `"<vite input> <string>"` pairs: the plan checks the string is in `resources/` at TARGET and not at OLD,
 step 6 checks it is in that input's built file.
+
+## The reload
+
+`workers_restart` asks the FrankenPHP server in the app container, on its admin address, to start every worker anew
+(`POST /frankenphp/workers/restart`, 45 s at most). Requests that arrive meanwhile are held and then answered by the new
+code, and nothing compiled from the old files is kept. Only the answer 200 counts. After any other answer, or none, the
+log says what came back and the engine runs `docker restart -t 10` on the app container (the site is away for the few
+seconds Octane takes to start); if that fails too, the run stops and prints the command to type. A 200 does not say that
+the new code starts, so `wait_up` follows every call: the home page must answer 200 within `HOME_WAIT` (60 s). Step 7, the
+second reload after `rbac:sync` and the rollback all use it.
+
+A stop of the engine starts Horizon and the scheduler again only once Docker says that they are down (`start_again`): a
+stop that Ctrl-C cut off goes on inside Docker.
 
 ## Kept build files
 
@@ -134,9 +147,13 @@ CI, dump and lock guards, the profile guards, the migration flag shapes, the exa
 never run again; a wrong sha, an unlisted edit, an empty reason, a deleted file or a new migration pinned stop), a page that breaks on the old code in step 4, a removal line whose column type holds spaces, the
 build markers, an engine commit off `origin/main`, an owner line whose launcher cannot be read, the release
 guard on a first run and on a resume from step 2, the pre-reload one-off (its place between `optimize` and
-`octane:reload`, its own mark on a resume at 7, none in rollback), the kept build files (a rollback keeps
+the reload, its own mark on a resume at 7, none in rollback), the kept build files (a rollback keeps
 TARGET's files, three builds keep all three, a file past the window is pruned and not restored, a failed build
-puts the serving files and manifest back, an old `prev-build` folder is removed), the edge purge (once, after
+puts the serving files and manifest back, an old `prev-build` folder is removed), the reload (a refused, unanswered or failed
+call restarts the container; a failed restart stops with the command to type; in step 7, after `rbac:sync`, on a
+resume and in the rollback), containers still going down when a stop starts them again, a signal in step 0 and in
+step 7 (the run ends and frees the deploy lock), a PgBouncer restart that fails
+once or twice, the edge purge (once, after
 the reload, read from a long command list; skipped by code without the command), and the worked release file's own checks
 (trash deadline as the release guard, `ProductTrash::SINCE`, brand fill count, contact page, rollback layouts). A test profile may never use the prod prefix, the prod
 folder or the real `docker`.

@@ -794,9 +794,10 @@ it('turns the button off with the words needed when the month has too few, and r
 it('draws the board\'s lock while the plan gives no AI words, and refuses, calling and charging nothing', function (): void {
     faiOn();
     $member = faiMember();
-    $owner = faiMember(['forms.view', 'forms.manage', 'settings.manage']);
+    $owner = faiMember(['forms.view', 'forms.manage', 'billing.manage']);
+    $admin = faiMember(['forms.view', 'forms.manage', 'settings.manage']);
 
-    app(Tenancy::class)->enter(1, function () use ($member, $owner): void {
+    app(Tenancy::class)->enter(1, function () use ($member, $owner, $admin): void {
         faiLanguages('en');
         aiWordsPlan(0);
         $form = faiForm();
@@ -809,9 +810,12 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
             ->toContain(e(__('form_builder.ai.lock_band')))
             ->not->toContain('id="spe-ai-lock"')
             ->not->toContain('data-ai-translate')
-            // «Xem gói nâng cấp» only for who manages the website
-            ->not->toContain('data-ai-lock-plan');
-        expect(faiOpen($owner, $form)->html())->toContain('data-ai-lock-plan');
+            // «Xem gói nâng cấp» only for who handles the payments; anyone else reads whom to ask
+            ->not->toContain('data-ai-lock-plan')
+            ->toContain('data-plan-lock-ask', e(__('admin.pu.ask_billing')));
+        expect(faiOpen($admin, $form)->html())->toContain('data-plan-lock-ask', e(__('admin.pu.ask_billing')))
+            ->not->toContain('data-ai-lock-plan')->not->toContain('Xem gói nâng cấp');
+        expect(faiOpen($owner, $form)->html())->toContain('data-ai-lock-plan')->not->toContain('data-plan-lock-ask');
 
         expect(faiReturned($c->call('aiTranslate', 'en'))['message'])->toBe(__('catalog.ai.locked'))
             ->and(faiReturned(faiOpen($member, $form)->call('aiTranslatePlan', ['en']))['message'])->toBe(__('catalog.ai.locked'))

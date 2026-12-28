@@ -486,7 +486,7 @@
                         <x-bs-admin::button variant="outline" color="secondary" x-on:click="up = null">{{ __('admin.wf.up_later') }}</x-bs-admin::button>
                         @if ($upgradeUrl !== null && $tpl['need'] !== null)
                             {{-- the plan dialog's main button (board «Quy trình duyệt» .qd-pri): the shared plan lock, as a primary button --}}
-                            <x-bs-admin::plan-lock size="md" tone="primary" icon="ri-arrow-right-up" :href="$upgradeUrl" :label="__('admin.wf.up_go', ['plan' => $tpl['need']])" />
+                            <x-bs-admin::plan-lock size="md" tone="primary" icon="ri-arrow-right-up" :href="$upgradeUrl" :offer="true" :label="__('admin.wf.up_go', ['plan' => $tpl['need']])" />
                         @endif
                     </div>
                 </div>

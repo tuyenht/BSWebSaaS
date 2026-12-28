@@ -22,7 +22,7 @@
             @if ($primary !== null || $card['upgrade'] !== null || $card['call'] !== null)
                 <div class="flex w-full flex-wrap gap-2 @max-[27.4375rem]:[&>*]:w-full">
                     @if ($card['upgrade'] !== null)
-                        <x-bs-admin::plan-lock size="md" tone="primary" icon="ri-price-tag-3" :href="$card['upgrade']" />
+                        <x-bs-admin::plan-lock size="md" tone="primary" icon="ri-price-tag-3" :href="$card['upgrade']" :offer="true" />
                     @endif
                     @if ($primary !== null)
                         <x-bs-admin::button data-te-action="{{ $primary['action'] }}">

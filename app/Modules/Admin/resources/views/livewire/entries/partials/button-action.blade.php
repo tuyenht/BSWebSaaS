@@ -21,8 +21,9 @@
     $title = $b['label'] !== '' ? __('entries.btn_when_named', ['label' => $b['label']]) : __('entries.btn_when');
     $group = $b['label'] !== '' ? __('entries.btn_group_named', ['label' => $b['label']]) : __('entries.btn_group');
     $fieldEdge = $err !== null ? ' border-danger-text btn-act__in--bad' : ' border-border-input';
-    // an older address says so only when it could not be matched to a page or to a kind that works
-    $unmatched = $b['auto'] && ! match ($b['kind']) {
+    // an older address says so only when it could not be matched to a page or to a kind that works, and
+    // when the button has no message of its own already (a page that is gone: that message names the address)
+    $unmatched = $b['auto'] && $err === null && ! match ($b['kind']) {
         'page' => ($b['page'] ?? null) !== null,
         'url' => \App\Modules\Theme\Components\ButtonLink::external((string) ($v['url'] ?? '')) !== null,
         'anchor' => \App\Modules\Theme\Components\ButtonLink::anchor((string) ($v['anchor'] ?? '')) !== null,

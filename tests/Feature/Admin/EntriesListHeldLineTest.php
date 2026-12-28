@@ -73,7 +73,7 @@ it('says when a post was due, why it did not go up and what to do, for each reas
     'address taken, another language' => ['draft', ['held' => 'address', 'path' => '/contact', 'locale' => 'en'], 'đường dẫn /en/contact đã có nội dung khác dùng, cần đổi đường dẫn trước', 'Hãy hẹn giờ lại.'],
     'document incomplete' => ['draft', ['held' => 'document'], 'còn thiếu thông tin bắt buộc của văn bản', 'Hãy hẹn giờ lại.'],
     'content errors' => ['draft', ['held' => 'blocked', 'errors' => 3], 'nội dung dựng còn 3 lỗi phải sửa', 'Hãy hẹn giờ lại.'],
-    'outside the plan' => ['draft', ['held' => 'plan'], 'gói hiện tại không có mục của bài, cần nâng gói trước', 'Hãy hẹn giờ lại.'],
+    'outside the plan' => ['draft', ['held' => 'plan'], 'gói hiện tại không có mục của bài, cần người quản lý thanh toán của website nâng gói trước', 'Hãy hẹn giờ lại.'],
 ]);
 
 it('asks for a new approval, not a new time, of a draft whose section runs an approval flow', function (): void {

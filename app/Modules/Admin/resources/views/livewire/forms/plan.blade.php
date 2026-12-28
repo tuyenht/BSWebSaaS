@@ -5,7 +5,8 @@
 
     {{-- The site's plan has no contacts module: said before any permission question, and no lead is read. Board
          16's locked card: with the platform's upgrade invitation on, «Khách liên hệ chưa có trong gói của website»
-         and «Xem gói nâng cấp» (to the support mailbox, as every plan lock asks for a higher plan today); off,
+         and «Xem gói nâng cấp» (to the support mailbox, as every plan lock asks for a higher plan today; a member who may not take one reads
+         whom to ask, x-plan-lock); off,
          the neutral «Chưa bật cho website này» and «Liên hệ hỗ trợ». --}}
     @php($upsell = app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn())
     <x-bs-admin::card flush role="status" data-state="plan" :data-upsell="$upsell ? '1' : '0'" class="min-w-0">
@@ -14,7 +15,7 @@
             <h2 class="m-0 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ $upsell ? __('leads.plan_up_title') : __('leads.plan_title') }}</h2>
             <p class="m-0 text-body text-text [text-wrap:pretty]">{{ $upsell ? __('leads.plan_up_text') : __('leads.plan_text') }}</p>
             @if ($upsell)
-                <x-bs-admin::plan-lock tone="primary" size="md" icon="ri-vip-crown" :href="$supportMail !== '' ? 'mailto:'.$supportMail : false" />
+                <x-bs-admin::plan-lock tone="primary" size="md" icon="ri-vip-crown" :href="$supportMail !== '' ? 'mailto:'.$supportMail : ''" />
             @elseif ($supportMail !== '')
                 <x-bs-admin::button variant="outline" color="secondary" :navigate="false" :href="'mailto:'.$supportMail">
                     <x-bs-admin::icon name="ri-customer-service-2" class="size-4" /> {{ __('leads.plan_support') }}

@@ -1405,6 +1405,8 @@ final class Library extends Component
             'canDelete' => $canDelete,
             'storage' => $storage,
             'upsell' => $upsell,
+            // a member who may not take a higher plan reads whom to ask instead
+            'planOffer' => $upsell && UpgradeInvitation::mayTake(),
             'supportMail' => app(PlatformBrand::class)->supportEmail(),
             'canDeleteAny' => $canDeleteAny,
             // «own», with files chosen: how many of them the Trash button / Khôi phục acts on
