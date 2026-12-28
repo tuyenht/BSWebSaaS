@@ -2,7 +2,7 @@
 // `node --test tests/js/seo-audit.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { firstImageLazy, hreflangIssues, mixedContent, pageFacts, placeholderHits, sitemapIssues, validHreflang } from '../../scripts/storefront/seo-audit.mjs';
+import { entryFilePaths, staysBehindFile, firstImageLazy, hreflangIssues, mixedContent, pageFacts, placeholderHits, sitemapIssues, validHreflang } from '../../scripts/storefront/seo-audit.mjs';
 
 const page = (url, alternates, canonical = url) => ({ url, canonical, alternates: alternates.map(([lang, href]) => ({ lang, href })) });
 const A = 'https://x.test/';
@@ -108,4 +108,25 @@ test('a malformed canonical or hreflang href is reported, never thrown', () => {
 
 test('mixed content ignores comments and URLs inside inline script text', () => {
     assert.deepEqual(mixedContent('<!-- <img src="http://a/x.png"> --><script>document.write(\'<script src="http://a/y.js">\')</script><img src="http://a/z.png">', 'https://s.test/'), ['http://a/z.png']);
+});
+
+test('one page, one address: the front page and one page are asked for behind every file a server may start', () => {
+    assert.deepEqual(entryFilePaths('/do-ga'), [
+        '/index.php', '/index.php/do-ga', '/index%2Ephp', '/index%2Ephp/do-ga',
+        '/frankenphp-worker.php', '/frankenphp-worker.php/do-ga', '/frankenphp-worker%2Ephp', '/frankenphp-worker%2Ephp/do-ga',
+    ]);
+    // a site with nothing but a front page
+    assert.deepEqual(entryFilePaths(undefined), ['/index.php', '/index%2Ephp', '/frankenphp-worker.php', '/frankenphp-worker%2Ephp']);
+    // the encoded names reach the server as they are written
+    assert.equal(new URL('https://x.test/index%2Ephp/do-ga').pathname, '/index%2Ephp/do-ga');
+});
+
+test('an address behind the server\'s file may lead to the page or be missing, nothing else', () => {
+    const at = 'https://x.test/index%2Ephp/do-ga';
+    for (const [status, location] of [[301, '/do-ga'], [308, 'https://x.test/'], [301, '/giam-50%'], [404, null], [410, null]]) {
+        assert.equal(staysBehindFile(status, location, at), false, `${status} ${location}`);
+    }
+    for (const [status, location] of [[200, null], [500, null], [503, null], [301, '/index%2Ephp/do-ga'], [301, '/index.php'], [301, '/%69ndex.php/giam-50%'], [302, 'https://x.test/frankenphp-worker.php/do-ga'], [301, null]]) {
+        assert.equal(staysBehindFile(status, location, at), true, `${status} ${location}`);
+    }
 });
