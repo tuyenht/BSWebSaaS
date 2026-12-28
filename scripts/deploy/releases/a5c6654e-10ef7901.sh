@@ -24,8 +24,10 @@
 #     pasted; the check before publishing names such a map, and the page can still be published (#2515). A map already on a website
 #     stays. A button without words and link shows its words field alone.
 #
-# What changes for money (#2518), in words alone and only for a stored order: the hour it is due is told beside its day where money
-#   that comes later that day no longer pays it, and a new order is spoken of only while customers may place one. No price changes.
+# What changes for money (#2518), only for a stored order: the hour it is due is told beside its day where money that comes later
+#   that day no longer pays it, and a new order is spoken of only while customers may place one. With ordering on, a free trial at a
+#   website's own address is no longer held by its order that is past its time but not yet marked so by the hourly pass. No price
+#   changes.
 #
 # Nothing here is new in what a page shows to somebody who is not signed in, so step 8 has no mark of this build to look
 #   for. It checks that both sign-in pages name the stylesheet and the script of the build in place; the script's name changes
