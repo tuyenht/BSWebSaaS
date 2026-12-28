@@ -96,6 +96,38 @@ final class RedirectRules
     }
 
     /**
+     * $path without the name of the server's PHP file in front of a page: "/index.php/bai-cu" is "/bai-cu". Told
+     * exactly as the server tells it (OmitEntryFile): decoded, in lower case only. "/index.php" alone stays.
+     */
+    public static function withoutEntryFile(string $path): string
+    {
+        while (preg_match('~\A/+([^/?#]+)/+(?=[^/?#])~', $path, $m) === 1 && self::isEntryFile($m[1])) {
+            $path = '/'.substr($path, strlen($m[0]));
+        }
+
+        return $path;
+    }
+
+    /**
+     * Where a visitor sent to $path in the default language $default comes to rest: the server's file and the
+     * language's code each lead on to the address without them, in whatever order they stand there.
+     */
+    public static function restsAt(string $path, string $default): string
+    {
+        do {
+            $was = $path;
+            $path = self::withoutCode(self::withoutEntryFile($path), $default, every: true);
+        } while ($path !== $was);
+
+        return preg_match('~\A/+([^/?#]+)/*(?:[?#]|\z)~', $path, $m) === 1 && self::isEntryFile($m[1]) ? '/' : $path;
+    }
+
+    public static function isEntryFile(string $segment): bool
+    {
+        return rawurldecode($segment) === 'index.php';
+    }
+
+    /**
      * A path of this site as the storefront looks it up and an old address is stored: no query, no anchor, letters
      * outside ASCII percent-encoded, lower case, no "/" at the end.
      */

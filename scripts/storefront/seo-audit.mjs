@@ -204,6 +204,15 @@ export const pageFacts = (h, url) => {
 const ENTRY_FILES = ['index.php', 'index%2Ephp', 'frankenphp-worker.php', 'frankenphp-worker%2Ephp'];
 export const entryFilePaths = (path) => ENTRY_FILES.flatMap((file) => [`/${file}`, ...(path && path !== '/' ? [`/${file}${path}`] : [])]);
 
+// Whether the answer to such an address is wrong: a page, a server fault, or a redirect that still names the file.
+export const staysBehindFile = (status, location, url) => {
+    if (status < 300 || status >= 400) {
+        return status !== 404 && status !== 410;
+    }
+    const path = URL.canParse(location || '', url) ? decodeURIComponent(new URL(location, url).pathname) : '';
+    return path === '' || /^\/+(index|frankenphp-worker)\.php(\/|$)/.test(path);
+};
+
 // ---- The audit itself (runs only when this file is started directly) ----
 
 const NODE_ONLY = new Set(['@type', '@id', 'name', 'url']);
@@ -456,7 +465,8 @@ const main = async () => {
     const twice = [];
     for (const path of entryFilePaths((ok.find((p) => p.url !== '/') || {}).url)) {
         try {
-            if ((await get(origin + path)).status === 200) {
+            const r = await get(origin + path);
+            if (staysBehindFile(r.status, r.headers.get('location'), origin + path)) {
                 twice.push(path);
             }
         } catch (e) {

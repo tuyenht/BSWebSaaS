@@ -27,6 +27,9 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final readonly class OmitEntryFile
 {
+    /** What a browser reads as a slash, or skips, at the start of an address. */
+    private const string SLASHES = "/\\\t\n\r";
+
     /**
      * @param  Closure(Request): Response  $next
      */
@@ -50,7 +53,7 @@ final readonly class OmitEntryFile
         $uri = $request->getRequestUri();
         $query = strpos($uri, '?');
 
-        return '/'.ltrim(substr($base, 0, $slash).'/'.ltrim($request->getPathInfo(), '/\\'), '/\\')
+        return '/'.ltrim(substr($base, 0, $slash).'/'.ltrim($request->getPathInfo(), self::SLASHES), self::SLASHES)
             .($query === false ? '' : substr($uri, $query));
     }
 }

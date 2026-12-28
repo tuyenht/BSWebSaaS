@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Redirects\RedirectBook;
+use App\Modules\Cms\Redirects\RedirectLookup;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
@@ -73,7 +74,7 @@ it('leads an old website’s address behind the file to the page that replaced i
     'a path' => ['/index.php/bai-cu', '/bai-cu', '/index.php/bai-cu'],
     'the whole address' => ['https://www.a.test/index.php/tin/bai-cu.html?Itemid=5', '/tin/bai-cu.html', '/index.php/tin/bai-cu.html?Itemid=5'],
     'the language’s code behind the file' => ['/index.php/vi/bai-cu', '/bai-cu', '/index.php/bai-cu'],
-    'in capitals, encoded' => ['/INDEX%2ephp/bai-cu', '/bai-cu', '/index%2Ephp/bai-cu'],
+    'encoded' => ['/%69ndex%2ephp/bai-cu', '/bai-cu', '/%69ndex%2ephp/bai-cu'],
 ]);
 
 it('reads the file’s name off both addresses of a redirect, and nothing else', function (): void {
@@ -91,4 +92,55 @@ it('reads the file’s name off both addresses of a redirect, and nothing else',
             ->and($book->problems(null, 'vi', '/bai-cu', '/index.php/bai-cu', []))->toBe(['to' => __('admin.rd.err_same')])
             ->and($book->problems(null, 'vi', '/index.php/admin/x', '/gioi-thieu', []))->toBe(['from' => __('admin.rd.err_from_system')]);
     });
+});
+
+it('stores what the storefront looks up when the name is not the server’s file, in another letter case', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $book = app(RedirectBook::class);
+        expect($book->problems(null, 'vi', '/Index.php/bai-cu', '/gioi-thieu', []))->toBe([])
+            ->and($book->save(null, 'vi', '/Index.php/bai-cu', '/gioi-thieu', 301, [])?->from_path)->toBe('/index.php/bai-cu');
+    });
+
+    opaOpen('http://a.test/Index.php/bai-cu')->assertStatus(301)->assertHeader('Location', 'http://a.test/gioi-thieu');
+});
+
+it('sees a circle through the server’s file and the language’s code, in any order', function (string $to): void {
+    app(Tenancy::class)->enter(1, function () use ($to): void {
+        $book = app(RedirectBook::class);
+        expect($book->problems(null, 'vi', '/bai-cu', $to, []))->toBe(['to' => __('admin.rd.err_same')]);
+
+        // the same through a second redirect, read one by one and in batches
+        Redirect::query()->create(['locale' => 'vi', 'from_path' => '/bai-cu', 'to_path' => '/tam', 'status_code' => 301, 'source' => 'manual']);
+        $lookup = new RedirectLookup;
+        $book->preload($lookup, [['vi', '/tam', $to]], []);
+        expect($book->problems(null, 'vi', '/tam', $to, []))->toHaveKey('to')
+            ->and($book->problems(null, 'vi', '/tam', $to, [], false, $lookup))->toHaveKey('to');
+
+        // a row that leads to itself, however it came to be there, is not followed
+        Redirect::query()->where('from_path', '/bai-cu')->update(['to_path' => $to]);
+    });
+
+    opaOpen('http://a.test/bai-cu')->assertNotFound();
+})->with(['/index.php/bai-cu', '/vi/index.php/bai-cu', '/index.php/vi/index.php/bai-cu', '/vi/vi/index%2Ephp/vi/bai-cu']);
+
+it('refuses the server’s file alone as an old address, which no visitor would ever meet', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        foreach (['/index.php', '/index.php/', '/index.php?option=x', '/vi/index.php'] as $from) {
+            expect(app(RedirectBook::class)->problems(null, 'vi', $from, '/gioi-thieu', []))->toBe(['from' => __('admin.rd.err_from_system')]);
+        }
+    });
+});
+
+it('keeps a stored address as it is when another field of the redirect is changed', function (): void {
+    app(Tenancy::class)->enter(2, function (): void {
+        $book = app(RedirectBook::class);
+        foreach (['/en/index.php/old' => '/index.php/old', '/en/en/old' => '/en/old'] as $typed => $stored) {
+            $row = $book->save(null, 'en', $typed, '/about', 301, []);
+            expect($row?->from_path)->toBe($stored)
+                ->and($book->problems($row?->ulid, 'en', $stored, '/about', []))->toBe([])
+                ->and($book->save($row?->ulid, 'en', $stored, '/about', 302, [])?->only(['from_path', 'status_code']))->toBe(['from_path' => $stored, 'status_code' => 302]);
+        }
+    });
+
+    opaOpen('http://b.test/en/index.php/old')->assertStatus(302)->assertHeader('Location', 'http://b.test/en/about');
 });

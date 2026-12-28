@@ -82,7 +82,8 @@ final class RedirectBook
     /**
      * Where the storefront looks next when it follows a row to the stored new address $to; null for another
      * website. The row's own language code is already off a stored address: a further one is part of the path,
-     * except the default language's, which changes nothing however often it stands there.
+     * except the default language's, which changes nothing however often it stands there, the server's file before
+     * it or not.
      *
      * @param  list<string>  $hosts
      */
@@ -92,7 +93,7 @@ final class RedirectBook
             return $this->oldPath($to, $locale, $hosts);
         }
 
-        return RedirectRules::lookupPath($locale === $this->locales->default() ? RedirectRules::withoutCode($to, $locale, every: true) : $to);
+        return RedirectRules::lookupPath($locale === $this->locales->default() ? RedirectRules::restsAt($to, $locale) : $to);
     }
 
     /**
@@ -134,14 +135,16 @@ final class RedirectBook
     public function problems(?string $ulid, string $locale, string $fromRaw, string $toRaw, array $hosts, bool $external = false, ?RedirectLookup $lookup = null): array
     {
         $errors = [];
-        $from = $this->oldPath($fromRaw, $locale, $hosts);
-        $to = $this->target($toRaw, $locale, $hosts, $external);
+        $self = $ulid === null ? null : $this->find($ulid, false);
+        $from = self::unchanged($self, 'from_path', $fromRaw, $locale) ?? $this->oldPath($fromRaw, $locale, $hosts);
+        $to = self::unchanged($self, 'to_path', $toRaw, $locale) ?? $this->target($toRaw, $locale, $hosts, $external);
 
         if (trim($fromRaw) === '') {
             $errors['from'] = __('admin.rd.err_from_empty');
         } elseif ($from === null || ! SafeLink::isSitePath($from) || strlen($from) > self::PATH_MAX) {
             $errors['from'] = __('admin.rd.err_from_site');
-        } elseif ($this->rules->reservedFrom($from)) {
+        } elseif ($this->rules->reservedFrom($from) || ($locale === $this->locales->default() && RedirectRules::isEntryFile(ltrim($from, '/')))) {
+            // the server's file alone too: the server answers it with the home page before any redirect is read
             $errors['from'] = __('admin.rd.err_from_system');
         } elseif ($locale === $this->locales->default() && $this->locales->isPublic(explode('/', trim($from, '/'))[0])) {
             // the default language's own code is off by now (oldPath): the storefront opens this as that language's address
@@ -161,7 +164,7 @@ final class RedirectBook
             return $errors;
         }
 
-        $selfId = $ulid === null ? null : $this->find($ulid, false)?->id;
+        $selfId = $self?->id;
         $lookup = $ulid === null ? $lookup : null;
         if ($from === $this->leadsTo($to, $locale, $hosts)) {
             return ['to' => __('admin.rd.err_same')];
@@ -192,8 +195,8 @@ final class RedirectBook
     {
         $paths = [];
         foreach ($rows as [$locale, $fromRaw, $toRaw]) {
-            foreach ([$fromRaw, $toRaw] as $raw) {
-                $path = $this->oldPath($raw, $locale, $hosts);
+            $to = $this->newPath($toRaw, $locale, $hosts);
+            foreach ([$this->oldPath($fromRaw, $locale, $hosts), $to === null ? null : $this->leadsTo($to, $locale, $hosts)] as $path) {
                 if ($path !== null) {
                     $paths[$locale][] = $path;
                 }
@@ -231,8 +234,9 @@ final class RedirectBook
      */
     public function save(?string $ulid, string $locale, string $fromRaw, string $toRaw, int $code, array $hosts, bool $external = false): ?Redirect
     {
-        $from = $this->oldPath($fromRaw, $locale, $hosts);
-        $to = $this->target($toRaw, $locale, $hosts, $external);
+        $self = $ulid === null ? null : $this->find($ulid, false);
+        $from = self::unchanged($self, 'from_path', $fromRaw, $locale) ?? $this->oldPath($fromRaw, $locale, $hosts);
+        $to = self::unchanged($self, 'to_path', $toRaw, $locale) ?? $this->target($toRaw, $locale, $hosts, $external);
         $code = in_array($code, Redirect::STATUS_CODES, true) ? $code : 301;
         if ($from === null || $to === null || $this->rules->reservedFrom($from)) {
             return null;
@@ -563,7 +567,7 @@ final class RedirectBook
             return $this->sitePath('//'.$value, $locale, $hosts);
         }
 
-        $value = RedirectRules::withoutCode(self::withoutEntryFile('/'.ltrim($value, '/')), $locale, every: $locale === $this->locales->default());
+        $value = RedirectRules::withoutCode(RedirectRules::withoutEntryFile('/'.ltrim($value, '/')), $locale, every: $locale === $this->locales->default());
         // a browser resolves "." and ".." before it asks, so such an address would never be looked up as stored
         if (preg_match('~\A[^?#]*/(?:\.|%2e){1,2}(?:[/?#]|\z)~i', $value) === 1) {
             return null;
@@ -572,10 +576,19 @@ final class RedirectBook
         return RedirectRules::encoded($value);
     }
 
-    /** "/index.php/bai-cu" is "/bai-cu"; "/index.php" alone names no page and stays as it is. */
-    private static function withoutEntryFile(string $path): string
+    /**
+     * The path of this site $row stores in $field when the field still holds it, in the same language; else null.
+     * A stored address is not read a second time: one that keeps a part like a language's code or the server's file
+     * (`/en/en/old` is `/en/old` in English) would lose it at every save.
+     */
+    private static function unchanged(?Redirect $row, string $field, string $raw, string $locale): ?string
     {
-        return '/'.ltrim((string) preg_replace('~\A(?:/+index(?:\.|%2e)php(?=/+[^/?#]))+~i', '', $path), '/');
+        if ($row === null || $row->locale !== $locale) {
+            return null;
+        }
+        $stored = $row->getAttribute($field);
+
+        return is_string($stored) && SafeLink::isSitePath($stored) && trim($raw) === $stored ? $stored : null;
     }
 
     /** @param  list<string>  $hosts */

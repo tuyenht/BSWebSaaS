@@ -46,6 +46,7 @@ it('sends an address behind the running file to the one without it', function (s
     'never another host' => ['/index.php//evil.example/x', '/evil.example/x'],
     'nor behind more slashes' => ['/index.php///evil.example', '/evil.example'],
     'nor behind a backslash' => ['/index.php/\\evil.example/x', '/evil.example/x'],
+    'nor behind a tab or a line break' => ["/index.php/\t/\nevil.example", '/evil.example'],
     'twice: one step at a time' => ['/index.php/index.php/do-ga', '/index.php/do-ga'],
 ])->with(['/index.php']);
 
