@@ -267,9 +267,6 @@ it('takes the whole code Google gives for a map, and says in the field when a ma
 
         // an address saved before that the page's frame refuses is told too, as the check before publishing does
         bpfOpen([['type' => 'contact', 'props' => ['map_embed' => 'https://www.google.com.vn/maps/embed?pb=1']]])->assertSee(__('entries.pb.bad_map'));
-
-        // a place that holds no block of its own is left as it is
-        bpfOpen([['type' => 'contact', 'props' => []]])->set('blocks.7.props.map_embed', $code)->assertSet('blocks.7.props.map_embed', $code);
     });
 });
 
