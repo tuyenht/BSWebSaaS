@@ -208,15 +208,20 @@ it('puts the shared plan lock at every screen that shows a feature outside the p
 it('draws the plan lock\'s bordered «Xem gói nâng cấp» to the support mailbox, a picture of it, or none', function (): void {
     config(['support.mailbox' => 'hotro@example.test']);
 
-    $cta = Blade::render('<x-bs-admin::plan-lock />');
+    $cta = Blade::render('<x-bs-admin::plan-lock :offer="true" />');
     expect($cta)->toContain('data-plan-lock-cta')->toContain('href="mailto:hotro@example.test"')
         ->toContain(e(__('admin.plan_lock.cta')))->toContain('border-border-input');
 
-    $line = Blade::render('<x-bs-admin::plan-lock layout="line">Gói hiện tại chưa có phạm vi làm việc.</x-bs-admin::plan-lock>');
+    $line = Blade::render('<x-bs-admin::plan-lock layout="line" :offer="true">Gói hiện tại chưa có phạm vi làm việc.</x-bs-admin::plan-lock>');
     expect($line)->toContain('data-plan-lock')->toContain('Gói hiện tại chưa có phạm vi làm việc.')->toContain('data-plan-lock-cta');
 
+    // not told: the lock asks for itself, and nobody signed in may take a plan
+    foreach (['<x-bs-admin::plan-lock />', '<x-bs-admin::plan-lock :offer="false" />'] as $lock) {
+        expect(Blade::render($lock))->toContain('data-plan-lock-ask', e(__('admin.plan_lock.ask')))->not->toContain('data-plan-lock-cta')->not->toContain('href=');
+    }
+
     $off = Blade::render('<x-bs-admin::plan-lock layout="line" :href="false">Chưa bật.</x-bs-admin::plan-lock>');
-    expect($off)->toContain('Chưa bật.')->not->toContain('data-plan-lock-cta');
+    expect($off)->toContain('Chưa bật.')->not->toContain('data-plan-lock-cta')->not->toContain('data-plan-lock-ask');
 
     $mock = Blade::render('<x-bs-admin::plan-lock title="Nhóm quyền tùy chỉnh" tone="accent" icon="ri-arrow-right-up" mock :href="false">Tạo nhóm riêng.</x-bs-admin::plan-lock>');
     expect($mock)->toContain('<b class="text-text-strong">Nhóm quyền tùy chỉnh</b>')->toContain('border-primary-text')

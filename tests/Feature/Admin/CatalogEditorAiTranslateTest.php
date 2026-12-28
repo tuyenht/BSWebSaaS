@@ -438,9 +438,10 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
     paitOn();
     paitFake();
     $member = paitMember();
-    $owner = paitMember(['catalog.view', 'catalog.manage', 'settings.manage']);
+    $owner = paitMember(['catalog.view', 'catalog.manage', 'billing.manage']);
+    $admin = paitMember(['catalog.view', 'catalog.manage', 'settings.manage']);
 
-    app(Tenancy::class)->enter(1, function () use ($member, $owner): void {
+    app(Tenancy::class)->enter(1, function () use ($member, $owner, $admin): void {
         paitLanguages('en');
         aiWordsPlan(0);
         $product = paitProduct();
@@ -456,11 +457,14 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
             ->and($html)->toContain('id="spe-ai-lock"')
             ->and($html)->toContain(e(__('catalog.ai.lock_banner')))
             ->and($html)->not->toContain('data-ai-translate')
-            // «Xem gói nâng cấp» only for who manages the website
+            // «Xem gói nâng cấp» only for who handles the payments; anyone else reads whom to ask
             ->and($html)->not->toContain('data-ai-plan')
-            ->and($html)->not->toContain('data-ai-lock-plan');
+            ->and($html)->not->toContain('data-ai-lock-plan')
+            ->and($html)->toContain('data-plan-lock-ask', e(__('admin.pu.ask_billing')));
+        expect(paitOpen($admin, $product)->html())->toContain('data-plan-lock-ask', e(__('admin.pu.ask_billing')))
+            ->not->toContain('data-ai-plan')->not->toContain('data-ai-lock-plan')->not->toContain('Xem gói nâng cấp');
         $ownerHtml = paitOpen($owner, $product)->html();
-        expect($ownerHtml)->toContain('data-ai-plan')->toContain('data-ai-lock-plan');
+        expect($ownerHtml)->toContain('data-ai-plan')->toContain('data-ai-lock-plan')->not->toContain('data-plan-lock-ask');
 
         $c->call('aiTranslate', 'en');
         expect(paitReturned($c)['ok'])->toBeFalse()

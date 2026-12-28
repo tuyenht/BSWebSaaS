@@ -18,12 +18,19 @@
     // under on a narrow screen (board «Thành viên» .tv-pl)
     'layout' => 'stack',
     'lock' => 'ri-lock-2',
+    // whether this member may take a higher plan, when the screen has asked already; null = asked here, once there
+    // is a button to draw (UpgradeInvitation::mayTake()). Who may not gets no button and reads whom to ask instead
+    'offer' => null,
+    // whom to ask, when the screen has its own words for it; null = whoever handles the website's payments
+    'ask' => null,
 ])
 @php
     // One plan lock for every admin screen that shows a feature outside the website's plan: what the feature
     // is, that the plan does not have it and, when there is a plan to offer, the bordered «Xem gói nâng cấp»
     // button. It draws only what it is told: whether the plan has the feature is the screen's decision, and
-    // every write behind a locked feature is still refused on the server.
+    // every write behind a locked feature is still refused on the server. The button itself is only for a member who
+    // may take a higher plan, asked here so that no screen can offer one to anybody else.
+    $asks = ! $mock && $href !== false && ! ($offer ?? \App\Modules\Admin\Support\UpgradeInvitation::mayTake());
     $to = $href === null ? \App\Modules\Admin\Errors\SupportChannels::all()['mailto'] : $href;
     $words = $label ?? __('admin.plan_lock.cta');
     $glyph = $size === 'sm' ? 'size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0' : 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
@@ -56,6 +63,8 @@
     <span data-plan-lock-cta {{ $ctaAttrs->class(['inline-flex w-max max-w-full min-h-control-row items-center gap-1.5 rounded border border-primary-text px-2.5 font-semibold text-primary-text', 'mt-1' => $row && $layout === 'stack']) }}>
         @if ($icon)<x-bs-admin::icon :name="$icon" :class="$glyph" />@endif<span>{{ $words }}</span>
     </span>
+@elseif ($asks)
+    <span data-plan-lock-ask class="min-w-0 text-small text-text [overflow-wrap:anywhere]">{{ $ask ?? __('admin.plan_lock.ask') }}</span>
 @elseif ($to !== false && $to !== '')
     <x-bs-admin::button data-plan-lock-cta :size="$size" :variant="$variant" :color="$color" :href="$to" :navigate="false" :attributes="$ctaAttrs->class(['max-w-full', 'mt-1' => $row && $layout === 'stack'])">
         @if ($icon)<x-bs-admin::icon :name="$icon" :class="$glyph" />@endif<span>{{ $words }}</span>

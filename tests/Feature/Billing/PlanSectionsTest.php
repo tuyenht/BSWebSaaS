@@ -1433,10 +1433,14 @@ describe('the posts screens over a section the plan does not give', function ():
         expect(pscWords())->not->toContain('âng gói');   // a refusal says what the plan lacks, never an offer
 
         app(UpgradeInvitation::class)->set(true);
-        // the offer, in words and as a button, is for who may see the plan; anyone else reads what the plan lacks
-        $keeper = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'settings.manage']);
+        // the offer, in words and as a button, is for who handles the payments; anyone else, the member who runs the settings too, reads whom to ask
+        $keeper = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'billing.manage']);
+        $settings = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'settings.manage']);
         foreach ([$list, $form, $tree] as $screen) {
-            $screen()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee('âng gói');
+            foreach ([$this->member, $settings] as $other) {
+                $screen($other)->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'))->assertDontSeeHtml('#pu-plans')
+                    ->assertSee(__('admin.plan_lock.ask'))->assertDontSee(__('entries.ro_text_up'))->assertDontSee(__('categories.ui_ro_text_up'));
+            }
             $screen($keeper)->assertSee(__('admin.ro_strip.cta'))->assertSeeHtml('href="'.route('admin.settings.plan-usage').'#pu-plans"');
         }
         $list($keeper)->assertSee(__('entries.ro_text_up'))->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', true)));

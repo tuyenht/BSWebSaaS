@@ -91,7 +91,7 @@
                                 @endif
                             </span>
                             @if ($planOffer)
-                                <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" />
+                                <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" :offer="true" />
                             @endif
                         </div>
                     </x-bs-admin::alert>
