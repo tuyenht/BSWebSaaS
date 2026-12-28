@@ -74,7 +74,8 @@ P=bsweb_prod_
 HORIZON_GRACE=100   # as the engine: above every job's own limit but that of an AI step
 MAX_AGE=7200        # step 0's picture is trusted for 2 hours
 EDGE_WAIT=120       # seconds the website may take to answer after the switch
-CLOSED=(0300-0550 0645-0715 0925-1055)   # VN time: backups and daily jobs, each from 10 minutes before
+BACK_WAIT=30        # the same for PgBouncer and for Valkey
+CLOSED=(0125-0155 0300-0715 0750-0845 0925-1105)   # VN time: backups and daily jobs, each from about 10 minutes before
 SELF=$(readlink -f "$0")
 NAME=$(basename "$SELF" .sh)
 STATE=$DEV/plans/reports/$NAME-state
@@ -119,7 +120,7 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
     printf '!!!!! Chưa làm các bước sau. Nhắn AI: "xem log %s"\n' "$LOG" >&2
     if [ -n "$HALF" ] || hold_ours; then
         printf '!!!!! Prod đang đổi dở, bộ khung deploy bị chặn (%s) cho tới khi chạy xong hoặc lùi xong.\n' "$HOLD" >&2
-        if [ -n "$LOCKED" ]; then rollback_lines | sed 's/^/!!!!! /' >&2
+        if [ -n "$LOCKED" ] || nobody_works; then rollback_lines | sed 's/^/!!!!! /' >&2
         else printf '!!!!! Có thể một lần chạy khác đang làm việc này (tmux ls): ĐỪNG gõ lệnh lùi nào, chờ nó xong hoặc nhắn AI.\n' >&2; fi
     fi
     [ -z "$HINT" ] || printf '!!!!! %s\n' "$HINT" >&2
@@ -142,24 +143,25 @@ tag_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null || true; }
 ctr() { docker inspect -f '{{.Image}} {{.State.Running}}' "$P$1" 2>/dev/null || true; }   # empty: no such container
 runs() { [ "$(ctr "$1")" = "$2 true" ]; }   # runs <service> <image id>
 started() { docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' "${P}pg" "$(compose ps -q caddy)"; }
-vk() { docker exec "${P}valkey" valkey-cli "$@" | tr -d '\r'; }
+inside() { timeout -k 2 "$1" docker exec "${@:2}"; }   # inside <seconds> <docker exec arguments>: one that hangs must not hold up a stop
+vk() { inside 5 "${P}valkey" valkey-cli "$@" | tr -d '\r'; }
 vk_info() { vk INFO "$1" | awk -F: -v k="$2" '$1 == k {print $2}'; }   # vk_info <section> <field>
 dbsize() { vk INFO keyspace | sed -n 's/^db[0-9]*:keys=\([0-9]*\),.*/\1/p' | awk '{n += $1} END {print n + 0}'; }
 pgb_query() { # a query through the pool, as the app's role. It is a prepared statement that finds itself under the name
     # PgBouncer gives it: "prepared true" only while PgBouncer keeps prepared statements (max_prepared_statements)
-    docker exec -i "${P}pgbouncer" sh -c 'PGPASSWORD=$DB_PASSWORD PGCONNECT_TIMEOUT=2 psql -h 127.0.0.1 -p "$LISTEN_PORT" -U "$DB_USER" -d "$DB_NAME" -XqtA -v ON_ERROR_STOP=1' <<'SQL'
+    inside 5 -i "${P}pgbouncer" sh -c 'PGPASSWORD=$DB_PASSWORD PGCONNECT_TIMEOUT=2 psql -h 127.0.0.1 -p "$LISTEN_PORT" -U "$DB_USER" -d "$DB_NAME" -XqtA -v ON_ERROR_STOP=1' <<'SQL'
 BEGIN;
 SELECT 'prepared ' || (count(*) > 0) FROM pg_prepared_statements WHERE name LIKE $1 \parse s
 \bind_named s 'PGBOUNCER%' \g
 COMMIT;
 SQL
 }
-pgb_ini() { docker exec "${P}pgbouncer" grep -vE '^[[:space:]]*(#|$)' /etc/pgbouncer/pgbouncer.ini; }   # holds no password
+pgb_ini() { inside 15 "${P}pgbouncer" grep -vE '^[[:space:]]*(#|$)' /etc/pgbouncer/pgbouncer.ini; }   # holds no password
 backends_answer() { [ "$(pgb_query 2>&1 || true)" = 'prepared true' ] && [ "$(vk PING 2>&1 || true)" = PONG ]; }
-wait_for() { # wait_for <what> <wanted> <command…>: up to 30 s
-    local x=
-    for _ in $(seq 1 60); do x=$("${@:3}" 2>&1 || true); [ "$x" != "$2" ] || { echo "OK   $1: $x"; return 0; }; sleep 0.5; done
-    die "$1 không trả lời đúng sau 30 giây (nhận '$(tail -n 1 <<<"$x")', cần '$2')"
+wait_for() { # wait_for <what> <wanted> <command…>: by the clock, for a try that gets no answer takes seconds itself
+    local x='' end=$((SECONDS + BACK_WAIT))
+    while [ "$SECONDS" -lt "$end" ]; do x=$("${@:3}" 2>&1 || true); [ "$x" != "$2" ] || { echo "OK   $1: $x"; return 0; }; sleep 0.5; done
+    die "$1 không trả lời đúng sau $BACK_WAIT giây (nhận '$(tail -n 1 <<<"$x")', cần '$2')"
 }
 
 # ---------------------------------------------------------------- lock and hold file
@@ -169,12 +171,14 @@ take_lock() { # held until this script ends
     flock -n 9 || die "một lần deploy khác đang chạy (khóa $LOCKFILE); lần gõ này chưa đổi gì"
     LOCKED=1
 }
+nobody_works() { ( exec 8>> "$LOCKFILE" && flock -n 8 ) 2>/dev/null; }   # looks only: the lock is free again at once
 hours_ok() { # nothing begins into the backups and the daily jobs
     local r now
     now=$((10#$(TZ=Asia/Ho_Chi_Minh date +%H%M)))
     for r in "${CLOSED[@]}"; do
-        [ "$now" -lt $((10#${r%-*})) ] || [ "$now" -ge $((10#${r#*-})) ] \
-            || die "bây giờ là giờ sao lưu và việc hằng ngày (${r/-/ tới }, giờ Việt Nam): lần gõ này chưa đổi gì. Chạy lại sau giờ đó"
+        [ "$now" -ge $((10#${r%-*})) ] && [ "$now" -lt $((10#${r#*-})) ] || continue
+        NEXT=0   # step 0 will be too old by then
+        die "bây giờ là giờ sao lưu và việc hằng ngày (${r/-/ tới }, giờ Việt Nam): lần gõ này chưa đổi gì. Chạy lại sau giờ đó"
     done
 }
 hold_ours() { [ -e "$HOLD" ] && grep -q "^$HOLD_MARK " "$HOLD"; }
@@ -291,9 +295,9 @@ csrf() { # csrf <cookie jar>: a hash of the login page's session token (the sess
     printf '%s\n' "$x"
 }
 horizon_ok() {
-    local x=
-    for _ in $(seq 1 30); do
-        x=$(docker exec "${P}horizon" php artisan horizon:status 2>&1 || true)
+    local x='' end=$((SECONDS + 60))
+    while [ "$SECONDS" -lt "$end" ]; do
+        x=$(inside 15 "${P}horizon" php artisan horizon:status 2>&1 || true)
         if grep -qi 'is running' <<<"$x"; then echo "OK   Horizon đang chạy"; return 0; fi
         sleep 2
     done
@@ -301,7 +305,7 @@ horizon_ok() {
 }
 backends_ok() { # backends_ok <PgBouncer id> <version> <Valkey id> <version>
     expect "PgBouncer (hộp | đang chạy)" "$(ctr pgbouncer)" "$1 true"
-    expect "phiên bản PgBouncer" "$(docker exec "${P}pgbouncer" pgbouncer --version | sed -n 1p)" "PgBouncer $2"
+    expect "phiên bản PgBouncer" "$(inside 15 "${P}pgbouncer" pgbouncer --version | sed -n 1p)" "PgBouncer $2"
     if [ -s "$STATE/pgb-ini" ]; then
         diff "$STATE/pgb-ini" <(pgb_ini) | sed 's/^/     /' || die "thiết lập PgBouncer khác trước khi đổi (ở trên)"
         echo "OK   thiết lập PgBouncer như trước khi đổi"
@@ -315,7 +319,7 @@ backends_ok() { # backends_ok <PgBouncer id> <version> <Valkey id> <version>
 apps_ok() { # apps_ok <image id> <first line of `frankenphp version`>
     local s x
     for s in app horizon scheduler; do expect "$s (hộp | đang chạy)" "$(ctr "$s")" "$1 true"; done
-    expect "FrankenPHP và PHP của app" "$(docker exec "${P}app" frankenphp version | sed -n 1p)" "$2"
+    expect "FrankenPHP và PHP của app" "$(inside 15 "${P}app" frankenphp version | sed -n 1p)" "$2"
     for s in app horizon; do
         for _ in $(seq 1 60); do x=$(docker inspect -f '{{.State.Health.Status}}' "$P$s"); [ "$x" = starting ] || break; sleep 2; done
         expect "healthcheck của $s" "$x" "healthy"
@@ -430,11 +434,11 @@ s1() { # prepare while the old stack serves: nothing running, the checkout or bs
     # a copy of Valkey's data while the old version serves, with no rewrite of its files meanwhile
     d=$BACKUPS/prod-valkey-$TS
     ( umask 077 && mkdir -p "$d" )
-    for _ in $(seq 1 60); do [ "$(vk_info persistence aof_rewrite_in_progress)" != 0 ] || break; sleep 1; done
-    a=$(docker exec "${P}valkey" sh -c 'cat /data/appendonlydir/*.manifest')
+    x=$((SECONDS + 60)); while [ "$SECONDS" -lt "$x" ]; do [ "$(vk_info persistence aof_rewrite_in_progress)" != 0 ] || break; sleep 1; done
+    a=$(inside 15 "${P}valkey" sh -c 'cat /data/appendonlydir/*.manifest')
     docker cp "${P}valkey:/data/." "$d/" >/dev/null
     chmod -R go= "$d"
-    expect "danh sách tệp AOF của Valkey không đổi trong lúc sao" "$(docker exec "${P}valkey" sh -c 'cat /data/appendonlydir/*.manifest')" "$a"
+    expect "danh sách tệp AOF của Valkey không đổi trong lúc sao" "$(inside 15 "${P}valkey" sh -c 'cat /data/appendonlydir/*.manifest')" "$a"
     x=$(awk '$1 == "file" {print $2}' <<<"$a")
     [ -n "$x" ] || die "không đọc được danh sách tệp AOF của Valkey"
     while read -r f; do [ -f "$d/appendonlydir/$f" ] || die "bản sao thiếu tệp AOF $f"; done <<<"$x"
@@ -477,7 +481,7 @@ s2() { # the switch
     date -u '+%F %T' > "$STATE/t-up"
 }
 s3() { # smoke
-    local x t
+    local x t s
     begin s2-ok 2
     HALF=1
     HINT="Nếu website đang lỗi trang (mở thử https://$HOST/): lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
@@ -494,13 +498,17 @@ s3() { # smoke
     if [ "$(( $(date +%s) - $(stat -c %Y "$STATE/csrf") ))" -gt 6600 ]; then echo "LƯU Ý phiên thử đã quá 110 phút: không kết luận được"
     else expect "phiên đăng nhập thử còn nguyên qua lúc đổi Valkey" "$x" "$(cat "$STATE/csrf")"; fi
     for x in app horizon scheduler; do   # a recreate re-reads .env: still no app process holds the superuser password
-        expect "$x: mật khẩu superuser trong env/.env" "$(docker exec "$P$x" sh -c 'echo "env=${DB_ADMIN_PASSWORD:+SET} dotenv-lines=$(grep -c "^DB_ADMIN_PASSWORD=." /app/.env)"' || true)" "env= dotenv-lines=0"
+        expect "$x: mật khẩu superuser trong env/.env" "$(inside 15 "$P$x" sh -c 'echo "env=${DB_ADMIN_PASSWORD:+SET} dotenv-lines=$(grep -c "^DB_ADMIN_PASSWORD=." /app/.env)"' || true)" "env= dotenv-lines=0"
     done
     x=$(started)
     expect "PostgreSQL và Caddy: cùng container như trước" "$(cut -d' ' -f1,2 <<<"$x")" "$(cut -d' ' -f1,2 "$STATE/started")"
     if [ "$x" = "$(cat "$STATE/started")" ]; then echo "OK   PostgreSQL và Caddy không khởi động lại"
     else echo "LƯU Ý PostgreSQL hoặc Caddy đã khởi động lại từ bước 0; đợt này không làm việc đó (máy vừa khởi động lại?). Nhắn AI xem"; fi
-    for x in app horizon scheduler pgbouncer valkey; do expect "$x tự khởi động lại từ khi tạo (lần)" "$(docker inspect -f '{{.RestartCount}}' "$P$x")" "0"; done
+    for s in app horizon scheduler pgbouncer valkey; do
+        t=$(docker inspect -f '{{.RestartCount}}' "$P$s")
+        if [ "$t" != 0 ] && [ "$x" != "$(cat "$STATE/started")" ]; then echo "LƯU Ý $s tự khởi động lại $t lần từ khi tạo, có thể vì máy vừa khởi động lại. Nhắn AI xem"
+        else expect "$s tự khởi động lại từ khi tạo (lần)" "$t" "0"; fi
+    done
     # printed, not a stop, as in the engine: a visitor's bad request can log an error too
     t=$(cat "$STATE/t-up")
     x=$(errors_since "$(cat "$STATE/t-down")") || die "không đọc được log lỗi $APP_LOG"
