@@ -502,13 +502,13 @@ it('keeps its own Link header when the text of the page shows a head', function 
         ->toBe('<'.PM_HOST.'/ma-mau>; rel="canonical", <'.PM_HOST.'/llms.txt>; rel="describedby"');
 });
 
-it('leaves files and redirects as they are', function (): void {
+it('leaves files as they are, and what is asked goes along with a redirect', function (): void {
     pmSite();
 
     expect(pmGet('/robots.txt?format=markdown')->assertOk()->headers->get('Content-Type'))->toStartWith('text/plain')
         ->and(pmGet('/sitemap.xml')->assertOk()->getContent())->toStartWith('<?xml');
     pmGet('/sitemap.xml?format=markdown')->assertStatus(301)->assertRedirect(PM_HOST.'/sitemap.xml');
-    pmGet('/vi/bao-gia?format=markdown')->assertStatus(301)->assertRedirect(PM_HOST.'/bao-gia');
+    pmGet('/vi/bao-gia?format=markdown')->assertStatus(301)->assertRedirect(PM_HOST.'/bao-gia?format=markdown');
 });
 
 /** The parts of `<main>` a visitor can read, by rules of this test's own. */

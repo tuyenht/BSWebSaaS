@@ -16,7 +16,7 @@ Sources with quotes and URLs: `docs/notes/seo-geo-sources.md` (read 2026-11-11).
 
 ## 1. Crawling and indexing
 - HTML is complete on the server (Blade SSR). Links are real `<a href>`; nothing important appears only after JS.
-- Real status codes: missing = 404 (or 410 when removed for good), moved = 301 to the new URL, never a 200 "not found" page.
+- Real status codes: missing = 404 (or 410 when removed for good), moved = 301 to the new URL with the visitor's query kept (`RawQuery::carriedTo`: advert and newsletter links keep their source), never a 200 "not found" page.
 - Every indexable page has a self `canonical`. Paged lists canonicalise to themselves; a page number past the last item is a 404, only the first page of an empty list opens.
 - One page, one address. A server opens every page again behind the PHP file it starts (`/index.php/x`, `/frankenphp-worker.php/x`): `OmitEntryFile` sends those to `/x`. A test of it sets `SCRIPT_NAME` and `SCRIPT_FILENAME`; a plain `$this->get('/index.php/x')` never sees the fault.
 - Google stopped using rel=prev/next in 2019; keep them only as harmless link hints — crawlable `<a href>` links to every page plus a self canonical are what count.

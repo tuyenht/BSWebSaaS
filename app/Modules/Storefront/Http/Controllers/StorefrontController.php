@@ -43,6 +43,7 @@ use App\Modules\Storefront\Support\MemberPreview;
 use App\Modules\Storefront\Support\NotFoundPage;
 use App\Modules\Storefront\Support\PageChrome;
 use App\Modules\Storefront\Support\ProductPage;
+use App\Modules\Storefront\Support\RawQuery;
 use App\Modules\Storefront\Support\SearchBusyPage;
 use App\Modules\Storefront\Support\SlotContext;
 use App\Modules\Storefront\Support\TitleDisambiguator;
@@ -76,6 +77,9 @@ final readonly class StorefrontController
 
     /** The request attribute that carries the resolved language to the plain 404 view. */
     public const string NOT_FOUND_LOCALE = 'storefront.not_found_locale';
+
+    /** A list's own place: on the address of an older website these counted another list's pages. */
+    private const array LIST_POSITION = ['page', 'sau'];
 
     public function __construct(
         private RouteResolver $resolver,
@@ -119,7 +123,7 @@ final readonly class StorefrontController
         [$locale, $path, $redirectTo] = $this->localeContext($requestPath, $default);
 
         if ($redirectTo !== null && ! $dotted) {
-            return redirect()->to($redirectTo, 301);
+            return redirect()->to(RawQuery::carriedTo($request, $redirectTo), 301);
         }
         // The default language's code before a dotted path (`/vi/gioi-thieu.html`): the address is never
         // rewritten (`/vi//evil.example/x`), but a stored redirect and a page's `.md` address answer as they do
@@ -134,7 +138,7 @@ final readonly class StorefrontController
         app()->setLocale($locale);
 
         if ($dotted) {
-            $followed = $this->follow($this->resolver->redirect($locale, $path), $locale);
+            $followed = $this->follow($request, $this->resolver->redirect($locale, $path), $locale, self::LIST_POSITION);
             if ($followed !== null) {
                 return $followed;
             }
@@ -150,13 +154,13 @@ final readonly class StorefrontController
                 return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
             }
 
-            return redirect()->to($this->paths->publicUrl($path, $moved), 301);
+            return redirect()->to(RawQuery::carriedTo($request, $this->paths->publicUrl($path, $moved)), 301);
         }
 
         $resolved = $this->resolver->resolve($locale, $path);
 
         if ($resolved === null) {
-            $followed = $this->follow($this->resolver->redirect($locale, $path), $locale);
+            $followed = $this->follow($request, $this->resolver->redirect($locale, $path), $locale);
             if ($followed !== null) {
                 return $followed;
             }
@@ -165,7 +169,7 @@ final readonly class StorefrontController
             // was the default before (a change of default moves its addresses under /{locale}).
             $moved = $locale === $default ? $this->resolver->heldElsewhere($this->formerLocales($default), $path, productVisible: fn (ResolvedProduct $product, string $in): bool => $this->productPage->published($product->productId, $in)?->translationFor($in) !== null) : null;
             if ($moved !== null) {
-                return redirect()->to($this->paths->publicUrl($path, $moved), 301);
+                return redirect()->to(RawQuery::carriedTo($request, $this->paths->publicUrl($path, $moved)), 301);
             }
 
             // A signed-in member who may preview what the address names (in a language not open to
@@ -342,8 +346,12 @@ final readonly class StorefrontController
      * (`//host`, `/\\host`, a row under a sign-in or /admin address, an outside address with the
      * switch off) is ignored: the request goes on as if there were no row. So is a row that leads to its
      * own old address, the default language's code or the server's file in front of it or not: it would open that address again.
+     * A path on this site is given what the visitor's address asked (RawQuery::carriedTo) without the keys of
+     * $except; another website is told nothing of it.
+     *
+     * @param  list<string>  $except
      */
-    private function follow(?Redirect $redirect, string $locale): ?Response
+    private function follow(Request $request, ?Redirect $redirect, string $locale, array $except = []): ?Response
     {
         if (! $redirect instanceof Redirect || ! $this->redirectRules->follows($redirect)) {
             return null;
@@ -354,7 +362,7 @@ final readonly class StorefrontController
                 return null;
             }
 
-            return redirect()->to($this->paths->publicUrl($redirect->to_path, $locale), $redirect->status_code);
+            return redirect()->to(RawQuery::carriedTo($request, $this->paths->publicUrl($redirect->to_path, $locale), $except), $redirect->status_code);
         }
 
         return redirect()->away($redirect->to_path, $redirect->status_code);
