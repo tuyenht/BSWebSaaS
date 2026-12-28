@@ -578,13 +578,13 @@
             @endif
             <x-slot:footer>
                 @if ($inviteResults === [])
-                    <x-bs-admin::button variant="outline" color="secondary" @click="hide(); $wire.closeInvite()">{{ __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
                     <x-bs-admin::button color="primary" wire:click="sendInvites" wire:loading.attr="aria-busy" aria-disabled="{{ $locked ? 'true' : 'false' }}">
                         <x-bs-admin::icon name="ri-send-plane" class="size-4" /> {{ __('admin.members.inv_send') }}
                     </x-bs-admin::button>
                 @else
                     <x-bs-admin::button variant="outline" color="secondary" wire:click="inviteAgain"><x-bs-admin::icon name="ri-user-add" class="size-4" /> {{ __('admin.members.inv_again') }}</x-bs-admin::button>
-                    <x-bs-admin::button color="primary" @click="hide(); $wire.closeInvite()">{{ __('admin.members.inv_done') }}</x-bs-admin::button>
+                    <x-bs-admin::button color="primary" @click="hide()">{{ __('admin.members.inv_done') }}</x-bs-admin::button>
                 @endif
             </x-slot:footer>
         </x-bs-admin::modal>

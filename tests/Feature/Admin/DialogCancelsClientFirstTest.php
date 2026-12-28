@@ -49,6 +49,7 @@ it('closes these dialogs from the footer in the browser, through the modal\'s di
 })->with([
     ['livewire/settings/domains-body.blade.php', 'addOpen', 'closeAdd'],
     ['livewire/settings/redirects.blade.php', 'edOpen', 'closeEditor'],
+    ['livewire/users/index.blade.php', 'inviteOpen', 'closeInvite'],
     ['livewire/users/index.blade.php', 'explainOpen', 'closeExplain'],
     ['livewire/blocks/library.blade.php', 'formOpen', 'closeForm'],
     ['livewire/blocks/library.blade.php', 'usageOpen', 'closeUsage'],
@@ -56,9 +57,8 @@ it('closes these dialogs from the footer in the browser, through the modal\'s di
     ['livewire/forms/partials/export-dialog.blade.php', 'exportOpen', 'cancelExport'],
 ]);
 
-it('hides the dialog first and then makes the full call for the reason and invite dialogs', function (): void {
-    expect(cancelView('livewire/entries/review-inbox.blade.php'))->toContain('@click="hide(); $wire.closeNote()"')->not->toContain('wire:click="closeNote"')
-        ->and(cancelView('livewire/users/index.blade.php'))->toContain('@click="hide(); $wire.closeInvite()"')->not->toContain('wire:click="closeInvite"');
+it('hides the dialog first and then makes the full call for the reason dialog', function (): void {
+    expect(cancelView('livewire/entries/review-inbox.blade.php'))->toContain('@click="hide(); $wire.closeNote()"')->not->toContain('wire:click="closeNote"');
 });
 
 it('hides the failed-list band in the browser and keys it by run, so the next run shows again', function (): void {
