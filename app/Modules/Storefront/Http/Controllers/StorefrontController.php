@@ -341,7 +341,7 @@ final readonly class StorefrontController
      * is on, and only as stored — exactly the form SafeLink::externalHttps() gives. Anything else
      * (`//host`, `/\\host`, a row under a sign-in or /admin address, an outside address with the
      * switch off) is ignored: the request goes on as if there were no row. So is a row that leads to its
-     * own old address, the default language's code in front of it or not: it would open that address again.
+     * own old address, the default language's code or the server's file in front of it or not: it would open that address again.
      */
     private function follow(?Redirect $redirect, string $locale): ?Response
     {
@@ -349,7 +349,7 @@ final readonly class StorefrontController
             return null;
         }
         if (SafeLink::isSitePath($redirect->to_path)) {
-            $target = $locale === $this->locale->default() ? RedirectRules::withoutCode($redirect->to_path, $locale, every: true) : $redirect->to_path;
+            $target = $locale === $this->locale->default() ? RedirectRules::restsAt($redirect->to_path, $locale) : $redirect->to_path;
             if (RedirectRules::lookupPath($target) === RedirectRules::lookupPath($redirect->from_path)) {
                 return null;
             }

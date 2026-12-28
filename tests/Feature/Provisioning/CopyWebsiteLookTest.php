@@ -477,7 +477,7 @@ it('reads no website that is not a live one of the customer', function (Closure 
     'in the trash' => [fn () => DB::table('sites')->where('id', 1)->update(['deleted_at' => now()])],
     'stopped by staff' => [fn () => DB::table('sites')->where('id', 1)->update(['status' => 'suspended'])],
     'another customer\'s' => [function (): void {
-        DB::connection('pgsql_admin')->table('tenants')->insert(['id' => 2, 'ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+        DB::connection('pgsql_admin')->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
         DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['tenant_id' => 2]);
     }],
     'unknown' => [fn (): null => null, '01ARZ3NDEKTSV4RRFFQ69G5FAV'],
@@ -529,7 +529,7 @@ it('asks as many queries for four hundred items as for four', function (): void 
 
 it('offers the live websites of the customer by name, the current one always', function (): void {
     $admin = DB::connection('pgsql_admin');
-    $admin->table('tenants')->insert(['id' => 2, 'ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
     $row = fn (int $n, array $with): array => [...['ulid' => sprintf('SITEX%021d', $n), 'tenant_id' => 1, 'code' => 'x000'.$n.'x', 'name' => 'X', 'status' => 'active', 'deleted_at' => null, 'created_at' => now(), 'updated_at' => now()], ...$with];
     $admin->table('sites')->insert([$row(1, ['tenant_id' => 2]), $row(2, ['deleted_at' => now()]), $row(3, ['status' => 'suspended']), $row(4, ['status' => 'paused', 'name' => '1 tạm dừng'])]);
     expect(array_column(CustomerWebsites::of(1, 100), 'name'))->toBe(['1 tạm dừng', 'A', 'B'])

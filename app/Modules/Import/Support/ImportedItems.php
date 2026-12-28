@@ -130,8 +130,8 @@ final readonly class ImportedItems
 
         return $opened === $default || $opened !== $this->opensIn($to)
             ? new ImportedRedirect($default, $from, $to, $code)
-            // the storefront takes the default language's code off before it looks at the next one
-            : new ImportedRedirect($opened, RedirectRules::withoutCode($from, $default, every: true), RedirectRules::withoutCode($to, $default, every: true), $code);
+            // the server's file goes first, then the default language's code, before the storefront looks at the next one
+            : new ImportedRedirect($opened, RedirectRules::withoutCode(RedirectRules::withoutEntryFile($from), $default, every: true), RedirectRules::withoutCode(RedirectRules::withoutEntryFile($to), $default, every: true), $code);
     }
 
     private function opensIn(string $address): string

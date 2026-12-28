@@ -9,7 +9,6 @@ use App\Modules\Provisioning\Console\FillEntryAuthorsCommand;
 use App\Modules\Provisioning\Console\ImportAdminUnitsCommand;
 use App\Modules\Provisioning\Console\LinkContactPageCommand;
 use App\Modules\Provisioning\Console\LoadContentPackCommand;
-use App\Modules\Provisioning\Console\PlatformAiWordsCommand;
 use App\Modules\Provisioning\Console\PlatformPlanCommand;
 use App\Modules\Provisioning\Console\PromoteAnVinhProductPostsToCatalogCommand;
 use App\Modules\Provisioning\Console\ProvisionSiteCommand;
@@ -61,7 +60,6 @@ final class ProvisioningServiceProvider extends ServiceProvider
                 SiteFeatureCommand::class,
                 AiUnpauseCommand::class,
                 PlatformPlanCommand::class,
-                PlatformAiWordsCommand::class,
                 SiteDomainCommand::class,
                 RecheckDomainsCommand::class,
                 RecheckWaitingDomainsCommand::class,

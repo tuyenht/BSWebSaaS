@@ -28,6 +28,9 @@ final class RedirectRules
     /** @var list<string>|null the route list, read once per instance (routes are fixed after boot) */
     private ?array $segments = null;
 
+    /** The files the server may run a request through: public/index.php and the workers' own. */
+    private const array ENTRY_FILES = ['index.php', 'frankenphp-worker.php'];
+
     /** The website switch a super_admin turns on to let redirects lead to another website. */
     public const string EXTERNAL_FEATURE = 'redirects.external';
 
@@ -93,6 +96,36 @@ final class RedirectRules
             $every => '/'.ltrim($rest, '/'),
             default => str_starts_with($rest, '/') ? $rest : '/'.$rest,
         };
+    }
+
+    /**
+     * $path without the name of the server's PHP file in front of a page: "/index.php/bai-cu" is "/bai-cu". Told
+     * exactly as the server tells it (OmitEntryFile): decoded, in lower case only. "/index.php" alone stays.
+     */
+    public static function withoutEntryFile(string $path): string
+    {
+        while (preg_match('~\A/+([^/?#]+)/+(?=[^/?#])~', $path, $m) === 1 && self::isEntryFile($m[1])) {
+            $path = '/'.substr($path, strlen($m[0]));
+        }
+
+        return $path;
+    }
+
+    /**
+     * Where a visitor sent to $path in the default language $default comes to rest: the server takes its file off the
+     * front (the file alone is the home page), then the storefront the language's codes, once each and in that order.
+     */
+    public static function restsAt(string $path, string $default): string
+    {
+        $path = self::withoutEntryFile($path);
+
+        return self::isEntryFile($path) ? '/' : self::withoutCode($path, $default, every: true);
+    }
+
+    /** Whether $path is the server's PHP file alone, naming no page behind it. */
+    public static function isEntryFile(string $path): bool
+    {
+        return in_array(rawurldecode(trim((string) preg_replace('/[?#].*\z/s', '', $path), '/')), self::ENTRY_FILES, true);
     }
 
     /**

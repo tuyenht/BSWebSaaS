@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\AddSecurityHeaders;
+use App\Http\Middleware\OmitEntryFile;
 use App\Http\Middleware\ValidatePostSize;
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Errors\ErrorReference;
@@ -70,10 +71,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // First in the group, so the last to see the answer: every answer of a web route carries the
         // security headers, whichever middleware gave it (a guest sent to the sign-in, a refused form
         // token, a throttled request). Laravel's priority list only moves a middleware up to the place
-        // of another one on that list, never ahead of these two.
+        // of another one on that list, never ahead of these.
+        // Then every page's one address, without the name of the PHP file the server runs, on every host.
         // Then the customer sign-up host only: closed while sign-up is off, sign-up routes only, __Host-
         // session and XSRF cookies, decided before any session starts.
-        $middleware->web(prepend: [AddSecurityHeaders::class, GuardSignupHost::class]);
+        $middleware->web(prepend: [AddSecurityHeaders::class, OmitEntryFile::class, GuardSignupHost::class]);
 
         // Storefront lead capture (POST /forms/{key}) is a public, session-less endpoint defended
         // by Turnstile (on hosts the platform's widget serves) + honeypot + per-address and per-site

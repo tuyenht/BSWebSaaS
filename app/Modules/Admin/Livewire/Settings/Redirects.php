@@ -804,7 +804,7 @@ final class Redirects extends Component
     /** Whether the old address typed is a live address of the site (the redirect would not run). */
     private function pageWarning(): bool
     {
-        $from = $this->book()->oldPath($this->edFrom, $this->edLocale, $this->hosts());
+        $from = $this->book()->oldPathOf($this->edUlid, $this->edLocale, $this->edFrom, $this->hosts());
 
         return $from !== null && $this->book()->isLiveAddress($this->edLocale, $from);
     }
