@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Ai;
 
-use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Shared\Support\Cast;
-use Illuminate\Support\Facades\Gate;
 
 /**
  * The sentences every screen says when the AI words run short, and who is told to buy more: only a
@@ -16,7 +15,7 @@ final class AiWordsShort
 {
     public static function mayBuy(): bool
     {
-        return Gate::allows('view', CustomerBilling::class);
+        return UpgradeInvitation::mayTake();
     }
 
     /** No word left. $mayBuy: the answer of mayBuy() when the caller already holds it, so it is read once. */

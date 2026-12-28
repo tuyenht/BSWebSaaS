@@ -6,14 +6,14 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Errors\SupportChannels;
+use App\Modules\Billing\Policies\CustomerBillingPolicy;
 use App\Modules\Shared\Support\Cast;
-use Illuminate\Support\Facades\Gate;
 
 /**
  * What a section outside the website's plan says while the platform invites upgrades
- * (UpgradeInvitation): the section is in a higher plan, what it gives and, for a member who may see
- * the plan (`settings.manage`), «Xem gói nâng cấp» to the support mailbox, as every plan lock asks
- * today. Anyone else reads who can see the plan instead. Off: null, the screen keeps its neutral words.
+ * (UpgradeInvitation): the section is in a higher plan, what it gives and, for a member who may take
+ * one (UpgradeInvitation::mayTake()), «Xem gói nâng cấp» to the support mailbox, as every plan lock asks
+ * today. Anyone else reads who handles the website's payments instead. Off: null, the screen keeps its neutral words.
  */
 final readonly class PlanOffer
 {
@@ -30,9 +30,9 @@ final readonly class PlanOffer
             return null;
         }
 
-        $maySee = Gate::allows('settings.manage');
+        $mayTake = UpgradeInvitation::mayTake();
         $mailto = SupportChannels::all()['mailto'];
-        $holders = $maySee ? [] : AdminErrorPages::rolesHolding('settings.manage');
+        $holders = $mayTake ? [] : AdminErrorPages::rolesHolding(CustomerBillingPolicy::PERMISSION);
 
         return [
             'title' => Cast::string(__('errors.lock.up_title', ['module' => $name])),
@@ -41,9 +41,9 @@ final readonly class PlanOffer
                 'users' => 'admin.members.plan_up_text',
                 default => 'errors.lock.benefit_any',
             })),
-            'href' => $maySee && $mailto !== '' ? $mailto : null,
+            'href' => $mayTake && $mailto !== '' ? $mailto : null,
             'ask' => match (true) {
-                $maySee => null,
+                $mayTake => null,
                 $holders === [] => Cast::string(__('errors.lock.ask_manager')),
                 default => Cast::string(__('errors.lock.ask', ['groups' => implode(', ', $holders)])),
             },

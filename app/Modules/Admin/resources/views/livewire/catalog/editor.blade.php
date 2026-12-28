@@ -83,7 +83,7 @@
         @if (count($langBar) > 1)
             {{-- The language bar (board 09) with «Dịch sang N ngôn ngữ» / «Dịch bản X», or «Dịch — đang khóa» while
                  the plan gives no AI words and no paid lot is live; a version opens with its name field focused. --}}
-            @include('admin::partials.ai-lang-bar', ['focus' => 'catalog-name', 'planOn' => $mayOpenSettings, 'glyph' => 'size-[1.15em] shrink-0'])
+            @include('admin::partials.ai-lang-bar', ['focus' => 'catalog-name', 'glyph' => 'size-[1.15em] shrink-0'])
         @endif
         <div class="grid min-w-0 items-start gap-4 @min-[64rem]:grid-cols-3"
              x-data="{ more: false, init() { try { this.more = JSON.parse(localStorage.getItem('bs-editor') || '{}').more === true } catch (e) {} }, setMore(on) { this.more = on; try { const o = JSON.parse(localStorage.getItem('bs-editor') || '{}') || {}; o.more = on; localStorage.setItem('bs-editor', JSON.stringify(o)) } catch (e) {} } }">

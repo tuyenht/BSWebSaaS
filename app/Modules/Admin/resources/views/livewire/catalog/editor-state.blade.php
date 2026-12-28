@@ -16,6 +16,8 @@
             'text' => __(! $mayRestore ? 'catalog.ed.trash_text_view' : (! $readOnly ? 'catalog.ed.trash_text_manage' : ($late ? 'catalog.ed.ro_trash_late' : 'catalog.ed.ro_trash_fresh')))],
     ];
     $card = $cards[$screen];
+    // whom to ask for a higher plan, for a member who may not take one
+    $ask = $screen === 'ronew' ? app(\App\Modules\Admin\Support\UpgradeInvitation::class)->askLine($upsell) : ($offer['ask'] ?? null);
     $back = $screen === 'error' || $screen === 'trash' || $screen === 'ronew' || ($screen === 'noperm' && $mayList);
 @endphp
 <div class="catalog-editor @container" data-catalog-editor>
@@ -29,8 +31,8 @@
             <x-bs-admin::icon :name="$card['icon']" class="mx-auto size-8 text-text-muted" />
             <h2 class="m-0 mt-2 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ $card['title'] }}</h2>
             <p class="m-0 mx-auto mt-1 max-w-[40rem] text-body text-text-muted">{{ $card['text'] }}</p>
-            @if (($offer['ask'] ?? null) !== null)
-                <p class="m-0 mx-auto mt-2 max-w-[40rem] text-body text-text-muted">{{ $offer['ask'] }}</p>
+            @if ($ask !== null)
+                <p class="m-0 mx-auto mt-2 max-w-[40rem] text-body text-text-muted">{{ $ask }}</p>
             @endif
             <div class="mt-4 flex flex-wrap justify-center gap-2">
                 @if ($screen === 'error')
@@ -43,11 +45,11 @@
                     </x-bs-admin::button>
                 @elseif ($screen === 'ronew' && $supportMail !== '' && $upsell)
                     <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">
-                        <span>{{ __('admin.ro_strip.cta') }}</span><x-bs-admin::icon name="ri-arrow-right-up" class="size-4" />
+                        <span>{{ __('admin.pu.contact') }}</span><x-bs-admin::icon name="ri-arrow-right-up" class="size-4" />
                     </x-bs-admin::button>
                 @elseif ($screen === 'plan' && $offer !== null)
                     @if ($offer['href'] !== null)
-                        <x-bs-admin::plan-lock :href="$offer['href']" icon="ri-vip-crown-2" tone="primary" size="md" />
+                        <x-bs-admin::plan-lock :href="$offer['href']" :offer="true" icon="ri-vip-crown-2" tone="primary" size="md" />
                     @endif
                 @elseif ($screen === 'plan' && $supportMail !== '')
                     <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">
