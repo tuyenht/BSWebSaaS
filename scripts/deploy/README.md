@@ -147,7 +147,8 @@ the reload, its own mark on a resume at 7, none in rollback), the kept build fil
 TARGET's files, three builds keep all three, a file past the window is pruned and not restored, a failed build
 puts the serving files and manifest back, an old `prev-build` folder is removed), the reload (a refused, unanswered or failed
 call restarts the container; a failed restart stops with the command to type; in step 7, after `rbac:sync`, on a
-resume and in the rollback), containers still going down when a stop starts them again, a PgBouncer restart that fails
+resume and in the rollback), containers still going down when a stop starts them again, a signal in step 0 and in
+step 7 (the run ends and frees the deploy lock), a PgBouncer restart that fails
 once or twice, the edge purge (once, after
 the reload, read from a long command list; skipped by code without the command), and the worked release file's own checks
 (trash deadline as the release guard, `ProductTrash::SINCE`, brand fill count, contact page, rollback layouts). A test profile may never use the prod prefix, the prod

@@ -3,7 +3,10 @@
 # Every call is appended to $FAKE/calls.log.
 set -u
 printf '%s\n' "docker $*" >> "$FAKE/calls.log"
-if [ -e "$FAKE/ctrl-c-at" ] && [[ "docker $*" == $(cat "$FAKE/ctrl-c-at") ]]; then rm -f "$FAKE/ctrl-c-at"; kill -INT "$PPID"; exit 130; fi
+if [ -e "$FAKE/signal-at" ]; then   # "<signal> <call>": that call sends it to the engine, once
+    read -r sig at < "$FAKE/signal-at"
+    if [ "docker $*" = "$at" ]; then rm -f "$FAKE/signal-at"; kill -s "$sig" "$PPID"; exit 130; fi
+fi
 take() { # take <file>: one use of a knob; the file holds how many are left (empty: one)
     local n
     [ -e "$1" ] || return 1
@@ -36,7 +39,7 @@ mig_table() { sort -u "$FAKE/migrations.txt"; }
 answer_sql() {
     local s=$1
     case "$s" in
-        *"max(migration COLLATE"*) mig_table | tail -n 1 ;;
+        *"max(migration COLLATE"*) [ ! -e "$FAKE/no-sql" ] || exit 1; mig_table | tail -n 1 ;;
         *"FROM migrations WHERE migration IN"*)
             local n=0 m
             for m in $(printf '%s' "$s" | grep -oE "'[0-9]{4}_[0-9_a-z]+'" | tr -d "'"); do grep -qxF "$m" "$FAKE/migrations.txt" && n=$((n + 1)); done

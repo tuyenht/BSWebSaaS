@@ -351,10 +351,10 @@ EOF
         printf '%s\n' "$@"
     } > "$REL"
 }
-launch() { # launch [step]: the owner's line, exactly as plan prints it, with the test profile; output in $OUT
+launch() { # launch [step]: the owner's line, exactly as plan prints it, with the test profile; output in $OUT. A run that hangs is killed (RC 137)
     OUT=$S/out-$RANDOM.txt
     ( export DEPLOY_PROFILE=$S/profile DEPLOY_DEV_REPO=$SRC DEPLOY_RUNS_DIR=$RUNS FAKE FAKE_PROD=$PROD PATH="$STUB:$PATH"
-      bash -c "$(git -C "$SRC" show "$ECOMMIT:scripts/deploy/launch.sh")" launch "${LBLOB_COMMIT:-$ECOMMIT}" "${LBLOB:-$EBLOB}" "$REL" "${LSHA:-$(sha256sum "$REL" | cut -d' ' -f1)}" "$@" ) > "$OUT" 2>&1
+      timeout -s KILL 120 bash -c "$(git -C "$SRC" show "$ECOMMIT:scripts/deploy/launch.sh")" launch "${LBLOB_COMMIT:-$ECOMMIT}" "${LBLOB:-$EBLOB}" "$REL" "${LSHA:-$(sha256sum "$REL" | cut -d' ' -f1)}" "$@" ) > "$OUT" 2>&1
     RC=$?
 }
 head_is() { [ "$(git -C "$PROD" rev-parse HEAD)" = "$1" ]; }
@@ -782,16 +782,26 @@ for n in 1 2; do
     fresh "$PERM"; release 'DECLARED=(permission)'; echo "HOME_WAIT=1" >> "$S/profile"; echo "$n" > "$FAKE/dead-code-at-reload"; launch
     ok '[ "$RC" = 1 ] && says "OK   nạp lại worker" && says "DỪNG (bước 7)" && says "trang chủ chưa trả 200 sau 1 giây" && [ "$(calls "$RELOAD")" = "$n" ] && both_up' "reload $n answers 200 but the code serves no page: step 7 stops"
 done
-fresh "$FULL"; echo "$AGAIN" > "$FAKE/ctrl-c-at"; echo 503 > "$FAKE/workers-answer"; launch
+fresh "$FULL"; echo "INT $AGAIN" > "$FAKE/signal-at"; echo 503 > "$FAKE/workers-answer"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7): bị ngắt bằng Ctrl-C" && both_up' "Ctrl-C while the container starts again leaves Horizon and the scheduler up"
 
 echo "== a container still going down is started again only once it is down"
-fresh "$FULL"; launch; echo "docker stop -t 100 fake_deploy_horizon" > "$FAKE/ctrl-c-at"; echo 2 > "$FAKE/slow-stop-fake_deploy_horizon"; echo 1 > "$FAKE/slow-stop-fake_deploy_scheduler"; launch 7
+fresh "$FULL"; launch; echo "INT docker stop -t 100 fake_deploy_horizon" > "$FAKE/signal-at"; echo 2 > "$FAKE/slow-stop-fake_deploy_horizon"; echo 1 > "$FAKE/slow-stop-fake_deploy_scheduler"; launch 7
 ok '[ "$RC" = 1 ] && says "bị ngắt bằng Ctrl-C" && both_up && ! says "chưa dừng hẳn"' "Ctrl-C during the stop of Horizon: both are started after Docker says that they are down"
 launch 7
 ok '[ "$RC" = 0 ]' "a resume at 7 finishes after it"
 fresh "$FULL"; launch; echo "HORIZON_GRACE=-8" >> "$S/profile"; echo 9 > "$FAKE/slow-stop-fake_deploy_scheduler"; touch "$FAKE/fail-reload-once"; launch 7
 ok '[ "$RC" = 1 ] && says "fake_deploy_scheduler chưa dừng hẳn sau 2 giây chờ" && says "thì chạy docker start fake_deploy_scheduler" && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ]' "the wait has an end, and says the command to type"
+
+echo "== a signal ends the run and frees the deploy lock, also while a step writes a file"
+for x in "INT 0 docker exec fake_deploy_app php artisan --version" "TERM 0 docker exec fake_deploy_app php artisan --version" "HUP 0 docker exec fake_deploy_app php artisan --version" \
+    "TERM 7 docker exec fake_deploy_app php artisan optimize --except=views" "TERM 7 docker restart fake_deploy_scheduler" "TERM 7 docker stop -t 100 fake_deploy_horizon"; do
+    read -r sig n at <<< "$x"
+    fresh "$FULL"; [ "$n" = 0 ] || launch; echo "$sig $at" > "$FAKE/signal-at"; launch "$n"
+    ok '[ "$RC" = 1 ] && says "DỪNG (bước $n)" && says "($sig)" && both_up && flock -n "$RUNS/.lock" true' "$sig in step $n at: $at"
+done
+fresh "$FULL"; touch "$FAKE/no-sql"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 3)" && flock -n "$RUNS/.lock" true' "so does a query that fails while its answer goes to a file"
 
 echo "== Horizon and PgBouncer at the reload"
 fresh "$FULL"; echo 2 > "$FAKE/fail-pgbouncer-at-reload"; launch

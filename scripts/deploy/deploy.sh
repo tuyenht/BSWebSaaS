@@ -1154,7 +1154,9 @@ mode_run() {
     TEE=$!
     # an exit that skips die (an unset variable, an exit inside a release one-off) must not leave Horizon or the scheduler
     # stopped: a stopped container stays down even across a reboot (restart: unless-stopped)
-    trap 'trap "" INT TERM HUP; horizon_up; sched_up; tick_stop; exec >&- 2>&-; wait "$TEE"' EXIT
+    # An exit inside "function > file" leaves the copy of the log pipe that bash saved open (file descriptor 10 and up): tee
+    # ends only once it is closed too, and until then this run would wait for it with the deploy lock in its hand
+    trap 'trap "" INT TERM HUP; horizon_up; sched_up; tick_stop; for fd in {10..19}; do exec {fd}>&-; done; exec >&- 2>&-; wait "$TEE"' EXIT
     trap 'die "lệnh ở dòng $LINENO lỗi (mã $?)"' ERR
     trap 'die "bị ngắt bằng Ctrl-C (INT)"' INT
     trap 'die "bị dừng từ bên ngoài (TERM)"' TERM
