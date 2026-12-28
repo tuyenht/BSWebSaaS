@@ -84,9 +84,11 @@ function siteStatus(string $status): void
 /** Nothing of the fault's own text, the code path or a raw id reaches the page. */
 function assertNoLeak(string $html): void
 {
-    foreach (['secret detail', 'SQLSTATE', '4242', 'Secret.php', 'RuntimeException', 'Stack trace', '#0 /'] as $internal) {
+    foreach (['secret detail', 'SQLSTATE', 'Secret.php', 'RuntimeException', 'Stack trace', '#0 /'] as $internal) {
         expect($html)->not->toContain($internal);
     }
+    // as a number of its own: the page also carries the time in milliseconds, which may hold the four digits
+    expect($html)->not->toMatch('/(?<!\d)4242(?!\d)/');
 }
 
 /** The page without the support link of the «website paused» box, which every page of the admin's frame carries. */
@@ -96,6 +98,7 @@ function errorPageWithoutSiteClosedBox(string $html): string
 }
 
 it('shows "no permission" inside the admin frame with the member\'s role and who may', function (): void {
+    $this->travelTo('2026-12-28 02:17:30'); // a time whose digits hold the id the leak check looks for
     errorMember('editor', ['menus.manage']);
     $member = errorMember('media-only', ['media.view']);
 
@@ -113,6 +116,7 @@ it('shows "no permission" inside the admin frame with the member\'s role and who
         ->toContain(__('errors.back_dashboard'))
         ->toContain('href="'.route('admin.dashboard').'"')
         ->toContain('bsSession(')           // the admin frame is drawn around it
+        ->toContain('data-brand-at="17984242')
         ->not->toContain('te-out');
     assertNoLeak($html);
 });
