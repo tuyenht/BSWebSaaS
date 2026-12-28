@@ -92,7 +92,7 @@ it('restarts PgBouncer only while Horizon and the scheduler are down, and says w
     $lines = deployEngineLines(<<<BASH
         set -Eeuo pipefail
         STATE=\$(mktemp -d) PROD=\$STATE PREFIX=test_ SCHED_DOWN= HORIZON_DOWN= HORIZON_GRACE=100 ONEOFFS_PRE=()
-        git() { echo target; }; serving() { echo target; }; art() { :; }; wait_up() { :; }; edge_purge() { :; }
+        git() { echo target; }; serving() { echo target; }; art() { :; }; workers_restart() { :; }; wait_up() { :; }; edge_purge() { :; }
         restart_needed() { return {$needed}; }
         docker() { echo "\$*"; }; note() { echo "note \$*"; }
         date() { case "\$1" in -u) echo now ;; *) if [ -e "\$STATE/asked" ]; then echo {$end}; else : > "\$STATE/asked"; echo 13:59; fi ;; esac; }
@@ -136,33 +136,34 @@ it('gives the jobs under way their time, and says when one was cut off', functio
 ]);
 
 it('starts Horizon again when a run stops half-way, once, and says so when it cannot', function (string $down, bool $fails, array $wanted): void {
-    $function = deployEngineFunction('horizon_up');
+    $function = deployEngineFunction('start_again')."\n".deployEngineFunction('horizon_up');
     $exit = $fails ? 1 : 0;
     $lines = deployEngineLines(<<<BASH
         set -Eeuo pipefail
-        PREFIX=test_ PGB_BUSY= HORIZON_DOWN={$down} CALLS=\$(mktemp)
-        docker() { echo "\$*" >> "\$CALLS"; [ "\$1" != start ] || return {$exit}; }
+        PREFIX=test_ PGB_BUSY= HORIZON_GRACE=100 HORIZON_DOWN={$down} CALLS=\$(mktemp)
+        docker() { echo "\$*" >> "\$CALLS"; [ "\$1" != inspect ] || echo false; [ "\$1" != start ] || return {$exit}; }
         {$function}
         horizon_up; horizon_up
         cat "\$CALLS"; rm -f "\$CALLS"
         BASH);
 
-    expect(array_map(static fn (string $line): string => mb_substr($line, 0, 33), $lines))->toBe($wanted);
+    expect(array_map(static fn (string $line): string => mb_substr($line, 0, 42), $lines))->toBe($wanted);
 })->with([
     'it was not stopped' => ['', false, []],
-    'it was' => ['1', false, ['stop -t 10 test_horizon', 'start test_horizon']],
-    'it does not start' => ['1', true, ['!!!!! Việc nền (test_horizon) đan', 'stop -t 10 test_horizon', 'start test_horizon']],
+    'it was' => ['1', false, ['!!!!! Bật lại test_horizon: chờ nó dừng hẳ', 'stop -t 10 test_horizon', 'inspect -f {{.State.Running}} test_horizon', 'start test_horizon']],
+    'it does not start' => ['1', true, ['!!!!! Bật lại test_horizon: chờ nó dừng hẳ', '!!!!! Việc nền (test_horizon) đang dừng và', 'stop -t 10 test_horizon', 'inspect -f {{.State.Running}} test_horizon',
+        'start test_horizon', 'start test_horizon', 'start test_horizon']],
 ]);
 
 it('starts Horizon and the scheduler again on an exit that skips the stop, also when a signal comes meanwhile', function (): void {
     $engine = (string) file_get_contents(dirname(__DIR__, 3).'/scripts/deploy/deploy.sh');
     expect(preg_match("/^ +trap '(?=[^\n]*horizon_up)[^\n]*' EXIT$/m", $engine, $trap))->toBe(1);
-    $functions = deployEngineFunction('horizon_up')."\n".deployEngineFunction('sched_up');
+    $functions = deployEngineFunction('start_again')."\n".deployEngineFunction('horizon_up')."\n".deployEngineFunction('sched_up');
     $lines = deployEngineLines(<<<BASH
         CALLS=\$(mktemp); export CALLS
         ( set -Eeuo pipefail
-          PREFIX=test_ HORIZON_DOWN=1 SCHED_DOWN=1 PGB_BUSY=1
-          docker() { echo "\$*" >> "\$CALLS"; if [ "\$1" = stop ]; then kill -TERM "\$BASHPID"; fi; }
+          PREFIX=test_ HORIZON_GRACE=100 HORIZON_DOWN=1 SCHED_DOWN=1 PGB_BUSY=1
+          docker() { echo "\$*" >> "\$CALLS"; if [ "\$1" = stop ]; then kill -TERM "\$BASHPID"; fi; [ "\$1" != inspect ] || echo false; }
           tick_stop() { :; }
           sleep 0 & TEE=\$!
           trap 'exit 9' TERM
@@ -173,7 +174,9 @@ it('starts Horizon and the scheduler again on an exit that skips the stop, also 
         cat "\$CALLS"; rm -f "\$CALLS"
         BASH);
 
-    expect($lines)->toBe(['exit 3', 'restart -t 2 test_pgbouncer', 'stop -t 10 test_horizon', 'start test_horizon', 'stop test_scheduler', 'start test_scheduler']);
+    expect($lines)->toBe(['!!!!! Bật lại test_horizon: chờ nó dừng hẳn trước (thường khoảng 10 giây)...', '!!!!! Bật lại test_scheduler: chờ nó dừng hẳn trước (thường khoảng 10 giây)...',
+        'exit 3', 'restart -t 2 test_pgbouncer', 'stop -t 10 test_horizon', 'inspect -f {{.State.Running}} test_horizon', 'start test_horizon',
+        'stop test_scheduler', 'inspect -f {{.State.Running}} test_scheduler', 'start test_scheduler']);
 });
 
 it('says once a minute that a migration runs, and that background work waits when Horizon is down', function (string $down, bool $said): void {

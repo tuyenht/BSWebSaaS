@@ -20,6 +20,14 @@ const PUBLISH_SVG =
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// Takes the question that is up out of the page, while there is one.
+let drop = null;
+
+// Livewire keeps the page for Back as markup: a question still up would come back with buttons that do nothing,
+// over a page it keeps locked. It goes before the page is kept, answered as not confirmed.
+document.addEventListener('livewire:navigating', () => drop?.());
+window.addEventListener('pagehide', () => drop?.());
+
 /**
  * @param {object} opts
  * @param {'warning'|'trash'|'trash-danger'|'logout'|'publish'} [opts.icon] warning "!" (default), a trash bin
@@ -35,15 +43,54 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
  *   'confirm', 'deny' or false instead of true / false, and on a phone the three buttons stack.
  */
 async function bsConfirm(opts = {}) {
+    // read before anything waits (resources/js/admin-opener.js): the focus goes back there as the question closes
+    const opener = window.bsOpener?.(document.createElement('div'));
+    const page = document.body;
     const { default: Swal } = await import('sweetalert2');
+    // the page was left while the library loaded: its question is not asked on the next one
+    if (document.body !== page) {
+        return false;
+    }
     const danger = opts.danger !== false; // default: destructive styling
     const isTrash = typeof opts.icon === 'string' && opts.icon.startsWith('trash');
 
     let gone;
     const closed = opts.closed ? new Promise((resolve) => (gone = resolve)) : null;
-    const result = await Swal.fire({
+    let box = null;
+    let left = false;
+    let done = false;
+    const leave = () => {
+        left = true;
+        if (!box?.isConnected) {
+            return;
+        }
+        box.style.setProperty('animation', 'none', 'important');
+        box.style.setProperty('transition', 'none', 'important');
+        Swal.close();
+        box.dispatchEvent(new window.Event('animationend')); // one already on its way out waits for this
+    };
+    const onGone = () => {
+        if (done) {
+            return;
+        }
+        done = true;
+        if (drop === leave) {
+            drop = null;
+        }
+        if (!left) {
+            window.bsFocusBack?.(box, () => opener);
+        }
+        // after the two timers of bsFocusBack
+        if (gone) {
+            setTimeout(() => setTimeout(gone));
+        }
+    };
+    const asked = Swal.fire({
+        willOpen: (el) => (box = el),
         // another dialog or a toast opened meanwhile takes this one's place without didClose
-        ...(closed ? { didClose: gone, didDestroy: gone } : {}),
+        didClose: onGone,
+        didDestroy: onGone,
+        returnFocus: false, // SweetAlert2 gives it to what has it as the box opens, which may be hidden or turned off by then
         // The title and the button words may carry a name someone typed, and SweetAlert2 reads both as HTML:
         // every caller passes plain text, so they are escaped here, once for all dialogs.
         title: escapeHtml(opts.title ?? ''),
@@ -71,7 +118,9 @@ async function bsConfirm(opts = {}) {
             denyButton: 'sx-ud-b sx-ud-x hit-area',
         },
     });
+    drop = leave;
 
+    const result = await asked;
     await closed;
     if (opts.deny) {
         return result.isConfirmed ? 'confirm' : (result.isDenied ? 'deny' : false);

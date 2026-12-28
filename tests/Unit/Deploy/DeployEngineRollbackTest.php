@@ -33,6 +33,7 @@ function rollbackWithMarks(array $marks, bool $permissionRelease = true, bool $s
         hold_views() { :; }; drop_mixed_views() { :; }; drop_mixed_warn() { :; }
         expect() { :; }; code() { echo 200; }; die() { echo "\$*" >&2; exit 1; }
         has_class() { return {$permission}; }
+        workers_restart() { echo workers_restart >> "\$STATE/ran"; }
         art() { echo "\$*" >> "\$STATE/ran"; [ "\$1" != rbac:sync ] || return {$sync}; }
         {$function[0]}
         rollback
@@ -49,12 +50,12 @@ function rollbackWithMarks(array $marks, bool $permissionRelease = true, bool $s
 }
 
 it('syncs the rights back and forgets the mark, so going forward again syncs the new rights', function (): void {
-    expect(rollbackWithMarks(['rbac-ok']))->toBe(['ran' => ['rbac:sync', 'octane:reload'], 'left' => [], 'finished' => true]);
+    expect(rollbackWithMarks(['rbac-ok']))->toBe(['ran' => ['rbac:sync', 'workers_restart'], 'left' => [], 'finished' => true]);
 });
 
 it('keeps no «synced» mark when it stops half-way, and finishes the sync back when run again', function (): void {
     expect(rollbackWithMarks(['rbac-ok'], syncFails: true))->toBe(['ran' => ['rbac:sync'], 'left' => ['rbac-back'], 'finished' => false])
-        ->and(rollbackWithMarks(['rbac-back']))->toBe(['ran' => ['rbac:sync', 'octane:reload'], 'left' => [], 'finished' => true]);
+        ->and(rollbackWithMarks(['rbac-back']))->toBe(['ran' => ['rbac:sync', 'workers_restart'], 'left' => [], 'finished' => true]);
 });
 
 it('takes away what step 8 and the cleaning of texts would trust, and keeps the schema\'s mark', function (): void {
