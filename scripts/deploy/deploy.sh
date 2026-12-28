@@ -76,16 +76,25 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
 start_again() { # start_again <container> [docker stop option…]: start a container that a step stopped. The stop comes first
     # again: one cut off by Ctrl-C goes on inside Docker, and a start meanwhile would find the container still running and
     # do nothing. This stop can be cut off too, so the start waits until Docker says that the container is down, for as
-    # long as the longest stop may take
-    local c=$1 r='' n=$((HORIZON_GRACE + 10)); shift
+    # long as the longest stop may take, unless Docker itself gives no answer. A start can be cut off as well: three tries
+    local c=$1 r='' i mute=0 n=$((HORIZON_GRACE + 10)); shift
+    printf '!!!!! Bật lại %s: chờ nó dừng hẳn trước (thường khoảng 10 giây)...\n' "$c" >&2
     docker stop "$@" "$c" >/dev/null 2>&1 || true
-    while [ "$n" -gt 0 ]; do
-        r=$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null) || true
+    while [ "$n" -gt 0 ] && [ "$mute" -lt 5 ]; do
+        if r=$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null); then mute=0; else r='' mute=$((mute + 1)); fi
         [ "$r" != false ] || break
         n=$((n - 1)); sleep 1 || true
     done
-    [ "$r" = false ] || printf '!!!!! %s chưa dừng hẳn sau %s giây chờ, có thể dừng sau lệnh bật dưới đây: xem docker ps, không thấy nó thì chạy docker start %s\n' "$c" "$((HORIZON_GRACE + 10))" "$c" >&2
-    docker start "$c" >/dev/null 2>&1
+    case "$r" in
+        false) ;;
+        '') printf '!!!!! Docker không trả lời về %s, không rõ nó đang chạy hay dừng: xem docker ps, không thấy nó thì chạy docker start %s\n' "$c" "$c" >&2 ;;
+        *) printf '!!!!! %s chưa dừng hẳn sau %s giây chờ, có thể dừng sau lệnh bật dưới đây: xem docker ps, không thấy nó thì chạy docker start %s\n' "$c" "$((HORIZON_GRACE + 10))" "$c" >&2 ;;
+    esac
+    for i in 1 2 3; do
+        if docker start "$c" >/dev/null 2>&1; then return 0; fi
+        [ "$i" = 3 ] || sleep 1 || true
+    done
+    return 1
 }
 sched_up() { # start the scheduler the reload stopped, once (die, or an exit that skips die); a failed start is
     # said, never silent: nothing else would notice that scheduled work stopped until the next deploy

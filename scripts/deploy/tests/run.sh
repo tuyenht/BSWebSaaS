@@ -685,7 +685,7 @@ ok '[ "$RC" = 3 ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 2 ] && [
 fresh "$FULL"; touch "$FAKE/exit-in-pre" "$FAKE/fail-start"; launch
 ok '[ "$RC" = 3 ] && says "Lịch chạy nền (fake_deploy_scheduler) đang dừng và chưa bật lại được"' "a failed start on that exit is said in the log"
 fresh "$FULL"; touch "$FAKE/fail-reload-once" "$FAKE/fail-start"; launch
-ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && says "chưa bật lại được" && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ]' "a failed start after a stop through die is said, and not tried twice"
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && says "chưa bật lại được" && [ "$(calls "docker start fake_deploy_scheduler")" = 3 ]' "a failed start after a stop through die is said, and its three tries are not made twice"
 
 echo "== release guard before every step, a resume included"
 fresh "$FULL"; touch "$FAKE/past-deadline"; launch
@@ -782,6 +782,10 @@ for n in 1 2; do
     fresh "$PERM"; release 'DECLARED=(permission)'; echo "HOME_WAIT=1" >> "$S/profile"; echo "$n" > "$FAKE/dead-code-at-reload"; launch
     ok '[ "$RC" = 1 ] && says "OK   nạp lại worker" && says "DỪNG (bước 7)" && says "trang chủ chưa trả 200 sau 1 giây" && [ "$(calls "$RELOAD")" = "$n" ] && both_up' "reload $n answers 200 but the code serves no page: step 7 stops"
 done
+fresh "$PERM"; release 'DECLARED=(permission)'; echo "HOME_WAIT=4" >> "$S/profile"; echo 1 > "$FAKE/dead-code-at-reload"; echo 3 > "$FAKE/dead-page-takes"; launch
+ok '[ "$RC" = 1 ] && says "trang chủ chưa trả 200 sau 4 giây" && [ "$(sed "1,/workers.restart/d" "$FAKE/calls.log" | grep -c "http://localhost:80/$")" = 1 ]' "the wait for the home page is by the clock: a try of 3 s and its pause use up 4 s"
+fresh "$PERM"; release 'DECLARED=(permission)'; echo "HOME_WAIT=1" >> "$S/profile"; launch; echo 2 > "$FAKE/dead-code-at-reload"; launch rollback
+ok '[ "$RC" = 1 ] && says "DỪNG (bước rollback)" && says "trang chủ chưa trả 200 sau 1 giây" && [ "$(calls "$RELOAD")" = 4 ] && both_up' "the second reload of a rollback is waited for too"
 fresh "$FULL"; echo "INT $AGAIN" > "$FAKE/signal-at"; echo 503 > "$FAKE/workers-answer"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7): bị ngắt bằng Ctrl-C" && both_up' "Ctrl-C while the container starts again leaves Horizon and the scheduler up"
 
@@ -792,6 +796,14 @@ launch 7
 ok '[ "$RC" = 0 ]' "a resume at 7 finishes after it"
 fresh "$FULL"; launch; echo "HORIZON_GRACE=-8" >> "$S/profile"; echo 9 > "$FAKE/slow-stop-fake_deploy_scheduler"; touch "$FAKE/fail-reload-once"; launch 7
 ok '[ "$RC" = 1 ] && says "fake_deploy_scheduler chưa dừng hẳn sau 2 giây chờ" && says "thì chạy docker start fake_deploy_scheduler" && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ]' "the wait has an end, and says the command to type"
+
+for n in 2 3; do
+    fresh "$FULL"; launch; echo "$n" > "$FAKE/fail-start-times-fake_deploy_scheduler"; touch "$FAKE/fail-reload-once"; launch 7
+    case "$n" in 2) ok '[ "$RC" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 3 ] && both_up && ! says "chưa bật lại được"' "a start that is cut off twice is tried a third time" ;;
+        3) ok '[ "$RC" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 3 ] && says "(fake_deploy_scheduler) đang dừng và chưa bật lại được"' "after three tries it is said that the container is down" ;; esac
+done
+fresh "$FULL"; launch; touch "$FAKE/fail-inspect-fake_deploy_scheduler" "$FAKE/fail-reload-once"; T=$SECONDS; launch 7; T=$((SECONDS - T))
+ok '[ "$RC" = 1 ] && says "Docker không trả lời về fake_deploy_scheduler" && says "thì chạy docker start fake_deploy_scheduler" && ! says "chưa dừng hẳn" && [ "$T" -lt 40 ] && both_up' "no answer from Docker: said as that after a few tries, not after the whole wait ($T s), and the start is tried all the same"
 
 echo "== a signal ends the run and frees the deploy lock, also while a step writes a file"
 for x in "INT 0 docker exec fake_deploy_app php artisan --version" "TERM 0 docker exec fake_deploy_app php artisan --version" "HUP 0 docker exec fake_deploy_app php artisan --version" \

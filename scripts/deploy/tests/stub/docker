@@ -79,7 +79,7 @@ curl_sim() {
     if [ -n "$w" ]; then
         a=$(cat "$FAKE/code${p//\//_}" 2>/dev/null || true)
         case "$p" in /khong-co*) a=${a:-404} ;; esac
-        [ "$(cat "$FAKE/down" 2>/dev/null)" = 1 ] && a=502
+        if [ "$(cat "$FAKE/down" 2>/dev/null)" = 1 ]; then a=502; [ ! -e "$FAKE/dead-page-takes" ] || sleep "$(cat "$FAKE/dead-page-takes")"; fi
         echo "${a:-200}"
     else
         local css=
@@ -120,6 +120,7 @@ case "$1" in
     image) exit 0 ;;
     inspect) # a container a stop has reached: "true" while it still goes down, then "false"
         n=${*: -1}
+        [ ! -e "$FAKE/fail-inspect-$n" ] || exit 1
         if [ ! -e "$FAKE/down-$n" ]; then echo true; elif take "$FAKE/slow-stop-$n"; then echo true; else echo false; fi ;;
     ps) exit 0 ;;
     restart)
@@ -133,6 +134,7 @@ case "$1" in
         rm -f "$FAKE/down-$n"; exit 0 ;;
     stop) case "$*" in *"-t 100 "*horizon) [ ! -e "$FAKE/fail-stop-horizon" ] || exit 1 ;; esac; : > "$FAKE/down-${*: -1}"; exit 0 ;;
     start) n=${*: -1}
+        ! take "$FAKE/fail-start-times-$n" || exit 1
         case "$n" in *horizon) [ ! -e "$FAKE/fail-start-horizon" ] || exit 1 ;; *) [ ! -e "$FAKE/fail-start" ] || exit 1 ;; esac
         [ -e "$FAKE/slow-stop-$n" ] || rm -f "$FAKE/down-$n"   # still going down: Docker finds it running and does nothing
         exit 0 ;;

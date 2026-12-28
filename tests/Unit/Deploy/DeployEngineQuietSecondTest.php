@@ -150,8 +150,9 @@ it('starts Horizon again when a run stops half-way, once, and says so when it ca
     expect(array_map(static fn (string $line): string => mb_substr($line, 0, 42), $lines))->toBe($wanted);
 })->with([
     'it was not stopped' => ['', false, []],
-    'it was' => ['1', false, ['stop -t 10 test_horizon', 'inspect -f {{.State.Running}} test_horizon', 'start test_horizon']],
-    'it does not start' => ['1', true, ['!!!!! Việc nền (test_horizon) đang dừng và', 'stop -t 10 test_horizon', 'inspect -f {{.State.Running}} test_horizon', 'start test_horizon']],
+    'it was' => ['1', false, ['!!!!! Bật lại test_horizon: chờ nó dừng hẳ', 'stop -t 10 test_horizon', 'inspect -f {{.State.Running}} test_horizon', 'start test_horizon']],
+    'it does not start' => ['1', true, ['!!!!! Bật lại test_horizon: chờ nó dừng hẳ', '!!!!! Việc nền (test_horizon) đang dừng và', 'stop -t 10 test_horizon', 'inspect -f {{.State.Running}} test_horizon',
+        'start test_horizon', 'start test_horizon', 'start test_horizon']],
 ]);
 
 it('starts Horizon and the scheduler again on an exit that skips the stop, also when a signal comes meanwhile', function (): void {
@@ -173,7 +174,8 @@ it('starts Horizon and the scheduler again on an exit that skips the stop, also 
         cat "\$CALLS"; rm -f "\$CALLS"
         BASH);
 
-    expect($lines)->toBe(['exit 3', 'restart -t 2 test_pgbouncer', 'stop -t 10 test_horizon', 'inspect -f {{.State.Running}} test_horizon', 'start test_horizon',
+    expect($lines)->toBe(['!!!!! Bật lại test_horizon: chờ nó dừng hẳn trước (thường khoảng 10 giây)...', '!!!!! Bật lại test_scheduler: chờ nó dừng hẳn trước (thường khoảng 10 giây)...',
+        'exit 3', 'restart -t 2 test_pgbouncer', 'stop -t 10 test_horizon', 'inspect -f {{.State.Running}} test_horizon', 'start test_horizon',
         'stop test_scheduler', 'inspect -f {{.State.Running}} test_scheduler', 'start test_scheduler']);
 });
 
