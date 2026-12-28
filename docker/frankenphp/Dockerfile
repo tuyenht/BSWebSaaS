@@ -1,4 +1,4 @@
-FROM dunglas/frankenphp:1.13.6-php8.5-trixie@sha256:16459935c294791b28d6895cc4b155b99c0bdbb61c7cacc63ac96785db12ca57
+FROM dunglas/frankenphp:1.14.3-php8.5-trixie@sha256:844173728f930a0d5ce86a2b75255b32966b57842f2a302c63fa2c13db687ffb
 
 # PHP extensions required by the pinned stack (PG, Valkey, Octane worker mode)
 RUN install-php-extensions \
