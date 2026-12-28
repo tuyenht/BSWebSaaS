@@ -36,4 +36,4 @@ paths:
 - PHP values go into `<x-…>` tag attributes as `{{ \Illuminate\Support\Js::from(...) }}` (`BladeComponentAttributeJsTest`).
 - Controls keep the shared `:focus-visible` outline; `outline-none` only with a ring that `AdminFaintFocusGuardTest` lists.
 - A port step merges when every element of that board area is ported, or is listed to the owner as blocked with its reason.
-- **A link that gives a file never uses `wire:navigate`** (nor `navigate: true`): since 4.4.13 Livewire hands any answer that is not `text/html` to the browser without `livewire:navigated`, so the loading layer of the admin (`resources/js/admin-nav-loading.js`) would stay on the page. The shared button and menu parts take `:navigate="false"`.
+- **A link that gives a file never uses `wire:navigate`** (nor `navigate: true`): since 4.4.13 Livewire hands any answer that is not `text/html` to the browser without `livewire:navigated`, so the loading layer of the admin (`resources/js/admin-nav-loading.js`) would stay on the page. The shared button takes `:navigate="false"`; a menu item is a plain link unless `wire:navigate` is added.
