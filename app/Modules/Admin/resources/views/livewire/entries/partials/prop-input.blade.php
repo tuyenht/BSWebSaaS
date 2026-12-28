@@ -121,7 +121,7 @@
             </select>
             @break
         @case('url')
-            <input type="url" {{ $wireModel }}="{{ $model }}"@if ($placeholder !== null) placeholder="{{ $placeholder }}"@endif class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif@if ($hintWarn ?? false) aria-invalid="true"@endif>
+            <input type="url" {{ $wireModel }}="{{ $model }}"@if ($placeholder !== null) placeholder="{{ $placeholder }}"@endif class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif @if ($hintWarn ?? false) aria-invalid="true"@endif>
             @break
         @case('image')
             @php $imagePath = \Illuminate\Support\Str::after($model, 'blocks.'); @endphp
