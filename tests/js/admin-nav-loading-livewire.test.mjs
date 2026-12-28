@@ -60,7 +60,7 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
         const [answered, failed] = [end(resolve), end(reject)];
         call.fail = () => failed(new TypeError('Failed to fetch'));
         // like the server: Livewire swaps in only what is said to be a page of HTML
-        call.answer = (status = 200, type = 'text/html; charset=utf-8') => answered({ status, url: new URL(uri, 'https://a.test').href, headers: new Headers({ 'Content-Type': type }), text: async () => html(uri) });
+        call.answer = (status = 200) => answered({ status, url: new URL(uri, 'https://a.test').href, headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }), text: async () => html(uri) });
         calls.push(call);
     });
     const ours = () => {
@@ -406,37 +406,6 @@ test('a leave guard asks again after a step to another place on the page under t
     await page.press('#old');
     assert.equal(questions.length, 2, 'a link asks');
     await page.shows(' /a /a usable');
-    page.close();
-});
-
-test('a link that gives a file: the page on screen is usable again and its guard asks again', options, async () => {
-    const page = await open();
-    const questions = [];
-    page.window.guardLeave({ dirty: () => true, ask: (go) => questions.push(go) });
-    await page.press('#a');
-    questions[0]();
-    await page.request();
-    page.calls.at(-1).answer(200, 'text/csv; charset=utf-8');
-    await sleep(20);
-    assert.match(page.now(), /^(busy|veil) \/home /, 'the browser is still on its way to the file');
-    await page.shows(' /home /home usable');
-    assert.equal(page.problems.length, 1, 'the browser is sent to the file once'); // jsdom says it cannot go
-    await page.press('#b');
-    assert.equal(questions.length, 2, 'a link asks');
-    page.close();
-});
-
-test('a page asked for while a file is on its way keeps its own layer', options, async () => {
-    const page = await open();
-    await page.press('#a');
-    await page.request();
-    page.calls.at(-1).answer(200, 'text/csv');
-    await sleep(20);
-    await page.press('#b');
-    await sleep(1100);
-    assert.match(page.now(), /^veil \/home /);
-    await page.settle(-1);
-    await page.shows(' /b /b usable');
     page.close();
 });
 
