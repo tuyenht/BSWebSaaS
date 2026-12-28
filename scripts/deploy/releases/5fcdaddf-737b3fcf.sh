@@ -6,8 +6,8 @@
 # Nothing in the database changes at the release: no table, column or index, no change of rights, no scheduled job, no new name
 #   in the settings file, no new kind of background job. No package changes.
 #   Between the change of the files in step 5 and the reload in step 7, about half a minute, a worker of the old code may read a
-#   class or a view of the new one for the first time: a page or an action of the admin screens or a background job may then
-#   answer with an error; in the last second or two before the reload any page may. At the
+#   class or a view of the new one for the first time: a page or an action of the admin screens, a background job or a page of a
+#   website (a redirect, a product list, an empty category) may then answer with an error; in the last second or two before the reload any page may. At the
 #   reload itself pages wait for about two seconds, in some cases eight or more, and work that still needs more than about five seconds may
 #   be cut off (measured on a private copy of the server). Should the server not take that order, its container starts again and the website is
 #   away for a few seconds. Done again when step 7 has ended, it works.
@@ -43,7 +43,8 @@
 #
 # Rollback to 5fcdaddf (code), possible at any time while ordering is off; the rollback itself removes nothing. What the new code
 #   stores the older one reads as before. A browser may remember a 301 of this release for an hour: it leads to the plain address,
-#   which the older code opens as well.
+#   which the older code opens as well. While the older files are put back and built, a minute or more, the same pages of a website
+#   may answer with an error, until the reload.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What the
 #   releases before this one add, and what is not shown without them, is in the headers of their files.
@@ -61,9 +62,9 @@ OLD=5fcdaddfa936316dd8a490cd12d6274157d0c135
 TARGET=737b3fcf07089fe58242545c6e540ffebb14595f
 HOST=ckanvinh.vn
 # asked in step 0 (old code) and step 8, each with the same answer, whatever it is: the public pages, the sitemap,
-# robots.txt, the search and its suggestions, an unknown address, an address behind the default language's code (/vi/…)
+# robots.txt, llms.txt, the search and its suggestions, an unknown address, an address behind the default language's code (/vi/…)
 # and another language's home (/en), what a guest gets from the admin, and the admin's language switch
-PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /vi/lien-he /en /sitemap.xml /robots.txt '/tim-kiem?q=jig' '/tim-kiem/goi-y?q=jig' /khong-co-trang-nay /admin /admin/login /admin/forgot-password /admin/session/state '/admin/locale?set=vi')
+PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /vi/lien-he /en /sitemap.xml /robots.txt /llms.txt '/tim-kiem?q=jig' '/tim-kiem/goi-y?q=jig' /khong-co-trang-nay /admin /admin/login /admin/forgot-password /admin/session/state '/admin/locale?set=vi')
 
 # Classes that need a human look and are in this range (the engine stops if this differs from what it finds)
 DECLARED=()
@@ -222,7 +223,7 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
         note "Bản này không đổi gì trong cơ sở dữ liệu: không bảng mới, không sửa, không xoá"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): ai mở một màn quản trị, lưu bài hay làm việc khác trong trang quản trị có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại, trang nào cũng có thể lỗi; đúng lúc nạp lại, trang chờ chừng hai giây (có lúc tám giây hoặc hơn), việc nào còn cần quá khoảng năm giây nữa có thể bị cắt (nếu máy chủ không nhận lệnh nạp lại thì nó tự khởi động lại, website ngắt vài giây). Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): ai mở một màn quản trị, lưu bài hay làm việc khác trong trang quản trị có thể gặp báo lỗi, một việc nền có thể lỗi, vài trang khách xem cũng vậy (một địa chỉ chuyển hướng, danh sách sản phẩm, chuyên mục chưa có bài); riêng một hai giây ngay trước lúc nạp lại, trang nào cũng có thể lỗi; đúng lúc nạp lại, trang chờ chừng hai giây (có lúc tám giây hoặc hơn), việc nào còn cần quá khoảng năm giây nữa có thể bị cắt (nếu máy chủ không nhận lệnh nạp lại thì nó tự khởi động lại, website ngắt vài giây). Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
@@ -274,7 +275,8 @@ release_smoke() { # after the engine asked every address of PAGES again
     # the same as an older page behind the same gates gives, whatever a website's own limits make of it
     n=$(rel_inside "$HOST" /admin/settings/billing status) || die "không gọi được trang thanh toán của quản trị trong máy chủ"
     expect "người chưa đăng nhập mở /admin/websites/new được trả như trang thanh toán của quản trị" "$s" "$n"
-    # ---- one address for a page, a list past its end, a redirect with a question
+    # ---- one address for a page, a list past its end, a redirect with a question. The server starts index.php apart from the
+    # workers; only the last address of the list is answered by one of them, so it also tells whether step 7 took the new code
     while read -r n u s; do
         out=$(rel_leads "$n" "$u") || die "không gọi được https://$n$u trong máy chủ"
         expect "https://$n$u chuyển về địa chỉ gọn" "$out" "301 $s"
@@ -284,6 +286,7 @@ $HOST /index.php/lien-he /lien-he
 $HOST /index.php/lien-he?a=1&b=%20x /lien-he?a=1&b=%20x
 $HOST /index.php/admin/login /admin/login
 $REL_CONSOLE /index.php/login /login
+$HOST /frankenphp-worker.php/lien-he /lien-he
 EOT
     # only while Vietnamese is the website's default language, which its people may change
     s=$(rel_leads "$HOST" '/vi/lien-he?utm_source=x') || die "không gọi được /vi/lien-he trong máy chủ"
