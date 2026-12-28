@@ -3,11 +3,43 @@
 # Every call is appended to $FAKE/calls.log.
 set -u
 printf '%s\n' "docker $*" >> "$FAKE/calls.log"
+if [ -e "$FAKE/signal-at" ]; then   # "<signal> <call>": that call sends it to the engine, once
+    read -r sig at < "$FAKE/signal-at"
+    if [ "docker $*" = "$at" ]; then rm -f "$FAKE/signal-at"; kill -s "$sig" "$PPID"; exit 130; fi
+fi
+take() { # take <file>: one use of a knob; the file holds how many are left (empty: one)
+    local n
+    [ -e "$1" ] || return 1
+    n=$(cat "$1")
+    if [ "${n:-1}" -gt 1 ]; then echo $((n - 1)) > "$1"; else rm -f "$1"; fi
+}
+synced() { grep -q "artisan rbac:sync" "$FAKE/calls.log"; }
+called() { grep -q "frankenphp/workers/restart" "$FAKE/calls.log"; }
+reloaded() { # new workers serve: by the server's own restart, or by the container's
+    if take "$FAKE/dead-code-at-reload" && [ ! -e "$FAKE/dead-code-at-reload" ]; then echo 1 > "$FAKE/down"; fi   # the n-th one brings code that serves no page
+    if [ -e "$FAKE/log-channel-after-reload" ]; then cp "$FAKE/log-channel-after-reload" "$FAKE/log-channel"; fi
+    if [ -e "$FAKE/log-gone-on-reload" ]; then rm -f "$FAKE_PROD/storage/logs/laravel.log"; return 0; fi
+    if [ -e "$FAKE/log-emptied-on-reload" ]; then : > "$FAKE_PROD/storage/logs/laravel.log"; fi
+    if [ -e "$FAKE/log-on-reload" ]; then cat "$FAKE/log-on-reload" >> "$FAKE_PROD/storage/logs/laravel.log"; fi
+}
+reload_blocked() { [ -e "$FAKE/fail-reload-once" ] || { [ -e "$FAKE/fail-reload-after-sync" ] && synced; }; }   # the call and the container's restart both fail, once
+workers_call() { # the server's admin address; $FAKE/workers-answer: a status, "timeout" or "no-exec"
+    local a=200
+    case " $* " in *" -X POST "*) ;; *) a=405 ;; esac
+    [ ! -e "$FAKE/workers-answer" ] || a=$(cat "$FAKE/workers-answer")
+    ! reload_blocked || a=503
+    case "$a" in
+        timeout) printf 000; exit 28 ;;
+        no-exec) echo "Error response from daemon: container is not running" >&2; exit 1 ;;
+        200) reloaded ;;
+    esac
+    printf '%s' "$a"
+}
 mig_table() { sort -u "$FAKE/migrations.txt"; }
 answer_sql() {
     local s=$1
     case "$s" in
-        *"max(migration COLLATE"*) mig_table | tail -n 1 ;;
+        *"max(migration COLLATE"*) [ ! -e "$FAKE/no-sql" ] || exit 1; mig_table | tail -n 1 ;;
         *"FROM migrations WHERE migration IN"*)
             local n=0 m
             for m in $(printf '%s' "$s" | grep -oE "'[0-9]{4}_[0-9_a-z]+'" | tr -d "'"); do grep -qxF "$m" "$FAKE/migrations.txt" && n=$((n + 1)); done
@@ -25,13 +57,6 @@ answer_sql() {
 artisan() {
     case "$1" in
         --version) echo "Laravel Framework 13.1.0" ;;
-        octane:reload) if [ -e "$FAKE/fail-reload-once" ]; then rm -f "$FAKE/fail-reload-once"; echo "reload failed"; exit 1; fi
-            if [ -e "$FAKE/fail-reload-after-sync" ] && grep -q "artisan rbac:sync" "$FAKE/calls.log" 2>/dev/null; then rm -f "$FAKE/fail-reload-after-sync"; echo "reload failed"; exit 1; fi
-            if [ -e "$FAKE/log-channel-after-reload" ]; then cp "$FAKE/log-channel-after-reload" "$FAKE/log-channel"; fi
-            if [ -e "$FAKE/log-gone-on-reload" ]; then rm -f "$FAKE_PROD/storage/logs/laravel.log"; echo "ok $1"; return 0; fi
-            if [ -e "$FAKE/log-emptied-on-reload" ]; then : > "$FAKE_PROD/storage/logs/laravel.log"; fi
-            if [ -e "$FAKE/log-on-reload" ]; then cat "$FAKE/log-on-reload" >> "$FAKE_PROD/storage/logs/laravel.log"; fi
-            echo "ok $1" ;;
         rbac:sync) if [ -e "$FAKE/fail-sync-once" ]; then rm -f "$FAKE/fail-sync-once"; echo "sync failed"; exit 1; fi; echo "ok $1" ;;
         view:clear|view:cache|optimize|media:reconcile-content-usage|fake:oneoff|fake:pre) echo "ok $1" ;;
         list) # a long list with the command near the top, like the real one: a reader that stops at the match cuts the writer off
@@ -54,7 +79,7 @@ curl_sim() {
     if [ -n "$w" ]; then
         a=$(cat "$FAKE/code${p//\//_}" 2>/dev/null || true)
         case "$p" in /khong-co*) a=${a:-404} ;; esac
-        [ "$(cat "$FAKE/down" 2>/dev/null)" = 1 ] && a=502
+        if [ "$(cat "$FAKE/down" 2>/dev/null)" = 1 ]; then a=502; [ ! -e "$FAKE/dead-page-takes" ] || sleep "$(cat "$FAKE/dead-page-takes")"; fi
         echo "${a:-200}"
     else
         local css=
@@ -93,13 +118,26 @@ compose_migrate() { # docker compose --profile ops run --rm --no-deps [-v DIR:/d
 }
 case "$1" in
     image) exit 0 ;;
-    inspect) echo true ;;
+    inspect) # a container a stop has reached: "true" while it still goes down, then "false"
+        n=${*: -1}
+        [ ! -e "$FAKE/fail-inspect-$n" ] || exit 1
+        if [ ! -e "$FAKE/down-$n" ]; then echo true; elif take "$FAKE/slow-stop-$n"; then echo true; else echo false; fi ;;
     ps) exit 0 ;;
     restart)
-        if [ -e "$FAKE/fail-pgbouncer-at-reload" ] && [ "${*: -1}" = fake_deploy_pgbouncer ] && grep -q "artisan octane:reload" "$FAKE/calls.log"; then rm -f "$FAKE/fail-pgbouncer-at-reload"; exit 1; fi
-        [ ! -e "$FAKE/fail-restart" ] || exit 1; exit 0 ;;
-    stop) case "$*" in *"-t 100 "*horizon) [ ! -e "$FAKE/fail-stop-horizon" ] || exit 1 ;; esac; exit 0 ;;
-    start) case "${*: -1}" in *horizon) [ ! -e "$FAKE/fail-start-horizon" ] || exit 1 ;; *) [ ! -e "$FAKE/fail-start" ] || exit 1 ;; esac; exit 0 ;;
+        n=${*: -1}
+        case "$n" in
+            *pgbouncer) ! take "$FAKE/fail-pgbouncer" || exit 1
+                if called && take "$FAKE/fail-pgbouncer-at-reload"; then exit 1; fi ;;
+            *app) if reload_blocked; then rm -f "$FAKE/fail-reload-once" "$FAKE/fail-reload-after-sync"; echo "Error response from daemon: cannot restart container" >&2; exit 1; fi
+                reloaded ;;
+        esac
+        rm -f "$FAKE/down-$n"; exit 0 ;;
+    stop) case "$*" in *"-t 100 "*horizon) [ ! -e "$FAKE/fail-stop-horizon" ] || exit 1 ;; esac; : > "$FAKE/down-${*: -1}"; exit 0 ;;
+    start) n=${*: -1}
+        ! take "$FAKE/fail-start-times-$n" || exit 1
+        case "$n" in *horizon) [ ! -e "$FAKE/fail-start-horizon" ] || exit 1 ;; *) [ ! -e "$FAKE/fail-start" ] || exit 1 ;; esac
+        [ -e "$FAKE/slow-stop-$n" ] || rm -f "$FAKE/down-$n"   # still going down: Docker finds it running and does nothing
+        exit 0 ;;
     logs) n=${*: -1}; [ ! -e "$FAKE/logs-fail" ] || { echo "error from daemon"; exit 1; }; cat "$FAKE/logs-$n" 2>/dev/null; cat "$FAKE/logs-err-$n" >&2 2>/dev/null; exit 0 ;;
     compose) shift; compose_migrate "$@" ;;
     exec)
@@ -117,7 +155,7 @@ case "$1" in
             *:php) if [ "$2" = artisan ]; then shift 2; artisan "$@"
                    elif [ "$2" = -r ]; then case "$3" in *"echo 1"*) echo 1 ;; *logging*) if [ -e "$FAKE/log-channel" ]; then cat "$FAKE/log-channel"; else echo "single=/app/storage/logs/laravel.log debug"; fi ;; *config.php*) echo unset ;; *) exit 3 ;; esac
                    else exit 3; fi ;;
-            *:curl) shift; curl_sim "$@" ;;
+            *app:curl) shift; case "$*" in *http://localhost:2019/frankenphp/workers/restart) workers_call "$@" ;; *) curl_sim "$@" ;; esac ;;
             *:composer) # which compiled view the old workers would still draw: a file older than its source is compiled again
                 if [ "$FAKE_PROD/storage/framework/views/page.php" -nt "$FAKE_PROD/routes/console.php" ] \
                     && [ -n "$(find "$FAKE_PROD/storage/framework/views/page.php" -newermt '+1 hour')" ]; then echo "VIEWS held" >> "$FAKE/calls.log"; fi
