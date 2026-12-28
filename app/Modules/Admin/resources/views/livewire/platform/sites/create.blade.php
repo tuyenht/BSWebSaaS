@@ -295,7 +295,7 @@
                             <div class="grid grid-cols-1 gap-4 @min-[32.5rem]/wn:grid-cols-2">
                                 <div>
                                     <label class="{{ $lab }}" for="wn-em">{{ __('admin.psites.wz_email') }} {!! $req !!}</label>
-                                    <input id="wn-em" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" type="email" inputmode="email" autocapitalize="off" maxlength="254" wire:model.live.blur="email" placeholder="{{ __('admin.psites.wz_email_ph') }}"
+                                    <input id="wn-em" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" type="email" inputmode="email" autocapitalize="off" maxlength="254" wire:model.blur.live.blur="email" placeholder="{{ __('admin.psites.wz_email_ph') }}"
                                            aria-invalid="{{ isset($wzErr['email']) ? 'true' : 'false' }}" @if (isset($wzErr['email'])) aria-describedby="wn-em-e" @endif aria-required="true">
                                     @if (isset($wzErr['email']))
                                         <x-bs-admin::field-error id="wn-em-e" class="mt-1.5">{{ $wzErr['email'] }}</x-bs-admin::field-error>

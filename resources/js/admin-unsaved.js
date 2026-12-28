@@ -14,7 +14,7 @@
 //    the section already open does nothing. Back and forward through the history pass;
 //  - a link that carries its own words (data-ud-body, data-ud-save, data-ud-discard: the language
 //    bar's "switch to another version") is asked about in those words.
-// Text typed into a field that reaches the server only when the field is left (wire:model.live.blur)
+// Text typed into a field that reaches the server only when the field is left (wire:model.blur.live.blur)
 // counts as a change until a round trip has carried it and drawn the count again (an answer that draws
 // nothing says nothing about it). Before asking, the field is left and the
 // draft sent, so the dialog opens only when the server's count says something is unsaved. A part of

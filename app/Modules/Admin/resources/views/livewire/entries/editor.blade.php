@@ -515,7 +515,7 @@
                                     <label for="entry-sched-at" class="{{ $label }} mb-1.5">
                                         {{ __('entries.sched_title') }} <span class="font-normal text-text-muted">· {{ $schedule['zone'] }}</span>
                                     </label>
-                                    <input type="datetime-local" id="entry-sched-at" wire:model.live.blur="scheduleAt" aria-required="true"
+                                    <input type="datetime-local" id="entry-sched-at" wire:model.blur.live.blur="scheduleAt" aria-required="true"
                                            aria-describedby="entry-sched-n @error('scheduleAt') entry-sched-e @enderror" @error('scheduleAt') aria-invalid="true" @enderror
                                            class="field {{ $fieldLook }}">
                                     @error('scheduleAt')
@@ -835,7 +835,7 @@
                             @endunless
                             <div class="flex flex-col gap-1.5">
                                 <label for="entry-ord" class="{{ $label }}">{{ __('entries.ed.ord_label') }}</label>
-                                <input type="number" id="entry-ord" min="1" step="1" inputmode="numeric" wire:model.live.blur="pageOrder"
+                                <input type="number" id="entry-ord" min="1" step="1" inputmode="numeric" wire:model.blur.live.blur="pageOrder"
                                        @readonly($sharedLock) @if ($sharedLock) aria-readonly="true" title="{{ $sharedWhy }}" @endif
                                        @error('pageOrder') aria-describedby="entry-ord-e" aria-invalid="true" @enderror
                                        class="field {{ $fieldLook }} max-w-[100px]">

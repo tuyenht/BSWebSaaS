@@ -213,7 +213,7 @@ final class Redirects extends Component
         if ($name === 'per') {
             UserPreferences::set($this->member(), ['lists', self::PREFS, 'per'], $this->per);
         }
-        // a field of the dialog is checked as it is left (wire:model.live.blur)
+        // a field of the dialog is checked as it is left (wire:model.blur.live.blur)
         if (in_array($name, ['edFrom', 'edTo', 'edLocale'], true) && $this->edOpen) {
             $this->checkFields($name === 'edTo' ? ['to'] : ($name === 'edFrom' ? ['from'] : ['from', 'to']));
         }

@@ -333,7 +333,7 @@
                         <label for="rd-from" class="text-body font-medium text-text-strong">{{ __('admin.rd.ed_from') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ __('admin.rd.required') }}</span></label>
                         <div class="flex min-w-0 items-stretch overflow-hidden rounded border border-border-input bg-surface focus-within:border-primary-text has-aria-invalid:border-danger-text">
                             <span class="flex max-w-[45%] items-center truncate border-e border-border bg-surface-muted px-2 font-mono text-small text-text-muted" dir="ltr" title="{{ $host }}">{{ $host }}{{ $multi && $edLocale !== $defaultLocale ? '/'.$edLocale : '' }}</span>
-                            <input id="rd-from" type="text" wire:model.live.blur="edFrom" placeholder="/gioi-thieu-cu" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" dir="ltr" autofocus
+                            <input id="rd-from" type="text" wire:model.blur.live.blur="edFrom" placeholder="/gioi-thieu-cu" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" dir="ltr" autofocus
                                 aria-describedby="rd-from-d" @if ($fromErr !== '') aria-invalid="true" @endif
                                 class="field min-w-0 flex-1 border-0 bg-transparent px-2.5 font-mono text-text-strong -outline-offset-2">
                         </div>
@@ -351,7 +351,7 @@
                     </div>
                     <div class="flex flex-col gap-1.5">
                         <label for="rd-to" class="text-body font-medium text-text-strong">{{ __('admin.rd.ed_to') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ __('admin.rd.required') }}</span></label>
-                        <input id="rd-to" type="text" wire:model.live.blur="edTo" placeholder="/gioi-thieu" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" dir="ltr"
+                        <input id="rd-to" type="text" wire:model.blur.live.blur="edTo" placeholder="/gioi-thieu" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" dir="ltr"
                             aria-describedby="rd-to-d" @if ($toErr !== '') aria-invalid="true" @endif
                             class="field w-full rounded border border-border-input bg-surface px-3 font-mono text-text-strong aria-invalid:border-danger-text">
                         @if ($toErr !== '')

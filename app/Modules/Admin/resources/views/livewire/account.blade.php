@@ -131,7 +131,7 @@
                                     <div class="ac-span" x-data="{ max: {{ \App\Modules\Admin\Livewire\Account::NAME_MAX }} }">
                                         <label class="ac-lab" for="ac-name">{{ $t('name') }} <span class="font-bold text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ $t('required') }}</span></label>
                                         <input id="ac-name" class="field ac-in" autocomplete="name" maxlength="140" placeholder="Nguyễn Ngọc Anh"
-                                               wire:model.live.blur="profileName" @disabled($readOnly)
+                                               wire:model.blur.live.blur="profileName" @disabled($readOnly)
                                                @error('profileName') aria-invalid="true" @enderror aria-describedby="ac-name-h">
                                         @error('profileName')
                                             <p class="ac-err" id="ac-name-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
@@ -142,7 +142,7 @@
                                     <div>
                                         <label class="ac-lab" for="ac-title">{{ $t('job_title') }}</label>
                                         <input id="ac-title" class="field ac-in" autocomplete="organization-title" placeholder="{{ $t('job_title_placeholder') }}"
-                                               wire:model.live.blur="profileTitle" @disabled($readOnly)
+                                               wire:model.blur.live.blur="profileTitle" @disabled($readOnly)
                                                @error('profileTitle') aria-invalid="true" @enderror aria-describedby="ac-title-h">
                                         @error('profileTitle')
                                             <p class="ac-err" id="ac-title-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
@@ -153,7 +153,7 @@
                                     <div>
                                         <label class="ac-lab" for="ac-phone">{{ $t('phone') }}</label>
                                         <input id="ac-phone" class="field ac-in" type="tel" inputmode="tel" autocomplete="tel" placeholder="{{ $t('phone_placeholder') }}"
-                                               wire:model.live.blur="profilePhone" @disabled($readOnly)
+                                               wire:model.blur.live.blur="profilePhone" @disabled($readOnly)
                                                @error('profilePhone') aria-invalid="true" @enderror aria-describedby="ac-phone-h">
                                         @error('profilePhone')
                                             <p class="ac-err" id="ac-phone-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
@@ -1008,7 +1008,7 @@
                 <div>
                     <label class="ac-lab" for="ac-em-new">{{ $t('em_new_label') }}</label>
                     <input id="ac-em-new" class="field ac-in" type="email" inputmode="email" autocomplete="email" placeholder="ten@congty.vn" autofocus
-                           wire:model.live.blur="newEmail" wire:keydown.enter="startEmailChange"
+                           wire:model.blur.live.blur="newEmail" wire:keydown.enter="startEmailChange"
                            @error('newEmail') aria-invalid="true" aria-describedby="ac-em-new-h" @enderror>
                     @error('newEmail')
                         <x-bs-admin::field-error class="ac-err" id="ac-em-new-h">{{ $message }}</x-bs-admin::field-error>
