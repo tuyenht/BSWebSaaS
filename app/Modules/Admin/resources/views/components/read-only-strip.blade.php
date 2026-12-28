@@ -3,7 +3,8 @@
     'title',
     'text',
     // where the button leads: null = «Gói & mức dùng», and only while the platform invites to a higher plan and
-    // the member may take one (UpgradeInvitation::asksMember()), else whom to ask; a string = that address; false = no button
+    // the member may take one (UpgradeInvitation::asksMember()), else whom to ask; that screen needs `settings.manage`,
+    // so a member who handles only the payments writes to the support mailbox instead; a string = that address; false = no button
     'href' => null,
     // whether the member is asked to take a higher plan, when the screen has asked already; null = asked here
     'offer' => null,
@@ -13,7 +14,11 @@
     // what it is told: the plan is the screen's question, and the server refuses the writes on its own.
     $invitation = app(\App\Modules\Admin\Support\UpgradeInvitation::class);
     $asked = $href === null && ($offer ?? $invitation->asksMember());
-    $to = $href ?? ($asked ? route('admin.settings.plan-usage').'#pu-plans' : false);
+    $to = $href ?? match (true) {
+        ! $asked => false,
+        \Illuminate\Support\Facades\Gate::allows('settings.manage') => route('admin.settings.plan-usage').'#pu-plans',
+        default => \App\Modules\Admin\Errors\SupportChannels::all()['mailto'],
+    };
     $ask = $href === null ? $invitation->askLine($asked) : null;
 @endphp
 <div {{ $attributes->class('flex flex-wrap items-start gap-x-3 gap-y-2 rounded-md border border-l-4 border-border border-l-warning-base bg-surface-muted px-3.5 py-2.5 text-[calc(0.875rem+var(--user-text-boost))] leading-normal text-text') }} role="status" data-read-only-strip>

@@ -163,10 +163,27 @@ it('draws the read-only strip with the way to the plans for the owner, and with 
     expect($strip($admin))->not->toContain('data-plan-lock-ask')->not->toContain('<a ');
 });
 
+it('sends who handles the payments but not the settings to the support mailbox, not to a screen closed to them', function (): void {
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'uob-payer', ['entries.view', 'billing.manage']));
+    app(TeamContext::class)->forget();
+    $payer = $user->fresh() ?? $user;
+    $this->actingAs($payer)->get('http://a.test/admin/settings/plan-usage')->assertForbidden();
+    $strip = fn (): string => app(Tenancy::class)->enter(1, function () use ($payer): string {
+        test()->actingAs($payer);
+
+        return Blade::render('<x-bs-admin::read-only-strip title="T" text="X" />');
+    });
+
+    expect($strip())->toContain('href="mailto:hotro@example.test"', e(__('admin.ro_strip.cta')))
+        ->not->toContain('#pu-plans')->not->toContain('data-plan-lock-ask');
+});
+
 it('names who can upgrade in every sentence that says so to whoever reads it', function (string $locale, string $who): void {
     foreach (['entries.err_cap_full', 'catalog.err_cap_full', 'entries.write_ai.err_room', 'entries.ai_check.err_room', 'entries.list.held_why_plan',
         'sections.legal_documents.entries.list.held_why_plan', 'notifications.workflow.scheduled.failed_plan',
-        'notifications.workflow.scheduled.failed_plan_draft', 'notifications.workflow.scheduled.failed_plan_review'] as $key) {
+        'notifications.workflow.scheduled.failed_plan_draft', 'notifications.workflow.scheduled.failed_plan_review',
+        'rbac.invitation.error_user_limit', 'admin.int.tools_locked', 'rbac.role_change.custom_roles_disabled'] as $key) {
         expect(__($key, [], $locale))->toContain($who);
     }
 })->with([

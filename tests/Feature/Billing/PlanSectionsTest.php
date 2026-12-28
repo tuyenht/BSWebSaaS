@@ -1434,7 +1434,7 @@ describe('the posts screens over a section the plan does not give', function ():
 
         app(UpgradeInvitation::class)->set(true);
         // the offer, in words and as a button, is for who handles the payments; anyone else, the member who runs the settings too, reads whom to ask
-        $keeper = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'billing.manage']);
+        $keeper = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'settings.manage', 'billing.manage']);
         $settings = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'settings.manage']);
         foreach ([$list, $form, $tree] as $screen) {
             foreach ([$this->member, $settings] as $other) {
