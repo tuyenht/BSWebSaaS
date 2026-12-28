@@ -21,11 +21,11 @@
 #   - a question (before a delete, before a post is taken off) that is cancelled gives the keyboard back to where it was, and one
 #     left behind by the browser's Back is closed as not confirmed (#2517);
 #   - in the page builder the map takes the whole code that Google Maps copies, and says so when the website cannot show what was
-#     pasted; a page with such a map is not published until it is put right (#2515). A map already on a website stays. A button
-#     without words and link shows its words field alone.
+#     pasted; the check before publishing names such a map, and the page can still be published (#2515). A map already on a website
+#     stays. A button without words and link shows its words field alone.
 #
-# What changes for money, only while ordering is on (#2518): the hour an order is due is told beside its day where money that comes
-#   later that day no longer pays it, and a new order is spoken of only while customers may place one. No price changes.
+# What changes for money (#2518), in words alone and only for a stored order: the hour it is due is told beside its day where money
+#   that comes later that day no longer pays it, and a new order is spoken of only while customers may place one. No price changes.
 #
 # Nothing here is new in what a page shows to somebody who is not signed in, so step 8 has no mark of this build to look
 #   for. It checks that both sign-in pages name the stylesheet and the script of the build in place; the script's name changes
@@ -330,8 +330,8 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       2. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại"
     echo "       3. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
     echo "       4. ai mời được thành viên, trên website dùng để thử: mở «Mời thành viên», gõ thu@example.com vào ô email rồi bấm sang ô «Lời nhắn»: ngay lúc đó hiện «1 địa chỉ» (mới ở bản này). Đóng bằng dấu ✕, đừng bấm «Mời vào website»; sang mục khác ở thanh bên thì không bị hỏi về phần chưa lưu"
-    echo "       5. trên website dùng để thử, một bài thử đang ở Thùng rác: bấm «Xóa vĩnh viễn», khi hộp hỏi hiện ra thì bấm «Hủy»: bài còn nguyên và trang bấm được như thường. Làm lại, lần này bấm Quay lại của trình duyệt rồi Tiến: không còn hộp nào nằm lại, trang bấm được (mới ở bản này)"
-    echo "       6. trên website dùng để thử, một trang nháp có khối «Liên hệ (thông tin)»: dán https://maps.app.goo.gl/abc vào ô «Bản đồ» rồi bấm ra ngoài: hiện câu «Website chưa hiện được bản đồ này.» (mới ở bản này). Xoá chữ vừa dán"
+    echo "       5. trên website dùng để thử, một bài thử đang ở Thùng rác (bài bỏ được, phòng khi bấm nhầm): bấm nút ⋮ ở dòng của bài rồi «Xóa vĩnh viễn», khi hộp hỏi hiện ra thì bấm «Hủy»: bài còn nguyên và trang bấm được như thường. Làm lại, lần này bấm Quay lại của trình duyệt rồi Tiến: không còn hộp nào nằm lại, trang bấm được (mới ở bản này)"
+    echo "       6. trên website dùng để thử, một trang nháp có khối «Liên hệ (thông tin)» mà ô «Bản đồ» đang trống: dán https://maps.app.goo.gl/abc vào ô đó rồi bấm sang ô «Email» của cùng khối: hiện câu «Website chưa hiện được bản đồ này.» (mới ở bản này). Xoá chữ vừa dán, bấm sang ô «Email» lần nữa và chờ hiện «Đã lưu nháp»"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
