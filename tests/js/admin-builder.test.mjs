@@ -1463,6 +1463,33 @@ test('a click that left a field waits for the field\'s change before its own cal
     assert.equal(b.hist.past.length, 2);
 });
 
+test('a finger down on a button sends the words of a field still being typed in, copied only when it is left', async (t) => {
+    const { b, calls, land } = undoRig(t);
+    const dom = new JSDOM('<input wire:model.blur.live.blur="a"><input wire:model="b">');
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', { value: dom.window.document, configurable: true, writable: true });
+    t.after(() => (had ? Object.defineProperty(globalThis, 'document', had) : delete globalThis.document));
+    const copied = [];
+    b.$wire.$commit = async () => land(() => calls.push(['$commit', ...copied]));
+    const [left, asTyped] = dom.window.document.querySelectorAll('input');
+    for (const el of [left, asTyped]) {
+        el._x_model = { set: (v) => copied.push(v) };
+        el.value = 'lien-he';
+    }
+
+    left.focus();
+    await b.flush();
+    assert.deepEqual(copied, [], 'nothing typed, nothing copied');
+    b.typed({ target: { closest: () => null } });
+    await b.flush(); // the finger is down, the focus still in the field
+    assert.deepEqual(calls, [['$commit', 'lien-he']], 'the words are in the request before the button acts');
+
+    asTyped.focus();
+    b.typed({ target: { closest: () => null } });
+    await b.flush();
+    assert.deepEqual(copied, ['lien-he'], 'a field copied as it is typed is left alone');
+});
+
 test('a field\'s change that could not go (offline) stays to go first next time', async (t) => {
     const { b, calls, land } = undoRig(t);
     let fail = true;

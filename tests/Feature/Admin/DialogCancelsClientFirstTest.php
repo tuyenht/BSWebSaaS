@@ -45,7 +45,8 @@ it('closes these dialogs from the footer in the browser, through the modal\'s di
     $html = cancelView($view);
 
     expect($html)->toContain('model="'.$model.'" dismiss="'.$method.'"')
-        ->not->toContain('wire:click="'.$method.'"');
+        ->not->toContain('wire:click="'.$method.'"')
+        ->not->toContain('$wire.'.$method.'()');   // the modal calls it: twice otherwise
 })->with([
     ['livewire/settings/domains-body.blade.php', 'addOpen', 'closeAdd'],
     ['livewire/settings/redirects.blade.php', 'edOpen', 'closeEditor'],
