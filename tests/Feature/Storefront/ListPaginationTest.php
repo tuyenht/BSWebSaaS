@@ -138,7 +138,7 @@ it('ends every kind of list with a missing page, and keeps the first page of an 
 
     // the last page with something on it, and the number after it
     foreach (['/tin-tuc' => 2, '/tuyen-dung' => 1, '/san-pham' => 2, '/do-ga' => 1, '/du-an' => 1] as $list => $last) {
-        test()->get("http://mau.platform.test{$list}?page={$last}")->assertOk()->assertDontSee('noindex', false);
+        test()->get("http://mau.platform.test{$list}?page={$last}")->assertOk()->{$list === '/du-an' ? 'assertSee' : 'assertDontSee'}('noindex', false);
         foreach ([$last + 1, 50] as $past) {
             test()->get("http://mau.platform.test{$list}?page={$past}")->assertNotFound()->assertSee('</html>', false);
             test()->get("http://mau.platform.test{$list}?page={$past}&format=markdown")->assertNotFound();

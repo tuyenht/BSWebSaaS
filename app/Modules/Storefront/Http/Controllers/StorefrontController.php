@@ -38,6 +38,7 @@ use App\Modules\Storefront\Search\SearchHit;
 use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Storefront\Support\Breadcrumbs;
+use App\Modules\Storefront\Support\CategoryContent;
 use App\Modules\Storefront\Support\ListPage;
 use App\Modules\Storefront\Support\MemberPreview;
 use App\Modules\Storefront\Support\NotFoundPage;
@@ -669,7 +670,8 @@ final readonly class StorefrontController
      *
      * A numbered page past the last row is a missing page (404), or every short list would open under
      * some fifty more addresses with nothing on them. The first page of an empty list stays open: it is
-     * where the rows will appear.
+     * where the rows will appear, `noindex,follow` until then unless the category says something of its own
+     * (CategoryContent, the sitemap's rule too).
      *
      * @param  array{page: int, after: string|null}  $position
      * @param  list<array{title: string, url: string}>  $titles
@@ -694,6 +696,10 @@ final readonly class StorefrontController
             $extra['robots'] = 'noindex,follow';
         } elseif ($position['page'] > 1) {
             $canonical .= '?page='.$position['page'];
+        } elseif ($lastUlid === null && Cast::arr(Cast::arr($extra['legalDocuments'] ?? null)['rows'] ?? null) === []
+            && ! app(CategoryContent::class)->has($resolved->taxonomy, $locale, $this->locale->default())) {
+            // nothing to read yet: open to visitors, and in the index with its first item
+            $extra['robots'] = 'noindex,follow';
         }
         if (! $searching) {
             $extra['viewBeacon'] = RecordPageView::PATH;
