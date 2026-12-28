@@ -68,7 +68,7 @@ final readonly class FirstPayment
      * state() with no order. $seen is the mark of the order they have put away: nothing
      * more is told of it.
      *
-     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null}|null}
+     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null, ordering: bool}|null}
      */
     public function forPage(User $actor, ?string $seen = null): array
     {
@@ -94,10 +94,11 @@ final readonly class FirstPayment
      *    set, or an order of another gateway);
      *  - invoiced: its e-invoice is asked for or made (none while staff wait for the buyer's details);
      *  - on_trial: the website is open on the free plan now;
-     *  - again_after is orderAgainAfter(), null once the plan waits no more.
+     *  - again_after is orderAgainAfter(), null once the plan waits no more;
+     *  - ordering: customers may place an order themselves now (CheckoutSwitch).
      * Times are UTC, as CustomerBilling's.
      *
-     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null}|null}
+     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null, ordering: bool}|null}
      *
      * @throws AuthorizationException without billing.manage on the current website, or with no website context
      */
@@ -114,7 +115,7 @@ final readonly class FirstPayment
     /**
      * What figures() answers for $row; the caller has authorized its reader.
      *
-     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null}|null}
+     * @return array{state: FirstPaymentState, mark: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null, ordering: bool}|null}
      */
     private static function withOrder(?stdClass $row): array
     {
@@ -139,6 +140,7 @@ final readonly class FirstPayment
             'invoiced' => (bool) $row->invoiced,
             'on_trial' => (bool) $row->free && $row->site_status === 'active',
             'again_after' => $row->plan_status === 'pending' ? self::orderAgainAfter($row->plan_made) : null,
+            'ordering' => (bool) $row->ordering,
         ]];
     }
 
@@ -204,6 +206,7 @@ final readonly class FirstPayment
         }
         $siteId = $current->id();
 
+        $ordering = CheckoutSwitch::on();
         $level = DB::transactionLevel();
         try {
             $row = DB::transaction(static fn (): mixed => DB::selectOne(
@@ -215,6 +218,7 @@ final readonly class FirstPayment
                 ." and a.kind = 'transfer' and coalesce(a.resolution, '') not in ('moved', 'dismissed')) as money_came,"
                 ." c.status = 'paid' and exists (select 1 from einvoices e where e.checkout_id = c.id) as invoiced,"
                 ." i.is_composition, case when c.status = 'paid' then ".QuoteCatalog::LABEL_SQL.' end as plan_name,'
+                .' exists ('.$ordering->toSql().') as ordering,'
                 .' (select p.value from platform_settings p where p.group_name = ? and p.key = ?) as account'
                 .' from sites s'
                 .' join billing_checkouts c on c.site_id = s.id and c.tenant_id = s.tenant_id'
@@ -222,7 +226,7 @@ final readonly class FirstPayment
                 .' left join billing_items i on i.id = sub.item_id'
                 ." where s.id = ? and c.site_id = ? and s.deleted_at is null and (c.purpose = 'new' or (c.purpose in ('upgrade', 'addon') and c.status = 'paid'))"
                 .' order by c.created_at desc, c.id desc limit 1',
-                [app()->getLocale(), CatalogSettings::GROUP, TransferAccount::KEY, $siteId, $siteId],
+                [app()->getLocale(), ...$ordering->getBindings(), CatalogSettings::GROUP, TransferAccount::KEY, $siteId, $siteId],
             ));
         } catch (PDOException $e) {   // QueryException and DeadlockException are PDOExceptions
             if (DB::transactionLevel() < $level) {

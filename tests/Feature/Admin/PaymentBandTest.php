@@ -519,7 +519,7 @@ it('shows no band and keeps the page when the read fails', function (): void {
     Exceptions::assertReported(QueryException::class);
 });
 
-it('adds one query to a page with nothing to say, and at most three when it says something', function (): void {
+it('adds one query to a page with nothing to say, and two when it says something', function (): void {
     $owner = blockLibraryUser(1, 'owner');
     $admin = blockLibraryUser(1, 'admin');
     $count = fn (User $user): int => app(Tenancy::class)->enter(1, function () use ($user): int {
@@ -537,9 +537,9 @@ it('adds one query to a page with nothing to say, and at most three when it says
     });
     expect([$count($owner), $count($admin)])->toBe([1, 1]);
 
-    // late: whether customers may place a new order
+    // late: whether customers may place a new order is read with it
     pbandOrder(['created_at' => now()->subDays(8), 'expires_at' => now()->subDay()], ['created_at' => now()->subDays(8)]);
-    expect($count($owner))->toBe(3);
+    expect([$count($owner), $count($admin)])->toBe([2, 2]);
     pbandOrder();
     expect([$count($owner), $count($admin)])->toBe([2, 2]);
     pbandOrder(...pbandPaid());

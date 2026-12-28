@@ -350,6 +350,10 @@ it('tells the hour a last order is due wherever its due day is told, and no new 
     expect(OrderText::date($row))->toBe('Hạn '.$at);
 
     DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+    if ($hours < 0) {
+        Carbon::setTestNow($given->subMinutes(30));
+        expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="late"')->toContain('đừng chuyển cho đơn này nữa')->not->toContain('đơn mới');
+    }
     Carbon::setTestNow($given->addSecond());
     expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="checking"')->toContain('sẽ báo cho bạn.')->not->toContain('đặt được đơn mới');
 })->with(['its plan stops first' => 120, 'its plan stops later that day' => -1]);

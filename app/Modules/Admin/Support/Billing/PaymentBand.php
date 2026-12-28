@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Billing;
 
-use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\FirstPayment;
 use App\Modules\Billing\Support\FirstPaymentState;
 use App\Modules\Identity\Models\User;
@@ -24,7 +23,7 @@ use Illuminate\Support\HtmlString;
  *
  * What is said of the free plan is left out for a website that is on another one.
  *
- * @phpstan-type Order array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null}
+ * @phpstan-type Order array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null, ordering: bool}
  * @phpstan-type Band array{kind: string, tone: string, icon: string, text: HtmlString, code: string|null, pay: bool, mark: string|null}
  */
 final class PaymentBand
@@ -66,7 +65,7 @@ final class PaymentBand
             FirstPaymentState::BackOnTrial => self::band('over', 'warning', 'ri-information', [
                 [self::t('over'), true], [' '.self::t('over_text', ['code' => $order['code']]), false],
                 // a new order is spoken of only while customers may place one
-                [CheckoutSwitch::enabled() ? ' '.self::t('over_again') : '', false],
+                [$order['ordering'] ? ' '.self::t('over_again') : '', false],
             ], $order['code'], false, $told['mark']),
             default => null,
         };
@@ -128,9 +127,8 @@ final class PaymentBand
         }
         $day = self::day($until);
         // a new order is spoken of only while customers may place one
-        $ordering = CheckoutSwitch::enabled();
-        $again = $ordering ? $order['again_after'] : null;
-        $counts = Cast::string(__(OrderText::lateKey($until, $ordering && $again === null), ['time' => self::hour($until), 'date' => $day]))
+        $again = $order['ordering'] ? $order['again_after'] : null;
+        $counts = Cast::string(__(OrderText::lateKey($until, $order['ordering'] && $again === null), ['time' => self::hour($until), 'date' => $day]))
             .($again === null ? '' : ' '.Cast::string(__('admin.bl.checking_again', ['date' => self::day($again)])));
 
         return self::band('late', 'warning', 'ri-time', [

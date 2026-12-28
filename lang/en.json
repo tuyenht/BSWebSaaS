@@ -14989,7 +14989,7 @@
     "admin.pb.wait_text": "If it is still unpaid when it falls due on :date, the order expires; your data is kept.",
     "admin.pb.before": "Transfer before :time on :date to keep the order.",
     "admin.pb.tomorrow": "The last day is tomorrow, :date.",
-    "admin.pb.tomorrow_text": "After that the order expires; your data is kept.",
+    "admin.pb.tomorrow_text": "Once it is past due, the order expires; your data is kept.",
     "admin.pb.sent": "If you have already transferred, there is nothing more to do.",
     "admin.pb.today": "Today (:date) is the last day.",
     "admin.pb.today_text": "Transfer before :time to keep the order; if you already have, there is nothing more to do.",
