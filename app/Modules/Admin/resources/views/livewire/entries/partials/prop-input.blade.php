@@ -9,8 +9,8 @@
      the same). $hint is a line under the field, in red with $hintWarn. A block's own top-level field
      (included from its form, so $block and $i are known) reads the wording of its kind (PropLabel), has
      a hint for an address that only some sites serve and, while empty, shows the words the page prints
-     by default. In the panel a second button with neither words nor a link draws its words only; what it
-     does appears once it has either. A textarea grows with what is typed. --}}
+     by default. In the panel a button with words of its own (`…_label` beside `…_url`) that has neither them
+     nor a link draws its words only; what it does appears once it has either. A textarea grows with what is typed. --}}
 @php
     $buttonView = $fieldType === 'url' ? (($buttons ?? [])[\Illuminate\Support\Str::after($model, 'blocks.')] ?? null) : null;
     $fieldKey ??= $fieldLabel;
@@ -21,12 +21,19 @@
         if ($hint === '' && ($fieldKey === 'map_embed' || ($block['type'] === 'video' && $fieldKey === 'url'))) {
             $hint = __($fieldKey === 'url' ? 'entries.hint_video_url' : 'entries.hint_map_embed');
         }
+        if ($fieldKey === 'map_embed') {
+            // sent when the field is left: a whole code pasted becomes its address, one the page cannot show is told here
+            $live = 'blur';
+            $map = \App\Modules\Shared\Support\Cast::string(data_get($blocks ?? [], "$i.props.map_embed"));
+            $hintWarn = trim($map) !== '' && \App\Modules\Theme\Components\MapLink::embed($map) !== trim($map);
+            $hint = $hintWarn ? __('entries.pb.bad_map') : $hint;
+        }
         if ($grouped ?? false) {
             $placeholder = \App\Modules\Admin\Support\Builder\FieldGroups::placeholder($block, $fieldKey, $fgLocale ?? app()->getLocale());
         }
     }
-    $second = $buttonView !== null && ($grouped ?? false) && preg_match('/2_url\z/', $fieldKey) === 1;
-    if ($second) {
+    $worded = $buttonView !== null && ($grouped ?? false) && preg_match('/_url\z/', $fieldKey) === 1;
+    if ($worded) {
         $urlPath = \Illuminate\Support\Str::after($model, 'blocks.');
         $labelPath = preg_replace('/_url\z/', '_label', $urlPath);
         $filled = static fn (mixed $v): bool => is_scalar($v) && trim((string) $v) !== '';
@@ -35,10 +42,10 @@
     }
     $hintId = $hint !== '' ? ($idp ?? '').'h-'.str_replace('.', '-', $model) : null;
     $describedBy = trim(implode(' ', array_filter([$describedBy ?? null, $hintId])));
-    $wireModel = match ($live ?? false) { 'blur' => 'wire:model.blur', 'live', true => 'wire:model.live', default => 'wire:model' };
+    $wireModel = match ($live ?? false) { 'blur' => 'wire:model.live.blur', 'live', true => 'wire:model.live', default => 'wire:model' };
 @endphp
-@if ($second)
-    <div wire:key="second-{{ str_replace('.', '-', $urlPath) }}"
+@if ($worded)
+    <div wire:key="worded-{{ str_replace('.', '-', $urlPath) }}"
          x-show="[{{ \Illuminate\Support\Js::from('blocks.'.$labelPath) }}, {{ \Illuminate\Support\Js::from('blocks.'.$urlPath) }}].some((p) => String($wire.$get(p) ?? '').trim() !== '') || Object.entries($wire.$get({{ \Illuminate\Support\Js::from('blocks.'.$urlPath.'_do') }}) ?? {}).some(([k, v]) => k !== 'k' && k !== 'blank' && String(v ?? '').trim() !== '')"@unless ($linked) style="display: none"@endunless>
         @include('admin::livewire.entries.partials.button-action', ['button' => $buttonView])
     </div>
@@ -114,7 +121,7 @@
             </select>
             @break
         @case('url')
-            <input type="url" {{ $wireModel }}="{{ $model }}"@if ($placeholder !== null) placeholder="{{ $placeholder }}"@endif class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif>
+            <input type="url" {{ $wireModel }}="{{ $model }}"@if ($placeholder !== null) placeholder="{{ $placeholder }}"@endif class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif @if ($hintWarn ?? false) aria-invalid="true"@endif>
             @break
         @case('image')
             @php $imagePath = \Illuminate\Support\Str::after($model, 'blocks.'); @endphp

@@ -16,7 +16,7 @@ use Livewire\Livewire;
 
 /*
  * What the fields of the page builder's right panel say and where they stand: a contact number without
- * its scheme, a second button's words before what it does, the note on an older address only when it
+ * its scheme, a button's words before what it does, the note on an older address only when it
  * matched nothing, a list group named after its list, the looks of a title band on «Trình bày».
  */
 
@@ -74,32 +74,34 @@ it('keeps no scheme in a contact sample of the page templates', function (): voi
     }
 });
 
-it('draws a second button with neither words nor a link as its words only', function (): void {
-    app(Tenancy::class)->enter(1, function (): void {
-        $hidden = '/<div wire:key="second-0-props-cta2_url"[^\n]*style="display: none">/';
-        $shown = '/<div wire:key="second-0-props-cta2_url"/';
-        $of = static fn (array $props): string => bpfOpen([['type' => 'hero', 'props' => ['heading' => 'A'] + $props]])->html();
+it('draws a button with neither words nor a link as its words only', function (string $type, string $button): void {
+    app(Tenancy::class)->enter(1, function () use ($type, $button): void {
+        $shown = '/<div wire:key="worded-0-props-'.$button.'_url"/';
+        $hidden = '/<div wire:key="worded-0-props-'.$button.'_url"[^\n]*style="display: none">/';
+        $of = static fn (array $props): string => bpfOpen([['type' => $type, 'props' => ['heading' => 'A'] + $props]])->html();
 
         expect($of([]))->toMatch($hidden)
-            ->and($of(['cta2_url_do' => ['k' => 'url', 'url' => '', 'blank' => true]]))->toMatch($hidden)
-            ->and($of(['cta2_label' => 'Gọi']))->toMatch($shown)->not->toMatch($hidden)
-            ->and($of(['cta2_url_do' => ['k' => 'anchor', 'anchor' => 'a']]))->not->toMatch($hidden)
-            // the first button is always whole
-            ->and($of([]))->not->toContain('wire:key="second-0-props-cta_url"');
+            ->and($of([$button.'_url_do' => ['k' => 'url', 'url' => '', 'blank' => true]]))->toMatch($hidden)
+            ->and($of([$button.'_label' => 'Gọi']))->toMatch($shown)->not->toMatch($hidden)
+            ->and($of([$button.'_url_do' => ['k' => 'anchor', 'anchor' => 'a']]))->toMatch($shown)->not->toMatch($hidden);
     });
-});
+})->with([
+    'the first button' => ['hero', 'cta'],
+    'the second button' => ['hero', 'cta2'],
+    'a list\'s «Xem tất cả»' => ['entry_grid', 'view_all'],
+]);
 
-it('says an older address was sorted only when it matched nothing', function (): void {
+it('says an older address was sorted only when it matched nothing and nothing else says so', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $page = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
         $page->translations()->create(['locale' => 'vi', 'title' => 'Liên hệ', 'slug' => 'lien-he', 'status' => 'published', 'body' => ['blocks' => []]]);
         SiteRoute::query()->create(['locale' => 'vi', 'path' => '/lien-he', 'entry_id' => $page->id]);
         $note = static fn (string $url): bool => str_contains(bpfOpen([['type' => 'cta', 'props' => ['button_label' => 'Bấm', 'button_url' => $url]]])->html(), 'btn-act__mig-ic');
 
-        foreach (['/lien-he', 'https://example.com/a', 'tel:0901234567', 'mailto:a@example.com'] as $known) {
+        foreach (['/khong-co', '/lien-he', 'https://example.com/a', 'tel:0901234567', 'mailto:a@example.com'] as $known) {
             expect($note($known))->toBeFalse($known);
         }
-        foreach (['/khong-co', 'lien-he', 'tel:abc'] as $unknown) {
+        foreach (['lien-he', 'tel:abc'] as $unknown) {
             expect($note($unknown))->toBeTrue($unknown);
         }
     });
@@ -245,6 +247,26 @@ it('keeps a title band\'s darkness as a number, in the steps offered', function 
         // the slider's own darkness is not a choice of this panel
         bpfOpen([['type' => 'hero_slider', 'props' => ['slides' => [], 'overlay' => 60]]])
             ->call('setBlockChoice', 0, 'overlay', '80')->assertSet('blocks.0.props.overlay', 60);
+    });
+});
+
+it('takes the whole code Google gives for a map, and says in the field when a map cannot be shown', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $code = '<iframe src="https://www.google.com/maps/embed?pb=!1m18!2d105.8!3d21.2&amp;hl=vi" width="600" height="450" style="border:0;" allowfullscreen="" loading="lazy"></iframe>';
+        $box = static fn (string $html): string => preg_match('/<input type="url" wire:model\.live\.blur="blocks\.0\.props\.map_embed"[^>]*>/', $html, $m) === 1 ? $m[0] : '';
+
+        $open = bpfOpen([['type' => 'contact', 'props' => []]])->set('blocks.0.props.map_embed', $code)
+            ->assertSet('blocks.0.props.map_embed', 'https://www.google.com/maps/embed?pb=!1m18!2d105.8!3d21.2&hl=vi')
+            ->assertSee(__('entries.hint_map_embed'))->assertDontSee(__('entries.pb.bad_map'));
+        expect($box($open->html()))->not->toBe('')->not->toContain('aria-invalid');
+
+        $open->set('blocks.0.props.map_embed', 'https://maps.app.goo.gl/abc123')
+            ->assertSet('blocks.0.props.map_embed', 'https://maps.app.goo.gl/abc123')
+            ->assertSee(__('entries.pb.bad_map'));
+        expect($box($open->html()))->toContain('aria-invalid="true"')->toContain('aria-describedby=');
+
+        // an address saved before that the page's frame refuses is told too, as the check before publishing does
+        bpfOpen([['type' => 'contact', 'props' => ['map_embed' => 'https://www.google.com.vn/maps/embed?pb=1']]])->assertSee(__('entries.pb.bad_map'));
     });
 });
 
