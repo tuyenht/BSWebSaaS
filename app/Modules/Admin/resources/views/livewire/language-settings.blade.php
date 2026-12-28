@@ -30,9 +30,10 @@
                     {{ __('admin.lng.limit_over') }}
                 @endif
             </span>
-            @if ($supportMail !== '')
-                {{-- the plan's way on: here the board's «Liên hệ hỗ trợ», since the languages are sold by the support desk --}}
-                <x-bs-admin::plan-lock size="md" icon="ri-customer-service-2" :href="'mailto:'.$supportMail" :label="__('admin.lng.support')" />
+            @if ($upsell || $supportMail !== '')
+                {{-- the plan's way on: here the board's «Liên hệ hỗ trợ», since the languages are sold by the support desk;
+                     while the platform invites upgrades, only for a member who may take one --}}
+                <x-bs-admin::plan-lock size="md" icon="ri-customer-service-2" :offer="$upsell ? null : true" :href="$supportMail !== '' ? 'mailto:'.$supportMail : ''" :label="__('admin.lng.support')" />
             @endif
         </div>
     @endif

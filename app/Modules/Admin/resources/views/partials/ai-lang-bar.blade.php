@@ -2,13 +2,15 @@
      the content editor (board 07), the product editor (board 09) and the form editor (board 15) draw the same
      bar, run and job card.
      Takes $langBar, $langManage, $focus (the field a version opens on), $aiBar, $aiMarks, $locale, $glyph,
-     $planOn (whether «Xem gói nâng cấp» is offered beside the locked button), $lockUnder (true: the plan's
+     $lockUnder (true: the plan's
      lock as board 15 draws it, one band under the bar; else board 09's, a band above it and a line under
      the button) and $sourceLine (the editor's own words under the bar on the source version; null: the
      bar's). --}}
 @php
     $lockUnder ??= false;
     $sourceLine ??= null;
+    // locked: «Xem gói nâng cấp» for a member who may take a higher plan, else whom to ask
+    $planOn = ($aiBar['locked'] ?? false) && \App\Modules\Admin\Support\UpgradeInvitation::mayTake();
     // why «Dịch sang N ngôn ngữ» is off (Concerns\TranslatesWithAi), or null while it may run
     $aiWhy = $aiBar['why'] ?? null;
     // the button that runs (not drawn for a member who may not edit, nor while the plan locks it)
@@ -101,14 +103,12 @@
      }" @endif>
     @if (($aiBar['locked'] ?? false) && ! $lockUnder)
         {{-- board 09 #spe-ai-lock: above the bar while the plan gives no AI words and no paid lot is live, what the assistant does and that the
-             plan has none; «Xem gói nâng cấp» for a member who manages the website (the platform's support mailbox, as
-             every plan lock leads today) --}}
+             plan has none; «Xem gói nâng cấp» for a member who may take a higher plan (the platform's support mailbox, as
+             every plan lock leads today), else whom to ask --}}
         <div id="spe-ai-lock" role="note" class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-muted px-3 py-2 text-small leading-normal text-text" data-ai-lock-band>
             <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph.' text-text-muted'" />
             <span class="min-w-0 flex-[1_1_200px]">{{ __('catalog.ai.lock_banner') }}</span>
-            @if ($planOn)
-                <x-bs-admin::plan-lock icon="ri-vip-crown" data-ai-lock-plan />
-            @endif
+            <x-bs-admin::plan-lock icon="ri-vip-crown" :offer="$planOn" :ask="__('admin.pu.ask_billing')" data-ai-lock-plan />
         </div>
     @endif
     @if ($aiRuns && ($aiBar['ask']['panel'] ?? false))
@@ -153,20 +153,20 @@
         <x-slot:actions>
             <x-bs-admin::button variant="outline" color="secondary" size="sm" class="whitespace-nowrap" data-ai-locked
                                 aria-label="{{ __('catalog.ai.lock_aria') }}" title="{{ __('catalog.ai.lock_aria') }}" aria-describedby="lb-ai-lock" aria-disabled="true"
-                                x-on:click="$dispatch('bs-toast', { text: {{ Js::from(__($planOn ? 'form_builder.ai.lock_toast' : 'form_builder.ai.lock_note')) }}, icon: {{ Js::from(\Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />')) }}, stay: true, close: {{ Js::from(__('admin.close')) }} })">
+                                x-on:click="$dispatch('bs-toast', { text: {{ Js::from(__($planOn ? 'form_builder.ai.lock_toast' : 'form_builder.ai.lock_toast_ask')) }}, icon: {{ Js::from(\Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />')) }}, stay: true, close: {{ Js::from(__('admin.close')) }} })">
                 <x-bs-admin::icon name="ri-lock" :class="$glyph" />{{ __('catalog.ai.short') }}
             </x-bs-admin::button>
         </x-slot:actions>
     @elseif ($aiBar['locked'] ?? false)
         {{-- board 09 «Dịch — đang khóa»: the plan gives no AI words and no paid lot is live; the line under it says so, with «Xem gói
-             nâng cấp» for a member who manages the website (where a website asks for a higher plan today: the
+             nâng cấp» for a member who may take a higher plan (where a website asks for a higher plan today: the
              platform's support mailbox, as every plan lock does). Pressed, it says why in a message that stays
              until it is closed, with the lock (board 09 SG16) --}}
         <x-slot:actions>
             <span class="inline-flex min-w-0 max-w-full flex-col items-end gap-1 has-[a]:mb-2">
                 <x-bs-admin::button variant="soft" color="primary" size="sm" class="whitespace-nowrap" data-ai-locked
                                     aria-label="{{ __('catalog.ai.lock_aria') }}" title="{{ $aiWhy }}" aria-describedby="lb-ai-lk" aria-disabled="true"
-                                    x-on:click="$dispatch('bs-toast', { text: {{ Js::from(__($planOn ? 'catalog.ai.lock_toast' : 'catalog.ai.lock_note')) }}, icon: {{ Js::from(\Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock-2" class="size-4" />')) }}, stay: true, close: {{ Js::from(__('admin.close')) }} })">
+                                    x-on:click="$dispatch('bs-toast', { text: {{ Js::from(__($planOn ? 'catalog.ai.lock_toast' : 'catalog.ai.lock_toast_ask')) }}, icon: {{ Js::from(\Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock-2" class="size-4" />')) }}, stay: true, close: {{ Js::from(__('admin.close')) }} })">
                     <x-bs-admin::icon name="ri-lock-2" :class="$glyph" />{{ __('catalog.ai.short') }}
                 </x-bs-admin::button>
                 <span class="flex flex-col items-end text-end text-caption leading-normal text-text-muted [overflow-wrap:anywhere]" id="lb-ai-lk">
@@ -204,13 +204,11 @@
 </x-bs-admin::lang-bar>
 @if (($aiBar['locked'] ?? false) && $lockUnder)
     {{-- board 15 #bm-tr-lock: what the translation does and that the plan has none, with «Xem gói nâng cấp» for a
-         member who manages the website (the platform's support mailbox, as every plan lock leads today) --}}
+         member who may take a higher plan (the platform's support mailbox, as every plan lock leads today), else whom to ask --}}
     <div id="lb-ai-lock" role="note" class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-muted px-3 py-2 text-small leading-normal text-text" data-ai-lock-band>
         <x-bs-admin::icon name="ri-translate-2" :class="$glyph.' text-text-muted'" />
         <span class="min-w-0 flex-[1_1_200px]">{{ __('form_builder.ai.lock_band') }}</span>
-        @if ($planOn)
-            <x-bs-admin::plan-lock icon="ri-vip-crown" data-ai-lock-plan />
-        @endif
+        <x-bs-admin::plan-lock icon="ri-vip-crown" :offer="$planOn" :ask="__('admin.pu.ask_billing')" data-ai-lock-plan />
     </div>
 @endif
 @if (($aiBar['quota'] ?? null) !== null)

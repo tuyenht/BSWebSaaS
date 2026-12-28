@@ -24,7 +24,7 @@ beforeEach(function (): void {
     app()->forgetInstance(Entitlement::class);
     config(['support.mailbox' => 'hotro@example.test']);
     $this->manager = User::factory()->create();
-    app(Tenancy::class)->enter(1, fn () => grantRole($this->manager, 'admin', ['forms.view', 'forms.manage']));
+    app(Tenancy::class)->enter(1, fn () => grantRole($this->manager, 'admin', ['forms.view', 'forms.manage', 'billing.manage']));
     app(TeamContext::class)->forget();
 });
 

@@ -385,7 +385,11 @@ final class LanguageSettings extends Component
 
     private function limitNotice(): void
     {
-        $key = app(UpgradeInvitation::class)->isOn() ? 'admin.lng.n_limit_up' : 'admin.lng.n_limit_off';
+        $key = match (true) {
+            ! app(UpgradeInvitation::class)->isOn() => 'admin.lng.n_limit_off',
+            UpgradeInvitation::mayTake() => 'admin.lng.n_limit_up',
+            default => 'admin.lng.n_limit_ask',
+        };
         $this->notify(__($key, ['max' => $this->limit()]), 'info');
         // The banner's button takes the focus, as the board does: the way to more languages.
         $this->dispatch('lng-limit');

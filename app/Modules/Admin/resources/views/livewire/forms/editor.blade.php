@@ -54,7 +54,7 @@
         {{-- The language bar (board 15, the editors' shared bar): the language open and how far every other is
              written; another opens in this editor with its own link, through the unsaved-changes question. With
              «Dịch sang N ngôn ngữ» / «Dịch bản X», or «Dịch — đang khóa» and its band under the bar. --}}
-        @include('admin::partials.ai-lang-bar', ['focus' => 'bm-name', 'planOn' => $langManage !== null, 'glyph' => 'size-[1.15em] shrink-0', 'lockUnder' => true, 'sourceLine' => $aiSourceLine])
+        @include('admin::partials.ai-lang-bar', ['focus' => 'bm-name', 'glyph' => 'size-[1.15em] shrink-0', 'lockUnder' => true, 'sourceLine' => $aiSourceLine])
     @endif
 
     <div class="flex flex-wrap items-start gap-4">

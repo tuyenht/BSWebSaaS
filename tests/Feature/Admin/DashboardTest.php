@@ -623,8 +623,14 @@ it('locks «Dung lượng đã dùng» while the website has no media library, o
     $this->actingAs($admin)->get('http://a.test/admin')
         ->assertOk()
         ->assertSee(__('dash.st_lock_up'))
-        ->assertSee(__('dash.st_upgrade'))
+        ->assertSee(__('admin.plan_lock.ask')) // running the settings is not paying for a plan
+        ->assertDontSee(__('dash.st_upgrade'))
         ->assertDontSee(__('dash.st_lock_off'));
+    $this->actingAs(dashMember(['settings.manage', 'billing.manage']))->get('http://a.test/admin')
+        ->assertOk()
+        ->assertSee(__('dash.st_lock_up'))
+        ->assertSee(__('dash.st_upgrade'))
+        ->assertDontSee(__('admin.plan_lock.ask'));
 });
 
 it('reads the library figures in one statement, and none while the card is locked', function (): void {
@@ -839,7 +845,13 @@ it('locks «Sản phẩm» and «Khách liên hệ · 7 ngày» while the websit
         ->assertOk()
         ->assertSee(__('dash.m_prod_lock_up'))
         ->assertSee(__('dash.m_ct_lock_up'))
-        ->assertSee(__('dash.st_upgrade'));
+        ->assertSee(__('admin.plan_lock.ask'))
+        ->assertDontSee(__('dash.st_upgrade'));
+    $this->actingAs(dashMember(['catalog.view', 'forms.view', 'billing.manage']))->get('http://a.test/admin')
+        ->assertOk()
+        ->assertSee(__('dash.m_prod_lock_up'))
+        ->assertSee(__('dash.st_upgrade'))
+        ->assertDontSee(__('admin.plan_lock.ask'));
 });
 
 it('reads all four figure cards in one statement', function (): void {
