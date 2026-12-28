@@ -417,6 +417,19 @@ it('lights no menu entry on the member\'s own account page, which belongs to no 
     expect($settings?->getAttribute('aria-current'))->toBe('page');
 });
 
+it('lights «Cài đặt» on the page that makes a further website, which opens from there, and names the page in the trail', function (): void {
+    app()->setLocale('vi');
+    $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
+
+    $html = (string) $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://anvinh.platform.test/admin/websites/new')->assertOk()->getContent();
+    $page = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $marked = $page->querySelectorAll('#admin-sidebar nav a[aria-current]');
+
+    expect($marked)->toHaveCount(1)
+        ->and($marked->item(0)?->getAttribute('aria-label'))->toBe(__('admin.settings'))
+        ->and(trim((string) $page->querySelector('nav[aria-label="'.__('admin.breadcrumb').'"] [aria-current="page"]')?->textContent))->toBe('Tạo website mới');
+});
+
 it('draws the open group on the server as Alpine will, so the sidebar does not move when Alpine starts', function (): void {
     $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
 

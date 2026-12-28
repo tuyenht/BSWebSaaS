@@ -152,7 +152,8 @@ final class AdminNav
      * The page's trail under ⌂, read from the menu the sidebar already built (no query of its
      * own): the active entry, then its active child, the entry linking to its list when that is
      * not the page itself. A page outside the menu, the member's account among them, is named
-     * by its title; so is a category's band editor, which leads with its own way back.
+     * by its title; so are a category's band editor, which leads with its own way back, and the page that
+     * makes a further website, whose entry («Cài đặt») does not name it.
      *
      * @param  iterable<NavItem>  $items
      * @return list<array{label: string, url: ?string}>
@@ -164,7 +165,7 @@ final class AdminNav
             return [];
         }
 
-        if (! $request->routeIs('admin.account', 'platform.account', 'admin.taxonomies.band')) {
+        if (! $request->routeIs('admin.account', 'platform.account', 'admin.taxonomies.band', 'admin.websites.new')) {
             foreach ($items as $item) {
                 if (! $item->active) {
                     continue;
@@ -425,7 +426,8 @@ final class AdminNav
                 url: $url,
                 icon: 'ri-settings-4',
                 // The member's own account page (opened from the user-name menu) belongs to no menu entry.
-                active: $request->routeIs('admin.settings*', 'admin.billing.*'),
+                // «Tạo website mới» opens from «Gói & mức dùng», a section of these settings.
+                active: $request->routeIs('admin.settings*', 'admin.billing.*', 'admin.websites.new'),
                 isPage: Str::before($url, '#') === $request->url(),
             );
         }
