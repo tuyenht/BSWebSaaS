@@ -35,7 +35,7 @@
             'short' => __('admin.ai_form.short'),
             'tip' => __('admin.ai_form.tip'),
             'done' => __('admin.ai_form.done'),
-            'locked' => __('media.drw.ai_lock_toast'),
+            'locked' => __($d['ai']['offer'] ? 'media.drw.ai_lock_toast' : 'form_builder.ai.lock_toast_ask'),
             'close' => __('admin.close'),
         ],
     ];

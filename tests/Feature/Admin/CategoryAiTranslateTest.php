@@ -390,7 +390,9 @@ it('draws the lock on a plan without AI words, or nothing where upgrades are not
     $was = app(UpgradeInvitation::class)->isOn();
     caiIn(['en'], function (): void {
         app(UpgradeInvitation::class)->set(true);
-        $page = caiPage($this->editor)->assertSeeHtml('data-ai-locked')->assertSee(__('media.drw.ai_lock_note'))->assertDontSeeHtml('data-ai-translate')->assertDontSeeHtml('data-ai-quota');
+        $page = caiPage($this->editor)->assertSeeHtml('data-ai-locked')->assertSee(__('media.drw.ai_lock_note'))->assertDontSeeHtml('data-ai-translate')->assertDontSeeHtml('data-ai-quota')
+            // an editor of categories does not handle the payments: whom to ask, and no button
+            ->assertSeeHtml('data-plan-lock-ask')->assertSee(__('admin.pu.ask_billing'))->assertDontSeeHtml('data-plan-lock-cta')->assertDontSee(__('admin.plan_lock.cta'));
         expect(caiCall($page, 'aiFill', caiItem($this->category->ulid), 'en')['message'])->toBe(__('catalog.ai.locked'));
         app(UpgradeInvitation::class)->set(false);
         caiPage($this->editor)->assertDontSeeHtml('data-ai-locked')->assertDontSeeHtml('data-ai-translate');

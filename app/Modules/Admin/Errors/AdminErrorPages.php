@@ -62,7 +62,7 @@ use Throwable;
  * already (menu, roles of this site), on "Phiên đã hết hạn" the site's zone and day format, and on a paused
  * website why it was paused and, for its customer's owner, how many websites their plan allows, in the
  * request's own tenant transaction; on a section outside the plan, the platform's upgrade switch and,
- * for a member who may not see the plan, the roles of this site that may (PlanOffer). With no site (the
+ * for a member who may not take a higher plan, the roles of this site that may (PlanOffer). With no site (the
  * platform host, maintenance before any middleware, a 419 before the site is resolved) it reads no
  * tenant table: everything comes from config, the session and the platform's own name and support
  * channels (PlatformBrand, which leaves the database alone for a 503 or a database fault).
@@ -262,8 +262,10 @@ final class AdminErrorPages
      * A paused free-trial website that stayed paused for this member (design board 02 «Tổng quan», the
      * «Tạm dừng» states), as a card in the admin frame: what holds it, what to do next, and the support
      * desk. That nobody opened its admin for so many days is said only when its pause on record says so.
-     * «Xem gói nâng cấp» as on the trial card: only while the platform invites upgrades and there is a
-     * mailbox to ask; otherwise the line names the support desk, never a plan nobody offers.
+     * «Xem gói nâng cấp» as on the trial card: only while the platform invites upgrades, to the customer's
+     * owner or a member who may take one (UpgradeInvitation::mayTake()), and with a mailbox to ask; any other
+     * admin reads whom to ask.
+     * With no invitation the line names the support desk, never a plan nobody offers.
      *
      * @return array<string, mixed>
      */
@@ -296,11 +298,17 @@ final class AdminErrorPages
         }
 
         $mailto = SupportChannels::all()['mailto'];
-        $upgrade = $mailto !== '' && self::invitesUpgrades() ? $mailto : null;
+        $invited = self::invitedToUpgrade($refusal !== PausedRefusal::Admin);
+        $upgrade = $mailto !== '' && $invited === true ? $mailto : null;
+        $next = match (true) {
+            $upgrade !== null => 'errors.paused.plan',
+            $invited === false => 'errors.paused.plan_ask_billing',
+            default => 'errors.paused.plan_ask',
+        };
 
         return self::page('paused-trial', __('errors.paused.title'), $line, [
             'icon' => 'ri-zzz', 'inShell' => true,
-            'card' => ['next' => __($upgrade !== null ? 'errors.paused.plan' : 'errors.paused.plan_ask'), 'upgrade' => $upgrade] + $card,
+            'card' => ['next' => __($next), 'upgrade' => $upgrade] + $card,
         ]);
     }
 
@@ -338,15 +346,19 @@ final class AdminErrorPages
         }
     }
 
-    /** Whether the platform invites upgrades, read in a savepoint: when it cannot be read, no plan is offered. */
-    private static function invitesUpgrades(): bool
+    /**
+     * While the platform invites upgrades, whether this member may take one ($customer: the customer's owner, whose
+     * account pays, whatever their role here); null while it invites none. Read in a savepoint: when it cannot be
+     * read, no plan is offered.
+     */
+    private static function invitedToUpgrade(bool $customer): ?bool
     {
         try {
-            return DB::transaction(static fn (): bool => app(UpgradeInvitation::class)->isOn());
+            return DB::transaction(static fn (): ?bool => app(UpgradeInvitation::class)->isOn() ? $customer || UpgradeInvitation::mayTake() : null);
         } catch (QueryException $e) {
             report($e);
 
-            return false;
+            return null;
         }
     }
 

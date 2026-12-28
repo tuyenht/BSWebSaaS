@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Gate;
 
@@ -28,12 +29,28 @@ final readonly class UpgradeInvitation
     }
 
     /**
-     * Whether a lock asks this member to take a higher plan: the platform invites to one, and the member may see
-     * the plan (`settings.manage`, as PlanOffer). Anyone else reads only what the plan lacks.
+     * Whether this member may take a higher plan for the website: only who handles its payments
+     * (CustomerBillingPolicy, `billing.manage`). Every offer of a plan asks this, whatever else it asks; anyone
+     * else is shown no button, and reads whom to ask where the lock invites.
      */
+    public static function mayTake(): bool
+    {
+        return Gate::allows('view', CustomerBilling::class);
+    }
+
+    /** Whether a lock asks this member to take a higher plan: the platform invites to one, and the member may take it. */
     public function asksMember(): bool
     {
-        return $this->isOn() && Gate::allows('settings.manage');
+        return $this->isOn() && self::mayTake();
+    }
+
+    /**
+     * Whom to ask for a higher plan, for a member the lock does not ask to take one ($offer: asksMember(), asked
+     * once by the screen); null while the platform invites to none.
+     */
+    public function askLine(bool $offer): ?string
+    {
+        return ! $offer && $this->isOn() ? Cast::string(__('admin.plan_lock.ask')) : null;
     }
 
     /**

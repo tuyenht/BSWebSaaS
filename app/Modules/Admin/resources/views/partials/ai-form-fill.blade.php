@@ -11,7 +11,7 @@
     <div id="{{ $id }}-lock" role="note" class="flex basis-full flex-wrap items-center gap-2 rounded-md border border-border bg-surface-muted px-3 py-2 text-small leading-normal text-text">
         <x-bs-admin::icon name="ri-translate-2" :class="$glyph.' text-text-muted'" />
         <span class="min-w-0 flex-[1_1_12.5rem]">{{ $lockNote }}</span>
-        <x-bs-admin::plan-lock icon="ri-vip-crown" />
+        <x-bs-admin::plan-lock icon="ri-vip-crown" :offer="$bar['offer']" :ask="__('admin.pu.ask_billing')" />
     </div>
 @else
     <div class="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">

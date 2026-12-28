@@ -279,26 +279,30 @@ it('shows nothing to a member whose only near-full meter is hidden', function ()
     expect(dtrCard(dtrMember(['entries.view'])))->toBe('');
 });
 
-it('offers the plans to whoever runs the settings only while the platform invites upgrades, and tells others to ask the owner', function (): void {
+it('offers the plans to who handles the payments only while the platform invites upgrades, and tells others whom to ask', function (): void {
     dtrPlan();
     dtrRows(Entry::class, 8);
-    $owner = dtrMember(['settings.manage', 'entries.view']);
+    $owner = dtrMember(['settings.manage', 'billing.manage', 'entries.view']);
+    $admin = dtrMember(['settings.manage', 'entries.view']);
     $editor = dtrMember(['entries.view']);
 
     expect(dtrCard($owner))->not->toContain('data-plan-lock-cta')->not->toContain(__('dash.tr_ask'))
+        ->and(dtrCard($admin))->toContain(__('dash.tr_text_near_own'))->not->toContain('data-plan-lock-cta')->not->toContain(__('dash.tr_ask'))
         ->and(dtrCard($editor))->toContain(__('dash.tr_ask'))->not->toContain('data-plan-lock-cta');
 
     app(UpgradeInvitation::class)->set(true);
 
     expect(dtrCard($owner))->toContain('data-plan-lock-cta')->toContain(__('admin.plan_lock.cta'))
         ->toContain('mailto:hotro@example.test')->not->toContain(__('dash.tr_ask'))
+        // running the settings is not enough: a plan is offered only to who may pay for it
+        ->and(dtrCard($admin))->toContain(__('dash.tr_ask'))->not->toContain('data-plan-lock-cta')->not->toContain('mailto:')
         ->and(dtrCard($editor))->toContain(__('dash.tr_ask'))->not->toContain('data-plan-lock-cta');
 });
 
-it('says nothing of an upgrade to whoever runs the settings when none can be asked for', function (bool $invites, string $mailbox): void {
+it('says nothing of an upgrade to who handles the payments when none can be asked for', function (bool $invites, string $mailbox): void {
     dtrPlan();
     dtrRows(Entry::class, 8);
-    $owner = dtrMember(['settings.manage', 'entries.view']);
+    $owner = dtrMember(['settings.manage', 'billing.manage', 'entries.view']);
     app(UpgradeInvitation::class)->set($invites);
     // a blank mailbox falls back to the platform's sender address
     config(['support.mailbox' => $mailbox, 'mail.from.address' => '']);
