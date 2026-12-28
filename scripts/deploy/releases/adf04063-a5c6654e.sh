@@ -8,7 +8,7 @@
 #   Between the change of the files in step 5 and the reload in step 7, about a minute here because the PHP packages change too,
 #   a worker of the old code may read a class or a view of the new one for the first time: a page or an action of the admin
 #   screens or a background job may then answer with an error; in the last second or two before the reload any page may. At the
-#   reload itself pages wait for about two seconds, at most about eight, and work that still needs more than about five seconds may
+#   reload itself pages wait for about two seconds, in some cases eight or more, and work that still needs more than about five seconds may
 #   be cut off (measured on a private copy of the server). Should the server not take that order, its container starts again and the website is
 #   away for a few seconds. Done again when step 7 has ended, it works.
 #   The scheduler goes on until step 7: a scheduled command that starts while step 5 puts the packages in place may fail, and runs
@@ -214,7 +214,7 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
         note "Bản này không đổi gì trong cơ sở dữ liệu: không bảng mới, không sửa, không xoá"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng một phút, vì lần này đổi cả thư viện): ai mở một màn quản trị, lưu bài hay làm việc khác trong trang quản trị có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại, trang nào cũng có thể lỗi; đúng lúc nạp lại, trang chờ chừng hai giây (lâu nhất chừng tám giây), việc nào còn cần quá khoảng năm giây nữa có thể bị cắt (nếu máy chủ không nhận lệnh nạp lại thì nó tự khởi động lại, website ngắt vài giây). Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng một phút, vì lần này đổi cả thư viện): ai mở một màn quản trị, lưu bài hay làm việc khác trong trang quản trị có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại, trang nào cũng có thể lỗi; đúng lúc nạp lại, trang chờ chừng hai giây (có lúc tám giây hoặc hơn), việc nào còn cần quá khoảng năm giây nữa có thể bị cắt (nếu máy chủ không nhận lệnh nạp lại thì nó tự khởi động lại, website ngắt vài giây). Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
         note "!! Đừng bắt đầu từ phút 55 tới phút 59 của mỗi giờ: việc hẹn giờ bắt đầu đúng lúc đang thay thư viện có thể lỗi, tới lần hẹn sau mới chạy lại"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
