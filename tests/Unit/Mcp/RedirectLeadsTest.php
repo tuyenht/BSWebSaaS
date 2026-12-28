@@ -49,6 +49,8 @@ it('takes a visitor of the old address to the new one, however the two are writt
     ['/old', '/en/about', '/old /en/about'],
     ['/old', 'a.test/en/about', '/old /en/about'],
     ['/en/old', '/en/about', '/en/old /en/about'],
+    ['cu.example/index.php/old', '/moi', '/old /moi'],
+    ['/index.php/en/old', '/en/about', '/en/old /en/about'],
     ['/en/old', '/vi/en/about', '/en/old /en/about'],
     ['/en/old', 'a.test/en/about', '/en/old /en/about'],
     ['vi/en/old', '/en/about', '/en/old /en/about'],

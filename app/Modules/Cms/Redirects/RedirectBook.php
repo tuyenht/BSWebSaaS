@@ -534,7 +534,8 @@ final class RedirectBook
 
     /**
      * What a person typed or pasted, as a path of this site in the row's language: spaces trimmed
-     * (inner ones become "-"), the site's own scheme and host taken off, a leading "/" added, the
+     * (inner ones become "-"), the site's own scheme and host taken off, a leading "/" added, "/index.php"
+     * in front of a page taken off (an old website's address: the server leaves it out before it asks), the
      * language's own code in front taken off (the default language's too: the storefront looks an
      * address up without it), non-ASCII letters percent-encoded.
      * Null for an address on another website.
@@ -562,13 +563,19 @@ final class RedirectBook
             return $this->sitePath('//'.$value, $locale, $hosts);
         }
 
-        $value = RedirectRules::withoutCode('/'.ltrim($value, '/'), $locale, every: $locale === $this->locales->default());
+        $value = RedirectRules::withoutCode(self::withoutEntryFile('/'.ltrim($value, '/')), $locale, every: $locale === $this->locales->default());
         // a browser resolves "." and ".." before it asks, so such an address would never be looked up as stored
         if (preg_match('~\A[^?#]*/(?:\.|%2e){1,2}(?:[/?#]|\z)~i', $value) === 1) {
             return null;
         }
 
         return RedirectRules::encoded($value);
+    }
+
+    /** "/index.php/bai-cu" is "/bai-cu"; "/index.php" alone names no page and stays as it is. */
+    private static function withoutEntryFile(string $path): string
+    {
+        return '/'.ltrim((string) preg_replace('~\A(?:/+index(?:\.|%2e)php(?=/+[^/?#]))+~i', '', $path), '/');
     }
 
     /** @param  list<string>  $hosts */

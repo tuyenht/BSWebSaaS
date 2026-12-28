@@ -200,6 +200,10 @@ export const pageFacts = (h, url) => {
     };
 };
 
+// A server opens every page again behind the name of the PHP file it starts. `path` is a page of the site.
+const ENTRY_FILES = ['index.php', 'index%2Ephp', 'frankenphp-worker.php', 'frankenphp-worker%2Ephp'];
+export const entryFilePaths = (path) => ENTRY_FILES.flatMap((file) => [`/${file}`, ...(path && path !== '/' ? [`/${file}${path}`] : [])]);
+
 // ---- The audit itself (runs only when this file is started directly) ----
 
 const NODE_ONLY = new Set(['@type', '@id', 'name', 'url']);
@@ -447,6 +451,19 @@ const main = async () => {
     } catch (e) {
         robotsInfo.unknownUrlError = e.message;
     }
+
+    // One page, one address: none of these may show a page (a redirect to the page's own address, or 404, is right).
+    const twice = [];
+    for (const path of entryFilePaths((ok.find((p) => p.url !== '/') || {}).url)) {
+        try {
+            if ((await get(origin + path)).status === 200) {
+                twice.push(path);
+            }
+        } catch (e) {
+            warnings.push({ rule: 'an address behind the server\'s PHP file could not be fetched', pages: 1, sample: [`${path}: ${e.message}`] });
+        }
+    }
+    site(failures, 'a page opens a second time behind the server\'s PHP file (must be a 301 to its own address)', twice);
 
     const types = {};
     for (const p of ok) {
