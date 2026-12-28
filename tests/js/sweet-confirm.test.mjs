@@ -33,6 +33,7 @@ globalThis.ResizeObserver = class {
 };
 dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 const { default: Swal } = await import('sweetalert2');
+await import('../../resources/js/admin-opener.js'); // window.bsOpener / bsFocusBack, as app.js loads it
 await import('../../resources/js/sweet-confirm.js');
 await import('../../resources/js/sweet-toast.js');
 
@@ -69,6 +70,17 @@ test('cancelled: answered as well', async () => {
     const { answer } = await ask();
     Swal.clickCancel();
     assert.equal(await answered(answer), false);
+});
+
+test('a button turned off while its request ran still gets the focus back', async () => {
+    const button = document.getElementById('open');
+    button.focus();
+    button.blur(); // as the browser does to a button turned off: the question opens with the focus on the page
+    const answer = window.bsConfirm({ text: 'Chuyển?', closed: true });
+    await until(() => Swal.getPopup()?.textContent.includes('Chuyển?'));
+    Swal.clickCancel();
+    assert.equal(await answered(answer), false);
+    assert.equal(document.activeElement, button);
 });
 
 test('a toast right after «OK» does not swallow the answer', async () => {
@@ -176,7 +188,7 @@ test('a toast that grows lifts the screen\'s own message with it, until it is cl
     assert.equal(sizes.size, 0);
 });
 
-test('leaving the page: no toast is left in the page kept for Back, also one already closing; a dialog stays', async () => {
+test('leaving the page: no toast is left in the page kept for Back, also one already closing', async () => {
     const kept = () => {
         document.dispatchEvent(new window.CustomEvent('livewire:navigating'));
 
@@ -198,10 +210,48 @@ test('leaving the page: no toast is left in the page kept for Back, also one alr
         await wait(20);
         assert.equal(sizes.size, 0);
     }
+});
+
+test('leaving the page: no question is left in the page kept for Back, and it is answered as not confirmed', async () => {
+    const kept = () => {
+        document.dispatchEvent(new window.CustomEvent('livewire:navigating'));
+
+        return document.documentElement.cloneNode(false).outerHTML + document.body.outerHTML;
+    };
+    for (const closed of [false, true]) {
+        document.getElementById('open').focus();
+        const answer = window.bsConfirm({ text: 'Bỏ vào Thùng rác?', closed });
+        await until(() => Swal.getPopup()?.textContent.includes('Bỏ vào Thùng rác?'));
+        const confirm = Swal.getConfirmButton();
+        document.activeElement.blur();
+        assert.doesNotMatch(kept(), /swal2-|Bỏ vào Thùng rác|aria-hidden="true"/);
+        confirm.click();
+        assert.equal(await answered(answer), false);
+        await wait(30);
+        assert.notEqual(document.activeElement.id, 'open', 'nothing is focused on a page being left');
+    }
+});
+
+test('leaving the page: a question already on its way out goes too, with the answer it had', async () => {
     const { answer } = await ask();
-    assert.match(kept(), /Xuất bản\?/);
+    const seen = globalThis.getComputedStyle;
+    // a browser plays the closing animation, so the question is still in the page after the press
+    globalThis.getComputedStyle = dom.window.getComputedStyle = () => ({ getPropertyValue: () => '1' });
     Swal.clickCancel();
+    globalThis.getComputedStyle = dom.window.getComputedStyle = seen;
+    assert.ok(document.querySelector('.swal2-container'));
+    document.dispatchEvent(new window.CustomEvent('livewire:navigating'));
+    assert.equal(document.querySelector('.swal2-container'), null);
+    assert.doesNotMatch(document.body.className + document.documentElement.className, /swal2-/);
     assert.equal(await answered(answer), false);
+});
+
+test('a page left while the library loads is not asked its question on the next one', async () => {
+    const own = document.body;
+    const answer = window.bsConfirm({ text: 'Của trang cũ?' });
+    document.documentElement.replaceChild(own.cloneNode(true), own);
+    assert.equal(await answered(answer), false);
+    assert.equal(document.querySelector('.swal2-container'), null);
 });
 
 test('the box takes the colours of the colour scheme, outside any layer so that they win over SweetAlert2\'s own', () => {
