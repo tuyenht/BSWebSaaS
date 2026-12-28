@@ -213,6 +213,27 @@ export const staysBehindFile = (status, location, url) => {
     return path === '' || /^\/+(index|frankenphp-worker)\.php(\/|$)/.test(path);
 };
 
+// How many members a list page names in its JSON-LD (a CollectionPage's ItemList); null when it is no list page.
+export const listedItems = (html) => {
+    let items = null;
+    for (const m of all(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, html)) {
+        if (!/type\s*=\s*["']?application\/ld\+json/i.test(m[1])) {
+            continue;
+        }
+        try {
+            const d = JSON.parse(m[2]);
+            for (const n of Array.isArray(d) ? d : d['@graph'] || [d]) {
+                if (n['@type'] === 'CollectionPage') {
+                    items = (items || 0) + ((n.mainEntity || {}).itemListElement || []).length;
+                }
+            }
+        } catch {
+            // a broken block is a failure of its own
+        }
+    }
+    return items;
+};
+
 // ---- The audit itself (runs only when this file is started directly) ----
 
 const NODE_ONLY = new Set(['@type', '@id', 'name', 'url']);
@@ -334,6 +355,7 @@ const main = async () => {
             imgNoSize: tags(h, 'img').filter((t) => !('width' in t && 'height' in t)).length,
             ld,
             ldBroken,
+            list: listedItems(h) !== null,
             noindex: /noindex/i.test(robots),
             etag: r.headers.has('etag') || r.headers.has('last-modified'),
         });
@@ -474,6 +496,21 @@ const main = async () => {
         }
     }
     site(failures, 'a page opens a second time behind the server\'s PHP file (must be a 301 to its own address)', twice);
+
+    // A list ends: a page number far past its last item is a missing page, never an empty one.
+    const LISTS = 20;
+    const endless = [];
+    for (const p of ok.filter((page) => page.list).slice(0, LISTS)) {
+        try {
+            const r = await get(`${origin}${p.url}?page=50`);
+            if (r.status === 200 && listedItems(r.body) === 0) {
+                endless.push(`${p.url}?page=50`);
+            }
+        } catch (e) {
+            warnings.push({ rule: 'a list\'s last page could not be fetched', pages: 1, sample: [`${p.url}: ${e.message}`] });
+        }
+    }
+    site(failures, 'a list page past the last item answers 200 with nothing on it (must be 404)', endless);
 
     const types = {};
     for (const p of ok) {

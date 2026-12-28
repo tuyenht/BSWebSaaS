@@ -2,7 +2,7 @@
 // `node --test tests/js/seo-audit.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { entryFilePaths, staysBehindFile, firstImageLazy, hreflangIssues, mixedContent, pageFacts, placeholderHits, sitemapIssues, validHreflang } from '../../scripts/storefront/seo-audit.mjs';
+import { entryFilePaths, listedItems, staysBehindFile, firstImageLazy, hreflangIssues, mixedContent, pageFacts, placeholderHits, sitemapIssues, validHreflang } from '../../scripts/storefront/seo-audit.mjs';
 
 const page = (url, alternates, canonical = url) => ({ url, canonical, alternates: alternates.map(([lang, href]) => ({ lang, href })) });
 const A = 'https://x.test/';
@@ -129,4 +129,16 @@ test('an address behind the server\'s file may lead to the page or be missing, n
     for (const [status, location] of [[200, null], [500, null], [503, null], [301, '/index%2Ephp/do-ga'], [301, '/index.php'], [301, '/%69ndex.php/giam-50%'], [302, 'https://x.test/frankenphp-worker.php/do-ga'], [301, null]]) {
         assert.equal(staysBehindFile(status, location, at), true, `${status} ${location}`);
     }
+});
+
+test('a list page names its members; one with none counts 0, any other page is no list', () => {
+    const page = (graph) => `<head><script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': graph })}</script></head>`;
+    const items = [{ '@type': 'ListItem', position: 1, name: 'A', url: 'https://x.test/a' }, { '@type': 'ListItem', position: 2, name: 'B', url: 'https://x.test/b' }];
+    const crumbs = { '@type': 'BreadcrumbList', itemListElement: items };
+
+    assert.equal(listedItems(page([crumbs, { '@type': 'CollectionPage', mainEntity: { '@type': 'ItemList', itemListElement: items } }])), 2);
+    assert.equal(listedItems(page([crumbs, { '@type': 'CollectionPage' }])), 0);
+    assert.equal(listedItems(page([crumbs, { '@type': 'WebPage' }])), null);
+    assert.equal(listedItems('<script type="application/ld+json">{broken</script>'), null);
+    assert.equal(listedItems('<p>no data</p>'), null);
 });

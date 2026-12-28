@@ -659,6 +659,10 @@ final readonly class StorefrontController
      * and `noindex,follow` on keyset pages (the sitemap lists every item). Every page of the list names
      * where its view is counted (sf-view.js → RecordPageView); a search's results do not.
      *
+     * A numbered page past the last row is a missing page (404), or every short list would open under
+     * some fifty more addresses with nothing on them. The first page of an empty list stays open: it is
+     * where the rows will appear.
+     *
      * @param  array{page: int, after: string|null}  $position
      * @param  list<array{title: string, url: string}>  $titles
      * @param  array<string, mixed>  $extra
@@ -673,6 +677,7 @@ final readonly class StorefrontController
         $canonical = $base;
         $listSearch = is_array($extra['listSearch'] ?? null) ? $extra['listSearch'] : [];
         $searching = ($listSearch['on'] ?? false) === true;
+        abort_if(! $searching && $position['after'] === null && $position['page'] > 1 && $lastUlid === null, 404);
         if ($searching) {
             // a search's results are not a page of their own: the plain list is the one indexed
             $extra['robots'] = 'noindex,follow';
