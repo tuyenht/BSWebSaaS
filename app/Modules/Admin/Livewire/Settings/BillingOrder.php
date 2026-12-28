@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Settings;
 
 use App\Modules\Admin\Support\Billing\OrderText;
 use App\Modules\Billing\Support\BankName;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Identity\Models\User;
@@ -68,7 +69,7 @@ final class BillingOrder extends Component
      *
      * @param  array{standing: OrderStanding, late_until: CarbonImmutable|null}  $order
      * @param  array{transfer: array{to: TransferInstructions, qr_text: string, qr_svg: string}|null}|null  $pay
-     * @return array{standing: string, chip: 'open'|'paid'|'expired'|'cancelled', lateUntil: CarbonImmutable|null, pays: bool, transfer: list<array{key: string, value: string, copy: string, mono: bool}>, qr: string|null}
+     * @return array{standing: string, chip: 'open'|'paid'|'expired'|'cancelled', lateUntil: CarbonImmutable|null, ordering: bool, pays: bool, transfer: list<array{key: string, value: string, copy: string, mono: bool}>, qr: string|null}
      */
     private static function standing(array $order, ?array $pay): array
     {
@@ -82,6 +83,8 @@ final class BillingOrder extends Component
             'standing' => $standing->value,
             'chip' => OrderText::state($standing),
             'lateUntil' => $order['late_until'],
+            // a new order is spoken of only while customers may place one
+            'ordering' => in_array($standing, [OrderStanding::Late, OrderStanding::Checking], true) && CheckoutSwitch::enabled(),
             'pays' => $pays,
             'transfer' => $to === null ? [] : [
                 ['key' => 'bank', 'value' => BankName::of($to->bankBin) ?? $to->bankBin, 'copy' => BankName::of($to->bankBin) ?? $to->bankBin, 'mono' => false],

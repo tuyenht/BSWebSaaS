@@ -34,7 +34,7 @@
                             <span>{{ __('admin.bl.order') }} <span class="font-mono">{{ $order['code'] }}</span></span>
                             <x-bs-admin::badge soft pill :color="$tones[$chip]">{{ __('admin.bl.state.'.$chip) }}</x-bs-admin::badge>
                         </h2>
-                        <p class="m-0 mt-1 text-small text-text-muted [overflow-wrap:anywhere]">{{ OrderText::subject($order) }} · {{ __('admin.bl.made', ['date' => OrderText::day($order['created_at'])]) }}@if ($pays) · <b class="font-semibold">{{ __('admin.bl.due', ['date' => $due]) }}</b>@endif</p>
+                        <p class="m-0 mt-1 text-small text-text-muted [overflow-wrap:anywhere]">{{ OrderText::subject($order) }} · {{ __('admin.bl.made', ['date' => OrderText::day($order['created_at'])]) }}@if ($pays) · <b class="font-semibold">{{ OrderText::due($order) }}</b>@endif</p>
                     </div>
                     <x-bs-admin::button :href="route('admin.billing.index')" variant="outline" color="secondary">
                         <x-bs-admin::icon name="ri-arrow-left" class="size-ic shrink-0" /> {{ __('admin.bl.back') }}
@@ -48,10 +48,10 @@
                                 <x-bs-admin::alert color="warning" icon="ri-alarm-warning" role="status"><b>{{ __('admin.bl.today', ['date' => $due]) }}</b> {{ __('admin.bl.today_text', ['time' => OrderText::time($order['expires_at'])]) }}</x-bs-admin::alert>
                                 @break
                             @case ('late')
-                                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ OrderText::late($lateUntil, $order['again_after'] === null, $order['again_after']) }}</x-bs-admin::alert>
+                                <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ OrderText::late($lateUntil, $ordering && $order['again_after'] === null, $ordering ? $order['again_after'] : null) }}</x-bs-admin::alert>
                                 @break
                             @case ('checking')
-                                <x-bs-admin::alert color="info" icon="ri-search-eye" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ OrderText::checking($lateUntil, $order['again_after']) }}</x-bs-admin::alert>
+                                <x-bs-admin::alert color="info" icon="ri-search-eye" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b> {{ OrderText::checking($lateUntil, $ordering ? $order['again_after'] : null) }}</x-bs-admin::alert>
                                 @break
                             @case ('late_open')
                                 <x-bs-admin::alert color="warning" icon="ri-time" role="status"><b>{{ __('admin.bl.late', ['date' => $due]) }}</b></x-bs-admin::alert>

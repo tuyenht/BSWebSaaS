@@ -9,6 +9,7 @@ use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Exceptions\BillingAccountRefused;
 use App\Modules\Billing\Jobs\SaveCustomerBuyer;
 use App\Modules\Billing\Support\BuyerSave;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\OrderStanding;
 use App\Modules\Billing\Support\TransferAccount;
@@ -273,6 +274,7 @@ it('has the state of an order in the place of the transfer once it no longer wai
 ]);
 
 it('tells until when a late transfer for a first plan still counts, without the account', function (): void {
+    cbsSwitchOn();
     TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
     $owner = cbsOwner();
     $due = CarbonImmutable::now('Asia/Ho_Chi_Minh')->addDays(7)->utc();
@@ -297,6 +299,7 @@ it('tells until when a late transfer for a first plan still counts, without the 
 });
 
 it('tells the hour late money ends where the last days of a first plan begin during that day, then that it is checked', function (): void {
+    cbsSwitchOn();
     TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
     $owner = cbsOwner();
     $plan = cbsPlan();
@@ -323,6 +326,37 @@ it('tells the hour late money ends where the last days of a first plan begin dur
     Carbon::setTestNow($given->addDays(3)->addSecond());
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
 });
+
+it('tells the hour a last order is due wherever its due day is told, and no new order while customers may place none', function (int $hours): void {
+    cbsSwitchOn();
+    TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
+    $owner = cbsOwner();
+    $plan = cbsPlan();
+    // at noon: an hour before is the same day
+    $made = CarbonImmutable::now('Asia/Ho_Chi_Minh')->subDay()->setTime(12, 0)->utc();
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($plan, $made): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('subscriptions')->where('id', $plan)->update(['created_at' => $made]);
+    });
+    $given = $made->addDays(25);
+    // ordered again two days before its plan stops taking money
+    $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan, 'expires_at' => $given->addHours($hours)], plan: true);
+    $due = $hours > 0 ? $given : $given->addHours($hours);
+    $at = OrderText::time($due).' ngày '.OrderText::day($due);
+
+    Carbon::setTestNow($given->subDays(2));
+    expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="waiting"')->toContain('hạn trả '.$at);
+    $row = app(Tenancy::class)->enter(1, fn (): array => app(CustomerBilling::class)->orders($owner)['rows'][0]);
+    expect(OrderText::date($row))->toBe('Hạn '.$at);
+
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+    if ($hours < 0) {
+        Carbon::setTestNow($given->subMinutes(30));
+        expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="late"')->toContain('đừng chuyển cho đơn này nữa')->not->toContain('đơn mới');
+    }
+    Carbon::setTestNow($given->addSecond());
+    expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="checking"')->toContain('sẽ báo cho bạn.')->not->toContain('đặt được đơn mới');
+})->with(['its plan stops first' => 120, 'its plan stops later that day' => -1]);
 
 it('shows no account for a first plan\'s order once its plan runs already', function (): void {
     TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();

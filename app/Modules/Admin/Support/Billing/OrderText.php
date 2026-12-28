@@ -46,6 +46,31 @@ final class OrderText
     }
 
     /**
+     * Whether money sent late on the day an order is due may not count: the late days are over before that day is, as
+     * where the last days of a first plan, kept for staff to confirm, begin during it, or an order for a plan change has
+     * none. Its due date is then told with the hour wherever it is told.
+     */
+    public static function endsAtHour(CarbonImmutable $expiresAt, ?CarbonImmutable $lateUntil): bool
+    {
+        return $lateUntil !== null && $lateUntil->lessThan($expiresAt->setTimezone(SiteTime::DEFAULT_ZONE)->endOfDay());
+    }
+
+    /**
+     * When an order still to be paid is due, with the hour when its late days end before that day does.
+     *
+     * @param  array{expires_at: CarbonImmutable, late_until: CarbonImmutable|null, ...}  $order
+     */
+    public static function due(array $order): string
+    {
+        return self::dueIn('admin.bl.due', $order['expires_at'], $order['late_until']);
+    }
+
+    private static function dueIn(string $key, CarbonImmutable $expiresAt, ?CarbonImmutable $lateUntil): string
+    {
+        return Cast::string(__($key.(self::endsAtHour($expiresAt, $lateUntil) ? '_hour' : ''), ['time' => self::time($expiresAt), 'date' => self::day($expiresAt)]));
+    }
+
+    /**
      * That an order takes only money sent already, until $lateUntil: whoever sent none is led to a new order while one is
      * taken ($orders), and else told not to pay this one and, with $againAfter, after which day a new one is taken.
      */
@@ -114,16 +139,18 @@ final class OrderText
      * The date that goes with that state; null for a cancelled order whose day is not kept, and for one that ended
      * before its time to pay did.
      *
-     * @param  array{standing: OrderStanding, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, cancelled_at: CarbonImmutable|null}  $order
+     * @param  array{standing: OrderStanding, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, cancelled_at: CarbonImmutable|null, late_until: CarbonImmutable|null, ...}  $order
      */
     public static function date(array $order): ?string
     {
         $state = self::state($order['standing']);
+        if ($state === 'open') {
+            return self::dueIn('admin.bl.date.open', $order['expires_at'], $order['late_until']);
+        }
         $at = match ($state) {
             'paid' => $order['paid_at'],
             'cancelled' => $order['cancelled_at'],
-            'expired' => $order['expires_at']->isPast() ? $order['expires_at'] : null,
-            default => $order['expires_at'],
+            default => $order['expires_at']->isPast() ? $order['expires_at'] : null,
         };
 
         return $at === null ? null : Cast::string(__('admin.bl.date.'.$state, ['date' => self::day($at)]));

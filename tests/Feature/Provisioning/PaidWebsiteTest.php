@@ -945,16 +945,16 @@ describe('an unpaid website', function (): void {
         expect(pwSite()?->status)->toBe('active');
     });
 
-    it('holds a free trial at another address while its money is being checked, and none at its own', function (string $made): void {
+    it('holds a free trial at another address while its money is being checked, and none at its own', function (string $made, string $status): void {
         $order = pwPausedOrder($this->owner);
-        pwPlanMade('expired', ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, $made);
+        pwPlanMade($status, ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, $made);
         Cache::flush();
 
         expect(pwRefusal($this->owner, [...PW_TRIAL, 'hostname' => 'mot-dia-chi-khac.platform.test']))->toBe(PaidWebsiteRefused::LAST_DAYS)
             // a trial orders nothing: what refuses it here is the trial's own rule
             ->and([null, PaidWebsiteRefused::LAST_DAYS, PaidWebsiteRefused::WAITING])->not->toContain(pwRefusal($this->owner, PW_TRIAL))
-            ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$order => 'expired']);
-    })->with(['in its last days' => '1 hour', 'the pass that gives it up late' => '3 days 5 hours']);
+            ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$order => $status]);
+    })->with(['in its last days' => '1 hour', 'the pass that gives it up late' => '3 days 5 hours'])->with(['expired', 'open']);
 
     it('orders nothing for a website staff stopped after the press', function (string $status): void {
         pwPausedOrder($this->owner);
