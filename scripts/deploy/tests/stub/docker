@@ -121,7 +121,12 @@ case "$1" in
     inspect) # a container a stop has reached: "true" while it still goes down, then "false"
         n=${*: -1}
         [ ! -e "$FAKE/fail-inspect-$n" ] || exit 1
-        if [ ! -e "$FAKE/down-$n" ]; then echo true; elif take "$FAKE/slow-stop-$n"; then echo true; else echo false; fi ;;
+        at=$(cat "$FAKE/started-$n" 2>/dev/null || echo first)
+        case "$*" in *Running*) ;; *) echo "$at"; exit 0 ;; esac
+        case "$*" in *StartedAt*) ;; *) at= ;; esac   # only what was asked for
+        # a restart that was cut off goes on inside Docker: its start comes after the stop that follows
+        if [ -e "$FAKE/down-$n" ] && take "$FAKE/back-by-itself-$n"; then rm -f "$FAKE/down-$n"; echo second > "$FAKE/started-$n"; at=second; fi
+        if [ ! -e "$FAKE/down-$n" ]; then echo "true${at:+ $at}"; elif take "$FAKE/slow-stop-$n"; then echo "true${at:+ $at}"; else echo "false${at:+ $at}"; fi ;;
     ps) exit 0 ;;
     restart)
         n=${*: -1}

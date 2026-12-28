@@ -53,12 +53,13 @@ load_profile() {
 }
 
 # ---------------------------------------------------------------- output, stops, traps
-MODE= CUR=- MIXED= LATE= RESUME= SCHEMA= MIGRATING= TICK= LOG= SELF= STATE= TS= SCHED_DOWN= HORIZON_DOWN= PGB_BUSY=
+MODE= CUR=- MIXED= LATE= RESUME= SCHEMA= MIGRATING= TICK= LOG= SELF= STATE= TS= SCHED_DOWN= HORIZON_DOWN= PGB_BUSY= APP_BUSY=
 die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the full stop once
     if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then printf '!!!!! %s\n' "$*" >&2; exit 1; fi
     trap '' INT TERM HUP; trap - ERR
     tick_stop
     printf '\n!!!!! DỪNG (bước %s): %s\n' "$CUR" "$*" >&2
+    [ -z "$APP_BUSY" ] || printf '!!!!! Bị ngắt trong lúc container %sapp khởi động lại, website có thể đang ngắt: xem docker ps, không thấy nó chạy thì chạy ngay docker start %sapp.\n' "$PREFIX" "$PREFIX" >&2
     # a step stopped them: start them again, so a resume finds every container running (Horizon only after the restart
     # of PgBouncer that schema_stop still has to do)
     [ -n "$SCHEMA" ] || horizon_up
@@ -76,13 +77,17 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
 start_again() { # start_again <container> [docker stop option…]: start a container that a step stopped. The stop comes first
     # again: one cut off by Ctrl-C goes on inside Docker, and a start meanwhile would find the container still running and
     # do nothing. This stop can be cut off too, so the start waits until Docker says that the container is down, for as
-    # long as the longest stop may take, unless Docker itself gives no answer. A start can be cut off as well: three tries
-    local c=$1 r='' i mute=0 n=$((HORIZON_GRACE + 10)); shift
+    # long as the longest stop may take, unless Docker itself gives no answer or has started the container again by itself
+    # meanwhile (a restart that was cut off goes on too). A start can be cut off as well: three tries
+    local c=$1 r='' at='' was i mute=0 n=$((HORIZON_GRACE + 10)); shift
+    was=$(docker inspect -f '{{.State.StartedAt}}' "$c" 2>/dev/null) || was=
     printf '!!!!! Bật lại %s: chờ nó dừng hẳn trước (thường khoảng 10 giây)...\n' "$c" >&2
     docker stop "$@" "$c" >/dev/null 2>&1 || true
     while [ "$n" -gt 0 ] && [ "$mute" -lt 5 ]; do
-        if r=$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null); then mute=0; else r='' mute=$((mute + 1)); fi
+        if r=$(docker inspect -f '{{.State.Running}} {{.State.StartedAt}}' "$c" 2>/dev/null); then mute=0; else r='' mute=$((mute + 1)); fi
+        at=${r#* } r=${r%% *}
         [ "$r" != false ] || break
+        if [ "$r" = true ] && [ -n "$was" ] && [ "$at" != "$was" ]; then return 0; fi
         n=$((n - 1)); sleep 1 || true
     done
     case "$r" in
@@ -217,8 +222,9 @@ workers_restart() { # every worker starts anew on the code on disk, with nothing
     c=$(docker exec "${PREFIX}app" curl -s -m 45 -o /dev/null -w '%{http_code}' -X POST http://localhost:2019/frankenphp/workers/restart) || true
     if [ "$c" = 200 ]; then echo "OK   nạp lại worker"; return 0; fi
     echo "CẢNH BÁO: lệnh nạp lại worker trả '${c:-không có câu trả lời}' (cần 200): khởi động lại container ${PREFIX}app, website ngắt vài giây"
-    docker restart -t 10 "${PREFIX}app" \
-        || die "KHÔNG khởi động lại được container app, website có thể đang ngắt: chạy ngay docker restart -t 10 ${PREFIX}app, rồi nhắn AI"
+    APP_BUSY=1
+    docker restart -t 10 "${PREFIX}app" || { APP_BUSY=; die "KHÔNG khởi động lại được container app, website có thể đang ngắt: chạy ngay docker restart -t 10 ${PREFIX}app, rồi nhắn AI"; }
+    APP_BUSY=
 }
 wait_up() { # postgres answers, the app runs PHP, the home page serves through PgBouncer
     local ok='' end
@@ -1173,6 +1179,8 @@ mode_run() {
     export GIT_TERMINAL_PROMPT=0 CI=true
     exec 9> "$DEPLOY_RUNS/.lock"
     flock -n 9 || die "một lần deploy khác đang chạy (khóa $DEPLOY_RUNS/.lock)"
+    # a one-off server script (runtime image, Valkey…) left half done: nothing is deployed or rolled back over it
+    [ ! -e "$DEPLOY_RUNS/.hold" ] || die "bộ khung đang bị chặn bởi $DEPLOY_RUNS/.hold: $(head -c 300 "$DEPLOY_RUNS/.hold")"
     echo "Log: $LOG   Bắt đầu từ: $start   Bộ khung ${ENGINE_BLOB:0:12} (commit ${ENGINE_COMMIT:0:8})   Tệp khai báo ${RELEASE_SHA:0:12}"
     case "$start" in
         rollback)

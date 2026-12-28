@@ -73,6 +73,9 @@ services:
     container_name: bsweb_dev_scheduler
     restart: unless-stopped
     command: php artisan schedule:work
+    # A runInBackground task's process is orphaned to process 1 when schedule:run exits, and php in that place
+    # never reaps it. The init is asked for here, so it does not depend on a default of the machine's Docker.
+    init: true
     volumes:
       - ./:/app
     env_file:
@@ -108,8 +111,8 @@ services:
       retries: 12
 
   pgbouncer:
-    # PgBouncer 1.26.1, pinned by digest: `:latest` would move on the next pull.
-    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+    # PgBouncer 1.26.2, pinned by digest: `:latest` would move on the next pull.
+    image: edoburu/pgbouncer:v1.26.2-p0@sha256:001ba8507c02529935f25116d7ca678b95a1112c7b1d8b682f6d986b8c76f28c
     container_name: bsweb_dev_pgbouncer
     restart: unless-stopped
     environment:
@@ -133,8 +136,8 @@ services:
         condition: service_healthy
 
   valkey:
-    # Valkey 8.1.12, pinned like PostgreSQL: a moving tag is rebuilt in place.
-    image: valkey/valkey:8.1.12-alpine@sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc
+    # Valkey 8.1.13, pinned like PostgreSQL: a moving tag is rebuilt in place.
+    image: valkey/valkey:8.1.13-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
     container_name: bsweb_dev_valkey
     restart: unless-stopped
     command: valkey-server --save 60 1 --appendonly no

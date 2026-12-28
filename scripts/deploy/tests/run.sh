@@ -787,7 +787,7 @@ ok '[ "$RC" = 1 ] && says "trang chủ chưa trả 200 sau 4 giây" && [ "$(sed 
 fresh "$PERM"; release 'DECLARED=(permission)'; echo "HOME_WAIT=1" >> "$S/profile"; launch; echo 2 > "$FAKE/dead-code-at-reload"; launch rollback
 ok '[ "$RC" = 1 ] && says "DỪNG (bước rollback)" && says "trang chủ chưa trả 200 sau 1 giây" && [ "$(calls "$RELOAD")" = 4 ] && both_up' "the second reload of a rollback is waited for too"
 fresh "$FULL"; echo "INT $AGAIN" > "$FAKE/signal-at"; echo 503 > "$FAKE/workers-answer"; launch
-ok '[ "$RC" = 1 ] && says "DỪNG (bước 7): bị ngắt bằng Ctrl-C" && both_up' "Ctrl-C while the container starts again leaves Horizon and the scheduler up"
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7): bị ngắt bằng Ctrl-C" && says "không thấy nó chạy thì chạy ngay docker start fake_deploy_app" && [ "$(grep -n "docker start fake_deploy_app" "$OUT" | cut -d: -f1)" -lt "$(grep -n "Bật lại fake_deploy_" "$OUT" | sed -n "1s/:.*//p")" ] && both_up' "Ctrl-C while the container starts again: said with the command to type, Horizon and the scheduler up"
 
 echo "== a container still going down is started again only once it is down"
 fresh "$FULL"; launch; echo "INT docker stop -t 100 fake_deploy_horizon" > "$FAKE/signal-at"; echo 2 > "$FAKE/slow-stop-fake_deploy_horizon"; echo 1 > "$FAKE/slow-stop-fake_deploy_scheduler"; launch 7
@@ -797,6 +797,8 @@ ok '[ "$RC" = 0 ]' "a resume at 7 finishes after it"
 fresh "$FULL"; launch; echo "HORIZON_GRACE=-8" >> "$S/profile"; echo 9 > "$FAKE/slow-stop-fake_deploy_scheduler"; touch "$FAKE/fail-reload-once"; launch 7
 ok '[ "$RC" = 1 ] && says "fake_deploy_scheduler chưa dừng hẳn sau 2 giây chờ" && says "thì chạy docker start fake_deploy_scheduler" && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ]' "the wait has an end, and says the command to type"
 
+fresh "$FULL"; launch; echo "INT docker restart fake_deploy_scheduler" > "$FAKE/signal-at"; echo 1 > "$FAKE/back-by-itself-fake_deploy_scheduler"; T=$SECONDS; launch 7; T=$((SECONDS - T))
+ok '[ "$RC" = 1 ] && says "bị ngắt bằng Ctrl-C" && ! says "chưa dừng hẳn" && [ "$T" -lt 40 ] && both_up' "a restart that Docker finishes by itself after Ctrl-C: seen as up again, not waited for ($T s)"
 for n in 2 3; do
     fresh "$FULL"; launch; echo "$n" > "$FAKE/fail-start-times-fake_deploy_scheduler"; touch "$FAKE/fail-reload-once"; launch 7
     case "$n" in 2) ok '[ "$RC" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 3 ] && both_up && ! says "chưa bật lại được"' "a start that is cut off twice is tried a third time" ;;
@@ -1032,6 +1034,10 @@ fresh "$FULL"; touch "$FAKE/bad-dump"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 2)"' "a broken dump stops in step 2"
 fresh "$FULL"; flock "$RUNS/.lock" sleep 5 & LP=$!; sleep 0.5; launch; wait "$LP"
 ok '[ "$RC" = 1 ] && says "một lần deploy khác đang chạy"' "a second deploy at the same time is refused"
+fresh "$FULL"; echo "wave half done" > "$RUNS/.hold"; launch
+ok '[ "$RC" = 1 ] && says "đang bị chặn" && says "wave half done" && head_is "$OLD"' "a hold file stops the engine and shows its reason"
+rm -f "$RUNS/.hold"; launch
+ok '[ "$RC" = 0 ]' "without the hold file the same line runs"
 
 echo "== profile guards (never the prod prefix, path or real docker)"
 fresh "$FULL"; sed -i 's/PREFIX=fake_deploy_/PREFIX=bsweb_prod_/' "$S/profile"; launch
