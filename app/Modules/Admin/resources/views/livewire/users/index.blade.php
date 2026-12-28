@@ -489,13 +489,13 @@
             [$validAddr, $badAddr] = \App\Modules\Admin\Livewire\Users\Index::addresses($inviteEmail);
             $okN = count(array_filter($inviteResults, fn (array $r): bool => $r['ok']));
         @endphp
-        <x-bs-admin::modal model="inviteOpen" size="lg" :title="__('admin.members.invite')" :subtitle="__('admin.members.inv_sub', ['days' => \App\Modules\Rbac\Actions\InviteMember::VALID_DAYS])"
+        <x-bs-admin::modal model="inviteOpen" dismiss="closeInvite" size="lg" :title="__('admin.members.invite')" :subtitle="__('admin.members.inv_sub', ['days' => \App\Modules\Rbac\Actions\InviteMember::VALID_DAYS])"
             :close-label="__('admin.members.inv_close')">
             @if ($inviteResults === [])
                 <div class="flex flex-col gap-4">
                     <div class="flex flex-col gap-1.5">
                         <label for="members-inv-email" class="text-body font-medium text-text-strong">{{ __('admin.members.inv_email') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ __('admin.members.required') }}</span></label>
-                        <textarea id="members-inv-email" rows="2" inputmode="email" autocomplete="off" spellcheck="false" wire:model.blur="inviteEmail"
+                        <textarea id="members-inv-email" rows="2" inputmode="email" autocomplete="off" spellcheck="false" wire:model.blur.live.blur="inviteEmail"
                             placeholder="thuha@congty.vn" aria-describedby="members-inv-email-h" @error('inviteEmail') aria-invalid="true" @enderror
                             class="field w-full rounded border border-border-input bg-surface px-3 py-2 text-text-strong"></textarea>
                         @error('inviteEmail')<x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>@enderror
@@ -578,13 +578,13 @@
             @endif
             <x-slot:footer>
                 @if ($inviteResults === [])
-                    <x-bs-admin::button variant="outline" color="secondary" @click="hide(); $wire.closeInvite()">{{ __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
                     <x-bs-admin::button color="primary" wire:click="sendInvites" wire:loading.attr="aria-busy" aria-disabled="{{ $locked ? 'true' : 'false' }}">
                         <x-bs-admin::icon name="ri-send-plane" class="size-4" /> {{ __('admin.members.inv_send') }}
                     </x-bs-admin::button>
                 @else
                     <x-bs-admin::button variant="outline" color="secondary" wire:click="inviteAgain"><x-bs-admin::icon name="ri-user-add" class="size-4" /> {{ __('admin.members.inv_again') }}</x-bs-admin::button>
-                    <x-bs-admin::button color="primary" @click="hide(); $wire.closeInvite()">{{ __('admin.members.inv_done') }}</x-bs-admin::button>
+                    <x-bs-admin::button color="primary" @click="hide()">{{ __('admin.members.inv_done') }}</x-bs-admin::button>
                 @endif
             </x-slot:footer>
         </x-bs-admin::modal>

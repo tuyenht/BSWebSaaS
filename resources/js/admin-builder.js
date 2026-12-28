@@ -601,6 +601,13 @@ export function followSort(sel, from, to) {
     return sel;
 }
 
+/** Copies the text of a field that is copied only when it is left (.blur): on a tap the send comes before that. */
+export function takeTyped(el) {
+    if (el?._x_model && Array.from(el.attributes).some((a) => a.name.startsWith('wire:model.blur'))) {
+        el._x_model.set(el.value);
+    }
+}
+
 export function builder(cfg) {
     return {
         // typing on the page itself (admin-builder-type.js)
@@ -2000,6 +2007,7 @@ export function builder(cfg) {
             }
             if (this.dirty) {
                 this.dirty = false;
+                takeTyped(globalThis.document?.activeElement);
                 // offline: the editor's own bar says so; the field stays unsent, so the next call sends
                 // it first again
                 this.unsentFor = null;

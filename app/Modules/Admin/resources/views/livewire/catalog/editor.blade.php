@@ -403,7 +403,7 @@
                                 <div>
                                     <label for="catalog-price" class="{{ $label }} mb-1.5">{{ __('catalog.ed.price_label') }}</label>
                                     <div class="{{ $moneyBox }}">
-                                        <input type="text" id="catalog-price" x-ref="priceFirst" wire:model.blur="price" @readonly(! $editShared) inputmode="numeric" autocomplete="off" placeholder="1.250.000"
+                                        <input type="text" id="catalog-price" x-ref="priceFirst" wire:model.blur.live.blur="price" @readonly(! $editShared) inputmode="numeric" autocomplete="off" placeholder="1.250.000"
                                                aria-describedby="catalog-price-h @error('price') catalog-price-e @enderror" @error('price') aria-invalid="true" @enderror class="field min-w-0 flex-1 border-0 bg-transparent px-3 text-right tabular-nums text-text placeholder:text-placeholder">
                                         <span class="pe-3 font-semibold text-text-muted" aria-hidden="true">₫</span>
                                     </div>
@@ -412,7 +412,7 @@
                                 </div>
                                 <div x-show="more" x-cloak>
                                     <label for="catalog-stock" class="{{ $label }} mb-1.5">{{ __('catalog.ed.stock_label') }}</label>
-                                    <input type="text" id="catalog-stock" wire:model.blur="stock" @readonly(! $editShared) inputmode="numeric" autocomplete="off" placeholder="24"
+                                    <input type="text" id="catalog-stock" wire:model.blur.live.blur="stock" @readonly(! $editShared) inputmode="numeric" autocomplete="off" placeholder="24"
                                            aria-describedby="catalog-stock-h @error('stock') catalog-stock-e @enderror" @error('stock') aria-invalid="true" @enderror class="field block w-full rounded-md border border-border-input bg-surface-muted px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text">
                                     @error('stock') <x-bs-admin::field-error id="catalog-stock-e" class="mt-1" x-init="priceOpen = true; setMore(true)">{{ $message }}</x-bs-admin::field-error> @enderror
                                     <p id="catalog-stock-h" class="{{ $hint }}" x-data="{ words: {{ Js::from($stockWords) }} }"
@@ -425,7 +425,7 @@
                                     <div>
                                         <label for="catalog-sale" class="{{ $subLabel }}">{{ __('catalog.ed.sale_label') }}</label>
                                         <div class="{{ $moneyBox }}">
-                                            <input type="text" id="catalog-sale" wire:model.blur="salePrice" @readonly(! $editShared) inputmode="numeric" autocomplete="off" placeholder="1.090.000"
+                                            <input type="text" id="catalog-sale" wire:model.blur.live.blur="salePrice" @readonly(! $editShared) inputmode="numeric" autocomplete="off" placeholder="1.090.000"
                                                    @error('salePrice') aria-invalid="true" aria-describedby="catalog-sale-e" @enderror class="field min-w-0 flex-1 border-0 bg-transparent px-3 text-right tabular-nums text-text placeholder:text-placeholder">
                                             <span class="pe-3 font-semibold text-text-muted" aria-hidden="true">₫</span>
                                         </div>
@@ -434,13 +434,13 @@
                                     <div aria-hidden="true"></div>
                                     <div>
                                         <label for="catalog-sale-from" class="{{ $subLabel }}">{{ __('catalog.ed.sale_from') }}</label>
-                                        <input type="datetime-local" id="catalog-sale-from" wire:model.blur="saleStartsAt" @readonly(! $editShared) aria-describedby="catalog-sale-h @error('saleStartsAt') catalog-sale-from-e @enderror"
+                                        <input type="datetime-local" id="catalog-sale-from" wire:model.blur.live.blur="saleStartsAt" @readonly(! $editShared) aria-describedby="catalog-sale-h @error('saleStartsAt') catalog-sale-from-e @enderror"
                                                @error('saleStartsAt') aria-invalid="true" @enderror class="field block w-full rounded-md border border-border-input bg-surface-muted px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text">
                                         @error('saleStartsAt') <x-bs-admin::field-error id="catalog-sale-from-e" class="mt-1" x-init="priceOpen = true; setMore(true)">{{ $message }}</x-bs-admin::field-error> @enderror
                                     </div>
                                     <div>
                                         <label for="catalog-sale-to" class="{{ $subLabel }}">{{ __('catalog.ed.sale_to') }}</label>
-                                        <input type="datetime-local" id="catalog-sale-to" wire:model.blur="saleEndsAt" @readonly(! $editShared) aria-describedby="catalog-sale-h @error('saleEndsAt') catalog-sale-to-e @enderror"
+                                        <input type="datetime-local" id="catalog-sale-to" wire:model.blur.live.blur="saleEndsAt" @readonly(! $editShared) aria-describedby="catalog-sale-h @error('saleEndsAt') catalog-sale-to-e @enderror"
                                                @error('saleEndsAt') aria-invalid="true" @enderror class="field block w-full rounded-md border border-border-input bg-surface-muted px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text">
                                         @error('saleEndsAt') <x-bs-admin::field-error id="catalog-sale-to-e" class="mt-1" x-init="priceOpen = true; setMore(true)">{{ $message }}</x-bs-admin::field-error> @enderror
                                     </div>
@@ -520,7 +520,7 @@
                              Every language's, so read only outside the website's own language. --}}
                         <div class="flex flex-col gap-1.5" data-ped-exp>
                             <label for="ped-exp" class="{{ $label }}">{{ __('entries.ed.exp_label') }} <span class="font-normal text-text-muted">{{ __('entries.ed.exp_zone', ['zone' => $zoneName]) }}</span></label>
-                            <input type="datetime-local" id="ped-exp" wire:model.blur="expiresAt" @disabled(! $editShared)
+                            <input type="datetime-local" id="ped-exp" wire:model.blur.live.blur="expiresAt" @disabled(! $editShared)
                                    aria-describedby="@error('expiresAt') ped-exp-e @enderror ped-exp-h" @error('expiresAt') aria-invalid="true" @enderror
                                    class="field block w-full rounded-md border border-border-input bg-surface-muted px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text">
                             @error('expiresAt') <x-bs-admin::field-error id="ped-exp-e">{{ $message }}</x-bs-admin::field-error> @enderror
@@ -608,7 +608,7 @@
                     <div class="flex flex-col gap-3 p-4">
                         <div>
                             <label for="catalog-sku" class="{{ $label }} mb-1.5">{{ __('catalog.card_opt_sku') }}</label>
-                            <input type="text" id="catalog-sku" wire:model.blur="sku" @readonly(! $editShared) dir="ltr" autocomplete="off" spellcheck="false" placeholder="AV-DP-D10" maxlength="64"
+                            <input type="text" id="catalog-sku" wire:model.blur.live.blur="sku" @readonly(! $editShared) dir="ltr" autocomplete="off" spellcheck="false" placeholder="AV-DP-D10" maxlength="64"
                                    x-on:input="if ($event.isComposing) return; const a = $el.selectionStart, v = $el.value.toUpperCase().replace(/\s+/g, '-').slice(0, 64); if (v !== $el.value) { $el.value = v; $el.setSelectionRange(Math.min(a, v.length), Math.min(a, v.length)); }"
                                    x-on:compositionend="const a = $el.selectionStart, v = $el.value.toUpperCase().replace(/\s+/g, '-').slice(0, 64); if (v !== $el.value) { $el.value = v; $el.setSelectionRange(Math.min(a, v.length), Math.min(a, v.length)); }"
                                    aria-describedby="catalog-sku-h @error('sku') catalog-sku-e @enderror" @error('sku') aria-invalid="true" @enderror

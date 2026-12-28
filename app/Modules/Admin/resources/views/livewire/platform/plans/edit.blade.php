@@ -63,7 +63,7 @@
                     <div class="flex flex-col gap-4 p-4">
                         <div class="flex flex-col gap-1.5">
                             <label for="plan-name" class="{{ $label }}">{{ __('admin.plans_name') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">({{ __('admin.plans_required') }})</span></label>
-                            <input id="plan-name" type="text" class="field {{ $input }}" wire:model.blur="name" maxlength="60" placeholder="{{ __('admin.plans_name_ph') }}"
+                            <input id="plan-name" type="text" class="field {{ $input }}" wire:model.blur.live.blur="name" maxlength="60" placeholder="{{ __('admin.plans_name_ph') }}"
                                    aria-invalid="{{ $nameError ? 'true' : 'false' }}" @if ($nameError) aria-describedby="plan-name-err" @endif>
                             @if ($nameError)
                                 <p id="plan-name-err" class="{{ $err }}"><x-bs-admin::icon name="ri-error-warning" :class="$glyph" />{{ __('admin.plans_name_err') }}</p>

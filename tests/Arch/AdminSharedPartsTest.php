@@ -230,3 +230,15 @@ it('builds no more dialogs, message boxes or buttons by hand than the views alre
 
     expect($problems)->toBe([]);
 });
+
+it('sends a field when it is left, not with the next click', function (): void {
+    $silent = [];
+    foreach (File::allFiles(base_path('app/Modules')) as $file) {
+        // `wire:model.blur` alone keeps the text in the browser: the field's check would wait for another request
+        if (str_ends_with($file->getFilename(), '.blade.php') && preg_match('/wire:model(?![^\s=]*\.live\b)[^\s=]*\.blur\b/', $file->getContents()) === 1) {
+            $silent[] = str_replace('\\', '/', $file->getRelativePathname());
+        }
+    }
+
+    expect($silent)->toBe([]);
+});

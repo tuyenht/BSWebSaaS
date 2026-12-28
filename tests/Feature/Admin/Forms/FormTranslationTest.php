@@ -87,7 +87,7 @@ it('opens another enabled language with its own texts, and the main one for anyt
             ->assertSee(__('entries.ed.shared_chip'))
             ->assertSee(__('form_builder.title_edit', ['name' => 'Yêu cầu báo giá']))
             // the texts are typed in that language's direction, and every field row's markup is whole
-            ->assertSee('wire:model.blur="name" maxlength="200" dir="ltr" lang="en"', false)
+            ->assertSee('wire:model.blur.live.blur="name" maxlength="200" dir="ltr" lang="en"', false)
             ->assertDontSee('"" title=', false);
         expect($page->instance()->changeCount())->toBe(0);
 
@@ -118,7 +118,7 @@ it('types the texts of a right-to-left language right to left', function (): voi
 
         Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid, 'locale' => 'ar'])
             ->assertSet('locale', 'ar')
-            ->assertSee('wire:model.blur="name" maxlength="200" dir="rtl" lang="ar"', false)
+            ->assertSee('wire:model.blur.live.blur="name" maxlength="200" dir="rtl" lang="ar"', false)
             ->assertSee('dir="rtl" lang="ar"', false)
             ->assertDontSee('dir="ltr"', false);
     });

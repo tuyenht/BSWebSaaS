@@ -445,7 +445,7 @@ it('marks an anchor that cannot be used, so the focus finds it', function (): vo
     app(Tenancy::class)->enter(1, function (): void {
         $look = bptTab(bptOpen([['type' => 'about', 'props' => ['heading' => 'Về chúng tôi']]])->set('blocks.0.props.anchor_id', 'お問い合わせ'), 'look');
 
-        expect($look)->toMatch('/<input type="text" wire:model\.live\.blur="blocks\.0\.props\.anchor_id"[^>]*aria-invalid="true" aria-describedby="pb-look-0-anchor-e"/')
+        expect($look)->toMatch('/<input type="text" wire:model\.blur\.live\.blur="blocks\.0\.props\.anchor_id"[^>]*aria-invalid="true" aria-describedby="pb-look-0-anchor-e"/')
             ->toContain('id="pb-look-0-anchor-e"');
     });
 });
