@@ -101,7 +101,7 @@ it('says an older address was sorted only when it matched nothing and nothing el
         foreach (['/khong-co', '/lien-he', 'https://example.com/a', 'tel:0901234567', 'mailto:a@example.com'] as $known) {
             expect($note($known))->toBeFalse($known);
         }
-        foreach (['tel:abc'] as $unknown) {
+        foreach (['lien-he', 'tel:abc'] as $unknown) {
             expect($note($unknown))->toBeTrue($unknown);
         }
     });
@@ -253,7 +253,7 @@ it('keeps a title band\'s darkness as a number, in the steps offered', function 
 it('takes the whole code Google gives for a map, and says in the field when a map cannot be shown', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $code = '<iframe src="https://www.google.com/maps/embed?pb=!1m18!2d105.8!3d21.2&amp;hl=vi" width="600" height="450" style="border:0;" allowfullscreen="" loading="lazy"></iframe>';
-        $box = static fn (string $html): string => preg_match('/<input type="url" wire:model\.blur="blocks\.0\.props\.map_embed"[^>]*>/', $html, $m) === 1 ? $m[0] : '';
+        $box = static fn (string $html): string => preg_match('/<input type="url" wire:model\.live\.blur="blocks\.0\.props\.map_embed"[^>]*>/', $html, $m) === 1 ? $m[0] : '';
 
         $open = bpfOpen([['type' => 'contact', 'props' => []]])->set('blocks.0.props.map_embed', $code)
             ->assertSet('blocks.0.props.map_embed', 'https://www.google.com/maps/embed?pb=!1m18!2d105.8!3d21.2&hl=vi')
@@ -264,6 +264,9 @@ it('takes the whole code Google gives for a map, and says in the field when a ma
             ->assertSet('blocks.0.props.map_embed', 'https://maps.app.goo.gl/abc123')
             ->assertSee(__('entries.pb.bad_map'))->assertDontSee(__('entries.hint_map_embed'));
         expect($box($open->html()))->toContain('aria-invalid="true"')->toContain('aria-describedby=');
+
+        // an address saved before that the page's frame refuses is told too, as the check before publishing does
+        bpfOpen([['type' => 'contact', 'props' => ['map_embed' => 'https://www.google.com.vn/maps/embed?pb=1']]])->assertSee(__('entries.pb.bad_map'));
 
         // a place that holds no block of its own is left as it is
         bpfOpen([['type' => 'contact', 'props' => []]])->set('blocks.7.props.map_embed', $code)->assertSet('blocks.7.props.map_embed', $code);

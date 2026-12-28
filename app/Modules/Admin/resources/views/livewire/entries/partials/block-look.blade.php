@@ -209,7 +209,7 @@
         </div>
         <label class="block-look__setting">
             <span class="block-look__label">{{ __('entries.look_anchor') }}</span>
-            <span class="block-look__anchor">#<input type="text" wire:model.blur="blocks.{{ $i }}.props.anchor_id" placeholder="lien-he" class="field" maxlength="64" autocapitalize="off" spellcheck="false"@error("blocks.{$i}.props.anchor_id") aria-invalid="true" aria-describedby="{{ $idp ?? '' }}look-{{ $i }}-anchor-e"@enderror></span>
+            <span class="block-look__anchor">#<input type="text" wire:model.live.blur="blocks.{{ $i }}.props.anchor_id" placeholder="lien-he" class="field" maxlength="64" autocapitalize="off" spellcheck="false"@error("blocks.{$i}.props.anchor_id") aria-invalid="true" aria-describedby="{{ $idp ?? '' }}look-{{ $i }}-anchor-e"@enderror></span>
         </label>
         @error("blocks.{$i}.props.anchor_id") <p class="error" id="{{ $idp ?? '' }}look-{{ $i }}-anchor-e">{{ $message }}</p> @enderror
         <p class="block-look__hint">{{ __('entries.look_anchor_hint') }}</p>

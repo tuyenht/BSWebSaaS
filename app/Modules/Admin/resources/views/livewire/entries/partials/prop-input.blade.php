@@ -25,7 +25,7 @@
             // sent when the field is left: a whole code pasted becomes its address, one the page cannot show is told here
             $live = 'blur';
             $map = \App\Modules\Shared\Support\Cast::string(data_get($blocks ?? [], "$i.props.map_embed"));
-            $hintWarn = trim($map) !== '' && \App\Modules\Theme\Components\MapLink::embed($map) === null;
+            $hintWarn = trim($map) !== '' && \App\Modules\Theme\Components\MapLink::embed($map) !== trim($map);
             $hint = $hintWarn ? __('entries.pb.bad_map') : $hint;
         }
         if ($grouped ?? false) {
@@ -42,7 +42,7 @@
     }
     $hintId = $hint !== '' ? ($idp ?? '').'h-'.str_replace('.', '-', $model) : null;
     $describedBy = trim(implode(' ', array_filter([$describedBy ?? null, $hintId])));
-    $wireModel = match ($live ?? false) { 'blur' => 'wire:model.blur', 'live', true => 'wire:model.live', default => 'wire:model' };
+    $wireModel = match ($live ?? false) { 'blur' => 'wire:model.live.blur', 'live', true => 'wire:model.live', default => 'wire:model' };
 @endphp
 @if ($worded)
     <div wire:key="worded-{{ str_replace('.', '-', $urlPath) }}"
