@@ -105,12 +105,13 @@ rollback_lines() { # the commits are the ones step 0 wrote down: what was typed 
     OLD=$(cat "$STATE/old" 2>/dev/null || true) TARGET=$(cat "$STATE/target" 2>/dev/null || true)
     printf 'Lùi bằng script: bash %s rollback\n' "$SELF"
     if [ -z "$OLD" ] || [ -z "$TARGET" ]; then printf 'Không đọc được commit cũ trong %s nên không có dòng lùi tay: nhắn AI ngay.\n' "$STATE"; return 0; fi
-    printf 'Lùi tay nếu script không chạy được (theo thứ tự):\n'
+    printf 'Lùi tay chỉ khi script không chạy được. Xem prod đang ở commit nào trước: git -C %s rev-parse --short=8 HEAD\n' "$PROD"
+    printf 'Nếu KHÁC %s và %s (prod đã lên bản mới hơn), chỉ gõ một dòng này: cd %s && docker tag %s %s && %s app horizon scheduler\n' "${OLD:0:8}" "${TARGET:0:8}" "$PROD" "$OLD_IMAGE" "$IMAGE" "$up"
+    printf 'Nếu là %s hoặc %s, gõ lần lượt:\n' "${OLD:0:8}" "${TARGET:0:8}"
     printf '  cd %s && git reset -q --hard %s && docker tag %s %s && %s app\n' "$PROD" "$OLD" "$OLD_IMAGE" "$IMAGE" "$up"
     printf '  docker stop %sscheduler; docker stop -t %s %shorizon\n' "$P" "$HORIZON_GRACE" "$P"
     printf '  %s -t 2 pgbouncer && %s -t 60 valkey && %s horizon scheduler\n' "$up" "$up" "$up"
     printf '  rm -f %s\n' "$HOLD"
-    printf 'Nếu prod đã lên bản mới hơn %s thì KHÔNG dùng các dòng lùi tay trên, chỉ: cd %s && docker tag %s %s && %s app horizon scheduler\n' "${TARGET:0:8}" "$PROD" "$OLD_IMAGE" "$IMAGE" "$up"
 }
 die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the full stop once
     if [ "$BASH_SUBSHELL" -gt 0 ]; then printf '!!!!! %s\n' "$*" >&2; exit 1; fi
@@ -120,7 +121,10 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
     printf '!!!!! Chưa làm các bước sau. Nhắn AI: "xem log %s"\n' "$LOG" >&2
     if [ -n "$HALF" ] || hold_ours; then
         printf '!!!!! Prod đang đổi dở, bộ khung deploy bị chặn (%s) cho tới khi chạy xong hoặc lùi xong.\n' "$HOLD" >&2
-        if [ -n "$LOCKED" ] || nobody_works; then rollback_lines | sed 's/^/!!!!! /' >&2
+        if [ -n "$LOCKED" ] || nobody_works; then
+            background_told
+            [ ! -e "$STATE/back" ] || { NEXT=rollback; printf '!!!!! Prod đang LÙI dở: các bước 1-3 và run không dùng được nữa, chỉ còn chạy lại lệnh lùi.\n' >&2; }
+            rollback_lines | sed 's/^/!!!!! /' >&2
         else printf '!!!!! Có thể một lần chạy khác đang làm việc này (tmux ls): ĐỪNG gõ lệnh lùi nào, chờ nó xong hoặc nhắn AI.\n' >&2; fi
     fi
     [ -z "$HINT" ] || printf '!!!!! %s\n' "$HINT" >&2
@@ -184,15 +188,21 @@ hours_ok() { # nothing begins into the backups and the daily jobs
         die "bây giờ là giờ sao lưu và việc hằng ngày (${r/-/ tới }, giờ Việt Nam): lần gõ này chưa đổi gì. Chạy lại sau giờ đó"
     done
 }
+background_told() { # a run that was killed outright, or a reboot, has started nothing again
+    local s
+    for s in horizon scheduler; do
+        [[ "$(ctr "$s")" == *' true' ]] || printf '!!!!! %s đang KHÔNG chạy (máy khởi động lại cũng không tự bật): thư, việc xếp hàng hoặc lịch chạy nền dừng cho tới khi lùi hoặc chạy tiếp.\n' "$P$s" >&2
+    done
+}
 hold_ours() { [ -e "$HOLD" ] && grep -q "^$HOLD_MARK " "$HOLD"; }
 hold_free() { [ ! -e "$HOLD" ] || hold_ours || die "bộ khung deploy đang bị một việc khác chặn ($HOLD): $(head -c 300 "$HOLD"). Chưa đổi gì; nhắn AI"; }
 hold_on() { # from here a stop leaves prod half changed
     HALF=1
     [ ! -e "$HOLD" ] || return 0
-    printf '%s còn dở từ %s. Gỡ bằng cách lùi: bash %s rollback (hoặc chạy tiếp bước đang dở: nhắn AI)\n' "$HOLD_MARK" "$(date '+%F %T')" "$SELF" > "$HOLD.tmp" \
+    printf '%s còn dở từ %s. Gỡ bằng cách lùi: bash %s rollback (hoặc chạy tiếp bước đang dở: nhắn AI). Thư và việc nền có thể đang dừng\n' "$HOLD_MARK" "$(date '+%F %T')" "$SELF" > "$HOLD.tmp" \
         && mv -f "$HOLD.tmp" "$HOLD" && sync "$HOLD"
 }
-hold_off() { HALF=; ! hold_ours || rm -f "$HOLD"; }
+hold_off() { HALF=; ! hold_ours || rm -f "$HOLD"; rm -f "$STATE/back"; }
 
 # ---------------------------------------------------------------- background work: Horizon and the scheduler
 quiet_second() { # the scheduler starts its commands at second 0 and most end within a few: none is cut off here
@@ -247,11 +257,15 @@ put_backends() { # put_backends <PgBouncer image id> <Valkey image id>; Horizon 
     runs pgbouncer "$1" || up -t 2 pgbouncer
     wait_for "PgBouncer, truy vấn thật có chuẩn bị sẵn" 'prepared true' pgb_query
     if ! runs valkey "$2"; then
-        k=$(dbsize) || { sleep 1; k=$(dbsize); } || k=0   # 0: an earlier run was cut off here, with nothing left to count
-        [ "$k" != 0 ] || echo "LƯU Ý không đếm được số khóa của Valkey trước khi đổi: lần này không so được dữ liệu trước và sau"
+        k=$(dbsize) || { sleep 1; k=$(dbsize); } || k=0   # 0: an earlier run was cut off here, with nothing left to count but its own note
+        [ "$k" = 0 ] || printf '%s\n' "$k" > "$STATE/keys" || true
+        [ -s "$STATE/keys" ] || echo "LƯU Ý không đếm được số khóa của Valkey trước khi đổi: lần này không so được dữ liệu trước và sau"
         up -t 60 valkey
-        wait_for Valkey PONG vk PING
-        n=$(dbsize)
+    fi
+    wait_for Valkey PONG vk PING
+    if [ -s "$STATE/keys" ]; then   # also from a run cut off before it could compare. Compared once: a stop here must not come back for ever
+        k=$(cat "$STATE/keys") n=$(dbsize)
+        rm -f "$STATE/keys" || true
         [ "$n" -gt 0 ] && [ "$n" -ge $(( k - k / 10 - 20 )) ] || die "số khóa Valkey từ $k còn $n: có thể mất dữ liệu. Nhắn AI (bản sao: $(cat "$STATE/copy" || true))"
         echo "OK   số khóa Valkey: trước $k, sau $n"
     fi
@@ -368,6 +382,7 @@ begin() { # begin <the mark the step before leaves> <that step>: what every step
     need target 0
     OLD=$(cat "$STATE/old") TARGET=$(cat "$STATE/target")
     hold_free
+    [ ! -e "$STATE/back" ] || { NEXT=rollback; die "lần lùi trước chưa xong: chỉ còn chạy lại lệnh lùi"; }
     [ ! -s "$STATE/done" ] || { NEXT=rollback; die "đợt này đã XONG lúc $(cat "$STATE/done"): không còn bước nào phải chạy, chỉ còn lệnh lùi"; }
     need "$1" "$2"
     hold_ours || [ "$(( $(date +%s) - $(stat -c %Y "$STATE/s0-ok") ))" -le "$MAX_AGE" ] || { NEXT=0; die "lần kiểm tra ở bước 0 đã quá 2 giờ"; }
@@ -379,10 +394,10 @@ s0() {
     for x in docker git gh jq curl timeout flock diff sha256sum; do command -v "$x" >/dev/null || die "máy chưa có lệnh $x"; done
     if [ "$CUR" = 0 ]; then
         take_lock
-        ! hold_ours || { NEXT=rollback; die "prod đang đổi dở: không làm lại từ đầu. Chạy tiếp bằng 2 hoặc 3, hoặc rollback"; }
+        ! hold_ours || { NEXT=rollback; [ -e "$STATE/back" ] || HINT="Chạy tiếp bằng 2 hoặc 3, hoặc rollback"; die "prod đang đổi dở: không làm lại từ đầu"; }
         [ ! -s "$STATE/done" ] || { NEXT=rollback; die "đợt này đã XONG lúc $(cat "$STATE/done"); không làm lại"; }
         hours_ok
-        rm -f "$STATE"/s*-ok "$STATE"/t-* "$STATE/pgb-ini"
+        rm -f "$STATE"/s*-ok "$STATE"/t-* "$STATE/pgb-ini" "$STATE/keys"
     else note "Không chạy trong các giờ (Việt Nam, giờ phút viết liền): ${CLOSED[*]}"
     fi
     hold_free
@@ -409,7 +424,8 @@ s0() {
     timeout 120 git -C "$PROD" fetch -q origin || die "không tải được origin vào prod; chưa đổi gì"
     git -C "$PROD" cat-file -e "$TARGET^{commit}" || die "prod chưa có commit đích sau khi tải; chưa đổi gì"
     for p in "${PAGES[@]/#/https://$HOST}" "${EDGE[@]}"; do
-        x=$(status "$p"); [ "$x" != 000 ] || die "trang $p không trả lời"
+        for _ in 1 2 3; do x=$(status "$p"); [[ "$x" == 000 || "$x" == 5?? ]] || break; sleep 2; done
+        [[ "$x" != 000 && "$x" != 5?? ]] || die "trang $p đang lỗi sẵn (mã $x); chưa đổi gì"   # else step 3 would want this error back
         printf '%s %s\n' "$p" "$x"
     done > "$STATE/pages-before"
     cat "$STATE/pages-before"
@@ -540,6 +556,8 @@ rollback() { # each piece that is not on its old image, the website first
     [ -z "$x" ] || [ "$x" = "$OLD_IMAGE" ] || [ "$x" = "$CANDIDATE" ] || die "tag $IMAGE là hộp lạ $x. Chưa lùi gì; nhắn AI"
     hold_on || echo "LƯU Ý không ghi được tệp chặn bộ khung $HOLD (đĩa đầy?): vẫn lùi; ĐỪNG phát hành bản nào cho tới khi lùi XONG"
     HINT="Lùi chưa xong; website có thể đang lỗi. Chạy lại ngay: bash $SELF rollback ; dừng lần nữa thì nhắn AI ngay"
+    [ -e "$STATE/back" ] || rm -f "$STATE/keys" || true   # the count of the way forward says nothing about the way back
+    touch "$STATE/back" || true   # first: from here no step but this one can go on
     rm -f "$STATE/done" "$STATE"/s*-ok "$STATE"/t-* || true
     # the checkout before any compose call, so every container is made from OLD's compose file. A git that cannot write does
     # not hold the website back: the app image goes back all the same, then the stop
@@ -589,7 +607,7 @@ case "$MODE" in
     rollback)
         CUR=rollback; printf '\n===== Lùi về bản cũ =====\n'; rollback
         trap - ERR INT TERM HUP
-        printf '\n===== XONG: prod đã lùi%s. Main vẫn có đợt này: bản phát hành tới sẽ dừng ở tệp compose và docker. Nhắn AI: "đã lùi, xem log %s" =====\n' "${IMGONLY:+ RIÊNG hộp app}" "$LOG"; exit 0 ;;
+        printf '\n===== XONG: prod đã lùi%s. Nhắn AI: "đã lùi, xem log %s" =====\n' "$([ -n "$IMGONLY" ] && echo ' RIÊNG hộp app' || echo '. Main vẫn có đợt này: bản phát hành tới sẽ dừng ở tệp compose và docker')" "$LOG"; exit 0 ;;
     run) CUR=0 ;;
     *) CUR=$MODE ;;
 esac
