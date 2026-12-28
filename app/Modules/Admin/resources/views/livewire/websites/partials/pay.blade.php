@@ -16,7 +16,7 @@
     <x-bs-admin::alert color="warning" icon="ri-mail-send" role="status" data-nw-services-unsent>{{ __('admin.nw.svc_unsent') }} @if ($contact !== '')<a href="{{ $contact }}" class="font-semibold underline">{{ __('admin.nw.contact') }}</a>@endif</x-bs-admin::alert>
 @endif
 @if ($refused)
-    <x-bs-admin::alert color="warning" icon="ri-time" role="status" data-nw-notice tabindex="-1"><b>{{ __('admin.nw.no_order') }}</b> {{ $asks ? __('provisioning.paid_website.waiting') : __('admin.nw.unpaid_first', ['name' => $due->name]) }}</x-bs-admin::alert>
+    <x-bs-admin::alert color="warning" icon="ri-time" role="status" data-nw-notice tabindex="-1"><b>{{ __($trialRefused ? 'admin.nw.not_made' : 'admin.nw.no_order') }}</b> {{ $asks ? __('provisioning.paid_website.waiting') : __('admin.nw.unpaid_first', ['name' => $due->name]) }}</x-bs-admin::alert>
 @elseif (! $made && $asks)
     <x-bs-admin::alert color="info" icon="ri-time" role="status" data-nw-found>{{ __('admin.nw.found') }}</x-bs-admin::alert>
 @endif

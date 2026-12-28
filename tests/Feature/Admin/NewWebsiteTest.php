@@ -649,6 +649,21 @@ it('offers no new order in the last days of a plan ordered again and again, and 
         ->call('again')->assertSeeHtml('data-nw-standing="checking"')->assertDontSee('Lĩnh vực'));
 });
 
+it('says after which day to order again as soon as no new order is taken, before the last days begin', function (): void {
+    nwOrdered($this->owner);
+    // a plan made 24 and a half days ago leaves 12 hours to pay; its last order was due two days ago
+    nwAged(24, 'expired');
+    DB::connection('pgsql_admin')->transaction(function ($admin): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update("update subscriptions set created_at = created_at - interval '12 hours'");
+        $admin->update("update billing_checkouts set expires_at = now() - interval '2 days'");
+    });
+    $order = nwIn(fn () => app(PaidWebsiteStarter::class)->waiting($this->owner));
+    $page = nwOpen($this->owner);
+    nwIn(fn () => $page->assertSeeHtml('data-nw-standing="late"')->assertSee('Chưa chuyển thì đừng chuyển cho đơn này nữa. Sau ngày '.OrderText::day($order->againAfter).' bạn đặt được đơn mới.')
+        ->assertDontSee('Đặt lại đơn'));
+});
+
 it('does not take a missing receiving account for an order that ran out', function (): void {
     nwOrdered($this->owner);
     nwAged(8, 'expired');
@@ -1938,6 +1953,12 @@ it('does not say of a free trial held by an unpaid website that its order was no
     nwRefuses(PaidWebsiteRefused::WAITING);
     $page = nwAtTrial($this->owner);
     nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::WAITING)->assertSee('Chưa tạo được website.')->assertDontSee('Chưa mở được đơn.'));
+
+    // the same with the order that waits on the page
+    app()->forgetInstance(PaidWebsiteStarter::class);
+    $page = nwAtTrial($this->owner);
+    $order = nwOrdered($this->owner)->get('order');
+    nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::WAITING)->assertSet('order', $order)->assertSee('Chưa tạo được website.')->assertDontSee('Chưa mở được đơn.'));
 });
 
 it('goes back to the plans, the free one gone from them, when it is taken off offer before the press or before anything is made', function (bool $pressed, bool $announced): void {
