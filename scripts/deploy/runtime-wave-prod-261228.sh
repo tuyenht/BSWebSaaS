@@ -52,7 +52,7 @@ PGB_NEW_VER=1.26.2
 CF=docker-compose.prod.yml
 CTX=docker/frankenphp
 ME=scripts/deploy/runtime-wave-prod-261228.sh
-WAVE_FILES="$CF docker-compose.yml $CTX/Dockerfile docs/runbooks/prod-deploy.md scripts/deploy/README.md scripts/deploy/deploy.sh $ME scripts/deploy/tests/run.sh "   # TARGET^1..TARGET, LC_ALL=C sorted
+WAVE_FILES="$CF docker-compose.yml $CTX/Dockerfile docs/runbooks/prod-deploy.md scripts/deploy/README.md scripts/deploy/deploy.sh $ME scripts/deploy/tests/run.sh scripts/deploy/tests/stub/docker tests/Unit/Deploy/DeployEngineQuietSecondTest.php "   # TARGET^1..TARGET, LC_ALL=C sorted
 CF_OLD=1c74f18ea35af5e9d67c7f1d5a19705c58c9e675   # blob of the compose file prod runs on
 CF_NEW=679b44d70ed7658480b39eeb84bbef50f62b96c7   # blob of the wave's compose file: the pins above and the scheduler's init
 FP_OLD=02f2bdeb4b3caa78d100bebedf898129d4a50904   # tree of docker/frankenphp = build context of the running image
