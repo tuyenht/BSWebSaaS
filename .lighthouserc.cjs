@@ -32,7 +32,7 @@ module.exports = {
   ci: {
     collect: {
       // Pages the provisioned measurement site publishes: home, the contact page (a form block),
-      // the news list, and two pages site:seed-measurement adds: /do-kiem (slider, card grids,
+      // the news list (two posts from site:seed-measurement: an empty one asks not to be indexed), and two pages it adds: /do-kiem (slider, card grids,
       // contact cards) and /ban-tin (a news card grid with child-category chips).
       url: [`${origin}/`, `${origin}/lien-he`, `${origin}/tin-tuc`, `${origin}/do-kiem`, `${origin}/ban-tin`,
         `${origin}/khanh-thanh-xuong-moi`, `${origin}/do-kiem-gioi-thieu`, `${origin}/do-kiem-noi-dung`, `${origin}/do-kiem-thuong-mai`,
