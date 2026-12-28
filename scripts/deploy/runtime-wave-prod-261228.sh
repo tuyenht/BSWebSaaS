@@ -565,7 +565,7 @@ rollback() { # each piece that is not on its old image, the website first
     hold_on || echo "LƯU Ý không ghi được tệp chặn bộ khung $HOLD (đĩa đầy?): vẫn lùi; ĐỪNG phát hành bản nào cho tới khi lùi XONG"
     HINT="Lùi chưa xong; website có thể đang lỗi. Chạy lại ngay: bash $SELF rollback ; dừng lần nữa thì nhắn AI ngay"
     if [ ! -e "$STATE/back" ]; then   # a count from the way forward is told, not compared: the way back makes its own
-        [ ! -s "$STATE/keys" ] || echo "LƯU Ý trước khi đổi, Valkey có $(cat "$STATE/keys" || true) khóa; lần lùi này so với số khóa lúc bắt đầu lùi. Nhắn AI so lại hai số"
+        [ ! -s "$STATE/keys" ] || echo "LƯU Ý trước khi đổi, Valkey có $(cat "$STATE/keys" || true) khóa. Nhắn AI so với số khóa sau khi lùi"
         rm -f "$STATE/keys" || true
     fi
     touch "$STATE/back" || true   # first: from here no step but this one can go on
