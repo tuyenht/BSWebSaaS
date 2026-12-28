@@ -883,14 +883,14 @@ describe('an unpaid website', function (): void {
             ->and(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::ADDRESS_TAKEN);
     });
 
-    it('gets no new order in the last days of its plan, kept for staff to confirm, and is told so whatever the state of its order', function (string $status): void {
+    it('gets no new order once its plan leaves too little time to pay one, and is told so whatever the state of its order', function (string $status, string $made): void {
         $order = pwPausedOrder($this->owner);
         $more = ['hostname' => 'mot-dia-chi-khac.platform.test'];
-        // pressed just before those days, worked once they began
-        pwPlanMade($status, ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, '-1 hour');
+        // pressed while a new one is taken, worked once none is
+        pwPlanMade($status, ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, '-'.(ExpireBilling::ORDER_HOURS + 1).' hours');
         Cache::flush();
         $run = $status === 'expired' ? pwPress($this->owner)->ulid : null;
-        pwPlanMade($status, ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, '1 hour');
+        pwPlanMade($status, ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, $made);
         if ($run !== null) {
             pwWork(pwJob($run));
             expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::FAILED)->and(pwRead($this->owner, $run)?->reason)->toBe(PaidWebsiteRefused::LAST_DAYS);
@@ -901,8 +901,8 @@ describe('an unpaid website', function (): void {
             ->and(pwOrderRefusal($this->owner))->toBe(PaidWebsiteRefused::LAST_DAYS)
             ->and(pwWaiting($this->owner)?->order)->toBe($order)
             ->and(pwWaiting($this->owner)?->renewable)->toBeFalse()
-            ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$order => $status])
-            ->and(__('provisioning.paid_website.last_days', [], 'vi'))->toContain('sau '.ExpireBilling::CONFIRM_DAYS.' ngày');
+            ->and(pwWaiting($this->owner)?->againAfter?->isFuture())->toBeTrue()
+            ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$order => $status]);
         // the plan screen asks this on every render: one read of the orders, never the whole order
         DB::flushQueryLog();
         DB::enableQueryLog();
@@ -910,7 +910,36 @@ describe('an unpaid website', function (): void {
         $reads = array_filter(DB::getQueryLog(), static fn (array $query): bool => str_contains($query['query'], 'billing_checkouts'));
         DB::disableQueryLog();
         expect(count($reads))->toBe(1);
-    })->with(['expired', 'open']);
+    })->with(['expired', 'open'])->with(['an hour less than that time left' => '-23 hours', 'in its last days' => '1 hour', 'the pass that gives it up late' => '3 days 5 hours']);
+
+    it('is told to pay an order that is still to be paid, and is opened by it, though no new one is taken any more', function (): void {
+        $order = pwPausedOrder($this->owner);
+        pwPlanMade('open', ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, '-1 hour');
+        DB::connection('pgsql_admin')->transaction(function ($admin): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->update("update billing_checkouts set expires_at = now() + interval '5 days'");
+        });
+        Cache::flush();
+        $told = pwWaiting($this->owner);
+
+        expect(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::WAITING)
+            ->and(pwRefusal($this->owner, ['hostname' => 'mot-dia-chi-khac.platform.test']))->toBe(PaidWebsiteRefused::WAITING)
+            ->and(pwOrderRefusal($this->owner))->toBe(PaidWebsiteRefused::WAITING)
+            ->and($told?->late)->toBeFalse()->and($told?->renewable)->toBeFalse()->and($told?->againAfter)->not->toBeNull();
+        pwPay(pwPlatformStaff(), $order);
+        expect(pwSite()?->status)->toBe('active');
+    });
+
+    it('holds a free trial at another address while its money is being checked, and none at its own', function (string $made): void {
+        $order = pwPausedOrder($this->owner);
+        pwPlanMade('expired', ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS, $made);
+        Cache::flush();
+
+        expect(pwRefusal($this->owner, [...PW_TRIAL, 'hostname' => 'mot-dia-chi-khac.platform.test']))->toBe(PaidWebsiteRefused::LAST_DAYS)
+            // a trial orders nothing: what refuses it here is the trial's own rule
+            ->and([null, PaidWebsiteRefused::LAST_DAYS, PaidWebsiteRefused::WAITING])->not->toContain(pwRefusal($this->owner, PW_TRIAL))
+            ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$order => 'expired']);
+    })->with(['in its last days' => '1 hour', 'the pass that gives it up late' => '3 days 5 hours']);
 
     it('orders nothing for a website staff stopped after the press', function (string $status): void {
         pwPausedOrder($this->owner);

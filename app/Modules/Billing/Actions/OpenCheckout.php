@@ -563,8 +563,9 @@ final readonly class OpenCheckout
      * null for the custom plan; $cycle; $commitment months): created `pending` when the website has none;
      * pointed at it when it has a pending one (nothing paid yet), its expired, unpaid checkouts cancelled
      * first (a late transfer could still pay them) and the custom plan's set it held retired. Refused while
-     * the website pays for a plan already, or a checkout of it is open, or its pending plan is in the last days
-     * kept for staff to confirm (FirstPayment::takenUntil): an order opened then could not be paid.
+     * the website pays for a plan already, or a checkout of it is open, or its pending plan leaves too little time
+     * to pay a new order (FirstPayment::orderAgainAfter). A checkout still within its time to pay is told first:
+     * paying it is what is left to do.
      *
      * A customer has at most one website waiting for its first plan to be paid: a website waiting for
      * payment does not count toward the customer's website limit (Tenancy\Entitlement\SiteLimit), so
@@ -573,12 +574,13 @@ final readonly class OpenCheckout
      * after ExpireBilling::PENDING_MAX_DAYS days however often it is ordered again). The
      * check runs under a lock of the customer's own (a transaction-scoped advisory lock), so two
      * websites of one customer opened at the same moment cannot both pass it; a website in the trash
-     * still waiting for payment counts too (restored, it would be a second one).
+     * still waiting for payment counts too (restored, it would be a second one). Once that other website can
+     * neither pay its order nor get a new one, the customer is told that its money is being checked.
      *
      * @param  array{id: int, tenant: int}  $site
      * @return array{purpose: string, subscription: int, cycle: string, replaced: list<string>}
      *
-     * @throws CheckoutRefused already_subscribed · open_exists · pending_site_exists · first_plan_ending
+     * @throws CheckoutRefused already_subscribed · open_exists · pending_site_exists · pending_site_ending · first_plan_ending
      */
     private static function holdPending(BillingLocks $locks, User $actor, array $site, int $itemId, ?int $priceId, string $cycle, ?int $commitment): array
     {
@@ -586,9 +588,15 @@ final readonly class OpenCheckout
         if ($subscription === null) {
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::PENDING_LOCK.$site['tenant']]);
             $another = DB::table('subscriptions')->where('tenant_id', $site['tenant'])->where('kind', 'plan')
-                ->where('status', 'pending')->where('site_id', '<>', $site['id'])->exists();
-            if ($another) {
-                throw new CheckoutRefused(CheckoutRefused::PENDING_SITE_EXISTS);
+                ->where('status', 'pending')->where('site_id', '<>', $site['id'])->first(['id', 'created_at']);
+            if ($another !== null) {
+                $after = FirstPayment::orderAgainAfter($another->created_at);
+                // at most one is open; null: none is
+                $open = $after === null ? null : DB::table('billing_checkouts')->where('subscription_id', $another->id)->where('status', 'open')->value('expires_at');
+                if ($after === null || ($open !== null && FirstPayment::stillToPay('open', $open, $another->created_at))) {
+                    throw new CheckoutRefused(CheckoutRefused::PENDING_SITE_EXISTS);
+                }
+                throw self::notBefore(CheckoutRefused::PENDING_SITE_ENDING, $after);
             }
             $id = DB::selectOne(<<<'SQL'
                 insert into subscriptions (ulid, tenant_id, site_id, item_id, kind, quantity, cycle, price_id, status, commitment_months)
@@ -608,17 +616,16 @@ final readonly class OpenCheckout
         $subscriptionId = Cast::int($subscription->id);
         // what it holds now, before its expired checkouts and its set go
         $locks->counted($subscriptionId);
-        // asked first: an order still open is past its last day too, and is not to be paid any more
-        if (CarbonImmutable::now()->greaterThanOrEqualTo(FirstPayment::takenUntil($subscription->created_at))) {
-            throw new CheckoutRefused(CheckoutRefused::FIRST_PLAN_ENDING, null, [
-                'date' => FirstPayment::givenUp($subscription->created_at)->setTimezone(SiteTime::DEFAULT_ZONE)->format('d/m/Y'),
-            ]);
-        }
+        $after = FirstPayment::orderAgainAfter($subscription->created_at);
         $waiting = $locks->waitingCheckoutsOf($subscriptionId);
         foreach ($waiting as $checkout) {
-            if ($checkout->status === 'open') {
+            // once no new order is taken, one past its time to pay, still open, is not one to pay any more
+            if ($checkout->status === 'open' && ($after === null || FirstPayment::stillToPay('open', $checkout->expires_at, $subscription->created_at))) {
                 throw new CheckoutRefused(CheckoutRefused::OPEN_EXISTS);
             }
+        }
+        if ($after !== null) {
+            throw self::notBefore(CheckoutRefused::FIRST_PLAN_ENDING, $after);
         }
         // expired, never paid, and still payable by a late transfer: cancelled before this one opens
         $replaced = [];
@@ -639,6 +646,12 @@ final readonly class OpenCheckout
         );
 
         return ['purpose' => 'new', 'subscription' => $subscriptionId, 'cycle' => $cycle, 'replaced' => $replaced];
+    }
+
+    /** The refusal $reason of an order that can be placed after the day of $after (FirstPayment::orderAgainAfter), told in Vietnam's days. */
+    private static function notBefore(string $reason, CarbonImmutable $after): CheckoutRefused
+    {
+        return new CheckoutRefused($reason, null, ['date' => $after->setTimezone(SiteTime::DEFAULT_ZONE)->format('d/m/Y')]);
     }
 
     /**

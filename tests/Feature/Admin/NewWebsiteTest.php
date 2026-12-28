@@ -300,6 +300,31 @@ it('tells why a run failed and keeps what was entered', function (string $reason
     [PaidWebsiteRefused::UNAVAILABLE, 3], [PaidWebsiteRefused::ERROR, 3], [PaidWebsiteRefused::TOTAL_CHANGED, 3], [PaidWebsiteRefused::LAST_DAYS, 3],
 ]);
 
+/** The starter as one that refuses every press for $reason, and knows of no order. */
+function nwRefuses(string $reason): void
+{
+    $starter = Mockery::mock(PaidWebsiteStarter::class);
+    $starter->allows('start')->andThrow(new PaidWebsiteRefused($reason));
+    $starter->allows('waiting')->andReturnNull();
+    $starter->allows('trialRefusal')->andReturnNull();
+    app()->instance(PaidWebsiteStarter::class, $starter);
+}
+
+it('names the day after which an order can be placed again while an earlier one is being checked, and none when none is known', function (): void {
+    nwRefuses(PaidWebsiteRefused::LAST_DAYS);
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->call('press')->assertSee('đang được đối chiếu tiền. Hãy thử lại sau, hoặc liên hệ bộ phận hỗ trợ.')->assertDontSee('Sau ngày'));
+
+    app()->forgetInstance(PaidWebsiteStarter::class);
+    nwOrdered($this->owner);
+    nwAged(26, 'expired');
+    $after = CarbonImmutable::parse((string) DB::table('subscriptions')->value('created_at'))->addDays(28)->addHour();
+    nwRefuses(PaidWebsiteRefused::LAST_DAYS);
+    $page = nwAtConfirm($this->owner, 'Chi nhánh Huế');
+    nwIn(fn () => $page->call('press')->assertSet('refusal', PaidWebsiteRefused::LAST_DAYS)->assertSee('Chưa đặt mua được.')
+        ->assertSee('đang được đối chiếu tiền. Sau ngày '.OrderText::day($after).' bạn làm lại được;'));
+});
+
 it('shows the new price when it changed, makes nothing, and orders at it on the next press', function (): void {
     $page = nwAtConfirm($this->owner);
     $seen = $page->get('quote')['amount'];
@@ -346,7 +371,7 @@ it('keeps the browser from writing the step, the price or the order', function (
     $page = nwOpen($this->owner);
     nwIn(fn () => $page->set($property, $value));
 })->with([['step', 3], ['quote', ['amount' => 1]], ['quote.amount', 1], ['order', 'x'], ['refusal', 'error'], ['made', true], ['sheet', true], ['companyKnown', true], ['editing', true],
-    ['state', 'done'], ['buyerUnread', false], ['buyerSeen', 'x'], ['buyerSent', 'x'], ['orderUnread', false], ['addressTyped', true], ['website', 'x'], ['pressed', 'x'], ['ran', 'x'], ['plansOpen', true], ['own', true], ['quote.features', ['feature.news' => 1]]])->throws(CannotUpdateLockedPropertyException::class);
+    ['state', 'done'], ['buyerUnread', false], ['buyerSeen', 'x'], ['buyerSent', 'x'], ['orderUnread', false], ['addressTyped', true], ['website', 'x'], ['pressed', 'x'], ['ran', 'x'], ['trialRefused', true], ['plansOpen', true], ['own', true], ['quote.features', ['feature.news' => 1]]])->throws(CannotUpdateLockedPropertyException::class);
 
 it('puts anything forged back in shape', function (): void {
     $page = nwOpen($this->owner);
@@ -619,7 +644,7 @@ it('offers no new order in the last days of a plan ordered again and again, and 
     $told = OrderText::time($order->lateUntil).' ngày '.OrderText::day($order->lateUntil);
 
     $page = nwOpen($this->owner);
-    nwIn(fn () => $page->assertSeeHtml('data-nw-standing="checking"')->assertSee("trước {$told}, chúng tôi đang kiểm tra")
+    nwIn(fn () => $page->assertSeeHtml('data-nw-standing="checking"')->assertSee("trước {$told}, chúng tôi đang kiểm tra và sẽ báo cho bạn. Sau ngày ".OrderText::day($order->againAfter).' bạn đặt được đơn mới.')
         ->assertDontSee('Đặt lại đơn')->assertDontSee('0123 4567 89')->assertSeeHtml('data-nw-contact')
         ->call('again')->assertSeeHtml('data-nw-standing="checking"')->assertDontSee('Lĩnh vực'));
 });
@@ -1900,6 +1925,15 @@ it('goes back to the plans when the trial is taken before the press, or before t
         ->assertSet('planCode', 'plan.biz')->assertSet('run', '')->assertSee('Gói Dùng thử không chọn được.')->assertDispatched('nw-focus', at: '[data-nw-notice]'));
 })->with(['before the press' => false, 'before it opens' => true]);
 
+it('does not say of a free trial refused that nothing could be bought', function (string $reason): void {
+    nwRefuses($reason);
+    $page = nwAtTrial($this->owner);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', $reason)->assertSee('Chưa tạo được website.')->assertDontSee('Chưa đặt mua được.'));
+
+    $page = nwAtConfirm($this->owner);
+    nwIn(fn () => $page->call('press')->assertSet('refusal', $reason)->assertSee('Chưa đặt mua được.')->assertDontSee('Chưa tạo được website.'));
+})->with([PaidWebsiteRefused::LAST_DAYS, PaidWebsiteRefused::UNAVAILABLE, PaidWebsiteRefused::OWNER_ONLY]);
+
 it('goes back to the plans, the free one gone from them, when it is taken off offer before the press or before anything is made', function (bool $pressed, bool $announced): void {
     $page = nwAtTrial($this->owner);
     if ($pressed) {
@@ -1912,7 +1946,7 @@ it('goes back to the plans, the free one gone from them, when it is taken off of
         nwWork($page->get('run'));
     }
     nwIn(fn () => $page->call($pressed ? 'look' : 'press')->assertSet('refusal', PaidWebsiteRefused::PLAN_NOT_ON_SALE)->assertSet('step', 2)->assertSet('run', '')
-        ->assertSet('planCode', 'plan.biz')->assertDontSeeHtml('data-nw-plan="plan.free"')->assertSeeHtml('data-nw-notice')->assertSee('Gói này hiện không chọn được. Hãy tải lại bảng giá và chọn lại.')->assertDispatched('nw-focus', at: '[data-nw-notice]')
+        ->assertSet('planCode', 'plan.biz')->assertDontSeeHtml('data-nw-plan="plan.free"')->assertSeeHtml('data-nw-notice')->assertSee('Gói Dùng thử không chọn được.')->assertSee('Gói này hiện không chọn được. Hãy tải lại bảng giá và chọn lại.')->assertDispatched('nw-focus', at: '[data-nw-notice]')
         ->call('next')->assertSet('step', 3)->assertSet('quote.plan', 'plan.biz')->assertSeeHtml('data-nw-buyer'));
     Queue::assertPushed(MakePaidWebsite::class, $pressed ? 1 : 0);
 })->with(['before the press' => false, 'before anything is made' => true])->with(['announced only' => true, 'not active' => false]);

@@ -23,7 +23,7 @@ use Illuminate\Support\HtmlString;
  *
  * What is said of the free plan is left out for a website that is on another one.
  *
- * @phpstan-type Order array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool}
+ * @phpstan-type Order array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, invoiced: bool, on_trial: bool, again_after: CarbonImmutable|null}
  * @phpstan-type Band array{kind: string, tone: string, icon: string, text: HtmlString, code: string|null, pay: bool, mark: string|null}
  */
 final class PaymentBand
@@ -126,9 +126,7 @@ final class PaymentBand
             return null;
         }
         $day = self::day($until);
-        $counts = Cast::string(OrderText::wholeDay($until)
-            ? __('admin.bl.late_text', ['date' => $day])
-            : __('admin.bl.late_text_hour', ['time' => self::hour($until), 'date' => $day]));
+        $counts = Cast::string(__(OrderText::lateKey($until, $order['again_after'] === null), ['time' => self::hour($until), 'date' => $day]));
 
         return self::band('late', 'warning', 'ri-time', [
             [self::t('late', ['code' => $order['code'], 'date' => self::day($order['expires_at'])]), true],

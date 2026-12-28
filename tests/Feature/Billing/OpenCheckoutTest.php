@@ -544,7 +544,7 @@ function ocMadeAgo(int $subscription, int $minutes): void
     });
 }
 
-it('opens no new order for a first plan in its last days, kept for staff to confirm, and says from when one can be placed', function (int $minutes, bool $opens, string $status = 'expired'): void {
+it('opens no new order for a first plan that leaves less than the least time to pay one, and says after which day one can be placed', function (int $minutes, bool $opens, string $status = 'expired'): void {
     $staff = ocStaff();
     [$subscription, $first] = ocExpiredFirstPlan();
     ocMadeAgo($subscription, (ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS) * 24 * 60 + $minutes);
@@ -566,13 +566,78 @@ it('opens no new order for a first plan in its last days, kept for staff to conf
     } catch (CheckoutRefused $e) {
         $refused = $e;
     }
-    $ends = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $subscription)->value('created_at'))->addDays(ExpireBilling::PENDING_MAX_DAYS);
 
     expect($refused?->reason)->toBe(CheckoutRefused::FIRST_PLAN_ENDING)
-        ->and($refused?->text())->toContain($ends->setTimezone('Asia/Ho_Chi_Minh')->format('d/m/Y'))
+        ->and($refused?->text())->toContain(ocAgainAfter($subscription))
         // the order whose money may still be confirmed stays
         ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$first => $status]);
-})->with(['ten minutes before those days' => [-10, true], 'as they began' => [0, false], 'near their end' => [3 * 24 * 60 - 10, false], 'its last order still open' => [60, false, 'open']]);
+})->with([
+    'ten minutes more than that time left' => [-ExpireBilling::ORDER_HOURS * 60 - 10, true],
+    'ten minutes less' => [-ExpireBilling::ORDER_HOURS * 60 + 10, false],
+    'ten minutes less, its last order past its time, still open' => [-ExpireBilling::ORDER_HOURS * 60 + 10, false, 'open'],
+    'as the last days began' => [0, false],
+    'its last order still open then' => [60, false, 'open'],
+    'near their end' => [3 * 24 * 60 - 10, false],
+    'the pass that gives it up late' => [3 * 24 * 60 + 300, false],
+    'that pass late, its last order still open' => [3 * 24 * 60 + 300, false, 'open'],
+]);
+
+/** The day after which a customer is told that an order can be placed again: the hourly pass has given subscription $id up by then. */
+function ocAgainAfter(int $id): string
+{
+    $after = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $id)->value('created_at'))->addDays(ExpireBilling::PENDING_MAX_DAYS)->addHour();
+
+    return ($after->isFuture() ? $after : CarbonImmutable::now()->addHour())->setTimezone('Asia/Ho_Chi_Minh')->format('d/m/Y');
+}
+
+/** The order $ulid as open, to be paid within five hours (guards off). */
+function ocOpenYet(string $ulid): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('billing_checkouts')->where('ulid', $ulid)->update(['status' => 'open', 'expires_at' => now()->addHours(5)]);
+    });
+}
+
+it('leads to the order still to be paid, not to a later day, while a first plan takes money but no new order', function (): void {
+    $staff = ocStaff();
+    [$subscription, $first] = ocExpiredFirstPlan();
+    ocOpenYet($first);
+    $days = (ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS) * 24 * 60;
+    $refusal = fn (string $site): ?string => ocRefusal(fn () => app(OpenCheckout::class)->plan($staff, $site, 'plan.biz', 'monthly', OC_RETURN));
+
+    ocMadeAgo($subscription, $days - 10);
+    expect($refusal('SITEA000000000000000000001'))->toBe(CheckoutRefused::OPEN_EXISTS)
+        ->and($refusal('SITEB000000000000000000001'))->toBe(CheckoutRefused::PENDING_SITE_EXISTS);
+
+    // the plan takes no money any more, whatever the order's own time says
+    ocMadeAgo($subscription, $days);
+    expect($refusal('SITEA000000000000000000001'))->toBe(CheckoutRefused::FIRST_PLAN_ENDING)
+        ->and($refusal('SITEB000000000000000000001'))->toBe(CheckoutRefused::PENDING_SITE_ENDING)
+        ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$first => 'open']);
+});
+
+it('says that the money of another website of the customer is being checked, not to pay its order, once that takes none', function (int $minutes, bool $ending): void {
+    $staff = ocStaff();
+    [$subscription, $first] = ocExpiredFirstPlan();
+    ocMadeAgo($subscription, (ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS) * 24 * 60 + $minutes);
+    $refused = null;
+    try {
+        app(OpenCheckout::class)->plan($staff, 'SITEB000000000000000000001', 'plan.ind', 'monthly', OC_RETURN);
+    } catch (CheckoutRefused $e) {
+        $refused = $e;
+    }
+
+    expect($refused?->reason)->toBe($ending ? CheckoutRefused::PENDING_SITE_ENDING : CheckoutRefused::PENDING_SITE_EXISTS)
+        ->and(str_contains((string) $refused?->text(), ocAgainAfter($subscription)))->toBe($ending)
+        ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$first => 'expired'])
+        ->and(DB::table('subscriptions')->count())->toBe(1);
+})->with([
+    'that website can still order again' => [-ExpireBilling::ORDER_HOURS * 60 - 10, false],
+    'it cannot any more' => [-ExpireBilling::ORDER_HOURS * 60 + 10, true],
+    'in its last days' => [60, true],
+    'the pass that gives it up late' => [3 * 24 * 60 + 300, true],
+]);
 
 it('expires a first plan ordered again and again once it is PENDING_MAX_DAYS old, so a website never stays out of the limit', function (bool $over): void {
     $days = ExpireBilling::PENDING_MAX_DAYS - ($over ? 0 : 1);

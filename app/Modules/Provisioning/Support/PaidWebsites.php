@@ -62,7 +62,7 @@ use Throwable;
  * never paid for (its run failed, was lost, is no longer kept, or its order ran out or was cancelled) goes on
  * with that website: it is known by what is stored (the customer's history says it was made to be paid for,
  * Billing that nobody paid), not by the run. It only gets a new order, once none is open and while its plan
- * is not in its last days (PaidWebsiteRefused::LAST_DAYS): it is not opened, and
+ * leaves the time to pay one (PaidWebsiteRefused::LAST_DAYS): it is not opened, and
  * its free time does not start again. The look an earlier run of that website was asked for is still asked for
  * then, unless the press names another: it is no new ask, and is not refused when its source is gone since (the
  * run tells it). Any other website at that address is refused, the customer's own too.
@@ -175,8 +175,9 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 
     /**
      * Why an order that waits keeps the customer from one for its website $site (null: one at a new address), or null:
-     * one open order at a time, and only the website whose order ran out gets another, until the last days of its plan
-     * (`ending`); a trial there ($trial) orders nothing, so those days do not hold it.
+     * one open order at a time, and only the website whose order ran out gets another, until its plan leaves too little
+     * time to pay one (`ending`); a trial there ($trial) orders nothing, so that does not hold it. An order still to
+     * be paid is told as one waiting (WAITING), then too.
      */
     private function heldBy(User $actor, int $customerId, ?string $site, bool $trial = false): ?string
     {
@@ -184,14 +185,14 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             return null;
         }
         if ($site === null) {
-            return $this->billing->waitingEnds($actor) ? PaidWebsiteRefused::LAST_DAYS : PaidWebsiteRefused::WAITING;
+            return $this->billing->waitingEnds($actor) !== null ? PaidWebsiteRefused::LAST_DAYS : PaidWebsiteRefused::WAITING;
         }
         $waiting = $this->billing->waitingOrder($actor);
         $itsOwn = $waiting !== null && ! self::isOpen($waiting) && $waiting['site']['ulid'] === $site;
 
         return match (true) {
             $itsOwn && ($trial || ! $waiting['ending']) => null,
-            $waiting !== null && $waiting['ending'] => PaidWebsiteRefused::LAST_DAYS,
+            $waiting !== null && $waiting['ending'] && ! (self::isOpen($waiting) && $waiting['order']['expires_at']->isFuture()) => PaidWebsiteRefused::LAST_DAYS,
             default => PaidWebsiteRefused::WAITING,
         };
     }
@@ -282,14 +283,15 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             netVnd: $o['net_vnd'], vatVnd: $o['vat_vnd'], amountVnd: $o['amount_vnd'],
             expiresAt: $o['expires_at'], late: $o['expires_at']->isPast(),
             websiteOpen: $site['status'] === 'active', standing: $standing->value, lateUntil: $o['late_until'],
-            // what a press for its address asks (press()): ordering is on, the order is open no more, its plan is not
-            // in its last days, and the website was made to be paid for, never was, and is not stopped by staff
+            // what a press for its address asks (press()): ordering is on, the order is open no more, its plan leaves the
+            // time to pay a new one, and the website was made to be paid for, never was, and is not stopped by staff
             renewable: ! self::isOpen($waiting) && ! $waiting['ending'] && CheckoutSwitch::enabled() && $site['address'] !== null
                 && DomainName::isPlatformSubdomain($site['address']) && $this->unpaid($this->customer()['id'], $site['address']) === $site['ulid'],
             title: $o['title'],
             transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
             lookMissed: $run !== null && $run['look_missed'] ? $run['look'] : null,
             request: $standing->asksTransfer() && $transfer !== null ? $this->request($actor, $o['created_at'], $waiting['lines']) : null,
+            againAfter: $o['again_after'],
         );
     }
 

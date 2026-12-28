@@ -45,12 +45,25 @@ final class OrderText
         return $at->equalTo($at->endOfDay());
     }
 
-    /** That money sent until $lateUntil is being checked: before the day after it, or by the hour when that day does not count whole. */
-    public static function checking(CarbonImmutable $lateUntil): string
+    /**
+     * The text (:date, :time) of an order that takes only money sent already, until $lateUntil: whoever sent none is led
+     * to a new order while one is taken ($orders), and else told only not to pay this one.
+     */
+    public static function lateKey(CarbonImmutable $lateUntil, bool $orders): string
+    {
+        return ($orders ? 'admin.bl.late_text' : 'admin.nw.late_sent').(self::wholeDay($lateUntil) ? '' : '_hour');
+    }
+
+    /**
+     * That money sent until $lateUntil is being checked: before the day after it, or by the hour when that day does not
+     * count whole. With $againAfter, no new order is taken now: after which day one is.
+     */
+    public static function checking(CarbonImmutable $lateUntil, ?CarbonImmutable $againAfter = null): string
     {
         return Cast::string(self::wholeDay($lateUntil)
             ? __('admin.bl.checking_text', ['date' => self::day($lateUntil->addDay())])
-            : __('admin.bl.checking_text_hour', ['time' => self::time($lateUntil), 'date' => self::day($lateUntil)]));
+            : __('admin.bl.checking_text_hour', ['time' => self::time($lateUntil), 'date' => self::day($lateUntil)]))
+            .($againAfter === null ? '' : ' '.Cast::string(__('admin.bl.checking_again', ['date' => self::day($againAfter)])));
     }
 
     /** A VAT rate from its basis points: 1000 is «10», 850 is «8,5». */

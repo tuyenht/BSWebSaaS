@@ -288,7 +288,8 @@ it('tells until when a late transfer for a first plan still counts, without the 
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="late"');
     Carbon::setTestNow($late->addSecond());
     expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="checking"')->toContain('Nếu bạn đã chuyển khoản trước ngày '.$late->addDay()->format('d/m/Y').', chúng tôi đang kiểm tra')
-        ->not->toContain('0123 4567 89')->not->toContain('hãy tạo đơn mới');
+        // a new one is taken now: no day to wait for
+        ->not->toContain('0123 4567 89')->not->toContain('hãy tạo đơn mới')->not->toContain('bạn đặt được đơn mới');
     Carbon::setTestNow($late->addDays(3));
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="checking"');
     Carbon::setTestNow($late->addDays(3)->addSecond());
@@ -305,14 +306,19 @@ it('tells the hour late money ends where the last days of a first plan begin dur
 
     Carbon::setTestNow($given->subDay());
     $told = $given->setTimezone('Asia/Ho_Chi_Minh');
-    expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="late"')->toContain('đến '.$told->format('H:i').' ngày '.$told->format('d/m/Y'))->not->toContain('đến hết ngày');
+    expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="late"')->toContain('đến '.$told->format('H:i').' ngày '.$told->format('d/m/Y'))->not->toContain('đến hết ngày')
+        ->toContain('Chưa chuyển thì hãy tạo đơn mới.');
+    // a day is not left to pay a new one: nobody is led to it
+    Carbon::setTestNow($given->subDay()->addSecond());
+    expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="late"')->toContain('đến '.$told->format('H:i').' ngày '.$told->format('d/m/Y'))
+        ->toContain('Chưa chuyển thì đừng chuyển cho đơn này nữa.')->not->toContain('hãy tạo đơn mới');
 
     // staff still have their three days
     foreach ([$given->addSecond(), $given->addDays(3)] as $now) {
         Carbon::setTestNow($now);
         expect(cbsShown($owner, $code))->toContain('data-bl-standing="checking"')->not->toContain('0123 4567 89')
             // to the hour: money sent later that day starts nothing
-            ->toContain('trước '.OrderText::time($given).' ngày '.OrderText::day($given).', chúng tôi đang kiểm tra');
+            ->toContain('trước '.OrderText::time($given).' ngày '.OrderText::day($given).', chúng tôi đang kiểm tra và sẽ báo cho bạn. Sau ngày '.OrderText::day($given->addDays(3)->addHour()).' bạn đặt được đơn mới.');
     }
     Carbon::setTestNow($given->addDays(3)->addSecond());
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
