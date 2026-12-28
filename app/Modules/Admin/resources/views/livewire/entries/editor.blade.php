@@ -174,7 +174,7 @@
             </div>
         @endif
         @if (count($langBar) > 1)
-            @include('admin::partials.ai-lang-bar', ['focus' => 'entry-title', 'planOn' => false])
+            @include('admin::partials.ai-lang-bar', ['focus' => 'entry-title'])
         @endif
 
         <div class="flex min-w-0 flex-wrap items-start gap-5">

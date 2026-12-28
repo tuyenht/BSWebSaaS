@@ -154,8 +154,8 @@
     @if ($room !== null)
         @php
             $roomWord = $room['full'] ? 'full' : 'near';
-            // Who runs the website but is offered no plan now is told only what they can do themselves.
-            $roomWay = $roomManage && ! ($roomOffer && $help['mailto'] !== '') ? '_own' : '';
+            // Who is offered no plan now, nor told whom to ask for one, is told only what they can do themselves.
+            $roomWay = ! $roomAsk && ! ($roomOffer && $help['mailto'] !== '') ? '_own' : '';
             $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.st_label')];
             $roomBar = ['ok' => 'bg-primary', 'warn' => 'bg-warning', 'full' => 'bg-danger'];
         @endphp
@@ -183,10 +183,10 @@
                         </div>
                     @endforeach
                 </div>
-                @if (! $roomManage)
+                @if ($roomAsk)
                     <p class="m-0 {{ $ts }}">{{ __('dash.tr_ask') }}</p>
                 @elseif ($roomOffer && $help['mailto'] !== '')
-                    <x-bs-admin::plan-lock size="md" tone="primary" icon="ri-price-tag-3" :href="$help['mailto']" />
+                    <x-bs-admin::plan-lock size="md" tone="primary" icon="ri-price-tag-3" :href="$help['mailto']" :offer="true" />
                 @endif
             </div>
         </section>
@@ -342,8 +342,8 @@
                                 <span class="{{ $statIc }} bg-surface-hover text-text-muted" aria-hidden="true"><x-bs-admin::icon name="ri-lock" class="size-[calc(1.125rem+var(--user-text-boost))]" /></span>
                             </span>
                             <span class="{{ $statSub }}">{{ __($stats['upsell'] ? $face['lock'] : 'dash.st_lock_off') }}</span>
-                            @if ($stats['upsell'] && $help['mailto'] !== '')
-                                <x-bs-admin::plan-lock size="md" :href="$help['mailto']" :label="__('dash.st_upgrade')" class="shrink-0" />
+                            @if ($stats['upsell'])
+                                <x-bs-admin::plan-lock size="md" :href="$help['mailto']" :offer="$planOffer" :label="__('dash.st_upgrade')" class="shrink-0" />
                             @endif
                         </div>
                     @elseif ($fig === null)
@@ -376,8 +376,8 @@
                             <span class="{{ $statIc }} bg-surface-hover text-text-muted" aria-hidden="true"><x-bs-admin::icon name="ri-lock" class="size-[calc(1.125rem+var(--user-text-boost))]" /></span>
                         </span>
                         <span class="{{ $statSub }}">{{ __($storage['upsell'] ? 'dash.st_lock_up' : 'dash.st_lock_off') }}</span>
-                        @if ($storage['upsell'] && $help['mailto'] !== '')
-                            <x-bs-admin::plan-lock size="md" :href="$help['mailto']" :label="__('dash.st_upgrade')" class="shrink-0" />
+                        @if ($storage['upsell'])
+                            <x-bs-admin::plan-lock size="md" :href="$help['mailto']" :offer="$planOffer" :label="__('dash.st_upgrade')" class="shrink-0" />
                         @endif
                     </div>
                 @elseif ($st === null)
