@@ -213,15 +213,17 @@ it('refuses a form, a category, a shared block or a map that leads nowhere, and 
         ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'khong-con']],
         ['type' => 'reusable_ref', 'props' => ['block' => '01JZZZZZZZZZZZZZZZZZZZZZZZ']],
         ['type' => 'contact', 'props' => ['map_embed' => 'https://example.com/ban-do']],
+        ['type' => 'contact', 'props' => ['map_embed' => 'https://maps.app.goo.gl/abc123']],
     ]);
 
     app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
         $errors = app(PublishChecklist::class)->errors(PublishChecklist::bodiesOf($post->fresh()));
-        expect(collect($errors)->pluck('index')->all())->toBe([0, 1, 2, 3])
+        expect(collect($errors)->pluck('index')->all())->toBe([0, 1, 2, 3, 4])
             ->and(collect($errors)->pluck('text')->all())->toBe([
                 __('entries.pf.form_gone', ['block' => __('entries.block.form')]),
                 __('entries.pf.category_gone', ['block' => __('entries.block.entry_grid')]),
                 __('entries.pf.shared_gone'),
+                __('entries.pf.map', ['block' => __('entries.block.contact')]),
                 __('entries.pf.map', ['block' => __('entries.block.contact')]),
             ]);
 
@@ -231,7 +233,7 @@ it('refuses a form, a category, a shared block or a map that leads nowhere, and 
             ['type' => 'form', 'props' => ['form_key' => 'bao-gia', 'map_source' => 'branches', 'map_embed' => 'https://example.com/ban-do']],
             ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'tin-tuc']],
             ['type' => 'reusable_ref', 'props' => ['block' => strtoupper($shared->ulid)]],
-            ['type' => 'contact', 'props' => ['map_embed' => 'https://maps.app.goo.gl/abc123']],
+            ['type' => 'contact', 'props' => ['map_embed' => 'https://www.google.com/maps/embed?pb=!1m18']],
         ]])]);
         expect(app(PublishChecklist::class)->errors(PublishChecklist::bodiesOf($post->fresh())))->toBe([]);
         app(PublishEntry::class)->handle($post->fresh(), 'vi', $member);
