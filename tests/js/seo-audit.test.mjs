@@ -123,10 +123,10 @@ test('one page, one address: the front page and one page are asked for behind ev
 
 test('an address behind the server\'s file may lead to the page or be missing, nothing else', () => {
     const at = 'https://x.test/index%2Ephp/do-ga';
-    for (const [status, location] of [[301, '/do-ga'], [308, 'https://x.test/'], [404, null], [410, null]]) {
+    for (const [status, location] of [[301, '/do-ga'], [308, 'https://x.test/'], [301, '/giam-50%'], [404, null], [410, null]]) {
         assert.equal(staysBehindFile(status, location, at), false, `${status} ${location}`);
     }
-    for (const [status, location] of [[200, null], [500, null], [503, null], [301, '/index%2Ephp/do-ga'], [301, '/index.php'], [302, 'https://x.test/frankenphp-worker.php/do-ga'], [301, null]]) {
+    for (const [status, location] of [[200, null], [500, null], [503, null], [301, '/index%2Ephp/do-ga'], [301, '/index.php'], [301, '/%69ndex.php/giam-50%'], [302, 'https://x.test/frankenphp-worker.php/do-ga'], [301, null]]) {
         assert.equal(staysBehindFile(status, location, at), true, `${status} ${location}`);
     }
 });

@@ -116,18 +116,39 @@ it('sees a circle through the server’s file and the language’s code, in any 
         expect($book->problems(null, 'vi', '/tam', $to, []))->toHaveKey('to')
             ->and($book->problems(null, 'vi', '/tam', $to, [], false, $lookup))->toHaveKey('to');
 
-        // a row that leads to itself, however it came to be there, is not followed
-        Redirect::query()->where('from_path', '/bai-cu')->update(['to_path' => $to]);
+        // a row stored before this was checked is not followed
+        Redirect::query()->where('from_path', '/bai-cu')->update(['to_path' => $book->newPath($to, 'vi', [])]);
     });
 
     opaOpen('http://a.test/bai-cu')->assertNotFound();
-})->with(['/index.php/bai-cu', '/vi/index.php/bai-cu', '/index.php/vi/index.php/bai-cu', '/vi/vi/index%2Ephp/vi/bai-cu']);
+})->with(['/index.php/bai-cu', '/vi/index.php/bai-cu', '/index.php/vi/index.php/bai-cu', '/vi/vi/index%2Ephp/vi/bai-cu', '/frankenphp-worker.php/bai-cu', '/index.php/frankenphp-worker%2Ephp/vi/bai-cu']);
 
 it('refuses the server’s file alone as an old address, which no visitor would ever meet', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        foreach (['/index.php', '/index.php/', '/index.php?option=x', '/vi/index.php'] as $from) {
-            expect(app(RedirectBook::class)->problems(null, 'vi', $from, '/gioi-thieu', []))->toBe(['from' => __('admin.rd.err_from_system')]);
+        foreach (['/index.php', '/index.php/', '/index.php?option=x', '/index.php/index.php', 'https://www.a.test/index.php', '/frankenphp-worker.php'] as $from) {
+            expect(app(RedirectBook::class)->problems(null, 'vi', $from, '/gioi-thieu', ['www.a.test']))->toBe(['from' => __('admin.rd.err_from_system')]);
         }
+    });
+});
+
+it('runs a redirect from a name like the server’s file that the server does not take for its own', function (string $typed): void {
+    app(Tenancy::class)->enter(1, function () use ($typed): void {
+        $book = app(RedirectBook::class);
+        expect($book->problems(null, 'vi', $typed, '/gioi-thieu', []))->toBe([]);
+        $row = $book->save(null, 'vi', $typed, '/gioi-thieu', 301, []);
+        expect($row?->from_path)->toBe('/index.php')
+            ->and($book->problems($row?->ulid, 'vi', '/index.php', '/lien-he', []))->toBe([])
+            ->and($book->oldPathOf($row?->ulid, 'vi', '/index.php', []))->toBe('/index.php');
+    });
+
+    opaOpen('http://a.test'.$typed)->assertStatus(301)->assertHeader('Location', 'http://a.test/gioi-thieu');
+})->with(['/Index.php', '/vi/index.php']);
+
+it('sees a circle behind the file and the codes left on an old address', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $book = app(RedirectBook::class);
+        expect($book->oldPath('/vi/index.php/x', 'vi', []))->toBe('/index.php/x')
+            ->and($book->problems(null, 'vi', '/vi/index.php/x', '/vi/index.php/vi/index.php/x', []))->toBe(['to' => __('admin.rd.err_same')]);
     });
 });
 

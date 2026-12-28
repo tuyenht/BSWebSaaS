@@ -209,7 +209,7 @@ export const staysBehindFile = (status, location, url) => {
     if (status < 300 || status >= 400) {
         return status !== 404 && status !== 410;
     }
-    const path = URL.canParse(location || '', url) ? decodeURIComponent(new URL(location, url).pathname) : '';
+    const path = URL.canParse(location || '', url) ? new URL(location, url).pathname.replace(/%([2-7][\da-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))) : '';
     return path === '' || /^\/+(index|frankenphp-worker)\.php(\/|$)/.test(path);
 };
 

@@ -136,14 +136,15 @@ final class RedirectBook
     {
         $errors = [];
         $self = $ulid === null ? null : $this->find($ulid, false);
-        $from = self::unchanged($self, 'from_path', $fromRaw, $locale) ?? $this->oldPath($fromRaw, $locale, $hosts);
+        $kept = self::unchanged($self, 'from_path', $fromRaw, $locale);
+        $from = $kept ?? $this->oldPath($fromRaw, $locale, $hosts);
         $to = self::unchanged($self, 'to_path', $toRaw, $locale) ?? $this->target($toRaw, $locale, $hosts, $external);
 
         if (trim($fromRaw) === '') {
             $errors['from'] = __('admin.rd.err_from_empty');
         } elseif ($from === null || ! SafeLink::isSitePath($from) || strlen($from) > self::PATH_MAX) {
             $errors['from'] = __('admin.rd.err_from_site');
-        } elseif ($this->rules->reservedFrom($from) || ($locale === $this->locales->default() && RedirectRules::isEntryFile(ltrim($from, '/')))) {
+        } elseif ($this->rules->reservedFrom($from) || ($kept === null && $locale === $this->locales->default() && RedirectRules::isEntryFile(RedirectRules::withoutEntryFile((string) $this->typedPath($fromRaw, $hosts))))) {
             // the server's file alone too: the server answers it with the home page before any redirect is read
             $errors['from'] = __('admin.rd.err_from_system');
         } elseif ($locale === $this->locales->default() && $this->locales->isPublic(explode('/', trim($from, '/'))[0])) {
@@ -548,6 +549,26 @@ final class RedirectBook
      */
     private function sitePath(string $raw, string $locale, array $hosts): ?string
     {
+        $value = $this->typedPath($raw, $hosts);
+        if ($value === null) {
+            return null;
+        }
+        $value = RedirectRules::withoutCode(RedirectRules::withoutEntryFile($value), $locale, every: $locale === $this->locales->default());
+        // a browser resolves "." and ".." before it asks, so such an address would never be looked up as stored
+        if (preg_match('~\A[^?#]*/(?:\.|%2e){1,2}(?:[/?#]|\z)~i', $value) === 1) {
+            return null;
+        }
+
+        return RedirectRules::encoded($value);
+    }
+
+    /**
+     * The first half of sitePath: spaces and the site's own host off, a "/" in front, nothing else read yet.
+     *
+     * @param  list<string>  $hosts
+     */
+    private function typedPath(string $raw, array $hosts): ?string
+    {
         $value = trim($raw);
         if ($value === '') {
             return null;
@@ -564,16 +585,21 @@ final class RedirectBook
         } elseif (preg_match('~\A([^/?#]+)(?:[/?#]|\z)~', $value, $m) === 1 && self::isHostOf($m[1], $hosts)) {
             // "tencongty.vn/abc" pasted without "https://": the site's own host, then the path
             // ("gioi-thieu.html" alone is a path: only the site's own host names count)
-            return $this->sitePath('//'.$value, $locale, $hosts);
+            return $this->typedPath('//'.$value, $hosts);
         }
 
-        $value = RedirectRules::withoutCode(RedirectRules::withoutEntryFile('/'.ltrim($value, '/')), $locale, every: $locale === $this->locales->default());
-        // a browser resolves "." and ".." before it asks, so such an address would never be looked up as stored
-        if (preg_match('~\A[^?#]*/(?:\.|%2e){1,2}(?:[/?#]|\z)~i', $value) === 1) {
-            return null;
-        }
+        return '/'.ltrim($value, '/');
+    }
 
-        return RedirectRules::encoded($value);
+    /**
+     * The old address the row $ulid would be stored under with $raw in the form: its own when the field was not
+     * touched, else what oldPath reads.
+     *
+     * @param  list<string>  $hosts
+     */
+    public function oldPathOf(?string $ulid, string $locale, string $raw, array $hosts): ?string
+    {
+        return self::unchanged($ulid === null ? null : $this->find($ulid, false), 'from_path', $raw, $locale) ?? $this->oldPath($raw, $locale, $hosts);
     }
 
     /**
