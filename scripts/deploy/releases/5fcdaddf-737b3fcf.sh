@@ -22,8 +22,8 @@
 #     in neither the sitemap nor /llms.txt until its first item (#2529);
 #   - a product list holds only products that have words in its language (#2529).
 #
-# What the people of a website see: the same screens. An old address typed with that file's name, in the redirects or an import, is
-#   kept without it. No stored row changes.
+# What the people of a website see: the same screens. An old or a new address typed with that file's name, in the redirects or an
+#   import, is kept without it; the file's name alone is refused as an old address. No stored row changes.
 #
 # Nothing here is new in what a page shows to somebody who is not signed in, so step 8 has no mark of this build to look
 #   for. It checks that both sign-in pages name the stylesheet and the script of the build in place, and asks the addresses
@@ -284,8 +284,11 @@ $HOST /index.php/lien-he /lien-he
 $HOST /index.php/lien-he?a=1&b=%20x /lien-he?a=1&b=%20x
 $HOST /index.php/admin/login /admin/login
 $REL_CONSOLE /index.php/login /login
-$HOST /vi/lien-he?utm_source=x /lien-he?utm_source=x
 EOT
+    # only while Vietnamese is the website's default language, which its people may change
+    s=$(rel_leads "$HOST" '/vi/lien-he?utm_source=x') || die "không gọi được /vi/lien-he trong máy chủ"
+    if [ "$s" = '301 /lien-he?utm_source=x' ]; then echo "OK   /vi/lien-he?utm_source=x chuyển về địa chỉ gọn và giữ phần sau dấu hỏi"
+    else echo "LƯU Ý /vi/lien-he?utm_source=x trả '$s', chờ '301 /lien-he?utm_source=x'. Đúng khi website đã đổi ngôn ngữ mặc định; không phải vậy thì nhắn AI."; fi
     s=$(rel_leads "$HOST" '/tin-tuc?page=50') || die "không gọi được /tin-tuc?page=50 trong máy chủ"
     if [ "$s" = 404 ]; then echo "OK   trang danh sách quá bài cuối cùng (/tin-tuc?page=50) trả 404"
     else echo "LƯU Ý /tin-tuc?page=50 trả '$s', chờ 404. Đúng khi mục Tin tức có tới 50 trang bài; không phải vậy thì nhắn AI."; fi
@@ -340,7 +343,7 @@ EOT
     if [[ "$n" != *': /'* && "$n" != *': http'* ]]; then echo "LƯU Ý trước khi lên không đọc thấy thẻ nào trên các trang có danh sách, nên phép so các thẻ không chứng minh gì. Nhắn AI."
     elif [ "$s" = "$n" ]; then echo "OK   các trang có danh sách hiện đúng các thẻ như trước khi lên, đúng thứ tự: $(rel_counts "$s")"
     else
-        echo "LƯU Ý các danh sách khác trước khi lên (< trước, > lúc này). Đúng khi vừa có người đăng, gỡ hoặc sửa; không phải vậy thì nhắn AI:"
+        echo "LƯU Ý các danh sách khác trước khi lên (< trước, > lúc này). Đúng khi vừa có người đăng, gỡ hoặc sửa, hoặc ở /san-pham một sản phẩm chưa có chữ trong ngôn ngữ của trang nhường chỗ cho sản phẩm sau; không phải vậy thì nhắn AI:"
         diff <(tr ' ' '\n' <<<"$n") <(tr ' ' '\n' <<<"$s") | grep '^[<>]' | sed -n '1,20s/^/       /p' || true
     fi
 
@@ -358,7 +361,7 @@ EOT
     if [ -z "$n" ]; then echo "LƯU Ý trước khi lên không đọc thấy địa chỉ nào trong sitemap.xml và llms.txt, nên phép so không chứng minh gì. Nhắn AI."
     elif [ "$s" = "$n" ]; then echo "OK   sitemap.xml và llms.txt nêu đúng các địa chỉ như trước khi lên: $(grep -c . <<<"$s" || true)"
     else
-        echo "LƯU Ý sitemap.xml hoặc llms.txt khác trước khi lên (< trước, > lúc này). Đúng khi địa chỉ mất đi là một chuyên mục chưa có gì để đọc, hoặc vừa có người đăng, gỡ hay sửa; không phải vậy thì nhắn AI:"
+        echo "LƯU Ý sitemap.xml hoặc llms.txt khác trước khi lên (< trước, > lúc này). Đúng khi địa chỉ mất đi là một chuyên mục chưa có gì để đọc (trong llms.txt mục khác có thể lên thế chỗ), hoặc vừa có người đăng, gỡ hay sửa; không phải vậy thì nhắn AI:"
         diff <(printf '%s\n' "$n") <(printf '%s\n' "$s") | grep '^[<>]' | sed -n '1,20s/^/       /p' || true
     fi
 
