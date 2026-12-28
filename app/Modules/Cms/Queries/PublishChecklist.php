@@ -26,6 +26,7 @@ use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\DrawsPickedList;
 use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\ListDisplay;
+use App\Modules\Theme\Components\MapLink;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Database\Eloquent\Builder;
@@ -293,7 +294,7 @@ final readonly class PublishChecklist
             }
         }
         $map = trim(Cast::string($props['map_embed'] ?? ''));
-        if ($map !== '' && ($props['map_source'] ?? 'embed') !== 'branches' && ! self::googleMap($map)) {
+        if ($map !== '' && ($props['map_source'] ?? 'embed') !== 'branches' && MapLink::embed($map) !== $map) {
             $out[] = self::item('err', $locale, $index, __('entries.pf.map', ['block' => $name]));
         }
     }
@@ -781,14 +782,6 @@ final readonly class PublishChecklist
         $url = trim(Cast::string($props[$key] ?? ''));
 
         return $url !== '' && $url !== '#';
-    }
-
-    /** A Google Maps link (board 27 `okMap`). */
-    private static function googleMap(string $url): bool
-    {
-        return preg_match('#^https://(www\.)?google\.[a-z.]{2,8}/maps(/|\?|$)#i', $url) === 1
-            || preg_match('#^https://maps\.google\.[a-z.]{2,8}/#i', $url) === 1
-            || preg_match('#^https://(maps\.app\.goo\.gl|goo\.gl/maps)/#i', $url) === 1;
     }
 
     /**
