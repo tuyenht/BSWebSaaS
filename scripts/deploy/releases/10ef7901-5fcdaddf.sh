@@ -3,7 +3,8 @@
 #     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/10ef7901-5fcdaddf.sh
 # Range (`git log 10ef7901..5fcdaddf`): #2523, #2525; #2526, tests only; and #2524, a release file.
 #
-# STARTED BY THE OWNER, never by a room: it removes stored data, and nothing but the backup of step 2 brings it back.
+# STARTED BY THE OWNER, never by a room: it removes stored data, and only a backup made before step 4 holds it afterwards. Step 3
+#   notes the one of step 2; steps 4 and 8 and a rollback name it. One made later («dump», or step 2 again) lacks the plans.
 #
 # The migration (step 4), while the old code serves:
 #   2145_01_01_000000: the five plans of the first price list, which the sales catalog replaced, are deleted by their keys, with
@@ -14,8 +15,8 @@
 #   It refuses, and then nothing is changed, while a customer or a website (in the trash too) holds one of the plans, or when a
 #     price, a cost, an order or a subscription names one. Steps 0 and 3 ask the same first, while everything can still be left.
 #   A second run finds no such plan and changes nothing.
-#   Background work (Horizon) is stopped before the migration and starts again after PgBouncer: it waits for running jobs for up to
-#     100 seconds, and mail sent meanwhile goes out later by that much.
+#   Background work (Horizon) is stopped before the migration and starts again after PgBouncer: about two minutes with one
+#     try, up to about four with three. Mail sent meanwhile, a sign-in code included, goes out after that.
 #   PgBouncer restarts in step 4, after each try of the migration, and once more in step 7, within about half a minute after the
 #     reload (a rollback restarts it once too); about 3 seconds each: a page or a background job may answer with an error meanwhile.
 #
@@ -31,7 +32,8 @@
 # What visitors of a website see: the same pages.
 #
 # What the people of a website see: the same screens, and in them the way to a higher plan is offered only to who manages the
-#   website's payments (billing.manage); anybody else reads whom to ask. No right, role or limit changes (#2525).
+#   website's payments (billing.manage) or, on the card of a paused trial, to the customer's own owner; anybody else reads whom to
+#   ask. No right, role or limit changes (#2525).
 #
 # What changes for money: no price, no plan on sale and no customer's plan. The five old plans were no longer sold.
 #
@@ -51,8 +53,8 @@
 #   all again.
 #
 # Rollback to 10ef7901 (code), possible at any time while ordering is off; it does not bring the five plans back, and the older code
-#   does not need them (it names them only in the command platform:ai-words, which nothing starts). The deleted rows are in the
-#   backup of step 2 alone (its path is in the log): keep that file.
+#   does not need them (it names them only in the command platform:ai-words, which nothing starts). The deleted rows are only in
+#   a backup made before step 4: keep the one the log names as holding the five plans.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What the
 #   releases before this one add, and what is not shown without them, is in the headers of their files.
@@ -94,7 +96,7 @@ REL_FAULT_MSG='The request ended in a fault'
 REL_BAND_MSG='join billing_checkouts c on c.site_id = s.id'     # a failed read of the payment band leaves its query in the log
 # counted in the whole app log in step 0 and again in step 8
 REL_LINES=("$REL_GUARD_MSG" "$REL_LOST_MSG" "$REL_FAULT_MSG" "$REL_BAND_MSG" 'Scheduled command [' 'Scheduled background command failed' 'The work for website')
-REL_BACK='Lùi được bất cứ lúc nào khi khách chưa được tự đặt đơn: thêm "rollback" vào dòng tmux của bản này sẽ về 10ef7901 (chỉ mã; năm gói cũ đã xoá thì không trở lại, chỉ còn trong bản sao lưu ở bước 2). KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút.'
+REL_BACK='Lùi được bất cứ lúc nào khi khách chưa được tự đặt đơn: thêm "rollback" vào dòng tmux của bản này sẽ về 10ef7901 (chỉ mã; năm gói cũ đã xoá thì không trở lại, chỉ còn trong bản sao lưu làm trước khi xoá). KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút.'
 
 # ------------------------------------------------------------------------------------------- SQL (all read-only)
 # only a stored `true` lets customers open an order themselves
@@ -114,8 +116,8 @@ REL_RAN_SQL="select count(*) from migrations where migration = '2145_01_01_00000
 REL_HELD_SQL="select (select count(*) from tenants where plan_id in $REL_P) + (select count(*) from sites where plan_id in $REL_P)"
 REL_USED_SQL="select (select count(*) from billing_item_prices where item_id in $REL_I) + (select count(*) from billing_item_costs where item_id in $REL_I) + (select count(*) from subscriptions where item_id in $REL_I or next_item_id in $REL_I) + (select count(*) from subscription_items where feature_item_id in $REL_I) + (select count(*) from billing_checkout_lines where item_id in $REL_I) + (select count(*) from billing_promotion_benefits where item_id in $REL_I) + (select count(*) from billing_plan_items where feature_item_id in $REL_I) + (select count(*) from billing_items where parent_item_id in $REL_I)"
 # rows of a shape the migration was not written for: a website's own history, a new order of the plans, a website back on its
-# customer's plan; then the row that tells an open price screen to read again, which must be there
-REL_ODD_SQL="select (select count(*) from tenant_history where (from_plan_id in $REL_P or to_plan_id in $REL_P) and meta is not null) || ' ' || (select count(*) from audit_logs where action = 'tenancy.plan.reordered') || ' ' || (select count(*) from audit_logs where action like 'billing.site.%') || ' ' || (select count(*) from platform_settings where group_name = 'billing' and key = 'catalog_version')"
+# customer's plan (their audit rows may list old plans); then the row that tells an open price screen to read again, which must be there
+REL_ODD_SQL="select (select count(*) from tenant_history where (from_plan_id in $REL_P or to_plan_id in $REL_P) and meta is not null) || ' ' || (select count(*) from audit_logs where action = 'tenancy.plan.reordered') || ' ' || (select count(*) from audit_logs where action = 'billing.site.back_to_customer_plan') || ' ' || (select count(*) from platform_settings where group_name = 'billing' and key = 'catalog_version')"
 # after it: the plans and their items (their foreign keys answer for the customers' history); and audit rows that name one
 REL_LEFT_SQL="select (select count(*) from plans where key in $REL_KEYS) || ' ' || (select count(*) from $REL_I i)"
 REL_NAMED_SQL="select count(*) from audit_logs where meta::text ~ '\"(plan\.)?(mien-phi|khoi-dau|co-ban|chuyen-nghiep|doanh-nghiep)\"'"
@@ -137,7 +139,9 @@ rel_plans_before() { # steps 0 and 3: everything the migration would refuse, and
     rel_is "số gói của bảng giá đầu tiên đang có" "$REL_PLANS_SQL" "5"
     rel_is "khách hoặc website còn giữ một gói cũ (tính cả trong thùng rác)" "$REL_HELD_SQL" "0"
     rel_is "giá, chi phí, đơn, kỳ dùng, khuyến mãi hay mục khác còn nhắc tới gói cũ" "$REL_USED_SQL" "0"
-    rel_is "dòng lạ mà phần xoá không tính tới (ba loại), và dòng đánh số bảng giá" "$REL_ODD_SQL" "0 0 0 1"
+    n=$(q "$REL_ODD_SQL") || die "không đọc được lịch sử và nhật ký thao tác"
+    [ "$n" = "0 0 0 1" ] || die "có dòng lịch sử hoặc nhật ký thuộc loại mà phần xoá chưa tính tới (được '$n', cần '0 0 0 1'). Chưa xoá gì, website vẫn chạy bản cũ; chạy lại cũng dừng ở đây. Nhắn AI để làm lại bản phát hành"
+    echo "OK   lịch sử và nhật ký không có dòng loại lạ"
 }
 # A value that comes from a function that can stop is always assigned first: inside another command's argument the stop
 # would end the "$(…)" only, and the run would go on with an empty value.
@@ -254,9 +258,9 @@ rel_counts() { # rel_counts <what rel_lists wrote>: the same as numbers, "/ 24; 
 release_guard() { # lines in the plan; then before step 5 while the old code is still there
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
-        note "!! BẢN NÀY XOÁ DỮ LIỆU: bước 4 xoá hẳn năm gói của bảng giá đầu tiên (mien-phi, khoi-dau, co-ban, chuyen-nghiep, doanh-nghiep) và các dòng lịch sử, nhật ký chỉ nhắc tới chúng. Không lùi lại được; chỉ còn trong bản sao lưu ở bước 2 (giữ tệp đó). Gói đang bán, giá, gói của từng khách và từng website không đổi"
+        note "!! BẢN NÀY XOÁ DỮ LIỆU: bước 4 xoá hẳn năm gói của bảng giá đầu tiên (mien-phi, khoi-dau, co-ban, chuyen-nghiep, doanh-nghiep) và các dòng lịch sử, nhật ký chỉ nhắc tới chúng. Không lùi lại được; chỉ còn trong bản sao lưu làm trước khi xoá (bước 4 và bước 8 in tên tệp đó: giữ nó, đừng xoá). Gói đang bán, giá, gói của từng khách và từng website không đổi"
         note "Có khách, website, giá, đơn hay kỳ dùng nào còn nhắc tới gói cũ thì bản này dừng trước khi xoá, không đổi gì"
-        note "Bước 4 khởi động lại PgBouncer sau khi xoá (bảng đang bận thì thử lại, nhiều nhất ba lần); bước 7 khởi động lại nó thêm một lần. Mỗi lần khoảng 3 giây, trong lúc đó một trang có thể báo lỗi, đợi vài giây rồi tải lại là được. Việc nền cũng dừng ở bước 4 (chờ việc đang chạy xong, tối đa 100 giây): thư gửi lúc đó tới chậm chừng ấy"
+        note "Bước 4 khởi động lại PgBouncer sau khi xoá (bảng đang bận thì thử lại, nhiều nhất ba lần); bước 7 khởi động lại nó thêm một lần. Mỗi lần khoảng 3 giây, trong lúc đó một trang có thể báo lỗi, đợi vài giây rồi tải lại là được. Việc nền cũng dừng ở bước 4, thường khoảng hai phút, lâu nhất chừng bốn phút: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
         note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): ai mở một màn quản trị, lưu bài hay làm việc khác trong trang quản trị có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại, trang nào cũng có thể lỗi; đúng lúc nạp lại, trang chờ chừng hai giây (có lúc tám giây hoặc hơn), việc nào còn cần quá khoảng năm giây nữa có thể bị cắt (nếu máy chủ không nhận lệnh nạp lại thì nó tự khởi động lại, website ngắt vài giây). Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
@@ -290,25 +294,37 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
     [ "$s" = 0 ] || printf 'LƯU Ý đã có dòng «%s» trước khi lên (%s): lỗi có từ trước, nhắn AI trước khi chạy tiếp.\n' "$REL_GUARD_MSG" "$s"
 }
 
+rel_keep() { # the backup that holds the five plans: a later one, made after step 4, does not
+    if [ -s "$STATE/dump-with-plans" ]; then note "!! Tệp sao lưu còn đủ năm gói cũ, giữ lại, đừng xoá: $(cat "$STATE/dump-with-plans") (tệp sao lưu làm sau bước 4 không còn chúng)"; fi
+}
+
 release_check() { # step 3, after the dump, right before the migration
     local s
     if rel_plans_before; then
         s=$(q "$REL_REST_SQL") || die "không đọc được phần phải giữ nguyên"
         [[ "$s" =~ ^[0-9a-f]{32}$ ]] || die "không đọc được phần phải giữ nguyên (nhận '$s')"
         printf '%s\n' "$s" > "$STATE/rest-before"
+        cp "$STATE/dump" "$STATE/dump-with-plans"
+        rel_keep
     fi
 }
 
 release_schema() { # step 4, right after the migration (old code serving), and again in the smoke
     local s
-    rel_is "gói cũ và mục bán của chúng còn lại" "$REL_LEFT_SQL" "0 0"
+    if [ "$CUR" = 4 ]; then rel_is "gói cũ và mục bán của chúng còn lại" "$REL_LEFT_SQL" "0 0"
+    else   # somebody may have added a plan since then that took a freed key
+        s=$(q "$REL_LEFT_SQL") || die "không đọc được bảng gói"
+        if [ "$s" = "0 0" ]; then echo "OK   năm gói cũ không còn"
+        else echo "LƯU Ý có gói mang mã của một gói cũ ($s). Đúng khi vừa có người thêm một gói trùng tên cũ; không phải vậy thì nhắn AI."; fi
+    fi
+    rel_keep
     s=$(rel_count "dòng nhật ký còn nhắc tới gói cũ" "$REL_NAMED_SQL") || die "không đọc được nhật ký thao tác"
     if [ "$s" = 0 ]; then echo "OK   không dòng nhật ký thao tác nào còn nhắc tới gói cũ"
     else echo "LƯU Ý $s dòng nhật ký thao tác có chữ trùng mã của một gói cũ: có thể là một mục khác trùng tên. Không gấp, nhắn AI xem."; fi
     [ "$CUR" = 4 ] || return 0   # later on the people at work may have changed a price or a plan
     s=$(q "$REL_REST_SQL") || die "không đọc được phần phải giữ nguyên"
-    if [ "$s" = "$(cat "$STATE/rest-before" || true)" ]; then echo "OK   gói đang bán, tính năng, giá, và gói của từng khách, từng website giữ nguyên như ngay trước khi xoá"
-    else echo "LƯU Ý gói, giá, hoặc gói của một khách hay website khác lúc ngay trước khi xoá. Đúng khi vừa có người sửa bảng giá hoặc có khách mới; không phải vậy thì nhắn AI ngay."; fi
+    if [ "$s" = "$(cat "$STATE/rest-before" || true)" ]; then echo "OK   các gói còn lại và tính năng của chúng, các mục bán, giá, và gói của từng khách, từng website giữ nguyên như ngay trước khi xoá (không so giá theo bậc, thành phần và lời của mục bán)"
+    else echo "LƯU Ý gói, giá, hoặc gói của một khách hay website khác lúc ngay trước khi xoá. Đúng khi vừa có người sửa bảng giá, đổi gói hay tính năng, thêm khách hoặc website; không phải vậy thì nhắn AI ngay."; fi
 }
 
 release_smoke() { # after the engine asked every address of PAGES again
@@ -399,8 +415,8 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
     echo "       2. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại"
     echo "       3. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
-    echo "       4. nhân sự nền tảng quản lý bảng giá, ở https://$REL_CONSOLE: mở «Gói & tính năng» rồi «Giá & bán hàng»: năm gói cũ không còn, các gói đang bán còn đủ và đúng giá (chỉ xem, đừng bấm lưu hay đổi giá)"
-    echo "       5. cũng ở đó, mở «Khách hàng» rồi mở một khách đang dùng: gói hiện tại vẫn đúng, phần lịch sử mở được (chỉ xem)"
+    echo "       4. nhân sự nền tảng quản lý bảng giá, ở https://$REL_CONSOLE: mở «Gói & tính năng» rồi «Giá & bán hàng»: năm gói cũ không còn, các gói đang bán còn đủ và đúng giá (chỉ xem: các nút ở hai trang này có tác dụng NGAY trên website thật, nên đừng gạt nút bán, đừng kéo đổi thứ tự, đừng nhân bản, đừng gạt lời mời nâng gói, đừng lưu giá)"
+    echo "       5. cũng ở đó, mở «Khách hàng» rồi mở một khách đang dùng: gói hiện tại vẫn đúng, phần lịch sử mở được (chỉ xem, đừng đổi gói hay tạm ngưng)"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
@@ -412,7 +428,8 @@ release_smoke() { # after the engine asked every address of PAGES again
 release_rollback() { # after the engine has put 10ef7901 back
     local forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
-    note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại. Nếu bước 4 đã xong thì năm gói cũ đã bị xoá và không trở lại: chúng chỉ còn trong bản sao lưu ở bước 2, giữ tệp đó."
+    note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại. Nếu bước 4 đã xong thì năm gói cũ đã bị xoá và không trở lại: chúng chỉ còn trong bản sao lưu làm trước khi xoá."
+    rel_keep
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi xa hơn 10ef7901 thì đọc đầu các tệp khai báo của những bản đó trước."
     note "Lên lại: chạy dòng tmux với $forward."
