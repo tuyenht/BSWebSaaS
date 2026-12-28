@@ -835,7 +835,7 @@
                             @endunless
                             <div class="flex flex-col gap-1.5">
                                 <label for="entry-ord" class="{{ $label }}">{{ __('entries.ed.ord_label') }}</label>
-                                <input type="number" id="entry-ord" min="1" step="1" inputmode="numeric" wire:model.blur.live.blur="pageOrder"
+                                <input type="number" id="entry-ord" min="1" step="1" inputmode="numeric" wire:model.live.blur="pageOrder"
                                        @readonly($sharedLock) @if ($sharedLock) aria-readonly="true" title="{{ $sharedWhy }}" @endif
                                        @error('pageOrder') aria-describedby="entry-ord-e" aria-invalid="true" @enderror
                                        class="field {{ $fieldLook }} max-w-[100px]">

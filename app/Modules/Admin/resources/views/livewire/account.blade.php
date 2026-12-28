@@ -1008,7 +1008,7 @@
                 <div>
                     <label class="ac-lab" for="ac-em-new">{{ $t('em_new_label') }}</label>
                     <input id="ac-em-new" class="field ac-in" type="email" inputmode="email" autocomplete="email" placeholder="ten@congty.vn" autofocus
-                           wire:model.blur.live.blur="newEmail" wire:keydown.enter="startEmailChange"
+                           wire:model.live.blur="newEmail" wire:keydown.enter="startEmailChange"
                            @error('newEmail') aria-invalid="true" aria-describedby="ac-em-new-h" @enderror>
                     @error('newEmail')
                         <x-bs-admin::field-error class="ac-err" id="ac-em-new-h">{{ $message }}</x-bs-admin::field-error>
