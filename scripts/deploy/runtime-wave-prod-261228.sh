@@ -405,7 +405,7 @@ s0() {
         hours_ok
         rm -f "$STATE"/s*-ok "$STATE"/t-* "$STATE/pgb-ini" "$STATE/keys"
     else
-        back_closed
+        ! nobody_works || back_closed
         note "Không chạy trong các giờ (Việt Nam, giờ phút viết liền): ${CLOSED[*]}"
     fi
     hold_free
