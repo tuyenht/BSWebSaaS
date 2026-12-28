@@ -522,7 +522,16 @@ rollback() { # each piece that is not on its old image, the website first
     [ -n "$IMGONLY" ] || pages_ok   # a later release may answer otherwise than step 0 saw
 }
 
-trap 'trap "" INT TERM HUP; background_up; exec >&- 2>&-; wait "$TEE" || true' EXIT   # also an exit that skips die
+end() { # let tee write the last lines, then go. A stop inside `… > file` leaves bash's saved copy of the log pipe open (fd 10 and
+    # up): while it is open tee never ends, and this script would hang with the deploy lock in its hand
+    local fd
+    trap '' INT TERM HUP
+    background_up
+    for fd in {10..19}; do exec {fd}>&-; done
+    exec >&- 2>&-
+    wait "$TEE" || true
+}
+trap end EXIT   # also an exit that skips die
 trap 'die "lệnh ở dòng $LINENO lỗi (mã $?)"' ERR
 trap 'die "bị ngắt bằng Ctrl-C (INT)"' INT
 trap 'die "bị dừng từ bên ngoài (TERM)"' TERM
