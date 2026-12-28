@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Http\Controllers;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductIndexLink;
+use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
@@ -38,11 +39,13 @@ use App\Modules\Storefront\Search\SearchHit;
 use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Storefront\Support\Breadcrumbs;
+use App\Modules\Storefront\Support\CategoryContent;
 use App\Modules\Storefront\Support\ListPage;
 use App\Modules\Storefront\Support\MemberPreview;
 use App\Modules\Storefront\Support\NotFoundPage;
 use App\Modules\Storefront\Support\PageChrome;
 use App\Modules\Storefront\Support\ProductPage;
+use App\Modules\Storefront\Support\RawQuery;
 use App\Modules\Storefront\Support\SearchBusyPage;
 use App\Modules\Storefront\Support\SlotContext;
 use App\Modules\Storefront\Support\TitleDisambiguator;
@@ -76,6 +79,9 @@ final readonly class StorefrontController
 
     /** The request attribute that carries the resolved language to the plain 404 view. */
     public const string NOT_FOUND_LOCALE = 'storefront.not_found_locale';
+
+    /** A list's own place: on an old address these counted the pages of a list that is not the one there now. */
+    private const array LIST_POSITION = ['page', 'sau'];
 
     public function __construct(
         private RouteResolver $resolver,
@@ -119,7 +125,7 @@ final readonly class StorefrontController
         [$locale, $path, $redirectTo] = $this->localeContext($requestPath, $default);
 
         if ($redirectTo !== null && ! $dotted) {
-            return redirect()->to($redirectTo, 301);
+            return redirect()->to(RawQuery::carriedTo($request, $redirectTo), 301);
         }
         // The default language's code before a dotted path (`/vi/gioi-thieu.html`): the address is never
         // rewritten (`/vi//evil.example/x`), but a stored redirect and a page's `.md` address answer as they do
@@ -134,7 +140,7 @@ final readonly class StorefrontController
         app()->setLocale($locale);
 
         if ($dotted) {
-            $followed = $this->follow($this->resolver->redirect($locale, $path), $locale);
+            $followed = $this->follow($request, $this->resolver->redirect($locale, $path), $locale);
             if ($followed !== null) {
                 return $followed;
             }
@@ -150,13 +156,13 @@ final readonly class StorefrontController
                 return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
             }
 
-            return redirect()->to($this->paths->publicUrl($path, $moved), 301);
+            return redirect()->to(RawQuery::carriedTo($request, $this->paths->publicUrl($path, $moved)), 301);
         }
 
         $resolved = $this->resolver->resolve($locale, $path);
 
         if ($resolved === null) {
-            $followed = $this->follow($this->resolver->redirect($locale, $path), $locale);
+            $followed = $this->follow($request, $this->resolver->redirect($locale, $path), $locale);
             if ($followed !== null) {
                 return $followed;
             }
@@ -165,7 +171,7 @@ final readonly class StorefrontController
             // was the default before (a change of default moves its addresses under /{locale}).
             $moved = $locale === $default ? $this->resolver->heldElsewhere($this->formerLocales($default), $path, productVisible: fn (ResolvedProduct $product, string $in): bool => $this->productPage->published($product->productId, $in)?->translationFor($in) !== null) : null;
             if ($moved !== null) {
-                return redirect()->to($this->paths->publicUrl($path, $moved), 301);
+                return redirect()->to(RawQuery::carriedTo($request, $this->paths->publicUrl($path, $moved)), 301);
             }
 
             // A signed-in member who may preview what the address names (in a language not open to
@@ -342,8 +348,10 @@ final readonly class StorefrontController
      * (`//host`, `/\\host`, a row under a sign-in or /admin address, an outside address with the
      * switch off) is ignored: the request goes on as if there were no row. So is a row that leads to its
      * own old address, the default language's code or the server's file in front of it or not: it would open that address again.
+     * A path on this site is given what the visitor's address asked (RawQuery::carriedTo), but for the place in a
+     * list: the new list may be shorter, and a page past its end is missing. Another website is told nothing.
      */
-    private function follow(?Redirect $redirect, string $locale): ?Response
+    private function follow(Request $request, ?Redirect $redirect, string $locale): ?Response
     {
         if (! $redirect instanceof Redirect || ! $this->redirectRules->follows($redirect)) {
             return null;
@@ -354,7 +362,7 @@ final readonly class StorefrontController
                 return null;
             }
 
-            return redirect()->to($this->paths->publicUrl($redirect->to_path, $locale), $redirect->status_code);
+            return redirect()->to(RawQuery::carriedTo($request, $this->paths->publicUrl($redirect->to_path, $locale), self::LIST_POSITION), $redirect->status_code);
         }
 
         return redirect()->away($redirect->to_path, $redirect->status_code);
@@ -622,6 +630,8 @@ final readonly class StorefrontController
 
         $query = app(CatalogMode::class)->listed(Product::query())
             ->where('status', 'published')
+            // one without words in this language has no page here: it is no row of the list, nor of its page numbers
+            ->tap(fn (Builder $products) => app(ProductsInLanguage::class)->worded($products, $locale))
             ->with($cards ? ['translations', 'taxonomies.translations', 'images.media'] : ['translations', 'taxonomies']);
         if ($filtered) {
             $ids = $cards ? $this->lists->subtree($taxonomy) : [$taxonomy->id];
@@ -659,6 +669,11 @@ final readonly class StorefrontController
      * and `noindex,follow` on keyset pages (the sitemap lists every item). Every page of the list names
      * where its view is counted (sf-view.js → RecordPageView); a search's results do not.
      *
+     * A numbered page past the last row is a missing page (404), or every short list would open under
+     * some fifty more addresses with nothing on them. The first page of an empty list stays open: it is
+     * where the rows will appear, `noindex,follow` until then unless the category says something of its own
+     * (CategoryContent, the sitemap's rule too).
+     *
      * @param  array{page: int, after: string|null}  $position
      * @param  list<array{title: string, url: string}>  $titles
      * @param  array<string, mixed>  $extra
@@ -673,6 +688,7 @@ final readonly class StorefrontController
         $canonical = $base;
         $listSearch = is_array($extra['listSearch'] ?? null) ? $extra['listSearch'] : [];
         $searching = ($listSearch['on'] ?? false) === true;
+        abort_if(! $searching && $position['after'] === null && $position['page'] > 1 && $lastUlid === null, 404);
         if ($searching) {
             // a search's results are not a page of their own: the plain list is the one indexed
             $extra['robots'] = 'noindex,follow';
@@ -681,6 +697,10 @@ final readonly class StorefrontController
             $extra['robots'] = 'noindex,follow';
         } elseif ($position['page'] > 1) {
             $canonical .= '?page='.$position['page'];
+        } elseif ($lastUlid === null && Cast::arr(Cast::arr($extra['legalDocuments'] ?? null)['rows'] ?? null) === []
+            && ! app(CategoryContent::class)->has($resolved->taxonomy, $locale, $this->locale->default())) {
+            // nothing to read yet: open to visitors, and in the index with its first item
+            $extra['robots'] = 'noindex,follow';
         }
         if (! $searching) {
             $extra['viewBeacon'] = RecordPageView::PATH;

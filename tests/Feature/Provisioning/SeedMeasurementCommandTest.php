@@ -69,6 +69,13 @@ it('seeds the measurement page and the news card grid', function (): void {
         ->and($news)->toContain('<a class="sf-chips__chip" href="/tin-nganh">Tin ngành</a>');
     $this->get('http://cwv.platform.test/tin-cong-ty')->assertOk();
 
+    // Lighthouse asks SEO 100 of the list of titles, so it holds posts and is offered to search engines;
+    // the empty category is what axe and the tap check read of the empty state.
+    $titles = $this->get('http://cwv.platform.test'.SeedMeasurementSite::TITLES_PATH)->assertOk()->getContent();
+    $empty = $this->get('http://cwv.platform.test'.SeedMeasurementSite::EMPTY_PATH)->assertOk()->getContent();
+    expect($titles)->toContain('Lịch bảo dưỡng máy quý bốn')->not->toContain('noindex')
+        ->and($empty)->toContain('noindex,follow')->toContain('sf-empty-state');
+
     // The measured post and product pages: a post in a child category marks that category current in
     // the tinted side box (brand text on the tint, the contrast that failed on a live post, 08/12).
     $post = $this->get('http://cwv.platform.test'.SeedMeasurementSite::CHILD_POST_PATH)->assertOk()->getContent();

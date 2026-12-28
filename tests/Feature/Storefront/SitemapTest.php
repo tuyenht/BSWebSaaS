@@ -167,12 +167,11 @@ it('renders a small site byte for byte as before the index existed', function ()
     DB::connection('pgsql_admin')->statement("update entries set published_at = '2026-01-01 00:00:00+00'");
 
     // Golden output of the pre-index controller (81a0d4d) for the same fixture, except that the
-    // category list now carries no lastmod (nothing records when a post joins it).
+    // news category, still without a post, is not listed (CategoryContent).
     expect($this->get('http://other.platform.test/sitemap.xml')->assertOk()->getContent())->toBe(
         '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">'
         .'<url><loc>http://other.platform.test/</loc><lastmod>2026-01-02T03:04:05+00:00</lastmod></url>'
         .'<url><loc>http://other.platform.test/lien-he</loc><lastmod>2026-01-02T03:04:05+00:00</lastmod></url>'
-        .'<url><loc>http://other.platform.test/tin-tuc</loc></url>'
         .'</urlset>'
     );
 });

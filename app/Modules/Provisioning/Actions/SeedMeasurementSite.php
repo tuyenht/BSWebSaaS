@@ -45,7 +45,8 @@ use Carbon\CarbonImmutable;
  * job's tap check needs on a phone, top-rule features, a rounded call to action, contact cards) and
  * `/ban-tin`, a news card grid with two child categories, and a "Dịch vụ" main-menu item with two
  * sub-items (so the job's phone-menu pass measures parent rows, their arrows and sub-links). The
- * provisioned `/tin-tuc` list is left as it is. `/van-ban` is a list of official documents in three
+ * provisioned `/tin-tuc` list keeps its layout and gets two posts; `/sap-dang` stays a category with nothing in it,
+ * for the checks of the empty state. `/van-ban` is a list of official documents in three
  * states, each with its page (the «Văn bản» section, switched on for this site). The about page also places a published shared block
  * (Khối dùng chung), so the job measures a page whose blocks come partly from the block library.
  *
@@ -65,6 +66,12 @@ final readonly class SeedMeasurementSite
     public const string PAGE_PATH = '/do-kiem';
 
     public const string NEWS_PATH = '/ban-tin';
+
+    /** The list every new website has: titles alone, on the layout provisioning gave it. */
+    public const string TITLES_PATH = '/tin-tuc';
+
+    /** A category with nothing in it: axe and the tap check read its empty state, Lighthouse does not (it asks not to be indexed). */
+    public const string EMPTY_PATH = '/sap-dang';
 
     /** The first seeded post: its page carries the post-only blocks (a measured URL of its own). */
     public const string POST_PATH = '/khanh-thanh-xuong-moi';
@@ -473,8 +480,8 @@ final readonly class SeedMeasurementSite
     }
 
     /**
-     * `/ban-tin` as a news card grid: its own category (the provisioned `/tin-tuc` list stays
-     * as provisioning made it), two routed child categories on the same layout and six posts with
+     * `/ban-tin` as a news card grid: its own category (the provisioned `/tin-tuc` list keeps
+     * its layout and gets two older posts), two routed child categories on the same layout and six posts with
      * photos, two on the parent and two on each child.
      *
      * @param  array<string, Media>  $photos
@@ -496,6 +503,13 @@ final readonly class SeedMeasurementSite
         ] as $n => [$category, $title, $slug, $photo]) {
             $this->post($locale, $category, $title, $slug, $photos[$photo], 'Tin mẫu cho trang đo tốc độ.', $at->subDays($n));
         }
+
+        $titles = $this->category($locale, 'Tin tức', ltrim(self::TITLES_PATH, '/'), 'post_cat');
+        // older than every other post, so the blocks of newest posts stay as they are
+        $old = CarbonImmutable::parse('2026-09-01 08:00', 'UTC');
+        $this->post($locale, $titles, 'Lịch bảo dưỡng máy quý bốn', 'lich-bao-duong-quy-bon', 'wrench', 'Tin mẫu cho trang đo tốc độ.', $old);
+        $this->post($locale, $titles, 'Quy định an toàn trong xưởng', 'quy-dinh-an-toan-xuong', 'lock', 'Tin mẫu cho trang đo tốc độ.', $old->subDay());
+        $this->category($locale, 'Sắp đăng', ltrim(self::EMPTY_PATH, '/'), 'post_cat');
     }
 
     /** @param array<string, Media> $photos */

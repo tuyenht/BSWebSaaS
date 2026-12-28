@@ -82,6 +82,8 @@ beforeEach(function (): void {
 afterEach(function (): void {
     truncateRbac();
     DB::connection('pgsql_admin')->table('users')->where('email', 'like', 'owner-acct-%@example.test')->delete();
+    // the customers and websites above carry ids written by hand, which the sequences know nothing of
+    seedTenancy();
 });
 
 it('refuses an owner that is not an account, on insert and on update', function (): void {

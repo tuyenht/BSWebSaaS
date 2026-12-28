@@ -871,7 +871,7 @@ it('lists the section\'s pages in the sitemap only while the section is on', fun
     lpSwitch(lpFour(), $on);
     $xml = lpGet('/sitemap.xml')->assertOk()->getContent();
 
-    expect($xml)->toContain('/tin-tuc</loc>');
+    expect($xml)->toContain('/lien-he</loc>');
     foreach (['/van-ban</loc>', '/nghi-dinh</loc>', '/quyet-dinh/qd-15</loc>'] as $address) {
         expect(str_contains($xml, $address))->toBe($on);
     }
