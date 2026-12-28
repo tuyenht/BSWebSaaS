@@ -101,6 +101,31 @@ it('lets an approve-only role work — no edit rights, and the editor stays shut
     $this->get('http://a.test/tin-tuc/ban-tin')->assertOk();
 });
 
+it('counts the words and paragraphs of the blocks visitors will get, and still lists a hidden one marked', function (): void {
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer): void {
+        grantRole($author, 'author', ['entries.create', 'entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.approve', 'entries.review']);
+        $post = submittedPost(inboxCollection(), $author);
+        $cta = fn (string $heading): array => ['type' => 'cta', 'props' => ['heading' => $heading]];
+        $reader = function (array $blocks) use ($post, $reviewer): array {
+            $post->translations()->update(['body' => json_encode(['blocks' => $blocks])]);
+
+            return Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
+                ->call('open', $post->ulid)->viewData('reader');
+        };
+
+        $without = $reader([$cta('Xưởng cơ khí')]);
+        $with = $reader([$cta('Xưởng cơ khí'), $cta('Năm chữ đang được ẩn') + ['disabled' => true]]);
+        expect($with['words'])->toBe($without['words'])->toBeGreaterThan(2)
+            ->and($with['paragraphs'])->toBe($without['paragraphs'])->toBe(1)
+            ->and($with['body'])->toHaveCount(2)
+            ->and($with['body'][1]['t'])->toContain(__('entries.pb.hidden_line', ['block' => '']))->toContain('Năm chữ đang được ẩn');
+    });
+});
+
 it('shows only what is waiting for me — not drafts, not live posts, not another site', function (): void {
     $author = User::factory()->create();
     $reviewer = User::factory()->create();
@@ -252,8 +277,19 @@ it('says plainly when there is nothing to review', function (): void {
 
         Livewire::actingAs($reviewer->fresh())
             ->test(ReviewInbox::class)->set('tab', 'queue')
+            ->assertSee(__('admin.inbox.empty_title'))
             ->assertSee(__('admin.inbox.empty_queue'))
-            ->assertDontSee(__('admin.inbox.no_match'));
+            ->assertDontSee(__('admin.inbox.no_match'))
+            // An empty tab shows the way to the other one, and a search with no match shows how to clear it.
+            ->assertSee(__('admin.inbox.see_mine'))
+            ->assertSeeHtml("wire:click=\"setTab('mine')\"")
+            ->call('setTab', 'mine')
+            ->assertSee(__('admin.inbox.empty_mine'))
+            ->assertSee(__('admin.inbox.see_queue'))
+            ->assertSeeHtml("wire:click=\"setTab('queue')\"")
+            ->set('search', 'không có bài này')
+            ->assertSee([__('admin.inbox.no_match'), __('admin.inbox.empty_pick_title')])
+            ->assertDontSee(__('admin.inbox.see_queue'));
     });
 });
 
@@ -378,7 +414,7 @@ it('carries the reviewer down the list, not back to the top', function (): void 
         grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
         $categoryId = inboxCollection();
 
-        // Submitted oldest → newest, so the list (updated_at desc) reads C, B, A.
+        // Submitted oldest → newest, so the list (longest-waiting first) reads A, B, C.
         $a = submittedPost($categoryId, $author, 'Bài A', 'bai-a');
         $b = submittedPost($categoryId, $author, 'Bài B', 'bai-b');
         $c = submittedPost($categoryId, $author, 'Bài C', 'bai-c');
@@ -388,11 +424,11 @@ it('carries the reviewer down the list, not back to the top', function (): void 
             ->call('open', $b->ulid)
             ->call('apply', 'approve')
             ->assertHasNoErrors()
-            // After handling B the reader must hold A — the one BELOW it — not C at the top.
-            ->assertSet('current', $a->ulid);
+            // After handling B the reader must hold C — the one BELOW it — not A at the top.
+            ->assertSet('current', $c->ulid);
 
         expect($b->fresh()->status)->toBe('published')
-            ->and($c->fresh()->workflow_state)->toBe('pending');
+            ->and($a->fresh()->workflow_state)->toBe('pending');
     });
 });
 
@@ -475,7 +511,7 @@ it('opens the post a link names (?bai=…) — only one waiting for this reviewe
         grantRole($author, 'author', ['entries.create', 'entries.edit.own', 'entries.submit']);
         grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
         $category = inboxCollection();
-        // the first one sent waits longest: seventh in the list, past its first five rows
+        // the first one sent waits longest: seventh in the newest-first list, past its first five rows
         $oldest = submittedPost($category, $author->fresh(), 'Bài gửi sớm nhất', 'bai-som-nhat');
         Entry::query()->whereKey($oldest->id)->update(['updated_at' => now()->subDays(2)]);
         foreach (range(1, 6) as $i) {
@@ -485,7 +521,7 @@ it('opens the post a link names (?bai=…) — only one waiting for this reviewe
         $draft->translations()->create(['locale' => 'vi', 'title' => 'Nháp chưa gửi', 'slug' => 'nhap-chua-gui', 'status' => 'draft', 'body' => ['blocks' => []]]);
         $draft->assignCategories([$category]);
 
-        Livewire::withQueryParams(['bai' => $oldest->ulid])->actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
+        Livewire::withQueryParams(['bai' => $oldest->ulid, 'sort' => 'new'])->actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
             ->assertSet('current', $oldest->ulid)
             ->assertSet('detail', true)
             ->assertSet('shown', 10)
@@ -519,7 +555,7 @@ it('approves the ticked posts one engine move each, and lists the one that could
         $first = submittedPost($categoryId, $author, 'Bài đầu', 'trung-duong-dan');
 
         $inbox = Livewire::actingAs($approver->fresh())
-            ->test(ReviewInbox::class)->set('tab', 'queue')
+            ->test(ReviewInbox::class)->set('tab', 'queue')->call('setSort', 'new')
             ->call('togglePick', $first->ulid)
             ->call('togglePick', $other->ulid)
             ->call('togglePick', $clash->ulid)
@@ -948,6 +984,21 @@ it('opens on «Giao cho tôi», with that tab before «Hàng chờ duyệt», an
     });
 });
 
+it('opens «Giao cho tôi» for a tab it does not know, in the address or from the page', function (): void {
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+
+        Livewire::withQueryParams(['tab' => 'khac'])->actingAs($reviewer->fresh())->test(ReviewInbox::class)
+            ->assertSet('tab', 'mine')
+            ->assertSee(__('admin.inbox.empty_mine'))
+            ->assertDontSee('admin.inbox.')
+            ->set('tab', 'queue')->assertSee(__('admin.inbox.empty_queue'))
+            ->set('tab', 'khac')->assertSet('tab', 'mine')->assertDontSee('admin.inbox.');
+    });
+});
+
 it('never cuts a long title with an ellipsis in the list or the reader', function (): void {
     $author = User::factory()->create();
     $reviewer = User::factory()->create();
@@ -1083,7 +1134,45 @@ it('opens the first post by itself, covers the screen below the two-pane width o
 
         // A tab change starts again from the top of the new list, with the list showing.
         $inbox->call('open', $a->ulid)->call('setTab', 'mine')->assertSet('detail', false)->assertSet('current', null)
-            ->assertSee(__('admin.inbox.empty_pick_title'));
+            ->assertSeeHtml('data-inbox-empty')->assertDontSee(__('admin.inbox.empty_pick_title'));
+    });
+});
+
+it('sends the keyboard to the open tab when the control just used is gone', function (): void {
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        $inbox = Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class);
+        $script = fn (): string => (string) json_encode($inbox->effects['xjs'] ?? [], JSON_UNESCAPED_SLASHES);
+
+        // a search takes the keyboard away only with an empty tab; «Xóa lọc» always goes itself
+        $inbox->set('search', 'bai');
+        expect($script())->toContain('[data-inbox-tabs] [aria-pressed=true]')->toContain('[data-inbox-empty]');
+        $inbox->call('clearFilters');
+        expect($script())->toContain('[data-inbox-tabs] [aria-pressed=true]')->not->toContain('[data-inbox-empty]');
+    });
+});
+
+it('keeps the search box in the page while the list is read again, so typing goes on', function (): void {
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        submittedPost(inboxCollection(), $author, 'Bài chờ duyệt', 'bai-cho-duyet');
+
+        $html = Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')->html();
+        expect(preg_match('/<div\b[^>]*\bdata-inbox-panes\b[^>]*>/', $html, $panes))->toBe(1)
+            ->and($panes[0])->toContain('wire:loading.delay.class="sr-only"')->not->toContain('.remove')
+            ->and(strpos($html, 'type="search"'))->toBeGreaterThan((int) strpos($html, $panes[0]))
+            ->and(strpos($html, 'data-inbox-loading'))->toBeGreaterThan((int) strpos($html, 'data-inbox-post'));
+        // what could move or open a post goes for real, so no key reaches it unseen
+        foreach (['data-inbox-rows', 'data-inbox-post'] as $part) {
+            expect(preg_match('/<div\b[^>]*\b'.$part.'\b[^>]*>/', $html, $tag))->toBe(1)
+                ->and($tag[0])->toContain('wire:loading.delay.class="hidden"');
+        }
     });
 });
 
@@ -1314,4 +1403,123 @@ it('says above the list, not under the next post\'s boxes, that a post left the 
             ->assertSet('seoTitle', '');
         expect(EntryTranslation::query()->where('entry_id', $next->id)->value('seo_title'))->toBeNull();
     });
+});
+
+/** The titles of the listed rows, top to bottom.
+ *
+ * @return list<string>
+ */
+function inboxRowTitles(mixed $page): array
+{
+    return array_values(array_map(fn (array $row): string => $row['title'], $page->viewData('rows')));
+}
+
+/** Two sections, each with posts, aged apart: «Xưa» waited longest, «Nay» the shortest. Returns the reviewer. */
+function inboxAgedQueue(): User
+{
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        $news = inboxCollection();
+
+        $services = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $services->translations()->create(['locale' => 'vi', 'name' => 'Dịch vụ', 'slug' => 'dich-vu']);
+        ContentSection::query()->create(['key' => 'services', 'label' => 'Dịch vụ', 'entry_type' => 'post', 'taxonomy_id' => $services->id, 'sort_order' => 2]);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'services', active: true);
+
+        $oldest = submittedPost($news, $author->fresh(), 'Bài Xưa', 'bai-xua');
+        $middle = submittedPost($services->id, $author->fresh(), 'Bài Giữa', 'bai-giua');
+        $newest = submittedPost($news, $author->fresh(), 'Bài Nay', 'bai-nay');
+        foreach ([[$oldest, 3], [$middle, 2], [$newest, 1]] as [$entry, $days]) {
+            Entry::query()->whereKey($entry->id)->toBase()->update(['updated_at' => now()->subDays($days)]);
+        }
+    });
+
+    return $reviewer->fresh();
+}
+
+it('lists the post that has waited longest first, and «Mới gửi trước» flips the order', function (): void {
+    $reviewer = inboxAgedQueue();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        Livewire::actingAs($reviewer)->test(ReviewInbox::class)->set('tab', 'queue')
+            ->assertSet('sort', 'wait')
+            ->tap(fn ($page) => expect(inboxRowTitles($page))->toBe(['Bài Xưa', 'Bài Giữa', 'Bài Nay']))
+            ->call('setSort', 'new')
+            ->assertSet('sort', 'new')
+            ->tap(fn ($page) => expect(inboxRowTitles($page))->toBe(['Bài Nay', 'Bài Giữa', 'Bài Xưa']))
+            ->call('setSort', 'wait')
+            ->tap(fn ($page) => expect(inboxRowTitles($page))->toBe(['Bài Xưa', 'Bài Giữa', 'Bài Nay']));
+    });
+});
+
+it('falls back to the default order and to every section for values the address bar makes up', function (): void {
+    $reviewer = inboxAgedQueue();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        Livewire::withQueryParams(['tab' => 'queue', 'sort' => 'bogus', 'type' => 'nope'])
+            ->actingAs($reviewer)->test(ReviewInbox::class)
+            ->assertSet('sort', 'bogus')
+            ->tap(fn ($page) => expect(inboxRowTitles($page))->toBe(['Bài Xưa', 'Bài Giữa', 'Bài Nay']));
+
+        Livewire::actingAs($reviewer)->test(ReviewInbox::class)->set('tab', 'queue')->call('setSort', 'bogus')->assertSet('sort', 'wait');
+    });
+});
+
+it('narrows by section from the «Thể loại» panel, which counts the waiting posts of each one, with no native select', function (): void {
+    $reviewer = inboxAgedQueue();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        $page = Livewire::actingAs($reviewer)->test(ReviewInbox::class)->set('tab', 'queue')
+            ->assertDontSeeHtml('<select')
+            ->assertSee(__('admin.inbox.type_label'))
+            ->assertSee(__('admin.inbox.all_types'))
+            ->assertSee(__('admin.inbox.sort_wait'))
+            ->assertSee(__('admin.inbox.sort_new'));
+
+        $html = $page->html();
+        foreach (['-:3', '-posts:2', '-services:1'] as $pair) {
+            [$key, $n] = explode(':', $pair);
+            // the count sits in the SAME option row as its key, never a later row's
+            expect($html)->toMatch('/wire:key="lfs-[0-9a-f]+-type'.preg_quote($key, '/').'"(?:(?!<\/label>).)*?text-text-muted">'.$n.'<\/span>(?:\s|<!--.*?-->)*<\/label>/s');
+        }
+
+        // the guide step «Lọc theo thể loại» finds its element, and the button names the choice (board 17)
+        expect($html)->toContain('data-guide="filter-button"')
+            ->and($html)->toContain('aria-label="'.__('admin.inbox.type_label').': '.__('admin.inbox.any_type').'"');
+
+        $page->set('sectionFilter', 'services')
+            ->assertSee('Bài Giữa')
+            ->assertDontSee('Bài Xưa')
+            ->assertDontSee('Bài Nay')
+            ->assertSeeHtml('aria-label="'.__('admin.inbox.type_label').': Services"');
+    });
+});
+
+it('keeps the query count flat as the queue grows, in either order', function (): void {
+    $reviewer = inboxAgedQueue();
+    $count = function () use ($reviewer): array {
+        $out = [];
+        foreach (['wait', 'new'] as $sort) {
+            $out[] = countQueries(fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($reviewer)->test(ReviewInbox::class)->set('tab', 'queue')->call('setSort', $sort)));
+        }
+
+        return $out;
+    };
+
+    $count();   // warm the permission cache
+    $lean = $count();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        $author = User::query()->whereKeyNot($reviewer->id)->orderByDesc('id')->firstOrFail();
+        $category = Taxonomy::query()->where('vocabulary', 'post_cat')->orderBy('id')->firstOrFail();
+        foreach (range(1, 6) as $i) {
+            submittedPost($category->id, $author, "Thêm {$i}", "them-{$i}");
+        }
+    });
+
+    expect($count())->toBe($lean);
 });

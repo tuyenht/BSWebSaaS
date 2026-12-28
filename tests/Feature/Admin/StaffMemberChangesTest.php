@@ -39,6 +39,7 @@ use Livewire\Livewire;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableMembers();
     DB::connection('pgsql_admin')->statement('truncate users, audit_logs restart identity cascade');   // the invitation daily limits count audit rows
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();

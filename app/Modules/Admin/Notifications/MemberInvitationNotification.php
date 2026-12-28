@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
@@ -26,7 +27,10 @@ use Throwable;
  * Queued (ShouldQueue) so the inviter's reply returns at once. Everything is composed AT DISPATCH,
  * inside the request: a queue worker has no request host to build the link's absolute URL, and no
  * site context to read names from. Worker plumbing mirrors ResetPasswordLinkNotification:
- * WithinSite isolation + re-applied tenant mailer + bounded retries + audited final failure.
+ * WithinSite isolation + re-applied mailer + bounded retries + audited final failure.
+ *
+ * Through the platform's outbox only, never the website's own: the link proves who reads the address
+ * and opens an account that may belong to other websites too (TenantMailer::applyPlatform()).
  *
  * Encrypted on the queue (ShouldBeEncrypted): the link carries a one-time token, never kept readable in Valkey.
  */
@@ -38,12 +42,14 @@ final class MemberInvitationNotification extends Notification implements ShouldB
     public int $tries = 3;
 
     /**
+     * @param  string|null  $inviterName  '' for somebody with no name to tell (the mail says the website's administrator);
+     *                                    null for the platform's staff, whose name the website is not told
      * @param  list<array{name: string, system: bool}>  $roles  labelled in toMail(), i.e. in the mail's own locale
      */
     public function __construct(
         private readonly string $acceptUrl,
         private readonly string $siteName,
-        private readonly string $inviterName,
+        private readonly ?string $inviterName,
         private readonly array $roles,
         private readonly ?string $personalMessage,
         private readonly string $expiresOn,
@@ -76,17 +82,27 @@ final class MemberInvitationNotification extends Notification implements ShouldB
         return app(MailTemplates::class)->isOff('team_invite') ? [] : ['mail'];
     }
 
+    protected function platformOutboxOnly(): bool
+    {
+        return true;
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyTenantMailer();
+        $this->applyPlatformMailer();
 
         $roles = implode(', ', array_map(
             static fn (array $role): string => RoleLabel::forName($role['name'], $role['system']),
             $this->roles,
         ));
+        $inviter = match (true) {
+            $this->inviterName === null => Cast::string(__('admin.support.staff')),
+            trim($this->inviterName) === '' => Cast::string(__('rbac.invitation.someone')),
+            default => $this->inviterName,
+        };
         // The website's (or the platform's) wording of «Lời mời thành viên» when it has one.
         $templated = app(MailTemplateMail::class)->message('team_invite', [
-            '{inviter_name}' => $this->inviterName,
+            '{inviter_name}' => $inviter,
             '{site_name}' => $this->siteName,
             '{roles}' => $roles,
             '{invite_message}' => $this->personalMessage ?? '',
@@ -101,7 +117,7 @@ final class MemberInvitationNotification extends Notification implements ShouldB
             ->subject(__('rbac.invitation.mail_subject', ['site' => $this->siteName]))
             ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__('rbac.invitation.mail_intro', [
-                'inviter' => MailText::plain($this->inviterName),
+                'inviter' => MailText::plain($inviter),
                 'site' => MailText::plain($this->siteName),
                 'roles' => implode(', ', array_map(
                     static fn (array $role): string => MailText::plain(RoleLabel::forName($role['name'], $role['system'])),

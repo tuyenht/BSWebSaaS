@@ -23,7 +23,8 @@ use Illuminate\Support\Facades\DB;
  *
  * It holds the member's limits lock (CategoryScopes::lockMember, the one SetMemberCategoryScopes
  * takes), so limits being set at the same moment are either seen here and cleared, or written
- * after this and refused by the setter's own re-check of the new role.
+ * after this and refused by the setter's own re-check of the new role. The role change holds the
+ * person's lock and their role row by now (PlatformStaffRoster::lockPerson gives the order).
  *
  * Only a change on the CURRENT site is handled: the rows, the member's roles and RLS are all read
  * there. A role granted on another site (a platform super_admin may do that) is left to that site's

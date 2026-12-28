@@ -15,6 +15,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\ContentBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCoverUsage;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
@@ -40,7 +41,9 @@ use Illuminate\Support\Collection;
  * (mediables collection `heading_mask`, written with that setting; role `content`, kind `site`,
  * labelled "Hoa văn dưới tiêu đề") and a picture a product's description shows by its address
  * (mediables collection `description`, written with every save of a description; role `description`,
- * kind `product`; ProductDescriptionUsage says which addresses name a file). A picture an entry's
+ * kind `product`; ProductDescriptionUsage says which addresses name a file) and the files of an official
+ * document (mediables collection `document_file`, LegalDocumentFiles; role `content`, the post's, one
+ * place with a block of the same post that shows the file). A picture an entry's
  * formatted text shows by address alone (no media id) is not found here.
  *
  * Lives in Admin (not Media) on purpose: it reaches into Catalog + Cms, and Catalog already depends
@@ -57,6 +60,9 @@ final readonly class MediaUsageLocator
      * heading decoration is never listed as unused.
      */
     private const array COLLECTIONS = [BlockMediaUsage::COLLECTION, BranchList::COLLECTION, FloatingContactInput::ICON_COLLECTION, HeadingDecorInput::MASK_COLLECTION];
+
+    /** The collections of an entry's rows that are role `content`: its blocks' and its document files. */
+    private const array ENTRY_CONTENT = [BlockMediaUsage::COLLECTION, LegalDocumentFiles::COLLECTION];
 
     /** The most products listed under "gallery" and under "description" each: a logo can stand in every product of a website. */
     /** The rows a group lists at most; the rest are counted (`more`). */
@@ -160,17 +166,17 @@ final readonly class MediaUsageLocator
             }
         }
 
-        // Content — a block image or a button's file (materialized into mediables on save): in an
-        // entry body, in the site's block slots (around posts, lists and products) or in a
+        // Content — a block image or a button's file (materialized into mediables on save) or a document's
+        // file: in an entry (its body or its document files), in the site's block slots (around posts, lists and products) or in a
         // category's own blocks for those slots, or in a shared block's body. Of the entries, the
-        // categories and the shared blocks the first of each and the number of all (one row each: one
-        // collection), of owners their own models still show, as countsFor() counts them; the site's own
+        // categories and the shared blocks the first of each and the number of all (one row each: grouped
+        // by owner), of owners their own models still show, as countsFor() counts them; the site's own
         // places are a handful of settings, read whole.
         $parts = [];
-        foreach (['entry' => Entry::query(), 'taxonomy' => Taxonomy::query()] as $owner => $live) {
+        foreach (['entry' => [Entry::query(), self::ENTRY_CONTENT], 'taxonomy' => [Taxonomy::query(), [BlockMediaUsage::COLLECTION]]] as $owner => [$live, $collections]) {
             $parts[] = Mediable::query()->toBase()->where('media_id', $media->id)->where('mediable_type', $owner)
-                ->where('collection', BlockMediaUsage::COLLECTION)->whereIn('mediable_id', $live->select('id'))
-                ->orderBy('mediable_id')->limit(self::LISTED)
+                ->whereIn('collection', $collections)->whereIn('mediable_id', $live->select('id'))
+                ->groupBy('mediable_id', 'mediable_type')->orderBy('mediable_id')->limit(self::LISTED)
                 ->selectRaw('mediable_id as id, mediable_type as owner, count(*) over () as of_all');
         }
         // shared blocks are shown by name: the first of them by name
@@ -366,8 +372,8 @@ final readonly class MediaUsageLocator
             Mediable::query()->toBase()->whereIn('media_id', $ids)->where('collection', EntryCoverUsage::COLLECTION)->where('mediable_type', 'entry')
                 ->whereIn('mediable_id', Entry::query()->select('id'))
                 ->groupBy('media_id')->selectRaw('media_id as k, count(distinct mediable_id) as n'),
-            // a block image or a button's file: one place per entry, per category, per shared block, and one for the site's own slots
-            Mediable::query()->toBase()->whereIn('media_id', $ids)->where('collection', $content)->where('mediable_type', 'entry')
+            // a block image, a button's file or a document's file: one place per entry, per category, per shared block, and one for the site's own slots
+            Mediable::query()->toBase()->whereIn('media_id', $ids)->whereIn('collection', self::ENTRY_CONTENT)->where('mediable_type', 'entry')
                 ->whereIn('mediable_id', Entry::query()->select('id'))
                 ->groupBy('media_id')->selectRaw('media_id as k, count(distinct mediable_id) as n'),
             Mediable::query()->toBase()->whereIn('media_id', $ids)->where('collection', $content)->where('mediable_type', 'taxonomy')
@@ -480,7 +486,7 @@ final readonly class MediaUsageLocator
 
     /**
      * Constrain a media query to used (true) / unused (false): used = in a product gallery or description, an entry
-     * cover, an entry body, a block slot or a shared block's body, a branch or factory, a category's picture or one of the
+     * cover, an entry body, a document's file, a block slot or a shared block's body, a branch or factory, a category's picture or one of the
      * site's brand images. The sub-selects are themselves site-scoped, so this never leaks across
      * tenants.
      *
@@ -510,14 +516,14 @@ final readonly class MediaUsageLocator
         // matches nothing, so no NULLs).
         $coverIds = $liveOwners ? null : Entry::withTrashed()->whereNotNull('cover_media_id')->select('cover_media_id');
         $blockMediaIds = $liveOwners
-            ? Mediable::query()->whereIn('collection', [BlockMediaUsage::COLLECTION, EntryCoverUsage::COLLECTION])->where('mediable_type', 'entry')
+            ? Mediable::query()->whereIn('collection', [...self::ENTRY_CONTENT, EntryCoverUsage::COLLECTION])->where('mediable_type', 'entry')
                 ->whereIn('mediable_id', Entry::query()->select('id'))->select('media_id')
                 ->unionAll(Mediable::query()->where('collection', BlockMediaUsage::COLLECTION)->where('mediable_type', 'taxonomy')
                     ->whereIn('mediable_id', Taxonomy::query()->select('id'))->select('media_id'))
                 ->unionAll(Mediable::query()->where('collection', BlockMediaUsage::COLLECTION)->where('mediable_type', ContentBlockMediaReconciler::OWNER)
                     ->whereIn('mediable_id', ContentBlock::query()->select('id'))->select('media_id'))
                 ->unionAll(Mediable::query()->whereIn('collection', self::COLLECTIONS)->where('mediable_type', 'site_setting')->select('media_id'))
-            : Mediable::query()->whereIn('collection', [...self::COLLECTIONS, EntryCoverUsage::COLLECTION])->select('media_id');
+            : Mediable::query()->whereIn('collection', [...self::COLLECTIONS, EntryCoverUsage::COLLECTION, LegalDocumentFiles::COLLECTION])->select('media_id');
         // NOT IN with a NULL in the list matches nothing, so categories without a picture stay out.
         $categoryMediaIds = Taxonomy::query()->whereNotNull('cover_media_id')->select('cover_media_id');
         // The four brand image columns of the site's profile, as one list of ids (no NULLs).

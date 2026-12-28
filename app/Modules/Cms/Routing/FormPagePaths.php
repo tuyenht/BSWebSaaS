@@ -4,16 +4,18 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Routing;
 
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Forms\Models\FormPlacement;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\JoinClause;
 
 /**
  * Where a visitor sees each form: for «Xem trang có biểu mẫu» on the «Biểu mẫu» list and «Đang có
  * trên trang» in the form's editor. Reads `form_placements` (kept by the page save), never page
- * bodies, in one query for the whole list. Only a switched-on form, and only a page a visitor can open, counts — published, its
- * translation in that language published, not in the Trash, with its route, in a language visitors
+ * bodies, in one query for the whole list. Only a switched-on form, and only a page a visitor can open, counts — published, not a
+ * post the website's plan hides, its translation in that language published, not in the Trash, with its route, in a language visitors
  * can open (public) — the same test as
  * EntryPageLinks; the locale prefix comes from PathBuilder. Every table is site-scoped (the
  * placement's global scope, the joins on site_id, RLS behind them), so another site's page is never
@@ -54,6 +56,7 @@ final readonly class FormPagePaths
             ->whereIn('form_placements.locale', $this->locales->public())
             ->where('entries.status', 'published')
             ->whereNull('entries.deleted_at')
+            ->tap(static fn (Builder $shown) => app(HiddenSections::class)->exceptPosts($shown))
             ->where('entry_translations.status', 'published')
             ->selectRaw('distinct on (form_placements.form_id) form_placements.form_id, form_placements.locale, routes.path')
             ->orderBy('form_placements.form_id')

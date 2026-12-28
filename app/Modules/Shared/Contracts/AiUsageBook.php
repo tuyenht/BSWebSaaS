@@ -41,6 +41,13 @@ interface AiUsageBook
     public function hold(AiHold $hold): ?int;
 
     /**
+     * Why hold() just refused $hold: true when its units do not fit only because some of the bought units
+     * run out before the hold would end (hold() counts the ones that outlive it), false when they would not
+     * fit with those either. Read-only: holds and charges nothing. Throws as hold() does.
+     */
+    public function refusedByExpiry(AiHold $hold): bool;
+
+    /**
      * Records one attempt of the part that holds $hold — $status `ok`, `failed` or `skipped` — and
      * charges $units of its book (at most the held units), letting the hold go: the subscription's
      * used units after, or null when the charge was refused because the hold ran out (nothing

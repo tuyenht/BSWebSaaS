@@ -303,7 +303,7 @@ it('offers no «Xem trên website» for a language not open to visitors, keeps i
 
         $ko = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'ko'])
             ->set('name', '드릴 비트')->set('slug', 'deuril-biteu')->call('save')->assertHasNoErrors()
-            ->assertViewHas('publicUrl', null)
+            ->assertViewHas('publicUrl', fn (mixed $value): bool => $value === null)
             ->assertDontSee(__('catalog.view_on_site'))
             ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_starts_with((string) ($params['text'] ?? ''), 'Đã lưu lúc'));
         expect(SiteRoute::query()->where('product_id', $product->id)->where('locale', 'ko')->value('path'))->toBe('/deuril-biteu')
@@ -312,7 +312,7 @@ it('offers no «Xem trên website» for a language not open to visitors, keeps i
         // reopened, it still has no link; its address field knows the live address (a slug change
         // promises its 301), never «có hiệu lực sau khi đăng»
         $reopened = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'ko'])
-            ->assertViewHas('publicUrl', null)
+            ->assertViewHas('publicUrl', fn (mixed $value): bool => $value === null)
             ->assertDontSee(__('catalog.view_on_site'));
         $live = (string) $reopened->get('liveUrl');
         preg_match('#<span x-show="live === null"[^>]*>#', $reopened->html(), $notLive);
@@ -363,8 +363,11 @@ it('moves every language\'s address with the main category stored, even when ano
             ->call('toggleCategory', $moved->ulid)->call('setMainCategory', $moved->ulid)->call('save')->assertHasNoErrors();
         expect($path())->not->toBe($first)->toEndWith('/drill-bit');
 
-        // the first tab saves its own filing: the English address follows it back
+        // the first tab keeps its own filing when asked: the English address follows it back
         $tab->set('name', 'Mũi khoan thép')->call('save')->assertHasNoErrors();
+        expect($tab->get('stale'))->not->toBeNull()
+            ->and($path())->not->toBe($first);
+        $tab->call('keepMine')->assertHasNoErrors();
         expect($path())->toBe($first);
     });
 });

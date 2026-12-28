@@ -25,6 +25,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property RevisionKind $kind
  * @property array<string, mixed> $snapshot
  * @property int|null $created_by
+ * @property bool|null $by_platform in what capacity it was saved (SitePersonName::byPlatform); null: not recorded
  * @property CarbonImmutable $created_at
  */
 class EntryRevision extends Model
@@ -65,6 +66,7 @@ class EntryRevision extends Model
             'kind' => RevisionKind::class,
             'snapshot' => 'array',
             'created_by' => 'integer',
+            'by_platform' => 'boolean',
             'created_at' => 'immutable_datetime',
         ];
     }

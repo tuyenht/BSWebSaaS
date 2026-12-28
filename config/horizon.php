@@ -98,6 +98,8 @@ return [
 
     'waits' => [
         'redis:default' => 60,
+        // a row takes a minute or two, and every website's next step waits its turn behind the others'
+        'redis-ai:ai' => 900,
     ],
 
     /*
@@ -235,13 +237,14 @@ return [
             'nice' => 0,
         ],
 
-        // `tracking`: a website's leads sent to its tracking tools (SendLeadConversion) and to its own
-        // webhook (SendLeadWebhook), on a supervisor of their own, so a receiver or a nameserver a
-        // website chose that answers slowly only holds these workers, never the mail on `default`. Few
-        // processes, as the host is short of memory (a worker holds about 90 MB). The timeout covers
-        // the longest try of either job (30 s each: the webhook's lookup, about 20 s, and its 5 s POST)
-        // and stays below the queue's retry_after (90 s, config/queue.php), so a job is never handed
-        // out again while its first try still runs. Retries come from the jobs' own $tries.
+        // `tracking`: a website's leads sent to its tracking tools (SendLeadConversion) and to its own webhook
+        // (SendLeadWebhook), its changed pages sent to search engines (AnnounceSitePages), and the DNS lookups
+        // of a domain check by hand (ProbeDomain), on a supervisor of their own, so a receiver or a nameserver
+        // a website chose that answers slowly only holds these workers, never the mail on `default`. Few
+        // processes, as the host is short of memory (a worker holds about 90 MB). The timeout covers the
+        // longest try of any of them (30 s for a lead: the webhook's lookup, about 20 s, and its 5 s POST; 38 s
+        // for an announcement) and stays below the queue's retry_after (90 s, config/queue.php), so a job is
+        // never handed out again while its first try still runs. Retries come from the jobs' own $tries.
         'supervisor-tracking' => [
             'connection' => 'redis',
             'queue' => ['tracking'],
@@ -253,6 +256,27 @@ return [
             'memory' => 128,
             'tries' => 1,
             'timeout' => 40,
+            'nice' => 0,
+        ],
+
+        // `ai`: the steps of a post written by AI (Admin\Jobs\WritePostStep) and of a run over a text
+        // (Admin\Jobs\EditTextStep), each one long call to the provider.
+        // On a connection of its own (`redis-ai`, config/queue.php), whose retry_after is longer than this
+        // timeout, which is longer than a step's slot lasts (AiGateway::lockSeconds). Three processes in
+        // production for the platform's four slots of those jobs (bs-ai: two that write, one that edits, one that
+        // checks): as many as the long ones. A check, the short one, waits for a worker while all three are
+        // under way; a fourth process would hold memory for that alone.
+        'supervisor-ai' => [
+            'connection' => 'redis-ai',
+            'queue' => ['ai'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'maxProcesses' => 1,
+            'maxTime' => 3600,
+            'maxJobs' => 0,
+            'memory' => 128,
+            'tries' => 1,
+            'timeout' => 300,
             'nice' => 0,
         ],
     ],
@@ -267,6 +291,9 @@ return [
             'supervisor-tracking' => [
                 'maxProcesses' => 2,
             ],
+            'supervisor-ai' => [
+                'maxProcesses' => 3,
+            ],
         ],
 
         'local' => [
@@ -274,6 +301,9 @@ return [
                 'maxProcesses' => 3,
             ],
             'supervisor-tracking' => [
+                'maxProcesses' => 1,
+            ],
+            'supervisor-ai' => [
                 'maxProcesses' => 1,
             ],
         ],

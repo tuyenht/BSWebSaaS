@@ -74,7 +74,8 @@ final class SiteWizard
             return ['admin.psites.wz_err_sub_dash', []];
         }
         $host = $sub.'.'.self::base();
-        if (! DomainName::isPlatformSubdomain($host) || (HostnameRegistry::isTaken($host) && ! $this->beingFinished($host, $finishing))) {
+        // a website still being made keeps its address, even one the platform has kept for itself since
+        if (! $this->beingFinished($host, $finishing) && (! DomainName::isPlatformSubdomain($host) || HostnameRegistry::isTaken($host))) {
             return ['admin.psites.wz_err_sub_taken', ['sub' => $sub]];
         }
 

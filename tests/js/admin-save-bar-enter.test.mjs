@@ -19,10 +19,10 @@ const dom = new JSDOM(`<!doctype html><html><body>
 const { document, KeyboardEvent } = dom.window;
 const root = document.getElementById('bar');
 // eslint-disable-next-line no-new-func
-const handler = new Function('$event', '$root', 'go', 'document', expr);
+const handler = new Function('$event', '$root', 'go', 'dirty', 'document', expr);
 
-// Fires Enter at `id` with `init` and returns how often the bar saved and whether Enter was stopped.
-function press(id, init = {}, before = null) {
+// Fires Enter at `id` with `init` on a page with something changed (`dirty`) and returns how often the bar saved and whether Enter was stopped.
+function press(id, init = {}, before = null, dirty = true) {
     let saves = 0;
     const target = document.getElementById(id);
     const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
@@ -33,13 +33,17 @@ function press(id, init = {}, before = null) {
     if (before) {
         before(event);
     }
-    handler(event, root, () => saves++, document);
+    handler(event, root, () => saves++, dirty, document);
     return { saves, stopped: event.defaultPrevented };
 }
 
 test('Enter in a one-line field of the section saves through the bar', () => {
     assert.deepEqual(press('text'), { saves: 1, stopped: true });
     assert.deepEqual(press('mail'), { saves: 1, stopped: true });
+});
+
+test('Enter with nothing changed does nothing, so it never confirms a page as it is', () => {
+    assert.deepEqual(press('text', {}, null, false), { saves: 0, stopped: true });
 });
 
 test('Enter while a Vietnamese word is still being typed does not save', () => {

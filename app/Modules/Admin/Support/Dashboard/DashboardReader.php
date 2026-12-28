@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Dashboard;
 
+use App\Modules\Admin\Support\Entries\PublicVersions;
 use App\Modules\Admin\Support\Entries\ReviewWaiting;
 use App\Modules\Admin\Support\Entries\SectionBranch;
 use App\Modules\Admin\Support\Leads\LeadListQuery;
@@ -12,6 +13,7 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormDraft;
@@ -157,13 +159,13 @@ final class DashboardReader
             $phone = trim(Cast::string($identity['phone'] ?? null)) !== '' || trim(Cast::string($identity['hotline'] ?? null)) !== '';
             $address = trim(Cast::string($identity['address'] ?? null)) !== '';
             $logo = isset(Cast::arr($identity['media_ids'] ?? null)['logo']);
-            $steps[] = ['key' => 'general', 'done' => $phone && $address, 'url' => route('admin.settings.general')];
-            $steps[] = ['key' => 'logo', 'done' => $logo, 'url' => route('admin.settings.seo')];
+            $steps[] = ['key' => 'general', 'done' => $phone && $address, 'url' => route('admin.settings.general').($phone ? '#address' : '#phone')];
+            $steps[] = ['key' => 'logo', 'done' => $logo, 'url' => route('admin.settings.appearance').'#logo'];
             // «Chọn ngôn ngữ», where the website may have a language beside the first one (its limit counts the
             // default and adds the languages bought for it, as the languages screen does): done once the website writes in a second language. On a
             // one-language plan there is nothing to choose, so the step is not offered and the list can finish.
             if (app(Entitlement::class)->localeLimit() > 1) {
-                $steps[] = ['key' => 'langs', 'done' => count(app(SiteLocale::class)->enabled()) > 1, 'url' => route('admin.settings.languages')];
+                $steps[] = ['key' => 'langs', 'done' => count(app(SiteLocale::class)->enabled()) > 1, 'url' => route('admin.settings.languages').'#add-language'];
             }
         }
 
@@ -174,7 +176,7 @@ final class DashboardReader
 
         // «Sắp xếp trình đơn», where the website has menus: done once a menu is put in a place of the website
         if ($user->can('menus.manage') && in_array('menus', app(Entitlement::class)->entitledModuleKeys(), true)) {
-            $steps[] = ['key' => 'menus', 'done' => MenuAssignment::query()->whereNotNull('menu_id')->exists(), 'url' => route('admin.menus.index')];
+            $steps[] = ['key' => 'menus', 'done' => MenuAssignment::query()->whereNotNull('menu_id')->exists(), 'url' => route('admin.menus.index').'#menu-areas'];
         }
 
         if ($groups !== null) {
@@ -182,7 +184,7 @@ final class DashboardReader
             foreach ($groups as $group) {
                 $own = $own || (! $group->platform && in_array($group->state, ['verified', 'issuing', 'https_err', 'active', 'failing', 'expiring'], true));
             }
-            $steps[] = ['key' => 'domain', 'done' => $own, 'url' => route('admin.settings.domains')];
+            $steps[] = ['key' => 'domain', 'done' => $own, 'url' => route('admin.settings.domains').'#add-domain'];
         }
 
         return $steps;
@@ -273,6 +275,22 @@ final class DashboardReader
         $row = $this->postsSectionRow();
 
         return $row instanceof ContentSection ? (string) $row->key : null;
+    }
+
+    /**
+     * The names of the website's post sections, in menu order («Tin tức», «Dịch vụ», «Dự án»), for
+     * the «Bài viết» figure card. Read with the sections the screen already reads (no statement).
+     *
+     * @return list<string>
+     */
+    public function postSectionNames(): array
+    {
+        $labels = $this->sectionLabels();
+
+        return array_values(array_filter($this->sections()
+            ->filter(fn (ContentSection $section): bool => $section->entry_type === 'post')
+            ->map(fn (ContentSection $section): string => $labels[(string) $section->key] ?? (string) $section->label)
+            ->all(), fn (string $name): bool => trim($name) !== ''));
     }
 
     /**
@@ -404,8 +422,7 @@ final class DashboardReader
             return ['rows' => [], 'listed' => 0];
         }
 
-        $actors = User::query()->whereIn('id', array_values(array_unique(array_filter(array_map(fn (array $pair): ?int => $pair[1]['actor_id'], $back)))))
-            ->pluck('name', 'id');
+        $actors = SitePersonName::named(array_map(fn (array $pair): ?int => $pair[1]['actor_id'], $back), app(CurrentSite::class)->id());
 
         // the categories the draft tile counts (inList(): the section's own and those below it)
         $branch = null;
@@ -425,7 +442,7 @@ final class DashboardReader
                 'ulid' => $entry->ulid,
                 'title' => $this->title($entry),
                 'reason' => trim((string) $move['note']),
-                'by' => $move['actor_id'] !== null ? Cast::string($actors->get($move['actor_id'])) : '',
+                'by' => $actors[$move['actor_id'] ?? 0] ?? '',
                 'at' => $move['at'],
                 'url' => route('admin.entries.edit', ['ulid' => $entry->ulid]),
             ];
@@ -469,18 +486,16 @@ final class DashboardReader
     }
 
     /**
-     * What a row shows, and no more: its title in the default language, its author's name and its
-     * primary category (its section, and whether a member limited to some categories may edit it).
+     * What a row shows, and no more: its title in the default language, which versions are published
+     * (PublicVersions), its author's name and its primary category (its section, and whether a member limited to some categories may edit it).
      *
      * @return array<int|string, string|Closure>
      */
     private function rowRelations(): array
     {
-        $locale = app(SiteLocale::class)->default();
-
         return [
-            'translations' => fn (Relation $q) => $q->where('locale', $locale)->select(['id', 'entry_id', 'site_id', 'locale', 'title']),
-            'author:id,name',
+            'translations' => fn (Relation $q) => $q->select(['id', 'entry_id', 'site_id', 'locale', 'title', 'status']),
+            'author' => SitePersonName::load(app(CurrentSite::class)->id()),
             'taxonomies' => static function (Relation $primary): void {
                 if ($primary instanceof BelongsToMany) {
                     $primary->wherePivot('position', 0)->select(['taxonomies.id', 'taxonomies.site_id', 'taxonomies.parent_id', 'taxonomies.vocabulary', 'taxonomies.path']);
@@ -502,16 +517,17 @@ final class DashboardReader
         $rows = [];
         foreach ($entries as $entry) {
             $section = $entry->type === 'page' ? 'pages' : ($resolver->forEntry($entry)['key'] ?? null);
-            $author = $entry->author;
             $edit = Gate::forUser($user)->allows('update', $entry);
             $rows[] = [
                 'ulid' => $entry->ulid,
                 'title' => $this->title($entry),
                 'type' => $entry->type,
                 'status' => (string) $entry->status,
+                // a live entry whose default version is not published: the other languages visitors can open
+                'instead' => app(PublicVersions::class)->insteadOfDefault($entry),
                 'stage' => $section !== null ? ($stages[$section][(string) $entry->workflow_state] ?? null) : null,
                 'section' => $section !== null ? ($sections[$section] ?? '') : '',
-                'author' => $author instanceof User ? $author->name : '',
+                'author' => SitePersonName::orLeft($entry->author) ?? '',
                 'updated_at' => $entry->updated_at,
                 'published_at' => $entry->published_at,
                 'edit' => $edit,

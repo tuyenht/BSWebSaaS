@@ -23,6 +23,8 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentKinds;
+use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
@@ -47,6 +49,10 @@ use Illuminate\Support\Facades\DB;
  * permissions and approval workflow (section_changed). Posts whose section runs an active approval
  * workflow never leave it this way, confirmed or not (workflow_governed): the editor refuses the same
  * re-filing post by post, and a category change must not be the way around it.
+ * Published posts (in the Trash too) that the delete would leave as official documents without what one
+ * must have stop it, confirmed or not (documents_incomplete, LegalDocumentPublication). So does any
+ * document, a draft or one in the Trash too, that would be left without a type (document_kind_required,
+ * LegalDocumentKinds).
  *
  * Members limited to a deleted category (member_category_scopes) never end up limited to nothing —
  * which reads as "every category": with a target their limit moves onto it, without one (items
@@ -84,9 +90,14 @@ final readonly class DeleteTaxonomy
         private CategoryScopes $scopes,
         private CategoryLimitGuard $limits,
         private BlockMediaUsage $usage,
+        private LegalDocumentPublication $documents,
+        private LegalDocumentKinds $kinds,
     ) {}
 
     /**
+     * @param  int|null  $limitsShown  how many members and open invitations the person was told are limited
+     *                                 to what goes; with more than that now the delete is refused
+     *                                 (limits_changed), as it would move a limit nobody saw. Null: not told.
      * @return array{categories: int, items: int, routes_moved: int, redirects: int, menu_links: int}
      *
      * @throws AuthorizationException
@@ -98,10 +109,11 @@ final readonly class DeleteTaxonomy
         ?Taxonomy $target = null,
         ?CategoryChildrenOnDelete $children = null,
         bool $evenIfSectionChanges = false,
+        ?int $limitsShown = null,
     ): array {
         $this->authorizeManage();
 
-        return DB::transaction(function () use ($taxonomy, $items, $target, $children, $evenIfSectionChanges): array {
+        return DB::transaction(function () use ($taxonomy, $items, $target, $children, $evenIfSectionChanges, $limitsShown): array {
             $this->lockTree($this->site->id());
             $taxonomy = $this->reload($taxonomy, 'taxonomy_invalid');
             $this->limits->delete($taxonomy, $items === CategoryItemsOnDelete::Reassign ? $target?->id : null, $children === CategoryChildrenOnDelete::Delete);
@@ -124,6 +136,10 @@ final readonly class DeleteTaxonomy
             if (($scoped > 0 || $invited > 0) && ($targetId === null || ! $this->mayMoveLimits($deleted))) {
                 throw new TaxonomyChangeRejectedException('has_scoped_members');
             }
+            if ($limitsShown !== null && ($scoped > 0 || $invited > 0)
+                && count($this->scopes->openInvitationsLimitedTo($deleted)) + count($this->scopes->membersLimitedTo($deleted)) > $limitsShown) {
+                throw new TaxonomyChangeRejectedException('limits_changed');
+            }
             $leaving = $this->leavingSection($deleted, $targetId);
             // Every deleted category shares one section (a nested section root is refused above as
             // section_bound), so the first one answers for all: one workflow lookup, not one per row.
@@ -134,6 +150,11 @@ final readonly class DeleteTaxonomy
             if (! $evenIfSectionChanges && $this->relinker->hasPrimaryPosts($this->ids($leaving))) {
                 throw new TaxonomyChangeRejectedException('section_changed');
             }
+
+            $unfinished = $this->documents->unfinishedOnline();
+            // asked once, while the section of a category is still remembered: lifting forgets it
+            $isKind = $this->kinds->isKind($taxonomy);
+            $untyped = $isKind && $this->kinds->deleteLeavesNone($deleted, $targetId);
 
             $slugs = TaxonomyTranslation::query()->whereIn('taxonomy_id', $deleted)->orderBy('taxonomy_id')->pluck('slug')->all();
             $retired = SiteRoute::query()->whereIn('taxonomy_id', $deleted)->get(['locale', 'path']);
@@ -152,9 +173,9 @@ final readonly class DeleteTaxonomy
                 $liftedBranches = array_merge([], ...array_map(static fn (int $child): array => array_keys(TaxonomyTree::branchOf($child)), $lifted));
                 $routesMoved = $refiled['routes'] + $this->relinker->relink($liftedBranches, CategoryChange::Moved);
             } catch (RouteConflictException) {
+                $this->sections->flush();   // what it remembers now is the tree that rolls back
                 throw new TaxonomyChangeRejectedException('path_taken');
             }
-
             $landingPaths = [];
             foreach ($retired as $route) {
                 $landingPaths[$route->locale] ??= $this->landingPath($landings, $route->locale);
@@ -180,16 +201,43 @@ final readonly class DeleteTaxonomy
             if ($targetId !== null) {
                 $this->lockInvitationsLimitedTo($deleted);
             }
-            if ($scoped > 0) {
+            if ($scoped > 0 || $invited > 0) {
                 $this->scopes->lockMembers(array_column($this->scopes->membersLimitedTo($deleted), 'id'));
+                // Asked again now that they are held: a member may have been given a higher role since.
+                if (! $this->mayMoveLimits($deleted)) {
+                    $this->sections->flush();   // what it remembers now is the tree that rolls back
+                    throw new TaxonomyChangeRejectedException('has_scoped_members');
+                }
             }
             $invitationScopesMoved = $this->moveInvitationScopes($deleted, $targetId);
             // Members limited to a deleted category keep their limit on the target (never "every
             // category" by accident): the rows must be gone before the RESTRICT foreign key is checked.
             $scopesMoved = ($scoped === 0 && $invited === 0) || $targetId === null ? 0 : $this->moveScopes($deleted, $targetId);
 
+            // A draft filed under a document type since its posts were re-filed would lose its type to the
+            // cascade, unseen: hold the rows the delete takes, and ask what is filed there now. Locks, in
+            // order: the tree (lockTree), the posts refile() moves, by id, the invitations and members
+            // above, and the category rows last, by id: the lock the DELETE below takes anyway, so it adds
+            // no wait of its own. A save goes the same way: its post's row, then its category's FOR KEY
+            // SHARE (the pivot row's foreign key), so it commits first and is seen here, or waits and finds
+            // the category gone. (Its totals, should refile() have written the same category's, are the
+            // meeting CategoryRelinker::refile() describes: one side is rolled back.) Taken before
+            // refile(), this would hold a category while waiting for the post of a save that wants it.
+            $untyped = $untyped || ($isKind && $this->kinds->holdsLate($deleted));
+
             // The category rows go last; their translations, routes and (now empty) pivot rows cascade.
             $count = Cast::int(Taxonomy::query()->whereKey($deleted)->delete());
+            // Asked of the result, once the rows are gone: the delete waited for a save that was filing a post there
+            // (its pivot row holds the category), and no later one can. What was published since this began counts too.
+            $left = $this->documents->newlyUnfinished($unfinished);
+            if ($left > 0) {
+                $this->sections->flush();   // what it remembers now is the tree that rolls back
+                throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
+            }
+            if ($untyped) {
+                $this->sections->flush();   // as above
+                throw new TaxonomyChangeRejectedException('document_kind_required');
+            }
             // Their block slots' "in use" rows in the library are polymorphic (no foreign key): dropped
             // here, after the rows, so a slot save that held a category row has committed and is seen.
             $this->usage->forget('taxonomy', $deleted);
@@ -269,6 +317,19 @@ final readonly class DeleteTaxonomy
     }
 
     /**
+     * Whether the signed-in person may have the limits limitedMembers() and limitedInvitations() name
+     * moved by a delete: for the dialog to say before a target is picked. handle() asks again.
+     *
+     * @throws AuthorizationException
+     */
+    public function mayMoveLimitsOf(Taxonomy $taxonomy, ?CategoryChildrenOnDelete $children = null): bool
+    {
+        $this->authorizeManage();
+
+        return $this->mayMoveLimits($children === CategoryChildrenOnDelete::Delete ? array_keys(TaxonomyTree::branchOf($taxonomy->id)) : [$taxonomy->id]);
+    }
+
+    /**
      * Moving a limit onto the target can widen it (a sub-category merged into its parent hands the
      * member the parent's whole branch), so only someone who could set those limits by hand may
      * cause it — the same rule as a move (CategoryLimitGuard::mayChangeLimitsOf).
@@ -277,7 +338,8 @@ final readonly class DeleteTaxonomy
      */
     private function mayMoveLimits(array $deleted): bool
     {
-        return $this->limits->mayChangeLimitsOf([...$this->scopes->membersLimitedTo($deleted), ...$this->scopes->openInvitationsLimitedTo($deleted)]);
+        // Invitations first, as in handle(): one accepted between the two reads is judged here or as a member.
+        return $this->limits->mayChangeLimitsOf([...$this->scopes->openInvitationsLimitedTo($deleted), ...$this->scopes->membersLimitedTo($deleted)]);
     }
 
     /**

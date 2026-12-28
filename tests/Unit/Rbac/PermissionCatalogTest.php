@@ -92,6 +92,18 @@ it('gives the folder and delete-for-good media rights to the owner and the websi
         ->and(PermissionRegistry::withImplied(['media.purge']))->toEqualCanonicalizing(['media.purge', 'media.delete.any', 'media.view']);
 });
 
+it('gives the website\'s activity log to the owner and the website admin only, as part of its settings', function (): void {
+    $templates = PermissionRegistry::tenantRoleTemplates('corporate');
+    $holders = array_keys(array_filter(
+        $templates,
+        fn (array $t): bool => in_array('activity.view', $t['permissions'] === '*' ? PermissionRegistry::TENANT_PERMISSIONS : $t['permissions'], true),
+    ));
+
+    expect($holders)->toBe(['owner', 'admin'])
+        ->and(PermissionRegistry::prefixOf('activity.view'))->toBe('settings')
+        ->and(PermissionRegistry::withImplied(['activity.view']))->toBe(['activity.view']);
+});
+
 it('keeps every implication list closed, so one level of withImplied is enough', function (): void {
     foreach (array_keys(PermissionRegistry::IMPLIES) as $permission) {
         $once = PermissionRegistry::withImplied([$permission]);
@@ -133,4 +145,22 @@ it('lets support read customers\' billing without changing it, and the billing r
     expect(PermissionRegistry::PLATFORM_PERMISSIONS)->toContain('platform.billing.view')
         ->and($roles['support']['permissions'])->toContain('platform.billing.view')->not->toContain('platform.billing.manage')
         ->and($roles['billing']['permissions'])->toContain('platform.billing.view')->toContain('platform.billing.manage');
+});
+
+it('lets the billing and support staff handle the requests for more AI words or images, by a right of its own', function (): void {
+    $roles = PermissionRegistry::platformRoles();
+
+    expect(PermissionRegistry::PLATFORM_PERMISSIONS)->toContain('platform.ai.requests')
+        ->and($roles['support']['permissions'])->toContain('platform.ai.requests')
+        ->and($roles['billing']['permissions'])->toContain('platform.ai.requests')
+        ->and(PermissionRegistry::withImplied(['platform.ai.view']))->not->toContain('platform.ai.requests');
+});
+
+it('lets the billing and support staff read the AI console, and only the administrators change it', function (): void {
+    $roles = PermissionRegistry::platformRoles();
+
+    expect(PermissionRegistry::PLATFORM_PERMISSIONS)->toContain('platform.ai.view')->toContain('platform.ai.manage');
+    foreach (['support', 'billing'] as $role) {
+        expect($roles[$role]['permissions'])->toContain('platform.ai.view')->not->toContain('platform.ai.manage');
+    }
 });

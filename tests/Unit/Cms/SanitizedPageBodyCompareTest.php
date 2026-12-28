@@ -51,3 +51,14 @@ it('tells apart what the page would show differently', function (mixed $first, m
     'null against an empty text' => [bodyWith(['heading' => null]), bodyWith(['heading' => ''])],
     'a body against none' => [bodyWith([]), null],
 ]);
+
+it('counts a pending change whose text is plain paragraphs and the same text formatted as the same, language by language', function (): void {
+    $change = static fn (array $en): string => json_encode(['locales' => [
+        'vi' => ['title' => 'A', 'body' => ['blocks' => [['type' => 'about', 'props' => ['heading' => 'H']]]]],
+        'en' => ['title' => 'B', 'body' => ['blocks' => [['type' => 'richtext', 'props' => $en]]]],
+    ]], JSON_THROW_ON_ERROR);
+    $same = static fn (string $a, string $b): bool => (new SanitizedPageBody('draft'))->compare(new class extends Model {}, 'content', $a, $b);
+
+    expect($same($change(['paragraphs' => ['Một **đậm**']]), $change(['html' => '<p>Một <strong>đậm</strong></p>'])))->toBeTrue()
+        ->and($same($change(['paragraphs' => ['Một']]), $change(['html' => '<p>Hai</p>'])))->toBeFalse();
+});

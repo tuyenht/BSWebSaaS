@@ -48,10 +48,17 @@
     }
 }
 
+/*
+ * The text keeps to a 40rem column at the left of the band (the builder's design: heading 40rem, the
+ * line under it 33.75rem), so a long heading wraps instead of running across the picture: a hero
+ * picture keeps its decoration in its right 22% (database/page-templates/README.md). Centred blocks
+ * centre the column.
+ */
 .hero__heading {
     font-size: clamp(1.75rem, 5vw, 3rem);
     font-weight: 900;
     color: var(--sch-head, var(--color-surface));
+    max-width: 40rem;
     margin: 0 0 1rem;
     text-transform: uppercase;
     letter-spacing: 0.01em;
@@ -60,9 +67,23 @@
 .hero__subheading {
     font-size: clamp(1rem, 2vw, 1.25rem);
     color: var(--sch-body, color-mix(in srgb, var(--color-dark) 22%, white));
-    max-width: 40rem;
+    max-width: 33.75rem;
     line-height: 1.65;
     margin: 0 0 2rem;
+}
+
+.sf-s--a-center .hero .hero__heading,
+.sf-s--a-center .hero .hero__subheading {
+    margin-inline: auto;
+}
+
+/* a centred hero's heading has the wider centred column of the design (47.5rem), its buttons a centred row */
+.sf-s--a-center .hero .hero__heading {
+    max-width: 47.5rem;
+}
+
+.sf-s--a-center .hero .hero__cta {
+    margin-inline: 0.375rem;
 }
 
 .hero__cta {

@@ -62,8 +62,20 @@ final class TaxonomyTree
      */
     public static function branchOf(int $id): array
     {
-        $branch = [$id => 0];
-        $frontier = [$id];
+        return self::branchesOf([$id]);
+    }
+
+    /**
+     * branchOf() for several categories together, in the queries one takes: id → how many levels below
+     * the nearest of them it sits.
+     *
+     * @param  non-empty-list<int>  $ids
+     * @return non-empty-array<int, int>
+     */
+    public static function branchesOf(array $ids): array
+    {
+        $branch = array_fill_keys($ids, 0);
+        $frontier = $ids;
 
         for ($level = 1; $frontier !== [] && $level <= self::WALK_LIMIT; $level++) {
             $children = Taxonomy::query()->whereIn('parent_id', $frontier)->orderBy('id')->pluck('id')->all();

@@ -197,15 +197,16 @@ describe('the leads inbox (board 16)', function (): void {
     });
 });
 
-it('keeps the other lists\' filter buttons as they were', function (): void {
+it('keeps the posts list\'s one filter button to a narrow list, its panel a sheet there and under the button on a wide screen', function (): void {
     $user = User::factory()->create();
     app(Tenancy::class)->enter(1, function () use ($user): void {
         grantRole($user, 'editor', ['entries.view']);
         lipPage($user, 'Còn đây');
         $dom = lipDom(Livewire::actingAs($user->fresh())->test(EntriesIndex::class)->html());
 
-        expect($dom->querySelector('[data-guide="filter-button"]:has(> button[data-lf])')?->getAttribute('class'))->toBe('relative shrink-0 min-[900px]:hidden')
-            ->and($dom->querySelector('[data-guide="filter-button"] [role="dialog"]')?->getAttribute('class'))->toContain('fixed')->not->toContain('absolute');
+        expect($dom->querySelector('[data-guide="filter-button"]:has(> button[data-lf])')?->getAttribute('class'))->toBe('relative shrink-0 @min-[40rem]/lt:hidden')
+            ->and(explode(' ', (string) $dom->querySelector('[data-guide="filter-button"] [role="dialog"]')?->getAttribute('class')))
+            ->toContain('fixed', 'min-[900px]:absolute')->not->toContain('absolute');
     });
 });
 
@@ -258,6 +259,12 @@ it('words the order step as locked for a member who only sees the categories', f
     expect($order($mine)['v'][0]['text'])->toBe(__('guide.cats.order'))
         ->and($order($theirs)['v'][0]['text'])->toBe(__('guide.cats.order_off'));
 })->with(['cats', 'catalog_cats']);
+
+it('takes the review inbox\'s keys while the focus is on the page around it, and leaves them to any other control', function (): void {
+    $src = (string) file_get_contents(base_path('app/Modules/Admin/resources/views/livewire/entries/review-inbox.blade.php'));
+
+    expect($src)->toContain('if (t && ! t.contains($root) && ! $root.contains(t)) { return }');
+});
 
 it('places a sticky reader under the admin top bar and a support session\'s bar above it', function (string $view, string $at): void {
     $src = (string) file_get_contents(base_path("app/Modules/Admin/resources/views/livewire/{$view}.blade.php"));

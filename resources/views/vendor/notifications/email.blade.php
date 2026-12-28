@@ -3,14 +3,17 @@
      at the foot — Admin\Support\MailBrand; the greeting keeps the frame's own dark heading).
      The body is Markdown: keep each HTML part on its own lines, unindented, with no blank line inside it.
      A mail built from a «Mẫu thư» template (Admin\Support\Mail\MailTemplateMail) brings its own body:
-     it takes the place of the greeting, the lines, the button and the closing words. --}}
+     it takes the place of the greeting, the lines, the button and the closing words.
+     With no website the mail signs with the platform's brand (MailBrand::platformName), never the app's internal name. --}}
 @php($brand = app(\App\Modules\Admin\Support\MailBrand::class)->current())
-<x-mail::layout>
+@php($platform = \App\Modules\Admin\Support\MailBrand::platformName())
+@php($signer = $brand !== null && $brand['name'] !== '' ? $brand['name'] : $platform)
+<x-mail::layout :title="$signer">
 {{-- Header --}}
 <x-slot:header>
 @if ($brand === null)
 <x-mail::header :url="config('app.url')">
-{{ config('app.name') }}
+{{ $platform }}
 </x-mail::header>
 @else
 <x-mail::brand-header :brand="$brand" />
@@ -41,7 +44,7 @@
 {{-- Action Button --}}
 @isset($actionText)
 @if ($brand !== null && $level !== 'error')
-<x-mail::brand-button :url="$actionUrl" :color="$brand['color']" :text="$brand['text']">
+<x-mail::brand-button :url="$actionUrl" :color="$brand['color']">
 {{ $actionText }}
 </x-mail::brand-button>
 @else
@@ -68,7 +71,7 @@
 {{ $salutation }}
 @else
 @lang('auth.mail_regards')<br>
-{{ $brand !== null && $brand['name'] !== '' ? $brand['name'] : config('app.name') }}
+{{ $signer }}
 @endif
 @endisset
 
@@ -90,7 +93,7 @@
 <x-slot:footer>
 @if ($brand === null)
 <x-mail::footer>
-© {{ date('Y') }} {{ config('app.name') }}. @lang('auth.rights')
+© {{ date('Y') }} {{ $platform }}. @lang('auth.rights')
 </x-mail::footer>
 @else
 <x-mail::brand-signature :brand="$brand" />

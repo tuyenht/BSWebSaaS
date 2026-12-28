@@ -48,6 +48,12 @@ const ADMIN_BRAND_LITERAL_EXCEPTIONS = [
     // The text-colour palette of the writing frame: fixed tones the author writes into the document
     // (design 06), one of which happens to equal a table colour. Content, not the admin brand.
     'app/Modules/Admin/resources/views/components/rich-editor.blade.php' => ['#2050a0'],
+    // Neutral slate text of the standalone connection pages, equal to the table's graphite. Not the brand.
+    'app/Modules/Mcp/resources/views/layout.blade.php' => ['#334155'],
+    // The fallback of the website's own text colour in the floating-contact preview, the same neutral slate.
+    'app/Modules/Admin/resources/views/partials/fc-preview-frame.blade.php' => ['#334155'],
+    // The sign-up pages' own body text colour, the same neutral slate; their brand comes from the tokens.
+    'resources/css/signup.css' => ['#334155'],
     // The button colours a website picks for its own mail (board c-email-settings, «Màu nút & tiêu đề»):
     // fixed swatches stored in the site's settings and written into the mail. Mail, not the admin brand.
     'app/Modules/Admin/Support/MailBrand.php' => ['#2050a0', '#2f6fd0', '#0e7490', '#0f766e', '#15803d', '#4338ca', '#5b3fb3', '#9d174d'],
@@ -63,7 +69,7 @@ const ADMIN_BRAND_THEME_DEFAULTS = [
 it('reads a brand table with the default colour first', function (): void {
     $table = AdminBrandColor::table();
 
-    expect($table)->toHaveCount(9)
+    expect($table)->toHaveCount(10)
         ->and(array_key_first($table))->toBe(AdminBrandColor::DEFAULT)
         ->and(adminBrandLiterals())->not->toBeEmpty();
 });

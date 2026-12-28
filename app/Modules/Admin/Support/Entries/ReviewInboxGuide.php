@@ -35,7 +35,7 @@ final class ReviewInboxGuide
                 'queue' => $label('admin.inbox.tab_queue'),
             ]))], intro: true),
             Guide::step('search', [Guide::on('search', self::t('search_title'), self::t('search'))]),
-            Guide::step('type', [Guide::on('type', self::t('type_title'), self::t('type', ['all' => $label('admin.inbox.all_types')]))]),
+            Guide::step('type', [Guide::on('filter-button', self::t('type_title'), self::t('type', ['all' => $label('admin.inbox.all_types')]))]),
             Guide::step('rows', [Guide::on('rows', self::t('rows_title'), self::t('rows', ['late' => Cast::string(__('admin.inbox.late'))]))]),
         ]);
 

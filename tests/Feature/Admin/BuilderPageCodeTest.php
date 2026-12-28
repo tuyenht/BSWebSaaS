@@ -3,7 +3,9 @@
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\PageCode;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\BlockIds;
@@ -316,6 +318,26 @@ it('builds an empty version on the source version’s saved layout, each block m
         $en->set('title', 'About')->call('save')->assertHasNoErrors();
         $stored = EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'en')->firstOrFail()->body['blocks'];
         expect(array_column($stored, 'src'))->toBe($viIds);
+    });
+});
+
+it('keeps the old text as a version when a paste builds the layout of a version shown converted', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        bpcEnglish();
+        $member = bpcMember();
+        $page = bpcPage($member, [bpcCta('Bắt đầu')], [
+            ['type' => 'richtext', 'props' => ['paragraphs' => ['One']]],
+            ['type' => 'richtext', 'props' => ['paragraphs' => ['Two']]],
+        ]);
+        $answer = bpcAnswer(bpcReturned(bpcOpen($member, $page)->call('pageCode'))['text'], fn (string $t): string => "[en] {$t}");
+
+        $en = bpcOpen($member, $page, 'en')->assertSet('converted', true)->set('bodyHtml', '');
+        $en->call('applyPageCode', $answer);
+        expect($en->get('blocks.0.props.heading'))->toBe('[en] Bắt đầu');
+        $en->call('save')->assertHasNoErrors();
+
+        $kept = EntryRevision::query()->where('entry_id', $page->id)->where('kind', RevisionKind::Baseline->value)->sole();
+        expect(array_column($kept->snapshot['body']['blocks'], 'type'))->toBe(['richtext', 'richtext']);
     });
 });
 

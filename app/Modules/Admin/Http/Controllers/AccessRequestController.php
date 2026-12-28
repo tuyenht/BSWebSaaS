@@ -33,7 +33,7 @@ final class AccessRequestController
         $permission = $requests->askable($user, $screen);
         abort_if($permission === null || $requests->recipients($user) === [], 422);
 
-        $requests->ask($user, $screen, $permission, AdminErrorPages::screenTitleOf($screen) ?? __('errors.this_item'));
+        $requests->ask($user, $screen, $permission);
 
         $back = AdminErrorPages::safeReturnPath($request, Cast::string($input['back'] ?? ''));
 

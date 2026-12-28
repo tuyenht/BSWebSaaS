@@ -1,8 +1,10 @@
-// The topbar search box (Alpine.data 'bsTopSearch', layouts/app.blade.php; design board 01).
+// The topbar search box (Alpine.data 'bsTopSearch', partials/topbar-search.blade.php; design board 01), the same
+// on a website's admin and on the platform console: the addresses and the words come from the page.
 // - The placeholder is the longest of its shorter forms that fits the box, so it never clips.
 // - «Kết quả nhanh»: typing asks the server for the quick results (admin-search-quick.js, downloaded the
 //   first time the member reaches for the box). From 640px they drop down under the field; Esc closes
-//   the list and keeps the words, a click outside or Tab out of the box closes it too.
+//   the list and keeps the words, a click outside or Tab out of the box closes it too, except on the
+//   «Chưa tìm được» line, where Tab goes on to its «Thử lại» (which gives the cursor back to the field).
 // - Below 640px only the magnifier shows; it opens the full-screen search (the board's phone dialog, put
 //   at the end of the page so nothing of the page covers it). Esc or ← closes it and gives focus back to
 //   the magnifier; widening to 640px closes it too.
@@ -20,6 +22,7 @@ function bsTopSearch() {
         q: '',
         rows: [],
         status: 'idle',
+        wait: 0,
         active: -1,
         drop: false,
         kbdLabel: 'Ctrl K',
@@ -38,8 +41,9 @@ function bsTopSearch() {
             this.observer.observe(input);
             const wide = window.matchMedia('(min-width: 40rem)');
             const close = () => {
-                if (wide.matches) {
+                if (wide.matches && this.open) {
                     this.open = false;
+                    this.drop = false; // the bar's list opens when its own field is used
                 }
             };
             wide.addEventListener('change', close);
@@ -71,9 +75,9 @@ function bsTopSearch() {
             this.ctl?.destroy();
         },
 
-        // Pick the longest placeholder that fits the text area of the field.
+        // Pick the longest placeholder that fits the text area of the field shown (the bar's or the phone dialog's).
         fit() {
-            const input = this.$refs.input;
+            const input = this.open && this.$refs.full ? this.$refs.full : this.$refs.input;
             if (input.clientWidth < 1) {
                 return;
             }
@@ -90,14 +94,14 @@ function bsTopSearch() {
             if (!this.quickUrl) {
                 return Promise.resolve(null);
             }
-            this.loading ??= import('./admin-search-quick.js').then((m) => {
+            this.loading ??= this.load().then((m) => {
                 this.ctl = m.attach(this);
 
                 return this.ctl;
             }, () => {
                 this.loading = null;
                 this.status = 'error';
-                this.drop = String(this.q).trim().length > 1;
+                this.drop = this.here() && String(this.q).trim().length > 1;
 
                 return null;
             });
@@ -106,20 +110,79 @@ function bsTopSearch() {
         },
 
         typed() {
-            this.quick().then((ctl) => ctl?.input());
+            this.ask();
         },
 
         focused() {
-            this.quick().then((ctl) => ctl?.input(true));
+            this.ask(true);
+        },
+
+        load() {
+            return import('./admin-search-quick.js');
+        },
+
+        // Whether the member is still at the box: in the bar's field, or with the phone search open.
+        here() {
+            return this.open || document.activeElement === this.$refs.input;
+        },
+
+        // The first time, the download may end after the member has clicked elsewhere: the list opens then only
+        // while the member is still at the box (the words stay, and are asked when the cursor comes back).
+        ask(again = false) {
+            const ready = this.ctl !== null;
+            this.quick().then((ctl) => {
+                if (ready || this.here()) {
+                    ctl?.input(again);
+                }
+            });
         },
 
         key(e) {
             if (e.key === 'Tab') {
-                this.drop = false;
+                // the phone search keeps its list; in the bar the error line's «Thử lại» is the next stop: the list stays open for it
+                if (!this.open && !(this.status === 'error' && this.drop && !e.shiftKey)) {
+                    this.drop = false;
+                }
 
                 return;
             }
             this.ctl?.key(e);
+        },
+
+        // What the lists' live region reads: how many rows came, that none did, or that the answer was lost.
+        said() {
+            const t = this.text;
+            if (this.status === 'done') {
+                return this.rows.length ? String(t.found || '').replace(':count', this.rows.length) : t.none || '';
+            }
+
+            return this.status === 'error' ? t.error || '' : '';
+        },
+
+        // The refused search's countdown line: one text for 1 second, one for the rest.
+        waitText() {
+            return String((this.text.wait || [])[this.wait === 1 ? 0 : 1] || '').replace('__N__', this.wait);
+        },
+
+        // «Thử lại» on the error line: the cursor goes back to the field and the same words are asked again
+        // (a lost download of the quick results' part is tried again).
+        retry() {
+            (this.open ? this.$refs.full : this.$refs.input)?.focus();
+            if (this.ctl) {
+                this.ctl.retry();
+            } else {
+                this.typed();
+            }
+        },
+
+        // Leaving «Thử lại» forward by Tab leaves the box: the list closes once the focus has moved on
+        // (closing it at once would hide the focused button before the browser takes the next stop).
+        retryTab(e) {
+            if (!e.shiftKey && !this.open) {
+                setTimeout(() => {
+                    this.drop = false;
+                }, 0);
+            }
         },
 
         // Esc: the phone dialog closes at once; from 640px the list closes and the words stay.
@@ -176,6 +239,12 @@ function bsTopSearch() {
             this.$nextTick(() => {
                 this.$refs.full?.focus();
                 this.fit();
+                if (this.$refs.full) {
+                    this.observer?.observe(this.$refs.full); // turning the phone fits the hint again
+                }
+                if (String(this.q).trim() !== '') {
+                    this.ask(true); // the words of the last time, still in the field
+                }
             });
         },
 
@@ -184,6 +253,7 @@ function bsTopSearch() {
                 return;
             }
             this.open = false;
+            this.drop = false;
             this.$nextTick(() => document.getElementById('admin-search-trigger')?.focus());
         },
     };

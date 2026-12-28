@@ -16,13 +16,13 @@ use Illuminate\Support\Str;
  * Queue the purge of edge-cached pages by host name, 100 names per Cloudflare call (PurgeEdgeHosts):
  * of every website (`--all`, after a deploy that changes how pages look), or of the websites named
  * by id or by any of their host names (`--site=12 --site=congty.baoson.net`). Only names inside the
- * platform's zone are purged. Domains are read by id, a chunk at a time. With no edge configured it
+ * edge's zone are purged. Domains are read by id, a chunk at a time. With no edge configured it
  * says so and does nothing.
  */
 final class PurgeEdgeCache extends Command
 {
     protected $signature = 'storefront:purge-edge
-        {--all : every website that has a host name inside the platform zone}
+        {--all : every website that has a host name inside the edge cache zone}
         {--site=* : a website id or one of its host names (repeatable)}';
 
     protected $description = 'Queue the purge of edge-cached storefront pages (Cloudflare), 100 host names per call';

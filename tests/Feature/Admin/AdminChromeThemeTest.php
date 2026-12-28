@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -177,7 +178,7 @@ it('prints the platform brand colour as one :root block in the head, not on <htm
     $head = (string) strstr((string) $html, '</head>', true);
 
     expect(substr_count($head, '--color-primary:'))->toBe(1)
-        ->and($head)->toContain('<style>:root{--color-primary-base:#15803d;--color-primary:#056b30;--color-primary-text:#0a7636;--color-brand-50:')
+        ->and($head)->toContain('>:root{--color-primary-base:#15803d;--color-primary:#056b30;--color-primary-text:#0a7636;--color-brand-50:')
         ->and((string) $html)->not->toMatch('/<html[^>]*style=/');
 });
 
@@ -186,7 +187,7 @@ it('prints the default brand colour for an unknown key', function (): void {
 
     $this->actingAs(themeMember())->get('http://a.test/admin/content')
         ->assertOk()
-        ->assertSee('<style>:root{--color-primary-base:#2050a0;--color-primary:#2050a0;--color-primary-text:#2050a0;', false)
+        ->assertSee('>:root{--color-primary-base:#2050a0;--color-primary:#2050a0;--color-primary-text:#2050a0;', false)
         ->assertDontSee('alert(1)', false);
 });
 
@@ -275,4 +276,46 @@ it('keeps a site\'s follow-the-device off the platform console', function (): vo
     $tag = (string) preg_replace('/>.*/s', '>', (string) strstr($html, '<html'));
 
     expect($tag)->toContain('data-bs-theme="light"')->not->toContain('data-scheme-auto');
+});
+
+it('tells theme-boot whether the member already has a text size of their own', function (mixed $stored, string $expected): void {
+    $user = themeMember();
+    if ($stored !== null) {
+        $user->preferences = ['theme' => ['text_size' => $stored]];
+        $user->save();
+    }
+
+    $html = (string) $this->actingAs($user->fresh())->get('http://a.test/admin/content')->assertOk()->getContent();
+
+    expect($html)->toContain("ownTextSize: {$expected},")
+        ->toContain('supportSession: false')
+        ->toContain("localStorage.getItem('bs-text-size-picked')");
+})->with([
+    'a saved size' => ['xl', 'true'],
+    'nothing saved' => [null, 'false'],
+    'a stored value outside the list' => ['huge', 'false'],
+    'a stored value of the wrong type' => [['lg'], 'false'],
+]);
+
+it('tells theme-boot a support session is running, so it takes nothing over', function (): void {
+    $user = themeMember();
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($user);
+
+    expect(view('admin::partials.theme-boot')->render())->toContain('supportSession: false');
+
+    app(SupportSession::class)->start($user, $user, 1, 'Kiểm tra', now()->addMinutes(30));
+
+    expect(view('admin::partials.theme-boot')->render())->toContain('supportSession: true');
+});
+
+it('keeps the sign-in page from marking a size on load: the mark is written only in the pick path', function (): void {
+    $html = (string) $this->get('http://platform.bswebsaas.test/login')->assertOk()->getContent();
+    $head = (string) strstr($html, '</head>', true);
+
+    // one write of the mark, inside mark(), which only pick() calls
+    expect(substr_count($head, "setItem('bs-text-size-picked'"))->toBe(1)
+        ->and(substr_count($head, 'mark(v);'))->toBe(1)
+        ->and($head)->toMatch('/save\(v\);\s*mark\(v\);/');
 });

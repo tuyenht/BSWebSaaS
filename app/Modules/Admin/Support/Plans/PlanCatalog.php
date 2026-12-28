@@ -10,18 +10,23 @@ use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\PlanFeature;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteType;
-use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * What the plan screens (design 30) read. Every table here is platform-wide (D6, no RLS) and small
  * (a few dozen plans, a handful of website types), so each read is one query whatever the number
- * of plans: the plans, all their grants, the customers on each plan (one GROUP BY over `tenants`,
- * the CustomerDirectory precedent: about 9 ms at 50,000 customers), the website types and the
+ * of plans: the plans, all their grants, the customers on each plan (one GROUP BY over `tenants` and
+ * the websites carrying another plan than their customer's), the website types and the
  * websites of each type. The two counts grow with the platform, so a screen reads them once and
  * hands them back in (keyed by plan key and type key, never by id) instead of counting on every
  * round trip. Never opens a tenant context.
+ *
+ * A customer is on a plan when the plan is the customer's own (`tenants.plan_id`) or one of its live
+ * websites carries it (`sites.plan_id`, as a plan bought for one website does), counted once per plan:
+ * holders() is the one place that says so, for the list, the editor and the notes after a save.
  */
 final class PlanCatalog
 {
@@ -64,10 +69,10 @@ final class PlanCatalog
         return $rows;
     }
 
-    /** How many customers (removed ones aside) are on one plan. */
+    /** How many customers (removed ones aside) are on one plan, as customerCounts() counts them. */
     public function customersOn(Plan $plan): int
     {
-        return Tenant::query()->where('plan_id', $plan->id)->count();
+        return $this->holders()->where('h.plan_id', $plan->id)->count();
     }
 
     /** @return array<string, bool|int> feature key → what one plan grants, as stored */
@@ -183,13 +188,31 @@ final class PlanCatalog
     public function customerCounts(): array
     {
         $out = [];
-        $rows = Tenant::query()->join('plans', 'plans.id', '=', 'tenants.plan_id')
+        $rows = $this->holders()->join('plans', 'plans.id', '=', 'h.plan_id')
             ->selectRaw('plans.key as plan_key, count(*) as n')->groupBy('plans.key')->pluck('n', 'plan_key');
         foreach ($rows as $plan => $n) {
             $out[Cast::string($plan)] = Cast::int($n);
         }
 
         return $out;
+    }
+
+    /**
+     * One row (plan_id, customer_id) per customer and plan it is on: the customer's own plan, and each other
+     * plan a live website of its carries. A removed customer counts nowhere, a removed or archived website
+     * puts its customer on nothing (PlanImpact leaves the same ones out). The two halves never name the
+     * same pair, so each row is one customer.
+     */
+    private function holders(): Builder
+    {
+        $own = DB::table('tenants as t')->whereNotNull('t.plan_id')->whereNull('t.deleted_at')
+            ->select(['t.plan_id', 't.id as customer_id']);
+        $carried = DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
+            ->whereNotNull('s.plan_id')->whereNull('s.deleted_at')->whereNull('t.deleted_at')->where('s.status', '<>', 'archived')
+            ->whereRaw('s.plan_id is distinct from t.plan_id')
+            ->distinct()->select(['s.plan_id', 's.tenant_id as customer_id']);
+
+        return DB::query()->fromSub($own->unionAll($carried), 'h');
     }
 
     /** @return array<string, int> website type key → websites of that type */

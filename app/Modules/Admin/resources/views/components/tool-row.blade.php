@@ -16,7 +16,11 @@
          ro: null,
          fit() {
              const row = this.$root;
-             row.dataset.fit = '0';
+             // the filter buttons give way first (into «Lọc thêm»), so each step measures the row with them fitted again
+             const set = (step) => { row.dataset.fit = step; window.bsListTools?.fit(row.querySelector(':scope > .list-filters')); };
+             set('0');
+             // a row that may not shrink below its items sticks out of the line around it instead of overflowing itself
+             const over = () => { const line = row.parentElement, r = line.getBoundingClientRect(); return row.scrollWidth > row.clientWidth || row.getBoundingClientRect().right > r.right - (parseFloat(getComputedStyle(line).paddingRight) || 0) + 0.5; };
              const css = getComputedStyle(row);
              if (css.display === 'contents') return;
              if (css.flexWrap === 'wrap') {
@@ -26,8 +30,8 @@
              }
              delete row.dataset.below;
              for (const step of ['1', '2', '3']) {
-                 if (row.scrollWidth <= row.clientWidth) return;
-                 row.dataset.fit = step;
+                 if (! over()) return;
+                 set(step);
              }
          },
          // the row and each item: a larger text size widens the buttons without changing the row's own size

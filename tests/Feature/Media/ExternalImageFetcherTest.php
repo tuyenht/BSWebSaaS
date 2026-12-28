@@ -51,6 +51,15 @@ it('fetches a valid public image and stages it with a site-ownership record', fu
     expect((int) Cache::get(PresignMediaUpload::ownershipKey($result['tempKey'])))->toBe(1);
 });
 
+it('stages under a named folder, whatever the website is called', function (string $name): void {
+    Http::fake([PUBLIC_IMG => Http::response(externalPngBytes(), 200, ['Content-Type' => 'image/png'])]);
+
+    $result = app(Tenancy::class)->enter(1, fn (): array => app(ExternalImageFetcher::class)->handle(PUBLIC_IMG, $name));
+
+    expect($result['tempKey'])->toStartWith('_incoming/site/url-');
+    Storage::disk('r2')->assertExists($result['tempKey']);
+})->with(['Japanese' => '株式会社', 'signs only' => '!!!', 'none' => '']);
+
 it('logs the fetch step when storage does not keep the fetched image', function (): void {
     Http::fake([PUBLIC_IMG => Http::response(externalPngBytes(), 200, ['Content-Type' => 'image/png'])]);
     $fake = Storage::fake('r2');
@@ -70,6 +79,18 @@ it('rejects a non-image payload by sniffing magic bytes (HTML pretending to be a
 
     expect(fn () => app(Tenancy::class)->enter(1, fn () => app(ExternalImageFetcher::class)->handle(PUBLIC_IMG, 'An Vinh')))
         ->toThrow(MediaRejectedException::class, 'not_an_image');
+});
+
+it('previews only what the library can keep: AVIF is refused at once, and never asked for', function (): void {
+    // the shortest file libmagic names image/avif: an ftyp box with the avif brand
+    $avif = pack('N', 32).'ftypavif'.pack('N', 0).'avifmif1miafMA1A'.str_repeat("\0", 64);
+    expect(new finfo(FILEINFO_MIME_TYPE)->buffer($avif))->toBe('image/avif');
+    Http::fake([PUBLIC_IMG => Http::response($avif, 200, ['Content-Type' => 'image/avif'])]);
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn (): array => app(ExternalImageFetcher::class)->handle(PUBLIC_IMG, 'An Vinh')))
+        ->toThrow(MediaRejectedException::class, 'not_an_image');
+    expect(Storage::disk('r2')->allFiles())->toBe([]);
+    Http::assertSent(fn ($request): bool => $request->header('Accept') === ['image/jpeg,image/png,image/webp,image/gif']);
 });
 
 it('caps the download at the upload limit (a lying Content-Length cannot balloon memory)', function (): void {

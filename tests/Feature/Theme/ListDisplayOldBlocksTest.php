@@ -1,12 +1,15 @@
 <?php
 
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\View;
 
 /*
  * A list block saved before the display group (no `layout` key) draws the element tree it always did.
  * Each expected tree below was checked equal, byte for byte, against the output of the templates as
  * they were before the group existed; the tree is what stays locked here. The golden files hold the
- * full rendered bytes, captured from the templates before the group existed.
+ * full rendered bytes, captured from the templates before the group existed. Since then a card without a
+ * photo draws its frame tinted with a picture mark (the empty-photo state of the storefront board); that
+ * mark is the only difference taken into the trees and the golden files.
  */
 
 /** The element tree of some HTML: one line per element, indented by depth, tag and classes only. */
@@ -149,7 +152,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--project
   ul.sf-grid.sf-grid--4s
    li
     article.sf-card.sf-card--project
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
      div.sf-card__body
       h3.sf-card__title
@@ -157,7 +165,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--project
       p.sf-card__text
    li
     article.sf-card.sf-card--project
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
      div.sf-card__body
       h3.sf-card__title
@@ -165,7 +178,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--project
       p.sf-card__text
    li
     article.sf-card.sf-card--project
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
      div.sf-card__body
       h3.sf-card__title
@@ -183,7 +201,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--news
   ul.sf-grid.sf-grid--4s
    li
     article.sf-card.sf-card--news
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
      div.sf-card__body
       h3.sf-card__title
        a.sf-card__link
@@ -192,7 +215,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--news
        span.sf-card__arrow
    li
     article.sf-card.sf-card--news
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
      div.sf-card__body
       h3.sf-card__title
        a.sf-card__link
@@ -201,7 +229,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--news
        span.sf-card__arrow
    li
     article.sf-card.sf-card--news
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
      div.sf-card__body
       h3.sf-card__title
        a.sf-card__link
@@ -220,7 +253,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--product-overlay
   ul.sf-grid.sf-grid--3s
    li
     article.sf-card.sf-card--product-overlay
-     div.sf-card__frame.sf-card__frame--4x3
+     div.sf-card__frame.sf-card__frame--4x3.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
       span.sf-card__hover
        span.sf-card__eye
@@ -232,7 +270,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--product-overlay
         a.sf-card__link
    li
     article.sf-card.sf-card--product-overlay
-     div.sf-card__frame.sf-card__frame--4x3
+     div.sf-card__frame.sf-card__frame--4x3.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
       span.sf-card__hover
        span.sf-card__eye
@@ -244,7 +287,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--product-overlay
         a.sf-card__link
    li
     article.sf-card.sf-card--product-overlay
-     div.sf-card__frame.sf-card__frame--4x3
+     div.sf-card__frame.sf-card__frame--4x3.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
       span.sf-card__hover
        span.sf-card__eye
@@ -315,3 +363,50 @@ it('draws a block saved before the display group as the exact bytes it always dr
 
     expect($html)->toBe(file_get_contents($file));
 })->with(array_keys(oldBlockCases()));
+
+it('draws the "view all" button of a block with a plain address as the exact bytes it always drew', function (string $type, string $variant, bool $tabs): void {
+    app()->setLocale('vi');
+    // the partial as it was before a link could be chosen for the button
+    $old = <<<'BLADE'
+{{-- The "view all" button under a card section: only when both its label and a safe link are set. --}}
+@php($sfViewAllSafe = \App\Modules\Shared\Support\SafeLink::href($url ?? null))
+@php($sfViewAllUrl = $sfViewAllSafe === null ? null : app(\App\Modules\Tenancy\Context\OwnHosts::class)->relative($sfViewAllSafe))
+@if (($show ?? true) && ($label ?? '') !== '' && $sfViewAllUrl !== null)
+<div class="sf-view-all">
+    <a class="sf-view-all__link" href="{{ $sfViewAllUrl }}">{{ $label }}</a>
+</div>
+@endif
+
+BLADE;
+    $cards = $variant === 'job' ? array_map(static fn (array $card): array => $card + ['group' => ''], oldBlockCards()) : oldBlockCards();
+    $render = static function (string $url) use ($type, $variant, $tabs, $cards): string {
+        // the ids the alternating rows have taken are kept on the request
+        request()->attributes->remove('sf_zigzag_ids');
+
+        return View::make('theme::sections.entry_grid', [
+            'props' => ['heading' => 'H', 'view_all_label' => 'Tất cả & hơn', 'view_all_url' => $url, 'limit' => 3],
+            'items' => $type === 'entry_grid' ? $cards : [],
+            'variant' => $variant,
+            'display' => null,
+            'tabs' => $tabs ? [['name' => 'Một', 'items' => $cards, 'view_all' => true, 'display' => null]] : [],
+        ])->render();
+    };
+
+    $urls = ['/tat-ca', 'https://example.com/a?b=1&c=2', '//example.com', 'javascript:alert(1)', 'www.example.com', ''];
+    $now = array_map($render, $urls);
+
+    $dir = sys_get_temp_dir().'/old-view-all-'.getmypid();
+    File::ensureDirectoryExists($dir.'/partials');
+    File::put($dir.'/partials/sf-view-all.blade.php', $old);
+    View::prependNamespace('theme', $dir);
+    View::getFinder()->flush();
+    $before = array_map($render, $urls);
+    File::deleteDirectory($dir);
+
+    expect($now)->toBe($before)
+        ->and($now[0])->toContain('<a class="sf-view-all__link" href="/tat-ca">');
+})->with([
+    ['entry_grid', 'icon-cards', false], ['entry_grid', 'project-cards', false], ['entry_grid', 'news-cards', false],
+    'news cards with tabs' => ['entry_grid', 'news-cards', true], ['entry_grid', 'zigzag', false], ['entry_grid', 'job', false],
+    ['product_grid', 'overlay', false],
+]);

@@ -73,7 +73,7 @@
                         <legend class="float-left mb-1.5 w-full p-0 text-small font-semibold text-text-strong">{{ __('admin.audit.purge.legend') }}</legend>
                         @foreach ($removable as $m)
                             <x-bs-admin::option-row wire:key="audit-cleanup-{{ $m['month'] }}">
-                                <input type="radio" name="audit-cleanup-month" value="{{ $m['month'] }}" wire:model.live="month">
+                                <input type="radio" class="tick-box" name="audit-cleanup-month" value="{{ $m['month'] }}" wire:model.live="month">
                                 <span class="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 [overflow-wrap:anywhere]">
                                     <b class="font-semibold text-text-strong">{{ __('admin.audit.purge.month', ['month' => CleanupDialog::label($m['month'])]) }}</b>
                                     <span class="text-text-muted">{{ __('admin.audit.purge.estimate', ['n' => $num($m['rows_estimate'])]) }}</span>

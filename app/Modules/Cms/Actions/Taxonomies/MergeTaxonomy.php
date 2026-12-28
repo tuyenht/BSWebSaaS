@@ -35,16 +35,17 @@ final readonly class MergeTaxonomy
     ) {}
 
     /**
+     * @param  int|null  $limitsShown  as for DeleteTaxonomy::handle()
      * @return array{categories: int, items: int, routes_moved: int, redirects: int, menu_links: int}
      *
      * @throws AuthorizationException
      * @throws TaxonomyChangeRejectedException
      */
-    public function handle(Taxonomy $source, Taxonomy $target, bool $evenIfSectionChanges = false): array
+    public function handle(Taxonomy $source, Taxonomy $target, bool $evenIfSectionChanges = false, ?int $limitsShown = null): array
     {
         $this->authorizeManage();
 
-        return DB::transaction(function () use ($source, $target, $evenIfSectionChanges): array {
+        return DB::transaction(function () use ($source, $target, $evenIfSectionChanges, $limitsShown): array {
             // The same lock the delete takes, taken first so the branch read here is the one it deletes.
             $this->lockTree($this->site->id());
             $source = $this->reload($source, 'taxonomy_invalid');
@@ -53,7 +54,7 @@ final readonly class MergeTaxonomy
                 throw new TaxonomyChangeRejectedException('target_invalid');
             }
 
-            return $this->delete->handle($source, CategoryItemsOnDelete::Reassign, $target, CategoryChildrenOnDelete::Lift, $evenIfSectionChanges);
+            return $this->delete->handle($source, CategoryItemsOnDelete::Reassign, $target, CategoryChildrenOnDelete::Lift, $evenIfSectionChanges, $limitsShown);
         });
     }
 }

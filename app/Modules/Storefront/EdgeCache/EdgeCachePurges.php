@@ -24,12 +24,13 @@ final class EdgeCachePurges
     /**
      * Tables whose rows reach a public page (content, catalogue, menus, settings, theme, addresses,
      * the block library a page places, the words the search suggestions match, the tracking tags,
-     * the consent banner's words). Every tenant table is here or in NOT_SHOWN (a test holds it).
+     * the consent banner's words, an official document's number, dates and state). Every tenant
+     * table is here or in NOT_SHOWN (a test holds it).
      */
     public const array TABLES = [
         'consent_notices', 'content_block_translations', 'content_blocks',
         'content_section_categories', 'content_sections', 'entries', 'entry_search_words', 'entry_taxonomies', 'entry_translations', 'form_fields', 'forms',
-        'media', 'mediables', 'menu_assignments', 'menu_item_translations', 'menu_items', 'menus',
+        'legal_document_details', 'media', 'mediables', 'menu_assignments', 'menu_item_translations', 'menu_items', 'menus',
         'product_images', 'product_site_words', 'product_taxonomies', 'product_translations', 'products', 'redirects', 'routes',
         'site_features', 'site_integrations', 'site_locales', 'site_modules', 'site_profile_translations', 'site_profiles',
         'site_settings', 'taxonomies', 'taxonomy_search_words', 'taxonomy_translations',
@@ -45,8 +46,20 @@ final class EdgeCachePurges
         // visitors' consent choices: written by visitors, read as proof; the banner a page prints
         // carries no stored choice (its words, consent_notices, are shown)
         'consent_records',
+        // their daily tally: the admin's «Lượt chọn 30 ngày qua»
+        'consent_choice_daily',
         // the contact-button click tally: written by visitors, read by the admin's statistics
         'contact_click_daily',
+        // the website's page views per day: counted from the visitors' beacon, no page prints the number
+        'page_view_daily',
+        // who has what open in an editor, renewed every half minute: read by the admin's editors
+        'edit_sessions',
+        // the limits it has nearly used up: measured at night, read by the platform's console
+        'site_near_limits',
+        // posts AI is writing, before a person puts anything of them in a post: read by the admin's editor
+        'ai_post_drafts',
+        // texts AI edited or judged, before a person puts anything of them in a form
+        'ai_text_runs',
         // which pages show which form: written with the page that shows it, read by the admin
         'form_placements',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations
@@ -54,8 +67,12 @@ final class EdgeCachePurges
         // a product language's draft waiting for «Đăng»: publishing it writes product_translations
         'product_translation_drafts',
         // what visitors sent through a form, its words for the inbox search, the files sent with it
-        // and where it came from: the admin's inbox
-        'form_submission_files', 'form_submissions', 'lead_attributions', 'lead_search_terms',
+        // and where it came from, and when each member last looked at Thư rác: the admin's inbox
+        'form_submission_files', 'form_submissions', 'lead_attributions', 'lead_search_terms', 'lead_spam_seen',
+        // an import's own record, its runs and the pages and files each one brought: read by the admin only
+        'import_items', 'import_runs',
+        // the outside applications members let work in the website: read by the connection check only
+        'mcp_grants',
         // admin members: invitations, their roles, the categories a member may edit
         'invitation_category_scopes', 'invitation_roles', 'invitations', 'member_category_scopes',
         // the website's mail log, its day counts and its mail templates: the admin's email settings
@@ -81,6 +98,7 @@ final class EdgeCachePurges
         private readonly CurrentSite $current,
         private readonly EdgeCache $edge,
         private readonly EdgeCachePause $pause,
+        private readonly EdgePurgeLine $line,
     ) {}
 
     /**
@@ -138,7 +156,7 @@ final class EdgeCachePurges
 
         DB::afterCommit(function () use ($siteId): void {
             unset($this->marked[$siteId]);
-            PurgeSiteEdgeCache::dispatch($siteId);
+            $this->line->queue($siteId);
         });
     }
 

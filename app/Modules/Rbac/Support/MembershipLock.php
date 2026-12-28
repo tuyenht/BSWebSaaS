@@ -40,8 +40,8 @@ final readonly class MembershipLock
 
     /**
      * Refuse a change to the members or roles of $siteId unless $actor may make it AND holds
-     * $permission there (permits()). The platform plane is never a website: its roles are decided
-     * by the hierarchy guard alone.
+     * $permission there (permits()). The platform plane is never a website: its roles change
+     * through PlatformStaffRoster, which asks for its own permission.
      *
      * @throws AuthorizationException
      */

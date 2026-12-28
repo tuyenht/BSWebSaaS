@@ -1,0 +1,37 @@
+{
+    "language": "vi",
+    "brand": "Bao Bì Ví Dụ D",
+    "material": "",
+    "passages": [
+        {
+            "kind": "text",
+            "text": "Thùng carton 5 lớp chịu nén tốt hơn thùng 3 lớp. Với hàng xuất khẩu đi biển, độ ẩm làm giấy mất tới 40% độ bền nén."
+        },
+        {
+            "kind": "text",
+            "text": "Vì vậy nên chọn giấy có lớp chống ẩm và xếp thùng theo cột thẳng."
+        }
+    ],
+    "edits": [
+        {
+            "instruction": "name_source",
+            "change": [
+                1
+            ],
+            "sources": [
+                "Sổ tay bao bì vận tải biển"
+            ]
+        },
+        {
+            "instruction": "sections",
+            "change": [
+                2
+            ],
+            "words": 130,
+            "questions": [
+                "Xếp thùng lên pallet thế nào?",
+                "Thử độ bền của thùng ra sao?"
+            ]
+        }
+    ]
+}

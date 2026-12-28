@@ -120,6 +120,20 @@ final class SiteSearchWords
             DB::delete("delete from {$table} where site_id = ? and {$column} = ? and locale = ?", [$siteId, $itemId, $locale]);
         }
 
+        self::insert($table, $siteId, $itemId, $byLocale);
+    }
+
+    /**
+     * Add $byLocale to the stored words of one item of $siteId, in the caller's transaction: one
+     * statement, none when there is no word. write() without its delete, for a writer that clears the
+     * old words in a statement of its own (EntrySearchWords::put). A word already stored keeps the lower
+     * weight.
+     *
+     * @param  array<string, array<string, int>>  $byLocale  locale => word => weight (the weight is not stored for categories)
+     */
+    public static function insert(string $table, int $siteId, int $itemId, array $byLocale): void
+    {
+        $column = self::column($table);
         $locales = $words = $weights = [];
         foreach ($byLocale as $wordLocale => $rows) {
             foreach ($rows as $word => $weight) {

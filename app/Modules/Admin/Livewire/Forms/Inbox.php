@@ -8,14 +8,20 @@ use App\Modules\Admin\Support\Leads\LeadCsvExport;
 use App\Modules\Admin\Support\Leads\LeadExportTicket;
 use App\Modules\Admin\Support\Leads\LeadFileRows;
 use App\Modules\Admin\Support\Leads\LeadListQuery;
+use App\Modules\Admin\Support\Leads\LeadSource;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Routing\FormPagePaths;
+use App\Modules\Forms\Actions\DeleteLeadFile;
 use App\Modules\Forms\Actions\EraseLead;
 use App\Modules\Forms\Actions\SetFormStatus;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormDraft;
+use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Forms\Support\LeadRetention;
+use App\Modules\Forms\Support\LeadSpamReview;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\User;
@@ -24,6 +30,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -38,6 +45,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Number;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -66,6 +74,12 @@ final class Inbox extends Component
     /** The most rows the list holds at once, and the most rows a tick can hold. */
     public const int MAX_ROWS = 300;
 
+    /** The key the spam not yet looked at is read under, beside the group counts. */
+    private const string SPAM_UNREAD = 'spam_unread';
+
+    /** The key the leads held in the last hour are read under, on «Thư rác» only. */
+    private const string HELD_HOUR = 'held_hour';
+
     /** «Tải danh sách về máy»: at most this many files per member per hour. */
     public const int EXPORTS_PER_HOUR = 10;
 
@@ -88,11 +102,19 @@ final class Inbox extends Component
     #[Url(as: 'to', except: '')]
     public string $to = '';
 
+    /** «Sắp xếp» (LeadListQuery::SORTS); an unknown value in the address reads as the default. */
+    #[Url(as: 'sort', except: LeadListQuery::SORT_NEW)]
+    public string $sort = LeadListQuery::SORT_NEW;
+
     /** The lead opened (its ulid); '' = none opened (a wide screen shows the first row). */
     #[Url(as: 'lead', except: '')]
     public string $lead = '';
 
-    /** `created_at|ulid` of the last row loaded after "Tải thêm"; null = the first page only. */
+    /** The lead last drawn on the right, opened or shown first on a wide screen: the only one whose CV can be deleted. */
+    #[Locked]
+    public string $shown = '';
+
+    /** The cursor of the last row loaded after "Tải thêm" (`created_at|ulid`, or `rank|created_at|ulid` under «Cần xử lý trước»); null = the first page only. */
     #[Locked]
     public ?string $until = null;
 
@@ -105,7 +127,7 @@ final class Inbox extends Component
 
     public int $toastSeq = 0;
 
-    /** @var array{items: array<string, string>, set: string}|null what "Hoàn tác" puts back: ulid => the status before; `set` is the status the action gave them (LeadListQuery::TRASH: they went to the Trash) */
+    /** @var array{items: array<string, string>, set: string, held?: list<string>}|null what "Hoàn tác" puts back: ulid => the status before; `set` is the status the action gave them (LeadListQuery::TRASH: they went to the Trash); `held` names those that were «Bị giữ lại» */
     #[Locked]
     public ?array $undoOp = null;
 
@@ -137,6 +159,29 @@ final class Inbox extends Component
     #[Locked]
     public string $retentionError = '';
 
+    /**
+     * «Mới vào» on the rows of «Thư rác» filed after the member's previous look: set when this view
+     * first opens the tab (the look it records moves the member's mark to now), then kept while the
+     * screen stays open, as board 16 keeps it. $spamSince is that previous look (ISO 8601), null when
+     * the member had never opened the tab. $spamNew is how many they had not seen then: at most that
+     * many of the newest filed leads are marked, those from ($spamFloorAt, $spamFloorKey) on, by
+     * (created_at, ulid); no floor when fewer are filed now.
+     */
+    #[Locked]
+    public bool $spamFresh = false;
+
+    #[Locked]
+    public ?string $spamSince = null;
+
+    #[Locked]
+    public int $spamNew = 0;
+
+    #[Locked]
+    public ?string $spamFloorAt = null;
+
+    #[Locked]
+    public ?string $spamFloorKey = null;
+
     public function boot(): void
     {
         $user = Auth::user();
@@ -153,7 +198,14 @@ final class Inbox extends Component
         if ($this->lead !== '' && $this->entitled() && Gate::allows('forms.view')) {
             $this->markRead($this->lead);
         }
-        // a download that could not start (its pass expired or was already used) comes back here
+        // «Thư rác» opened by its address (a reload, a link): the look is recorded on this page load, the
+        // one write a GET of this screen makes. Once GET requests read in READ ONLY transactions, this
+        // write needs its own transaction.
+        if ($this->tab === 'spam') {
+            $this->sawSpam();
+        }
+        // a download that could not start (its pass expired or was already used, or another
+        // one is still running) comes back here
         $notice = session('leads.notice');
         if (is_string($notice) && $notice !== '') {
             $this->say($notice, 'error');
@@ -169,10 +221,13 @@ final class Inbox extends Component
         if ($property === 'from' || $property === 'to') {
             $this->when = self::dateOr($this->from) !== '' || self::dateOr($this->to) !== '' ? LeadListQuery::RANGE : '';
         }
-        if (in_array(explode('.', $property)[0], ['tab', 'search', 'formF', 'when', 'from', 'to'], true)) {
+        if (in_array(explode('.', $property)[0], ['tab', 'search', 'formF', 'when', 'from', 'to', 'sort'], true)) {
             $this->clean();
             $this->until = null;
             $this->selected = [];
+        }
+        if ($property === 'tab' && $this->tab === 'spam') {
+            $this->sawSpam();
         }
     }
 
@@ -187,6 +242,14 @@ final class Inbox extends Component
     {
         $this->guardRead();
         $this->lead = '';
+    }
+
+    /** A new order starts the list again from its top; what is ticked stays. */
+    public function setSort(string $key): void
+    {
+        $this->guardRead();
+        $this->sort = in_array($key, LeadListQuery::SORTS, true) ? $key : LeadListQuery::SORT_NEW;
+        $this->until = null;
     }
 
     public function loadMore(): void
@@ -246,12 +309,16 @@ final class Inbox extends Component
         $this->say(__('leads.form_on_toast', ['name' => $name !== '' ? $name : __('leads.form_untitled')]));
     }
 
-    /** The status of the lead being read (the status buttons, "Là thư rác", "Không phải thư rác"). */
+    /**
+     * The status of the lead being read (the status buttons, "Là thư rác", "Không phải thư rác", «Đưa vào
+     * hộp thư»). Any change ends «Bị giữ lại», and with it the spam flag, which only the hold had set.
+     */
     public function setStatus(string $ulid, string $status): void
     {
         $this->guardWrite();
         abort_unless(in_array($status, LeadListQuery::STATUSES, true), 422);
-        $lead = LeadListQuery::leads()->where('ulid', $ulid)->select(['id', 'ulid', 'status'])->first();
+        // locked before it is read: a colleague moving the same lead waits, then reads the status this left
+        $lead = LeadListQuery::leads()->where('ulid', $ulid)->select(['id', 'ulid', 'status', 'is_held'])->lockForUpdate()->first();
         if ($lead === null) {
             $this->say(__('leads.gone'), 'error');
 
@@ -261,13 +328,16 @@ final class Inbox extends Component
             return;
         }
         $before = $lead->status;
-        $lead->forceFill(['status' => $status])->save();
+        $held = $lead->isHeld();
+        app(LeadCounts::class)->idsChanging([(int) $lead->id], $status);
+        $lead->forceFill(['status' => $status, 'is_held' => false] + ($held ? ['is_spam' => false] : []))->save();
         $message = match (true) {
             $status === 'spam' => __('leads.toast_spam'),
+            $held && $status === 'new' => __('leads.toast_released'),
             $before === 'spam' => __('leads.toast_not_spam'),
             default => __('leads.toast_status', ['status' => __('leads.st_'.$status)]),
         };
-        $this->say($message, 'success', ['items' => [$ulid => $before], 'set' => $status]);
+        $this->say($message, 'success', ['items' => [$ulid => $before], 'set' => $status, 'held' => $held ? [$ulid] : []]);
     }
 
     /**
@@ -322,6 +392,30 @@ final class Inbox extends Component
         $this->guardRead();
         $this->eraseOpen = false;
         $this->erasing = null;
+    }
+
+    /**
+     * «Xoá CV» on a file of the lead on the screen, once its row has asked: that CV goes for good, the lead
+     * and its other files stay. Only a CV with a keeping period, of the lead being shown; LeadPolicy
+     * decides who may, support staff signed in for a member never do it. A CV already deleted, or whose
+     * period has ended, is said to be gone. The page puts the focus back on the files either way.
+     */
+    public function deleteFile(string $ulid): void
+    {
+        $this->guardWrite();
+        app(SupportSession::class)->forbid();
+        $lead = $this->shown === '' ? null : LeadListQuery::leads(trashed: null)->where('ulid', $this->shown)->select(['id', 'ulid'])->first();
+        if ($lead !== null) {
+            Gate::authorize('delete', $lead);
+        }
+        $file = $lead === null || ! Str::isUlid($ulid) ? null
+            : $lead->files()->where('ulid', strtoupper($ulid))->whereNotNull('delete_after')->first(['id', 'ulid', 'original_name']);
+        if ($file !== null && app(DeleteLeadFile::class)->handle($file->ulid)) {
+            $this->say(__('leads.toast_file_deleted', ['name' => $file->original_name]));
+        } else {
+            $this->say(__('leads.file_gone'), 'error');
+        }
+        $this->dispatch('kl-file-gone');
     }
 
     /**
@@ -567,7 +661,7 @@ final class Inbox extends Component
         $this->bulk('spam', ['new', 'read', 'archived'], 'leads.bulk_done_spam');
     }
 
-    /** "Hoàn tác": each lead goes back to the status it had, looked up again in this website. */
+    /** "Hoàn tác": each lead goes back to the status it had («Bị giữ lại» included), looked up again in this website. */
     public function undoLast(): void
     {
         $op = $this->undoOp;
@@ -582,19 +676,33 @@ final class Inbox extends Component
 
             return;
         }
-        $byStatus = [];
+        $held = array_flip($op['held'] ?? []);
+        $groups = [];
         foreach (array_slice($op['items'], 0, self::MAX_ROWS, true) as $ulid => $status) {
             if (in_array($status, LeadListQuery::STATUSES, true)) {
-                $byStatus[$status][] = (string) $ulid;
+                $wasHeld = $status === 'spam' && isset($held[$ulid]);
+                $groups[$status.($wasHeld ? '+held' : '')] ??= ['status' => $status, 'held' => $wasHeld, 'ulids' => []];
+                $groups[$status.($wasHeld ? '+held' : '')]['ulids'][] = (string) $ulid;
             }
         }
         $back = 0;
         $asked = 0;
-        foreach ($byStatus as $status => $ulids) {
+        foreach ($groups as ['status' => $status, 'held' => $wasHeld, 'ulids' => $ulids]) {
             $asked += count($ulids);
-            // only a lead still in the status the action gave it: one a colleague changed since stays
-            $back += LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set'])
-                ->update(['status' => $status, 'updated_at' => now()]);
+            // only a lead still in the state the action gave it (never a held one: an action ends the hold;
+            // no spam flag on one it took out of the hold): one a colleague changed since stays.
+            // Locked in id order before they are counted, so a colleague's undo of the same leads waits
+            // and then finds them moved.
+            $ids = array_values(LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set'])
+                ->where('is_held', false)->when($wasHeld, fn ($leads) => $leads->where('is_spam', false))
+                ->orderBy('id')->lockForUpdate()->pluck('id')
+                ->map(static fn (mixed $id): int => Cast::int($id))->all());
+            if ($ids === []) {
+                continue;
+            }
+            app(LeadCounts::class)->idsChanging($ids, $status);
+            $back += FormSubmission::query()->whereIn('id', $ids)
+                ->update(['status' => $status, 'updated_at' => now()] + ($wasHeld ? ['is_spam' => true, 'is_held' => true] : []));
         }
         if ($asked === 0) {
             return;
@@ -664,7 +772,7 @@ final class Inbox extends Component
     {
         // The plan first, then the permission: either card, and no lead is read.
         if (! $this->entitled()) {
-            return $this->titled(view('admin::livewire.forms.plan', ['supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))]));
+            return $this->titled(view('admin::livewire.forms.plan', ['supportMail' => $this->supportMail()]));
         }
         if (! Gate::allows('forms.view')) {
             return $this->titled(view('admin::livewire.forms.noperm', ['role' => RoleLabel::topOf($this->actingUser()), 'viewRoles' => $this->viewRoles()]));
@@ -679,14 +787,30 @@ final class Inbox extends Component
             $read = DB::transaction(function () use ($canManage): array {
                 [$forms, $hidden] = $this->knownForms();
                 $list = $this->listQuery($forms, $hidden);
-                $counts = $list->tabCounts();
+                $trialMails = app(TrialLeadMails::class);
+                [$capSql, $trialSql] = $trialMails->noticeExpressions();
+                // read with the group counts, in their statement: «Thư rác chưa xem lại» (the website's running
+                // number less this member's mark, at most the leads filed there that sit in «Thư rác» now, with how
+                // many of them are held), on «Thư rác» how many of the last hour's leads are held,
+                // and the trial strip's cap, whether the website is on the trial and the platform's upgrade
+                // invitation (a website off the trial or without a cap costs no further query)
+                $leads = fn () => LeadListQuery::leads($hidden);
+                [$counts, $also] = $list->tabCountsAnd(($this->tab === 'spam' ? [self::HELD_HOUR => LeadSpamReview::heldLastHourSql($leads())] : []) + [
+                    self::SPAM_UNREAD => app(LeadSpamReview::class)->unreadSql(Cast::int($this->actingUser()->getKey()), $leads()),
+                    'trial_cap' => $capSql,
+                    'on_trial' => $trialSql,
+                    'upsell' => UpgradeInvitation::expression(),
+                ]);
+                $unread = LeadSpamReview::unreadOf($also[self::SPAM_UNREAD] ?? null);
                 $rows = $list->rows($this->tab, $this->until, self::PAGE, self::MAX_ROWS);
                 $open = $this->lead !== '' ? ($rows->firstWhere('ulid', $this->lead) ?? $this->findLead($this->lead, $hidden)) : $rows->first();
                 // the lead's «Tệp đính kèm», in the order they came: one read, none when its row
                 // already counted no file
                 $open?->setRelation('files', $open->getAttribute('files_count') === 0
                     ? new Collection
-                    : $open->files()->select(['id', 'ulid', 'form_submission_id', 'field_key', 'original_name', 'size_bytes', 'status'])->get());
+                    : $open->files()->select(['id', 'ulid', 'form_submission_id', 'field_key', 'original_name', 'size_bytes', 'status', 'keep_months', 'delete_after'])->get());
+                // «Khách đến từ đâu» of the lead shown: one statement, none when no lead is
+                $source = $open !== null ? (LeadSource::of([Cast::int($open->getKey())])[Cast::int($open->getKey())] ?? null) : null;
                 $formIds = array_values($forms->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all());
                 $any = $counts['all'] + $counts['spam'] + $counts[LeadListQuery::TRASH] > 0 || $this->filtering() || $this->leadsExist($hidden);
 
@@ -695,6 +819,7 @@ final class Inbox extends Component
                     'counts' => $counts,
                     'rows' => $rows,
                     'open' => $open,
+                    'source' => $source,
                     'formCounts' => $list->formCounts($this->tab, $formIds, $counts[$this->tab] ?? 0),
                     'whenCounts' => $list->whenCounts($this->tab),
                     'total' => $this->filtering() ? $list->total($this->tab) : null,
@@ -703,15 +828,21 @@ final class Inbox extends Component
                     'any' => $any,
                     // «Xem trang Liên hệ» on the empty card: a page visitors open the contact form on
                     'contactPage' => $any ? null : $this->contactPage($forms),
+                    'spamUnread' => $unread['n'],
+                    'spamUnreadHeld' => $unread['held'],
+                    'heldHour' => Cast::int($also[self::HELD_HOUR] ?? 0),
+                    // its counts stop at the cap (TrialLeadMails::received), so a render reads at most twice the cap's rows
+                    'trialMail' => $this->trialMail($trialMails->noticeFrom($also['trial_cap'] ?? null, $also['on_trial'] ?? null), UpgradeInvitation::isOnFrom($also['upsell'] ?? null)),
                 ];
             });
         } catch (QueryException $e) {
             report($e);
-            $read = ['forms' => new Collection, 'counts' => array_fill_keys([...LeadListQuery::TABS, LeadListQuery::TRASH], 0), 'rows' => new Collection, 'open' => null,
-                'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'failed' => true];
+            $read = ['forms' => new Collection, 'counts' => array_fill_keys([...LeadListQuery::TABS, LeadListQuery::TRASH], 0), 'rows' => new Collection, 'open' => null, 'source' => null,
+                'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'spamUnread' => 0, 'spamUnreadHeld' => 0, 'heldHour' => 0, 'trialMail' => null, 'failed' => true];
         }
 
         $this->selected = array_keys($read['picked']);
+        $this->shown = Cast::string($read['open']?->ulid);
         /** @var Form|null $openForm */
         $openForm = $read['open'] !== null ? $read['forms']->firstWhere('id', $read['open']->form_id) : null;
 
@@ -721,6 +852,7 @@ final class Inbox extends Component
             'rows' => $read['rows'],
             'open' => $read['open'],
             'openForm' => $openForm,
+            'source' => $read['source'],
             'opened' => $this->lead !== '' && $read['open'] !== null,
             'formCounts' => $read['formCounts'],
             'whenCounts' => $read['whenCounts'],
@@ -728,18 +860,26 @@ final class Inbox extends Component
             'picked' => $read['picked'],
             'empty' => ! $read['any'],
             'contactPage' => $read['contactPage'],
+            'trialMail' => $read['trialMail'],
             'failed' => $read['failed'] ?? false,
             'canManage' => $canManage,
             'support' => app(SupportSession::class)->active(),
             'files' => $read['open'] !== null ? LeadFileRows::of($read['open']->files, $openForm, app()->getLocale()) : [],
             // «Tải về» for a member given forms.files (a lead in the trash: who may also manage leads)
             'canFiles' => $read['open'] !== null && Gate::allows('downloadFile', $read['open']),
+            // «Xoá» on a CV: who may erase the lead for good, never support staff signed in for a member
+            'canDeleteFile' => $read['open'] !== null && ! app(SupportSession::class)->active() && Gate::allows('delete', $read['open']),
             'offForms' => $this->offForms($read['forms']),
             'filterCount' => count($this->formF) + ($this->when !== '' ? 1 : 0),
             'siteTime' => $siteTime,
             'cap' => LeadListQuery::CAP,
             'canCode' => $canManage && $this->actingUser()->two_factor_confirmed_at !== null,
             'inTrash' => $this->tab === LeadListQuery::TRASH,
+            'spamUnread' => $read['spamUnread'],
+            'spamUnreadHeld' => $read['spamUnreadHeld'],
+            'heldHour' => $read['heldHour'],
+            // «Mới vào»: only on «Thư rác», after this screen opened it
+            'isFresh' => $this->freshSpam(),
         ]));
     }
 
@@ -758,9 +898,59 @@ final class Inbox extends Component
         foreach ($targets as $lead) {
             $undo[$lead->ulid] = $lead->status;
         }
-        FormSubmission::query()->whereIn('id', $targets->pluck('id')->all())->update(['status' => $to, 'updated_at' => now()]);
+        app(LeadCounts::class)->idsChanging(array_values($targets->map(fn (FormSubmission $lead): int => (int) $lead->id)->all()), $to);
+        FormSubmission::query()->whereIn('id', $targets->pluck('id')->all())
+            ->update(['status' => $to, 'is_spam' => DB::raw('is_spam AND NOT is_held'), 'is_held' => false, 'updated_at' => now()]);
         $this->selected = [];
         $this->say(__($doneKey, ['count' => count($undo)]), 'success', ['items' => $undo, 'set' => $to]);
+    }
+
+    /**
+     * The member opened «Thư rác»: what was filed there so far counts as seen (the count and the
+     * band go), and the first time on this screen the previous look is kept for «Mới vào». Anyone
+     * who may read leads, for themselves; nothing for a member without the plan or the permission.
+     */
+    private function sawSpam(): void
+    {
+        if (! $this->entitled() || ! Gate::allows('forms.view')) {
+            return;
+        }
+        $before = app(LeadSpamReview::class)->markSeen(Cast::int($this->actingUser()->getKey()), LeadListQuery::leads());
+        if (! $this->spamFresh) {
+            $this->spamFresh = true;
+            $this->spamSince = $before['at']?->format('Y-m-d\TH:i:s.uP');
+            $this->spamNew = $before['waiting'];
+            $this->spamFloorAt = $before['floor'] !== null ? $before['floor']['at']->format('Y-m-d\TH:i:s.uP') : null;
+            $this->spamFloorKey = $before['floor'] !== null ? $before['floor']['ulid'] : null;
+        }
+    }
+
+    /**
+     * Whether a row reads «Mới vào»: on «Thư rác» after this screen opened it, a lead filed there on arrival,
+     * from the previous look on and among the newest the member had not seen. Times compare from the
+     * start of their second: a lead's time is kept to the second, so one filed in the same second as
+     * the previous look is marked rather than missed.
+     *
+     * @return \Closure(FormSubmission): bool
+     */
+    private function freshSpam(): \Closure
+    {
+        $on = $this->spamFresh && $this->spamNew > 0 && $this->tab === 'spam';
+        $since = $this->spamSince !== null ? CarbonImmutable::parse($this->spamSince)->startOfSecond() : null;
+        $floor = $this->spamFloorAt !== null ? CarbonImmutable::parse($this->spamFloorAt)->startOfSecond() : null;
+        $floorKey = $this->spamFloorKey ?? '';
+
+        return static function (FormSubmission $lead) use ($on, $since, $floor, $floorKey): bool {
+            $at = $lead->created_at;
+            if (! $on || $lead->deleted_at !== null || $at === null || ! LeadSpamReview::filedForReview($lead)) {
+                return false;
+            }
+            if ($since !== null && $at->lessThan($since)) {
+                return false;
+            }
+
+            return $floor === null || $at->greaterThan($floor) || ($at->equalTo($floor) && strcmp($lead->ulid, $floorKey) >= 0);
+        };
     }
 
     /** A manager opening a new lead has read it; anyone else leaves it as it was. */
@@ -797,7 +987,7 @@ final class Inbox extends Component
      */
     private function listQuery(Collection $forms, array $hidden): LeadListQuery
     {
-        return LeadListQuery::of($this->search, $this->formF, $this->when, self::dateOr($this->from), self::dateOr($this->to), $forms, $hidden, app(SiteTime::class));
+        return LeadListQuery::of($this->search, $this->formF, $this->when, self::dateOr($this->from), self::dateOr($this->to), $forms, $hidden, app(SiteTime::class), $this->sort);
     }
 
     /**
@@ -854,6 +1044,9 @@ final class Inbox extends Component
         }
         $this->search = mb_substr($this->search, 0, 100);
         $this->formF = array_slice(array_values(array_unique(array_filter($this->formF, fn (mixed $v): bool => preg_match('/^[0-9A-Za-z]{26}$/', Cast::string($v)) === 1))), 0, 50);
+        if (! in_array($this->sort, LeadListQuery::SORTS, true)) {
+            $this->sort = LeadListQuery::SORT_NEW;
+        }
         if (! in_array($this->when, [...LeadListQuery::WHEN, LeadListQuery::RANGE], true)) {
             $this->when = '';
         }
@@ -886,7 +1079,7 @@ final class Inbox extends Component
     }
 
     /**
-     * @param  array{items: array<string, string>, set: string}|null  $undo
+     * @param  array{items: array<string, string>, set: string, held?: list<string>}|null  $undo
      */
     private function say(string $message, string $tone = 'success', ?array $undo = null): void
     {
@@ -949,6 +1142,53 @@ final class Inbox extends Component
         $view->title(__('leads.title'));
 
         return $view;
+    }
+
+    /**
+     * Board 16's trial strip: on the free trial, which caps the month's lead emails (50), «Sắp hết» from 90% of
+     * the cap (45 of 50) and «Đã hết» once the next lead would go without its email; null below that, off the
+     * trial and on every plan without a cap. $month is TrialLeadMails::noticeFrom(), counted as the lead email
+     * itself counts. The website's owner gets «Xem gói nâng cấp» as the page's locked card offers it: only with
+     * the platform's upgrade invitation on ($upsell) and a support address to write to, else no button (and not
+     * the line asking the owner, which is for the other members). Any other member gets that line.
+     *
+     * @param  array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null  $month
+     * @return array{out: bool, used: int, cap: int, left: int, month: int, monthName: string, next: string, owner: bool, upgrade: string}|null
+     */
+    private function trialMail(?array $month, bool $upsell): ?array
+    {
+        if ($month === null) {
+            return null;
+        }
+        ['used' => $used, 'cap' => $cap] = $month;
+        $out = $used >= $cap;
+        if (! $out && $used * 10 < $cap * 9) {
+            return null;
+        }
+        $named = $month['from']->locale(app()->getLocale());
+        $until = $month['until']->locale(app()->getLocale());
+        $owner = $this->actingUser()->hasRole('owner');
+        $mail = $this->supportMail();
+
+        return [
+            'out' => $out,
+            'used' => $used,
+            'cap' => $cap,
+            'left' => max(0, $cap - $used),
+            'month' => $month['from']->month,
+            'monthName' => $named instanceof CarbonImmutable ? $named->isoFormat('MMMM') : (string) $month['from']->month,
+            // day and month only, in the reader's language's own order (leads.trial_date_format): the day is always
+            // the first of next month, so the year adds nothing
+            'next' => $until instanceof CarbonImmutable ? $until->isoFormat(__('leads.trial_date_format')) : $month['until']->format('d/m'),
+            'owner' => $owner,
+            'upgrade' => $owner && $upsell && $mail !== '' ? 'mailto:'.$mail : '',
+        ];
+    }
+
+    /** Where a website writes for a higher plan: the support mailbox, else the platform's sender address. */
+    private function supportMail(): string
+    {
+        return app(PlatformBrand::class)->supportEmail();
     }
 
     private function actingUser(): User

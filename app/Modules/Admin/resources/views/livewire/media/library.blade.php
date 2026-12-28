@@ -38,7 +38,7 @@
         $folderOptions[] = ['value' => '~trash', 'label' => __('media.lib.trash'), 'count' => $counts['trash']];
     }
     $sections[] = ['key' => 'folder', 'label' => __('media.lib.folders'), 'model' => 'folderPick', 'value' => $folderPick, 'default' => '',
-        'class' => '@min-[48rem]/tv:hidden', 'options' => $folderOptions]
+        'class' => '@min-[48rem]/tv:hidden', 'keep_empty' => true, 'options' => $folderOptions]
         + ($canFolders ? ['action' => ['label' => __('media.lib.manage_folders'), 'icon' => 'ri-folder-settings', 'call' => 'openFolderSheet']] : []);
     $sections[] = ['key' => 'kinds', 'label' => __('media.lib.f_kind'), 'model' => 'kinds', 'multiple' => true, 'value' => $kinds, 'reset' => 'clearKinds',
         'options' => array_map(fn (string $k): array => ['value' => $k, 'label' => $kindLabels[$k]] + (isset($groupCounts['kinds'][$k]) ? ['count' => $groupCounts['kinds'][$k]] : []), Dir::KINDS)];
@@ -90,7 +90,7 @@
         ? __('media.lib.foot_range', ['from' => $num($firstN), 'to' => $num($firstN + $rows->count() - 1), 'n' => $num($totals['n'])])
         : __('media.lib.foot_n', ['n' => $num($totals['n'])]);
     $foot .= ($trash ? __('media.lib.foot_in_trash') : '').' · '.Bytes::size($totals['bytes']);
-    $extOf = fn ($m): string => strtoupper(match ($m->mime) { 'image/jpeg' => 'jpg', 'application/pdf' => 'pdf', default => \Illuminate\Support\Str::after($m->mime, '/') });
+    $extOf = fn ($m): string => strtoupper($m->extLabel());
     // a PDF shows its page count where a picture shows its size; uncounted (yet) = «—», never a guess
     $dims = fn ($m): string => $m->width ? $m->width.' × '.$m->height
         : (($pages = $m->pageCount()) !== null ? trans_choice('media.lib.pages', $pages, ['n' => number_format($pages, 0, ',', '.')]) : '—');
@@ -334,43 +334,38 @@
                     <div class="px-4 pt-3 @min-[48rem]/tv:hidden">@include('admin::livewire.media.library-rename-folder', ['fid' => 'media-ren-n', 'label' => __('media.lib.rename_label_narrow')])</div>
                 @endif
 
-                {{-- Tools (board 12): from 900, row 1 = Chọn tất cả · search · Sắp xếp · grid / list, row 2 = the filter buttons;
-                     below 900, row 1 = search · grid / list, row 2 = Chọn tất cả … Lọc · Sắp xếp. Chọn tất cả and Sắp xếp have
+                {{-- Tools (board 12): from 900, one row = Chọn tất cả · search · the filter buttons · Sắp xếp · grid / list;
+                     below 900, row 1 = search · grid / list, row 2 = Chọn tất cả … Lọc · Sắp xếp. Chọn tất cả and grid / list have
                      one copy per layout (the other is hidden), so the Tab order follows what is seen. --}}
                 @php
                     $selAll = $canPick && $pageUlids !== [] && $view === 'grid';
                 @endphp
-                <div class="flex flex-col gap-3 border-b border-border px-4 pt-4 pb-3 min-[900px]:gap-2">
-                    <div class="flex min-w-0 items-center gap-3">
+                <div class="flex flex-col gap-3 border-b border-border px-4 pt-4 pb-3 min-[900px]:flex-row min-[900px]:items-center">
+                    <div class="flex min-w-0 items-center gap-3 min-[900px]:contents">
                         @if ($selAll)
                             <div class="hidden shrink-0 whitespace-nowrap min-[900px]:block">
                                 <x-bs-admin::list.check :checked="$allOn" :label="__('media.lib.sel_all')" :aria-label="__('media.lib.sel_all_aria')" visible wire:click="{{ $selectCall }}" />
                             </div>
                         @endif
-                        <div class="min-w-0 flex-1 text-body">
+                        <div class="min-w-0 flex-1 text-body min-[900px]:min-w-45 min-[900px]:flex-[0_1_16.25rem]">
                             <x-bs-admin::search id="media-search" :label="__('media.lib.search_label')" :placeholder="__('media.lib.search_hint')"
                                 :clear-label="__('media.lib.search_clear')" clear-action="clearSearch" :clear-on="$searching"
                                 maxlength="{{ Dir::SEARCH_MAX }}" wire:model.live.debounce.300ms="search" data-guide="search" />
                         </div>
-                        <x-bs-admin::sort-menu data-guide="sort" class="hidden min-[900px]:block" copy="wide" :options="$sortOptions" :active="$sort" :lit="$sort !== 'new'" set="setSort" />
-                        <div class="inline-flex shrink-0 gap-3 rounded-full bg-primary/7 p-0.5" role="radiogroup" aria-label="{{ __('media.lib.view_label') }}">
-                            <button type="button" role="radio" aria-checked="{{ $view === 'grid' ? 'true' : 'false' }}" aria-label="{{ __('media.lib.view_grid') }}" title="{{ __('media.lib.view_grid') }}" wire:click="setView('grid')"
-                                    class="flex size-control items-center justify-center rounded-full text-text-muted transition-colors hover:bg-primary/12 aria-checked:bg-primary/16 aria-checked:text-primary-text aria-checked:shadow-[inset_0_0_0_1px_currentColor] any-pointer-coarse:size-hit"><x-bs-admin::icon name="ri-grid" class="size-4" /></button>
-                            <button type="button" role="radio" aria-checked="{{ $view === 'list' ? 'true' : 'false' }}" aria-label="{{ __('media.lib.view_list') }}" title="{{ __('media.lib.view_list') }}" wire:click="setView('list')"
-                                    class="flex size-control items-center justify-center rounded-full text-text-muted transition-colors hover:bg-primary/12 aria-checked:bg-primary/16 aria-checked:text-primary-text aria-checked:shadow-[inset_0_0_0_1px_currentColor] any-pointer-coarse:size-hit"><x-bs-admin::icon name="ri-list-check" class="size-4" /></button>
-                        </div>
+                        @include('admin::livewire.media.library-view-switch', ['at' => 'inline-flex min-[900px]:hidden'])
                     </div>
-                    <x-bs-admin::tool-row class="gap-3 min-[900px]:flex-wrap">
+                    <x-bs-admin::tool-row class="gap-3 min-[900px]:min-w-min min-[900px]:flex-1">
                         @if ($selAll)
                             <div class="min-[900px]:hidden">
                                 <x-bs-admin::list.check :checked="$allOn" :label="__('media.lib.sel_all')" :aria-label="__('media.lib.sel_all_aria')" visible wire:click="{{ $selectCall }}" />
                             </div>
                         @endif
-                        <x-bs-admin::filter-panel opens="sheet" class="ms-auto shrink-0 flex-nowrap min-[900px]:ms-0 min-[900px]:shrink min-[900px]:flex-wrap min-[900px]:gap-3" :sections="$sections" :label="__('admin.list.filter')"
+                        <x-bs-admin::filter-panel opens="sheet" class="ms-auto shrink-0 flex-nowrap min-[900px]:gap-3" :sections="$sections" :label="__('admin.list.filter')"
                             :active="$conditions" tally="tally" :active-narrow="$conditions + ($trash || $folderChip ? 1 : 0)"
                             :split-at="['wide' => '@max-[47.99rem]/tv:hidden', 'narrow' => '@min-[48rem]/tv:hidden']"
                             :results="__('media.lib.f_see', ['n' => $num($totals['n'])])" clear="clearFilters" />
-                        <x-bs-admin::sort-menu data-guide="sort" class="min-[900px]:hidden" :options="$sortOptions" :active="$sort" :lit="$sort !== 'new'" set="setSort" />
+                        <x-bs-admin::sort-menu data-guide="sort" :options="$sortOptions" :active="$sort" :lit="$sort !== 'new'" set="setSort" />
+                        @include('admin::livewire.media.library-view-switch', ['at' => 'hidden min-[900px]:inline-flex'])
                     </x-bs-admin::tool-row>
                 </div>
 
@@ -479,7 +474,7 @@
                                     </button>
                                     @if ($canPick)
                                         <label class="absolute top-0 left-0 flex size-hit cursor-pointer items-center justify-center" title="{{ __($on ? 'media.lib.unpick_one' : 'media.lib.pick_one', ['name' => $name]) }}">
-                                            <input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($on) wire:click="togglePick({{ Js::from($m->ulid) }})" aria-label="{{ __($on ? 'media.lib.unpick_one' : 'media.lib.pick_one', ['name' => $name]) }}">
+                                            <input type="checkbox" class="tick-box" @checked($on) wire:click="togglePick({{ Js::from($m->ulid) }})" aria-label="{{ __($on ? 'media.lib.unpick_one' : 'media.lib.pick_one', ['name' => $name]) }}">
                                         </label>
                                     @endif
                                 </div>
@@ -502,7 +497,7 @@
                                     <tr class="border-b border-border text-start text-small whitespace-nowrap text-text-muted @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-subgrid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:col-span-full @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:items-center @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-y-1 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:whitespace-normal">
                                         <th scope="col" class="w-11 py-2 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/1/3/2]">
                                             @if ($canPick && $pageUlids !== [])
-                                                <label class="hit-area flex h-hit w-5 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($allOn) wire:click="{{ $selectCall }}" aria-label="{{ __('media.lib.sel_all_aria') }}"></label>
+                                                <label class="hit-area flex h-hit w-5 cursor-pointer items-center justify-center"><input type="checkbox" class="tick-box" @checked($allOn) wire:click="{{ $selectCall }}" aria-label="{{ __('media.lib.sel_all_aria') }}"></label>
                                             @endif
                                         </th>
                                         <th scope="col" class="w-14 py-2 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/2/3/3] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:w-auto"><span class="sr-only">{{ __('media.lib.col_thumb') }}</span></th>
@@ -523,7 +518,7 @@
                                         <tr wire:key="ml-{{ $m->ulid }}" @class(['border-b border-border @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-subgrid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:col-span-full @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:items-center @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-y-1', 'bg-primary/7' => $on])>
                                             <td class="py-1.5 pe-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/1/3/2] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:pe-0">
                                                 @if ($canPick)
-                                                    <label class="hit-area flex h-hit w-5 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($on) wire:click="togglePick({{ Js::from($m->ulid) }})" aria-label="{{ __($on ? 'media.lib.unpick_one' : 'media.lib.pick_one', ['name' => $name]) }}"></label>
+                                                    <label class="hit-area flex h-hit w-5 cursor-pointer items-center justify-center"><input type="checkbox" class="tick-box" @checked($on) wire:click="togglePick({{ Js::from($m->ulid) }})" aria-label="{{ __($on ? 'media.lib.unpick_one' : 'media.lib.pick_one', ['name' => $name]) }}"></label>
                                                 @endif
                                             </td>
                                             <td class="py-1.5 pe-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/2/3/3] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:pe-0">
@@ -580,13 +575,13 @@
             <fieldset class="m-0 flex flex-col gap-1 border-0 p-0">
                 <legend class="sr-only">{{ __('media.lib.move_dest') }}</legend>
                 <label class="flex min-h-hit cursor-pointer items-center gap-3 rounded-md px-2 text-body text-text hover:bg-surface-muted">
-                    <input type="radio" name="media-move" value="-" wire:model.live="moveTo" class="size-5 accent-primary">
+                    <input type="radio" name="media-move" value="-" wire:model.live="moveTo" class="tick-box">
                     <x-bs-admin::icon name="ri-inbox" class="size-4 text-text-muted" />
                     <span class="flex min-w-0 flex-col"><span class="[overflow-wrap:anywhere]">{{ __('media.lib.unfiled') }}</span><span class="text-small text-text-muted">{{ __('media.lib.move_unfiled_hint') }}</span></span>
                 </label>
                 @foreach ($folders as $f)
                     <label wire:key="mv-{{ $f->slug }}" @class(['flex min-h-hit cursor-pointer items-center gap-3 rounded-md px-2 text-body text-text hover:bg-surface-muted', 'ml-7' => $f->parent_id !== null])>
-                        <input type="radio" name="media-move" value="{{ $f->slug }}" wire:model.live="moveTo" class="size-5 accent-primary">
+                        <input type="radio" name="media-move" value="{{ $f->slug }}" wire:model.live="moveTo" class="tick-box">
                         <x-bs-admin::icon name="ri-folder-3" class="size-4 text-text-muted" />
                         <span class="flex min-w-0 flex-col"><span class="[overflow-wrap:anywhere]">{{ $f->name }}</span><span class="text-small text-text-muted">{{ __('media.lib.folder_files', ['n' => $num($treeN[$f->id] ?? 0)]) }}</span></span>
                     </label>
@@ -660,7 +655,7 @@
                 <legend class="sr-only">{{ __('media.lib.reparent_title', ['name' => $moving?->name ?? '']) }}</legend>
                 @if ($moving?->parent_id !== null)
                     <label class="flex min-h-hit cursor-pointer items-center gap-3 rounded-md px-2 text-body text-text hover:bg-surface-muted">
-                        <input type="radio" name="media-reparent" value="-" wire:model.live="reparentTo" class="size-5 accent-primary">
+                        <input type="radio" name="media-reparent" value="-" wire:model.live="reparentTo" class="tick-box">
                         <x-bs-admin::icon name="ri-folder-3" class="size-4 text-text-muted" />
                         <span class="flex min-w-0 flex-col"><span>{{ __('media.lib.reparent_top') }}</span><span class="text-small text-text-muted">{{ __('media.lib.reparent_top_sub') }}</span></span>
                     </label>
@@ -669,7 +664,7 @@
                     @continue($t->id === $moving?->id || $t->id === $moving?->parent_id)
                     @php $tk = $kidsOf[$t->id] ?? 0; @endphp
                     <label wire:key="rp-{{ $t->slug }}" class="flex min-h-hit cursor-pointer items-center gap-3 rounded-md px-2 text-body text-text hover:bg-surface-muted">
-                        <input type="radio" name="media-reparent" value="{{ $t->slug }}" wire:model.live="reparentTo" class="size-5 accent-primary">
+                        <input type="radio" name="media-reparent" value="{{ $t->slug }}" wire:model.live="reparentTo" class="tick-box">
                         <x-bs-admin::icon name="ri-folder-3" class="size-4 text-text-muted" />
                         <span class="flex min-w-0 flex-col"><span class="[overflow-wrap:anywhere]">{{ $t->name }}</span><span class="text-small text-text-muted">{{ $tk > 0 ? __('media.lib.folder_files_kids', ['n' => $num($treeN[$t->id] ?? 0), 'k' => $num($tk)]) : __('media.lib.folder_files', ['n' => $num($treeN[$t->id] ?? 0)]) }}</span></span>
                     </label>
@@ -684,6 +679,12 @@
         </x-bs-admin::modal>
     @endif
 
+    @php
+        // what the move takes away, by the number of places; a use no place counts (a post in the Trash) keeps the general sentence
+        $placesLine = fn (int $files): string => $trashPlaces === 0
+            ? __('media.lib.ask_trash_l1')
+            : trans_choice($files === 1 ? 'media.lib.ask_trash_places_one' : 'media.lib.ask_trash_places_many', $trashPlaces, ['places' => $num($trashPlaces)]);
+    @endphp
     @if ($canDelete && $trashKept > 0)
         {{-- some chosen files stay (with «own»: someone else's, or in use; with either half: a brand image); the rest go --}}
         @php
@@ -699,14 +700,14 @@
                 <x-bs-admin::confirm-line icon="ri-user-3">{{ __('media.lib.ask_trash_kept', ['n' => $num($keptOtherN)]) }}</x-bs-admin::confirm-line>
             @endif
             @if ($trashGoUsed)
-                <x-bs-admin::confirm-line icon="ri-links">{{ __('media.lib.ask_trash_l1') }}</x-bs-admin::confirm-line>
+                <x-bs-admin::confirm-line icon="ri-links">{{ $placesLine($goN) }}</x-bs-admin::confirm-line>
             @endif
             <x-bs-admin::confirm-line icon="ri-arrow-go-back">{{ __('media.lib.ask_trash_l2', ['days' => $retention]) }}</x-bs-admin::confirm-line>
         </x-bs-admin::confirm-dialog>
     @elseif ($canDelete)
-        <x-bs-admin::confirm-dialog model="askTrashOpen" :title="__('media.lib.ask_trash_title', ['n' => $num($targetN)])" icon="ri-error-warning"
+        <x-bs-admin::confirm-dialog model="askTrashOpen" :title="$trashGo === 1 && $trashPlaces > 0 ? __('media.lib.ask_trash_used_title') : __('media.lib.ask_trash_title', ['n' => $num($targetN)])" icon="ri-error-warning"
             :ok="__('media.lib.ask_trash_ok')" confirm="confirmTrash" cancel="cancelTrash">
-            <x-bs-admin::confirm-line icon="ri-links">{{ __('media.lib.ask_trash_l1') }}</x-bs-admin::confirm-line>
+            <x-bs-admin::confirm-line icon="ri-links">{{ $placesLine($trashGo) }}</x-bs-admin::confirm-line>
             <x-bs-admin::confirm-line icon="ri-arrow-go-back">{{ __('media.lib.ask_trash_l2', ['days' => $retention]) }}</x-bs-admin::confirm-line>
         </x-bs-admin::confirm-dialog>
     @endif

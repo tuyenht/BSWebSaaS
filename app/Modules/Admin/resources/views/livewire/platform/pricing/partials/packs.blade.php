@@ -95,7 +95,7 @@
                             {{-- board .gb-fi: a row of a target's height, a dashed line between rows --}}
                             <div class="flex min-h-control items-center justify-between gap-3 border-b border-dashed border-border py-1 last:border-b-0 any-pointer-coarse:min-h-hit" wire:key="pkf-{{ $pkSel }}-{{ $fcode }}">
                                 <label class="flex min-w-0 items-center gap-2.5 text-body">
-                                    <input type="checkbox" class="size-4.5 shrink-0" @checked($q > 0) @disabled($ro) wire:click="toggleComponent(@js($fcode))">
+                                    <input type="checkbox" class="tick-box" @checked($q > 0) @disabled($ro) wire:click="toggleComponent(@js($fcode))">
                                     <span class="[overflow-wrap:anywhere]">{{ PricingBoard::name($f) }}@if ($q > 1) × {{ $q }}@endif
                                         @if ($f['soon'])<x-bs-admin::badge soft color="warning">{{ __('admin.pricing_soon') }}</x-bs-admin::badge>@endif</span>
                                 </label>
@@ -140,12 +140,12 @@
                         </fieldset>
 
                         <div class="flex items-center gap-2.5">
-                            <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $cur['rec'] ? 'true' : 'false' }}" aria-label="{{ __('admin.pricing_pk_pop_aria') }}" @disabled($ro) wire:click="togglePackFlag('rec')"></button>
+                            <x-bs-admin::switch :checked="$cur['rec']" aria-label="{{ __('admin.pricing_pk_pop_aria') }}" :disabled="$ro" wire:click="togglePackFlag('rec')" />
                             <span class="text-body">{{ __('admin.pricing_pk_pop_label') }}</span>
                         </div>
                         <div class="flex items-center gap-2.5">
-                            <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $cur['sold'] ? 'true' : 'false' }}" aria-label="{{ __('admin.pricing_pk_sold_aria') }}"
-                                @disabled($ro || (! $cur['sold'] && (! $sellable || $c['errs'] !== []))) wire:click="togglePackFlag('sold')"></button>
+                            <x-bs-admin::switch :checked="$cur['sold']" aria-label="{{ __('admin.pricing_pk_sold_aria') }}"
+                                :disabled="$ro || (! $cur['sold'] && (! $sellable || $c['errs'] !== []))" wire:click="togglePackFlag('sold')" />
                             <span class="text-body">{{ ! $sellable ? __('admin.pricing_pk_sold_wait') : ($c['errs'] !== [] ? __('admin.pricing_pk_sold_fix') : ($cur['sold'] ? __('admin.pricing_pk_sold_on') : __('admin.pricing_pk_sold_draft'))) }}</span>
                         </div>
                         @if ($canEdit && $isNew)

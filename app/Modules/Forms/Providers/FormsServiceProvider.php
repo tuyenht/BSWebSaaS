@@ -13,9 +13,14 @@ use App\Modules\Forms\Console\SweepLeadFiles;
 use App\Modules\Forms\Console\SyncContactFieldsCommand;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Observers\LeadBytesObserver;
 use App\Modules\Forms\Policies\FormPolicy;
 use App\Modules\Forms\Policies\LeadPolicy;
 use App\Modules\Forms\Support\FormAttachments;
+use App\Modules\Forms\Support\LeadBytesReconciler;
+use App\Modules\Forms\Support\LeadCountsReconciler;
+use App\Modules\Shared\Contracts\CounterReconciler;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
@@ -33,6 +38,10 @@ final class FormsServiceProvider extends ServiceProvider
     {
         // remembers the website's answer for one request or job; scoped so it never outlives either
         $this->app->scoped(FormAttachments::class);
+        // The leads-per-day totals of "Tổng quan", recounted nightly by counters:reconcile.
+        $this->app->tag([LeadCountsReconciler::class], CounterReconciler::TAG);
+        // What the leads and their files take of the plan's storage, recounted nightly too.
+        $this->app->tag([LeadBytesReconciler::class], CounterReconciler::TAG);
     }
 
     public function boot(): void
@@ -40,6 +49,9 @@ final class FormsServiceProvider extends ServiceProvider
         $this->app->make(ComponentRegistry::class)->register('form', new FormComponent);
         Gate::policy(Form::class, FormPolicy::class);
         Gate::policy(FormSubmission::class, LeadPolicy::class);
+        // What the website's leads and their files take of its storage (LeadBytes), counted as they are stored.
+        FormSubmission::observe(LeadBytesObserver::class);
+        FormSubmissionFile::observe(LeadBytesObserver::class);
 
         if ($this->app->runningInConsole()) {
             $this->commands([SyncContactFieldsCommand::class, ResumeFormDeletesCommand::class, RebuildLeadSearchTermsCommand::class, PurgeTrashedLeads::class, PurgeOldLeads::class, SweepLeadFiles::class]);

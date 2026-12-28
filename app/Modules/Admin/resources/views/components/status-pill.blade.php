@@ -30,6 +30,7 @@
         'domain-lost' => ['[--c:var(--color-danger-text)]', 'ri-close-circle'],
         'domain-primary' => ['[--c:var(--color-primary-text)]', 'ri-star-fill'],
         'domain-platform' => ['[--c:var(--color-text)]', 'ri-home-4'],
+        'domain-kept' => ['[--c:var(--color-info-text)]', 'ri-corner-down-right'],
         'domain-recovered' => ['[--c:var(--color-success-text)]', 'ri-refresh'],
         'domain-locked' => ['[--c:var(--color-warning-text)]', 'ri-lock-2'],
         'published' => ['[--c:var(--color-success-text)]', 'ri-global'],
@@ -43,9 +44,10 @@
         // the two groups of a record list that are not a status (only ever a count bubble)
         'all' => ['[--c:var(--color-primary-text)]', null],
         'trash' => ['[--c:var(--color-danger-text)]', null],
-        // a customer or a website on the platform: running, paused, still being set up
+        // a customer or a website on the platform: running, stopped by staff, a free trial paused, still being set up
         'active' => ['[--c:var(--color-success-text)]', 'ri-checkbox-circle'],
         'suspended' => ['[--c:var(--color-warning-text)]', 'ri-pause-circle'],
+        'paused' => ['[--c:var(--color-info-text)]', 'ri-zzz'],
         'provisioning' => ['[--c:var(--color-info-text)]', 'ri-loader-4'],
         // a member invitation: waiting for an answer, past its expiry, withdrawn, taken up
         'invite-pending' => ['[--c:var(--color-warning-text)]', 'ri-mail-send'],
@@ -53,6 +55,11 @@
         'invite-revoked' => ['[--c:var(--color-text-muted)]', 'ri-close-circle'],
         'invite-accepted' => ['[--c:var(--color-success-text)]', 'ri-checkbox-circle'],
         // a support session: still open, or over (left, timed out, ended from the console…)
+        // the platform's staff: an invitation waiting, and how a person passes the second step
+        'staff-invited' => ['[--c:var(--color-info-text)]', 'ri-mail-send'],
+        'step2-app' => ['[--c:var(--color-success-text)]', 'ri-smartphone'],
+        'step2-email' => ['[--c:var(--color-success-text)]', 'ri-mail-lock'],
+        'step2-first' => ['[--c:var(--color-warning-text)]', 'ri-error-warning'],
         'support-open' => ['[--c:var(--color-info-text)]', 'ri-user-shared'],
         'support-ended' => ['[--c:var(--color-text)]', 'ri-logout-box-r'],
     ];

@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Tests\Fixtures\RecordingQueue;
 
 /*
  * The console's list of support sessions and its "Kết thúc phiên ngay" (design.md v2.34), read
@@ -550,6 +551,22 @@ it('starts no session and keeps no entered row when the enter fails after writin
     expect(app('session')->driver()->all())->not->toHaveKey('support_session')
         ->and(AuditLog::query()->where('action', SupportSessions::ENTERED)->count())->toBe(0);
     $this->get('http://a.test/admin')->assertRedirectContains('/admin/login');
+});
+
+it('opens no session when the notice to the owners cannot be put on the queue', function (): void {
+    $staff = ssStaff('support');
+    $member = ssMember(1, 'editor');
+    ssMember(1, 'owner');
+    Notification::swap(new ChannelManager(app())); // the real one again: the notice must reach the queue
+    $queue = RecordingQueue::install();
+    $queue->fault = new RuntimeException('queue unavailable');
+
+    $answer = ssEnter($this, $staff, $member, 1, 'a.test')->assertServerError();
+    expect($answer->exception?->getMessage())->toBe('queue unavailable');
+
+    $this->assertGuest();
+    expect(app('session')->driver()->all())->not->toHaveKey('support_session')
+        ->and(AuditLog::query()->where('action', SupportSessions::ENTERED)->count())->toBe(0);
 });
 
 // ── the audit row's session code ────────────────────────────────────────────────────

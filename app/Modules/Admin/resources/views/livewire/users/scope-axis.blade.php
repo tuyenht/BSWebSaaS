@@ -24,14 +24,14 @@
     @endif
     @if ($a['radios'])
         <x-bs-admin::option-row plain :disabled="$a['allDis']">
-            <input type="radio" name="{{ $radio }}" value="all" wire:model.live="{{ $prefix }}Scope.{{ $ax }}" @checked($a['mode'] === 'all') @disabled($a['allDis'])>
+            <input type="radio" class="tick-box" name="{{ $radio }}" value="all" wire:model.live="{{ $prefix }}Scope.{{ $ax }}" @checked($a['mode'] === 'all') @disabled($a['allDis'])>
             <span>{{ $a['words']['all'] }}</span>
         </x-bs-admin::option-row>
         @if ($a['allWhy'])
             <p class="m-0 -mt-1.5 mb-1 ms-7 text-small text-text-muted">{{ __('admin.members.inv_sc_own') }}</p>
         @endif
         <x-bs-admin::option-row plain :disabled="$a['onlyDis']">
-            <input type="radio" name="{{ $radio }}" value="only" wire:model.live="{{ $prefix }}Scope.{{ $ax }}" @checked($a['mode'] === 'only') @disabled($a['onlyDis'])>
+            <input type="radio" class="tick-box" name="{{ $radio }}" value="only" wire:model.live="{{ $prefix }}Scope.{{ $ax }}" @checked($a['mode'] === 'only') @disabled($a['onlyDis'])>
             <span>{{ $a['words']['only'] }}</span>
         </x-bs-admin::option-row>
         @if ($a['tree'])
@@ -45,9 +45,9 @@
                                 'before:absolute before:start-[calc(var(--i)-10px)] before:top-0 before:h-1/2 before:w-2.5 before:border-b before:border-s before:border-border-strong' => $node['depth'] > 0,
                                 'cursor-pointer text-text-strong' => ! $node['dis'], 'cursor-not-allowed text-text-muted' => $node['dis']])>
                             @if ($node['inc'])
-                                <input type="checkbox" checked disabled class="size-4.5 shrink-0 accent-primary-text">
+                                <input type="checkbox" checked disabled class="tick-box">
                             @else
-                                <input type="checkbox" value="{{ $node['ulid'] }}" wire:model.live="{{ $prefix }}Categories.{{ $ax }}" @disabled($node['dis']) class="size-4.5 shrink-0 accent-primary-text">
+                                <input type="checkbox" value="{{ $node['ulid'] }}" wire:model.live="{{ $prefix }}Categories.{{ $ax }}" @disabled($node['dis']) class="tick-box">
                             @endif
                             <span class="min-w-0 flex-auto [overflow-wrap:anywhere]">@if ($node['path'] !== '')<span class="text-text-muted">{{ $node['path'] }}</span>@endif{{ $node['name'] }}</span>
                             @if ($node['note'] !== '')

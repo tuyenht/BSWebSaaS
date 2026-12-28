@@ -17,7 +17,8 @@ final class SeedMeasurementCommand extends Command
     #[\Override]
     protected $signature = 'site:seed-measurement
         {--host= : Hostname of the measurement site (a platform subdomain)}
-        {--photo-folder : Print only the folder of the photos\' keys (where the CI job copies them) and seed nothing}';
+        {--photo-folder : Print only the folder of the photos\' keys (where the CI job copies them) and seed nothing}
+        {--consent-bar : Also switch on one tool that waits for consent, so every page shows the consent bar}';
 
     #[\Override]
     protected $description = 'Seed the speed and accessibility measurement pages into a test site. Idempotent; never in production.';
@@ -52,6 +53,9 @@ final class SeedMeasurementCommand extends Command
         }
 
         $tenancy->enter($resolved->siteId, fn () => $action->handle());
+        if ($this->option('consent-bar') === true) {
+            $tenancy->enter($resolved->siteId, fn () => $action->askConsent());
+        }
 
         $this->info("Seeded the measurement pages for {$host}.");
 

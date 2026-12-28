@@ -220,6 +220,26 @@
     }
 }
 
+/* The hero look with no cover: the frame of the photo it would hold, in the soft brand tint, a picture glyph in the middle. */
+.post-cover__empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 4 / 3;
+    background: color-mix(in srgb, var(--color-primary) 16%, var(--color-surface));
+    color: var(--color-primary-text);
+}
+
+.post-cover__empty .sf-icon {
+    opacity: 0.55;
+}
+
+@media (min-width: 768px) {
+    .post-cover__empty {
+        aspect-ratio: 21 / 9;
+    }
+}
+
 /* The post's tags: a row under the text, set off by a line, its visible label above rounded links
    on the light tint like the share buttons (no outline to fall under 3:1), each to the tag's page.
    Alone it lines up with the 48rem text column; in the columns layout it takes the column's width. */

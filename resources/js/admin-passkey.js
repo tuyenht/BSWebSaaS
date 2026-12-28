@@ -96,6 +96,16 @@ export function credentialJson(cred) {
     });
 }
 
+/** Whether the browser says the passkey just made keeps the account's name itself; null when it does not say. */
+export function discoverable(cred) {
+    try {
+        const rk = cred.getClientExtensionResults().credProps?.rk;
+        return typeof rk === 'boolean' ? rk : null;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Why a prompt ended without a passkey: 'cancel' (the member closed it, or let it time out, or the page
  * aborted it), 'exists' (this device already holds one of the excluded passkeys), else 'failed'.
@@ -108,20 +118,23 @@ export function errorKind(error) {
     return name === 'InvalidStateError' ? 'exists' : 'failed';
 }
 
-async function ask(kind, json, { signal, w = globalThis } = {}) {
+async function ask(kind, json, { signal, mediation, w = globalThis } = {}) {
     if (!supported(w)) {
         return { ok: false, error: 'unsupported' };
     }
     try {
         const publicKey = kind === 'create' ? creationOptions(json, w.PublicKeyCredential) : requestOptions(json, w.PublicKeyCredential);
-        const cred = await w.navigator.credentials[kind]({ publicKey, signal });
-        return cred ? { ok: true, response: credentialJson(cred) } : { ok: false, error: 'cancel' };
+        const cred = await w.navigator.credentials[kind]({ publicKey, signal, ...(mediation ? { mediation } : {}) });
+        if (!cred) {
+            return { ok: false, error: 'cancel' };
+        }
+        return { ok: true, response: credentialJson(cred), ...(kind === 'create' ? { discoverable: discoverable(cred) } : {}) };
     } catch (error) {
         return { ok: false, error: errorKind(error) };
     }
 }
 
-/** Makes a passkey from registration options (JSON): { ok: true, response } or { ok: false, error }. */
+/** Makes a passkey from registration options (JSON): { ok: true, response, discoverable } or { ok: false, error }. */
 export function createPasskey(json, options) {
     return ask('create', json, options);
 }
@@ -186,7 +199,7 @@ export function bsPasskey() {
             }
             this.ctl = null;
             if (result.ok) {
-                this.$wire.passkeyCreated(result.response);
+                this.$wire.passkeyCreated(result.response, result.discoverable);
             } else {
                 this.$wire.passkeyFailed(result.error === 'exists' ? 'exists' : 'cancel');
             }
@@ -292,7 +305,7 @@ export function bsPasskeyStep() {
                 return;
             }
             if (result.ok) {
-                this.$wire.offerCreated(result.response);
+                this.$wire.offerCreated(result.response, result.discoverable);
             } else {
                 this.$wire.offerFailed(result.error);
             }

@@ -37,6 +37,20 @@ final class PlainText
     }
 
     /**
+     * A Google title or description as one line: invisible format characters (zero-width spaces,
+     * right-to-left overrides) are removed, every run of line breaks, tabs, other control characters
+     * and spaces becomes one space, and the ends are trimmed. Google shows these fields on one line,
+     * and a stray control or direction character would land in the page's <head>.
+     */
+    public static function singleLine(string $value): string
+    {
+        // The joiners (U+200C, U+200D) stay: they hold emoji sequences and some scripts together.
+        $value = preg_replace('/(?![\x{200C}\x{200D}])\p{Cf}/u', '', $value) ?? $value;
+
+        return trim(preg_replace('/[\p{Cc}\p{Zl}\p{Zp}\s]+/u', ' ', $value) ?? $value);
+    }
+
+    /**
      * Whether the text shows anything: a letter, digit, mark or symbol. Spaces of every kind (a
      * no-break space included), line breaks and invisible format characters (a zero-width space) do
      * not count. trim() sees only ASCII spaces, so it would let a no-break space pass as text.
@@ -56,6 +70,25 @@ final class PlainText
     public static function hasMarkup(string $value): bool
     {
         return preg_match('/<\/?[a-z!][^>]*>/i', $value) === 1;
+    }
+
+    /**
+     * Text without its tags and comments. A `<` that opens no tag is text and stays, with what follows it:
+     * one before a digit, a space or another sign («<5 mm», «<= 10»), and one with no `>` anywhere after it.
+     * strip_tags() alone would drop everything from there to the next `>`, or to the end. Inside a comment, a
+     * `<?` or a quote of a tag that is never closed, it is still part of that tag. A `<` kept before
+     * a letter, `/`, `!` or `?` gets a space after it («a < b»), so the answer never holds a tag that the
+     * text did not have.
+     */
+    public static function withoutTags(string $text): string
+    {
+        $text = str_replace("\x01", '', $text);   // stands for a kept sign while the tags are taken out
+        $end = strrpos($text, '>');
+        $head = $end === false ? '' : substr($text, 0, $end + 1);
+        $tail = str_replace('<', "\x01", substr($text, strlen($head)));
+        $plain = strip_tags((preg_replace('~<(?![a-z/!?])~i', "\x01", $head) ?? $head).$tail);
+
+        return str_replace("\x01", '<', preg_replace('~\x01(?=[a-z/!?])~i', "\x01 ", $plain) ?? $plain);
     }
 
     /**

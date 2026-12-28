@@ -1,0 +1,2 @@
+{{-- the money of one thing to settle: the excess, what came with its bank reference, or an order already paid --}}
+@if ($r['kind'] === 'overpaid'){{ __('admin.payments.sum_over') }} <b class="text-text-strong">{{ $r['sum'] }}</b>@elseif ($r['kind'] === 'transfer')<b class="text-text-strong">{{ $r['sum'] }}</b> · {{ $r['reference'] }}@else{{ $r['sum'] }} · {{ __('admin.payments.sum_paid') }}@endif

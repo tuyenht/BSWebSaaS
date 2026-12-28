@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\ResolvedHost;
 
 /**
@@ -87,14 +88,11 @@ final class SeoFields
      * A Google title or description as one line: invisible format characters (zero-width spaces,
      * right-to-left overrides) are removed, every run of line breaks, tabs, other control characters
      * and spaces becomes one space, and the ends are trimmed. Google shows these fields on one line,
-     * and a stray control or direction character would land in the page's <head>.
+     * and a stray control or direction character would land in the page's <head> (PlainText::singleLine).
      */
     public static function singleLine(string $value): string
     {
-        // The joiners (U+200C, U+200D) stay: they hold emoji sequences and some scripts together.
-        $value = preg_replace('/(?![\x{200C}\x{200D}])\p{Cf}/u', '', $value) ?? $value;
-
-        return trim(preg_replace('/[\p{Cc}\p{Zl}\p{Zp}\s]+/u', ' ', $value) ?? $value);
+        return PlainText::singleLine($value);
     }
 
     /**

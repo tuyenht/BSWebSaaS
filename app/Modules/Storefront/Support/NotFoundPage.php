@@ -37,7 +37,8 @@ final readonly class NotFoundPage
         $extra = $chrome;
         $extra['hreflang'] = [];
         $extra['robots'] = 'noindex';
-        $extra['contactUrl'] = $this->products->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY)));
+        // the header has already looked it up on a website with no menu
+        $extra['contactUrl'] = ($chrome['headerQuote'] ?? $this->products->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY)))) ?: null;
         $extra['suggestions'] = self::suggestions(
             is_array($chrome['menu'] ?? null) ? $chrome['menu'] : [],
             is_string($chrome['homeUrl'] ?? null) ? $chrome['homeUrl'] : '/',

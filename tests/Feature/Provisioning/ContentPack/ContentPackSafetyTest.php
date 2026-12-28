@@ -169,6 +169,18 @@ it('keeps a staff edit byte for byte, updates the rest, and overwrites the edit 
     });
 });
 
+it('keeps the version a load puts on the website as published, and a later change of it as an edit', function (): void {
+    ContentPacks::load();
+    $kinds = fn (): array => ContentPacks::in($this->siteId, fn (): array => EntryRevision::query()->where('entry_id', cpEntryAt('/gioi-thieu')->id)
+        ->where('locale', 'vi')->orderBy('id')->get()->map(fn (EntryRevision $row): string => $row->kind->value)->all());
+    expect($kinds())->toBe(['publish']);
+
+    cpVersion2($this->folder);
+    ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', fn (array $item): array => ['title' => ['vi' => 'Giới thiệu bản 2']] + $item);
+    ContentPacks::load();
+    expect($kinds())->toBe(['publish', 'edit']);
+});
+
 it('does not bring back what staff deleted unless the item is forced, and then restores it', function (): void {
     ContentPacks::load();
     $id = ContentPacks::in($this->siteId, function (): int {
@@ -188,6 +200,18 @@ it('does not bring back what staff deleted unless the item is forced, and then r
     expect($exit)->toBe(0, $output);
     ContentPacks::in($this->siteId, fn () => expect(Entry::query()->whereKey($id)->value('status'))->toBe('published')
         ->and(EntryTranslation::query()->where('slug', 'thiet-ke-mau')->count())->toBe(1));
+});
+
+it('keeps a forced restore of what staff deleted as published again', function (): void {
+    ContentPacks::load();
+    ContentPacks::in($this->siteId, fn () => Entry::query()->whereKey(EntryTranslation::query()->where('slug', 'thiet-ke-mau')->value('entry_id'))->firstOrFail()->delete());
+    ContentPacks::item($this->folder, 'posts.json', 'post:thiet-ke-mau', fn (array $item): array => ['excerpt' => ['vi' => 'Dịch vụ khuôn đúc.']] + $item);
+
+    [$exit, $output] = ContentPacks::load('demo-co', ['post:thiet-ke-mau']);
+    expect($exit)->toBe(0, $output);
+    ContentPacks::in($this->siteId, fn () => expect(EntryRevision::query()->where('locale', 'vi')
+        ->where('entry_id', EntryTranslation::query()->where('slug', 'thiet-ke-mau')->value('entry_id'))
+        ->orderByDesc('id')->firstOrFail()->kind->value)->toBe('publish'));
 });
 
 it('keeps the category totals through a load, a staff trash and a forced restore', function (): void {

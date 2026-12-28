@@ -8,6 +8,7 @@ use App\Modules\Billing\Exceptions\InvoiceRefused;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\InvoiceDesk;
 use App\Modules\Billing\Support\InvoiceLocks;
+use App\Modules\Billing\Support\InvoiceSeen;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
@@ -25,10 +26,12 @@ final readonly class FillInvoiceLookup
     public function __construct(private BillingAccess $access, private SupportSession $support) {}
 
     /**
+     * $seen: the details the person was shown (InvoiceSeen::details); null: no check.
+     *
      * @throws AuthorizationException without platform.billing.manage, or in a support session
-     * @throws InvoiceRefused invoice_not_found · not_issued · lookup_given · nothing_to_fill · lookup_code_invalid · lookup_url_invalid
+     * @throws InvoiceRefused invoice_not_found · not_issued · changed · lookup_given · nothing_to_fill · lookup_code_invalid · lookup_url_invalid
      */
-    public function handle(User $actor, string $invoiceUlid, ?string $lookupCode, ?string $lookupUrl): void
+    public function handle(User $actor, string $invoiceUlid, ?string $lookupCode, ?string $lookupUrl, ?string $seen = null): void
     {
         $this->support->forbid();
         $this->access->authorize($actor);
@@ -38,11 +41,13 @@ final readonly class FillInvoiceLookup
             throw new InvoiceRefused(InvoiceRefused::NOTHING_TO_FILL);
         }
 
-        InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $code, $url): void {
+        InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $code, $url, $seen): void {
             $invoice = $locks->invoice($invoiceUlid) ?? throw new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND);
             if ($invoice->status !== 'issued') {
                 throw new InvoiceRefused(InvoiceRefused::NOT_ISSUED);
             }
+            InvoiceSeen::unchanged($seen, InvoiceSeen::details(Cast::string($invoice->series), Cast::int($invoice->number),
+                Cast::stringOrNull($invoice->lookup_code), Cast::stringOrNull($invoice->lookup_url), $invoice->corrected_at !== null));
             if (($code !== null && $invoice->lookup_code !== null) || ($url !== null && $invoice->lookup_url !== null)) {
                 throw new InvoiceRefused(InvoiceRefused::LOOKUP_GIVEN);
             }

@@ -17,8 +17,6 @@
     // $labelledby: the id of the group's visible label.
 @endphp
 <div role="radiogroup" aria-labelledby="{{ $labelledby }}"
-     x-data="{ step(d) { const all = [...$el.querySelectorAll('[role=radio]:not([aria-disabled=true])')], i = all.indexOf(document.activeElement); all[(i + d + all.length) % all.length]?.focus(); } }"
-     x-on:keydown.right.prevent="step(1)" x-on:keydown.down.prevent="step(1)" x-on:keydown.left.prevent="step(-1)" x-on:keydown.up.prevent="step(-1)"
      {{ $attributes->merge(['class' => 'grid grid-cols-[repeat(auto-fill,minmax(9.375rem,1fr))] gap-2']) }}>
     @foreach ($options as $o)
         @php $off = (bool) ($o['disabled'] ?? false); $on = ! $off && (bool) ($o['checked'] ?? false); @endphp

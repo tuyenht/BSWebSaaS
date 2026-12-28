@@ -36,6 +36,7 @@
 </head>
 <body>
     <a class="sf-skip" href="#noi-dung">{{ __('storefront.skip_to_content') }}</a>
+@include('theme::partials.consent-bar')
     @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
     <main class="sf-404" id="noi-dung" tabindex="-1">
         <div class="sf-404__inner">

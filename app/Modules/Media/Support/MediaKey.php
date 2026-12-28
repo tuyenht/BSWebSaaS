@@ -61,7 +61,7 @@ final class MediaKey
     public const string CODE_PATTERN = '/^[0-9a-hjkmnp-tv-z]{6}$/D';
 
     /** Extensions a new key may carry; the stem check looks for every one of them. */
-    public const array EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'pdf'];
+    public const array EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'pdf', 'svg'];
 
     /** The shortest hash suffix, whatever the configuration says. */
     public const int MIN_HASH_LENGTH = 4;

@@ -8,6 +8,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\ContentBlocks\ContentBlockRules;
 use App\Modules\Cms\ContentBlocks\ContentBlockVersion;
 use App\Modules\Cms\Exceptions\ContentBlockChangeRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Support\ContentBlockMediaReconciler;
@@ -62,6 +63,9 @@ final readonly class SaveContentBlockBody
         return DB::transaction(function () use ($block, $locale, $blocks, $version): string {
             $fresh = ContentBlockRules::reload($block);
             ContentBlockRules::ensureVersion($fresh, $version);
+            if ($fresh->status === ContentBlock::PUBLISHED) {
+                PublishBlockedException::guardWritten($locale, $blocks);   // on the website with this save
+            }
 
             $translation = ContentBlockTranslation::query()
                 ->where('content_block_id', $fresh->id)

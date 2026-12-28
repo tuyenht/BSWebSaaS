@@ -67,6 +67,51 @@ final class RedirectRules
         return str_contains($segment, '%') || ($segment !== '' && in_array($segment, $this->reservedSegments(), true));
     }
 
+    /**
+     * $path without the language code $code in front of it: each of them with $every (the default language's code
+     * changes nothing however often it stands there), else the first one only, as the storefront reads another
+     * language's address. Read from the start once, so a very long path costs no more than its length.
+     */
+    public static function withoutCode(string $path, string $code, bool $every): string
+    {
+        $prefix = '/'.strtolower($code);
+        $length = strlen($prefix);
+        $at = 0;
+        do {
+            $start = $at + max(0, strspn($path, '/', $at) - 1);   // "/vi//vi/x": empty parts between the codes
+            $next = $path[$start + $length] ?? '';
+            if (strtolower(substr($path, $start, $length)) !== $prefix || ! in_array($next, ['', '/', '?', '#'], true)) {
+                break;
+            }
+            $at = $start + $length;
+        } while ($every);
+
+        $rest = substr($path, $at);
+
+        return match (true) {
+            $at === 0 => $path,
+            $every => '/'.ltrim($rest, '/'),
+            default => str_starts_with($rest, '/') ? $rest : '/'.$rest,
+        };
+    }
+
+    /**
+     * A path of this site as the storefront looks it up and an old address is stored: no query, no anchor, letters
+     * outside ASCII percent-encoded, lower case, no "/" at the end.
+     */
+    public static function lookupPath(string $path): string
+    {
+        $path = strtolower(self::encoded((string) preg_replace('/[?#].*\z/s', '', $path)));
+
+        return $path === '/' ? '/' : rtrim($path, '/');
+    }
+
+    /** $value with every character outside printable ASCII percent-encoded, as a browser sends it. */
+    public static function encoded(string $value): string
+    {
+        return (string) preg_replace_callback('/[^\x21-\x7E]/u', static fn (array $c): string => rawurlencode($c[0]), $value);
+    }
+
     /** Whether the storefront follows $row. */
     public function follows(Redirect $row): bool
     {

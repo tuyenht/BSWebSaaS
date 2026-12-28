@@ -8,13 +8,18 @@
 //    page shows its errors and the typed text stays. "Ở lại" (also Escape and the backdrop) keeps
 //    the page and puts the focus back. "Bỏ thay đổi và <đi>" drops the draft through the page's
 //    discard method, then goes;
+//  - the page hears where the question stands ('bs-unsaved-question': 'ask' as soon as leaving is asked
+//    for, then 'stay' or 'leave'), so work of the page that goes on by itself waits, goes on, or ends;
 //  - a link to another settings section says "sang mục khác", any other link "rời đi"; a link to
 //    the section already open does nothing. Back and forward through the history pass;
 //  - a link that carries its own words (data-ud-body, data-ud-save, data-ud-discard: the language
 //    bar's "switch to another version") is asked about in those words.
 // Text typed into a field that reaches the server only when the field is left (wire:model.blur)
-// counts as a change until a round trip has carried it. Before asking, the field is left and the
-// draft sent, so the dialog opens only when the server's count says something is unsaved.
+// counts as a change until a round trip has carried it and drawn the count again (an answer that draws
+// nothing says nothing about it). Before asking, the field is left and the
+// draft sent, so the dialog opens only when the server's count says something is unsaved. A part of
+// the page marked [data-unsaved-skip] (a block embedded in the page that guards its own words) is not
+// counted: its typing is never this page's change.
 
 import { guardLeave } from './admin-leave.js';
 
@@ -165,6 +170,7 @@ export function unsavedDialog(cfg) {
     let typedField = null;
     // set when the screen's record is gone (moved to the Trash): leaving then asks nothing
     let released = false;
+    const guardAgain = () => (released = false); // the next page could not be opened: what is typed here counts again
     const release = () => {
         released = true;
     };
@@ -189,8 +195,12 @@ export function unsavedDialog(cfg) {
     // field only sends when it is left, so it stays changed while it holds the focus.
     const onInput = (e) => {
         const m = modelOf(e.target);
-        // a dialog scoped to part of the page (a drawer's words) counts only the fields typed in there
+        // a dialog scoped to part of the page (a drawer's words) counts only the fields typed in there;
+        // a block that guards its own words ([data-unsaved-skip]) is never counted
         if (!m || (cfg.scope && !(e.target.closest && e.target.closest(cfg.scope)))) {
+            return;
+        }
+        if (e.target.closest && e.target.closest('[data-unsaved-skip]')) {
             return;
         }
         seq += 1;
@@ -204,6 +214,7 @@ export function unsavedDialog(cfg) {
             typedField = null;
         }
     };
+    const tell = (state) => window.dispatchEvent(new window.CustomEvent('bs-unsaved-question', { detail: state }));
     let overflow = '';
     const lock = () => {
         overflow = document.body.style.overflow;
@@ -220,6 +231,8 @@ export function unsavedDialog(cfg) {
         // an editor's own sentence and save button, as the page last drew them
         body: '',
         saveText: '',
+        // the page has no save to offer now (content locked for this member)
+        nosave: false,
         discardText: '',
         own: false,
 
@@ -240,8 +253,9 @@ export function unsavedDialog(cfg) {
                     // (Enter in it pressed "Lưu"): Livewire puts a .blur field's text in the updates.
                     // (Another field typed in meanwhile moved seq on, so `at === seq` covers a change of field.)
                     const carried = typedField && typedField.getAttribute(modelOf(typedField)) in { ...(commit && commit.updates) };
-                    succeed(() => {
-                        if (at === seq && (!typedField || carried)) {
+                    succeed(({ effects }) => {
+                        // an action that draws nothing leaves the count as it was, though the text was carried
+                        if (at === seq && effects && effects.html && (!typedField || carried)) {
                             typedField = null;
                             setTyped(false);
                         }
@@ -250,6 +264,7 @@ export function unsavedDialog(cfg) {
             }
             off = guardLeave({ dirty: () => this.dirty(), ask: (goOn, url) => this.ask(goOn, url) });
             window.addEventListener('admin-editor-leave', release);
+            window.addEventListener('bs-nav-stay', guardAgain);
         },
 
         destroy() {
@@ -257,6 +272,7 @@ export function unsavedDialog(cfg) {
                 off();
             }
             window.removeEventListener('admin-editor-leave', release);
+            window.removeEventListener('bs-nav-stay', guardAgain);
             if (typeof offHook === 'function') {
                 offHook();
             }
@@ -292,6 +308,7 @@ export function unsavedDialog(cfg) {
                 return; // the section already open: nothing to change
             }
             const from = document.activeElement;
+            tell('ask');
             if (this.count() === 0) {
                 // Only typed text the server has not seen: send it, then let the count decide. A
                 // send that fails (no network, an expired session) asks instead: the text stays.
@@ -300,6 +317,7 @@ export function unsavedDialog(cfg) {
                 asking = false;
                 if (sent && this.count() === 0) {
                     setTyped(false);
+                    tell('leave');
                     goOn();
 
                     return;
@@ -312,6 +330,7 @@ export function unsavedDialog(cfg) {
             this.own = !!link;
             this.body = (link && link.getAttribute('data-ud-body')) || (words && words.getAttribute('data-unsaved-body')) || '';
             this.saveText = (link && link.getAttribute('data-ud-save')) || (words && words.getAttribute('data-unsaved-save')) || '';
+            this.nosave = !!words && words.hasAttribute('data-unsaved-nosave');
             this.discardText = (link && link.getAttribute('data-ud-discard')) || '';
             this.section = !link && !!target && (cfg.sections || []).includes(target.pathname);
             this.open = true;
@@ -380,11 +399,12 @@ export function unsavedDialog(cfg) {
         stay() {
             if (!this.busy) {
                 this.close(true);
+                tell('stay');
             }
         },
 
         async saveGo() {
-            if (this.busy) {
+            if (this.busy || this.nosave) {
                 return;
             }
             this.busy = true;
@@ -400,6 +420,7 @@ export function unsavedDialog(cfg) {
             if (sent && this.count() === 0 && !page.querySelector('[aria-invalid="true"]')) {
                 setTyped(false);
                 this.close(false);
+                tell('leave');
                 if (goOn) {
                     goOn();
                 }
@@ -409,6 +430,7 @@ export function unsavedDialog(cfg) {
             // Not saved: stay, the page shows its errors; take the focus to the first field in
             // error (the page may already have), the typed text untouched.
             this.close(false);
+            tell('stay');
             window.requestAnimationFrame(() => {
                 const a = document.activeElement;
                 if (a && a.getAttribute && a.getAttribute('aria-invalid') === 'true') {
@@ -437,6 +459,7 @@ export function unsavedDialog(cfg) {
             setTyped(false);
             const goOn = go;
             this.close(false);
+            tell('leave');
             if (goOn) {
                 goOn();
             }

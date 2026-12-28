@@ -7,7 +7,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -189,6 +189,19 @@ it('refuses a platform account that is not in a support session', function (): v
     fromIp($this, '198.51.100.8')->actingAs($operator->fresh())->get('http://a.test/admin')->assertForbidden();
 });
 
+it('lets a signed-in member sign out from an address the limit refuses, and opens nothing else from there', function (): void {
+    ipLimit(['203.0.113.0/24']);
+    $owner = blockLibraryUser(1, 'owner');
+    fromIp($this, '198.51.100.8')->actingAs($owner)->get('http://a.test/admin')->assertForbidden();
+
+    fromIp($this, '198.51.100.8')->actingAs($owner)->post('http://a.test/admin/logout')->assertRedirect(route('admin.login'));
+
+    $this->assertGuest();
+    // signed out, the admin only points to its sign-in, which stays shut to that address
+    fromIp($this, '198.51.100.8')->get('http://a.test/admin')->assertRedirect('http://a.test/admin/login');
+    fromIp($this, '198.51.100.8')->get('http://a.test/admin/login')->assertForbidden();
+});
+
 // ── support ─────────────────────────────────────────────────────────────────────────
 
 it('lets platform support in from anywhere during a live support session only', function (): void {
@@ -254,7 +267,7 @@ it('adds no query to an admin request, limited or not', function (): void {
 
 it('starts an empty list with the address in use, saves it without purging the edge, and records it', function (): void {
     edgeCacheRecorder();
-    Bus::fake([PurgeSiteEdgeCache::class]);
+    Bus::fake([PurgeEdgeLine::class]); // a purge would wait in the line
     $owner = blockLibraryUser(1, 'owner');
 
     app(Tenancy::class)->enter(1, function () use ($owner): void {
@@ -277,7 +290,8 @@ it('starts an empty list with the address in use, saves it without purging the e
         ['address' => '127.0.0.1', 'note' => 'Máy bạn đang dùng'],
         ['address' => '203.0.113.0/24', 'note' => 'Văn phòng Đà Nẵng'],
     ]])->and(ipAudits())->toBe([['action' => 'settings.admin_ip.on', 'meta' => ['on' => true, 'added' => ['127.0.0.1', '203.0.113.0/24'], 'count' => 2, 'removed' => []]]]);
-    Bus::assertNotDispatched(PurgeSiteEdgeCache::class);
+    Bus::assertNotDispatched(PurgeEdgeLine::class);
+    expect(edgeLineSites())->toBe([]);
 });
 
 it('tells a row’s fault once it is left, and every fault on save', function (): void {
@@ -492,7 +506,7 @@ it('shows another holder of settings.manage the list read-only', function (): vo
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(AdvancedSettings::class)
         ->assertSet('readOnly', true)
-        ->assertSee('Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm và quyền đăng nhập của nhân viên hỗ trợ.')
+        ->assertSee('Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
         ->assertSeeHtml('data-adv-ip-row="2"')
         ->assertDontSeeHtml('data-adv-ip-remove')->assertDontSeeHtml('data-adv-ip-add-row')->assertDontSeeHtml('data-adv-ip-add-me')
         ->assertSee('Đã có trong danh sách'));

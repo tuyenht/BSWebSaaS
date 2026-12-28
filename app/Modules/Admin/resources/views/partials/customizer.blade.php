@@ -1,129 +1,168 @@
 {{--
-    Theme Customizer: a right offcanvas panel, opened from the user menu's "Giao diện" item
-    (partials/topbar-user). No floating launcher: it sat on the pages' sticky save bars. Per-USER overrides only — instant
+    «Giao diện»: the member's own look, in a panel on the right, opened from the user menu (partials/topbar-user).
+    No floating launcher: it sat on the pages' sticky save bars. Per-USER overrides only — instant
     attribute flip via the `adminTheme` Alpine store, persisted through the plane's
-    theme-preference endpoint. The platform console's launcher renders just the
-    Scheme axis (its sidebar size is the topbar menu button's, not a launcher axis).
+    theme-preference endpoint. The choices stand in two tabs, the colours and the layout with the
+    text size. The platform console's panel holds just the text size and the scheme (its sidebar
+    size is the topbar menu button's, not a choice here): no tabs.
+    Text size and scheme are the same stored choices as My account «Giao diện».
 
     State lives in the global Alpine store (survives wire:navigate morphs); this
-    partial is pure template.
+    partial is pure template. Its look is admin-look.css.
 --}}
-@php($planeIsPlatform = \App\Modules\Admin\Support\AdminPlane::isPlatform())
-<div x-data class="contents">
-    <div x-show="$store.adminTheme.open" x-transition.opacity @click="$store.adminTheme.open = false" x-cloak
-         class="fixed inset-0 z-40 bg-gray-900/40"></div>
+@php
+    $planeIsPlatform = \App\Modules\Admin\Support\AdminPlane::isPlatform();
+    // the captions the website's «Giao diện trang quản trị» page gives the same values
+    $named = static function (string $axis, array $values): array {
+        $out = [];
+        foreach ($values as $value) {
+            $out[$value] = __('admin.aui.o.'.$axis.'.'.$value);
+        }
 
-    <section x-show="$store.adminTheme.open" x-cloak role="dialog" aria-modal="true"
-             aria-label="{{ __('admin.customize_theme') }}"
+        return $out;
+    };
+    $fields = \App\Modules\Admin\Theme\AdminChromeResolver::FIELDS;
+@endphp
+<div x-data="{ tab: 'color' }" x-init="$watch('$store.adminTheme.open', (open) => { if (! open) $store.adminTheme.resetFailed = false })" class="contents">
+    <div x-show="$store.adminTheme.open" x-transition.opacity @click="$store.adminTheme.open = false" x-cloak
+         class="cz-scrim fixed inset-0 z-40"></div>
+
+    <section x-show="$store.adminTheme.open" x-cloak role="dialog" aria-modal="true" aria-labelledby="cz-h"
              @keydown.escape.window="$store.adminTheme.open = false"
-             x-trap.noscroll="$store.adminTheme.open"
+             x-trap.noscroll="$drawn($store.adminTheme.open)"
              x-transition:enter="transition-transform duration-200" x-transition:enter-start="translate-x-full" x-transition:enter-end="translate-x-0"
              x-transition:leave="transition-transform duration-150" x-transition:leave-start="translate-x-0" x-transition:leave-end="translate-x-full"
-             class="fixed inset-y-0 end-0 z-50 flex w-80 max-w-full flex-col bg-surface shadow-card">
-        {{-- Navy header: focus rings follow its white ink (the page accent is this very navy). --}}
-        <header class="flex items-center gap-2 bg-primary px-4 py-3 text-white [--color-focus:currentColor]">
-            <h2 class="text-sm font-semibold">{{ __('admin.customize_theme') }}</h2>
-            <button type="button" @click="$store.adminTheme.open = false" aria-label="{{ __('admin.close') }}"
-                    class="hit-area ms-auto grid size-control place-items-center rounded transition-colors hover:bg-white/10">
-                <x-bs-admin::icon name="x" class="size-4" />
+             class="cz-panel fixed inset-y-0 end-0 z-50 flex flex-col bg-surface">
+        <header class="cz-head">
+            <span class="cz-mark" aria-hidden="true"><x-bs-admin::icon name="ri-palette" class="cz-ic cz-ic-lg" /></span>
+            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <h2 id="cz-h" class="cz-title">{{ __('admin.appearance') }}</h2>
+                <p class="cz-sub">{{ __('admin.look_sub') }}</p>
+            </div>
+            <button type="button" @click="$store.adminTheme.open = false" aria-label="{{ __('admin.close') }}" title="{{ __('admin.close') }}"
+                    class="cz-x hit-area size-control">
+                <x-bs-admin::icon name="x" class="cz-ic cz-ic-lg" />
             </button>
         </header>
 
-        <div class="flex-1 space-y-5 overflow-y-auto p-4">
-            <fieldset>
-                <legend class="text-[11px] font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_scheme') }}</legend>
-                <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_scheme_desc') }}</p>
-                <div class="grid grid-cols-2 gap-3">
-                    <x-bs-admin::theme-option axis="scheme" value="light" name="ct-scheme" :label="__('admin.theme_light')" store />
-                    <x-bs-admin::theme-option axis="scheme" value="dark" name="ct-scheme" :label="__('admin.theme_dark')" store />
+        @unless ($planeIsPlatform)
+            <div class="cz-tabs" role="tablist" aria-labelledby="cz-h"
+                 x-on:keydown="if ($event.altKey || $event.ctrlKey || $event.metaKey || ! ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes($event.key)) return; $event.preventDefault(); const all = [...$el.querySelectorAll('[role=tab]')], at = all.indexOf($event.target), next = { Home: 0, End: all.length - 1 }[$event.key] ?? (at + 1) % all.length; all[next].focus(); all[next].click()">
+                @foreach (['color' => ['ri-contrast-drop-2', 'admin.look_tab_color'], 'layout' => ['ri-layout-2', 'admin.look_tab_layout']] as $key => [$icon, $words])
+                    <button type="button" role="tab" id="cz-tab-{{ $key }}" aria-controls="cz-pane-{{ $key }}" class="cz-tab"
+                            :aria-selected="tab === '{{ $key }}' ? 'true' : 'false'" :tabindex="tab === '{{ $key }}' ? 0 : -1"
+                            @click="tab = '{{ $key }}'; $refs.body.scrollTop = 0">
+                        <x-bs-admin::icon :name="$icon" class="cz-ic" /><span>{{ __($words) }}</span>
+                    </button>
+                @endforeach
+            </div>
+        @endunless
+
+        <div class="cz-body" x-ref="body">
+            <div id="cz-pane-layout" class="cz-pane" @unless ($planeIsPlatform) role="tabpanel" aria-labelledby="cz-tab-layout" x-show="tab === 'layout'" @endunless>
+                @unless ($planeIsPlatform)
+                    <div>
+                        <h3 id="cz-layout-h" class="cz-h cz-h-solo">{{ __('admin.aui.f_layout') }}</h3>
+                        <x-bs-admin::theme-option axis="layout" labelledby="cz-layout-h"
+                                                  :options="$named('layout', $fields['layout'])" />
+                    </div>
+                @endunless
+
+                <div data-look-text-size class="fs-box">
+                    <h3 id="ct-fs-h" class="cz-h cz-h-solo">{{ __('admin.account.text_size') }}</h3>
+                    <div class="seg fs-four" role="radiogroup" aria-labelledby="ct-fs-h"
+                         x-on:keydown="const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! step || $event.altKey || $event.ctrlKey || $event.metaKey) return; const all = [...$el.querySelectorAll('[role=radio]')], next = all[(all.indexOf($event.target) + step + all.length) % all.length]; $event.preventDefault(); next.focus(); next.click()">
+                        <template x-for="opt in @js([['md', __('admin.account.fs_md')], ['lg', __('admin.account.fs_lg')], ['xl', __('admin.account.fs_xl')], ['xxl', __('admin.account.fs_xxl')]])" :key="opt[0]">
+                            <button type="button" role="radio" :data-size="opt[0]"
+                                    :aria-checked="$store.adminTheme.state.text_size === opt[0] ? 'true' : 'false'"
+                                    :tabindex="$store.adminTheme.state.text_size === opt[0] ? 0 : -1"
+                                    @click="$store.adminTheme.set('text_size', opt[0])"
+                                    x-text="opt[1]"></button>
+                        </template>
+                    </div>
+                    {{-- Shown only while the size in use is not the website's. It leaves under the finger: focus goes to the size now chosen. --}}
+                    <div x-show="$store.adminTheme.textSizeDiffers" x-cloak class="mt-2"
+                         x-init="$watch('$store.adminTheme.textSizeDiffers', (differs) => { if (! differs && $el.contains(document.activeElement)) $nextTick(() => $el.parentElement.querySelector('[aria-checked=true]')?.focus()) })">
+                        <x-bs-admin::button variant="ghost" aria-describedby="ct-fs-h" x-on:click="$store.adminTheme.resetTextSize()">
+                            <x-bs-admin::icon name="ri-arrow-go-back" class="cz-ic" />{{ __('admin.account.fs_reset') }}
+                        </x-bs-admin::button>
+                    </div>
                 </div>
-            </fieldset>
 
-            @unless ($planeIsPlatform)
-                <fieldset>
-                    <legend class="text-[11px] font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_layout_width') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_layout_width_desc') }}</p>
-                    <div class="mt-2 inline-flex rounded border border-border-strong p-0.5">
-                        <template x-for="opt in ['fluid', 'boxed']" :key="opt">
-                            <button type="button" @click="$store.adminTheme.set('layout_width', opt)"
-                                    :class="$store.adminTheme.state.layout_width === opt ? 'bg-admin-primary text-white' : 'text-body-muted hover:bg-surface-hover'"
-                                    class="rounded px-3 py-1.5 text-xs font-medium transition-colors"
-                                    x-text="opt === 'fluid' ? @js(__('admin.theme_fluid')) : @js(__('admin.theme_boxed'))"></button>
-                        </template>
+                @unless ($planeIsPlatform)
+                    <div>
+                        <h3 class="cz-h cz-h-solo">{{ __('admin.look_options') }}</h3>
+                        <div class="cz-rows">
+                            {{-- The horizontal menu has no side column: its size, colour and picture wait for the other two
+                                 layouts (below 1024px the drawer still wears them, so they stay free there). --}}
+                            <fieldset class="cz-side" :disabled="$store.adminTheme.sideHeld">
+                                <div class="cz-row">
+                                    <span id="cz-size-h">{{ __('admin.aui.f_sidebar_size') }}</span>
+                                    <x-bs-admin::theme-switch axis="sidebar_size" labelledby="cz-size-h" aria-describedby="cz-size-d"
+                                                              :options="$named('sidebar_size', $fields['sidebar_size'])" />
+                                    <p id="cz-size-d" class="cz-d">{{ __('admin.look_compact_hint') }}</p>
+                                </div>
+                            </fieldset>
+                            <div class="cz-row">
+                                <span id="cz-width-h">{{ __('admin.aui.f_layout_width') }}</span>
+                                <x-bs-admin::theme-switch axis="layout_width" labelledby="cz-width-h" :options="$named('layout_width', $fields['layout_width'])" />
+                            </div>
+                            <div class="cz-row">
+                                <span id="cz-position-h">{{ __('admin.look_topbar_scroll') }}</span>
+                                <x-bs-admin::theme-switch axis="position" labelledby="cz-position-h"
+                                                          :options="['fixed' => __('admin.theme_fixed'), 'scrollable' => __('admin.aui.o.position.scrollable')]" />
+                            </div>
+                        </div>
                     </div>
-                </fieldset>
+                    <p class="cz-note" x-show="$store.adminTheme.sideHeld" x-cloak><x-bs-admin::icon name="ri-information" class="cz-ic" /><span>{{ __('admin.look_side_note') }}</span></p>
+                @endunless
+            </div>
 
-                <fieldset>
-                    <legend class="text-[11px] font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_topbar') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_topbar_desc') }}</p>
-                    <div class="grid grid-cols-3 gap-3">
-                        <x-bs-admin::theme-option axis="topbar" value="auto" name="ct-topbar" :label="__('admin.theme_auto')" store />
-                        <x-bs-admin::theme-option axis="topbar" value="light" name="ct-topbar" :label="__('admin.theme_light')" store />
-                        <x-bs-admin::theme-option axis="topbar" value="dark" name="ct-topbar" :label="__('admin.theme_dark')" store />
-                    </div>
-                </fieldset>
+            <div id="cz-pane-color" class="cz-pane" @unless ($planeIsPlatform) role="tabpanel" aria-labelledby="cz-tab-color" x-show="tab === 'color'" @endunless>
+                <div>
+                    <h3 id="cz-scheme-h" class="cz-h cz-h-solo">{{ __('admin.theme_scheme') }}</h3>
+                    <x-bs-admin::theme-option axis="scheme" labelledby="cz-scheme-h"
+                                              :options="['light' => __('admin.theme_light'), 'dark' => __('admin.theme_dark'), 'auto' => __('admin.account.scheme_auto')]" />
+                </div>
 
-                <fieldset>
-                    <legend class="text-[11px] font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_sidebar_size') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_sidebar_size_desc') }}</p>
-                    <div class="mt-2 inline-flex rounded border border-border-strong p-0.5">
-                        <template x-for="opt in ['lg', 'sm']" :key="opt">
-                            <button type="button" @click="$store.adminTheme.set('sidebar_size', opt)"
-                                    :class="$store.adminTheme.state.sidebar_size === opt ? 'bg-admin-primary text-white' : 'text-body-muted hover:bg-surface-hover'"
-                                    class="rounded px-3 py-1.5 text-xs font-medium transition-colors"
-                                    x-text="opt === 'lg' ? @js(__('admin.theme_size_default')) : @js(__('admin.theme_size_compact'))"></button>
-                        </template>
+                @unless ($planeIsPlatform)
+                    <div>
+                        <h3 id="cz-topbar-h" class="cz-h cz-h-solo">{{ __('admin.look_topbar') }}</h3>
+                        <x-bs-admin::theme-option axis="topbar" labelledby="cz-topbar-h" aria-describedby="cz-topbar-d"
+                                                  :options="$named('topbar', $fields['topbar'])" />
+                        <p id="cz-topbar-d" class="cz-d cz-d-after">{{ __('admin.look_topbar_auto') }}</p>
                     </div>
-                </fieldset>
 
-                <fieldset>
-                    <legend class="text-[11px] font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_sidebar') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_sidebar_desc') }}</p>
-                    <div class="grid grid-cols-2 gap-3">
-                        <x-bs-admin::theme-option axis="sidebar" value="dark" name="ct-sidebar" :label="__('admin.theme_dark')" store />
-                        <x-bs-admin::theme-option axis="sidebar" value="light" name="ct-sidebar" :label="__('admin.theme_light')" store />
-                        <x-bs-admin::theme-option axis="sidebar" value="gradient" name="ct-sidebar" :label="__('admin.theme_gradient')" store />
-                        <x-bs-admin::theme-option axis="sidebar" value="gradient-2" name="ct-sidebar" :label="__('admin.theme_gradient_2')" store />
-                        <x-bs-admin::theme-option axis="sidebar" value="gradient-3" name="ct-sidebar" :label="__('admin.theme_gradient_3')" store />
-                        <x-bs-admin::theme-option axis="sidebar" value="gradient-4" name="ct-sidebar" :label="__('admin.theme_gradient_4')" store />
-                    </div>
-                </fieldset>
+                    <p class="cz-note" x-show="$store.adminTheme.sideHeld" x-cloak><x-bs-admin::icon name="ri-information" class="cz-ic" /><span>{{ __('admin.look_side_note') }}</span></p>
+                    <fieldset class="cz-side" :disabled="$store.adminTheme.sideHeld">
+                        <div>
+                            <h3 id="cz-sidebar-h" class="cz-h cz-h-solo">{{ __('admin.aui.f_sidebar') }}</h3>
+                            {{-- the board's three first, the other gradients after them --}}
+                            <x-bs-admin::theme-option axis="sidebar" labelledby="cz-sidebar-h"
+                                                      :options="$named('sidebar', ['light', 'dark', 'gradient', 'gradient-2', 'gradient-3', 'gradient-4'])" />
+                        </div>
 
-                <fieldset>
-                    <legend class="text-[11px] font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_sidebar_image') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_sidebar_image_desc') }}</p>
-                    <div class="grid grid-cols-5 gap-2">
-                        <template x-for="img in ['none', 'img-1', 'img-2', 'img-3', 'img-4']" :key="img">
-                            <button type="button" @click="$store.adminTheme.set('sidebar_image', img)"
-                                    :aria-label="img === 'none' ? false : (@js(__('admin.theme_sidebar_image')) + ' ' + img.replace('img-', ''))"
-                                    :class="$store.adminTheme.state.sidebar_image === img ? 'ring-2 ring-accent' : 'border border-border'"
-                                    class="grid aspect-[3/5] place-items-center overflow-hidden rounded bg-surface-muted text-[9px] text-body-muted"
-                                    :style="img === 'none' ? '' : `background-image:url('/images/admin/sidebar/${img}.jpg');background-size:cover;background-position:center`"
-                                    x-text="img === 'none' ? @js(__('admin.theme_image_none')) : ''"></button>
-                        </template>
-                    </div>
-                </fieldset>
-
-                <fieldset>
-                    <legend class="text-[11px] font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_position') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_position_desc') }}</p>
-                    <div class="mt-2 inline-flex rounded border border-border-strong p-0.5">
-                        <template x-for="pos in ['fixed', 'scrollable']" :key="pos">
-                            <button type="button" @click="$store.adminTheme.set('position', pos)"
-                                    :class="$store.adminTheme.state.position === pos ? 'bg-admin-primary text-white' : 'text-body-muted hover:bg-surface-hover'"
-                                    class="rounded px-3 py-1.5 text-xs font-medium transition-colors"
-                                    x-text="pos === 'fixed' ? @js(__('admin.theme_fixed')) : @js(__('admin.theme_scrollable'))"></button>
-                        </template>
-                    </div>
-                </fieldset>
-            @endunless
+                        <div>
+                            <h3 id="cz-image-h" class="cz-h cz-h-solo">{{ __('admin.theme_sidebar_image') }}</h3>
+                            <x-bs-admin::theme-option axis="sidebar_image" labelledby="cz-image-h"
+                                                      :options="['none' => __('admin.theme_image_none')] + $named('sidebar_image', array_slice($fields['sidebar_image'], 1))" />
+                        </div>
+                    </fieldset>
+                @endunless
+            </div>
         </div>
 
-        <footer class="border-t border-border p-3">
-            <button type="button" @click="$store.adminTheme.reset()"
-                    class="w-full rounded border border-border-strong px-3 py-2 text-sm font-medium text-body-text transition-colors hover:bg-surface-hover">
-                {{ __('admin.theme_reset') }}
+        <div role="alert" class="cz-fail">
+            <template x-if="$store.adminTheme.resetFailed">
+                <p class="cz-note" x-init="$nextTick(() => $el.scrollIntoView({ block: 'nearest' }))"><x-bs-admin::icon name="ri-error-warning" class="cz-ic" /><span>{{ __('admin.look_reset_failed') }}</span></p>
+            </template>
+        </div>
+
+        <footer class="cz-foot">
+            <button type="button" @click="$store.adminTheme.reset()" aria-label="{{ __('admin.look_reset_all') }}" class="cz-btn">
+                <x-bs-admin::icon name="ri-refresh" class="cz-ic" />{{ __('admin.account.fs_reset') }}
             </button>
+            <button type="button" @click="$store.adminTheme.open = false" class="cz-btn cz-btn-main hit-area size-control">{{ __('admin.look_done') }}</button>
         </footer>
     </section>
 </div>

@@ -75,12 +75,31 @@ it('draws the bar, the status line and the layer in each admin frame', function 
         ->and(trim((string) $veil?->querySelector('.nvb-t2')?->textContent))->toBe('')
         ->and(trim((string) $veil?->querySelector('.nvb-slow')?->textContent))->toBe('Mạng chậm, vẫn đang mở…');
 
+    // The failed card: an alert whose words the script writes in, what happened, and the two buttons.
+    $alert = $veil?->querySelector('.nvb-fail [role="alert"]');
+    expect($alert?->hasAttribute('data-nvb-failed'))->toBeTrue()
+        ->and($alert?->getAttribute('data-text'))->toBe('Chưa mở được trang')
+        ->and(trim((string) $alert?->textContent))->toBe('')
+        ->and(trim((string) $veil?->querySelector('.nvb-fail .nvb-t2')?->textContent))->toBe('Mất kết nối hoặc máy chủ chưa trả lời. Trang đang xem vẫn giữ nguyên.');
+    $retry = $veil?->querySelector('.nvb-acts button[type="button"][data-nvb-retry]');
+    expect(trim((string) $retry?->textContent))->toBe('Thử lại')
+        ->and($retry?->querySelector('svg'))->not->toBeNull()
+        ->and($retry?->getAttribute('class'))->toContain('bg-admin-primary', 'min-h-control', 'hit-area');
+    $stay = $veil?->querySelector('.nvb-acts button[type="button"][data-nvb-stay]');
+    expect(trim((string) $stay?->textContent))->toBe('Ở lại trang này')
+        ->and($stay?->getAttribute('class'))->toContain('border-border-input', 'min-h-control', 'hit-area');
+
     // A link that starts opening another page closes what board 01's _navTo closes: the drawer (and the menu
     // laid over the console's rail), the top bar's drop-downs and, on a website, the search's result list. Focus
     // inside a top bar menu goes back to its button first, so the keyboard is not left on the page's body.
     expect($html)->toContain('@bs-nav-start.window="close()"')
         ->and($html)->toContain('x-data="{ langOpen: false }" @bs-nav-start.window="if (langOpen) { $el.contains(document.activeElement) && $refs.langButton.focus(); langOpen = false }"')
-        ->and($html)->toContain('x-data="{ userOpen: false, langOpen: false }" @bs-nav-start.window="if (userOpen) { $el.contains(document.activeElement) && $refs.userButton.focus(); userOpen = false; langOpen = false }"');
+        ->and($html)->toContain('@bs-nav-start.window="if (userOpen) { $el.contains(document.activeElement) && $refs.userButton.focus(); userOpen = false; langOpen = false }"');
+    // The user menu's x-data may also carry the security reminder's state, so the close listener is checked on the
+    // menu's own root: the nearest x-data around its button.
+    $userRoot = $doc->querySelector('button[x-ref="userButton"]')?->closest('[x-data]');
+    expect($userRoot?->getAttribute('x-data'))->toStartWith('{ userOpen: false, langOpen: false')
+        ->and($userRoot?->getAttribute('@bs-nav-start.window'))->toBe('if (userOpen) { $el.contains(document.activeElement) && $refs.userButton.focus(); userOpen = false; langOpen = false }');
     expect($doc->querySelectorAll('button[x-ref="langButton"]'))->toHaveCount(1)
         ->and($doc->querySelectorAll('button[x-ref="userButton"]'))->toHaveCount(1);
     if ($frame === 'website') {
@@ -118,8 +137,8 @@ it('names the page a logo link opens, not the brand', function (): void {
     $logos = $console->querySelectorAll('a[data-nav-title]');
     expect($logos)->toHaveCount(2);
     foreach ($logos as $logo) {
-        expect($logo->getAttribute('href'))->toBe(route('platform.tenants.index'))
-            ->and($logo->getAttribute('data-nav-title'))->toBe(__('admin.platform_tenants'));
+        expect($logo->getAttribute('href'))->toBe(route('platform.dashboard'))
+            ->and($logo->getAttribute('data-nav-title'))->toBe(__('admin.dashboard'));
     }
 });
 
@@ -130,7 +149,8 @@ it('turns Livewire\'s own navigation bar off, so the board\'s bar is the only on
 
 it('has the words in every admin language', function (string $locale): void {
     $lines = json_decode((string) file_get_contents(lang_path($locale.'.json')), true, flags: JSON_THROW_ON_ERROR);
-    foreach (['opening', 'opening_named', 'slow', 'slow_live'] as $key) {
+    expect($lines)->toHaveKey('admin.list.retry');
+    foreach (['opening', 'opening_named', 'slow', 'slow_live', 'failed_title', 'failed_text', 'stay'] as $key) {
         expect($lines)->toHaveKey('admin.nav_loading.'.$key);
         expect(trim((string) $lines['admin.nav_loading.'.$key]))->not->toBe('');
     }

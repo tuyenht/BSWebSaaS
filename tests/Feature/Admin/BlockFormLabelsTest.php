@@ -92,7 +92,7 @@ it('draws a stats item by its kind, in the member\'s words', function (): void {
             ->assertDontSeeHtml('<label>kind')
             ->assertDontSeeHtml('<label>value')
             ->assertDontSeeHtml('<label>suffix')
-            ->assertSee(__('entries.prop.items'))
+            ->assertSee(__('entries.prop_of.stats.items'))
             ->assertSee(__('entries.prop.kind'))
             ->assertSee(__('entries.opt_kind_years'))
             // each item is headed by its own name, an empty one by its place

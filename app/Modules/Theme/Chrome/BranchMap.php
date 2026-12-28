@@ -26,7 +26,7 @@ final readonly class BranchMap
     /** The card picture: shown 400 wide at most, offered at these widths. */
     private const int CARD_WIDTH = 640;
 
-    private const array CARD_SRCSET_WIDTHS = [640, 960];
+    private const array CARD_SRCSET_WIDTHS = [640, 768, 960];
 
     public function __construct(
         private StorefrontSettings $settings,
@@ -98,11 +98,27 @@ final readonly class BranchMap
         return $cards;
     }
 
+    /** How many cards cards() gives, without looking up their pictures: no query of its own. */
+    public function count(string $locale): int
+    {
+        return count($this->branches($locale));
+    }
+
     /**
      * The site's hotline (else its main phone) as a `tel:` link, from the identity the page chrome read
      * for this request; null when there is none or the page was drawn without a chrome.
      */
     public static function callLink(): ?string
+    {
+        return self::callLine()['href'] ?? null;
+    }
+
+    /**
+     * The same number with the words it is written in, for a sentence that shows it.
+     *
+     * @return array{label: string, href: string}|null
+     */
+    public static function callLine(): ?array
     {
         $brand = request()->attributes->get('sf_brand');
         if (! is_array($brand)) {
@@ -111,7 +127,7 @@ final readonly class BranchMap
         foreach (['hotline', 'phone'] as $field) {
             $value = trim(Cast::string($brand[$field] ?? null));
             if ($value !== '' && ($href = ButtonLink::tel($value)) !== null) {
-                return $href;
+                return ['label' => $value, 'href' => $href];
             }
         }
 

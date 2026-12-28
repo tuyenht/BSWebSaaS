@@ -12,6 +12,7 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -72,6 +73,7 @@ final readonly class MovePage
         private CurrentSite $site,
         private SaveEntryDraft $changes,
         private SiteLocale $locales,
+        private ScheduledSubPages $scheduledSubPages,
     ) {}
 
     /**
@@ -291,13 +293,17 @@ final readonly class MovePage
      * A live page whose edits this member makes into its pending change keeps its parent, as their save
      * in the editor does: a new parent moves the page (and its sub-pages) for visitors at once. So does a
      * page with a live sub-page whose edits this member makes into a change, whatever the page's own
-     * status: the move gives that sub-page a new address and a new trail just as well.
+     * status: the move gives that sub-page a new address and a new trail just as well. A scheduled page this
+     * member may not publish is held the same way, itself or under the page: it goes live where it stands
+     * (SaveEntryDraft::scheduleLock).
      *
-     * The sub-pages are judged as SaveEntryDraft::holdsBack() judges one page, in a fixed number of
+     * The sub-pages are judged as holdsBack() and scheduleLock() judge one page, in a fixed number of
      * queries however many there are (up to PageRules::WALK_SIZE, under the site's tree lock): a page
      * files under no category, so no approval workflow governs it (EntryWorkflowResolver); one pending
-     * change on any of them holds the move back; and the right to publish is asked once per author
-     * among them, the only thing about a page that right turns on (`entries.edit.own`).
+     * change on any live one holds the move back; and the right to publish is asked once per author
+     * among them, the only thing about a page that right turns on (`entries.edit.own`). The scheduled ones
+     * are judged where every write of a page's link judges them, those in the Trash with them
+     * (ScheduledSubPages::heldByMove()).
      *
      * @param  list<int>  $branch  the pages under it (PageRules::subPageIds()), their rows locked
      *
@@ -312,14 +318,14 @@ final readonly class MovePage
         if ($this->changes->holdsBack($page, $user)) {
             throw new PageMoveRejectedException('change_held');
         }
-        if ($branch === []) {
-            return;
+        $lock = $this->changes->scheduleLock($page, $user);
+        if ($lock !== null) {
+            throw new PageMoveRejectedException('page_scheduled', sentence: Cast::string(__('entries.err_'.$lock)));
         }
-        $live = Entry::query()->whereKey($branch)->where('type', 'page')->where('status', 'published')->orderBy('id')->get();
-        if ($live->isEmpty()) {
-            return;
-        }
-        if (EntryDraft::query()->whereIn('entry_id', $live->modelKeys())->exists()) {
+        $subs = $branch === [] ? new EloquentCollection : Entry::query()->whereKey($branch)->where('type', 'page')->whereIn('status', ['published', 'scheduled'])
+            ->orderBy('id')->get();
+        [$live, $scheduled] = $subs->partition(static fn (Entry $sub): bool => $sub->status === 'published');
+        if ($live->isNotEmpty() && EntryDraft::query()->whereIn('entry_id', $live->pluck('id'))->exists()) {
             throw new PageMoveRejectedException('subpage_held');
         }
         $gate = Gate::forUser($user);
@@ -330,6 +336,10 @@ final readonly class MovePage
             if (! $mayPublish[$author]) {
                 throw new PageMoveRejectedException('subpage_held');
             }
+        }
+        $held = $this->scheduledSubPages->heldByMove($page, $scheduled, $user);
+        if ($held !== null) {
+            throw new PageMoveRejectedException('subpage_scheduled', sentence: $held);
         }
     }
 

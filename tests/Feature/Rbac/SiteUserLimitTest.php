@@ -291,9 +291,10 @@ it('costs an invitation one more query: the counts and the limit come in one sta
     limitWaiting(1, $owner, 'nhan@example.test');
     $accept = app(Tenancy::class)->enter(1, fn (): int => countQueries(fn () => app(AcceptInvitation::class)->withNewAccount('link-nhan@example.test', 'Người Mới', 'Mat-khau-rat-manh-2026')));
 
-    // invite: 18 before the people limit, + the one statement; accept: 25 before, + the lock and the one statement;
+    // invite: 18 before the people limit, + the one statement, + the share lock on the inviter's account; accept: 25 before, + the lock and the one statement;
+    // + the lock on the person and the read that they are not on the platform's staff;
     // each + the share lock proving the roles given are not in the trash (RoleHierarchyGuard::lockLive)
-    expect([$check, $invite, $accept])->toBe([1, 20, 28]);
+    expect([$check, $invite, $accept])->toBe([1, 21, 30]);
 });
 
 /** The `users.max` overrides the seeding migration wrote, by website. */

@@ -22,7 +22,8 @@ use Throwable;
  *    job enters it for one short read — the tracking setting, the tools with their ids and tokens,
  *    and the plan only when a tool needs it — and calls the platforms after that transaction, so no
  *    database connection waits on them.
- *  - A tool takes the lead when it is switched on, has an id TrackingProviders accepts and its token;
+ *  - A tool takes the lead when the website's plan has `tracking.integrations`, and the tool is switched
+ *    on, has an id TrackingProviders accepts and its token;
  *    a token only the server copy uses (TrackingProviders::SERVER_SIDE_SECRETS) also needs the
  *    website's `server_side` switch and its plan's `tracking.server_side`.
  *  - Once per tool and lead, at least once: a short lock (the job's timeout) is held on the tool and
@@ -106,7 +107,8 @@ final class SendLeadConversion implements ShouldQueue
     {
         // no setting = the «Tích hợp» screen was never saved = the website has no tool
         $config = $settings->get('tracking', 'config');
-        if (! is_array($config)) {
+        // nor is any sent to while its plan lacks the tools (SiteIntegrations::FEATURE_INTEGRATIONS)
+        if (! is_array($config) || ! $entitlement->featureEnabled(SiteIntegrations::FEATURE_INTEGRATIONS)) {
             return [];
         }
         $analytics = $this->lead->analytics || ($config['consent_mode'] ?? null) === 'off';

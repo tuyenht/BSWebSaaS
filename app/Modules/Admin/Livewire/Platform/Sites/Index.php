@@ -3,7 +3,6 @@
 namespace App\Modules\Admin\Livewire\Platform\Sites;
 
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
-use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Identity\Models\User;
@@ -19,6 +18,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -28,7 +28,7 @@ use Livewire\Component;
  * platform.sites.view (super_admin passes via isSuperAdmin), re-checked on every later request
  * (livewire/update skips the route middleware).
  *
- * The status group, search, the type and plan filters and the page cursor live in the URL; the shown
+ * The status group, search, the type, plan and domain filters and the page cursor live in the URL; the shown
  * columns and the page size are the member's own (users.preferences.lists."platform.sites", each key
  * written on its own).
  */
@@ -61,6 +61,14 @@ final class Index extends Component
     /** @var list<string> plan keys */
     #[Url(as: 'plan', except: [])]
     public array $plans = [];
+
+    /** @var list<string> SiteDirectory::DOMAIN_STATES keys */
+    #[Url(as: 'domain', except: [])]
+    public array $domains = [];
+
+    /** The list's order (SiteDirectory::SORTS, board «Sắp xếp»); anything else reads as the default. */
+    #[Url(except: SiteDirectory::SORT_NEW)]
+    public string $sort = SiteDirectory::SORT_NEW;
 
     #[Url(except: '')]
     public string $after = '';
@@ -98,7 +106,7 @@ final class Index extends Component
     {
         $name = Str::before($property, '.');
         $this->clean();
-        if (in_array($name, ['search', 'tab', 'types', 'plans', 'per'], true)) {
+        if (in_array($name, ['search', 'tab', 'types', 'plans', 'domains', 'per', 'sort'], true)) {
             $this->after = $this->before = '';
         }
         if ($name === 'per') {
@@ -107,6 +115,13 @@ final class Index extends Component
         if ($name === 'cols') {
             UserPreferences::set($this->member(), ['lists', self::PREFS, 'cols'], $this->cols);
         }
+    }
+
+    /** «Sắp xếp»: the list's order; the page goes back to the first. */
+    public function setSort(string $key): void
+    {
+        $this->sort = in_array($key, SiteDirectory::SORTS, true) ? $key : SiteDirectory::SORT_NEW;
+        $this->after = $this->before = '';
     }
 
     public function older(string $ulid): void
@@ -128,6 +143,7 @@ final class Index extends Component
         $this->tab = 'all';
         $this->types = [];
         $this->plans = [];
+        $this->domains = [];
         $this->after = $this->before = '';
     }
 
@@ -143,6 +159,12 @@ final class Index extends Component
         $this->after = $this->before = '';
     }
 
+    public function clearDomains(): void
+    {
+        $this->domains = [];
+        $this->after = $this->before = '';
+    }
+
     public function removeType(string $key): void
     {
         $this->types = array_values(array_diff($this->types, [$key]));
@@ -155,10 +177,26 @@ final class Index extends Component
         $this->after = $this->before = '';
     }
 
+    public function removeDomain(string $key): void
+    {
+        $this->domains = array_values(array_diff($this->domains, [$key]));
+        $this->after = $this->before = '';
+    }
+
     public function clearSearch(): void
     {
         $this->search = '';
         $this->after = $this->before = '';
+    }
+
+    /**
+     * «Mở lại» changed a website, or found it changed (ReopenDialog): the render reads the list again. A row
+     * that left the group shown took the focus with it: it goes to the list.
+     */
+    #[On(ReopenDialog::CHANGED)]
+    public function siteChanged(): void
+    {
+        $this->js("if (! document.activeElement || document.activeElement === document.body) document.getElementById('sites-list')?.focus()");
     }
 
     public function render(): View
@@ -194,7 +232,7 @@ final class Index extends Component
                 $typeIds = array_values(array_map(fn (mixed $id): int => Cast::int($id), $types->whereIn('key', $this->types)->pluck('id')->all()));
                 $status = $this->tab === 'all' ? '' : $this->tab;
 
-                $page = $directory->page($this->search, $status, $typeIds, $planIds, $this->per, $this->after, $this->before);
+                $page = $directory->page($this->search, $status, $typeIds, $planIds, $this->per, $this->after, $this->before, $this->domains, $this->sort);
 
                 return [
                     'rows' => $page['rows'],
@@ -223,8 +261,8 @@ final class Index extends Component
             'canImpersonate' => $permissions->canImpersonate($member),
             'roleStrip' => $permissions->roleStrip($member),
             // «Tạo website»: locked with the reason for a member who may only look (the board's manageWhy)
-            'createLock' => $permissions->canManage($member) ? null
-                : Cast::string(__('admin.psites.wz_locked_why', ['role' => app(CustomerPermissions::class)->groupName($member)])),
+            // and so is «Mở lại» on a paused website
+            'createLock' => $permissions->manageLock($member),
         ]);
         $view->title(__('admin.platform_sites'));
 
@@ -246,8 +284,10 @@ final class Index extends Component
         $this->search = mb_substr($this->search, 0, SiteDirectory::SEARCH_MAX);
         $this->types = self::keys($this->types);
         $this->plans = self::keys($this->plans);
+        $this->domains = self::known($this->domains, SiteDirectory::DOMAIN_STATES);
         $this->per = in_array($this->per, SiteDirectory::PER_PAGE, true) ? $this->per : 20;
         $this->cols = self::known($this->cols, self::COLS);
+        $this->sort = in_array($this->sort, SiteDirectory::SORTS, true) ? $this->sort : SiteDirectory::SORT_NEW;
         $this->after = self::ulidOr($this->after);
         $this->before = self::ulidOr($this->before);
     }

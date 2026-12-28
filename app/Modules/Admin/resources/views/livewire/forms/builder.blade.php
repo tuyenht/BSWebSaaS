@@ -8,6 +8,11 @@
     $mailText = fn (array $emails): ?string => $emails === [] ? null
         : (count($emails) > 1 ? __('form_builder.mail_more', ['first' => $emails[0], 'n' => count($emails) - 1]) : $emails[0]);
 
+    $sorts = [];
+    foreach (\App\Modules\Admin\Livewire\Forms\FormList::SORTS as $key) {
+        $sorts[] = ['key' => $key, 'label' => __('form_builder.sort_'.$key)];
+    }
+
     $groups = [];
     foreach (\App\Modules\Admin\Livewire\Forms\FormList::TABS as $key) {
         $groups[] = ['key' => $key, 'label' => __('form_builder.tab_'.$key), 'count' => $tabCounts[$key] ?? 0];
@@ -62,13 +67,15 @@
             <x-bs-admin::group-row :groups="$groups" :active="$tab" model="tab" :label="__('form_builder.groups_label')" data-guide="tabs" />
 
             <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3">
-                <div class="min-w-0 flex-[1_1_12rem] text-body">
+                <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:flex-none min-[900px]:basis-[260px]">
                     <x-bs-admin::search id="forms-search" :label="__('form_builder.search_label')" :placeholder="__('form_builder.search_placeholder')"
                         maxlength="100" wire:model.live.debounce.300ms="search" data-guide="search" />
                 </div>
-                <x-bs-admin::filter-panel opens="dropdown" look="outline" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel opens="dropdown" look="outline" class="shrink-0 flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
                     :active="count($has)" :active-narrow="count($has) + ($tab !== 'all' ? 1 : 0)"
                     :results="__('form_builder.filter_see', ['n' => $num($matched)])" clear="clearFilters" />
+                <x-bs-admin::sort-menu :options="$sorts" :active="$sort" :lit="$sort !== 'old'" set="setSort"
+                    class="min-[900px]:ms-auto max-[599.98px]:[&>button]:w-control max-[599.98px]:[&>button]:px-0 max-[599.98px]:[&_[data-sort-text]]:hidden" />
             </div>
 
             <x-bs-admin::filter-status class="-mx-3 -mt-1 mb-2 min-[600px]:mx-1 min-[900px]:hidden" :group="$groupLabel"
@@ -78,7 +85,7 @@
             @endif
 
             <div class="min-w-0 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
-                <x-bs-admin::list kind="facts" card-acts data-cols="forms" :label="__('form_builder.list_label')" busy="search,tab,has,clearFilters,clearSearch,removeHas">
+                <x-bs-admin::list kind="facts" card-acts data-cols="forms" :label="__('form_builder.list_label')" busy="search,tab,has,setSort,clearFilters,clearSearch,removeHas">
                     @if ($rows !== [])
                         <x-bs-admin::list.head>
                             <x-bs-admin::list.cell head col="main">{{ __('form_builder.col_name') }}</x-bs-admin::list.cell>
@@ -151,13 +158,7 @@
                                             <x-bs-admin::list.menu-item icon="ri-layout-masonry" :href="$href" wire:navigate>{{ __('form_builder.place_on_page') }}</x-bs-admin::list.menu-item>
                                         @endif
                                         @unless ($row['system'])
-                                            <x-bs-admin::list.menu-sep />
-                                            @if ($support)
-                                                {{-- support staff never delete a form, and the visitors' leads with it, on a member's behalf: the item stays, with why --}}
-                                                <x-bs-admin::list.menu-item icon="ri-delete-bin-6" danger :why="__('admin.support.locked')">{{ __('form_builder.delete') }}</x-bs-admin::list.menu-item>
-                                            @else
-                                                <x-bs-admin::list.menu-item icon="ri-delete-bin-6" danger wire:click="askDelete({{ Js::from($row['ulid']) }})">{{ __('form_builder.delete') }}</x-bs-admin::list.menu-item>
-                                            @endif
+                                            @include('admin::livewire.forms.partials.delete-item', ['ulid' => $row['ulid']])
                                         @endunless
                                     </x-slot:menu>
                                 </x-bs-admin::list.actions>
@@ -206,34 +207,7 @@
         </x-slot:footer>
     </x-bs-admin::modal>
 
-    {{-- «Xóa»: no Trash, so the question names the leads that go too and offers «Tắt biểu mẫu» while the form is on and has leads --}}
-    @php
-        $del = $deleting;
-        $delLeads = $del === null ? 0 : $del['leads'];
-        $delPhrase = $delLeads > $cap ? __('form_builder.leads_over', ['n' => $num($cap)]) : trans_choice('form_builder.leads_n', $delLeads, ['n' => $num($delLeads)]);
-        $delName = $del['name'] ?? '';
-        $delAlt = $del !== null && $delLeads > 0 && $del['active'];
-    @endphp
-    <x-bs-admin::confirm-dialog model="confirmOpen" danger icon="ri-delete-bin-6" ok-icon="ri-delete-bin-6"
-        :title="$delLeads > 0 ? __('form_builder.del_title_leads', ['name' => $delName, 'leads' => $delPhrase]) : __('form_builder.del_title', ['name' => $delName])"
-        :ok="$delLeads > 0 ? __('form_builder.del_ok_leads', ['leads' => $delPhrase]) : __('form_builder.del_ok')"
-        confirm="confirmDelete" cancel="cancelDelete">
-        @if ($del !== null)
-            <p class="m-0 [overflow-wrap:anywhere]">{{ $delLeads > 0 ? __('form_builder.del_text_leads', ['leads' => $delPhrase]) : __('form_builder.del_text') }}</p>
-            @if ($delAlt)
-                <x-bs-admin::alert color="info" role="note" class="mt-1">
-                    <b class="font-semibold">{{ __('form_builder.del_suggest_q') }}</b> {{ __('form_builder.del_suggest', ['leads' => $delPhrase]) }}
-                </x-bs-admin::alert>
-            @endif
-        @endif
-        @if ($delAlt)
-            <x-slot:alt>
-                <x-bs-admin::button variant="outline" color="secondary" wire:click="switchOffInstead">
-                    <x-bs-admin::icon name="ri-pause-circle" class="size-ic" /> {{ __('form_builder.del_off') }}
-                </x-bs-admin::button>
-            </x-slot:alt>
-        @endif
-    </x-bs-admin::confirm-dialog>
+    @include('admin::livewire.forms.partials.delete-dialog')
 
     <x-bs-admin::toast :message="$toastMsg" :tone="$toastTone" :seq="$toastSeq" dismiss="closeToast" :undo="$undoOp !== null ? 'undoLast' : null" />
 </div>

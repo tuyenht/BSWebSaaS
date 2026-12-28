@@ -4,8 +4,25 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai;
 
+use App\Modules\Shared\Ai\Editing\CheckRequest;
+use App\Modules\Shared\Ai\Editing\EditedPassage;
+use App\Modules\Shared\Ai\Editing\EditedText;
+use App\Modules\Shared\Ai\Editing\EditRequest;
+use App\Modules\Shared\Ai\Editing\TextEditorException;
+use App\Modules\Shared\Ai\Editing\TextVerdict;
+use App\Modules\Shared\Ai\Writing\PostBrief;
+use App\Modules\Shared\Ai\Writing\PostOutline;
+use App\Modules\Shared\Ai\Writing\PostWriterException;
+use App\Modules\Shared\Ai\Writing\VoiceManner;
+use App\Modules\Shared\Ai\Writing\WrittenFinish;
+use App\Modules\Shared\Ai\Writing\WrittenOutline;
+use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Contracts\AiUsageBook;
+use App\Modules\Shared\Contracts\PostWriter;
+use App\Modules\Shared\Contracts\SeoSuggester;
+use App\Modules\Shared\Contracts\TextEditor;
 use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Contracts\VoiceLearner;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\QueryException;
@@ -20,8 +37,9 @@ use Throwable;
  * The one road every AI call of a website takes (docs/notes/ai-platform.md §2.3, phase P0): which jobs
  * are on, how many parts of one website and of the whole platform may call at once, the units a
  * running part holds against the website's book, the pause after repeated failures, and the call
- * itself. P0 wraps the translation path that already exists: the provider and model still come from
- * `.env` (config/bs-ai.php, `Shared\Contracts\TextTranslator`); P1 moves them to the console's tables
+ * itself. P0 wraps the translation path that already exists and the suggestion of a Google title and
+ * description: the provider and model still come from `.env` (config/bs-ai.php,
+ * `Shared\Contracts\TextTranslator`, `Shared\Contracts\SeoSuggester`); P1 moves them to the console's tables
  * behind this same class.
  *
  * The caller (a module, e.g. Admin's EntryAiTranslation) names the website for the slots: Shared
@@ -30,8 +48,8 @@ use Throwable;
  *
  *  - Parts at once (acquire()): one job split in parts (one per target language) runs its parts in
  *    separate requests, at most `bs-ai.<job>.concurrent` per website and `bs-ai.<job>.platform`
- *    across the platform (cache locks, held at most budget + 15 s). One website never takes every
- *    slot of the platform: while the platform has more than one, a website gets one fewer at most. Each part holds an Octane worker
+ *    across the platform (cache locks, held at most lockSeconds(): budget + timeout + 25 s). One
+ *    website never takes every slot of the platform: while the platform has more than one, a website gets one fewer at most. Each part holds an Octane worker
  *    for up to `budget` seconds, so a busy moment is refused in plain words by the caller, as is a
  *    moment the cache store is down; a store whose locks are not shared by every worker (database,
  *    file, a failover chain…) refuses every call and is reported.
@@ -53,6 +71,20 @@ use Throwable;
  *    prices (`bs-ai.prices`, micro-USD per million tokens, each kind of token at its own price, rounded
  *    up), on every attempt it records — charged, failed or skipped. The customer's units never depend
  *    on how many calls it took nor on the tokens: they are the words.
+ *  - An edit of a text (editText(), AiTask::Rewrite): what its caller does.
+ *    1. Refuse a request whose fault() is not null. acquire() a slot, reserve() editWords($request) for it,
+ *       begin() it, then editText() with no database transaction open. A check (checkText(), AiTask::Check) is
+ *       the same with 0 words.
+ *    2. In ONE transaction: lock the row the texts belong to; go on only while it still waits for this run; keep
+ *       of the texts those whose passage has not changed since it was read; settle() `ok` with editCharge() of
+ *       exactly the texts kept (0 when none is); store those texts, and no other, with the words charged. When
+ *       settle() answers null the hold ran out: store nothing.
+ *    3. When that transaction was rolled back: AiSlot::unsettled(). Then, as after a TextEditorException, a run
+ *       that is gone or a hold that ran out: settle() `failed` or `skipped` with 0 words in a transaction of its
+ *       own, so the provider's cost is recorded and the customer pays nothing; and failed(), but not after an
+ *       exception whose failure made no call (TextEditorFailure::reachedAi()): it says nothing of the AI, and
+ *       five of them would pause the website.
+ *    4. release() the slot whatever happened, after the commit.
  *
  * Holds no state (a slot carries the locks and the hold of one part). The cache keeps only the slots'
  * locks and the failure pause, never a unit of the book.
@@ -72,19 +104,39 @@ final readonly class AiGateway
 
     /**
      * Seconds a hold outlives the slot's locks: the settle needs at least 60 s of its hold left (so its
-     * request commits before the hold could stop counting), and the AI call ends within `budget`.
+     * request commits before the hold could stop counting), and the AI call ends within lockSeconds().
      */
     private const int HOLD_MARGIN = 120;
+
+    /**
+     * The longest laravel/ai waits before it sends a call again: a 429 or overloaded answer is retried
+     * once after its Retry-After, used only when it is at most 10 s
+     * (vendor/laravel/ai/src/Gateway/Concerns/HandlesFailoverErrors.php:28-33 retry(2, …) and :106).
+     */
+    private const int PROVIDER_RETRY_WAIT = 10;
+
+    /** Seconds the slot's locks outlast the AI calls, for the work around them (reading, settling). */
+    private const int LOCK_MARGIN = 15;
 
     /** SQLSTATEs of a hold that waited too long for another part's (lock_timeout, statement_timeout). */
     private const array BUSY_STATES = ['55P03', '57014'];
 
-    public function __construct(private TextTranslator $translator, private AiUsageBook $book) {}
+    public function __construct(private TextTranslator $translator, private AiUsageBook $book, private SeoSuggester $suggester, private PostWriter $writer, private TextEditor $editor, private VoiceLearner $learner) {}
 
-    /** Whether the job can run on this system (P0: translation, while its provider has a key). */
+    /**
+     * Whether the job can run on this system (P0: translation and the Google title and description, while
+     * their provider has a key; writing a post, editing a text, checking one and learning a manner of writing, while each is switched on as well).
+     */
     public static function enabled(AiTask $task): bool
     {
-        return $task === AiTask::Translate && AnthropicTextTranslator::configured();
+        return match ($task) {
+            AiTask::Translate => AnthropicTextTranslator::configured(),
+            AiTask::SeoPair => AnthropicSeoSuggester::configured(),
+            AiTask::WritePost => AnthropicPostWriter::configured(),
+            AiTask::Rewrite, AiTask::Check => AnthropicTextEditor::configured($task),
+            AiTask::LearnVoice => AnthropicVoiceLearner::configured(),
+            default => false,
+        };
     }
 
     /**
@@ -111,10 +163,20 @@ final readonly class AiGateway
         return min(self::perSite($task), self::platform($task));
     }
 
-    /** How long a slot's locks and hold last when the part never lets them go. */
-    private static function lockSeconds(AiTask $task): int
+    /**
+     * How long a slot's locks last when the part never lets them go: longer than the part's calls can
+     * run. A call starts only while `budget` lasts and stops after `timeout`, but laravel/ai sends a 429
+     * or overloaded call once more after waiting up to PROVIDER_RETRY_WAIT, with the same `timeout`; so
+     * the last call may end `budget` + PROVIDER_RETRY_WAIT + `timeout` after the start, and LOCK_MARGIN
+     * more covers the rest of the part. A lock that ran out while a call still runs would let one more
+     * part past the platform's limit.
+     */
+    public static function lockSeconds(AiTask $task): int
     {
-        return max(1, Cast::int(config("bs-ai.{$task->value}.budget"), 25)) + 15;
+        $budget = max(1, Cast::int(config("bs-ai.{$task->value}.budget"), 25));
+        $timeout = max(1, Cast::int(config("bs-ai.{$task->value}.timeout"), 20));
+
+        return $budget + $timeout + self::PROVIDER_RETRY_WAIT + self::LOCK_MARGIN;
     }
 
     /** How long a part's hold on the book lasts when the part never settles nor lets it go (a dead worker). */
@@ -192,14 +254,20 @@ final readonly class AiGateway
 
     /**
      * Hold $units of the job's book for the part in $slot, when what the subscription used and what
-     * its running parts hold leave room for them within $limit: true when held, false when they do
-     * not fit (nothing held), null when the book cannot say (refused as busy by the caller).
+     * its running parts hold leave room for them within $limit. Anything but AiReserve::Held held
+     * nothing and says why (Full, Expiring, or Busy when the book cannot say); the caller refuses.
+     * A part that is free of charge ($units 0) holds nothing and is recorded by settle() as any other, for a job
+     * that may be free (AiTask::mayBeFree()); the book refuses 0 units of any other.
+     * $userId: the person a queued part runs for (null: whoever is signed in).
      */
-    public function reserve(AiSlot $slot, int $units, int $limit): ?bool
+    public function reserve(AiSlot $slot, int $units, int $limit, ?int $userId = null): AiReserve
     {
         try {
-            $hold = new AiHold((string) Str::ulid(), $slot->task, $units, $limit, $this->book->period(), self::holdSeconds($slot->task), $slot->siteId);
-            $left = $this->book->hold($hold);
+            $hold = new AiHold((string) Str::ulid(), $slot->task, $units, $limit, $this->book->period(), self::holdSeconds($slot->task), $slot->siteId, $userId);
+            $free = $units === 0 && $slot->task->mayBeFree();
+            if (! $free && $this->book->hold($hold) === null) {
+                return $this->book->refusedByExpiry($hold) ? AiReserve::Expiring : AiReserve::Full;
+            }
         } catch (QueryException $e) {
             // waiting for another part's hold too long is «busy»; any other database error is the
             // caller's, never an answer of «busy»
@@ -208,18 +276,15 @@ final readonly class AiGateway
             }
             report($e);
 
-            return null;
+            return AiReserve::Busy;
         } catch (Throwable $e) {
             report($e);
 
-            return null;
-        }
-        if ($left === null) {
-            return false;
+            return AiReserve::Busy;
         }
         $slot->held($hold);
 
-        return true;
+        return AiReserve::Held;
     }
 
     /**
@@ -234,6 +299,9 @@ final readonly class AiGateway
         $hold = $slot->hold();
         if ($hold === null) {
             throw new LogicException('An AI part is settled only after its units were held.');
+        }
+        if ($units > $hold->units) {
+            throw new LogicException('An AI part is charged no more than it held.');
         }
         $input = $slot->usage->inputTokens();
         $output = $slot->usage->outputTokens();
@@ -266,6 +334,138 @@ final readonly class AiGateway
     }
 
     /**
+     * A Google title and description for $source in $language (AiTask::SeoPair) with the configured
+     * provider and model; null when no accepted pair came back (Shared\Contracts\SeoSuggester). Every
+     * provider call is added to the running part's usage.
+     */
+    public function suggestSeo(SeoSource $source, string $language, AiSlot $slot): ?SeoPair
+    {
+        return $this->suggester->suggest($source, $language, $slot->usage);
+    }
+
+    /**
+     * The outline of a post (AiTask::WritePost, Shared\Contracts\PostWriter). A post takes many steps; a
+     * slot's locks and hold last for one (lockSeconds), so each step has a slot of its own. Every
+     * provider call is added to the slot's usage, also when the step throws.
+     *
+     * @throws PostWriterException
+     */
+    public function writeOutline(PostBrief $brief, AiSlot $slot): WrittenOutline
+    {
+        return $this->writer->outline($brief, $slot->usage);
+    }
+
+    /**
+     * One row of a post's outline, written; $digest and $replaced as PostWriter::section takes them.
+     *
+     * @throws PostWriterException
+     */
+    public function writeSection(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious, AiSlot $slot, string $digest = '', string $replaced = ''): WrittenSection
+    {
+        return $this->writer->section($brief, $outline, $index, $endOfPrevious, $digest, $replaced, $slot->usage);
+    }
+
+    /**
+     * The titles and the excerpt of a written post.
+     *
+     * @throws PostWriterException
+     */
+    public function finishPost(PostBrief $brief, PostOutline $outline, string $digest, AiSlot $slot): WrittenFinish
+    {
+        return $this->writer->finish($brief, $outline, $digest, $slot->usage);
+    }
+
+    /**
+     * Passages of a text edited (AiTask::Rewrite, Shared\Contracts\TextEditor); the class comment says what the
+     * caller does around it. Every provider call is added to the slot's usage, also when it throws.
+     *
+     * @throws TextEditorException
+     */
+    public function editText(EditRequest $request, AiSlot $slot): EditedText
+    {
+        self::slotOf(AiTask::Rewrite, $slot);
+
+        return $this->editor->edit($request, $slot->usage);
+    }
+
+    /**
+     * The one question a text's quality check asks a model (AiTask::Check). It is free: held and settled with 0
+     * words, its cost recorded all the same.
+     *
+     * @throws TextEditorException
+     */
+    public function checkText(CheckRequest $request, AiSlot $slot): TextVerdict
+    {
+        self::slotOf(AiTask::Check, $slot);
+
+        return $this->editor->check($request, $slot->usage);
+    }
+
+    /**
+     * How the website's posts are written (AiTask::LearnVoice, Shared\Contracts\VoiceLearner): choices of the closed
+     * list, never none. Free as checkText() is.
+     *
+     * @param  list<string>  $texts  the beginning of each post, plain text
+     * @return non-empty-list<VoiceManner>
+     *
+     * @throws PostWriterException
+     */
+    public function learnVoice(array $texts, string $language, AiSlot $slot): array
+    {
+        self::slotOf(AiTask::LearnVoice, $slot);
+
+        return $this->learner->learn($texts, $language, $slot->usage);
+    }
+
+    /** The most AI words an edit may cost, held before its call. */
+    public static function editWords(EditRequest $request): int
+    {
+        return $request->most() * self::wordsPerWord();
+    }
+
+    /**
+     * What an edit costs in AI words: the words of the texts that are used, each `bs-ai.rewrite.words_per_word`
+     * times, never more than the slot holds. A passage left as it was, or whose text is not used, costs nothing.
+     *
+     * @param  list<EditedPassage>  $used
+     */
+    public static function editCharge(AiSlot $slot, array $used): int
+    {
+        $hold = $slot->hold();
+
+        return $hold === null ? 0 : min($hold->units, self::wordsOf($used) * self::wordsPerWord());
+    }
+
+    /**
+     * editCharge() for a request nothing was held for, as if editWords() of it had been: `ai:eval`.
+     *
+     * @param  list<EditedPassage>  $used
+     */
+    public static function editCost(EditRequest $request, array $used): int
+    {
+        return min(self::editWords($request), self::wordsOf($used) * self::wordsPerWord());
+    }
+
+    /** @param  list<EditedPassage>  $used */
+    private static function wordsOf(array $used): int
+    {
+        return AiWords::count(array_map(static fn (EditedPassage $passage): string => $passage->text, $used));
+    }
+
+    private static function wordsPerWord(): int
+    {
+        return max(1, Cast::int(config('bs-ai.rewrite.words_per_word'), 6));
+    }
+
+    /** A call on another job's slot would be priced at that job's model and counted in its slots. */
+    private static function slotOf(AiTask $task, AiSlot $slot): void
+    {
+        if ($slot->task !== $task) {
+            throw new LogicException("This call needs a slot of the job {$task->value}, not {$slot->task->value}.");
+        }
+    }
+
+    /**
      * The cost in micro-USD of the job's tokens at its model's list prices (config
      * `bs-ai.prices.<model>`, micro-USD per million tokens), rounded up once so a cost is never
      * understated; 0 when the model has no price (reported, so the gap is seen).
@@ -280,6 +480,12 @@ final readonly class AiGateway
      */
     public static function costMicroUsd(AiTask $task, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0): int
     {
+        return self::modelCostMicroUsd(Cast::string(config("bs-ai.{$task->value}.model")), $input, $output, $cacheRead, $cacheWrite);
+    }
+
+    /** costMicroUsd() for a model by name: `ai:eval` compares models no job is set to. */
+    public static function modelCostMicroUsd(string $model, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0): int
+    {
         $input = max(0, $input);
         $output = max(0, $output);
         $cacheRead = max(0, $cacheRead);
@@ -287,7 +493,6 @@ final readonly class AiGateway
         if ($input === 0 && $output === 0 && $cacheRead === 0 && $cacheWrite === 0) {
             return 0;
         }
-        $model = Cast::string(config("bs-ai.{$task->value}.model"));
         $price = config('bs-ai.prices.'.$model);
         if (! is_array($price)) {
             report(new RuntimeException("AI model {$model} has no list price (bs-ai.prices): its cost is recorded as 0."));

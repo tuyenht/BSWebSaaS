@@ -260,7 +260,7 @@ it('records who saved a setting, and the stamp names the newest save of a sectio
 
     // The rows a page already loaded: one users lookup, nothing else.
     $rows = app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'general')->get());
-    $queries = countQueries(fn () => app(SettingsStamp::class)->of($rows));
+    $queries = app(Tenancy::class)->enter(1, fn (): int => countQueries(fn () => app(SettingsStamp::class)->of($rows)));
     expect($queries)->toBe(1);
 
     // A save with no one signed in (a command) leaves no name.

@@ -87,9 +87,9 @@
                                     <span id="video-autoplay-h" class="text-[calc(0.75rem+var(--user-text-boost))] leading-[1.45] text-text-muted">{!! str_replace(':muted', '<b>'.e(__('catalog.video_autoplay_muted')).'</b>', e(__('catalog.video_autoplay_hint', ['muted' => ':muted']))) !!}</span>
                                 @endif
                             </span>
-                            <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $on ? 'true' : 'false' }}" aria-labelledby="video-{{ $local }}-l"@if ($local === 'autoplay') aria-describedby="video-autoplay-h"@endif
-                                    x-bind:aria-checked="{{ $local }} ? 'true' : 'false'"
-                                    x-on:click="{{ $local }} = ! {{ $local }}; $wire.$set('{{ $prop }}', {{ $local }}, false)"></button>
+                            <x-bs-admin::switch :checked="$on" aria-labelledby="video-{{ $local }}-l" :aria-describedby="$local === 'autoplay' ? 'video-autoplay-h' : null"
+                                x-bind:aria-checked="{{ $local }} ? 'true' : 'false'"
+                                x-on:click="{{ $local }} = ! {{ $local }}; $wire.$set('{{ $prop }}', {{ $local }}, false)" />
                         </div>
                     @endforeach
                 </div>
@@ -104,6 +104,14 @@
                         @endforeach
                     </div>
                 </div>
+                {{-- a choice the dialog does not offer (only a tampered request sends one): named in the same warning tone --}}
+                @foreach (['videoRatio', 'videoAutoplay', 'videoLoop', 'videoControls'] as $optionField)
+                    @error($optionField)
+                        <p role="alert" class="m-0 flex items-center gap-1.5 text-caption text-warning-text">
+                            <x-bs-admin::icon name="ri-error-warning" class="size-[1em] shrink-0" />{{ $message }}
+                        </p>
+                    @enderror
+                @endforeach
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5 border-t border-border bg-surface-muted px-[18px] py-[13px]">

@@ -63,6 +63,10 @@ document.addEventListener('alpine:init', () => {
             msg: '',
             msgBad: false,
             msgUndo: false,
+            // named here, so it is this part's own: a name nothing declares is written on the page's outermost x-data
+            msgTimer: null,
+            msgLeft: 0,
+            msgStart: 0,
             busy: false,
             dragK: null,
 

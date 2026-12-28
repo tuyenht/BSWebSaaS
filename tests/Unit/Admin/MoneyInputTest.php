@@ -29,7 +29,9 @@ it('says an amount over the catalog\'s bound is too large', function (): void {
         ->and(MoneyInput::problem('1.000.000.000.001'))->toBe('max')
         ->and(MoneyInput::problem('99999999999999999999'))->toBe('max')
         ->and(MoneyInput::parse('99999999999999999999'))->toBeNull()
-        ->and(MoneyInput::problem('2.147.483.648', MoneyInput::MAX_COUNT))->toBe('max');
+        // a count becomes a feature's limit, so it stops where a limit does
+        ->and(MoneyInput::problem('999.999.999', MoneyInput::MAX_COUNT))->toBeNull()
+        ->and(MoneyInput::problem('1.000.000.000', MoneyInput::MAX_COUNT))->toBe('max');
 });
 
 it('treats an empty field as no amount and no error', function (): void {

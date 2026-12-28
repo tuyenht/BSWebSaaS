@@ -133,6 +133,14 @@ it('marks the matched words in bold out of escaped text only, never the author�
         ->toContain('<b>khuôn</b>');
 });
 
+it('shows the whole of a summary that holds a sign smaller than', function (): void {
+    spSite(1);
+    app(Tenancy::class)->enter(1, fn () => spPost('Khuôn mẫu', 'Dung sai <5 mm cho mọi chi tiết', [], 'khuon-y'));
+
+    expect($this->get('http://a.test/tim-kiem?q=khuon')->assertOk()->getContent())
+        ->toContain('Dung sai &lt;5 mm cho mọi chi tiết');
+});
+
 it('continues a group with “Xem thêm”, a plain link to its next rows by a cursor, no page numbers', function (): void {
     spSite(1);
     app(Tenancy::class)->enter(1, function (): void {

@@ -8,6 +8,8 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Forms\Jobs\DeleteLargeForm;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\LeadBytes;
+use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Shared\Support\Cast;
@@ -15,7 +17,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
 /**
- * «Xóa» on the «Biểu mẫu» list: the form goes for good, with its fields and every lead it took
+ * «Xóa» on the «Biểu mẫu» list and in the form's editor: the form goes for good, with its fields and every lead it took
  * (ON DELETE CASCADE, served by the form_id index), and the bell's «new lead» notices of those
  * leads, which carry the visitor's name or phone. Forms have no Trash, and leads are personal data,
  * so nothing of them is kept here (mails already sent stay in the inboxes they went to); the dialog
@@ -39,8 +41,8 @@ final class DeleteForm
 {
     /**
      * @param  int|null  $atMost  the leads the member was shown; null: any number
-     * @return array{deleted: bool, leads: int, later: bool}|null null: the form is gone; leads: spam left out (what the list
-     *                                                            shows; for a delete in batches, the count the member was shown);
+     * @return array{deleted: bool, leads: int, later: bool}|null null: the form is gone; leads: spam left out, held ones in (as the
+     *                                                            delete question counts; in batches, the count the member was shown);
      *                                                            later: its leads are being deleted in batches off the request
      *
      * @throws AuthorizationException for the system contact form, or during a support session
@@ -64,7 +66,7 @@ final class DeleteForm
 
             $counts = (array) FormSubmission::query()->where('form_id', $locked->id)
                 ->toBase()
-                ->selectRaw("count(*) filter (where status <> 'spam') as leads, count(*) filter (where status = 'spam') as spam")
+                ->selectRaw("count(*) filter (where status <> 'spam' or is_held) as leads, count(*) filter (where status = 'spam' and not is_held) as spam")
                 ->first();
             $leads = Cast::int($counts['leads'] ?? 0);
             $spam = Cast::int($counts['spam'] ?? 0);
@@ -78,6 +80,8 @@ final class DeleteForm
                 ->whereIn(DB::raw("data->>'submission'"), FormSubmission::query()->where('form_id', $locked->id)->select('ulid'))
                 ->delete();
 
+            app(LeadCounts::class)->removingForm($locked->id);
+            app(LeadBytes::class)->removingForm($locked->id);
             $locked->delete();
 
             Audit::recordOrFail('forms.form.deleted', [
@@ -109,7 +113,7 @@ final class DeleteForm
     {
         if ($atMost !== null) {
             $leads = Cast::int(DB::scalar(
-                "select count(*) from (select 1 from form_submissions where site_id = ? and form_id = ? and status <> 'spam' limit ?) x",
+                "select count(*) from (select 1 from form_submissions where site_id = ? and form_id = ? and (status <> 'spam' or is_held) limit ?) x",
                 [$locked->site_id, $locked->id, $atMost + 1],
             ));
             if ($leads > $atMost) {

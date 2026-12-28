@@ -34,7 +34,7 @@ final readonly class UnpublishExpiredProduct
     /** @return bool whether this call took the product down */
     public function handle(Product $product): bool
     {
-        $this->authorizeCatalog('update', $product);
+        $this->authorizeCatalog('update', $product, byPlan: false);   // the end time was set while the plan had products
 
         return $this->dates->during(DateChangeAudit::VIA_SCHEDULER, fn (): bool => DB::transaction(
             fn (): bool => $this->publicCounts->track('product_taxonomies', [$product->id], fn (): bool => $this->unpublishLocked($product)),

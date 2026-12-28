@@ -597,7 +597,8 @@ it('reads every file a load writes in one locked query, whatever the number of i
         }
         $frames = array_values(array_filter(
             array_map(fn (array $frame): string => (string) ($frame['file'] ?? ''), debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS)),
-            fn (string $file): bool => str_contains($file, '/app/Modules/'),
+            // the connection class every statement passes is not who asked
+            fn (string $file): bool => str_contains($file, '/app/Modules/') && ! str_contains($file, '/Tenancy/Database/'),
         ));
         $writer = $frames !== [] && in_array(basename($frames[0]), ['Applier.php', 'EntryCover.php'], true);
         if ($writer && array_filter($frames, fn (string $file): bool => str_ends_with($file, '/ContentPack/Applier.php')) !== []) {

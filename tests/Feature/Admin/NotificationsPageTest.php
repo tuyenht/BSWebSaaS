@@ -325,7 +325,8 @@ it('reads the page in the same number of queries for 10 or 200 notices', functio
 
     // A fixed ceiling: one page of rows, the 'Tải thêm' probe and every tab's capped count in one
     // statement, plus the shell and the top bar's bell.
-    expect($many)->toBe($few)->and($few)->toBe(10);
+    // +1: the payment band under the top bar looks for the website's newest order of a plan.
+    expect($many)->toBe($few)->and($few)->toBe(12); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('links the bell\'s foot to the page on a website and in the platform console', function (): void {
@@ -343,7 +344,7 @@ it('links the bell\'s foot to the page on a website and in the platform console'
         ->assertSee('href="'.route('platform.notifications').'"', false);
 });
 
-it('shows the platform console\'s page empty, with nothing read from a store', function (): void {
+it('shows the platform console\'s page empty to staff with no notices', function (): void {
     $host = (string) config('tenancy.platform_host');
     $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));

@@ -52,7 +52,7 @@ it('offers one choice as radios and several as checkboxes, bound live with their
         ->and($html)->toContain('wire:model.live="status"')
         ->and($html)->toContain('wire:model.live="kinds"')
         ->and($html)->toContain('1.234')
-        ->and($html)->toContain('<legend')
+        ->and($html)->toContain('role="group" aria-labelledby=')
         ->and($html)->toContain('Loại tệp');
 });
 

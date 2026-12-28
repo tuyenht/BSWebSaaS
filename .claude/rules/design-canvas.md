@@ -27,3 +27,5 @@ Before **every** publish, for **each** file sent (a board, shared CSS or JS, `ca
 If a rewrite of the same file is needed by two sessions, the second one starts from a fresh read after the first one's publish; tell the other session which files you are editing before you start.
 
 Restoring a lost version follows the same steps: build the merge from the canvas's current bytes and the lost text, never send the old file back whole. Keep the bytes you replace in `plans/design-canvas/history/` first.
+
+Measuring: run probes after the text size and `data-fs` are applied, and re-measure after a delay and a resize before trusting a number. Before relaying a helper's fix verdict, check that every after-result is newer than the last edit of the files it measures. Before citing a rule line as proof, read its enclosing media block.

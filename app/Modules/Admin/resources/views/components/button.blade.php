@@ -98,6 +98,12 @@
         default => $solid[$color] ?? $solid['primary'],
     };
 
+    // drawn off, it does not light up under the mouse as a button that works; a solid one keeps its class, which
+    // the off look cancels, as the browser may turn it on later without drawing it again
+    if ($variant !== 'solid' && $attributes->get('aria-disabled') === 'true') {
+        $tone = trim((string) preg_replace('/(?<!\S)hover:\S+\s*/', '', $tone));
+    }
+
     $classes = trim($base.' '.($sizes[$size] ?? $sizes['md']).' '.$tone);
 @endphp
 @php

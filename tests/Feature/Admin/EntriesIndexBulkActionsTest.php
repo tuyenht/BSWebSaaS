@@ -334,7 +334,7 @@ it('abandons the whole run on a deadlock and leaves the request usable', functio
         $second = bulkRow($editor, 'Hai');
         $third = bulkRow($editor, 'Ba');
 
-        // A real PostgreSQL deadlock error on the second row: the database aborts the transaction.
+        // A real PostgreSQL deadlock error on the second row.
         Entry::updating(function (Entry $entry) use ($second): void {
             if ($entry->id === $second->id) {
                 DB::statement("do \$\$ begin raise exception 'deadlock detected' using errcode = '40P01'; end \$\$");

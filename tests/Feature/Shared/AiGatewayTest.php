@@ -4,6 +4,7 @@ use App\Modules\Admin\Support\Ai\AiAttempt;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiHold;
+use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Contracts\AiUsageBook;
@@ -32,17 +33,24 @@ it('names every job with the capability its model needs and the book it is count
         ->and(AiTask::Research->capability())->toBe('web_search')
         ->and(AiTask::ImageGenerate->capability())->toBe('image_gen')
         ->and(AiTask::ImageGenerate->book())->toBe('images')
+        // a check and the learning of a manner have no name of their own in the ledgers; every other job is recorded as itself
+        ->and(array_values(array_filter(AiTask::cases(), fn (AiTask $t): bool => $t->recordedAs() !== $t->value)))->toBe([AiTask::Check, AiTask::LearnVoice])
+        ->and([AiTask::Check->recordedAs(), AiTask::LearnVoice->recordedAs()])->toBe(['rewrite', 'write_post'])
         ->and(array_map(fn (AiTask $t): string => $t->book(), array_values(array_filter(AiTask::cases(), fn (AiTask $t): bool => $t !== AiTask::ImageGenerate))))
         ->each->toBe('words');
 });
 
-it('turns on only translation, and only while its provider has a key', function (): void {
+it('turns on only translation and the search title suggestion, and only while their provider has a key', function (): void {
     config(['ai.providers.anthropic.key' => '']);
-    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()
+        ->and(AiGateway::enabled(AiTask::SeoPair))->toBeFalse();
 
     config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
     expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()
-        ->and(AiGateway::enabled(AiTask::SeoPair))->toBeFalse()
+        ->and(AiGateway::enabled(AiTask::SeoPair))->toBeTrue()
+        ->and(AiGateway::enabled(AiTask::WritePost))->toBeFalse()
+        ->and(AiGateway::enabled(AiTask::Rewrite))->toBeFalse()
+        ->and(AiGateway::enabled(AiTask::Check))->toBeFalse()
         ->and(AiGateway::enabled(AiTask::ImageGenerate))->toBeFalse();
 });
 
@@ -79,6 +87,19 @@ it('gives each website its own slots and the platform a shared cap, and frees th
     expect($ai->acquire(AiTask::Translate, 3))->toBeInstanceOf(AiSlot::class);
 });
 
+it('lets a part cost nothing only for a written post and the question of a check', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    $ai = app(AiGateway::class);
+    foreach ([[AiTask::Translate, AiReserve::Busy], [AiTask::Rewrite, AiReserve::Busy], [AiTask::WritePost, AiReserve::Held], [AiTask::Check, AiReserve::Held]] as [$task, $answer]) {
+        $slot = $ai->acquire($task, 1);
+        expect(app(Tenancy::class)->enter(1, fn (): AiReserve => $ai->reserve($slot, 0, 100)))->toBe($answer)
+            ->and($slot->hold() === null)->toBe($answer === AiReserve::Busy);
+        app(Tenancy::class)->enter(1, fn () => $slot->release());
+    }
+    expect(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
+});
+
 it('refuses every slot while the cache store\'s locks are not shared, or the store is down', function (): void {
     $ai = app(AiGateway::class);
     config(['cache.stores.array.driver' => 'file']);
@@ -100,22 +121,22 @@ it('holds a part\'s units only when they fit beside the subscription\'s other ru
     $holds = fn (): array => DB::connection('pgsql_admin')->table('ai_usage_holds')->orderBy('id')->pluck('units', 'site_id')->all();
 
     app(Tenancy::class)->enter(1, function () use ($ai, $a, $b, $holds): void {
-        expect($ai->reserve($a, 60, 100))->toBeTrue()
+        expect($ai->reserve($a, 60, 100))->toBe(AiReserve::Held)
             ->and($a->hold()?->units)->toBe(60)
             ->and($a->hold()?->seconds)->toBe(AiGateway::holdSeconds(AiTask::Translate))
             ->and($holds())->toBe([1 => 60])
             // 60 held by the other part: 50 more do not fit in 100
-            ->and($ai->reserve($b, 50, 100))->toBeFalse()
+            ->and($ai->reserve($b, 50, 100))->toBe(AiReserve::Full)
             ->and($b->hold())->toBeNull()
-            ->and($ai->reserve($b, 40, 100))->toBeTrue();
+            ->and($ai->reserve($b, 40, 100))->toBe(AiReserve::Held);
     });
 
     // a finished part's hold goes with it, and the room is the other website's of the same customer
     app(Tenancy::class)->enter(1, fn () => $a->release());
     $c = $ai->acquire(AiTask::Translate, 2);
     expect($holds())->toBe([1 => 40])
-        ->and(app(Tenancy::class)->enter(2, fn () => $ai->reserve($c, 61, 100)))->toBeFalse()
-        ->and(app(Tenancy::class)->enter(2, fn () => $ai->reserve($c, 60, 100)))->toBeTrue();
+        ->and(app(Tenancy::class)->enter(2, fn () => $ai->reserve($c, 61, 100)))->toBe(AiReserve::Full)
+        ->and(app(Tenancy::class)->enter(2, fn () => $ai->reserve($c, 60, 100)))->toBe(AiReserve::Held);
     app(Tenancy::class)->enter(1, fn () => $b->release());
     app(Tenancy::class)->enter(2, fn () => $c->release());
     expect($holds())->toBe([]);
@@ -128,7 +149,7 @@ it('answers «cannot say» when the book cannot be reached, holding nothing', fu
     $slot = $ai->acquire(AiTask::Translate, 1);
 
     // outside a website context the ledger refuses: the caller refuses as busy
-    expect($ai->reserve($slot, 10, 100))->toBeNull()
+    expect($ai->reserve($slot, 10, 100))->toBe(AiReserve::Busy)
         ->and($slot->hold())->toBeNull();
     $slot->release();
 });
@@ -161,7 +182,7 @@ it('reads the book under the hold lock when given a closure, so a charge made si
         ));
     });
 
-    expect(app(Tenancy::class)->enter(1, fn (): ?bool => $ai->reserve($slot, 50, 100)))->toBeFalse()
+    expect(app(Tenancy::class)->enter(1, fn (): AiReserve => $ai->reserve($slot, 50, 100)))->toBe(AiReserve::Full)
         ->and($slot->hold())->toBeNull()
         ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
     $slot->release();
@@ -191,6 +212,11 @@ it('lets a database error while reading the book reach the caller, holding nothi
             throw $e;
         }
 
+        public function refusedByExpiry(AiHold $hold): bool
+        {
+            return false;
+        }
+
         public function settle(AiHold $hold, string $attemptUlid, string $status, int $units, ?string $errorCode = null, ?int $latencyMs = null, int $inputTokens = 0, int $outputTokens = 0, int $costMicroUsd = 0, int $cacheReadTokens = 0, int $cacheWriteTokens = 0): ?int
         {
             return null;
@@ -207,7 +233,7 @@ it('lets a database error while reading the book reach the caller, holding nothi
 
     // waiting too long for another part's hold is «busy», not an error
     $book->state = '55P03';
-    expect($ai->reserve($slot, 10, 100))->toBeNull()
+    expect($ai->reserve($slot, 10, 100))->toBe(AiReserve::Busy)
         ->and($slot->hold())->toBeNull();
     $slot->release();
 });
@@ -224,6 +250,28 @@ it('runs one part per job at a time, the job\'s lock going with the slot', funct
     $a?->release();
     expect($ai->acquire(AiTask::Translate, 1, '7:en'))->not->toBeNull();
 });
+
+it('keeps a slot\'s locks past the longest its calls can run, the provider\'s one wait before a retry included', function (AiTask $task, int $budget, int $timeout): void {
+    config(["bs-ai.{$task->value}.budget" => $budget, "bs-ai.{$task->value}.timeout" => $timeout, "bs-ai.{$task->value}.platform" => 1]);
+    // the budget, one more call of `timeout` after laravel/ai's wait of up to 10 s, then 15 s for the rest
+    $seconds = $budget + $timeout + 10 + 15;
+    expect(AiGateway::lockSeconds($task))->toBe($seconds)
+        ->and(AiGateway::holdSeconds($task))->toBe($seconds + 120);
+
+    $ai = app(AiGateway::class);
+    $slot = $ai->acquire($task, 1, 'job');
+    expect($slot)->not->toBeNull();
+    // a part that never lets go: its job and the platform's one slot stay taken until the locks run out
+    $this->travel($seconds - 1)->seconds();
+    expect($ai->acquire($task, 1, 'job'))->toBeNull()->and($ai->acquire($task, 2, 'other'))->toBeNull();
+    $this->travel(2)->seconds();
+    expect($ai->acquire($task, 1, 'job'))->not->toBeNull();
+})->with([
+    'translation' => [AiTask::Translate, 25, 20],
+    'search title and description' => [AiTask::SeoPair, 12, 10],
+    'editing a text' => [AiTask::Rewrite, 150, 90],
+    'checking a text' => [AiTask::Check, 45, 30],
+]);
 
 it('lets a slot go without an error while the cache store fails, leaving the locks to expire', function (): void {
     $lock = Mockery::mock(Lock::class);

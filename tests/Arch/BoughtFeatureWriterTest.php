@@ -77,7 +77,7 @@ it('lets only the paid plan write a bought key, and only the release one-off mov
  * only code that names SyncSiteFeatures (the platform's write under SiteComposition::REASON), and the only
  * code that applies a plan inside the website's tenancy (applyInTenancy()) is a payment, ApplyPaidCheckout
  * (a first plan, and a plan change paid mid-period), the period roll, RollPeriod (a paid renewal's next
- * period, and a plan ended at its period end), and a staff change applied now with a reason and an Audit
+ * period, and a plan ended at its period end or unpaid), and a staff change applied now with a reason and an Audit
  * line, ChangeSitePlanNow (no money).
  */
 const PAID_PLAN_WRITERS = [

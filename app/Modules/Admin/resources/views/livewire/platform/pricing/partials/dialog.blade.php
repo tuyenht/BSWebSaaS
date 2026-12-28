@@ -99,11 +99,11 @@
                 <fieldset class="m-0 flex flex-col gap-2 border-0 p-0 min-[600px]:col-span-2">
                     <legend class="mb-1.5 text-body font-medium text-text-strong">{{ __('admin.pricing_dlg_cust_q', ['n' => $num($d['cust'])]) }}</legend>
                     <label class="flex items-start gap-2 text-body">
-                        <input type="radio" name="gb-d-mode" value="renewal" wire:model.live="dlgMode" class="mt-1 size-4 shrink-0">
+                        <input type="radio" name="gb-d-mode" value="renewal" wire:model.live="dlgMode" class="tick-box mt-0.5">
                         <span><b>{{ __('admin.pricing_dlg_mode_renew_t') }}</b><br><small class="text-text-muted">{{ __('admin.pricing_dlg_mode_renew_d', ['notice' => $d['up'] ? __('admin.pricing_dlg_notice_days', ['days' => $noticeDays]) : '']) }}</small></span>
                     </label>
                     <label class="flex items-start gap-2 text-body">
-                        <input type="radio" name="gb-d-mode" value="new_only" wire:model.live="dlgMode" class="mt-1 size-4 shrink-0">
+                        <input type="radio" name="gb-d-mode" value="new_only" wire:model.live="dlgMode" class="tick-box mt-0.5">
                         <span><b>{{ __('admin.pricing_dlg_mode_new_t') }}</b><br><small class="text-text-muted">{{ __('admin.pricing_dlg_mode_new_d', ['n' => $num($d['cust'])]) }}</small></span>
                     </label>
                 </fieldset>

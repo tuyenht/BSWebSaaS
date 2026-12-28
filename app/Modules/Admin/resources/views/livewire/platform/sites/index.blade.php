@@ -31,6 +31,16 @@
         'count' => $planCounts[$p->id] ?? 0,
     ])->values()->all();
 
+    // the board's «Tên miền» filter: the row badge's states, then «Chỉ địa chỉ tạm»; no counts (SiteDirectory::domainTest)
+    $domainNames = [
+        'ip' => __('admin.psites.domain_ip'),
+        'wait' => __('admin.psites.domain_wait'),
+        'broken' => __('admin.psites.domain_broken_any'),
+        'stopped' => __('admin.psites.domain_stopped'),
+        'sub' => __('admin.psites.domain_sub'),
+    ];
+    $domainOptions = array_map(fn (string $k): array => ['value' => $k, 'label' => $domainNames[$k]], SiteDirectory::DOMAIN_STATES);
+
     $sections = [
         ['key' => 'status', 'label' => __('admin.psites.filter_status'), 'icon' => 'ri-flag', 'model' => 'tab', 'value' => $tab, 'default' => 'all',
             'sheet' => true, 'class' => 'min-[900px]:hidden',
@@ -42,6 +52,7 @@
     if ($planOptions !== []) {
         $sections[] = ['key' => 'plan', 'label' => __('admin.psites.filter_plan'), 'icon' => 'ri-price-tag-3', 'model' => 'plans', 'multiple' => true, 'value' => $plans, 'reset' => 'clearPlans', 'options' => $planOptions];
     }
+    $sections[] = ['key' => 'domain', 'label' => __('admin.psites.filter_domain'), 'icon' => 'ri-global', 'model' => 'domains', 'multiple' => true, 'value' => $domains, 'reset' => 'clearDomains', 'options' => $domainOptions];
     // a view choice, not a filter: there exactly while the rows are cards
     $sections[] = ['key' => 'card', 'label' => __('admin.psites.filter_on_card'), 'model' => 'cols', 'multiple' => true, 'value' => $cols, 'sheet' => true,
         'class' => '@min-[37.5rem]/ws:hidden', 'on' => false,
@@ -50,7 +61,8 @@
     $chosenTypes = array_values(array_filter($types, fn (string $k): bool => $typeList->contains('key', $k)));
     $chosenPlans = array_values(array_filter($plans, fn (string $k): bool => $planList->contains('key', $k)));
     $q = trim($search);
-    $narrowed = $searching || $chosenTypes !== [] || $chosenPlans !== [];
+    $chosenDomains = array_values(array_intersect(SiteDirectory::DOMAIN_STATES, $domains));
+    $narrowed = $searching || $chosenTypes !== [] || $chosenPlans !== [] || $chosenDomains !== [];
     // remove calls are fixed method names with Js::from() arguments, never raw input (filter-status contract)
     $chips = [];
     if ($searching) {
@@ -64,10 +76,13 @@
         $name = $planList->firstWhere('key', $key)->name;
         $chips[] = ['label' => __('admin.psites.chip_plan', ['plan' => $name]), 'remove' => 'removePlan('.Js::from($key).')', 'aria' => __('admin.psites.chip_remove_aria', ['name' => $name])];
     }
+    foreach ($chosenDomains as $key) {
+        $chips[] = ['label' => __('admin.psites.chip_domain', ['domain' => $domainNames[$key]]), 'remove' => 'removeDomain('.Js::from($key).')', 'aria' => __('admin.psites.chip_remove_aria', ['name' => $domainNames[$key]])];
+    }
     $matched = $counts[$tab] ?? 0;
     $filtering = $tab !== 'all' || $narrowed;
-    $chosen = count($chosenTypes) + count($chosenPlans);
-    $busy = 'search,tab,types,plans,per,older,newer,clearFilters,clearTypes,clearPlans,removeType,removePlan,clearSearch,$refresh';
+    $chosen = count($chosenTypes) + count($chosenPlans) + count($chosenDomains);
+    $busy = 'search,tab,types,plans,domains,per,older,newer,clearFilters,clearTypes,clearPlans,clearDomains,removeType,removePlan,removeDomain,clearSearch,$refresh';
     // the board's domain note (.wn-dst): coloured words with their icon after the address, not a chip
     $domainTones = [
         'stopped' => ['text-danger-text', 'ri-close-circle'],
@@ -120,8 +135,12 @@
             <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap" data-guide="filter" :sections="$sections" :label="__('admin.list.filter')"
                 :active="$chosen" :active-narrow="$chosen + ($tab !== 'all' ? 1 : 0)"
                 :results="__('admin.psites.filter_see', ['n' => $num($matched)])" clear="clearFilters" />
+            {{-- Sắp xếp (board 04 .wn-sortw): beside Lọc below 900, from 900 at the row's end before Cột; in a card
+                 under 310px (19.37rem) the icon alone (its name and tooltip still say the order) --}}
+            <x-bs-admin::sort-menu class="min-[900px]:ms-auto @max-[19.37rem]/ws:[&>button]:w-control @max-[19.37rem]/ws:[&>button]:px-0 @max-[19.37rem]/ws:[&_[data-sort-text]]:hidden" :options="array_map(fn (string $k): array => ['key' => $k, 'label' => __('admin.psites.sort_'.$k)], SiteDirectory::SORTS)"
+                :active="$sort" :lit="$sort !== SiteDirectory::SORTS[0]" set="setSort" />
             {{-- Cột (from 900): Website, Trạng thái and Thao tác always show --}}
-            <x-bs-admin::cols-menu class="hidden shrink-0 min-[900px]:ms-auto min-[900px]:block" id="sites-cols" :options="$colLabels" :selected="array_values(array_intersect(Index::COLS, $cols))"
+            <x-bs-admin::cols-menu class="hidden shrink-0 min-[900px]:block" id="sites-cols" :options="$colLabels" :selected="array_values(array_intersect(Index::COLS, $cols))"
                 :locked="[__('admin.psites.col_site'), __('admin.psites.col_status'), __('admin.actions')]" />
         </div>
 
@@ -147,7 +166,7 @@
                     </x-bs-admin::list.state>
                 </div>
             @else
-                <x-bs-admin::list kind="facts" data-cols="sites" :data-sup="$canImpersonate ? '1' : null" :label="__('admin.psites.list_label')" :busy="$busy">
+                <x-bs-admin::list kind="facts" id="sites-list" tabindex="-1" data-cols="sites" :data-sup="$canImpersonate ? '1' : null" :label="__('admin.psites.list_label')" :busy="$busy">
                     @if ($rows->isNotEmpty())
                         <x-bs-admin::list.head>
                             <x-bs-admin::list.cell head col="main">{{ __('admin.psites.col_site') }}</x-bs-admin::list.cell>
@@ -214,6 +233,7 @@
                                     @endif
                                     @if ($canImpersonate)
                                         <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn data-sup-btn
+                                            :aria-label="__('admin.psites.support_aria', ['name' => $site->name])" :title="__('admin.psites.support_hint')"
                                             x-on:click="$dispatch('open-support-start', { ulid: {{ Js::from($site->ulid) }} })">
                                             <x-bs-admin::icon name="ri-user-shared" class="size-4" /> {{ __('admin.support.start_title') }}
                                         </x-bs-admin::button>
@@ -231,6 +251,15 @@
                                         <x-bs-admin::list.menu-item icon="ri-file-list-3" :href="$href" wire:navigate>{{ __('admin.psites.view_detail') }}</x-bs-admin::list.menu-item>
                                         @if ($canOpenCustomers && $customer !== null)
                                             <x-bs-admin::list.menu-item icon="ri-building-2" :href="route('platform.tenants.show', $customer->ulid)" wire:navigate>{{ __('admin.psites.view_customer') }}</x-bs-admin::list.menu-item>
+                                        @endif
+                                        @if ($site->status === 'paused')
+                                            <x-bs-admin::list.menu-sep />
+                                            @if ($createLock !== null)
+                                                <x-bs-admin::list.menu-item icon="ri-play-circle" :why="$createLock">{{ __('admin.psites.reopen') }}</x-bs-admin::list.menu-item>
+                                            @else
+                                                <x-bs-admin::list.menu-item icon="ri-play-circle"
+                                                    x-on:click="$dispatch('open-site-reopen', { ulid: {{ Js::from($site->ulid) }} })">{{ __('admin.psites.reopen') }}</x-bs-admin::list.menu-item>
+                                            @endif
                                         @endif
                                     </x-slot:menu>
                                 </x-bs-admin::list.actions>
@@ -273,5 +302,8 @@
     </div>
     @if ($canImpersonate)
         <livewire:admin.platform.support.start-dialog />
+    @endif
+    @if ($createLock === null)
+        <livewire:admin.platform.sites.reopen-dialog />
     @endif
 </div>

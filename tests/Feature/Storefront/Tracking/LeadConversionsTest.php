@@ -54,6 +54,7 @@ const LCV_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) PestLead'
 
 beforeEach(function (): void {
     seedTenancy(); // sites 1 (a.test) / 2 (b.test); their settings, tools and features go with them
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     Cache::flush();
     DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
     config(['services.turnstile.secret_key' => '']);
@@ -426,6 +427,7 @@ it('sends only to a tool that is switched on, with an id it accepts and its toke
     'Google Analytics without the website’s server switch' => [fn () => SiteSetting::query()->where('group_name', 'tracking')->update(['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]), ['meta', 'tiktok']],
     'Google Analytics without the plan’s server-side feature' => [fn () => SiteFeature::query()->where('feature_key', 'tracking.server_side')->update(['value' => false]), ['meta', 'tiktok']],
     'no tracking setting: the tools were never saved' => [fn () => SiteSetting::query()->where('group_name', 'tracking')->delete(), []],
+    'the plan without tracking tools (the free trial): stored, sent to none' => [fn () => SiteFeature::query()->updateOrCreate(['feature_key' => 'tracking.integrations'], ['value' => false]), []],
 ]);
 
 it('takes the server-only tokens from the same list the integrations page uses', function (): void {

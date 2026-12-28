@@ -8,8 +8,10 @@
     'why' => null,
     'show' => 'true',
     'only' => null,
+    'view' => false,
     'note' => true,
     'part' => 'all',
+    'unpublished' => [],
 ])
 @php
     // A record's language versions in its meta line, as one piece: the "Chưa dịch: Anh" note (shown
@@ -26,17 +28,19 @@
     // giving the Alpine call that opens that version, so each chip (and menu row) is a button.
     // `note` false leaves the "Chưa dịch" note out (a record in the Trash); `part="note"` draws that note alone,
     // as its own last item of the meta line (the card), the other call drawing the chips and the note in front of them.
-    // A screen whose editor opens only some versions passes `only` (the locales that open) and `why` as a
-    // closure taking the locale: every other chip is a locked one with that locale's reason, never a link.
+    // A screen that opens only some versions passes `only` (the locales that open): every other chip is a
+    // locked one saying `why`, never a link.
+    // `unpublished`: languages of a live record whose version visitors cannot open yet, said before the
+    // "Chưa dịch" note in the same element, whatever the column choice.
+    // `view` is for a member who may read but not change: the versions that open are named «Xem bản …».
     $locales = array_values($locales);
     $has = array_values($has);
     $canAny = $href instanceof \Closure || $run instanceof \Closure;
     $canEdit = fn (string $lc): bool => $canAny && ($only === null || in_array($lc, $only, true));
-    $whyFor = fn (string $lc): ?string => $why instanceof \Closure ? $why($lc) : $why;
     $anyLocked = collect($locales)->contains(fn (string $lc): bool => ! $canEdit($lc));
     // Short name ("Anh"), the name inside a sentence ("tiếng Anh") and on its own ("Tiếng Anh");
     // a locale without a short name reads as its upper-case code.
-    $short = fn (string $lc): string => \Illuminate\Support\Facades\Lang::has('entries.lang_short_'.$lc) ? __('entries.lang_short_'.$lc) : strtoupper($lc);
+    $short = fn (string $lc): string => \App\Modules\Admin\Support\LangName::short($lc);
     $langLow = fn (string $lc): string => __('entries.lang_inline', ['name' => $short($lc)]);
     $langName = function (string $lc) use ($langLow): string {
         if (\Illuminate\Support\Facades\Lang::has('entries.language_'.$lc)) {
@@ -53,6 +57,9 @@
     };
     $missing = array_values(array_filter($locales, fn (string $lc): bool => ! in_array($lc, $has, true)));
     $summary = count($locales) > 4;
+    $unpublished = array_values($unpublished);
+    $unpubWhy = implode(' ', array_map(fn (string $lc): string => __('entries.lc_unpublished_why', ['lang' => $langLow($lc)]), $unpublished));
+    $unpubNote = __('entries.lc_unpublished_note', ['names' => implode(', ', array_map($short, $unpublished))]);
     // 'src' is the source with content; a source without content is 'empty' like any missing one
     // (it keeps its star, see $isSrc).
     $state = fn (string $lc): string => ! in_array($lc, $has, true) ? 'empty' : ($lc === $source ? 'src' : 'full');
@@ -66,6 +73,14 @@
     $Js = \Illuminate\Support\Js::class;
 @endphp
 @if (count($locales) > 1 && $part === 'note')
+    @if ($unpublished !== [])
+        <span class="list-m" data-for="lmiss">
+            <span class="list-lmiss" role="note" title="{{ $unpubWhy }}" aria-label="{{ $unpubWhy }}">
+                <x-bs-admin::icon name="ri-translate-2" class="size-ic-sm shrink-0 list-lmiss-i" />
+                <span>{{ $unpubNote }}</span>
+            </span>
+        </span>
+    @endif
     @if ($missing !== [] && $note)
         @php $tailLabel = __('entries.lc_missing', ['lang' => $list(array_map($langLow, $missing))]); @endphp
         <span class="list-m" data-for="lmiss">
@@ -76,8 +91,14 @@
         </span>
     @endif
 @elseif (count($locales) > 1)
-    <span class="list-m" data-for="langs" data-guide="row-langs"@if ($missing === []) x-show="{{ $show }}"@endif>
+    <span class="list-m" data-for="langs" data-guide="row-langs"@if ($missing === [] && $unpublished === []) x-show="{{ $show }}"@endif>
         <span class="list-lcs">
+            @if ($unpublished !== [])
+                <span class="list-lmiss" role="note" title="{{ $unpubWhy }}" aria-label="{{ $unpubWhy }}">
+                    <x-bs-admin::icon name="ri-translate-2" class="size-ic-sm shrink-0 list-lmiss-i" />
+                    <span>{{ $unpubNote }}</span>
+                </span>
+            @endif
             @if ($missing !== [] && $note)
                 @php $missLabel = __('entries.lc_missing', ['lang' => $list(array_map($langLow, $missing))]); @endphp
                 <span class="list-lmiss" role="note" title="{{ $missLabel }}" aria-label="{{ $missLabel }}">
@@ -117,12 +138,12 @@
                                 @if ($run instanceof \Closure && $canEdit($lc))
                                     <button type="button" role="menuitem" class="list-mi" x-on:click="close(false); {{ $run($lc) }}">
                                         <span class="list-mi-tx">{{ $langName($lc) }} <span class="list-mi-st">{{ $stText($lc) }}</span></span>
-                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __('entries.edit_action') }}</span>
+                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __($view ? 'admin.view' : 'entries.edit_action') }}</span>
                                     </button>
                                 @elseif ($canEdit($lc))
                                     <a href="{{ $href($lc) }}" wire:navigate role="menuitem" class="list-mi" x-on:click="close(false)">
                                         <span class="list-mi-tx">{{ $langName($lc) }} <span class="list-mi-st">{{ $stText($lc) }}</span></span>
-                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __('entries.edit_action') }}</span>
+                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __($view ? 'admin.view' : 'entries.edit_action') }}</span>
                                     </a>
                                 @else
                                     <button type="button" role="menuitem" aria-disabled="true" class="list-mi">
@@ -131,9 +152,9 @@
                                 @endif
                             @endforeach
                         </div>
-                        @foreach (collect($locales)->reject($canEdit)->map($whyFor)->filter()->unique() as $lockedWhy)
-                            <p class="list-lmw"><x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0 list-lmw-i" /> {{ $lockedWhy }}</p>
-                        @endforeach
+                        @if ($anyLocked && $why)
+                            <p class="list-lmw"><x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0 list-lmw-i" /> {{ $why }}</p>
+                        @endif
                     </div>
                 </span>
             @else
@@ -149,7 +170,7 @@
                             @php
                                 $tip = $s === 'empty'
                                     ? __($isSrc($lc) ? 'entries.lc_add_tip_source' : 'entries.lc_add_tip', ['lang' => $lang])
-                                    : __($s === 'src' ? 'entries.lc_edit_source' : 'entries.lc_edit', ['lang' => $lang]);
+                                    : __(($view ? 'entries.lc_view' : 'entries.lc_edit').($s === 'src' ? '_source' : ''), ['lang' => $lang]);
                                 $aria = __('entries.lc_named', ['label' => $s === 'empty' ? __($isSrc($lc) ? 'entries.lc_add_source' : 'entries.lc_add', ['lang' => $lang]) : $tip, 'title' => $name]);
                             @endphp
                             @if ($run instanceof \Closure)
@@ -164,7 +185,7 @@
                                 $what = $s === 'empty'
                                     ? __($isSrc($lc) ? 'entries.lc_missing_source' : 'entries.lc_missing', ['lang' => $lang])
                                     : __($s === 'src' ? 'entries.lc_has_source' : 'entries.lc_has', ['lang' => $langName($lc)]);
-                                $label = __('entries.lc_reason', ['state' => $what, 'why' => $whyFor($lc)]);
+                                $label = __('entries.lc_reason', ['state' => $what, 'why' => $why]);
                             @endphp
                             <button type="button" class="list-lc" data-s="{{ $s }}" x-ref="lc_{{ $lc }}"
                                 title="{{ $label }}" aria-label="{{ $label }}" aria-expanded="false"
@@ -181,8 +202,8 @@
                             <span class="list-menu list-pop" role="group" aria-label="{{ $head }}" x-show="pop === {{ $Js::from($lc) }}" x-cloak>
                                 <span class="list-pop-h">{{ $head }}</span>
                                 <span class="list-pop-t">{{ __('entries.lc_state_'.$stKey($lc)) }}</span>
-                                @if ($whyFor($lc))
-                                    <span class="list-pop-w"><x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0 list-lmw-i" /> {{ $whyFor($lc) }}</span>
+                                @if ($why)
+                                    <span class="list-pop-w"><x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0 list-lmw-i" /> {{ $why }}</span>
                                 @endif
                             </span>
                         @endforeach

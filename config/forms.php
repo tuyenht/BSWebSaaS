@@ -20,8 +20,9 @@ return [
     // left out is not offered in «Biểu mẫu», its starting field is left out of new forms, and a
     // field already set to it is neither shown on the website nor collected. CVs are held back by
     // default: a recruiting site must delete the CV of anyone it does not hire (personal data
-    // protection law 91/2025, art. 25), and that shorter keeping period is not built yet. Adding
-    // `cv` here (`cad,cv,img`) turns them on. Drawings and pictures (`cad`, `img`) also need the
+    // protection law 91/2025, art. 25). Each CV field has its own keeping period for that
+    // (CvKeepingPeriod), without which it takes no CV; turning CVs on, by adding `cv` here
+    // (`cad,cv,img`), is a decision of its own. Drawings and pictures (`cad`, `img`) also need the
     // website's plan to take them (`forms.attachments`) once attachments_by_plan is on; CVs depend
     // on this setting alone.
     'file_kinds' => array_values(array_filter(array_map('trim', explode(',', (string) env('FORMS_FILE_KINDS', 'cad,img'))))),
@@ -35,4 +36,19 @@ return [
     // that added such fields under its kept value gets a value of its own no plan bought later takes away;
     // a website on a plan gets nothing from it, so what it added through its plan stays the plan's.
     'attachments_by_plan' => true,
+
+    // Ceilings per website and hour on the public lead form, on top of the per-address limit (5 a minute
+    // per form and address, an IPv6 line counted by its /64). They keep a bot that rotates addresses on a
+    // domain with no bot check from burying a website: past `submissions_per_site_per_hour` a lead
+    // is held in «Thư rác» as «Bị giữ lại» and mailed to nobody; past `owner_mails_per_site_per_hour` the lead
+    // is still kept and listed, only the owner's email about it is held back. Sized well above a busy
+    // small-business website's real traffic.
+    'lead_ceilings' => [
+        'submissions_per_site_per_hour' => (int) env('FORMS_SUBMISSIONS_PER_SITE_PER_HOUR', 60),
+        'owner_mails_per_site_per_hour' => (int) env('FORMS_OWNER_MAILS_PER_SITE_PER_HOUR', 30),
+        // A post whose sender's address is unknown (a customer domain reached through Cloudflare): no
+        // per-address bucket can hold it, so every such post to one form of one website shares this
+        // bound a minute; past it the post is refused with a message to wait, like the per-address limits.
+        'address_unknown_per_form_per_minute' => (int) env('FORMS_ADDRESS_UNKNOWN_PER_FORM_PER_MINUTE', 20),
+    ],
 ];

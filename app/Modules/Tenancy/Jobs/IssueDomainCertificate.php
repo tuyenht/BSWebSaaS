@@ -38,9 +38,10 @@ use Throwable;
  *  - The certificate authority's limit is per name over a rolling hour, across jobs. The rule: a
  *    job that made a try that failed holds the name until HOLD_SECONDS (an hour) after its LAST try
  *    (heldUntil, moved on at every failed try and again as the job ends: failed, got its
- *    certificate after failed tries, or found its row gone); EnableHttps asks for nothing new
- *    before then, on any site — the hold is per name, so a site that takes the name over while
- *    this job still runs waits too. That keeps every rolling hour at 5
+ *    certificate after failed tries, or found its row gone). A try under way may still fail, so it
+ *    holds the name from its start; only a first try that gets the certificate lets it go again.
+ *    EnableHttps asks for nothing new while the hold lasts, on any site — the hold is per name, so a
+ *    site that takes the name over while this job still runs waits too. That keeps every rolling hour at 5
  *    failed tries or fewer however late a busy queue runs the tries: one job makes at most 5, and
  *    the next job's first try comes at least an hour after the previous job's last one, so no hour
  *    holds failed tries of both. (An hour from the first try would not: tries the queue ran late
@@ -137,11 +138,15 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
             return;
         }
 
+        // Held from before the try, not only once it failed: a site that takes the name over while
+        // the try still runs (or after it broke) must not start its own tries inside this hour.
+        $heldBefore = self::heldUntil($this->host);
+        $this->holdName();
+
         $problem = $provisioner->ensureCertificate($this->host);
 
         if ($problem !== null && $this->attempts() < $this->tries) {
-            // Held from this failed try already, not only when the job ends: another site taking
-            // the name over meanwhile must not start its own tries inside this hour.
+            // Moved on to an hour from this failed try's end.
             $this->holdName();
             $this->release(self::BACKOFF[min($this->attempts(), count(self::BACKOFF)) - 1]);
 
@@ -165,9 +170,11 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        // The tries that failed before this one still count against the name.
+        // The tries that failed before this one still count against the name; with none, nothing does.
         if ($this->attempts() > 1) {
             $this->holdName();
+        } else {
+            $this->endHold($heldBefore);
         }
 
         app(HttpsRetries::class)->forget($this->siteId, $this->host);
@@ -222,6 +229,16 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
         if ($until > (self::heldUntil($this->host) ?? 0)) {
             self::quietly(fn () => Cache::put(self::holdKey($this->host), $until, self::HOLD_SECONDS));
         }
+    }
+
+    /** No try of this job failed: the name is held as it was before the job's try, most often not at all. */
+    private function endHold(?int $heldBefore): void
+    {
+        $left = $heldBefore !== null ? $heldBefore - now()->getTimestamp() : 0;
+
+        self::quietly(fn () => $left > 0
+            ? Cache::put(self::holdKey($this->host), $heldBefore, $left)
+            : Cache::forget(self::holdKey($this->host)));
     }
 
     /**

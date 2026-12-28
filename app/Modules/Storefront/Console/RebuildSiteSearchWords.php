@@ -8,10 +8,10 @@ use App\Modules\Catalog\Support\ProductSiteWords;
 use App\Modules\Cms\Support\EntrySearchWords;
 use App\Modules\Cms\Support\TaxonomySearchWords;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\RollingCursor;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -98,7 +98,7 @@ final class RebuildSiteSearchWords extends Command
                             [$read, $after] = $step($after, $chunk);
                         } while ($read === $chunk);
                     } else {
-                        $this->roll($siteId, $table, $rolling, $chunk, $step);
+                        RollingCursor::roll(self::cursorKey($siteId, $table), $rolling, $chunk, $step);
                     }
                 } catch (Throwable $e) {
                     $failed++;
@@ -132,38 +132,6 @@ final class RebuildSiteSearchWords extends Command
     }
 
     /**
-     * Check the next $count items of $table's kind of $siteId after the stored cursor, $chunk at a time,
-     * and move the cursor on; past the last item the cursor goes back to the start for the next run (or
-     * at once, when the stored cursor was already past it).
-     *
-     * @param  callable(int, int): array{0: int, 1: int}  $step  [items read, last id read]
-     */
-    private function roll(int $siteId, string $table, int $count, int $chunk, callable $step): void
-    {
-        $key = self::cursorKey($siteId, $table);
-        $after = Cast::int(Cache::get($key), 0);
-        $readThisRun = 0;
-        while ($count > 0) {
-            $limit = min($chunk, $count);
-            [$read, $last] = $step($after, $limit);
-            $count -= $read;
-            $readThisRun += $read;
-            if ($read < $limit) {
-                if ($read === 0 && $readThisRun === 0 && $after > 0) {
-                    $after = 0;   // the stored cursor was past the last item: start again now
-
-                    continue;
-                }
-                $after = 0;
-
-                break;
-            }
-            $after = $last;
-        }
-        Cache::forever($key, $after);
-    }
-
-    /**
      * Compare the next items of the current site (after id $after), without locks.
      *
      * @return array{0: int, 1: list<int>, 2: int} [items read, ids of those that differ, last id read]
@@ -180,6 +148,10 @@ final class RebuildSiteSearchWords extends Command
         $skus = $table === ProductSiteWords::TABLE
             ? DB::table('products')->where('site_id', $siteId)->whereIn('id', $ids)->pluck('sku', 'id')->all()
             : [];
+        // the document numbers of the «Văn bản» posts among them: part of every language's words
+        $numbers = $table === EntrySearchWords::TABLE
+            ? DB::table('legal_document_details')->where('site_id', $siteId)->whereIn('entry_id', $ids)->pluck('doc_number', 'entry_id')->all()
+            : [];
         $expected = [];
         $rows = DB::table($kind['translations'])->where('site_id', $siteId)->whereIn($kind['item'], $ids)
             ->selectRaw("{$kind['item']} as item, locale, {$kind['columns']}")->get();
@@ -187,7 +159,7 @@ final class RebuildSiteSearchWords extends Command
             $row = (array) $row;
             $item = Cast::int($row['item'] ?? 0);
             $expected[$item][Cast::string($row['locale'] ?? '')] = match ($table) {
-                EntrySearchWords::TABLE => EntrySearchWords::of(Cast::stringOrNull($row['title'] ?? null), Cast::stringOrNull($row['excerpt'] ?? null)),
+                EntrySearchWords::TABLE => EntrySearchWords::of(Cast::stringOrNull($row['title'] ?? null), Cast::stringOrNull($row['excerpt'] ?? null), Cast::stringOrNull($numbers[$item] ?? null)),
                 ProductSiteWords::TABLE => ProductSiteWords::of(Cast::stringOrNull($skus[$item] ?? null), Cast::stringOrNull($row['name'] ?? null), Cast::stringOrNull($row['summary'] ?? null)),
                 default => TaxonomySearchWords::of(Cast::stringOrNull($row['name'] ?? null)),
             };

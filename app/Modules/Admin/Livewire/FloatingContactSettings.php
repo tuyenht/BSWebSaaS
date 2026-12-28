@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
+use App\Modules\Admin\Livewire\Concerns\TranslatesContactLabels;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Catalog\Support\ProductIndexLink;
@@ -14,6 +15,7 @@ use App\Modules\Media\Models\Mediable;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\ContactClickStats;
 use App\Modules\Storefront\Support\ContactIconImages;
+use App\Modules\Storefront\Tracking\ContactEvents;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -43,8 +45,9 @@ use Livewire\Component;
  * and the site's colours) in a frame; "Hiệu quả" shows the site's taps of the last 30 days.
  * A channel may draw its own icon picture: the browser uploads it to the site's media library
  * (the library's own upload, with its content sniffing), then useIcon() keeps the picture's ulid
- * in the draft once it is a PNG or WebP of at most 50 KB of this site's library; the preview shows
+ * in the draft once it is an SVG, PNG or WebP of at most 50 KB of this site's library; the preview shows
  * it at once and save() checks every picture again.
+ * «Dịch» fills the blank hover labels of the other languages with the AI (TranslatesContactLabels).
  * Writes are settings.manage-gated like every site-wide settings tab.
  */
 #[Layout('admin::layouts.app')]
@@ -53,6 +56,7 @@ final class FloatingContactSettings extends Component
     use RestoresSettingsSection;
     use ShowsSettingsToast;
     use TracksSavedState;
+    use TranslatesContactLabels;
 
     /** Colours offered for the "Mua hàng" button (`brand` = the site's brand colour). */
     public const array BUY_SWATCHES = ['#f7b84b', 'brand', '#16223f', '#0ab39c', '#f06548', '#ffffff'];
@@ -137,6 +141,18 @@ final class FloatingContactSettings extends Component
     /** @var list<array{key: string, on: bool, value: string, color: string, icon: string, name: string, tips: array<string, string>, img: string}> */
     public array $channels = [];
 
+    /** @var list<string> the measuring tools the website's pages tell of a tap while $track is on, read once when the page opens */
+    #[Locked]
+    public array $sendsTo = [];
+
+    /** @var list<string> the measuring tools saved on the website that its pages do not tell, read with $sendsTo */
+    #[Locked]
+    public array $heldTools = [];
+
+    /** The place «Tích hợp» opens at for more about them, read with $sendsTo: the tool, or with none where one is connected; null (the top, where the reason stands) when the plan holds them. */
+    #[Locked]
+    public ?string $lookAt = null;
+
     /** The language whose hover labels are being edited. */
     public string $lang = '';
 
@@ -157,6 +173,8 @@ final class FloatingContactSettings extends Component
         $this->rememberSaved();
         $taps = app(ContactClickStats::class)->lastDays(30);
         $this->stats = ['total' => $taps['total'], 'channels' => $taps['channels']];
+        ['runs' => $this->sendsTo, 'held' => $this->heldTools, 'look' => $look, 'allowed' => $allowed] = app(ContactEvents::class)->tools();
+        $this->lookAt = $allowed ? str_replace('_', '-', $look ?? 'tools-analytics') : null;
     }
 
     public function toggleEnabled(): void
@@ -297,7 +315,7 @@ final class FloatingContactSettings extends Component
 
     /**
      * "Tải biểu tượng riêng": the picture just uploaded to the site's media library becomes the
-     * channel's icon, when it is this site's PNG or WebP of at most 50 KB; otherwise the plain reason.
+     * channel's icon, when it is this site's SVG, PNG or WebP of at most 50 KB; otherwise the plain reason.
      */
     #[Authorize('settings.manage')]
     public function useIcon(string $key, string $ulid): void
@@ -329,8 +347,8 @@ final class FloatingContactSettings extends Component
     }
 
     /**
-     * The browser refused a file before uploading it (not a PNG or WebP, larger than 50 KB), the
-     * library refused it (its own reason: in its trash, not a type or size it takes) or the upload
+     * The browser refused a file before uploading it (not an SVG, PNG or WebP, larger than 50 KB), the
+     * library refused it (its own reason: in its trash, not a type or size it takes, an SVG with more than plain drawing) or the upload
      * failed: the plain message, in the page's own notice. Nothing else changes.
      */
     #[Authorize('settings.manage')]
@@ -340,6 +358,7 @@ final class FloatingContactSettings extends Component
             'type', 'unsupported_type' => __('admin.fc.ico_err_type'),
             'size', 'too_large', 'image_too_large' => __('admin.fc.ico_err_size'),
             'in_trash' => __('media.err_in_trash'),
+            'svg_refused' => __('media.err_svg_refused'),
             'denied' => __('admin.fc.ico_err_denied'),
             'rejected' => __('admin.fc.ico_err_rejected'),
             default => __('admin.fc.ico_err_upload'),
@@ -363,6 +382,13 @@ final class FloatingContactSettings extends Component
         }
     }
 
+    /** Whether a tap is sent on to the site's measuring tools too; it is counted for «Hiệu quả» either way. */
+    #[Authorize('settings.manage')]
+    public function toggleTrack(): void
+    {
+        $this->track = ! $this->track;
+    }
+
     public function toggleBuy(): void
     {
         $this->buyOn = ! $this->buyOn;
@@ -378,9 +404,10 @@ final class FloatingContactSettings extends Component
     /** A field was left: check that channel's fields now, so the error shows beside it at once. */
     public function updated(string $name): void
     {
-        if (preg_match('/\Achannels\.(\d+)\./', $name, $m) === 1) {
+        if (preg_match('/\Achannels\.(0|[1-9]\d*)\./', $name, $m) === 1) {
             $this->checkChannel((int) $m[1]);
         }
+        $this->dropEditedMarks();
         if ($name === 'lang' && in_array($this->lang, $this->locales(), true)) {
             $this->hasShop = $this->shopIn($this->lang);
         }
@@ -412,6 +439,7 @@ final class FloatingContactSettings extends Component
             FloatingContactInput::syncIconUsage(Cast::int($row), $stored);
         });
         $this->rememberSaved();
+        $this->aiLabels = [];
         $this->notify(__('admin.fc.toast_saved'));
 
         return true;
@@ -455,6 +483,7 @@ final class FloatingContactSettings extends Component
             'srcdoc' => $widget === null ? null : $this->previewDocument($widget),
             'reuse' => $this->reusableNumber(),
             'icons' => $icons,
+            'ai' => $this->aiBar($rows),
             'stamp' => $this->stampText(),
         ]);
         $view->title(__('admin.fc.title'));
@@ -547,6 +576,9 @@ final class FloatingContactSettings extends Component
     /** @param  array<string, mixed>|null  $raw */
     private function load(?array $raw): void
     {
+        // the AI's labels go with the draft, and so does a run still filling it
+        $this->aiLabels = [];
+        $this->aiRun = null;
         if ($raw === null) {
             $this->loadDefaults();
 
@@ -761,7 +793,7 @@ final class FloatingContactSettings extends Component
                 $pictures[$i] = $c['img'];
             }
         }
-        // Each channel's own icon picture, all checked in one query: this site's library, PNG or WebP, ≤ 50 KB.
+        // Each channel's own icon picture, all checked in one query: this site's library, SVG, PNG or WebP, ≤ 50 KB.
         $problems = app(ContactIconImages::class)->problems(array_values(array_filter($pictures, Str::isUlid(...))));
         foreach ($pictures as $i => $ulid) {
             $problem = Str::isUlid($ulid) ? ($problems[$ulid] ?? null) : 'missing';

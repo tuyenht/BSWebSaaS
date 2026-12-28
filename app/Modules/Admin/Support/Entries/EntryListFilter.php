@@ -22,7 +22,7 @@ final readonly class EntryListFilter
     /**
      * @param  'page'|'post'  $type
      * @param  list<string>  $langs  content languages, any of
-     * @param  list<string>  $creators  author ulids, any of
+     * @param  list<string>  $creators  lines of the Người tạo filter (author ulids, PersonLines::GROUPS), any of
      * @param  list<string>  $templates  template names, TEMPLATE_NONE for none
      * @param  list<string>  $trans  translation states (full / partial / none)
      * @param  list<string>  $locales  the site's enabled languages
@@ -31,6 +31,7 @@ final readonly class EntryListFilter
      *                                  categories the member may write in), or null when that choice is off
      * @param  int|null  $trashOwner  the Trash tab's rows: only this author's (a member who may move only their own
      *                                records to the Trash; 0 for a member with no Trash right: none), or null for all
+     * @param  LegalDocumentFilter|null  $documents  the «Văn bản» list's own filters and search; null on every other list
      */
     public function __construct(
         public string $type,
@@ -48,12 +49,14 @@ final readonly class EntryListFilter
         public array $categories = [],
         public ?array $within = null,
         public ?int $trashOwner = null,
+        public ?LegalDocumentFilter $documents = null,
     ) {}
 
     /** Is any filter value on (the search and the status group aside)? */
     public function filtering(): bool
     {
         return $this->langs !== [] || $this->creators !== [] || $this->templates !== [] || $this->trans !== []
-            || $this->from !== null || $this->until !== null || $this->categories !== [] || $this->within !== null;
+            || $this->from !== null || $this->until !== null || $this->categories !== [] || $this->within !== null
+            || $this->documents?->filtering() === true;
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Modules\Identity\TwoFactor;
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Shared\Support\Cast;
 use BaconQrCode\Renderer\Image\SvgImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
@@ -58,11 +59,11 @@ final readonly class TwoFactorService
     /**
      * The member's app code, accepted once: false for a wrong code and for a code whose step was
      * already taken (the same code again, an older one, or the same code sent twice side by side).
-     * A wrong code is never remembered.
+     * A wrong code is never remembered. A stored secret that can no longer be read refuses every code.
      */
     public function verifyOnce(User $user, string $code): bool
     {
-        $secret = Cast::string($user->two_factor_secret);
+        $secret = $user->authenticatorSecret() ?? '';
 
         return $secret !== '' && $this->take($user, $secret, $code);
     }
@@ -83,7 +84,10 @@ final readonly class TwoFactorService
 
     /**
      * Enable 2FA once the user proves possession of the secret. Returns false on a
-     * bad code (nothing is persisted).
+     * bad code (nothing is persisted). Written with the member's row locked, and only while the
+     * account still has the password $user was loaded with.
+     *
+     * @throws PasswordReplaced
      */
     public function enable(User $user, string $secret, string $code): bool
     {
@@ -91,21 +95,29 @@ final readonly class TwoFactorService
             return false;
         }
 
-        $user->forceFill([
-            'two_factor_secret' => $secret,
-            'two_factor_recovery_codes' => $this->generateRecoveryCodes(),
-            'two_factor_confirmed_at' => now(),
-        ])->save();
+        $now = now();
+        $user->getConnection()->transaction(function () use ($user, $secret, $now): void {
+            $user->lockUnderSamePassword();
+            $user->forceFill([
+                'two_factor_secret' => $secret,
+                'two_factor_recovery_codes' => $this->generateRecoveryCodes(),
+                'two_factor_confirmed_at' => $now,
+                'two_factor_secret_set_at' => $now,
+            ])->save();
+        });
 
         return true;
     }
 
     /**
-     * A short fingerprint of a secret: lets a step started on one secret check, later, that the
-     * account still uses that same secret, without keeping the secret itself.
+     * A short fingerprint of the account's secret: lets a step started on one secret check, later,
+     * that the account still uses that same secret, without keeping the secret itself. A secret that
+     * no longer decrypts is known by its stored text, so its owner can still replace it.
      */
-    public function fingerprint(string $secret): string
+    public function fingerprint(User $user): string
     {
+        $secret = $user->authenticatorSecret() ?? Cast::string($user->getRawOriginal('two_factor_secret'));
+
         return substr(hash('sha256', $secret), 0, 16);
     }
 
@@ -115,7 +127,7 @@ final readonly class TwoFactorService
      */
     public function hasRecoveryCode(User $user, string $code): bool
     {
-        return self::matchRecovery(Cast::strings($user->two_factor_recovery_codes), $code) !== null;
+        return self::matchRecovery($user->recoveryCodes(), $code) !== null;
     }
 
     /**
@@ -187,9 +199,12 @@ final readonly class TwoFactorService
      * transaction on the member's row read again under a row lock. Refused, writing nothing, when
      * the account no longer uses the secret the move started from ($from, fingerprint()) or is no
      * longer on, or when that recovery code is gone. The recovery codes are otherwise kept and
-     * two_factor_confirmed_at is never touched. $user is brought up to date with what was stored.
+     * two_factor_confirmed_at is never touched: two_factor_secret_set_at says when the new app was put
+     * in place. $user is brought up to date with what was stored.
      *
      * Returns MOVED, MOVE_WRONG_CODE, MOVE_RECOVERY_GONE or MOVE_CHANGED.
+     *
+     * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
     public function moveTo(User $user, string $from, string $secret, string $code, ?string $recoveryHash): string
     {
@@ -198,16 +213,14 @@ final readonly class TwoFactorService
         }
 
         $outcome = $user->getConnection()->transaction(function () use ($user, $from, $secret, $recoveryHash): User|string {
-            $locked = $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->first();
-            if (! $locked instanceof User
-                || $locked->two_factor_confirmed_at === null
-                || ! hash_equals($from, $this->fingerprint(Cast::string($locked->two_factor_secret)))) {
+            $locked = $user->lockUnderSamePassword();
+            if ($locked->two_factor_confirmed_at === null || ! hash_equals($from, $this->fingerprint($locked))) {
                 return self::MOVE_CHANGED;
             }
 
-            $changes = ['two_factor_secret' => $secret];
+            $changes = ['two_factor_secret' => $secret, 'two_factor_secret_set_at' => now()];
             if ($recoveryHash !== null) {
-                $codes = Cast::strings($locked->two_factor_recovery_codes);
+                $codes = $locked->recoveryCodes();
                 $left = array_values(array_filter($codes, static fn (string $c): bool => ! self::digestNames($recoveryHash, $c)));
                 if (count($left) === count($codes)) {
                     return self::MOVE_RECOVERY_GONE;
@@ -226,7 +239,7 @@ final readonly class TwoFactorService
 
         $written = array_intersect_key(
             $outcome->getAttributes(),
-            array_flip(array_filter(['two_factor_secret', 'two_factor_recovery_codes', $user->getUpdatedAtColumn()])),
+            array_flip(array_filter(['two_factor_secret', 'two_factor_secret_set_at', 'two_factor_recovery_codes', $user->getUpdatedAtColumn()])),
         );
         $user->setRawAttributes([...$user->getAttributes(), ...$written])->syncOriginalAttributes(array_keys($written));
 
@@ -252,7 +265,7 @@ final readonly class TwoFactorService
 
         $stored = $user->getConnection()->transaction(static function () use ($user, $code): ?User {
             $locked = $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->first();
-            $codes = $locked instanceof User ? Cast::strings($locked->two_factor_recovery_codes) : [];
+            $codes = $locked instanceof User ? $locked->recoveryCodes() : [];
             $match = $locked instanceof User ? self::matchRecovery($codes, $code) : null;
 
             if (! $locked instanceof User || $match === null) {

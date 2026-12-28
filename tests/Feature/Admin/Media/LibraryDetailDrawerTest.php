@@ -10,6 +10,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteProfile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -320,7 +321,8 @@ it('asks before sending a used file to the Trash and sends only the open file, k
             ->call('trashDetail')
             ->assertSet('askTrashOpen', true)
             ->assertSet('single', true);
-        expect($page->html())->toContain(e(__('media.lib.ask_trash_title', ['n' => 1])));
+        expect($page->html())->toContain(e(__('media.lib.ask_trash_used_title')))
+            ->toContain(e(trans_choice('media.lib.ask_trash_places_one', 1, ['places' => 1])));
 
         $page->call('confirmTrash')
             ->assertSet('pickerDetailUlid', null)
@@ -652,5 +654,75 @@ it('opens the drawer on a flat query budget, however many places use the file', 
         // uses and its people: measured 17
         expect($page->viewData('manyUploaders'))->toBeTrue()
             ->and($b)->toBe($a)->toBeLessThanOrEqual(17);
+    });
+});
+
+it('names the places, over the files that really move, before and after the move to Trash', function (): void {
+    $user = drwUser(['media.view', 'media.upload', 'media.delete.any']);
+    $twice = drwFile('hai-noi.png');
+    $once = drwFile('mot-noi.png');
+    $unused = drwFile('chua-dung.png');
+
+    app(Tenancy::class)->enter(1, function () use ($user, $twice, $once, $unused): void {
+        drwUse($twice, 'A-1');
+        drwUse($twice, 'A-2');
+        drwUse($once, 'B-1');
+        $page = Livewire::actingAs($user)->test(Library::class)
+            ->call('togglePick', $twice->ulid)->call('togglePick', $once->ulid)->call('togglePick', $unused->ulid)
+            ->call('trashPicked')
+            ->assertSet('askTrashOpen', true)
+            ->assertSet('trashPlaces', 3);
+        expect($page->html())->toContain(e(__('media.lib.ask_trash_title', ['n' => 3])))
+            ->toContain(e(trans_choice('media.lib.ask_trash_places_many', 3, ['places' => 3])));
+
+        $page->call('confirmTrash')
+            ->assertSet('toast', trans_choice('media.lib.trashed_places', 3, ['n' => 3, 'places' => 3]))
+            ->assertSet('trashPlaces', 0);
+    });
+});
+
+it('counts the places of a kept-back choice over the files that go only', function (): void {
+    $user = drwUser(['media.view', 'media.upload', 'media.delete.any']);
+    $used = drwFile('dang-dung.png');
+    $logo = drwFile('logo.png');
+
+    app(Tenancy::class)->enter(1, function () use ($user, $used, $logo): void {
+        drwUse($used, 'A-1');
+        drwUse($used, 'A-2');
+        SiteProfile::query()->firstOrNew()->fill(['logo_media_id' => $logo->id])->save();
+        $page = Livewire::actingAs($user)->test(Library::class)
+            ->call('togglePick', $used->ulid)->call('togglePick', $logo->ulid)
+            ->call('trashPicked')
+            ->assertSet('trashKept', 1)
+            ->assertSet('trashPlaces', 2);
+        expect($page->html())->toContain(e(trans_choice('media.lib.ask_trash_places_one', 2, ['places' => 2])));
+
+        $page->call('confirmTrash')
+            ->assertSet('toast', trans_choice('media.lib.trashed_places', 2, ['n' => 1, 'places' => 2]));
+    });
+});
+
+it('counts the places without a query per file', function (): void {
+    $user = drwUser(['media.view', 'media.upload', 'media.delete.any']);
+    $files = array_map(fn (int $i): Media => drwFile("tep-{$i}.png"), range(1, 6));
+
+    app(Tenancy::class)->enter(1, function () use ($user, $files): void {
+        foreach ($files as $i => $file) {
+            drwUse($file, 'Q-'.$i);
+        }
+        $asked = function (int $n) use ($user, $files): int {
+            $page = Livewire::actingAs($user)->test(Library::class);
+            foreach (array_slice($files, 0, $n) as $file) {
+                $page->call('togglePick', $file->ulid);
+            }
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $page->call('trashPicked')->assertSet('trashPlaces', $n);
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+
+        expect($asked(6))->toBe($asked(2));
     });
 });

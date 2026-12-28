@@ -110,7 +110,7 @@ public/assets/css/auth.css `.auth-footer { color: rgba(255,255,255,.4) }` trên 
 
 ```
 Owner: «ưu tiên những phương án đã có, tốt nhất, bảo mật nhất trước rồi mới đến các phương án kém hơn».
-Bảng: canvas bản 1797472565-f0f3 trở lên, project/c-buoc-2-dang-nhap.dc.html (ghi chú 17/12 trong data-dc-script). Port 1:1 vào app/Modules/Admin/resources/views/partials/step-two.blade.php + Livewire\Concerns\PasskeySecondStep / TwoFactorChallenge / EmailOtpChallenge.
+Bảng: canvas bản 1797475042-d1c2 trở lên, project/c-buoc-2-dang-nhap.dc.html (ghi chú 17/12 trong data-dc-script). Port 1:1 vào app/Modules/Admin/resources/views/partials/step-two.blade.php + Livewire\Concerns\PasskeySecondStep / TwoFactorChallenge / EmailOtpChallenge.
 Quy tắc:
  - Mỗi lúc chỉ hiện MỘT cách. Mặc định là cách an toàn nhất tài khoản đang có: khóa truy cập (có khóa cho đúng địa chỉ + trình duyệt hỗ trợ) › mã trên ứng dụng xác thực hoặc mã qua email › mã khôi phục. Không nhớ cách yếu hơn đã dùng lần trước, không thêm cookie.
  - «Dùng cách khác» mở danh sách các cách còn lại, xếp từ an toàn nhất xuống; khóa truy cập có nhãn «An toàn nhất»; mã khôi phục luôn cuối; «Quay lại <cách đang dùng>» đóng danh sách. Danh sách là các nút thật (≥ 44px), đọc được bằng bàn phím.
@@ -118,8 +118,70 @@ Quy tắc:
  - Tài khoản mã qua email: có khóa truy cập thì thư chỉ gửi khi bấm «Gửi mã 6 số tới …» (như cũ); không có khóa thì thư gửi ngay khi vào bước 2 (như cũ).
  - Câu chữ theo bảng: dòng đầu thẻ = tên nơi đăng nhập, tên miền dòng riêng (chữ mono nhỏ); câu phụ khóa truy cập «Dùng vân tay, khuôn mặt, mã PIN của máy hoặc điện thoại.» (bỏ «trên máy này»); gợi ý dưới nút «Cách nhanh và an toàn nhất».
  - Không đổi: bộ đếm 5 lần sai dùng chung mọi cách, lời mời tạo khóa sau khi qua bằng mã, route, schema.
+ - Owner 17/12 09:06 «khi load các form này, tự động auto focus vào ô nhập luôn»: vào màn (và sau mỗi lần đổi cách, hủy khóa truy cập) con trỏ ở sẵn ô nhập mã; lần vào màn đầu tiên mà không có ô nhập (cách khóa truy cập, nút «Gửi mã…») thì KHÔNG tự đặt vào nút; sau khi người dùng đổi cách thì con trỏ vào nút chính hoặc ô nhập của cách đó. Không dùng autofocus khi đang tạm khóa. Áp dụng cho cả email-otp-challenge và two-factor-challenge (cùng partial step-two) và trang đặt lại mật khẩu (reset-password: ô đầu tiên; hiện chưa có autofocus).
+ - Owner 17/12 09:06 «tài khoản chưa bật dịch vụ nào thì không đưa ra khuyến nghị đăng nhập bằng dịch vụ đó»: chỉ liệt kê cách tài khoản ĐÃ có — khóa truy cập chỉ khi có khóa cho đúng địa chỉ; mã khôi phục chỉ khi two_factor_recovery_codes còn mã chưa dùng; chỉ còn một cách thì ẩn «Dùng cách khác». Thông báo «trình duyệt chưa dùng được khóa truy cập» chỉ hiện khi tài khoản có khóa.
+ - Kiểu dáng (owner 17/12 09:25 «chưa bám sát style của chúng ta»): bảng nay dùng đúng public/assets/css/auth.css của app (bản sao project/auth.css trên canvas) và khung layouts/auth (nền gradient, logo, auth-glass, auth-title, auth-input, auth-submit, auth-step-*) — giữ nguyên các lớp đang có trong step-two.blade.php. Thêm vào auth.css các lớp mới của bảng: .auth-step-where/.auth-step-host (tên nơi đăng nhập + tên miền dòng riêng), .auth-method-head/.auth-method-list/.auth-method/.auth-method-tag (danh sách «Dùng cách khác»), và vòng focus .auth-submit:focus-visible/.auth-step-link:focus-visible. Không đổi giá trị «Golden Standard» sẵn có của auth.css. Sửa chân trang làm theo Việc 9 (bảng vẽ chữ trắng 85% + gạch chân liên kết, đo lại cho đạt AA).
+ - Mọi thiết bị/trình duyệt (owner 17/12 09:33): sửa trong auth.css cho MỌI trang đăng nhập — điện thoại (< 768px) lề ngang .auth-bg 16px (thẻ 288px ở màn 320, 358px ở 390); .auth-input 16px trên điện thoại để Safari iPhone không tự phóng to khi con trỏ vào ô (đang 15px, càng quan trọng khi tự đặt con trỏ lúc vào màn); min-height:100vh trước 100dvh làm dự phòng; vùng bấm logo ≥ 44px. Kiểm: Chrome + Firefox + Safari (WebKit, Playwright) ở 320/360/390/768/1366/1920, không cuộn ngang, nút ≥ 44px, chụp ảnh từng cỡ vào PR; thử thật trên một iPhone (Safari) và một Android (Chrome) nếu có.
+ - Con trỏ lúc vào màn: chỉ tự đặt khi có ô nhập; màn khóa truy cập không tự đặt vào nút (tránh vòng focus hiện sẵn khi chưa thao tác).
  - Mở/đóng danh sách «Dùng cách khác» làm ở trình duyệt (Alpine, không gọi máy chủ); chọn một cách mới gọi Livewire (switchMode / sendCode như hiện có).
  - Focus: mở danh sách → tiêu đề «Chọn cách xác minh» (tabindex=-1); đóng → nút «Dùng cách khác»; chọn cách → nút chính hoặc ô nhập của cách đó. Không dùng aria-expanded (danh sách thay chỗ phần thân).
  - Trình duyệt không hỗ trợ khóa truy cập chỉ biết được ở trình duyệt (admin-passkey.js): trang vẫn vẽ cách khóa truy cập trước, rồi đổi ngay sang cách mã kèm thông báo khi bsPasskeyStep báo không hỗ trợ; không để người dùng bấm vào nút khóa vô dụng.
 Test (Pest + admin-builder kiểu JS test cho phần Alpine): mặc định đúng cách mạnh nhất theo từng tổ hợp (có/không khóa × ứng dụng/email × trình duyệt hỗ trợ/không); thứ tự danh sách; hủy khóa → hiện mã; mã khôi phục chỉ đến từ danh sách; bộ đếm chung không đổi; quyền và Query Budget như cũ; focus đúng ba trường hợp trên (kiểm bằng tay bằng bàn phím, dán ghi chú vào PR).
+```
+
+## Việc 11. Đối chiếu màn «Tên miền» với bảng 21 owner sửa ngày 17/12
+
+- **Issue:** mở issue mới «Tên miền: đối chiếu bảng 21 bản 17/12» nếu chưa có; báo cáo vào đó.
+- **Điều kiện bắt đầu:** ngay.
+- **Xong khi:** đã comment bảng đối chiếu; lệch nào có thì có PR sửa đã merge (chỉ câu chữ → tầng session; đổi thời gian chờ cấp chứng chỉ → tầng owner vì là hạn mức với nơi cấp).
+
+```
+Canvas bản 1797475368-3304, project/21-ten-mien.dc.html (owner sửa sau #1605 «turn HTTPS on by itself»). Bảng nay nói: trỏ xong là xong — hệ thống tự kiểm tra, tự bật kết nối bảo mật, báo qua chuông; không còn bước bấm «Kiểm tra»/«Bật kết nối bảo mật» bắt buộc; trạng thái «Đã trỏ đúng · đang bật bảo mật»; lỗi chứng chỉ ghi «khi tên miền trỏ đúng, hệ thống sẽ tự thử lại; sửa xong, bạn cũng có thể bấm Thử lại»; Cloudflare «chuyển sang DNS only và giữ nguyên như vậy»; giới hạn thử lại «sau 60 phút» (mã hiện tại EnableHttps::RETRY_AFTER_SECONDS = 300 → 5 phút: xác nhận con số đúng theo giới hạn thật của Let's Encrypt rồi khớp mã và bảng; con số nào sai thì ghi vào issue cho owner).
+Không port lại phần đã khớp; chỉ sửa chỗ lệch (lang/*.json đủ khóa theo en.json).
+```
+
+## Việc 12. Nhắc bật bảo mật sau khi đăng nhập: ba lớp, không chặn việc (owner 17/12/2026 09:23, 10:43)
+
+- **Issue:** mở issue mới «Nhắc bật bảo mật sau đăng nhập: ba lớp» nếu chưa có; báo cáo vào đó.
+- **Điều kiện bắt đầu:** sau khi PR của Việc 10 merge (cùng partial step-two; không mở hai PR cùng sửa một file). Lớp 2 và 3 (khung, Tài khoản) làm được ngay trong PR riêng.
+- **Xong khi:** PR merge theo **tầng owner** (§2 đăng nhập/tài khoản: review Opus + Fable 5.2 trên đúng head); ảnh so bảng đủ trạng thái; admin preview + axe + contrast đạt.
+
+```
+Owner: «sau khi đăng nhập rồi, nếu người dùng chưa bật các tuỳ chọn nâng cao để bảo mật thì cũng nên có khuyến cáo ở đâu đó … nhưng không được làm ảnh hưởng đến các công việc của người dùng»; 10:43 «tự động xử lý theo khuyến nghị tốt nhất phù hợp».
+Bảng: canvas bản 1797479382-18c7 trở lên — project/c-buoc-2-dang-nhap.dc.html (pha «offer»), project/01-khung-quan-tri.dc.html (chấm ảnh đại diện + dòng menu, prop «secTodo»), project/23-tai-khoan-cua-toi.dc.html (thẻ «Kiểm tra bảo mật», prop «codesLeftSim»).
+Việc nên làm của tài khoản (một nguồn dùng chung cho cả ba lớp, xếp an toàn nhất trước):
+ 1. Chưa có khóa truy cập cho đúng địa chỉ (và trình duyệt hỗ trợ — chỉ biết ở trình duyệt) → «Thêm khóa truy cập».
+ 2. Bước 2 đang là mã qua email → «Bật ứng dụng xác thực» (mức cảnh báo).
+ 3. Đã bật ứng dụng xác thực mà two_factor_recovery_codes còn < 3 mã → «Tạo lại mã khôi phục» (mức cảnh báo).
+ Tính từ dữ liệu sẵn có (passkeys, two_factor_*), không thêm bảng; nếu cần lưu «Để sau» theo người dùng thì đó là cột/schema → COUNCIL trước (đề xuất: dùng lại chỗ lưu offerLater/offerNoAsk hiện có nếu đủ).
+Lớp 1 — sau bước 2 (PasskeySecondStep offerLater/offerNoAsk): chỉ khi vừa qua bằng MÃ (qua bằng khóa truy cập thì không nhắc). Hiện MỘT việc đầu danh sách trên, đúng câu chữ/biểu tượng/nút của bảng. Khóa truy cập: nút tạo ngay như hiện có; hai việc kia: nút đưa tới Tài khoản của tôi › Bảo mật đúng mục. «Để sau» = 7 ngày sau mới nhắc lại (nhắc không giới hạn số lần); «Không hỏi lại trên máy này» chỉ có với việc khóa truy cập (như cũ). Không còn việc → vào thẳng.
+Lớp 2 — khung quản trị: chấm nhỏ trên ảnh đại diện (vàng = việc 2/3, xanh = chỉ còn việc 1) + một dòng «Bảo mật tài khoản» trong menu tài khoản kèm tên việc; aria-label nút tài khoản thêm « · 1 việc bảo mật nên làm». Ẩn khi đang xem với tư cách người khác (impersonation). Không banner, không thẻ trên tổng quan, không popup.
+Lớp 3 — Tài khoản của tôi › Bảo mật: thẻ «Kiểm tra bảo mật» đứng đầu tab: chip «Tài khoản an toàn» / «N việc nên làm», danh sách theo thứ tự trên + «Thiết bị đang đăng nhập» (trung tính); làm xong việc nào thì dòng đó thành «Đã xong» và chấm ở ảnh đại diện tự mất.
+Không ép bật (không chặn đăng nhập vì thiếu khóa/ứng dụng); đo tỉ lệ bật trước khi tính tới bắt buộc.
+Test (Pest): danh sách việc theo từng tổ hợp (khóa có/không × ứng dụng/email × số mã khôi phục); qua bằng khóa → không nhắc; «Để sau» → không nhắc trong 7 ngày, nhắc lại sau đó; impersonation → không chấm; quyền + Query Budget không đổi (không thêm truy vấn N+1 ở khung — tính một lần mỗi request, eager).
+```
+
+## Việc 13. Port bảng 13: hai trạng thái «Chụp ảnh» (owner 18/12/2026 17:06)
+
+- **Issue:** #1761 (báo cáo bằng comment vào đây)
+- **Điều kiện bắt đầu:** ngay; port theo bản canvas mới nhất (`chung.md`). Không sửa cùng tệp với PR #1686 đang mở — làm trong PR đó nếu nó chưa merge.
+- **Xong khi:** PR merge; hai trạng thái chạy đúng: máy ảnh đang bị ứng dụng khác dùng (NotReadableError/TrackStartError → câu riêng + «Thử lại»), gửi ảnh không được (dòng báo role=alert, giữ ảnh vừa chụp).
+
+```
+Port 1:1 hai trạng thái mới của khung «Chụp ảnh» ở bảng 13-chon-anh (công tắc «Máy ảnh (#1687)»: «Máy ảnh đang bận», «Gửi ảnh không được»). Câu chữ đúng như bảng.
+```
+
+## Việc 14. Trang «Văn bản» trên website khách (PR 3 của #1381, owner 24/12/2026)
+
+- **Issue:** #1381 (báo cáo bằng comment vào đây). Chuyển từ phòng TT3 (Việc 8, PR 3) vì TT3 đang tồn nhiều PR; phần máy và màn quản trị (PR 2) vẫn của TT3.
+- **Bản vẽ:** canvas `c-van-ban-tai-lieu-ung-tuyen` mục 5a–5h (5h: phân trang chỉ «← Trang trước / Trang sau →», #1810; 5g-2: «hết hiệu lực một phần» khi bài không có nội dung). Port theo bản canvas mới nhất (`chung.md`).
+- **Điều kiện bắt đầu:** Bước 1 — ngay (`LegalDocumentList`, `LegalDocumentDetail`, `LegalDocumentValidity` đã có trên main từ #1729). Bước 2 — khi `git grep -n "document_file" origin/main -- app/Modules/Cms` có kết quả (phần máy tệp văn bản của TT3), hoặc TT3 đã comment điều đó vào #1381.
+- **Xong khi:** hai PR đã merge, guardrails + CI xanh, số Lighthouse/axe các trang Văn bản dán vào #1381 (§6; thêm trang danh sách và một trang chi tiết vào `.lighthouserc.cjs`).
+
+```
+Ranh giới tệp (không sửa chung tệp với TT3): Design sửa themes/default/** (mẫu danh sách + chi tiết văn bản), app/Modules/Storefront/** (route/controller/rendering trang Văn bản), khoá lang storefront.legal_documents.* (đủ en.json để lang:check xanh), .lighthouserc.cjs. KHÔNG sửa app/Modules/Cms/**, app/Modules/Admin/**, migrations, mediables — cần thêm gì ở phần máy (cột, truy vấn, quyền) thì comment vào #1381 cho TT3, không tự làm.
+
+Bước 1 — PR 3a (tầng session nếu không chạm §2): trang danh sách + trang chi tiết theo 5a–5g, 5h: form lọc GET chạy không cần JS (loại, năm, cơ quan, tình trạng, ô tìm); trang có bộ lọc/tìm: noindex,follow + canonical về trang gốc; phân trang con trỏ của LegalDocumentList (không số trang, không tổng — ADR-18), rel=prev/next, con trỏ lạ → khối 5c; chi tiết: số hiệu, ngày ban hành, ngày hiệu lực, cơ quan, trích yếu, tình trạng («Chưa có hiệu lực» suy ra từ ngày theo SiteTime), câu «hết hiệu lực một phần» (5g / 5g-2); bộ nhớ đệm hết hạn lúc 0 giờ theo SiteTime; JSON-LD + breadcrumbs theo .claude/rules/storefront-seo.md; mục tắt theo gói (sections.legal_documents) → 404 như không tồn tại. Chỗ xem tệp để ô giữ chỗ «chưa có tệp» (5f) cho tới bước 2.
+Bước 2 — PR 3b (tầng owner, §2 tải tệp: Opus + Fable 5.2): xem PDF bằng iframe của trình duyệt, URL R2 ký ngắn hạn, Content-Disposition inline CHỈ cho PDF đã kiểm magic bytes, CSP frame-src + sandbox; ảnh hiện thẳng; tệp chính rồi phụ lục theo sort_order của nhóm document_file.
+Kiểm thử: lọc từng tiêu chí và kết hợp; tìm «Quyết định số 15» / «QĐ 15/2026» / «15/2026»; trang trước/sau đúng thứ tự ngày ban hành mới trước, bản nháp không lọt ra; mục tắt → 404; cô lập hai website (A không thấy văn bản của B); Query Budget cho danh sách; cwv + axe xanh.
 ```

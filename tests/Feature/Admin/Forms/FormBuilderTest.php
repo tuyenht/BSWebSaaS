@@ -196,6 +196,7 @@ it('lists forms on a flat query budget (lead counts in one statement)', function
     $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'forms.attachments', 'value' => 'true']);
     $admin->table('tenants')->where('id', 1)->update(['plan_id' => $plan]);
 
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
     $count = countQueries(fn () => $this->actingAs($manager)->get('http://a.test/admin/form-builder')->assertOk()->assertSee('Biểu mẫu 8')
         ->assertSee(__('form_builder.purpose_desc.quote_file')));
 
@@ -206,8 +207,10 @@ it('lists forms on a flat query budget (lead counts in one statement)', function
     // 22 either way: the starting points ask once per request whether a drawing may be added, the
     // website's own value and its plan's in one statement (measured on the dearest way above);
     // +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
-    'the switch off' => [false, 22],
-    'the plans decide drawings and pictures' => [true, 22],
+    // +1: the account menu's security reminder (one passkey lookup on this address)
+    // +1: the payment band under the top bar looks for the website's newest order of a plan
+    'the switch off' => [false, 24],
+    'the plans decide drawings and pictures' => [true, 24],
 ]);
 
 it('creates a form from a starting point, with the consent box last and a key from its name', function (): void {
@@ -242,10 +245,19 @@ it('starts an application form with a one-file CV field when CVs are on, and lea
     config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
 
     app(Tenancy::class)->enter(1, function () use ($manager): void {
-        Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application'])->call('save');
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application']);
+        $i = array_search('cv', array_column($page->get('fields'), 'key'), true);
+
+        // no period is chosen for the member: the form is not saved until they choose one
+        $page->call('save')->assertDispatched('bm-focus', id: 'bm-k-cv');
+        expect(Form::query()->count())->toBe(0);
+        $page->set("fields.{$i}.keep_months", 2)->assertForbidden();
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application'])
+            ->set("fields.{$i}.keep_months", '6')->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'));
+        expect($page->instance()->changeCount())->toBe(0);
         $form = Form::query()->latest('id')->firstOrFail();
         $cv = FormField::query()->where('form_id', $form->id)->where('key', 'cv')->firstOrFail();
-        expect([$cv->type, $cv->options['accept'] ?? null, $cv->validation['max_files'] ?? null])->toBe(['file', 'cv', 1]);
+        expect([$cv->type, $cv->options['accept'] ?? null, $cv->validation])->toBe(['file', 'cv', ['max_files' => 1, 'keep_months' => 6]]);
 
         config(['forms.file_kinds' => ['cad', 'img']]);
         $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application']);
@@ -354,6 +366,39 @@ it('saves every type the editor offers and still refuses a type it does not know
     expect(fn () => $save('color'))->toThrow(InvalidArgumentException::class);
 });
 
+it('says a moved field\'s new place in a region that was already there, and says nothing when nothing moved', function (): void {
+    $manager = builderManager();
+    $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        $region = '<p class="sr-only" role="status" aria-live="polite" data-moved>';
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->assertSee($region, false)->assertDontSee('bm-said-', false)
+            // the first field cannot go up, the last cannot go down, a drop on its own place is no move
+            ->call('move', 'name', -1)->call('move', 'email', 1)->call('sortField', 'email', 1)
+            ->assertSet('said', '')->assertSet('saidSeq', 0)->assertNotDispatched('bm-focus');
+
+        $page->call('move', 'email', -1)
+            ->assertSet('said', __('form_builder.moved_up', ['label' => 'Email', 'n' => 1]))
+            ->assertDispatched('bm-focus', id: 'bm-up-email', back: true)
+            ->assertSee('id="bm-up-email"', false)
+            ->assertSeeHtml('wire:key="bm-said-1"');
+        $page->call('move', 'email', 1)
+            ->assertSet('said', __('form_builder.moved_down', ['label' => 'Email', 'n' => 2]))
+            ->assertDispatched('bm-focus', id: 'bm-dn-email', back: true)
+            ->assertSee('id="bm-dn-email"', false);
+        // the same words again are a new element, so they are read again
+        $page->call('move', 'email', -1)->assertSeeHtml('wire:key="bm-said-3"');
+
+        $page->call('sortField', 'email', 9)
+            ->assertSet('said', __('form_builder.moved_to', ['label' => 'Email', 'n' => 2]))
+            ->assertSet('saidSeq', 4);
+        $page->set('fields.1.label', '  ')->call('sortField', 'email', 0)
+            ->assertSet('said', __('form_builder.moved_to', ['label' => __('form_builder.field_unnamed'), 'n' => 1]));
+        expect(array_column($page->get('fields'), 'key'))->toBe(['email', 'name']);
+    });
+});
+
 it('puts a removed field back with undo', function (): void {
     $manager = builderManager();
     $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
@@ -445,6 +490,7 @@ it('refuses a field key, a field kind or the recipients set straight from the pa
     'too many files' => ['fields.0.max_files', 9],
     'all fields' => ['fields', []],
     'a row the draft has not' => ['fields.9.label', 'Thêm'],
+    'a row named with a leading zero' => ['fields.00.label', 'Thêm'],
     'a list as a label' => ['fields.0.label', ['x']],
     'a word as required' => ['fields.0.required', 'yes'],
 ]);
@@ -814,4 +860,81 @@ it('draws the list\'s tool row as the board does: the search across the row, «L
         ->and(preg_split('/\s+/', trim((string) $lf->getAttribute('class'))))->toContain('rounded-full')->not->toContain('rounded')
         ->and((string) $filters->getAttribute('class'))->not->toContain('[&_');
     expect($leads->querySelector('svg path')->getAttribute('d'))->toBe($lf->querySelector('svg path')->getAttribute('d'));
+});
+
+/** @return list<string> the names the list shows, top to bottom, for the given order */
+function builderOrder(User $manager, ?string $sort = null): array
+{
+    return app(Tenancy::class)->enter(1, function () use ($manager, $sort): array {
+        $test = Livewire::actingAs($manager)->test(FormList::class);
+        if ($sort !== null) {
+            $test->set('sort', $sort);
+        }
+
+        return array_column($test->viewData('rows'), 'name');
+    });
+}
+
+it('orders the list by creation, newest, name with Vietnamese letters, or most contacts, and falls back on a wrong value', function (): void {
+    $manager = builderManager();
+    seedBuilderForm(1, 'zalo', 'Zalo');
+    $service = seedBuilderForm(1, 'dich-vu', 'Dịch vụ');
+    $signup = seedBuilderForm(1, 'dang-ky', 'Đăng ký');
+    $other = seedBuilderForm(1, 'dich-vu-2', 'Dịch vụ');
+    app(Tenancy::class)->enter(1, function () use ($service, $signup, $other): void {
+        foreach ([[$signup, 3], [$service, 1], [$other, 1]] as [$form, $n]) {
+            for ($i = 0; $i < $n; $i++) {
+                FormSubmission::query()->create(['form_id' => $form->id, 'data' => [], 'status' => 'new']);
+            }
+        }
+    });
+
+    expect(builderOrder($manager))->toBe(['Zalo', 'Dịch vụ', 'Đăng ký', 'Dịch vụ'])
+        ->and(builderOrder($manager, 'old'))->toBe(['Zalo', 'Dịch vụ', 'Đăng ký', 'Dịch vụ'])
+        ->and(builderOrder($manager, 'new'))->toBe(['Dịch vụ', 'Đăng ký', 'Dịch vụ', 'Zalo'])
+        ->and(builderOrder($manager, 'az'))->toBe(['Dịch vụ', 'Dịch vụ', 'Đăng ký', 'Zalo'])
+        ->and(builderOrder($manager, 'leads'))->toBe(['Đăng ký', 'Dịch vụ', 'Dịch vụ', 'Zalo'])
+        ->and(builderOrder($manager, 'nonsense'))->toBe(['Zalo', 'Dịch vụ', 'Đăng ký', 'Dịch vụ']);
+
+    // equal names keep creation order: the first «Dịch vụ» is the one with its own key
+    app(Tenancy::class)->enter(1, function () use ($manager, $service): void {
+        $rows = Livewire::actingAs($manager)->test(FormList::class)->set('sort', 'az')->viewData('rows');
+        expect($rows[0]['ulid'])->toBe($service->ulid);
+    });
+});
+
+it('shows the sort control with its four orders and applies a pick', function (): void {
+    $manager = builderManager();
+    seedBuilderForm(1, 'a', 'Alpha');
+    seedBuilderForm(1, 'b', 'Beta');
+
+    app(Tenancy::class)->enter(1, function () use ($manager): void {
+        Livewire::actingAs($manager)->test(FormList::class)
+            ->assertSee('Oldest first')->assertSee('Newest first')->assertSee('Name A → Z')->assertSee('Most contacts first')
+            ->call('setSort', 'new')->assertSet('sort', 'new')
+            ->call('setSort', 'bogus')->assertSet('sort', 'old');
+    });
+});
+
+it('reads the same number of queries whatever the sort and the number of forms', function (): void {
+    $manager = builderManager();
+    $count = function (string $sort) use ($manager): int {
+        return app(Tenancy::class)->enter(1, function () use ($manager, $sort): int {
+            $test = Livewire::actingAs($manager)->test(FormList::class)->set('sort', $sort);
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            $test->call('$refresh');
+            $n = count(DB::getQueryLog());
+            DB::disableQueryLog();
+
+            return $n;
+        });
+    };
+    seedBuilderForm(1, 'q1', 'Một');
+    $few = $count('leads');
+    foreach (['q2' => 'Hai', 'q3' => 'Ba', 'q4' => 'Bốn', 'q5' => 'Năm'] as $key => $name) {
+        seedBuilderForm(1, $key, $name);
+    }
+
+    expect($count('leads'))->toBe($few)->and($count('az'))->toBe($few)->and($count('new'))->toBe($few);
 });

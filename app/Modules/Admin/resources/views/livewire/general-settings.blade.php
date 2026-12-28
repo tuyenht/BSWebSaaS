@@ -23,7 +23,7 @@
     $examples = ['taxCode' => '0312345678', 'licenseNo' => '0312345678', 'licenseDate' => '14/03/2019', 'moitUrl' => 'http://online.gov.vn/Home/WebDetails/12345',
         'phone' => '0901 234 567', 'facebook' => 'https://facebook.com/tencongty', 'youtube' => 'https://youtube.com/@tencongty',
         'tiktok' => 'https://tiktok.com/@tencongty', 'instagram' => 'https://instagram.com/tencongty', 'linkedin' => 'https://linkedin.com/company/tencongty', 'zalo' => '0901 234 567'];
-    $placeholder = static fn (string $key): string => $examples[$key] ?? (Lang::has('admin.gs.ph.'.$key) ? __('admin.gs.ph.'.$key) : '');
+    $placeholder = static fn (string $key): string => isset($examples[$key]) ? __('admin.gs.ph.example', ['value' => $examples[$key]]) : (Lang::has('admin.gs.ph.'.$key) ? __('admin.gs.ph.'.$key) : '');
 
     $hintOf = static function (string $key) use ($province, $provinces): ?string {
         return match (true) {
@@ -52,6 +52,8 @@
     }
     $langBar = LangBar::items($langRows, $locales, $defaultLocale, app(SiteLocale::class)->public(), $lang,
         count(reset($i18nDraft) ?: []), static fn (): string => '#');
+    // where a link from another screen lands (data-jump, resources/js/admin-jump.js)
+    $jumps = ['phone' => 'phone', 'address_line' => 'address'];
 @endphp
 <x-bs-admin::settings-shell active="general" :unsaved="$changes" :invalid="$errorCount" live-errors first-error="gs-first-error" :first-error-detail="['group' => $firstErrorGroup]">
     <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.gs.title')" /></x-slot:more>
@@ -118,17 +120,17 @@
                                                  class="rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]">{{ $hint }}</div>
                                         @endif
                                     </div>
-                                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $form[$key] === true ? 'true' : 'false' }}" aria-labelledby="{{ $fid }}-l"
-                                            @if ($locked) aria-disabled="true" disabled @else wire:click="toggleMoit" @endif></button>
+                                    <x-bs-admin::switch :checked="$form[$key] === true" aria-labelledby="{{ $fid }}-l"
+                                        :disabled="$locked" wire:click="toggleMoit" />
                                 </div>
                                 @continue
                             @endif
 
-                            <div @class(['flex min-w-0 flex-col gap-1.5', 'col-span-full' => $wide, 'max-md:gap-3.5' => $hint !== null]) wire:key="gs-f-{{ $key }}-{{ $perLang ? $lang : 'shared' }}">
+                            <div @class(['flex min-w-0 flex-col gap-1.5', 'col-span-full' => $wide, 'max-md:gap-3.5' => $hint !== null]) wire:key="gs-f-{{ $key }}-{{ $perLang ? $lang : 'shared' }}" @if (isset($jumps[$key])) data-jump="{{ $jumps[$key] }}" @endif>
                                 <span class="flex min-h-control flex-wrap items-center gap-x-[7px] max-md:min-h-7 gap-y-1 text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">
                                     <label for="{{ $fid }}" class="cursor-pointer">{{ $label }}</label>
                                     @if ($perLang && $multi)
-                                        <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text uppercase">{{ $lang }}</span>
+                                        <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text">{{ \App\Modules\Admin\Support\LangName::short($lang) }}</span>
                                     @endif
                                     @if ($locked)
                                         <span class="inline-flex shrink-0 items-center gap-1 rounded-sm bg-surface-muted px-1.5 py-px text-caption font-bold text-text-muted" title="{{ __('admin.gs.shared_title') }}">

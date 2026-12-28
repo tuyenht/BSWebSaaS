@@ -97,6 +97,18 @@
         }
     }
 
+    /* a main button that destroys (the confirmation box): the shared button's solid danger */
+    .sx-ud-d {
+        border: 0;
+        background: var(--color-danger);
+        color: var(--color-white);
+
+        /* darken the fill alone: a filter would dim the white words with it, below 4.5:1 */
+        &:active {
+            background: color-mix(in srgb, var(--color-danger) 88%, black);
+        }
+    }
+
     .sx-ud-s {
         border: 1px solid var(--color-border-input);
         background: var(--color-surface);
@@ -115,6 +127,10 @@
     }
 
     @media (hover: hover) {
+        .sx-ud-d:hover {
+            background: color-mix(in srgb, var(--color-danger) 93%, black);
+        }
+
         .sx-ud-p:hover {
             filter: brightness(0.95);
         }
@@ -162,6 +178,73 @@
             & > .sx-ud-x {
                 margin: 0 auto 0 0;
             }
+        }
+    }
+}
+
+/* A confirmation follows the member's text size: its title, text and buttons are sized in em from here.
+   The small result message at the bottom sets its own size (sweet-toast.js). */
+.swal2-popup:not(.swal2-toast) {
+    /* 16 to 20px: its buttons reach the page's own 20px, and it still fits a phone */
+    font-size: calc(1rem + var(--user-text-boost) * 2 / 3);
+}
+
+/* ---- the shared confirmation (resources/js/sweet-confirm.js), drawn like .sx-ud. Outside any layer:
+   SweetAlert2 adds its own stylesheet late and unlayered, and these classes outrank it there. ---- */
+.swal2-popup.bs-swal {
+    border-radius: 0.375rem;
+    background: var(--color-surface);
+    color: var(--color-text);
+
+    @apply shadow-lg;
+
+    & .swal2-title {
+        color: var(--color-text-strong);
+    }
+
+    /* the icon's circle and sign: 3:1 on the card in both schemes */
+    & .swal2-icon.swal2-warning {
+        border-color: var(--color-warning-text);
+        color: var(--color-warning-text);
+    }
+
+    & .swal2-icon.swal2-error {
+        border-color: var(--color-danger-text);
+        color: var(--color-danger-text);
+    }
+
+    & .swal2-icon.swal2-success {
+        border-color: var(--color-success-text);
+        color: var(--color-success-text);
+    }
+}
+
+/* long words at a large text size wrap inside their button, and the buttons wrap under one another */
+.bs-swal-actions > .sx-ud-b {
+    max-width: calc(100% - 0.625em);
+    margin: 0.3125em;
+    padding: 0.375em 1.1em;
+    font-size: 1em;
+    overflow-wrap: anywhere;
+
+    &:focus-visible {
+        outline: var(--focus-ring-width) solid var(--color-focus);
+        outline-offset: var(--focus-ring-offset);
+    }
+}
+
+/* three buttons («Thoát không lưu» between the two) stack on a phone */
+@media (max-width: 480px) {
+    .bs-swal-stack {
+        flex-direction: column;
+        align-items: stretch;
+        width: 100%;
+        padding: 0 1.25em;
+        box-sizing: border-box;
+
+        & > .sx-ud-b {
+            max-width: 100%;
+            margin: 0.3125em 0;
         }
     }
 }

@@ -142,6 +142,13 @@ it('refuses a value it cannot keep', function (array $values, string $why): void
     'a prefix with a dash' => [['970436', '1', 'A', 'B-S'], 'prefix is 1 to 8'],
 ]);
 
+it('tells a stored account that cannot be read from none', function (string $stored): void {
+    DB::table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => TransferAccount::KEY], ['value' => $stored, 'created_at' => now(), 'updated_at' => now()]);
+
+    $this->artisan('billing:transfer-account')->expectsOutputToContain('stored but cannot be read')->expectsOutputToContain('replaces the stored one')
+        ->doesntExpectOutputToContain('No transfer account is set')->assertSuccessful();
+})->with(['{"bank_bin": "12"}', '"970436"', '[]']);
+
 it('sets the account from the command, with its Audit line, and writes nothing for the same account again', function (): void {
     $this->artisan('billing:transfer-account')->expectsOutputToContain('No transfer account is set')->assertSuccessful();
 

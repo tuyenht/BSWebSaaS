@@ -91,9 +91,13 @@
                 {{-- always in the page, so a screen reader hears the line when it appears --}}
                 <p id="customers-search-hint" role="status" class="m-0 empty:hidden">@if ($searchNoLetters)<span class="mt-1.5 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span>{{ __('admin.customers_search_no_letters') }}</span></span>@endif</p>
             </div>
-            <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+            <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
                 :active="count($chosenPlans)" :active-narrow="count($chosenPlans) + ($tab !== 'all' ? 1 : 0)"
                 :results="__('admin.customers_filter_see', ['n' => $num($matched)])" clear="clearFilters" />
+            {{-- Sắp xếp (board 03 .kh-sortw): beside Lọc below 900, from 900 at the row's end before Cột; below 600 the
+                 icon alone (its name and tooltip still say the order), so the search keeps its room --}}
+            <x-bs-admin::sort-menu class="min-[900px]:ms-auto max-[599.98px]:[&>button]:w-control max-[599.98px]:[&>button]:px-0 max-[599.98px]:[&_[data-sort-text]]:hidden" :options="array_map(fn (string $k): array => ['key' => $k, 'label' => __('admin.customers_sort_'.$k)], CustomerDirectory::SORTS)"
+                :active="$sort" :lit="$sort !== CustomerDirectory::SORTS[0]" set="setSort" />
             {{-- Cột (from 900): Khách hàng and Trạng thái always show. Opening focuses the first choice; Esc puts focus back. --}}
             <div class="relative hidden shrink-0 min-[900px]:block"
                  x-data="{
@@ -115,14 +119,14 @@
                     <p class="m-0 px-2 pb-1 pt-1.5 text-caption font-semibold text-text-muted">{{ __('admin.customers_columns_required') }}</p>
                     @foreach ([__('admin.customers_col_customer'), __('admin.customers_col_status')] as $locked)
                         <label class="flex min-h-menu-row cursor-not-allowed items-center gap-2.5 rounded px-2 text-body text-text-muted any-pointer-coarse:min-h-menu-row-touch">
-                            <input type="checkbox" checked disabled class="size-4 rounded border-border-strong">
+                            <input type="checkbox" checked disabled class="tick-box">
                             {{ $locked }}
                         </label>
                     @endforeach
                     <p class="m-0 px-2 pb-1 pt-2 text-caption font-semibold text-text-muted">{{ __('admin.customers_columns_optional') }}</p>
                     @foreach ($colLabels as $key => $label)
                         <label class="flex min-h-menu-row cursor-pointer items-center gap-2.5 rounded px-2 text-body text-text hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
-                            <input type="checkbox" value="{{ $key }}" wire:model.live="cols" class="size-4 shrink-0 accent-primary-text">
+                            <input type="checkbox" value="{{ $key }}" wire:model.live="cols" class="tick-box">
                             {{ $label }}
                         </label>
                     @endforeach

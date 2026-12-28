@@ -40,6 +40,27 @@ final class SchemaImages
     }
 
     /**
+     * Every positive-int media_id referenced by a video prop.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  array<array-key, mixed>  $schema
+     * @return list<int>
+     */
+    public static function videoIds(array $props, array $schema): array
+    {
+        $ids = [];
+        self::walk($props, $schema, function (mixed $value) use (&$ids): mixed {
+            if (is_int($value) && $value > 0) {
+                $ids[] = $value;
+            }
+
+            return $value;
+        }, ['video']);
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
      * $props with every image leaf resolved for rendering:
      *   - a media_id (positive int) → $map[id], or null when the id is absent (unresolved /
      *     other-tenant / trashed) — the section blade renders null as "no image";

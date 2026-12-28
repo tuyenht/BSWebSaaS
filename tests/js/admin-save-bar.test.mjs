@@ -60,6 +60,34 @@ test('nothing to save: both buttons do nothing and the status says so', async ()
     assert.deepEqual(calls, []);
 });
 
+test('a page to confirm: "Lưu" works with nothing changed, once, and "Bỏ thay đổi" stays off', async () => {
+    const { c, calls } = bar({ wire: { save: () => document.getElementById('state').removeAttribute('data-confirm') } });
+    document.getElementById('state').setAttribute('data-confirm', '1');
+    await tick();
+    assert.equal(c.dirty, false);
+    assert.equal(c.blocked, false);
+    assert.equal(c.cleanText, 'Chưa có thay đổi');
+    await c.discard();
+    assert.deepEqual(calls, []);
+    await c.go();
+    assert.deepEqual(calls, ['save']);
+    assert.equal(c.blocked, true, 'confirmed: nothing left to do');
+    await c.go();
+    assert.deepEqual(calls, ['save']);
+});
+
+test('a page to confirm with a field in error goes to that field first', async () => {
+    const opened = [];
+    window.addEventListener('gs-confirm-error', () => opened.push(1), { once: true });
+    const { c, calls } = bar({ invalid: 1, firstError: 'gs-confirm-error' });
+    document.getElementById('state').setAttribute('data-confirm', '1');
+    await tick();
+    assert.equal(c.blocked, true);
+    await c.go();
+    assert.deepEqual(calls, []);
+    assert.deepEqual(opened, [1]);
+});
+
 test('a change turns the bar on, and "Lưu" saves once however often it is pressed', async () => {
     const { c, calls } = bar({ changes: 2 });
     assert.equal(c.dirty, true);

@@ -12,7 +12,7 @@ Chốt theo khuyến nghị Council ở trên — nếu CHƯA có council ở tr
   Chạm class baseline mutation → `pest --mutate`.
   Rector chỉ chạy khi được yêu cầu.
 - Sau push: chờ CI của PR xanh (`gh pr checks <n> --watch`) rồi mới merge.
-- Nếu đỏ → tự sửa và chạy lại đến khi TẤT CẢ xanh.
+- Nếu đỏ → tự sửa và chạy lại đến khi TẤT CẢ xanh. Xét PR theo lần chạy `pull_request` trên head hiện tại và liệt kê MỌI job đỏ (kể cả frontend và budget).
 - DÁN output cuối cùng làm bằng chứng. Chưa xanh = chưa được báo done (§10.4).
 
 $ARGUMENTS

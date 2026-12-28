@@ -29,6 +29,10 @@
         'linkedin' => ['ri-linkedin-box-fill', '#0a66c2'], 'x_ads' => ['ri-twitter-x-fill', 'var(--color-text-strong)'], 'snapchat' => ['ri-snapchat-fill', '#c9a800'],
         'reddit' => ['ri-reddit-fill', '#ff4500'],
     ];
+    // where a link from another screen lands (data-jump, resources/js/admin-jump.js)
+    $jumps = ['google' => 'google-search-console', 'bing' => 'bing-webmaster', 'facebook' => 'facebook-domain'];
+    $groupJumps = ['analytics' => 'tools-analytics', 'ads' => 'tools-ads', 'support' => 'tools-support',
+        'verify' => 'site-verification', 'advanced' => 'tools-advanced', 'intl' => 'tools-intl'];
     // the board's groups, in its order; the ones that start folded open one at a time
     $groups = [
         'analytics' => ['icon' => 'ri-line-chart', 'tone' => 'bg-primary-soft text-primary-text', 'fold' => false],
@@ -40,7 +44,7 @@
     ];
     $events = ['page_view' => 'ri-eye', 'view_product' => 'ri-shopping-bag', 'search' => 'ri-search', 'add_to_cart' => 'ri-add-circle',
         'contact' => 'ri-phone', 'form' => 'ri-send-plane', 'purchase' => 'ri-shopping-cart-2'];
-    $platform = (string) config('admin.brand.name');
+    $platform = app(\App\Modules\Shared\Support\PlatformBrand::class)->name();
     $tools = $board['tools'];
 
     $badge = 'inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-caption font-bold break-words';
@@ -75,6 +79,24 @@
         <div class="flex flex-col gap-5 @min-[51.25rem]/int:flex-row @min-[51.25rem]/int:items-start">
             {{-- main column --}}
             <div class="flex min-w-0 flex-1 flex-col gap-4">
+                @if ($paused)
+                    {{-- board c-integrations-panel: the plan lacks the tools. «Xem gói nâng cấp» for the owner while the platform invites upgrades, else a word to ask the owner: the rule of the trial strip on the leads screen. --}}
+                    <x-bs-admin::alert color="warning" role="status" data-state="plan-paused">
+                        <div class="flex flex-wrap items-start gap-x-3 gap-y-2">
+                            <x-bs-admin::icon name="ri-lock-2" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))] shrink-0" />
+                            <span class="min-w-0 flex-[1_1_260px] leading-normal [overflow-wrap:anywhere]">
+                                <b>{{ __('admin.int.paused_title') }}</b> {{ __('admin.int.paused_text') }}
+                                @if (! $planOwner)
+                                    <span data-plan-ask>{{ __('admin.int.paused_ask') }}</span>
+                                @endif
+                            </span>
+                            @if ($planOffer)
+                                <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" />
+                            @endif
+                        </div>
+                    </x-bs-admin::alert>
+                @endif
+
                 {{-- remarketing explainer --}}
                 <div class="rounded-md bg-primary px-5 py-4.5 text-on-primary shadow-card">
                     <div class="mb-3 flex items-center gap-2.5">
@@ -131,13 +153,14 @@
                         $title = $group === 'verify' ? __('admin.int.group') : __('admin.int.g.'.$group);
                         $desc = $group === 'verify' ? __('admin.int.group_desc') : __('admin.int.g.'.$group.'_desc');
                     @endphp
-                    <section class="overflow-hidden {{ $card }}" wire:key="int-group-{{ $group }}" @if ($g['fold']) data-int-fold="{{ $group }}" @endif>
+                    <section class="overflow-hidden {{ $card }}" wire:key="int-group-{{ $group }}" data-jump="{{ $groupJumps[$group] }}"
+                             @if ($g['fold']) data-int-fold="{{ $group }}" x-on:bs-jump-open="open = '{{ $group }}'" @endif>
                         @php
                             $head = 'flex w-full flex-wrap items-center gap-2.5 border-b border-border-soft bg-surface-muted px-4 py-3.5 text-left';
                         @endphp
                         @if ($g['fold'])
                             <h2>
-                                <button type="button" class="{{ $head }} cursor-pointer" x-on:click="open = open === '{{ $group }}' ? null : '{{ $group }}'"
+                                <button type="button" data-jump-focus class="{{ $head }} cursor-pointer" x-on:click="open = open === '{{ $group }}' ? null : '{{ $group }}'"
                                         x-bind:aria-expanded="(open === '{{ $group }}').toString()" aria-controls="int-body-{{ $group }}">
                                     @include('admin::livewire.integrations.group-head')
                                     <x-bs-admin::icon name="ri-arrow-down-s" class="ml-auto size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))] shrink-0 text-text-muted" x-show="open !== '{{ $group }}'" />
@@ -145,7 +168,7 @@
                                 </button>
                             </h2>
                         @else
-                            <div class="{{ $head }}">
+                            <div class="{{ $head }}" data-jump-focus tabindex="-1">
                                 @include('admin::livewire.integrations.group-head', ['heading' => true])
                             </div>
                         @endif
@@ -175,7 +198,7 @@
                                             $fieldLabel = __('admin.int.p.'.$key.'.field');
                                             $state = $isOn ? __('admin.int.off') : __('admin.int.on');
                                         @endphp
-                                        <div class="rounded-md border border-border bg-surface px-3.5 py-3" x-data="{ me: 'v-{{ $key }}' }" wire:key="int-{{ $key }}">
+                                        <div class="rounded-md border border-border bg-surface px-3.5 py-3" x-data="{ me: 'v-{{ $key }}' }" wire:key="int-{{ $key }}" data-jump="{{ $jumps[$key] }}">
                                             <div class="flex items-start gap-3">
                                                 <span class="inline-flex size-[2.375rem] shrink-0 items-center justify-center rounded-lg bg-surface-muted" style="color: {{ $p['color'] }}">
                                                     <x-bs-admin::icon :name="$p['icon']" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))]" />
@@ -198,15 +221,15 @@
                                                         <a href="{{ $p['learn'] }}" target="_blank" rel="noopener" class="ml-1.5 inline-flex items-center gap-1 font-semibold text-primary-text">{{ __('admin.int.learn') }}<x-bs-admin::icon name="ri-external-link" class="{{ $small }}" /></a>
                                                     </div>
                                                 </div>
-                                                <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $isOn ? 'true' : 'false' }}" wire:click="toggle('{{ $key }}')"
-                                                        aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}"></button>
+                                                <x-bs-admin::switch :checked="$isOn" wire:click="toggle('{{ $key }}')" data-jump-on :data-jump-focus="! $isOn"
+                                                    aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" />
                                             </div>
 
                                             @if ($isOn)
                                                 <div class="mt-3 flex flex-col gap-2.5 border-t border-dashed border-border pt-3">
                                                     <div class="max-w-xl">
                                                         <label for="int-token-{{ $key }}" class="mb-1.5 block text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text">{{ $fieldLabel }}</label>
-                                                        <x-bs-admin::input id="int-token-{{ $key }}" wire:model.live.blur="tokens.{{ $key }}" autocomplete="off" autocapitalize="off" spellcheck="false"
+                                                        <x-bs-admin::input id="int-token-{{ $key }}" data-jump-focus wire:model.live.blur="tokens.{{ $key }}" autocomplete="off" autocapitalize="off" spellcheck="false"
                                                                            placeholder="{{ __('admin.int.p.'.$key.'.ph') }}" aria-label="{{ __('admin.int.field_aria', ['field' => $fieldLabel, 'name' => $name]) }}" />
                                                     </div>
                                                     <div class="flex flex-wrap items-center gap-2.5">
@@ -281,7 +304,7 @@
             {{-- summary column: under the tools on a narrow frame, beside them (sticky) from 820px --}}
             <aside class="flex min-w-0 flex-col gap-3.5 @min-[51.25rem]/int:sticky @min-[51.25rem]/int:top-[calc(var(--topbar-height)+1rem)] @min-[51.25rem]/int:max-h-[calc(100dvh-var(--topbar-height)-6.5rem)] @min-[51.25rem]/int:w-[19.375rem] @min-[51.25rem]/int:shrink-0 @min-[51.25rem]/int:overflow-y-auto @min-[51.25rem]/int:overscroll-contain @min-[51.25rem]/int:pr-0.5">
                 {{-- consent --}}
-                <div class="{{ $card }} p-4" x-data="{ me: 'cons' }">
+                <div class="{{ $card }} p-4" x-data="{ me: 'cons' }" data-jump="consent-mode">
                     <div class="mb-3 flex items-center gap-1.5">
                         <x-bs-admin::icon name="ri-shield-check" class="{{ $glyph }} text-primary-text" />
                         <h2 class="text-[calc(0.8125rem+var(--user-text-boost))] font-bold text-text-strong">{{ __('admin.int.consent_title') }}</h2>
@@ -289,6 +312,22 @@
                             <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                         </button>
                     </div>
+                    @if ($policyNote !== null)
+                        <x-bs-admin::alert color="warning" role="status" class="mb-2.5 border border-warning-text/25 !px-3 !py-2 !text-caption !leading-normal" data-int-policy-note><div class="flex flex-wrap items-start gap-x-2.5 gap-y-2">
+                            <span class="flex min-w-0 flex-[1_1_14rem] items-start gap-2.5">
+                                <x-bs-admin::icon name="ri-file-warning" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                                <span class="min-w-0 flex-1 wrap-anywhere">{{ __($policyNote['url'] === null ? 'admin.int.policy_ask' : 'admin.int.policy_fix', [
+                                    'page' => $policyNote['title'],
+                                    'tools' => \Illuminate\Support\Arr::join(array_map(IntegrationsSettings::toolName(...), $liveTools), __('guide.list.sep'), __('admin.int.list_and')),
+                                ]) }}</span>
+                            </span>
+                            @if ($policyNote['url'] !== null)
+                                <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$policyNote['url']">
+                                    <x-bs-admin::icon name="ri-edit" class="{{ $chipIcon }}" />{{ __('admin.int.policy_button') }}
+                                </x-bs-admin::button>
+                            @endif
+                        </div></x-bs-admin::alert>
+                    @endif
                     <div x-show="info === me" x-cloak class="{{ $callout }} mb-2.5">{{ __('admin.int.consent_about') }}</div>
                     <fieldset class="flex flex-col gap-2">
                         <legend class="sr-only">{{ __('admin.int.consent_group') }}</legend>
@@ -306,10 +345,20 @@
                             </label>
                         @endforeach
                     </fieldset>
-                    @if ($board['marketingOn'] && $consentMode === 'off')
-                        <div class="{{ $dangerBox }} mt-2.5">
+                    @php
+                        // Google Analytics is the one tool that runs for visitors who were never asked (GoogleTag)
+                        $gaUnasked = $consentMode === 'off' && $board['tools']['ga4']['connected'];
+                    @endphp
+                    @if ($gaUnasked)
+                        <div class="{{ $dangerBox }} mt-2.5" data-int-consent-warn>
                             <x-bs-admin::icon name="ri-error-warning" class="{{ $chipIcon }} mt-0.5" />
-                            <span>{!! __('admin.int.consent_warn', ['b' => '<b>'.e(__('admin.int.consent_warn_b')).'</b>']) !!}</span>
+                            <span>{{ __('admin.int.consent_ga_unasked') }}</span>
+                        </div>
+                    @endif
+                    @if ($board['pixelsOff'] !== [])
+                        <div class="mt-2.5 flex items-start gap-1.5 rounded-md bg-info-soft px-2.5 py-2 text-caption leading-normal text-text" data-int-pixels-off>
+                            <x-bs-admin::icon name="ri-information" class="{{ $chipIcon }} mt-0.5 text-info-text" />
+                            <span class="min-w-0 flex-1">{{ __('admin.int.consent_off_pixels', ['tools' => \Illuminate\Support\Arr::join($board['pixelsOff'], __('guide.list.sep'), __('admin.int.list_and'))]) }}</span>
                         </div>
                     @endif
                     <p class="mt-3 border-t border-border-soft pt-2.5 text-caption text-text-muted">
@@ -339,7 +388,12 @@
                         <div class="h-full rounded-full transition-[width] {{ $barTone }}" style="width: {{ min(100, (int) round($kb / 30 * 100)) }}%"></div>
                     </div>
                     <div x-show="info === me" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.cwv_about') }}</div>
-                    <p class="mt-2 text-caption leading-normal text-text-muted">{{ $serverSide ? __('admin.int.cwv_note_server') : __('admin.int.cwv_note_browser') }}</p>
+                    <p class="mt-2 text-caption leading-normal text-text-muted">{{ __('admin.int.'.match (true) {
+                        $paused => 'cwv_note_paused',
+                        ! $serverSide => 'cwv_note_browser',
+                        $board['pixelsSent'] !== [] => 'cwv_note_server_pixel',
+                        default => 'cwv_note_server',
+                    }, ['tools' => \Illuminate\Support\Arr::join($board['pixelsSent'], __('guide.list.sep'), __('admin.int.list_and'))]) }}</p>
                     @if ($board['hint'] !== null)
                         <div class="{{ $dangerBox }} mt-2">
                             <x-bs-admin::icon name="ri-alert" class="{{ $chipIcon }} mt-0.5" /><span>{{ $board['hint'] }}</span>
@@ -356,7 +410,7 @@
                         <x-bs-admin::icon name="ri-arrow-down-s" class="{{ $glyph }} transition-transform group-open/adv:rotate-180" />
                     </summary>
                     <div class="flex flex-col gap-3.5 px-4 pt-3 pb-4">
-                        <div x-data="{ me: 'srv-card' }">
+                        <div x-data="{ me: 'srv-card' }" data-jump="server-side">
                             <div class="flex items-start justify-between gap-2.5">
                                 <div class="min-w-0">
                                     <div class="flex items-center gap-1.5">
@@ -368,9 +422,13 @@
                                     </div>
                                     <p class="mt-1 text-caption leading-normal text-text-muted">{{ __('admin.int.server_desc') }}</p>
                                 </div>
-                                <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $serverSide ? 'true' : 'false' }}" wire:click="toggleServerSide"
-                                        aria-label="{{ __('admin.int.server_title') }}" title="{{ __('admin.int.server_title') }}"></button>
+                                <x-bs-admin::switch :checked="$serverSide" wire:click="toggleServerSide" data-jump-focus
+                                    :locked="$serverLocked" :aria-describedby="$serverLocked ? 'int-server-lock' : null"
+                                    aria-label="{{ __('admin.int.server_title') }}" title="{{ __('admin.int.server_title') }}" />
                             </div>
+                            @if ($serverLocked)
+                                @include('admin::livewire.integrations.server-lock', ['id' => 'int-server-lock'])
+                            @endif
                             <div x-show="info === me" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.server_about') }}</div>
                         </div>
 
@@ -435,11 +493,17 @@
 
                 {{-- security checklist --}}
                 @php
-                    $consentOk = ! ($board['marketingOn'] && $consentMode === 'off');
+                    // with asking off, Google Ads and the pixels run for nobody; tools a plan pauses are not connected
+                    $consentCheck = match (true) {
+                        $consentMode !== 'off' => ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_on')],
+                        $gaUnasked => ['ri-error-warning-fill', 'text-danger-text', __('admin.int.consent_ga_unasked')],
+                        $board['adsSaved'] => ['ri-information-fill', 'text-info-text', __('admin.int.sec_consent_idle')],
+                        default => ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_none')],
+                    };
                     $checks = [
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_signed')],
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_only_on')],
-                        $consentOk ? ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_on')] : ['ri-error-warning-fill', 'text-danger-text', __('admin.int.sec_consent_off')],
+                        $consentCheck,
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_keys')],
                     ];
                 @endphp
@@ -458,6 +522,9 @@
                 </div>
             </aside>
         </div>
+
+        {{-- «Thông báo cookie» (board c-dong-y-cookie 5/5b): its own component, published apart from the save bar --}}
+        <livewire:admin.consent-notice-settings wire:key="int-consent-notice" />
     </div>
 
     <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" :undo="$undo !== null ? 'undoRestore' : null" />

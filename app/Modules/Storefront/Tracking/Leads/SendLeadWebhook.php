@@ -27,8 +27,8 @@ use Illuminate\Support\Facades\Log;
  *
  *  - The job carries the website's id, the lead's ulid, the host the form was sent on and the page's
  *    language: never the address, the signing key or the visitor's answers. It enters the website for
- *    one short read — the webhook (switched on, readable), the website's server switch and its plan's
- *    `tracking.server_side` (the same rule as a server-only token, SiteIntegrations::usableCredentials()),
+ *    one short read — the webhook (switched on, readable), its plan's `tracking.integrations`, the
+ *    website's server switch and its plan's `tracking.server_side` (the same rule as a server-only token, SiteIntegrations::usableCredentials()),
  *    then the lead and its form — and sends after that transaction, so no connection waits on the
  *    receiver. The lead is looked up by ulid inside the website: RLS and the model's scope keep it to
  *    that website, and its site_id is checked again.
@@ -132,7 +132,7 @@ final class SendLeadWebhook implements ShouldQueue
     private function read(SiteIntegrations $integrations, StorefrontSettings $settings, Entitlement $entitlement): ?array
     {
         $hook = $integrations->webhook();
-        if ($hook === null || ! $hook['enabled']) {
+        if ($hook === null || ! $hook['enabled'] || ! $entitlement->featureEnabled(SiteIntegrations::FEATURE_INTEGRATIONS)) {
             return null;
         }
         $config = $settings->get('tracking', 'config');

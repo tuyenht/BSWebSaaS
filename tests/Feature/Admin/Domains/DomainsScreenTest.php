@@ -9,20 +9,27 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Domains\DnsLookup;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
+use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
+use App\Modules\Tenancy\Jobs\ProbeDomain;
 use Dom\HTMLDocument;
 use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Fixtures\FakeDns;
@@ -104,6 +111,20 @@ function dsLive(int $site, string $runs, bool $primary = false): void
     dsPair($site, $runs, ['verified_at' => now(), 'ssl_status' => 'active', 'is_primary' => $primary], ['verified_at' => now(), 'ssl_status' => 'active']);
 }
 
+/** Staff sign in as $user for support, in the session the screen's requests use. */
+function dsSupport(User $user, int $site = 1): void
+{
+    $session = app('session')->driver();
+    app(SupportSession::class)->start(dsStaff('support'), $user, $site, 'Kiểm tra', now()->addMinutes(30));
+    // Livewire's test requests skip the middleware, so nothing starts the session on them;
+    // hand each one this session, as StartSession does on a real request.
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+}
+
 /** The screen as $user sees it on the admin of $site. */
 function dsScreen(User $user, int $site = 1, bool $support = false): Testable
 {
@@ -111,14 +132,7 @@ function dsScreen(User $user, int $site = 1, bool $support = false): Testable
     request()->setLaravelSession($session);
     auth()->login($user);
     if ($support) {
-        app(SupportSession::class)->start(dsStaff('support'), $user, $site, 'Kiểm tra', now()->addMinutes(30));
-        // Livewire's test requests skip the middleware, so nothing starts the session on them;
-        // hand each one this session, as StartSession does on a real request.
-        app()->rebinding('request', function ($app, Request $request) use ($session): void {
-            if (! $request->hasSession()) {
-                $request->setLaravelSession($session);
-            }
-        });
+        dsSupport($user, $site);
     }
 
     return app(Tenancy::class)->enter($site, fn () => Livewire::actingAs($user)->test(Domains::class));
@@ -128,6 +142,74 @@ function dsScreen(User $user, int $site = 1, bool $support = false): Testable
 function dsIn(int $site, Closure $then): mixed
 {
     return app(Tenancy::class)->enter($site, $then);
+}
+
+/** The answers to the last check of $host, asked for as the queue's worker does (outside any site). */
+function dsAnswer(?string $host = null): void
+{
+    $job = Queue::pushed(ProbeDomain::class, fn (ProbeDomain $job): bool => $host === null || $job->host === $host)->last();
+    assert($job instanceof ProbeDomain);
+    app()->call([$job, 'handle']);
+}
+
+/** Press «Kiểm tra» on $name, let the queue ask DNS, and let the screen's poll fetch the outcome. */
+function dsCheck(Testable $screen, string $name): Testable
+{
+    dsIn(1, fn () => $screen->call('check', $name));
+    dsAnswer();
+
+    return dsIn(1, fn () => $screen->call('finishChecks'));
+}
+
+/** DNS that must not be asked now: any lookup breaks. */
+function dsNoDns(): void
+{
+    app()->instance(DnsLookup::class, new class implements DnsLookup
+    {
+        #[Override]
+        public function addresses(string $host): never
+        {
+            throw new RuntimeException("DNS was asked about {$host}");
+        }
+
+        #[Override]
+        public function txt(string $host): never
+        {
+            throw new RuntimeException("DNS was asked about {$host}");
+        }
+    });
+}
+
+/** Take the module, or the member's permission to change names, away from site 1. */
+function dsTakeAway(string $what, User $member): void
+{
+    if ($what === 'the plan') {
+        DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->delete();
+        app()->forgetScopedInstances(); // the next request reads the plan again
+
+        return;
+    }
+
+    app(Tenancy::class)->enter(1, function () use ($member, $what): void {
+        $role = Role::findOrCreate('narrowed', PermissionRegistry::GUARD);
+        $role->forceFill(['level' => 50])->save();
+        $role->syncPermissions($what === 'the change permission' ? ['domains.view'] : []);
+        $member->syncRoles([$role]);
+    });
+    app(TeamContext::class)->forget();
+}
+
+const DS_UNKNOWN = 'Chưa hỏi được máy chủ tên miền của tencongty.vn lúc này — hệ thống sẽ tự kiểm tra lại.';
+const DS_THROTTLE = 'Vừa kiểm tra — thử lại sau ít phút. Hệ thống vẫn tự kiểm tra.';
+
+/** What the one status line of $name reads out now. */
+function dsSaid(Testable $screen, string $name): string
+{
+    $lines = HTMLDocument::createFromString('<!doctype html>'.$screen->html(), LIBXML_NOERROR)
+        ->querySelectorAll('[wire\\:key="dg-'.$name.'"] [role="status"]');
+    expect($lines->length)->toBe(1);
+
+    return trim((string) $lines->item(0)?->textContent);
 }
 
 function dsHosts(int $site): array
@@ -190,6 +272,12 @@ it('refuses every action to a member without the view permission', function (str
     ['confirmOk', []], ['requestHelp', ['tencongty.vn']], ['togglePanel', ['tencongty.vn']],
     ['pickApex', ['tencongty.vn', 'ip']], ['copied', ['target', 'tencongty.vn']], ['acknowledgeTaken', ['X']],
 ]);
+
+it('gives the poll of a member who may not look the no-permission screen, and nothing else', function (): void {
+    dsPair(1, 'tencongty.vn');
+
+    dsScreen(dsMember(1, 'author'))->call('finishChecks')->assertSee('Bạn chưa có quyền quản lý tên miền')->assertDontSee('a.test');
+});
 
 it('refuses a change to a member who may only look', function (): void {
     dsPair(1, 'tencongty.vn');
@@ -302,7 +390,7 @@ it('counts a stopped name against the plan, and says how to free a place', funct
     $screen = dsScreen(dsMember(1, 'owner'))
         ->assertSee('Đã dùng 1 / 1 tên miền riêng')
         ->assertSee('Khóa theo gói')
-        ->assertSee('Gói hiện tại cho 1 tên miền riêng (có và không www tính là 1) — đã dùng 1. Gỡ bớt một tên miền để thêm tên khác. Gỡ tên miền đã ngừng để thêm tên mới. Cần thêm? Liên hệ hỗ trợ.');
+        ->assertSee('Gói hiện tại cho 1 tên miền riêng (có và không www tính là 1) — đã dùng 1. Gỡ bớt tên không dùng để thêm tên mới. Nên giữ tên cũ ít nhất 180 ngày sau khi đổi, để người bấm kết quả Google cũ vẫn tới được website. Gỡ tên miền đã ngừng để thêm tên mới. Cần thêm? Liên hệ hỗ trợ.');
 
     dsIn(1, fn () => $screen->call('openAdd'))->assertSet('addOpen', false)->assertSet('toastTone', 'error');
     dsIn(1, fn () => $screen->set('addName', 'moi.vn')->call('submitAdd'))->assertHasErrors('addName');
@@ -310,9 +398,105 @@ it('counts a stopped name against the plan, and says how to free a place', funct
     expect(dsHosts(1))->not->toContain('moi.vn');
 });
 
+it('advises removing a stopped name only when that makes room for another', function (): void {
+    dsPair(1, 'moi.vn', ['failing_since' => now()->subDays(40), 'failure_reason' => 'not_pointing']);
+    dsLive(1, 'cu.vn');
+    $advice = 'Gỡ tên miền đã ngừng để thêm tên mới.';
+
+    // the main name stopped, so the website is back on its subdomain and the name kept beside it counts
+    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 2 / 1 tên miền riêng')->assertSee('Gỡ bớt tên không dùng để thêm tên mới.')->assertDontSee($advice);
+
+    // the kept name made the main one: the stopped one is the only thing in the way, which the general advice covers
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['is_primary' => DB::raw("hostname = 'cu.vn'")]);
+    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 1 / 1 tên miền riêng')->assertSee('Gỡ bớt tên không dùng để thêm tên mới.')->assertDontSee($advice);
+    dsIn(1, fn () => DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('hostname', 'like', '%moi.vn')->delete());
+    expect(dsIn(1, fn () => app(AttachDomain::class)->handle('khac.vn')))->not->toBeNull();
+});
+
+it('offers another name exactly when one may be added, on the website\'s own page and on the console\'s', function (array $names, ?string $main, int $limit, bool $offered, ?string $says): void {
+    foreach ($names as $name) {
+        dsLive(1, $name, primary: $name === $main);
+    }
+    $this->artisan('site:feature', ['host' => 'a.test', 'feature' => 'custom_domains.max', 'value' => (string) $limit])->assertSuccessful();
+
+    $open = static function (Testable $screen): bool {
+        $button = HTMLDocument::createFromString('<!doctype html>'.$screen->html(), LIBXML_NOERROR)->querySelector('[wire\\:click="openAdd"]');
+
+        return $button !== null && $button->getAttribute('aria-disabled') !== 'true';
+    };
+    $ops = dsStaff('super_admin');
+    $this->actingAs($ops);
+    $console = Livewire::actingAs($ops)->test(Domains::class, ['ulid' => 'SITEA000000000000000000001']);
+    expect($open($console))->toBe($offered);
+
+    $screen = dsScreen(dsMember(1, 'owner'));
+    expect($open($screen))->toBe($offered)
+        ->and(str_contains($screen->html(), 'id="tm-lim-why"'))->toBe(! $offered && $limit > 0);
+    if ($says !== null) {
+        $screen->assertSee($says);
+    }
+
+    dsIn(1, fn () => $screen->set('addName', 'moi.vn')->call('checkName'));
+    $offered ? $screen->assertHasNoErrors('addName') : $screen->assertHasErrors('addName');
+    dsIn(1, fn () => $screen->call('openAdd'))->assertSet('addOpen', $offered);
+
+    $refused = null;
+    try {
+        dsIn(1, fn () => app(AttachDomain::class)->handle('moi.vn'));
+    } catch (DomainChangeRejectedException $e) {
+        $refused = $e->reason;
+    }
+    expect($refused)->toBe($offered ? null : 'limit_reached');
+})->with([
+    'no name yet' => [[], null, 1, true, 'Đã dùng 0 / 1 tên miền riêng'],
+    'one name, the website still on its subdomain' => [['mot.vn'], null, 1, false, 'Đặt mot.vn làm tên miền chính để thêm được một tên nữa. Cần thêm? Liên hệ hỗ trợ.'],
+    'the website runs on its one name' => [['mot.vn'], 'mot.vn', 1, true, 'Đang dùng 1/1 tên miền · thêm được 1 tên nữa để đổi tên miền'],
+    'the old name kept beside the new one' => [['mot.vn', 'hai.vn'], 'hai.vn', 1, false, 'Đã dùng 1 / 1 tên miền riêng'],
+    'a plan of two with the old name kept' => [['mot.vn', 'hai.vn'], 'hai.vn', 2, true, 'Đã dùng 1 / 2 tên miền riêng'],
+    'a plan of two, all used' => [['mot.vn', 'hai.vn', 'ba.vn'], 'hai.vn', 2, false, 'Đã dùng 2 / 2 tên miền riêng'],
+    'a plan without names, one left from an earlier plan' => [['mot.vn'], 'mot.vn', 0, false, null],
+]);
+
+it('marks the one name kept beside the main one, and no other', function (array $names, ?string $main, ?string $marked, int $limit = 1): void {
+    $this->artisan('site:feature', ['host' => 'a.test', 'feature' => 'custom_domains.max', 'value' => (string) $limit])->assertSuccessful();
+    foreach ($names as $name => $with) {
+        $with === [] || $name === $main ? dsLive(1, $name, primary: $name === $main) : dsPair(1, $name, $with);
+        if ($with !== [] && $name === $main) {
+            DB::connection('pgsql_admin')->table('domains')->where('hostname', $name)->update($with);
+        }
+    }
+
+    $marks = [];
+    foreach (HTMLDocument::createFromString('<!doctype html>'.dsScreen(dsMember(1, 'owner'))->html(), LIBXML_NOERROR)->querySelectorAll('[wire\\:key^="dg-"]') as $row) {
+        if (str_contains((string) $row->textContent, 'Chỉ chuyển hướng về tên chính, không tính vào gói')) {
+            $marks[] = substr((string) $row->getAttribute('wire:key'), 3);
+        }
+    }
+
+    expect($marks)->toBe($marked === null ? [] : [$marked]);
+})->with([
+    'the old name beside the new one' => [['cu.vn' => [], 'moi.vn' => []], 'moi.vn', 'cu.vn'],
+    'the latest of two others' => [['cu.vn' => [], 'moi.vn' => [], 'ba.vn' => []], 'moi.vn', 'ba.vn'],
+    'the other one still waits to point here' => [['cu.vn' => [], 'moi.vn' => ['failing_since' => null]], 'cu.vn', null],
+    'the website runs on its subdomain' => [['cu.vn' => [], 'moi.vn' => []], null, null],
+    'the main name alone' => [['cu.vn' => []], 'cu.vn', null],
+    'the main name does not point here, so the other one serves the website' => [['cu.vn' => [], 'moi.vn' => ['failing_since' => now()->subDays(2), 'failure_reason' => 'not_pointing']], 'moi.vn', null],
+    'a plan with no names of its own' => [['cu.vn' => [], 'moi.vn' => []], 'moi.vn', null, 0],
+]);
+
+it('advises removing the stopped names when a website on its own name is over its plan by them', function (): void {
+    dsLive(1, 'chinh.vn', primary: true);
+    foreach (['mot.vn', 'hai.vn'] as $name) {
+        dsPair(1, $name, ['failing_since' => now()->subDays(40), 'failure_reason' => 'not_pointing']);
+    }
+
+    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 2 / 1 tên miền riêng')->assertSee('Gỡ bớt tên không dùng để thêm tên mới.')->assertSee('Gỡ tên miền đã ngừng để thêm tên mới.');
+});
+
 it('shows the ownership proof right away for a name another site serves', function (): void {
     dsLive(2, 'tranh-chap.vn', primary: true);
-    $screen = dsScreen(dsMember(1, 'owner'));
+    $owner = dsMember(1, 'owner');
+    $screen = dsScreen($owner);
 
     dsIn(1, fn () => $screen->call('openAdd')->set('addName', 'tranh-chap.vn')->call('submitAdd'))
         ->assertSee('Đã thêm tranh-chap.vn — cần chứng minh bạn là chủ tên miền.')
@@ -320,6 +504,10 @@ it('shows the ownership proof right away for a name another site serves', functi
         ->assertSee(app(OwnershipProof::class)->recordValue(1, 'tranh-chap.vn'))
         ->assertDontSee('cua-site-b')
         ->assertDontSee('SITEB');
+
+    dsScreen($owner)
+        ->assertSee('Thêm dòng xác minh ở nơi quản lý tên miền')
+        ->assertDontSee('Thêm một dòng xác minh');
 });
 
 // ── Checking, HTTPS, primary, spelling, removal ─────────────────────────────
@@ -328,7 +516,7 @@ it('checks a waiting name and says it is not pointed yet, then holds a second ch
     dsPair(1, 'tencongty.vn');
     $screen = dsScreen(dsMember(1, 'owner'));
 
-    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
+    dsCheck($screen, 'tencongty.vn')
         ->assertSet('toast', 'Chưa thấy tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm tra lại và tự bật kết nối bảo mật khi trỏ đúng.')
         ->assertSet('toastTone', 'error');
 
@@ -346,7 +534,7 @@ it('verifies a pointed name and says the secure connection turns on by itself', 
 
     $screen = dsScreen(dsMember(1, 'owner'));
 
-    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
+    dsCheck($screen, 'tencongty.vn')
         ->assertSet('toast', 'tencongty.vn đã trỏ đúng. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.')
         ->assertSee('Bật kết nối bảo mật');
 
@@ -364,7 +552,7 @@ it('takes a contested name over once its owner published the proof', function ()
 
     $screen = dsScreen(dsMember(1, 'owner'));
 
-    dsIn(1, fn () => $screen->call('check', 'tranh-chap.vn'))
+    dsCheck($screen, 'tranh-chap.vn')
         ->assertSet('toast', 'Đã xác minh bạn là chủ tranh-chap.vn. Website kia đã nhận thông báo. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.');
 
     expect(dsHosts(2))->toBe(['b.test']);
@@ -405,6 +593,7 @@ it('says the certificate was not issued this time, never that a name just verifi
 
     dsScreen(dsMember(1, 'owner'))
         ->assertSee('Nơi cấp chứng chỉ chưa cấp chứng chỉ ở lần này. Nguyên nhân thường gặp: dòng trỏ đang bật đám mây cam (proxy) của Cloudflare, hoặc bản ghi CAA chặn. Hệ thống sẽ tự thử lại khi dòng trỏ đã tắt proxy và trỏ đúng. Sửa xong, bạn cũng có thể bấm Thử lại.')
+        ->assertSee('Nếu dùng Cloudflare: chuyển dòng này sang “DNS only” (đám mây xám) và giữ nguyên như vậy.')
         ->assertDontSee('Tên miền chưa trỏ về hệ thống nên chưa bật được');
 });
 
@@ -637,8 +826,9 @@ it('reads the screen on a flat query budget and never asks DNS while drawing it'
     // entitlement (2, remembered for the request: the page and the admin nav share it), the settings
     // menu's read of whether Email and Tích hợp are set up (its «Chưa cấu hình» dot; measured +1 here),
     // the shell's read of the plan's domain limit (a screen with «Thêm tên miền» sits as a top-level
-    // screen; measured +1) — never one per name.
-    expect($one)->toBeLessThanOrEqual(14)
+    // screen; measured +1), and for who may read what the website pays (the owner here) whether they still may
+    // and whether there is anything to pay (2) — never one per name.
+    expect($one)->toBeLessThanOrEqual(18) // +1: the account menu's security reminder (one passkey lookup on this address); +1: the payment band under the top bar, one read
         ->and($four)->toBe($one)
         ->and($this->dns->lookups)->toBe(0);
 });
@@ -752,7 +942,7 @@ it('verifies each spelling by its own proof, and says when the other one still n
 
     $screen = dsScreen(dsMember(1, 'owner'));
 
-    dsIn(1, fn () => $screen->call('check', 'tranh-chap.vn'))
+    dsCheck($screen, 'tranh-chap.vn')
         ->assertSet('toast', 'Đã xác minh bạn là chủ tranh-chap.vn. Website kia đã nhận thông báo. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.')
         ->assertSet('toastTone', 'success')
         // Only the other spelling's pair is left (design 21, disputeHalf), with its own
@@ -770,7 +960,7 @@ it('verifies each spelling by its own proof, and says when the other one still n
     $this->dns->txt['_site-verification.www.tranh-chap.vn'] = [$proof->recordValue(1, 'www.tranh-chap.vn')];
     RateLimiter::clear('domain-check:1:tranh-chap.vn');
 
-    dsIn(1, fn () => $screen->call('check', 'tranh-chap.vn'))
+    dsCheck($screen, 'tranh-chap.vn')
         ->assertSet('toast', 'Đã xác minh bạn là chủ www.tranh-chap.vn. Website kia đã nhận thông báo; www.tranh-chap.vn giờ tự chuyển về tranh-chap.vn.')
         ->assertSet('toastTone', 'success')
         ->assertDontSee($proof->recordValue(1, 'www.tranh-chap.vn'))
@@ -826,7 +1016,7 @@ it('holds a second check for a minute whatever the name\'s state', function (): 
     $screen = dsScreen(dsMember(1, 'owner'));
     $this->dns->pointHere('tencongty.vn');
 
-    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))->assertSet('toast', 'Chưa thấy www.tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm tra lại và tự bật kết nối bảo mật khi trỏ đúng.');
+    dsCheck($screen, 'tencongty.vn')->assertSet('toast', 'Chưa thấy www.tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm tra lại và tự bật kết nối bảo mật khi trỏ đúng.');
     $this->dns->lookups = 0;
 
     dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
@@ -870,7 +1060,7 @@ it('hides a success message after 6 seconds, an undo after 10, and keeps an erro
     $seq = dsIn(1, fn () => $screen->call('copied', 'target', 'cho.vn'))->get('toastSeq');
     dsIn(1, fn () => $screen->call('$refresh'))->assertSeeHtml('this.$wire.dismissToast('.$seq.')')->assertSeeHtml('init() { this.place(); this.arm(6000) }');
     dsIn(1, fn () => $screen->call('switchSpelling', 'tencongty.vn'))->assertSeeHtml('init() { this.place(); this.arm(10000) }');
-    dsIn(1, fn () => $screen->call('check', 'cho.vn'))->assertSet('toastTone', 'error')->assertDontSeeHtml('setTimeout(');
+    dsCheck($screen, 'cho.vn')->assertSet('toastTone', 'error')->assertDontSeeHtml('arm(');
 
     // The same words again are a new message, with a timer of their own.
     $first = dsIn(1, fn () => $screen->call('copied', 'target', 'cho.vn'))->get('toastSeq');
@@ -884,7 +1074,7 @@ it('lets a message\'s timer clear only that message, never a newer one that arri
     // A success message starts its 6-second timer; the owner presses Check, whose error answers
     // before that timer fires.
     $old = dsIn(1, fn () => $screen->call('copied', 'target', 'cho.vn'))->get('toastSeq');
-    dsIn(1, fn () => $screen->call('check', 'cho.vn'))->assertSet('toastTone', 'error');
+    dsCheck($screen, 'cho.vn')->assertSet('toastTone', 'error');
     $error = $screen->get('toast');
 
     // The old timer fires now: the error must stay until it is closed.
@@ -912,7 +1102,7 @@ it('says the name servers could not be asked, never that the name is not pointed
     $this->dns->unknown = ['tencongty.vn', 'www.tencongty.vn'];
     $screen = dsScreen(dsMember(1, 'owner'));
 
-    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
+    dsCheck($screen, 'tencongty.vn')
         ->assertSet('toast', 'Chưa hỏi được máy chủ tên miền của tencongty.vn lúc này — hệ thống sẽ tự kiểm tra lại.')
         ->assertDontSee('Chưa thấy tencongty.vn trỏ về hệ thống');
 
@@ -996,4 +1186,369 @@ it('never tells a name whose records point elsewhere to look at its DNS service'
     dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'active', 'failing_since' => now()->subDays(3), 'failure_reason' => 'points_elsewhere']);
 
     dsScreen(dsMember(1, 'owner'))->assertDontSee('Kiểm tra dịch vụ DNS');
+});
+
+// ── A check asks DNS on the queue, and the member's own next request writes it ──────────────────────
+
+it('returns from a check at once without asking DNS, and shows the name as being checked until the outcome is in', function (): void {
+    dsPair(1, 'tencongty.vn');
+    dsNoDns();
+    $screen = dsScreen(dsMember(1, 'owner'))->assertDontSeeHtml('finishChecks');
+
+    dsIn(1, function () use ($screen): void {
+        $screen->call('check', 'tencongty.vn')
+            ->assertSet('toast', '')
+            ->assertSeeHtml('wire:poll.2s.keep-alive="finishChecks"')
+            ->assertSeeHtml('wire:key="tm-checking-tencongty.vn"');
+        // Which row it is stays on the server.
+        expect(array_keys($screen->get('checks')['tencongty.vn']))->toBe(['token', 'since', 'runs', 'alt', 'state', 'altClaim']);
+        // Handed to the queue only once the request commits.
+        Queue::assertNotPushed(ProbeDomain::class);
+    });
+    Queue::assertPushedOn('tracking', ProbeDomain::class, fn (ProbeDomain $job): bool => $job->siteId === 1 && $job->host === 'tencongty.vn');
+
+    // Not in yet: nothing is said, the screen goes on asking.
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('toast', '')->assertSeeHtml('finishChecks');
+    expect(dsRow('tencongty.vn')?->checked_at)->toBeNull();
+
+    $this->dns = FakeDns::install()->pointHere('tencongty.vn', 'www.tencongty.vn');
+    dsAnswer();
+    // The job itself writes nothing.
+    expect(dsRow('tencongty.vn')?->checked_at)->toBeNull()->and(dsTrail())->toBe([]);
+
+    dsNoDns();
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', 'tencongty.vn đã trỏ đúng. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.')
+        ->assertSet('checks', [])
+        ->assertDontSeeHtml('finishChecks')
+        ->assertSeeHtml('wire:poll.5s');   // the certificate's own poll
+    expect(dsTrail())->toBe(['tenancy.domain.verified', 'tenancy.domain.verified', 'tenancy.domain.https_requested']);
+});
+
+it('checks the name the add dialog created the same way', function (): void {
+    $this->artisan('site:feature', ['host' => 'a.test', 'feature' => 'custom_domains.max', 'value' => '2'])->assertSuccessful();
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('openAdd')->set('addName', 'tencongty.vn')->call('submitAdd'));
+    dsIn(1, fn () => $screen->call('checkFromAdd'))->assertSet('addOpen', false)->assertSeeHtml('wire:key="tm-checking-tencongty.vn"');
+    dsAnswer();
+
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('toastTone', 'error')->assertSee('Chưa thấy tencongty.vn trỏ về hệ thống.');
+});
+
+it('checks two names at once and tells each outcome in turn', function (): void {
+    dsPair(1, 'tencongty.vn');
+    dsPair(1, 'cho.vn');
+    $this->dns->pointHere('cho.vn', 'www.cho.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsIn(1, fn () => $screen->call('check', 'cho.vn'))
+        ->assertSeeHtml('wire:key="tm-checking-tencongty.vn"')->assertSeeHtml('wire:key="tm-checking-cho.vn"');
+
+    // The second one answers first.
+    dsAnswer('cho.vn');
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', 'cho.vn đã trỏ đúng. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.')
+        ->assertSeeHtml('wire:key="tm-checking-tencongty.vn"')->assertDontSeeHtml('wire:key="tm-checking-cho.vn"');
+
+    dsAnswer('tencongty.vn');
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSee('Chưa thấy tencongty.vn trỏ về hệ thống.')->assertSet('checks', []);
+
+    expect(dsRow('cho.vn')?->verified_at)->not->toBeNull()->and(dsRow('tencongty.vn')?->verified_at)->toBeNull();
+});
+
+it('reads each name\'s check out from one line that is always there', function (): void {
+    dsPair(1, 'tencongty.vn');
+    dsPair(1, 'cho.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    expect(dsSaid($screen, 'tencongty.vn'))->toBe('')->and(dsSaid($screen, 'cho.vn'))->toBe('');
+
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    expect(dsSaid($screen, 'tencongty.vn'))->toBe('Đang kiểm tra…')->and(dsSaid($screen, 'cho.vn'))->toBe('');
+
+    dsAnswer();
+    dsIn(1, fn () => $screen->call('finishChecks'));
+    expect(dsSaid($screen, 'tencongty.vn'))->toBe('');
+});
+
+it('tells the same outcome when the screen asks again before the first reply reached it, and writes it once', function (string $case): void {
+    $case === 'the other spelling of a live name'
+        ? dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'active'])
+        : dsPair(1, 'tencongty.vn');
+    if ($case !== 'not pointed') {
+        $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
+    }
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsAnswer();
+    $unanswered = clone $screen;
+
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('checks', []);
+    $said = [$screen->get('toast'), $screen->get('toastTone')];
+    $written = [dsRow('tencongty.vn'), dsRow('www.tencongty.vn'), dsTrail()];
+    $this->travel(5)->seconds();
+
+    expect($said[0])->not->toBe('')->and($said[1])->toBe($case === 'not pointed' ? 'error' : 'success')
+        ->and($unanswered->get('checks'))->toHaveKey('tencongty.vn');
+    dsIn(1, fn () => $unanswered->call('finishChecks'))
+        ->assertSet('toast', $said[0])->assertSet('toastTone', $said[1])->assertSet('checks', []);
+    expect([dsRow('tencongty.vn'), dsRow('www.tencongty.vn'), dsTrail()])->toEqual($written);
+})->with(['not pointed', 'verified', 'the other spelling of a live name']);
+
+it('keeps saying which names DNS could not be asked about when the next outcome comes in', function (): void {
+    foreach (['tencongty.vn', 'hai.vn', 'cho.vn'] as $name) {
+        dsPair(1, $name);
+    }
+    $this->dns->unknown = ['tencongty.vn', 'www.tencongty.vn', 'hai.vn', 'www.hai.vn'];
+    $screen = dsScreen(dsMember(1, 'owner'));
+    foreach (['tencongty.vn', 'hai.vn', 'cho.vn'] as $name) {
+        dsIn(1, fn () => $screen->call('check', $name));
+        dsAnswer($name);
+    }
+
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('toast', DS_UNKNOWN);
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', str_replace('tencongty.vn', 'tencongty.vn, hai.vn', DS_UNKNOWN));
+    $both = str_replace('tencongty.vn', 'tencongty.vn, hai.vn', DS_UNKNOWN).' Chưa thấy cho.vn trỏ về hệ thống.';
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', fn (string $toast): bool => str_starts_with($toast, $both))->assertSet('toastTone', 'error')->assertSet('checks', []);
+
+    // Asked about again, a name leaves that sentence.
+    $this->dns->unknown = ['hai.vn', 'www.hai.vn'];
+    $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
+    RateLimiter::clear('domain-check:1:tencongty.vn');
+    dsCheck($screen, 'tencongty.vn')
+        ->assertSet('toast', str_replace('tencongty.vn', 'hai.vn', DS_UNKNOWN).' tencongty.vn đã trỏ đúng. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.');
+
+    // Read and closed: the next outcome stands alone.
+    dsIn(1, fn () => $screen->call('dismissToast', $screen->get('toastSeq')));
+    RateLimiter::clear('domain-check:1:cho.vn');
+    dsCheck($screen, 'cho.vn')->assertSet('toast', fn (string $toast): bool => str_starts_with($toast, 'Chưa thấy cho.vn trỏ về hệ thống.'));
+});
+
+it('stops saying DNS could not be asked about a name another look settled, or that was removed', function (string $since): void {
+    dsPair(1, 'tencongty.vn');
+    dsPair(1, 'cho.vn');
+    $this->dns->unknown = ['tencongty.vn', 'www.tencongty.vn'];
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsCheck($screen, 'tencongty.vn')->assertSet('toast', DS_UNKNOWN);
+
+    $since === 'verified'
+        ? DB::connection('pgsql_admin')->table('domains')->where('hostname', 'tencongty.vn')->update(['verified_at' => now()])
+        : DB::connection('pgsql_admin')->table('domains')->whereIn('hostname', ['tencongty.vn', 'www.tencongty.vn'])->delete();
+
+    dsCheck($screen, 'cho.vn')
+        ->assertSet('toast', fn (string $toast): bool => str_starts_with($toast, 'Chưa thấy cho.vn trỏ về hệ thống.'))
+        ->assertSet('unasked', []);
+})->with(['verified', 'removed']);
+
+it('keeps the names DNS could not be asked about when a certificate comes in or a check has to wait', function (): void {
+    dsPair(1, 'cho.vn', ['verified_at' => now()], ['verified_at' => now()]);
+    dsPair(1, 'tencongty.vn');
+    $this->dns->unknown = ['tencongty.vn', 'www.tencongty.vn'];
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('enableHttps', 'cho.vn'));
+    dsCheck($screen, 'tencongty.vn')->assertSet('toast', DS_UNKNOWN);
+
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))->assertSet('toast', DS_UNKNOWN.' '.DS_THROTTLE);
+
+    DB::connection('pgsql_admin')->table('domains')->whereIn('hostname', ['cho.vn', 'www.cho.vn'])->update(['ssl_status' => 'active']);
+    dsIn(1, fn () => $screen->call('$refresh'))
+        ->assertSet('toast', DS_UNKNOWN.' Đã bật kết nối bảo mật cho cho.vn — địa chỉ bắt đầu bằng https:// và có ổ khóa.')
+        ->assertSet('toastTone', 'error');
+});
+
+it('tells the outcome of a check, not the certificate that came in with it', function (): void {
+    dsPair(1, 'cho.vn', ['verified_at' => now()], ['verified_at' => now()]);
+    dsPair(1, 'tencongty.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('enableHttps', 'cho.vn'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsAnswer('tencongty.vn');
+    DB::connection('pgsql_admin')->table('domains')->whereIn('hostname', ['cho.vn', 'www.cho.vn'])->update(['ssl_status' => 'active']);
+
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', fn (string $toast): bool => str_starts_with($toast, 'Chưa thấy tencongty.vn trỏ về hệ thống.'));
+});
+
+it('says DNS could not be asked when no answer came in 45 seconds, and stops looking', function (): void {
+    $this->freezeSecond();
+    dsPair(1, 'tencongty.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+
+    $this->travel(44)->seconds();
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('toast', '')->assertSeeHtml('finishChecks');
+
+    $this->travel(2)->seconds();
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', DS_UNKNOWN)->assertSet('toastTone', 'error')->assertSet('checks', [])->assertDontSeeHtml('finishChecks');
+    expect(dsRow('tencongty.vn')?->checked_at)->toBeNull();
+});
+
+it('still writes an answer that is in when a tab in the background asks late', function (): void {
+    dsPair(1, 'tencongty.vn');
+    $this->dns->pointHere('tencongty.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsAnswer();
+    $this->travel(100)->seconds();
+
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('toastTone', 'success');
+    expect(dsRow('tencongty.vn')?->verified_at)->not->toBeNull();
+});
+
+it('ends a check without a word when the name was settled meanwhile and no answer came', function (): void {
+    dsPair(1, 'tencongty.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('kind', 'custom')->update(['verified_at' => now(), 'ssl_status' => 'active']);
+    $this->travel(50)->seconds();
+
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('toast', '')->assertSet('checks', []);
+});
+
+it('says DNS could not be asked when the look broke, and changes nothing', function (): void {
+    dsPair(1, 'tencongty.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsNoDns();
+    $job = Queue::pushed(ProbeDomain::class)->last();
+
+    // The worker reports what a job throws, then calls failed().
+    expect(fn () => app()->call([$job, 'handle']))->toThrow(RuntimeException::class, 'DNS was asked about');
+    $job->failed(new RuntimeException('broken'));
+
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('toast', DS_UNKNOWN)->assertSet('checks', []);
+    expect(dsRow('tencongty.vn')?->checked_at)->toBeNull()->and(dsTrail())->toBe([]);
+});
+
+it('says DNS could not be asked when the queue takes no job, never an error page', function (): void {
+    Exceptions::fake();
+    dsPair(1, 'tencongty.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    Bus::shouldReceive('dispatch')->once()->andThrow(new RuntimeException('queue down'));
+
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))->assertOk();
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('toast', DS_UNKNOWN)->assertSet('checks', []);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'queue down');
+});
+
+it('lets a website start five checks a minute, and a press refused for that leaves the name its turn', function (): void {
+    foreach (['mot.vn', 'hai.vn', 'ba.vn', 'bon.vn', 'nam.vn', 'tencongty.vn'] as $name) {
+        dsPair(1, $name);
+    }
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('check', 'mot.vn'));
+    // Refused by the name's own turn: costs the website nothing.
+    dsIn(1, fn () => $screen->call('check', 'mot.vn'))->assertSet('toast', DS_THROTTLE);
+    foreach (['hai.vn', 'ba.vn', 'bon.vn', 'nam.vn'] as $name) {
+        dsIn(1, fn () => $screen->call('dismissToast', $screen->get('toastSeq')));
+        dsIn(1, fn () => $screen->call('check', $name))->assertSet('toast', '');
+    }
+
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))->assertSet('toast', DS_THROTTLE)->assertSet('toastTone', 'error');
+    Queue::assertPushed(ProbeDomain::class, 5);
+    expect(RateLimiter::attempts('domain-check:1:tencongty.vn'))->toBe(0);
+
+    RateLimiter::clear('domain-checks:1');
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    Queue::assertPushed(ProbeDomain::class, 6);
+});
+
+it('writes nothing and stops looking when the member may no longer change names as the answer comes in', function (string $what, string $sees): void {
+    dsPair(1, 'tencongty.vn');
+    $this->dns->pointHere('tencongty.vn');
+    $owner = dsMember(1, 'owner');
+    $screen = dsScreen($owner);
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsAnswer();
+    dsTakeAway($what, $owner);
+    auth()->setUser($owner->fresh());
+
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertOk()->assertSet('checks', [])->assertSet('toast', '')->assertDontSeeHtml('finishChecks')->assertSee($sees);
+
+    expect(dsRow('tencongty.vn')?->verified_at)->toBeNull()->and(dsTrail())->toBe([]);
+})->with([
+    ['the change permission', 'Bạn chỉ xem được tên miền. Thêm, kiểm tra, gỡ cần quyền quản lý tên miền.'],
+    ['the view permission', 'Bạn chưa có quyền quản lý tên miền'],
+    ['the plan', 'Bạn chưa có quyền quản lý tên miền'],
+]);
+
+it('writes nothing for support staff who signed in as the member while the check ran', function (): void {
+    dsPair(1, 'tencongty.vn');
+    $this->dns->pointHere('tencongty.vn');
+    $owner = dsMember(1, 'owner');
+    $screen = dsScreen($owner);
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsAnswer();
+    request()->setLaravelSession(app('session')->driver());
+    dsSupport($owner);
+
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', 'Không làm được việc này khi nhân viên hỗ trợ đang đăng nhập thay thành viên.')
+        ->assertSet('checks', [])->assertDontSeeHtml('finishChecks');
+
+    expect(dsRow('tencongty.vn')?->verified_at)->toBeNull()->and(dsTrail())->toBe([]);
+});
+
+it('says a name removed while its check ran is not on the website', function (): void {
+    dsPair(1, 'tencongty.vn');
+    $this->dns->pointHere('tencongty.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsAnswer();
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('kind', 'custom')->delete();
+
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', 'Không tìm thấy tên miền này trong website.')->assertSet('checks', []);
+    expect(dsTrail())->toBe([]);
+});
+
+it('forgets the running check of a name removed in the same tab', function (): void {
+    dsPair(1, 'tencongty.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsIn(1, fn () => $screen->call('askRemove', 'tencongty.vn'));
+
+    dsIn(1, fn () => $screen->call('confirmOk'))->assertSet('checks', [])->assertDontSeeHtml('finishChecks');
+});
+
+it('loses only the message when the page is left before the answer: the automatic look still verifies the name', function (): void {
+    dsPair(1, 'tencongty.vn');
+    $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
+    $owner = dsMember(1, 'owner');
+    $screen = dsScreen($owner);
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsAnswer();
+
+    dsScreen($owner)->assertSet('checks', [])->assertDontSeeHtml('finishChecks')->assertSee('tencongty.vn');
+    $this->artisan('domains:recheck-waiting', ['--recent' => true])->assertSuccessful();
+
+    expect(dsRow('tencongty.vn')?->verified_at)->not->toBeNull();
+});
+
+it('never lets the browser choose which answers it takes', function (): void {
+    $screen = dsScreen(dsMember(1, 'owner'));
+
+    expect(fn () => dsIn(1, fn () => $screen->set('checks', ['tencongty.vn' => ['token' => 'x']])))
+        ->toThrow(CannotUpdateLockedPropertyException::class);
+});
+
+it('runs a check of a website from the platform console the same way, told to the website page once', function (): void {
+    dsPair(1, 'tencongty.vn');
+    $this->dns->pointHere('tencongty.vn');
+    $ops = dsStaff('super_admin');
+    $this->actingAs($ops);
+    $screen = Livewire::actingAs($ops)->test(Domains::class, ['ulid' => 'SITEA000000000000000000001', 'embedded' => true])
+        ->call('check', 'tencongty.vn')->assertNotDispatched(Domains::CHANGED)
+        ->call('finishChecks')->assertNotDispatched(Domains::CHANGED);
+    dsAnswer();
+
+    $screen->call('finishChecks')->assertDispatched(Domains::CHANGED)->assertSet('toastTone', 'success');
+    expect(dsRow('tencongty.vn')?->verified_at)->not->toBeNull()
+        ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'tenancy.domain.verified')->first())
+        ->site_id->toBe(1)->actor_id->toBe($ops->id);
 });

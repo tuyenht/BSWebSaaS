@@ -353,6 +353,79 @@ it('saves, sends a test mail to the member, and says so until a field changes', 
     });
 });
 
+it('looks the server up once per press of «Kiểm tra & lưu kết nối», and tests at the address found then', function (array $answer, string $relay, string $host, string $result): void {
+    if ($result === 'ok') {
+        Mail::fake();
+    }
+    $asked = [];
+    app()->instance(MailHostGuard::class, new MailHostGuard(function (string $name) use (&$asked, $answer): array {
+        $asked[] = $name;
+
+        return count($asked) === 1 ? $answer : ['10.0.0.5'];    // a second lookup would be refused
+    }));
+    $admin = erlAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $relay, $host, $result): void {
+        $page = Livewire::actingAs($admin)->test(EmailSettings::class)->set('provider', 'other')->call('pickRelay', $relay);
+        $relay === 'smtp'
+            ? $page->set('smtpHost', $host)->set('smtpUsername', 'chu@congty.vn')
+            : $page->set('sendDomain', 'congty.vn');
+        $page->set('smtpPassword', 'mat-khau')
+            ->call('checkRelay')
+            ->assertHasNoErrors()
+            ->assertSet('testResult', $result);
+        expect(erlStored()['relay'])->toBe($relay);
+    });
+
+    expect($asked)->toBe([$host])
+        ->and(config('mail.default'))->toBe('smtp')
+        ->and(config('mail.mailers.smtp.host'))->toBe($host)
+        ->and(config('mail.mailers.smtp.address'))->toBe($answer[0] ?? null);
+})->with([
+    'a service' => [['93.184.216.34'], 'sendgrid', 'smtp.sendgrid.net', 'ok'],
+    'a service whose name has no address right now' => [[], 'sendgrid', 'smtp.sendgrid.net', 'error'],
+    '«Email khác»' => [['93.184.216.34'], 'smtp', 'mail.congty.vn', 'ok'],
+]);
+
+it('keeps a passed check, and looks nothing up, when only the signature is saved beside a server name stored with a blank', function (bool $awayAndBack): void {
+    $asked = [];
+    app()->instance(MailHostGuard::class, new MailHostGuard(function (string $name) use (&$asked): array {
+        $asked[] = $name;
+
+        return ['93.184.216.34'];
+    }));
+    $checkedAt = now()->utc()->toIso8601String();
+    erlStore(['provider' => 'other', 'method' => 'smtp_password', 'relay' => 'smtp', 'checked_at' => $checkedAt,
+        'smtp' => ['host' => 'mail.example.net ', 'port' => 587, 'encryption' => 'tls', 'username' => 'chu@congty.vn', 'password' => SecretCipher::encrypt('p')]]);
+    $admin = erlAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $awayAndBack, $checkedAt): void {
+        $page = Livewire::actingAs($admin)->test(EmailSettings::class)->assertSet('smtpHost', 'mail.example.net');
+        if ($awayAndBack) {
+            $page->call('pickRelay', 'postmark')->call('pickRelay', 'smtp')->assertSet('smtpHost', 'mail.example.net');
+        }
+        $page->set('sigHtml', '<p>Trân trọng</p>')
+            ->call('save')
+            ->assertHasNoErrors();
+        expect(erlStored()['checked_at'] ?? null)->toBe($checkedAt);
+    });
+
+    expect($asked)->toBe([]);
+})->with(['as loaded' => [false], 'another service picked, then this one again' => [true]]);
+
+it('takes an answer already found only for the very server it was asked for', function (): void {
+    app()->instance(MailHostGuard::class, new MailHostGuard(fn (): array => ['10.0.0.5']));
+    erlSendgrid();
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $answer = ['refusal' => null, 'address' => '93.184.216.34'];
+
+        expect(app(TenantMailer::class)->apply(fallback: false, checked: ['host' => 'mail.khac.vn', ...$answer]))->toBeFalse()
+            ->and(app(TenantMailer::class)->apply(fallback: false, checked: ['host' => 'smtp.sendgrid.net', ...$answer]))->toBeTrue()
+            ->and(app(TenantMailer::class)->apply(fallback: false))->toBeFalse();
+    });
+});
+
 it('names the fields still wrong when «Kiểm tra & lưu kết nối» cannot save', function (): void {
     Mail::fake();
     $admin = erlAdmin();

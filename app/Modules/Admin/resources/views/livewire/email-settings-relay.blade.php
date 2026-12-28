@@ -103,7 +103,7 @@
             <div class="grid grid-cols-2 gap-x-[18px]">
                 <x-bs-admin::input id="em-f-port" :label="__('admin.smtp_port')" type="number" wire:model.live.blur="smtpPort" placeholder="587" />
                 <div>
-                    <label for="em-f-enc" class="mb-1.5 block text-sm font-medium text-text">{{ __('admin.smtp_encryption') }}</label>
+                    <label for="em-f-enc" class="mb-1.5 block text-body font-medium text-text">{{ __('admin.smtp_encryption') }}</label>
                     <select id="em-f-enc" wire:model.live="smtpEncryption" class="field block w-full rounded border border-border-input bg-surface px-3 text-text focus:border-primary-text">
                         <option value="tls">{{ __('admin.encryption_tls') }}</option>
                         <option value="ssl">{{ __('admin.encryption_ssl') }}</option>
@@ -141,7 +141,7 @@
                         @endforeach
                     </select>
                     @error('relayRegion')
-                        <p id="em-f-region-error" class="text-sm text-danger-text">{{ $message }}</p>
+                        <p id="em-f-region-error" class="text-body text-danger-text">{{ $message }}</p>
                     @enderror
                 </div>
             @endif

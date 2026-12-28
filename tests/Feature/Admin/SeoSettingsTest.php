@@ -398,7 +398,7 @@ it('refuses another site’s picture and a picture in the trash, and then writes
         ->and(seoShareId())->toBeNull();
 })->with(['other site', 'trash']);
 
-it('opens the library on pictures only, and refuses a file that is not a picture or an SVG', function (string $mime): void {
+it('opens the library on pictures only, and refuses a file that is not a picture', function (string $mime): void {
     $admin = seoAdmin(1, ['media.view']);
     $file = seoMedia(1, 'tep-khong-dung-duoc', $mime);
 
@@ -412,7 +412,7 @@ it('opens the library on pictures only, and refuses a file that is not a picture
             ->assertSee('Chỉ chọn được ảnh JPG, PNG, WebP hoặc GIF')
             ->assertSee('Chưa có thay đổi');
     });
-})->with(['application/pdf', 'image/svg+xml']);
+})->with(['application/pdf']); // an SVG is not even offered: FloatingContactIconTest
 
 // The share image card used to show the older address and keep it on other saves. No page reads it now:
 // the card is empty, and another save still leaves the stored value alone.

@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
@@ -132,15 +133,30 @@ it('turns a heading or paragraph that holds markup into inert text, through the 
             ['type' => 'richtext', 'props' => ['heading' => '<script>alert(1)</script>Điều khoản', 'paragraphs' => ['<img src=x onerror="alert(2)"> & <a href="javascript:alert(3)">bấm</a>']]],
         ]);
 
-        Livewire::actingAs($this->editor->fresh())
+        $old = textPageBlocks($entry);
+
+        // the paragraph is read as formatted text (SectionText), so it comes in as the sanitizer spells it: a
+        // quote between words is written plain, as every save stores it
+        $shown = '<h2>&lt;script&gt;alert(1)&lt;/script&gt;Điều khoản</h2><p>&lt;img src=x onerror="alert(2)"&gt; &amp; &lt;a href="javascript:alert(3)"&gt;bấm&lt;/a&gt;</p>';
+        $opened = Livewire::actingAs($this->editor->fresh())
             ->test(Editor::class, ['ulid' => $entry->ulid])
             ->assertSet('prose', true)
-            ->assertSet('bodyHtml', '<h2>&lt;script&gt;alert(1)&lt;/script&gt;Điều khoản</h2><p>&lt;img src=x onerror=&quot;alert(2)&quot;&gt; &amp; &lt;a href=&quot;javascript:alert(3)&quot;&gt;bấm&lt;/a&gt;</p>')
-            ->assertDontSeeHtml('<script>alert(1)')
-            ->call('save')
-            ->assertHasNoErrors();
+            ->assertSet('bodyHtml', $shown)
+            ->assertViewHas('changes', 0)
+            ->assertDontSeeHtml('<script>alert(1)');
+        // opening writes nothing: the stored text is the one it was, with no version of it kept
+        expect(textPageBlocks($entry))->toBe($old)
+            ->and(EntryRevision::query()->where('entry_id', $entry->id)->count())->toBe(0);
+        $opened->call('save')->assertHasNoErrors();
 
         $html = textPageBlocks($entry)[1]['props']['html'];
+        // what was shown is what the save stores, so opening it again finds no change either
+        expect($html)->toBe($shown);
+        Livewire::actingAs($this->editor->fresh())
+            ->test(Editor::class, ['ulid' => $entry->ulid])
+            ->assertSet('bodyHtml', $shown)
+            ->assertSet('converted', false)
+            ->assertViewHas('changes', 0);
         expect($html)->toContain('&lt;script&gt;alert(1)&lt;/script&gt;Điều khoản')
             ->not->toContain('<script')
             ->not->toContain('<img')
@@ -171,6 +187,57 @@ it('opens formatted-text blocks of one look in «Soạn thảo», with or withou
             ->test(Editor::class, ['ulid' => $banded->ulid])
             ->assertSet('prose', true)
             ->assertSet('bodyHtml', '<p>Chữ</p><p>Thêm</p>');
+    });
+});
+
+it('keeps the look the merged text blocks share with the page, and gives it back to the block when «Trình dựng» opens', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        // every look prop the blocks share (StyleProps::RESERVED), in the order EntryProseBody::look() gives
+        $look = ['anchor_id' => 'chinh-sach', 'bg' => 'tint', 'spacing_bottom' => 'l', 'spacing_top' => 'xl', 'width' => 'narrow'];
+        $entry = textPage($this->editor, [
+            textPageBand(),
+            ['type' => 'richtext', 'props' => ['heading' => 'Mục 1', 'paragraphs' => ['Đoạn 1']] + $look],
+            ['type' => 'richtext_html', 'props' => $look + ['html' => '<p>Đoạn 2</p>']],
+        ]);
+        $html = '<h2>Mục 1</h2><p>Đoạn 1</p><p>Đoạn 2</p>';
+
+        // merged into one document: the shared look is held with it
+        Livewire::actingAs($this->editor->fresh())
+            ->test(Editor::class, ['ulid' => $entry->ulid])
+            ->assertSet('prose', true)
+            ->assertSet('converted', true)
+            ->assertSet('bodyHtml', $html)
+            ->assertSet('proseLook', $look)
+            ->call('save')
+            ->assertHasNoErrors();
+
+        // saved with the page: the one formatted-text block carries the look
+        $stored = textPageBlocks($entry);
+        expect(array_column($stored, 'type'))->toBe(['page_header', 'richtext_html'])
+            ->and($stored[1]['props'])->toEqual($look + ['html' => $html]);
+
+        // opened again: still one document of that look, nothing to convert
+        $again = Livewire::actingAs($this->editor->fresh())
+            ->test(Editor::class, ['ulid' => $entry->ulid])
+            ->assertSet('prose', true)
+            ->assertSet('converted', false)
+            ->assertSet('bodyHtml', $html)
+            ->assertSet('proseLook', $look);
+
+        // «Trình dựng»: the text block gets exactly that look back, its own panel shows it
+        $again->call('openBuilder')->assertSet('prose', false);
+        $blocks = $again->get('blocks');
+        expect(array_column($blocks, 'type'))->toBe(['page_header', 'richtext_html'])
+            ->and($blocks[1]['props'])->toEqual($look + ['html' => $html])
+            ->and(EntryProseBody::look($blocks[1]['props']))->toBe($look);
+
+        // closed and saved unchanged: the same stored body
+        $again->call('closeBuilder')
+            ->assertSet('prose', true)
+            ->assertSet('proseLook', $look)
+            ->call('save')
+            ->assertHasNoErrors();
+        expect(textPageBlocks($entry))->toEqual($stored);
     });
 });
 

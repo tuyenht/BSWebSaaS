@@ -175,7 +175,7 @@ final class BranchList
         $byKey = [];
         if ($keys !== []) {
             $found = Media::query()->whereIn('storage_key', array_values(array_unique($keys)))
-                ->where('mime', 'like', 'image/%')
+                ->pictures()
                 ->get(['id', 'storage_key']);
             foreach ($found as $media) {
                 $byKey[$media->storage_key] = $media->id;
@@ -245,7 +245,7 @@ final class BranchList
     private static function visibleImages(array $ids): array
     {
         $visible = [];
-        foreach (Media::withTrashed()->whereIn('id', array_values(array_unique($ids)))->where('mime', 'like', 'image/%')->pluck('id') as $id) {
+        foreach (Media::withTrashed()->whereIn('id', array_values(array_unique($ids)))->pictures()->pluck('id') as $id) {
             $visible[] = Cast::int($id);
         }
 

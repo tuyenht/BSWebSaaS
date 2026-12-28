@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Actions;
 
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\LargestRemainder;
 use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteCatalog;
@@ -33,6 +34,8 @@ use App\Modules\Shared\Billing\TaxCode;
  *    commitment (the snapshot records none: the plan's price takes no commitment step);
  *  - a commitment is recorded only when it lowers the price: one whose discount the floor or the cap took
  *    away binds nobody, so the snapshot records none (and the subscription opened from it none);
+ *  - a plan sold by quote only is, to whoever orders, as one off sale: not sold as that plan, and a composition
+ *    that is exactly it, or holds it, is priced by its features. Staff alone put a website on it (plan(), $byStaff);
  *  - otherwise the best price is the lowest of the retail total less the discount for n, and, for each
  *    open plan whose components it holds, that plan's price plus the features left over (their tiered
  *    amount counted from their first unit again) less the discount for their own tasks; each rounded
@@ -63,6 +66,9 @@ final class QuoteSiteComposition
     /** The most of one feature a composition holds (billing_plan_items.qty). */
     public const int MAX_QTY = 20;
 
+    /** The most of a price its cost may be: what is left is the gross margin a new sale keeps. */
+    public const int MAX_COST_BP = 4_000;
+
     /** The longest commitment, in months. */
     public const int MAX_COMMITMENT_MONTHS = 36;
 
@@ -72,7 +78,8 @@ final class QuoteSiteComposition
      */
     private const int MAX_RETAIL_VND = 3_000_000_000;
 
-    public function plan(string $planCode, string $cycle = 'monthly', string $locale = 'vi'): Quote
+    /** @param  bool  $byStaff  staff move a website to it by hand: one sold by quote only is priced too */
+    public function plan(string $planCode, string $cycle = 'monthly', string $locale = 'vi', bool $byStaff = false): Quote
     {
         self::cycle($cycle);
         [$catalog, $version] = QuoteCatalog::consistent(fn (): SiteCatalog => SiteCatalog::at(Catalog::now()));
@@ -81,7 +88,7 @@ final class QuoteSiteComposition
         if ($plan['free']) {
             throw new QuoteRefused(QuoteRefused::FREE_PLAN, ['items' => [$plan['code']]]);
         }
-        if (! $plan['on_sale']) {
+        if (! $plan['on_sale'] || ($plan['quote_only'] && ! $byStaff)) {
             throw new QuoteRefused(QuoteRefused::NOT_ON_SALE, ['items' => [$plan['code']]]);
         }
 
@@ -284,12 +291,28 @@ final class QuoteSiteComposition
             throw new QuoteRefused(QuoteRefused::BELOW_FLOOR, ['rule' => 'floor']);
         }
         // gross margin (price − cost − AI) / price ≥ 60 %
-        if ($floorChecked && ($cost + $aiCost) * 10_000 > $price * 4_000) {
+        if ($floorChecked && ($cost + $aiCost) * 10_000 > $price * self::MAX_COST_BP) {
             throw new QuoteRefused(QuoteRefused::BELOW_FLOOR, ['rule' => 'margin']);
         }
 
         return ['price' => $price, 'retail' => $retail, 'tasks' => $tasks, 'tier_bp' => $tier, 'exact' => null, 'via' => $via,
             'words' => $words, 'images' => $images, 'cost' => $cost, 'ai_cost' => $aiCost, 'floor' => $floor, 'floor_raised' => $price > $best];
+    }
+
+    /**
+     * What a month of $features is with tax, as composition() quotes it, from $price, what price() gave for them
+     * in the same $catalog. Reads nothing.
+     *
+     * @param  array<array-key, mixed>  $features  feature item code → quantity
+     * @param  array{price: int, exact: string|null, ...}  $price
+     */
+    public function totalVnd(SiteCatalog $catalog, array $features, array $price): int
+    {
+        $lines = $price['exact'] !== null
+            ? [$this->planLine($catalog->plans[mb_strtolower($price['exact'])], 'monthly', null)]
+            : $this->featureLines($catalog, self::wanted($features), $price['price'], null);
+
+        return (new Quote($lines, 0, $catalog->at, null))->totals['amount'];
     }
 
     /**
@@ -370,10 +393,14 @@ final class QuoteSiteComposition
         return $feature;
     }
 
-    /** @param  array{on_sale: bool, free: bool, price: array<string, mixed>|null}  $plan */
-    private static function sellable(array $plan): bool
+    /**
+     * Whether a ready plan is sold at its price, to whoever orders it.
+     *
+     * @param  array{on_sale: bool, quote_only: bool, free: bool, price: array<string, mixed>|null, ...}  $plan
+     */
+    public static function sellable(array $plan): bool
     {
-        return $plan['on_sale'] && ! $plan['free'] && $plan['price'] !== null;
+        return $plan['on_sale'] && ! $plan['quote_only'] && ! $plan['free'] && $plan['price'] !== null;
     }
 
     /**
@@ -399,7 +426,7 @@ final class QuoteSiteComposition
     }
 
     /** @param  array{id: int, code: string, price: array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int, tiers: list<array{from: int, vnd: int|null}>}|null}  $plan */
-    private function planLine(array $plan, string $cycle, string $locale): QuoteLine
+    private function planLine(array $plan, string $cycle, ?string $locale): QuoteLine
     {
         $price = $plan['price'] ?? throw new QuoteRefused(QuoteRefused::NOT_PRICED, ['items' => [$plan['code']]]);
         $unit = $price['vnd'];
@@ -407,7 +434,7 @@ final class QuoteSiteComposition
             $months = $price['yearly_months'] ?? throw new QuoteRefused(QuoteRefused::YEARLY_NOT_OFFERED, ['items' => [$plan['code']]]);
             $unit *= $months;
         }
-        $label = QuoteCatalog::labels([$plan['id'] => $plan['code']], $locale)[$plan['id']];
+        $label = $locale === null ? $plan['code'] : QuoteCatalog::labels([$plan['id'] => $plan['code']], $locale)[$plan['id']];
 
         return new QuoteLine(
             new CheckoutLine($plan['code'], $label, 1, $unit, 0, $unit, TaxCode::from($price['tax_code']), $price['vat_rate_bp']),
@@ -424,9 +451,10 @@ final class QuoteSiteComposition
      * line on a tie). No line's discount passes its amount, and the lines add up to $price.
      *
      * @param  array<string, int>  $want
+     * @param  string|null  $locale  null: each line is named by its code, and nothing is read
      * @return list<QuoteLine>
      */
-    private function featureLines(SiteCatalog $catalog, array $want, int $price, string $locale): array
+    private function featureLines(SiteCatalog $catalog, array $want, int $price, ?string $locale): array
     {
         $rows = [];
         foreach ($want as $code => $qty) {
@@ -441,24 +469,10 @@ final class QuoteSiteComposition
             $tiered[$id] = self::amount($feature, $qty);
             $retail += $tiered[$id];
         }
-        $discount = $retail - $price;
+        $shares = LargestRemainder::share($retail - $price, $tiered);
 
-        $shares = [];
-        $remainders = [];
-        $given = 0;
-        foreach ($rows as $id => [$feature, $qty]) {
-            $amount = $tiered[$id];
-            $shares[$id] = intdiv($discount * $amount, $retail);
-            $remainders[$id] = ($discount * $amount) % $retail;
-            $given += $shares[$id];
-        }
-        $order = array_keys($remainders);
-        usort($order, static fn (int $a, int $b): int => [$remainders[$b], $a] <=> [$remainders[$a], $b]);
-        foreach (array_slice($order, 0, $discount - $given) as $id) {
-            $shares[$id]++;
-        }
-
-        $labels = QuoteCatalog::labels(array_map(static fn (array $row): string => $row[0]['code'], $rows), $locale);
+        $codes = array_map(static fn (array $row): string => $row[0]['code'], $rows);
+        $labels = $locale === null ? $codes : QuoteCatalog::labels($codes, $locale);
         $lines = [];
         foreach ($rows as $id => [$feature, $qty]) {
             $priceRow = $feature['price'] ?? throw new QuoteRefused(QuoteRefused::NOT_PRICED, ['items' => [$feature['code']]]);

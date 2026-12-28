@@ -25,6 +25,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontIcons;
@@ -208,6 +209,30 @@ it('tells what the website hides by itself, naming sources by slug and ulid, nev
         ->and($issues['too_deep'])->toMatchArray(['count' => 1, 'depth' => 3, 'area' => null])
         ->and($issues['menu_unplaced']['menu'])->toBe($menu->ulid)
         ->and(msKeys($answer))->not->toContain('id')->not->toContain('routable_id');
+});
+
+it('says «Chưa đăng» of a live page none of whose versions visitors can open, in the menu, its self-check and the add panel', function (): void {
+    [$menu, $shut, $closed] = msIn(1, function (): array {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => false]);
+        $menu = app(SaveMenu::class)->handle(null, 'Menu chính');
+        $shut = msPage('Trang chưa mở được');
+        $shut->translations()->update(['status' => 'draft']);
+        $closed = msPage('Trang chưa mở tiếng Anh');
+        $closed->translations()->update(['status' => 'draft']);
+        $closed->translations()->create(['locale' => 'en', 'title' => 'Closed', 'slug' => 'ms-closed', 'status' => 'published']);
+        $open = msPage('Trang mở được');
+        msLink($menu, 'entry', $shut->id, null, 'Mục chưa mở');
+        msLink($menu, 'entry', $closed->id, null, 'Mục chưa mở tiếng Anh');
+        msLink($menu, 'entry', $open->id, null, 'Mục mở');
+
+        return [$menu, $shut, $closed];
+    });
+
+    $issues = collect(msCall($this->editor, 'selfCheck', $menu->ulid)['issues'])->where('code', 'source_unpublished');
+    $found = collect(msCall($this->editor, 'search', 'trang', 'page', $menu->ulid)['results'])->pluck('published', 'title');
+    expect($issues->pluck('source.ref')->all())->toEqualCanonicalizing([$shut->ulid, $closed->ulid])
+        ->and($found->sortKeys()->all())->toBe(collect(['Trang chưa mở được' => false, 'Trang chưa mở tiếng Anh' => false, 'Trang mở được' => true])->sortKeys()->all())
+        ->and($shut->status)->toBe('published')->and($closed->status)->toBe('published');
 });
 
 it('finds pages, categories and products ignoring accents, without paging, and says what is already in the menu', function (): void {
@@ -493,6 +518,9 @@ it('draws the screen with the menu it opens on, its labels as text only and no r
     // The label reaches the page only inside the screen's data, with its markup escaped.
     expect($html)->toContain('u003Cb')
         ->and($html)->not->toContain('x-html');
+    // A field and the «no label» filter name the language as every other screen does ("Việt"), not by its code.
+    expect($html)->toContain('\u0022shorts\u0022:{\u0022vi\u0022:', 'x-text="locShort(loc)"')
+        ->and($html)->not->toContain('loc.toUpperCase()');
 
     $initial = msInitial($this->editor);
     expect($initial['ok'])->toBeTrue()
@@ -724,4 +752,43 @@ it('keeps the words on the language list button at every width, as the board dra
         // The words wrap inside the button when it is narrow; no width hides them.
         ->and(preg_match('/<span class="([^"]*)">'.preg_quote(e(__('menus.ui_langs')), '/').'<\/span>/', $button[1], $words))->toBe(1)
         ->and($words[1])->not->toContain('hidden');
+});
+
+it('refuses to delete the only menu in plain words', function (): void {
+    app()->setLocale('vi');
+    $menu = msIn(1, fn () => app(SaveMenu::class)->handle(null, 'Menu chính'));
+
+    expect(msCall($this->editor, 'deleteMenu', $menu->ulid, true))->toBe(['ok' => false, 'reason' => 'menu_last', 'message' => 'Website cần ít nhất một trình đơn.']);
+    msIn(1, fn () => expect(Menu::query()->count())->toBe(1));
+});
+
+it('tells how many levels a menu takes in a place, leaving out large panels where the place opens them', function (): void {
+    [$menu, $foreign] = [msIn(1, function (): Menu {
+        $menu = app(SaveMenu::class)->handle(null, 'Menu chính');
+        $top = msLink($menu, 'entry', msPage('Một')->id, null, 'Một');
+        $top->forceFill(['meta' => ['mega' => ['type' => 'columns', 'columns' => 3]]])->save();
+        $child = msLink($menu, 'entry', msPage('Hai')->id, $top, 'Hai');
+        msLink($menu, 'entry', msPage('Ba')->id, $child, 'Ba');
+
+        return $menu;
+    }), msIn(2, fn () => app(SaveMenu::class)->handle(null, 'Menu B'))];
+    $areas = array_keys(MenuAreas::all());
+    $panels = array_values(array_filter($areas, MenuAreas::mega(...)))[0];
+    $plain = array_values(array_filter($areas, fn (string $a): bool => ! MenuAreas::mega($a)))[0];
+
+    expect(msCall($this->editor, 'areaFit', $plain, $menu->ulid))->toBe(['ok' => true, 'deep' => 3])
+        ->and(msCall($this->editor, 'areaFit', $panels, $menu->ulid))->toBe(['ok' => true, 'deep' => 1])
+        ->and(msCall($this->editor, 'areaFit', 'sidebar', $menu->ulid))->toMatchArray(['ok' => false, 'reason' => 'input_invalid'])
+        ->and(msCall($this->editor, 'areaFit', $plain, $foreign->ulid))->toMatchArray(['ok' => false, 'reason' => 'item_invalid']);
+});
+
+it('draws the expired badge, hidden parent, deep place and last menu states with the words of the design', function (): void {
+    msIn(1, fn () => app(SaveMenu::class)->handle(null, 'Menu chính'));
+
+    $this->actingAs($this->editor->fresh())->get('http://a.test/admin/menus')->assertOk()
+        ->assertSee(['Nhãn hết hạn', 'Ẩn theo mục cha'])
+        ->assertSee('Nhãn đã hết hạn nên khách không còn thấy — bấm sửa mục để gỡ hoặc đặt hạn mới')
+        ->assertSee('Mục cha đang ẩn nên mục này cũng không hiển thị')
+        ->assertSeeHtml(['badgeExpired(r.it)', 'r.underHidden', 'setArea(a, l', 'm.delWhy']);
+    msIn(1, fn () => Livewire::actingAs($this->editor->fresh())->test(MenusIndex::class)->assertViewHas('zone', 'Asia/Ho_Chi_Minh'));
 });

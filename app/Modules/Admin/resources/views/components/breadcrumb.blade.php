@@ -3,8 +3,8 @@
     'items' => [],
 ])
 @php
-    // The page's trail above its title: ⌂ (the plane's first page — the dashboard on a site, the
-    // customer list on the console) › section › page. A middle step with a URL is a link, one
+    // The page's trail above its title: ⌂ (the plane's first page: «Tổng quan», a site's or the
+    // console's) › section › page. A middle step with a URL is a link, one
     // without is plain text; the last step is the current page. The links keep a 24px line and get
     // a 48px hit area through a transparent extension (.hit-area).
     $items = array_values($items);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Media\Providers;
 
 use App\Modules\Media\Console\PurgeTrashedMedia;
+use App\Modules\Media\Console\SweepStagedUploads;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Observers\MediaObserver;
 use App\Modules\Media\Policies\MediaPolicy;
@@ -36,7 +37,7 @@ final class MediaServiceProvider extends ServiceProvider
         Media::observe(MediaObserver::class);
 
         if ($this->app->runningInConsole()) {
-            $this->commands([PurgeTrashedMedia::class]);
+            $this->commands([PurgeTrashedMedia::class, SweepStagedUploads::class]);
         }
     }
 }

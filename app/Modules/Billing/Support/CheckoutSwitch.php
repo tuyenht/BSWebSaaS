@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Support;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -17,8 +18,13 @@ final class CheckoutSwitch
 
     public static function enabled(): bool
     {
-        $value = DB::table('platform_settings')->where('group_name', CatalogSettings::GROUP)->where('key', self::KEY)->value('value');
+        return self::on()->exists();
+    }
 
-        return is_string($value) && json_decode($value) === true;
+    /** The stored switch while it is on, for a query that asks more than the switch. */
+    public static function on(): Builder
+    {
+        return DB::table('platform_settings')->where('group_name', CatalogSettings::GROUP)->where('key', self::KEY)
+            ->whereRaw("value = 'true'::jsonb");
     }
 }

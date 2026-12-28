@@ -15,6 +15,7 @@ final readonly class NavItem
     /**
      * @param  list<NavItem>  $children  submenu leaves (present → this node is an expandable group)
      * @param  int|null  $badge  a count worth interrupting for (work waiting on this person); null = none
+     * @param  bool  $isPage  the link is the open page itself; false for a screen below it (a post being edited, under its list)
      */
     public function __construct(
         public string $key,
@@ -25,7 +26,14 @@ final readonly class NavItem
         public array $children = [],
         public ?string $permission = null,
         public ?int $badge = null,
+        public bool $isPage = true,
     ) {}
+
+    /** The link's aria-current: "page" on the page it leads to, "true" on a screen below it, null on any other. */
+    public function ariaCurrent(): ?string
+    {
+        return $this->active ? ($this->isPage ? 'page' : 'true') : null;
+    }
 
     public function hasChildren(): bool
     {

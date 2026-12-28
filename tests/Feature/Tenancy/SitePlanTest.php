@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
 use Illuminate\Database\Eloquent\MassAssignmentException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
@@ -699,6 +700,33 @@ it('puts a website left on a stale plan back on its customer\'s with --resync, t
         ->expectsOutput("Resynced 0 website(s) to their customer's plan; drift 0.")
         ->assertSuccessful();
     $this->artisan('tenancy:backfill-site-plans')->assertSuccessful();
+});
+
+it('leaves a website that appears while a resync batch runs on the plan it was made with', function (): void {
+    $old = spPlan('Cũ');
+    $now = spPlan('Mới');
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $now->id]);
+    $admin->table('sites')->whereIn('id', [1, 2])->update(['plan_id' => $old->id]);
+    // a customer with no website in the batch: those of the batch are locked, and take no new website meanwhile
+    $other = (int) $admin->table('tenants')->insertGetId([
+        'ulid' => (string) Str::ulid(), 'name' => 'T2', 'settings' => '{}', 'plan_id' => $now->id, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $site = static fn (int $id, int $customer): array => ['id' => $id, 'ulid' => (string) Str::ulid(), 'tenant_id' => $customer, 'name' => "Website {$id}", 'status' => 'active',
+        'plan_id' => $old->id, 'created_at' => now(), 'updated_at' => now()];
+    $admin->table('sites')->insert($site(9, 1));   // so number 5 falls inside the batch
+    $made = false;
+    DB::listen(function (QueryExecuted $query) use ($admin, $site, $other, &$made): void {
+        if (! $made && str_contains($query->sql, 'for no key update')) {
+            $made = true;
+            $admin->table('sites')->insert($site(5, $other));
+        }
+    });
+
+    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])->assertFailed()->run();   // it is on another plan than its customer's, and the command says so
+
+    expect($made)->toBeTrue()
+        ->and(spSitePlans())->toBe([1 => $now->id, 2 => $now->id, 5 => $old->id, 9 => $now->id]);
 });
 
 it('lets a plan change that commits while a backfill batch runs win', function (array $options, bool $ownTransactions): void {

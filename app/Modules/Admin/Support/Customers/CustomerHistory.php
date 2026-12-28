@@ -37,7 +37,7 @@ final class CustomerHistory
      * rows remain, whether newer rows were left out above MAX_ROWS (the page then offers the way back
      * to the newest), and the cursor of the oldest row shown (what "older" takes).
      *
-     * @return array{rows: list<array{kind: string, from: string|null, to: string|null, reason: string|null, actor: string|null, at: string, site: string|null, feature: string|null, value: bool|int|null}>, more: bool, cut: bool, oldest: string|null}
+     * @return array{rows: list<array{kind: string, from: string|null, to: string|null, same_plan: bool, reason: string|null, actor: string|null, at: string, site: string|null, feature: string|null, value: bool|int|null}>, more: bool, cut: bool, oldest: string|null}
      */
     public function read(int $tenantId, string $until): array
     {
@@ -98,7 +98,7 @@ final class CustomerHistory
     }
 
     /**
-     * @return array{kind: string, from: string|null, to: string|null, reason: string|null, actor: string|null, at: string, site: string|null, feature: string|null, value: bool|int|null}
+     * @return array{kind: string, from: string|null, to: string|null, same_plan: bool, reason: string|null, actor: string|null, at: string, site: string|null, feature: string|null, value: bool|int|null}
      */
     private static function row(object $r): array
     {
@@ -112,6 +112,8 @@ final class CustomerHistory
             // null: no plan on that side
             'from' => ($r->from_plan_id ?? null) === null ? null : Cast::string($r->from_name ?? null),
             'to' => ($r->to_plan_id ?? null) === null ? null : Cast::string($r->to_name ?? null),
+            // the plan itself, not its name: two plans may carry the same one
+            'same_plan' => ($r->to_plan_id ?? null) !== null && Cast::int($r->from_plan_id ?? null) === Cast::int($r->to_plan_id),
             'reason' => is_string($r->reason ?? null) && trim($r->reason) !== '' ? trim($r->reason) : null,
             // null: made from the console (no person)
             'actor' => ($r->actor_user_id ?? null) === null ? null : Cast::string($r->actor_name ?? null),

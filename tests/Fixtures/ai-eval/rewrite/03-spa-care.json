@@ -1,0 +1,57 @@
+{
+    "language": "vi",
+    "brand": "Spa Ví Dụ C",
+    "material": "Dịch vụ: chăm sóc da cơ bản 60 phút, tư vấn da miễn phí tại quầy.",
+    "passages": [
+        {
+            "kind": "text",
+            "text": "Da khô vào mùa lạnh do không khí ít ẩm. Tắm nước quá nóng cũng làm da mất lớp dầu tự nhiên."
+        },
+        {
+            "kind": "heading",
+            "text": "Uống nước"
+        },
+        {
+            "kind": "text",
+            "text": "Uống đủ nước giúp cơ thể khoẻ mạnh. Quán cà phê gần nhà cũng là nơi nhiều người thích ghé vào cuối tuần."
+        },
+        {
+            "kind": "heading",
+            "text": "Dưỡng ẩm"
+        },
+        {
+            "kind": "text",
+            "text": "Thoa kem dưỡng khi da còn hơi ẩm sau khi tắm. Chọn loại không mùi nếu da dễ kích ứng."
+        }
+    ],
+    "edits": [
+        {
+            "instruction": "answer_reader",
+            "change": [
+                3
+            ],
+            "questions": [
+                "Vì sao da khô vào mùa lạnh?",
+                "Nên uống nước thế nào khi trời lạnh?"
+            ]
+        },
+        {
+            "instruction": "longer",
+            "change": [
+                5
+            ],
+            "words": 90
+        },
+        {
+            "instruction": "keyword",
+            "change": [
+                1,
+                4
+            ],
+            "keyword": "chăm sóc da khô mùa lạnh"
+        },
+        {
+            "instruction": "rewrite"
+        }
+    ]
+}

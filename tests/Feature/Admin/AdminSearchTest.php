@@ -3,6 +3,7 @@
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Livewire\Entries\Index as EntriesIndex;
 use App\Modules\Admin\Navigation\SettingsMenu;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Search\AdminSearch;
 use App\Modules\Admin\Support\Search\SearchContext;
 use App\Modules\Admin\Support\Search\SearchCursor;
@@ -19,6 +20,8 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -244,6 +247,34 @@ it('finds every status but the Trash, for pages, posts and products', function (
     expect($groups['type:pages']->count)->toBe(6)
         ->and(array_map(fn (SearchHit $h): ?string => $h->status, $pages->hits))->toEqualCanonicalizing(['draft', 'scheduled', 'pending', 'private', 'published', 'archived'])
         ->and(array_map(fn (SearchHit $h): string => $h->title, $groups['products']->hits))->toBe(['Bơm nước']);
+});
+
+it('says of a live row what visitors can open: «Chưa đăng», or the other languages it is published in', function (): void {
+    $admin = adminFindMember(1, ADMIN_FIND_RIGHTS);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        adminFindSections();
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        adminFindEntry('Bơm một', 'published', $admin);
+        adminFindEntry('Bơm hai', 'published', $admin)->translations()->update(['status' => 'draft']);
+        SiteLocale::query()->updateOrCreate(['locale' => 'ja'], ['is_default' => false, 'enabled' => true, 'is_public' => false]);
+        $closed = adminFindEntry('Bơm bốn', 'published', $admin);
+        $closed->translations()->update(['status' => 'draft']);
+        $closed->translations()->create(['locale' => 'ja', 'title' => 'ポンプ', 'slug' => 'ponpu', 'status' => 'published', 'body' => ['blocks' => []]]);
+        $english = adminFindEntry('Bơm ba', 'published', $admin);
+        $english->translations()->update(['status' => 'draft']);
+        $english->translations()->create(['locale' => 'en', 'title' => 'Pump', 'slug' => 'pump', 'status' => 'published', 'body' => ['blocks' => []]]);
+    });
+
+    // each looked for by its own name: a group shows five rows, one for every language that matches
+    $said = function (string $title) use ($admin): array {
+        $hit = collect(adminFindGroups(1, $admin, $title)['type:pages']->hits)->firstOrFail(fn (SearchHit $hit): bool => $hit->title === $title);
+
+        return [$hit->status, $hit->statusText];
+    };
+    expect($said('Bơm một'))->toBe(['published', null])
+        ->and($said('Bơm hai'))->toBe(['draft', __('entries.status_not_public')])
+        ->and($said('Bơm bốn'))->toBe(['draft', __('entries.status_not_public')])
+        ->and($said('Bơm ba'))->toBe(['published', __('entries.status_published_langs', ['names' => LangName::short('en')])]);
 });
 
 it('shows what the list shows: the editor on a row it would open, the list searching for its title on any other', function (): void {
@@ -629,6 +660,34 @@ it('walks the newest items when even the rarest word is too common, and says the
     $groups = adminFindGroups(1, $admin, 'pho');
     expect($groups['type:pages']->lower)->toBeTrue()
         ->and(array_map(fn (SearchHit $h): string => $h->title, $groups['type:pages']->hits))->toBe(['Phớt chặn dầu']);
+});
+
+it('counts the word rows of each needle in the order of their key, up to one past the gather limit', function (): void {
+    $member = adminFindMember(1, ['catalog.view']);
+    // on website 1 a word with 20 rows more than the limit and one of 40 rows; website 2 has more of both
+    foreach ([1 => [SearchContext::GATHER + 20, 40], 2 => [SearchContext::GATHER + 50, 90]] as $site => [$common, $rare]) {
+        app(Tenancy::class)->enter($site, function () use ($site, $common, $rare): void {
+            $product = adminFindProduct('Hàng mẫu');
+            DB::statement("insert into product_search_words (site_id, word, product_id)
+                select ?, 'pho' || lpad(g::text, 5, '0'), ? from generate_series(1, ?) as g", [$site, $product->id, $common]);
+            DB::statement("insert into product_search_words (site_id, word, product_id)
+                select ?, 'zoang' || lpad(g::text, 5, '0'), ? from generate_series(1, ?) as g", [$site, $product->id, $rare]);
+        });
+    }
+    $sent = [];
+    DB::listen(function (QueryExecuted $query) use (&$sent): void {
+        $sent[] = $query->sql;
+    });
+
+    $plan = app(Tenancy::class)->enter(1, fn (): array => (new SearchContext(SearchQuery::from('pho zoang'), $member, 1, ['vi'], 'vi'))->plan());
+
+    $counted = array_values(array_filter($sent, fn (string $sql): bool => str_contains($sql, 'from product_search_words')));
+    expect($counted)->toHaveCount(1)
+        // a limit without an order lets the planner read the whole table when a website has far more matches
+        ->and(substr_count($counted[0], 'from product_search_words where'))->toBe(2)
+        ->and(preg_match_all('/from product_search_words where [^()]* order by word limit \? *\)/', $counted[0]))->toBe(2)
+        // the longest needle first, each stopped one past the limit
+        ->and($plan['products'])->toBe([40, SearchContext::GATHER + 1]);
 });
 
 it('reads at most 100 characters and 8 words of what was typed', function (): void {

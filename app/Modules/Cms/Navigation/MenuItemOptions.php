@@ -6,6 +6,7 @@ namespace App\Modules\Cms\Navigation;
 
 use App\Modules\Cms\Exceptions\MenuChangeRejectedException;
 use App\Modules\Cms\Support\BlockUsageIndex;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Theme\Chrome\StorefrontIcons;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
@@ -318,7 +319,7 @@ final class MenuItemOptions
     /** Tags removed, entities read, runs of white space and control characters made one space, ends trimmed. */
     private static function flat(string $text): string
     {
-        $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = html_entity_decode(PlainText::withoutTags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = (string) preg_replace('/[\p{Cc}\p{Z}\s]+/u', ' ', $text);
 
         return (string) preg_replace('/^ +| +$/u', '', $text);

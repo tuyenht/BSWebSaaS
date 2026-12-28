@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Pricing;
 
+use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -38,12 +39,66 @@ final readonly class PricingBoard
     /** The most price changes one plan's «Lịch sử» lists. */
     public const int HISTORY_MAX = 20;
 
+    /**
+     * Whether each feature included in every plan already runs, as the board states it (ai-quota.js, `live`).
+     * The catalog cannot tell: it includes the data export in every plan and does not mark it as coming.
+     * The change that ships a feature sets its line here. «AI kèm gói» has no state on the board.
+     */
+    private const array RUNS = [
+        'feature.float' => true,
+        'feature.form' => true,
+        'feature.track' => true,
+        'feature.seo' => true,
+        'feature.search' => true,
+        'feature.mail' => true,
+        'feature.secure' => true,
+        'feature.export' => false,
+    ];
+
+    /**
+     * What one unit of a feature sold by the unit is, as the board states it (ai-quota.js, `unit`): the last
+     * part of its text key (admin.pricing_unit_*). The catalog holds no unit for a feature. The change that adds
+     * a feature sold by the unit sets its line here; one that has tiers and no line is counted in «đơn vị».
+     */
+    private const array UNITS = [
+        'feature.lang' => 'lang',
+        'feature.pg10' => 'pages',
+        'feature.dom' => 'domain',
+        'feature.gb' => 'gb',
+        'feature.usr' => 'accounts',
+    ];
+
     /** «giá vốn AI × 1,5» (§12.2), as CatalogPriceFloor counts it. */
     private const int AI_MARKUP_NUM = 3;
 
     private const int AI_MARKUP_DEN = 2;
 
     public function __construct(private PlatformAccess $platform) {}
+
+    /** Whether a feature included in every plan runs; null when nothing says so, and the page then shows no state. */
+    public static function runs(string $code): ?bool
+    {
+        return self::RUNS[$code] ?? null;
+    }
+
+    /**
+     * The word for one unit of a feature sold by the unit; null for an item with no price tiers to set here
+     * (a feature sold once, one in every plan, anything that is not a feature).
+     *
+     * @param  array{code: string, kind: string, everywhere: bool, tiers: list<array{from: int, vnd: int|null}>, ...}  $item
+     */
+    public static function unit(array $item): ?string
+    {
+        $counted = $item['kind'] === 'feature' && ! $item['everywhere'] && (isset(self::UNITS[$item['code']]) || $item['tiers'] !== []);
+
+        return $counted ? self::unitWord($item['code']) : null;
+    }
+
+    /** The word for one unit of feature $code, which is sold by the unit. */
+    public static function unitWord(string $code): string
+    {
+        return Cast::string(__('admin.pricing_unit_'.(self::UNITS[mb_strtolower($code)] ?? 'other')));
+    }
 
     public function canView(mixed $user): bool
     {
@@ -205,6 +260,23 @@ final readonly class PricingBoard
         }
 
         return $out;
+    }
+
+    /**
+     * One plan's price in force, for the plan editor's «Giá bán»: `price` a month and `yearly`, how many
+     * months a customer pays for when paying 12 ahead (null: sold by the month only), both before VAT, as
+     * read() gives them. Null for a plan with no price yet. One query.
+     *
+     * @return array{price: int, yearly: ?int}|null
+     */
+    public static function planPrice(int $planId): ?array
+    {
+        $row = Catalog::planPriceInForce($planId);
+
+        return $row === null ? null : [
+            'price' => Cast::int($row->price_vnd),
+            'yearly' => $row->yearly_months === null ? null : Cast::int($row->yearly_months),
+        ];
     }
 
     /**

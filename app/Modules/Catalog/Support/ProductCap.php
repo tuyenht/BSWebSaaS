@@ -23,9 +23,14 @@ final readonly class ProductCap
     /** Why one more product may not be written (the cap reached), or null when it fits. Takes the cap's lock on a capped website (TrialRules::hasRoom()). */
     public function refusal(): ?string
     {
-        $room = $this->trial->hasRoom(TrialRules::PRODUCTS, static fn (int $cap): int => DB::query()
-            ->fromSub(Product::withTrashed()->select('id')->limit($cap), 'held')->count());
+        $room = $this->trial->hasRoom(TrialRules::PRODUCTS, $this->held(...));
 
         return $room ? null : Cast::string(__('catalog.err_cap_full', ['max' => $this->trial->productsMax()]));
+    }
+
+    /** The rows that count against the cap, the Trash included, never counted past $cap. No lock: refusal() takes it first. */
+    public function held(int $cap): int
+    {
+        return DB::query()->fromSub(Product::withTrashed()->select('id')->limit($cap), 'held')->count();
     }
 }

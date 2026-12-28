@@ -6,9 +6,9 @@ namespace App\Modules\Storefront\Http\Controllers;
 
 use App\Modules\Storefront\Support\BotAgent;
 use App\Modules\Storefront\Support\ContactClickCounter;
+use App\Modules\Storefront\Support\VisitorLimit;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -27,12 +27,10 @@ use Symfony\Component\HttpFoundation\Response;
 final readonly class RecordContactClick
 {
     /**
-     * Taps one address may send to one website in DECAY_SECONDS, as many as page views (/_view):
+     * Taps one visitor may send to one website a minute (VisitorLimit), as many as page views (/_view):
      * Vietnamese mobile carriers put many visitors behind one address.
      */
     public const int MAX_ATTEMPTS = 60;
-
-    private const int DECAY_SECONDS = 60;
 
     /** Longest body read: the two short fields with room to spare. */
     private const int MAX_BODY = 512;
@@ -42,11 +40,9 @@ final readonly class RecordContactClick
     /** The current site arrives per call, never through the constructor: it is request-scoped (Octane). */
     public function __invoke(Request $request, CurrentSite $site): Response
     {
-        $throttle = 'contact-click:'.$site->id().':'.($request->ip() ?? 'unknown');
-        if (RateLimiter::tooManyAttempts($throttle, self::MAX_ATTEMPTS)) {
+        if (VisitorLimit::wait($request, 'contact-click:'.$site->id().':', self::MAX_ATTEMPTS) > 0) {
             return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
         }
-        RateLimiter::hit($throttle, self::DECAY_SECONDS);
 
         if (BotAgent::is($request->userAgent())) {
             return response()->noContent();

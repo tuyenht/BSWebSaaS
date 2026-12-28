@@ -183,3 +183,38 @@ it('walks a website\'s leads for the word check through the list\'s time index, 
     ksort($kinds);
     expect(array_keys($kinds))->toBe(['timed, after a cursor', 'timed, first', 'untimed, after a cursor', 'untimed, first']);
 });
+
+it('counts each word in the order of the key, up to one past the gather limit', function (string $search, int $gather, string $order, int $count): void {
+    // a short number asks for the whole word: "12" is on 150 leads of each website, "123" on others
+    DB::connection('pgsql_admin')->statement(<<<'SQL'
+        insert into lead_search_terms (site_id, lead_id, term)
+        select l.site_id, l.id, case when l.n <= 150 then '12' else '123' end
+        from (select site_id, id, row_number() over (partition by site_id order by id) as n from form_submissions) l
+        where l.n <= 400
+        SQL);
+    app(Tenancy::class)->enter(1, function () use ($search, $gather, $order, $count): void {
+        $counted = array_values(array_filter(leadSearchStatements($search, $gather), fn (array $s): bool => str_contains($s['sql'], 'lead_search_terms')))[0];
+
+        // a limit without an order lets the planner read the whole table when a website has far more matches
+        expect($counted['sql'])->toStartWith('select (select count(*) from (select 1 from lead_search_terms where site_id = ? and ')
+            ->and($counted['sql'])->toEndWith(" order by {$order} limit ?) as bounded) as c0");
+
+        // the order is the key's own: with sorts switched off the plan has none and walks the key
+        $plan = DB::transaction(function () use ($counted): string {
+            DB::statement('SET LOCAL enable_sort = off');
+            DB::statement('SET LOCAL enable_seqscan = off');
+
+            return implode("\n", array_map(fn (object $line): string => (string) $line->{'QUERY PLAN'}, DB::select('EXPLAIN '.$counted['sql'], $counted['bindings'])));
+        });
+        expect($plan)->not->toContain('Sort')
+            ->and($plan)->toContain('using lead_search_terms_pkey')
+            // the number is this website's own, and stops one past the limit
+            ->and(DB::selectOne($counted['sql'], $counted['bindings'])->c0)->toBe($count);
+    });
+})->with([
+    'fewer than the limit' => ['khach', LeadListQuery::GATHER, 'term', 3000],
+    'more than the limit' => ['khach', 100, 'term', 101],
+    'a whole word, fewer than the limit' => ['12', LeadListQuery::GATHER, 'lead_id', 150],
+    'a whole word, more than the limit' => ['12', 100, 'lead_id', 101],
+    'no match' => ['zzz', 100, 'term', 0],
+]);

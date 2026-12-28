@@ -310,8 +310,31 @@
 
     /* The record's second line: under the name, inside the name's column. */
     .tree-sub {
+        /* the language chips there (list.langs): their hit area and the room it may take below */
+        --list-qe-s: var(--spacing-hit);
+        --list-air: 0.25rem;
         flex: 1 0 100%;
         min-width: 0;
+        padding-bottom: 0.25rem;
+    }
+
+    /* A name with lines under it: its first line stays level with the toggle, the next line stands close
+       under its last one, however many there are. */
+    .tree-l1 > .tree-nm {
+        min-height: 0;
+        padding-top: max(0.25rem, calc((var(--tree-tg) - var(--text-body) * 1.45) / 2));
+    }
+
+    /* what stands beside the name is level with its text */
+    .tree-l1 > :not(.tree-nm) {
+        margin-top: max(0px, calc((var(--tree-tg) - var(--text-body) * 1.45) / 2 - 0.25rem));
+    }
+
+    /* With a second line the other cells are centred on the row, not on the name's line. */
+    @container tree (width > 37.4375rem) {
+        .tree-r:has(.tree-sub) > .tree-c-act {
+            align-self: center;
+        }
     }
 
     /* A narrow tree draws a row with a second line as a card: toggle · name · actions on the first

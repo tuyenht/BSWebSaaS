@@ -4,13 +4,14 @@ use Illuminate\Support\Facades\File;
 
 /*
  * A link that carries a secret for the shared sign-in account (reset a password, verify an email,
- * accept an invitation) is built on the site's platform subdomain, never on the host of the request:
- * a customer's own domain can be pointed at another server, whose owner would read the secret when
- * the member clicks. AdminPlane::accountRoute / accountSignedRoute are the one place that picks that
- * host, so these route names reach the URL generator only through them, and nothing else signs a URL.
+ * accept an invitation, take the account back) is built on the site's platform subdomain, never on the
+ * host of the request: a customer's own domain can be pointed at another server, whose owner would read
+ * the secret when the member clicks. AdminPlane::accountRoute / accountSignedRoute are the one place
+ * that picks that host, so these route names reach the URL generator only through them, and nothing
+ * else signs a URL.
  */
 
-const ACCOUNT_LINK_ROUTES = ['password.reset', 'verification.verify', 'invitations.accept'];
+const ACCOUNT_LINK_ROUTES = ['password.reset', 'verification.verify', 'invitations.accept', 'email.not-me'];
 
 const ACCOUNT_LINK_SELF_PAGES = [
     'app/Modules/Admin/Support/AdminPlane.php',

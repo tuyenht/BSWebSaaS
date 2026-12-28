@@ -6,8 +6,9 @@
 --}}
 @php
     /** @var array<string, mixed> $page */
-    $brandName = config('admin.brand.name');
+    $brandName = app(\App\Modules\Shared\Support\PlatformBrand::class)->name();
     $logo = config('admin.brand.logo');
+    $ownLogo = \App\Modules\Admin\Support\PlatformLogo::url();
     $support = \App\Modules\Admin\Errors\SupportChannels::links();
     // "Liên hệ hỗ trợ" scrolls to the page's support box; a page without one opens the first channel.
     $supportHref = $page['support'] !== null ? '#ho-tro' : ($support[0]['href'] ?? null);
@@ -23,11 +24,14 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @include('admin::partials.brand-tokens')
 </head>
-<body class="te-out min-h-full bg-bg font-sans text-base text-text antialiased">
+<body class="te-out min-h-full bg-bg font-sans text-body text-text antialiased">
 <div class="te-frame">
     <header class="te-top">
         <div class="te-logo">
-            @if (filled($logo['dark'] ?? null))
+            @if ($ownLogo !== null)
+                <img src="{{ $ownLogo }}" alt="{{ $brandName }}" class="te-logo-dark">
+                <img src="{{ $ownLogo }}" alt="{{ $brandName }}" class="te-logo-light brand-logo--tile">
+            @elseif (filled($logo['dark'] ?? null))
                 <img src="{{ asset($logo['dark']) }}" alt="{{ $brandName }}" class="te-logo-dark">
                 <img src="{{ asset($logo['light'] ?? $logo['dark']) }}" alt="{{ $brandName }}" class="te-logo-light">
             @else
@@ -46,7 +50,7 @@
         </nav>
     </header>
     <main class="te-body">
-        @include('admin::errors.partials.view', ['page' => $page])
+        @include($page['card'] !== null ? 'admin::errors.partials.paused' : 'admin::errors.partials.view', ['page' => $page])
     </main>
 </div>
 <div class="sr-only" aria-live="polite" data-te-live></div>

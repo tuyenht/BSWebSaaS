@@ -10,6 +10,7 @@ use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -31,7 +32,7 @@ final readonly class ClientLayout
      * still being typed (a half-typed phone, an anchor with no letter yet, a shared block deleted
      * meanwhile, a pasted outside picture); refusing it would lose the step and every step before it.
      * Only the shape is checked: a JSON list of objects, of each only its type (a kind a page may
-     * hold) and its props (an object), the most blocks and shared blocks, the body's byte ceiling; the
+     * hold), its props (an object) and whether it is hidden from visitors, the most blocks and shared blocks, the body's byte ceiling; the
      * pictures become this website's library pictures where they are one. What a save checks besides
      * (links, numbers, references, outside pictures) the save still refuses, as for the same values
      * typed. Null when the shape is wrong.
@@ -49,6 +50,9 @@ final readonly class ClientLayout
             $type = is_array($block) ? ($block['type'] ?? null) : null;
             $props = is_array($block) ? ($block['props'] ?? []) : null;
             if (! is_string($type) || ! $this->registry->has($type) || $this->registry->slotOnly($type) || ! is_array($props)) {
+                return null;
+            }
+            if (HiddenBlocks::malformed($block)) {
                 return null;
             }
             $blocks[] = BlockIds::keysOf($block) + ['type' => $type, 'props' => $props];
@@ -73,13 +77,15 @@ final readonly class ClientLayout
         if (! is_array($decoded) || ! array_is_list($decoded)) {
             return null;
         }
-        // only what a block is (its type and props, its well-formed block and source ids): nothing else of the client's is taken
+        // only what a block is (its type and props, its well-formed block and source ids, whether it is
+        // hidden: a value that says neither is left for the rule to refuse): nothing else of the client's is taken
         $blocks = [];
         foreach ($decoded as $block) {
             if (! is_array($block)) {
                 return null;
             }
-            $blocks[] = BlockIds::keysOf($block) + ['type' => $block['type'] ?? null, 'props' => $block['props'] ?? null];
+            $blocks[] = BlockIds::keysOf($block) + ['type' => $block['type'] ?? null, 'props' => $block['props'] ?? null]
+                + (HiddenBlocks::malformed($block) ? [HiddenBlocks::KEY => $block[HiddenBlocks::KEY]] : []);
         }
         try {
             $stored = $this->layout->blocks(PlainText::linesIn($blocks));

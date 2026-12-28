@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Forms\FormEditor;
 use App\Modules\Admin\Livewire\Forms\FormList;
+use App\Modules\Cms\Console\ReconcileFormPlacements;
 use App\Modules\Cms\Jobs\PlaceNewForm;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -13,9 +14,11 @@ use App\Modules\Forms\Models\FormPlacement;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Support\SiteTurns;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
@@ -525,4 +528,48 @@ it('gives a new form\'s job no rows when the form is switched to deleting after 
     PlaceNewForm::dispatchSync(1, $quote->id);
 
     expect($armed)->toBeFalse()->and(placements())->toBe([]);
+});
+
+it('reads no page of a website that has no form', function (): void {
+    pageWithForms(2, 'trang-b', [null]);
+    $sql = [];
+    DB::listen(function ($query) use (&$sql): void {
+        $sql[] = $query->sql;
+    });
+
+    $this->artisan('forms:placements', ['--site' => 2])->expectsOutput('Checked 0 page language(s) on 1 site(s); corrected 0.')->assertSuccessful();
+
+    expect(array_filter($sql, fn (string $statement): bool => str_contains($statement, 'entry_translations')))->toBeEmpty()
+        ->and(array_filter($sql, fn (string $statement): bool => str_contains($statement, '"forms"')))->toHaveCount(1);
+});
+
+it('refuses a --rolling that is not a whole number of page languages', function (string $rolling): void {
+    $this->artisan('forms:placements', ['--rolling' => $rolling])
+        ->expectsOutput('--rolling must be a whole number of page languages, 1 or more.')
+        ->assertExitCode(2);
+})->with(['0', '-3', 'ten', '']);
+
+it('checks the next page languages of a website each run with --rolling, and drops dead rows every run', function (): void {
+    Cache::forget(ReconcileFormPlacements::cursorKey(1));
+    placedForm(1, Form::SYSTEM_KEY, 'Liên hệ');
+    $pages = [pageWithForms(1, 'mot', [null]), pageWithForms(1, 'hai', [null]), pageWithForms(1, 'ba', [null])];
+    $right = placements();
+    $admin = DB::connection('pgsql_admin');
+    $formId = $admin->table('form_placements')->value('form_id');
+    $admin->table('form_placements')->delete();
+    $admin->table('form_placements')->insert(['site_id' => 1, 'form_id' => $formId, 'entry_id' => $pages[0]->id, 'locale' => 'ja', 'created_at' => now(), 'updated_at' => now()]);
+
+    $this->artisan('forms:placements', ['--site' => 1, '--rolling' => 2, '--chunk' => 1])->expectsOutput('Checked 2 page language(s) on 1 site(s); corrected 3.')->assertSuccessful();
+    $this->artisan('forms:placements', ['--site' => 1, '--rolling' => 2])->expectsOutput('Checked 1 page language(s) on 1 site(s); corrected 1.')->assertSuccessful();
+
+    expect(placements())->toBe($right)->and(Cache::get(ReconcileFormPlacements::cursorKey(1)))->toEqual(0);
+});
+
+it('leaves the turn alone when one website is named', function (): void {
+    Cache::forever(SiteTurns::cursorKey('forms:placements'), 1);
+    placedForm(2, Form::SYSTEM_KEY, 'Liên hệ B');
+
+    $this->artisan('forms:placements', ['--site' => 2, '--minutes' => 1])->expectsOutput('Checked 0 page language(s) on 1 site(s); corrected 0.')->assertSuccessful();
+
+    expect(Cache::get(SiteTurns::cursorKey('forms:placements')))->toEqual(1);
 });

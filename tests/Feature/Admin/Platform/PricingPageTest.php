@@ -237,6 +237,27 @@ it('changes a plan\'s price from today through the dialog', function (): void {
     expect(prPrices($c['plan']))->toBe([39000, 45000]);
 });
 
+it('takes a day and a field name only when nothing follows them', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $today = now('Asia/Ho_Chi_Minh')->toDateString();
+    $before = prPrices($c['plan']);
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->call('openPlanPrice', $c['plan'])
+        ->set('dlgPrice', '45000')
+        ->set('dlgFrom', $today."\n")
+        ->call('saveDialog')
+        ->assertSet('dlgOpen', true);
+    expect(prPrices($c['plan']))->toBe($before);
+
+    $page = Livewire::actingAs($staff)->test(Index::class);
+    $typed = new ReflectionMethod(Index::class, 'typedField');
+    $field = 'featPrice.'.Index::k($c['feature']);
+    expect($typed->invoke($page->instance(), $field, '1'))->toBeTrue()
+        ->and($typed->invoke($page->instance(), $field."\n", '1'))->toBeFalse();
+});
+
 it('keeps the dialog open with the board\'s words when the price is below the floor, writing nothing', function (): void {
     $staff = prStaff();
     $c = prCatalog($staff);
@@ -1050,6 +1071,44 @@ it('lists the features every plan has by their short name, and gives a price box
     expect($feats)->toContain('w-[8.5rem] shrink-0 text-right')->not->toMatch('/class="field [^"]*w-full[^"]*w-\[8\.5rem\]/');
 });
 
+it('keeps the words beside a feature\'s switch on one line, in a table that keeps the board\'s least width on a phone', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+
+    $html = Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'feats')->html();
+    // the words may break anywhere, so without a width of their own a narrow column draws them a letter a line
+    expect($html)->toMatch('/<table class="[^"]*\bmin-w-170\b/')
+        ->and(Str::before(Str::after($html, 'wire:key="ft-'.$c['feature'].'"'), '</tr>'))
+        ->toMatch('/<span class="[^"]*\bwhitespace-nowrap\b[^"]*">'.__('admin.pricing_ft_sold_on').'</');
+});
+
+it('says of each feature every plan has whether it runs, and nothing where that is not known', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $names = ['feature.float' => 'Nút liên hệ nổi', 'feature.export' => 'Tự xuất dữ liệu', 'feature.mail' => 'Email thông báo', 'feature.aistart' => 'AI kèm gói', 'feature.prnew' => 'Tính năng mới'];
+    foreach ($names as $code => $name) {
+        app(SaveItem::class)->create($staff, ['code' => $code, 'kind' => 'feature', 'is_included_everywhere' => true, 'text' => ['name' => $name]]);
+    }
+    // the catalog's own «Sắp có» wins over the board's state
+    DB::connection('pgsql_admin')->table('billing_items')->where('code', 'feature.mail')->update(['is_coming_soon' => true]);
+
+    // support reads the same states
+    foreach ([$staff, prStaff('support')] as $user) {
+        $html = Livewire::actingAs($user)->test(Index::class)->html();
+        $row = fn (string $code): string => Str::before(Str::after($html, 'wire:key="ft-'.$code.'"'), '</tr>');
+
+        expect($row('feature.float'))->toContain('Nút liên hệ nổi', __('admin.pricing_ft_running'))->not->toContain(__('admin.pricing_soon'));
+        foreach (['feature.export', 'feature.mail'] as $code) {
+            expect($row($code))->toContain($names[$code], __('admin.pricing_soon'))->not->toContain(__('admin.pricing_ft_running'));
+        }
+        foreach (['feature.aistart', 'feature.prnew'] as $code) {
+            expect($row($code))->toContain($names[$code])->not->toContain(__('admin.pricing_ft_running'))->not->toContain(__('admin.pricing_soon'));
+        }
+        // a feature sold on its own keeps its switch
+        expect($row($c['feature']))->toContain('role="switch"')->not->toContain(__('admin.pricing_ft_running'));
+    }
+});
+
 it('keeps a table\'s hidden column names inside its own scroll frame, so a phone never scrolls the whole page', function (): void {
     $staff = prStaff();
     prCatalog($staff);
@@ -1087,7 +1146,8 @@ it('says in the board\'s words that a feature price saved alone is below a tier 
     Livewire::actingAs($staff)->test(Index::class)
         ->set('featPrice.'.Index::k($c['feature']), '30000')
         ->call('save')
-        ->assertSet('toast', __('admin.pricing_err_below_tier', ['from' => 2, 'tier' => Index::money(40000)]))
-        ->assertSet('toastTone', 'error');
+        ->assertSet('toast', __('admin.pricing_block_feats', ['n' => 1]))
+        ->assertSet('toastTone', 'error')
+        ->assertSee(__('admin.pricing_err_below_tier', ['from' => 2, 'tier' => Index::money(40000)]));
     expect(prPrices($c['feature']))->toBe([50000, 50000]);
 });

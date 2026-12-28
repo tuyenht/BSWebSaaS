@@ -17,11 +17,14 @@ enum TestEventOutcome: string
     /** No server check ran; the tool's tag is printed for a visitor who never consented. */
     case TagPrinted = 'tag_printed';
 
-    /**
-     * No server check ran; the tool's tag is written into the page but loads only once the visitor
-     * allows ads, and the website shows no consent notice yet to ask them.
-     */
+    /** No server check ran; the tool's tag is written into the page and loads once the visitor allows ads. */
     case WaitingConsent = 'waiting_consent';
+
+    /** No server check ran; the tag loads only for a visitor who allows ads, and the website switched asking off: it runs for nobody. */
+    case ConsentOff = 'consent_off';
+
+    /** No server check ran; the tag runs only on the website's own domain, and the website's main address is none. */
+    case NeedsOwnDomain = 'needs_own_domain';
 
     /** No server check ran, and the website does not print this tool's tag yet (not the member's doing). */
     case NotPrinted = 'not_printed';

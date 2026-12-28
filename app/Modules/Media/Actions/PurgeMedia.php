@@ -26,9 +26,8 @@ use Illuminate\Support\Facades\DB;
  * deleted only after the caller's transaction commits (MediaObserver, then PurgedObjects: one last
  * look and one delete for the whole batch): when anything fails first — the totals' row held past
  * SiteCounters::LOCK_WAIT, say — the rows go back into the Trash and their files are still there. The work runs in a savepoint of its own, so a failed statement really rolls
- * it back, with the deletes it queued, even when the caller goes on and commits: a web request turns
- * the error into an error page inside its tenant transaction, which then ends with a COMMIT that
- * PostgreSQL treats as a rollback, and Laravel would still run the queued deletes. Who may delete for
+ * it back, with the deletes it queued, even when the caller catches the error, goes on and commits (a
+ * request that ends in an error page is rolled back as a whole: Tenancy::enter). Who may delete for
  * good is the caller's question (the media.purge right).
  *
  * A file the website's profile names as a brand image is never deleted for good, whoever asks (the

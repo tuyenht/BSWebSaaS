@@ -850,7 +850,7 @@ it('draws the preview with the website’s own widget and shows an edit before i
     expect(fcsStored())->toBeNull();
 });
 
-it('hides the measuring switch, the “Kết nối” row and “Dịch bằng AI”, and keeps the stored measuring choice', function (): void {
+it('offers no “Dịch bằng AI”, and keeps the stored measuring choice', function (): void {
     $admin = fcsAdmin();
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'floating_contact', 'value' => [
         'enabled' => true, 'theme' => 'horizontal', 'layout' => 'combo', 'track' => false,
@@ -858,12 +858,9 @@ it('hides the measuring switch, the “Kết nối” row and “Dịch bằng A
     ]]));
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
-        $lw = Livewire::actingAs($admin)->test(FloatingContactSettings::class)
-            ->assertDontSee('Dịch bằng AI')->assertDontSee('Chi tiết kỹ thuật')
-            ->assertDontSee('đo lường')->assertDontSeeHtml('toggleTrack');
-        // The row's own label; the settings menu's «Tiếp thị & Kết nối» heading is not that row.
-        expect($lw->html())->not->toMatch('/>\s*Kết nối\s*</u');
-        $lw->call('save')->assertHasNoErrors();
+        Livewire::actingAs($admin)->test(FloatingContactSettings::class)
+            ->assertDontSee('Dịch bằng AI')
+            ->call('save')->assertHasNoErrors();
     });
     expect(fcsStored(1)['track'] ?? null)->toBeFalse();
 });
@@ -1005,7 +1002,9 @@ it('opens on a flat query budget, the taps read in one query', function (): void
         // +2: the settings menu's «Chưa cấu hình» dot reads the site's sender and codes in one query, and the
         // platform's sender when the site has none of its own (this site has none).
         // +1: the «Cập nhật lần cuối» line reads the setting's own save time and who saved it.
-        ->and($count)->toBeLessThanOrEqual(14);
+        // +1 each: the account menu's security reminder (one passkey lookup on this address), and the payment band
+        // under the top bar, which looks for the website's newest order of a plan
+        ->and($count)->toBeLessThanOrEqual(16);
 });
 
 it('says the bottom position is a phone position only while that position is chosen', function (): void {

@@ -7,7 +7,9 @@ use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaLibraryDirectory;
 use App\Modules\Admin\Support\MediaUsageLocator;
+use App\Modules\Admin\Support\PersonLines;
 use App\Modules\Admin\Support\UpgradeInvitation;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Actions\PurgeMedia;
@@ -21,6 +23,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Support\Bytes;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Carbon\CarbonImmutable;
@@ -77,7 +80,7 @@ final class Library extends Component
     /** @var list<string> */
     public array $uses = [];
 
-    /** @var list<string> «Người tạo»: the chosen uploaders' ulids */
+    /** @var list<string> «Người tạo»: the chosen lines (an uploader's ulid, PersonLines::GROUPS) */
     public array $by = [];
 
     /** «Thời gian» by upload day: a MediaLibraryDirectory::WHEN choice ('' = every time). */
@@ -134,6 +137,10 @@ final class Library extends Component
     public string $moveTo = '';
 
     public bool $askTrashOpen = false;
+
+    /** How many places of the website stop showing a picture when the files that will really move go. */
+    #[Locked]
+    public int $trashPlaces = 0;
 
     /** How many chosen files stay out of that Trash move (someone else's, in use, or a brand image): the question's wording. */
     #[Locked]
@@ -914,7 +921,7 @@ final class Library extends Component
         $n = Media::query()->whereIn('ulid', $this->targets())->update(['folder_id' => $target?->id]);
         $this->doneWithTargets();
         $this->cancelMove();
-        $this->say(__('media.lib.moved', ['n' => $n, 'folder' => $target !== null ? $target->name : __('media.lib.unfiled')]));
+        $this->say(__('media.lib.moved', ['n' => self::num($n), 'folder' => $target !== null ? $target->name : __('media.lib.unfiled')]));
     }
 
     /**
@@ -935,7 +942,11 @@ final class Library extends Component
 
         // only what this person may send: someone else's file (or one in use, for «own») stays
         // only the ones still out of the Trash go (and count): one by one, through TrashMedia
-        $rows = app(TrashMedia::class)->trash(app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->get());
+        $going = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->get();
+        // counted before the move, over the files that do move
+        $counts = app(MediaUsageLocator::class)->countsFor($going);
+        $rows = app(TrashMedia::class)->trash($going);
+        $places = (int) array_sum(array_intersect_key($counts, $rows->keyBy('id')->all()));
         // the open file went to the Trash: its drawer goes with it, and the chosen files stay chosen
         if ($this->single) {
             $this->closeDetail();
@@ -947,8 +958,17 @@ final class Library extends Component
         $this->trashKeptBrand = 0;
         $this->trashGo = 0;
         $this->trashGoUsed = false;
-        $this->say(__('media.lib.trashed', ['n' => $rows->count()]));
+        $this->trashPlaces = 0;
+        $this->say($places > 0
+            ? trans_choice('media.lib.trashed_places', $places, ['n' => self::num($rows->count()), 'places' => self::num($places)])
+            : __('media.lib.trashed', ['n' => self::num($rows->count())]));
         $this->undoTrash = Cast::strings($rows->pluck('ulid')->all()); // after say(): this toast's Hoàn tác
+    }
+
+    /** A count as the questions write it, so a notice repeats the number the person has just read. */
+    private static function num(int $n): string
+    {
+        return number_format($n, 0, ',', '.');
     }
 
     #[Renderless]
@@ -959,6 +979,7 @@ final class Library extends Component
         $this->trashKeptBrand = 0;
         $this->trashGo = 0;
         $this->trashGoUsed = false;
+        $this->trashPlaces = 0;
         $this->single = false;
     }
 
@@ -989,12 +1010,16 @@ final class Library extends Component
         $this->trashKept = $chosen - $mine;
         $this->trashKeptBrand = min($brand, $this->trashKept);
         $this->trashGo = $mine;
+        $this->trashPlaces = 0;
         if ($this->trashKept > 0) {
             // with «any» a file that goes may be in use elsewhere (with «own» it never is): the question warns
             if (MediaDeleteRights::any()) {
                 $going = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()));
                 app(MediaUsageLocator::class)->constrain($going, true);
                 $this->trashGoUsed = $going->exists();
+                if ($this->trashGoUsed) {
+                    $this->trashPlaces = $this->placesOfTargets();
+                }
             }
             $this->askTrashOpen = true;
 
@@ -1003,11 +1028,20 @@ final class Library extends Component
         $used = Media::query()->whereIn('ulid', $this->targets());
         app(MediaUsageLocator::class)->constrain($used, true);
         if ($used->exists()) {
+            $this->trashPlaces = $this->placesOfTargets();
             $this->askTrashOpen = true;
 
             return;
         }
         $this->confirmTrash();
+    }
+
+    /** Places of the website that use the files which would move now, counted in one statement for all of them. */
+    private function placesOfTargets(): int
+    {
+        $going = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->get(['id']);
+
+        return (int) array_sum(app(MediaUsageLocator::class)->countsFor($going));
     }
 
     /** "Hoàn tác" on the toast after a move to Trash. */
@@ -1017,7 +1051,7 @@ final class Library extends Component
 
         $n = app(TrashMedia::class)->restore(MediaDeleteRights::restorable(Media::onlyTrashed()->whereIn('ulid', $this->undoTrash))->get())->count();
         $this->undoTrash = [];
-        $this->say(__('media.lib.restored', ['n' => $n]));
+        $this->say(__('media.lib.restored', ['n' => self::num($n)]));
     }
 
     public function restorePicked(): void
@@ -1027,7 +1061,7 @@ final class Library extends Component
         // with media.delete.own only what this person put in the Trash comes back out
         $n = app(TrashMedia::class)->restore(MediaDeleteRights::restorable(Media::onlyTrashed()->whereIn('ulid', $this->picked))->get())->count();
         $this->picked = [];
-        $this->say(__('media.lib.restored', ['n' => $n]));
+        $this->say(__('media.lib.restored', ['n' => self::num($n)]));
     }
 
     /**
@@ -1058,7 +1092,7 @@ final class Library extends Component
             $brand = (clone $query)->whereIn('id', BrandMediaIds::query())->count();
             if ($brand > 0) {
                 $this->cancelPurge();
-                $this->say(__('media.lib.purge_kept_brand', ['n' => $brand]), 'error');
+                $this->say(__('media.lib.purge_kept_brand', ['n' => self::num($brand)]), 'error');
 
                 return;
             }
@@ -1102,8 +1136,8 @@ final class Library extends Component
             $this->picked = [];
         }
         $this->cancelPurge();
-        $said = __('media.lib.purged', ['n' => $done['files'], 'size' => Bytes::size($done['bytes'])]);
-        $this->say($brand > 0 ? $said.' '.__('media.lib.purge_kept_brand', ['n' => $brand]) : $said);
+        $said = __('media.lib.purged', ['n' => self::num($done['files']), 'size' => Bytes::size($done['bytes'])]);
+        $this->say($brand > 0 ? $said.' '.__('media.lib.purge_kept_brand', ['n' => self::num($brand)]) : $said);
     }
 
     /*
@@ -1186,7 +1220,7 @@ final class Library extends Component
 
             return;
         }
-        $this->reset('pickerUrlInput', 'pickerUrlPreview', 'pickerUrlSaveCopy');
+        $this->reset('pickerUrlInput', 'pickerUrlPreview');
         $this->pickerSource = null; // back to the sources, ready for the next file
         $this->onPickerMediaUploaded();
         $this->say(__('media.upload_success'));
@@ -1274,13 +1308,14 @@ final class Library extends Component
                 // else the chosen ones alone, for their names; ulid only to the page
                 $uploaderIds = array_keys($counts['uploaders']);
                 if ($this->tally && count($uploaderIds) >= 2) {
-                    $people = User::query()->whereIn('id', $uploaderIds)->get(['id', 'ulid', 'name']);
+                    $people = SitePersonName::people(app(CurrentSite::class)->id())->addSelect('users.ulid')->whereIn('users.id', $uploaderIds)->get();
                 } elseif ($this->by !== []) {
-                    $people = $directory->uploadersAmong($this->by);
+                    $people = $directory->uploadersAmong($this->by, $this->mine(), $trash);
                 }
                 // a ulid of nobody who uploaded here filters nothing, so it neither stays chosen nor counts on «Lọc»
-                $known = $people->pluck('ulid')->map(fn (mixed $u): string => Cast::string($u))->all();
-                $this->by = array_values(array_filter($this->by, fn (string $u): bool => in_array($u, $known, true)));
+                $standings = MediaLibraryDirectory::standings($people);
+                $this->by = array_values(array_filter(PersonLines::settle($this->by, $standings, $this->mine()),
+                    fn (string $line): bool => in_array($line, PersonLines::GROUPS, true) || array_key_exists($line, $standings)));
                 $filters = $this->filters($current, $folders, $trash, $people);
                 $visible = function (Builder $query) use ($trash): Builder {
                     return $trash ? MediaDeleteRights::visibleTrash($query) : $query;
@@ -1370,7 +1405,7 @@ final class Library extends Component
             'canDelete' => $canDelete,
             'storage' => $storage,
             'upsell' => $upsell,
-            'supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address')),
+            'supportMail' => app(PlatformBrand::class)->supportEmail(),
             'canDeleteAny' => $canDeleteAny,
             // «own», with files chosen: how many of them the Trash button / Khôi phục acts on
             'mineN' => $mineN,
@@ -1399,10 +1434,10 @@ final class Library extends Component
 
     /**
      * The «Dung lượng đã dùng» card from the library's totals (board 12): the level — `full` once the
-     * ceiling is reached, `warn` from 80 %, else `ok` — the bar's percent (at most 100) and the texts in
-     * megabytes to a tenth. As on the board, the level comes from the used figure the card shows (to a
-     * tenth of a megabyte), and the percent is rounded down from it, so the bar never reads 80 while
-     * the card is still `ok`, nor 100 before it says the room is used up. `full` (nothing more can be
+     * ceiling is reached, `warn` from 80 %, else `ok` — the bar's percent (at most 100) and the sizes in
+     * words (MediaStorage::figures(), which "Tổng quan" reads too). The level comes from the used
+     * figure to a tenth of a megabyte, and the percent is rounded down from it, so the bar never reads
+     * 80 while the card is still `ok`, nor 100 before it says the room is used up. `full` (nothing more can be
      * uploaded) only while the storage switch refuses uploads: with it off a website above its plan is
      * told so on the `warn` card, never «chưa tải thêm được», which would not be true.
      *
@@ -1411,22 +1446,17 @@ final class Library extends Component
      */
     public static function storageMeter(array $usage, bool $enforcing): array
     {
-        $used = max(0, $usage['used']);
-        $limit = max(0, $usage['limit']);
-        $share = MediaStorage::share($used, $limit);
-        $over = $share['over'];
-        $level = $over && $enforcing ? 'full' : ($share['warn'] ? 'warn' : 'ok');
-        $limitText = Bytes::megabytes($limit, 0);
-        $left = Bytes::megabytes(max(0, $limit - $used));
+        $room = MediaStorage::figures($usage['used'], $usage['limit']);
+        $level = $room['over'] && $enforcing ? 'full' : ($room['warn'] ? 'warn' : 'ok');
 
         return [
             'level' => $level,
-            'pct' => $share['pct'],
-            'used' => Bytes::megabytes($used),
-            'limit' => $limitText,
-            'status' => $over ? __('media.lib.st_used_all', ['limit' => $limitText])
-                : __($level === 'warn' ? 'media.lib.st_warn' : 'media.lib.st_left', ['left' => $left]),
-            'trash' => Bytes::megabytes(max(0, $usage['trash'])),
+            'pct' => $room['pct'],
+            'used' => $room['used'],
+            'limit' => $room['limit'],
+            'status' => $room['over'] ? __('media.lib.st_used_all', ['limit' => $room['limit']])
+                : __($level === 'warn' ? 'media.lib.st_warn' : 'media.lib.st_left', ['left' => $room['left'], 'mark' => MediaStorage::markReached($usage['used'], $usage['limit'])]),
+            'trash' => Bytes::ofPlan(max(0, $usage['trash']), max(0, $usage['limit'])),
         ];
     }
 
@@ -1672,8 +1702,8 @@ final class Library extends Component
         }
         $this->say(match (true) {
             $later => __('media.lib.folder_deleting', ['name' => $name]),
-            $files === null => __('media.lib.folder_deleted_no_undo', ['name' => $name, 'n' => number_format($live, 0, ',', '.')]),
-            $live > 0 => __('media.lib.folder_deleted_n', ['name' => $name, 'n' => number_format($live, 0, ',', '.')]),
+            $files === null => __('media.lib.folder_deleted_no_undo', ['name' => $name, 'n' => self::num($live)]),
+            $live > 0 => __('media.lib.folder_deleted_n', ['name' => $name, 'n' => self::num($live)]),
             default => __('media.lib.folder_deleted', ['name' => $name]),
         });
         $this->undoFolder = $token; // after say(): this toast's Hoàn tác
@@ -1711,7 +1741,8 @@ final class Library extends Component
     /**
      * The «Người tạo» options (board 12): the site's uploaders, the member first as «Của tôi (…)», the
      * others by name; each with how many files match with every other condition on, while the filters
-     * are open ($counts null: no count, the options are then only the chosen people, for their names).
+     * are open ($counts null: no count, the options are then only the chosen lines, for their names). The
+     * platform's staff are one line, and so is everybody who left (PersonLines).
      *
      * @param  Collection<int, User>  $people
      * @param  array<int, int>|null  $counts
@@ -1719,18 +1750,30 @@ final class Library extends Component
      */
     private function uploaderOptions(Collection $people, ?array $counts): array
     {
-        $me = Auth::id();
-        $sorted = $people->sort(fn (User $a, User $b): int => [$a->id !== $me, mb_strtolower((string) $a->name), (string) $a->ulid]
-            <=> [$b->id !== $me, mb_strtolower((string) $b->name), (string) $b->ulid]);
+        $me = $this->mine();
+        $rows = [];
+        foreach ($people as $person) {
+            $rows[] = ['ulid' => (string) $person->ulid, 'standing' => $person->getAttribute(SitePersonName::STANDING),
+                'name' => (string) SitePersonName::orLeft($person), 'count' => $counts[$person->id] ?? 0];
+        }
         $out = [];
-        foreach ($sorted as $person) {
+        foreach (PersonLines::fold($rows, $me, $this->by) as $line) {
+            if ($counts === null && ! in_array($line['value'], $this->by, true)) {
+                continue;
+            }
             $out[] = [
-                'value' => (string) $person->ulid,
-                'label' => $person->id === $me ? Cast::string(__('entries.f_mine', ['name' => $person->name])) : (string) $person->name,
-            ] + ($counts === null ? [] : ['count' => $counts[$person->id] ?? 0]);
+                'value' => $line['value'],
+                'label' => $line['value'] === $me ? Cast::string(__('entries.f_mine', ['name' => Auth::user()?->name])) : $line['name'],
+            ] + ($counts === null ? [] : ['count' => $line['count']]);
         }
 
         return $out;
+    }
+
+    /** The reader's own ulid: their line of «Người tạo». */
+    private function mine(): string
+    {
+        return (string) Auth::user()?->ulid;
     }
 
     /**
@@ -1741,6 +1784,12 @@ final class Library extends Component
     private function filters(?MediaFolder $current, Collection $folders, bool $trash, Collection $people): array
     {
         [$since, $until] = MediaLibraryDirectory::window($this->when, $this->from, $this->to);
+        $by = [];
+        foreach ($people as $person) {
+            if (PersonLines::covers($this->by, (string) $person->ulid, $person->getAttribute(SitePersonName::STANDING))) {
+                $by[] = Cast::int($person->id);
+            }
+        }
 
         return [
             // a folder shows its sub-folders' files too
@@ -1751,7 +1800,8 @@ final class Library extends Component
             'kinds' => $this->kinds,
             'formats' => $this->formats,
             'uses' => $trash ? [] : $this->uses,
-            'by' => array_values(array_map(fn (mixed $id): int => Cast::int($id), $people->whereIn('ulid', $this->by)->pluck('id')->all())),
+            // a chosen group with nobody in it here matches no file (0 is nobody's id), not every file
+            'by' => $by === [] && $this->by !== [] ? [0] : $by,
             'since' => $since,
             'until' => $until,
         ];
@@ -1763,7 +1813,7 @@ final class Library extends Component
         $this->kinds = array_values(array_intersect(array_filter($this->kinds, 'is_string'), MediaLibraryDirectory::KINDS));
         $this->formats = array_values(array_intersect(array_filter($this->formats, 'is_string'), array_keys(MediaLibraryDirectory::FORMATS)));
         $this->uses = array_values(array_intersect(array_filter($this->uses, 'is_string'), MediaLibraryDirectory::USES));
-        $this->by = array_values(array_unique(array_filter(Cast::strings($this->by), fn (string $u): bool => self::ulidOr($u) !== '')));
+        $this->by = array_values(array_unique(array_filter(Cast::strings($this->by), fn (string $u): bool => in_array($u, PersonLines::GROUPS, true) || self::ulidOr($u) !== '')));
         $this->from = self::dayOr($this->from);
         $this->to = self::dayOr($this->to);
         if (! in_array($this->when, MediaLibraryDirectory::WHEN, true)) {

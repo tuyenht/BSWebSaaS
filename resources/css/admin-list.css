@@ -14,13 +14,12 @@
  */
 @layer components {
     .list-rows {
-        /* The size of a small target in the table's name cell (✎, language chips): 24 with a mouse
-           at the default text size, 44 from the next size up and on touch. */
+        /* The target size of the name cell's small controls (name, ✎, path, language chips): 24 with a
+           mouse at the default text size, 44 from the next size up and on touch. It is never a layout
+           height: each control is drawn as tall as its own text and a transparent ::after takes the
+           rest from the free room around it, so the lines of a row stand close. */
         --list-qe-s: var(--spacing-tap-cell);
-        /* The name link and the path button: 44 below 900 at every pointer, as in the design; the
-           table (from 900) takes --list-qe-s. */
-        --list-tap: var(--spacing-hit);
-        /* One line of the name, so its box can centre the first line in the target height. */
+        /* One line of the name. */
         --list-nlh: calc(var(--text-body) * 1.45);
         container: list / inline-size;
         min-width: 0;
@@ -38,6 +37,14 @@
     }
 
     .list-r {
+        /* A card and a one-record line start with 44 controls: the name's first line stands level with
+           them. A table row centres its cells instead (0). */
+        --list-name-top: calc((var(--spacing-hit) - var(--list-nlh)) / 2);
+        /* The free room under the last line that a hit area may take. */
+        --list-air: 0.5rem;
+        /* The room above that frame: a card adds only what the frame leaves, so a name of two lines
+           starts no lower than a name of one. */
+        --list-over: max(0px, 0.5rem - var(--list-name-top));
         box-sizing: border-box;
         min-width: 0;
         border-bottom: 1px solid var(--color-border);
@@ -259,15 +266,13 @@
         padding-inline: 0.75rem;
     }
 
-    /* Name: a link to the editor, wrapping, never clipped; the ✎ quick-edit button beside it. The
-       link's box is at least the target height (--list-tap), its first line centred in that height
-       however many lines follow, so the row check lines up with the first line at every size. */
+    /* Name: a link to the editor, wrapping, never clipped; the ✎ quick-edit button beside it. */
     .list-tl {
         display: flex;
         flex-wrap: nowrap;
         align-items: flex-start;
         min-width: 0;
-        min-height: var(--list-tap);
+        padding-top: var(--list-name-top);
     }
 
     /* A long name wraps inside its own box, so the ✎ stays beside its first line and never drops
@@ -281,13 +286,24 @@
         flex: none;
     }
 
-    /* The text sits centred in a box at least one target tall; a wrapped title grows by its lines only,
-       not by the target's spare height (the slot is plain text, so it stays one flex item). */
+    /* A picture and the text beside it: level at the top on a card, centred on each other in the table. */
+    .list-pw {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.75rem;
+    }
+
+    /* A person's initials, level with the name's first line on a card. */
+    .list-av {
+        margin-top: 0.375rem;
+    }
+
+    /* The box is the text's own lines (the slot is plain text, so it stays one flex item). */
     .list-name {
+        position: relative;
         box-sizing: border-box;
         display: flex;
         align-items: center;
-        min-height: var(--list-tap);
         font-size: var(--text-body);
         font-weight: 600;
         line-height: var(--list-nlh);
@@ -295,15 +311,40 @@
         overflow-wrap: anywhere;
     }
 
-    /* The path button: as tall as the name's target, the text centred; nothing reaches past its box. */
-    .list-path {
+    /* The hit areas of the name and the ✎: the room above comes first, the rest reaches down. The meta
+       line under them is drawn over it (z-index), so a path button or a chip there always wins. */
+    :is(a, button).list-name::after,
+    .list-qe::after {
+        --list-out: max(0px, calc(var(--list-qe-s) - 100%));
+        --list-up: min(var(--list-out), var(--list-over) + var(--list-name-top));
+        content: '';
+        position: absolute;
+        inset: calc(-1 * var(--list-up)) min(0px, calc(100% - 1.5rem)) calc(-1 * min(var(--list-down, var(--list-air)), var(--list-out) - var(--list-up))) 0;
+    }
+
+    /* a path button, a chip or a switch stands right under the name: that gap is theirs */
+    .list-c-main:has(.list-meta, [data-sw='name']):not(:has(.list-desc)) {
+        --list-down: 0px;
+    }
+
+    /* The path button and the copy button beside it, drawn as their text: the hit area takes the gap to
+       the line above, then the room below; what is drawn there (chips, the next line) stands over it. */
+    .list-path,
+    .list-cpy {
+        position: relative;
         display: inline-flex;
         align-items: center;
         box-sizing: border-box;
-        min-height: var(--list-tap);
-        margin-block: 0.25rem;
         border-radius: 0.25rem;
         text-align: left;
+    }
+
+    .list-path::after,
+    .list-cpy::after {
+        --list-out: max(0px, calc(var(--list-qe-s) - 100%));
+        content: '';
+        position: absolute;
+        inset: calc(-1 * min(0.25rem, var(--list-out))) min(0px, calc(100% - 1.5rem)) calc(-1 * clamp(0px, var(--list-out) - 0.25rem, var(--list-air))) 0;
     }
 
     /* A sub-page in the page tree: indented 32 a level (20 below 600, the card), with no mark of its own; from a
@@ -318,7 +359,7 @@
 
     .list-r:has(> .list-g-tree) {
         --list-line: color-mix(in srgb, var(--color-border-input) 60%, var(--color-surface));
-        --list-gy: calc(clamp(0.625rem, 2.5cqw, 0.75rem) + var(--list-tap) / 2);
+        --list-gy: calc(clamp(0.625rem, 2.5cqw, 0.75rem) + var(--spacing-hit) / 2);
         position: relative;
     }
 
@@ -382,7 +423,12 @@
 
     @container list (width >= 56.25rem) {
         .list-r:has(> .list-g-tree) {
-            --list-gy: calc(0.3125rem + var(--spacing-hit) / 2);
+            --list-gy: calc(var(--list-air) + var(--list-nlh) / 2);
+        }
+
+        /* the lines meet the name's first line at a fixed height, so a page's name cell starts at the top */
+        .list-r:has(> .list-g-tree) > .list-c-main {
+            align-self: start;
         }
     }
 
@@ -462,6 +508,8 @@
         align-items: center;
         justify-content: center;
         width: 1.5rem;
+        height: 1.5rem;
+        margin-block: calc((var(--list-nlh) - 1.5rem) / 2);
         align-self: center;
         color: var(--color-text-muted);
         cursor: grab;
@@ -519,16 +567,16 @@
         text-underline-offset: 3px;
     }
 
-    /* The ✎ is a small target in the name cell: 24 with a mouse at the default text size, 44 from
-       the next size up and on touch (one shared size, --spacing-tap-cell). It shows in the table
-       only (from 900); below that, as in the design, "Sửa nhanh tiêu đề" stays in the row's ⋮ menu,
-       so no touch-size hit box reaches over the detail line under the name. */
+    /* The ✎ is as tall as one line of the name, so it never reaches over the line below; its hit area
+       is --list-qe-s, reaching up and to the right. It shows in the table only (from 900); below that, as in the
+       design, "Sửa nhanh tiêu đề" stays in the row's ⋮ menu. */
     .list-qe {
+        position: relative;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: var(--list-qe-s);
-        height: var(--list-qe-s);
+        width: max(1.5rem, var(--list-nlh));
+        height: var(--list-nlh);
         margin-inline-start: 0.5rem;
         padding: 0;
         border: 0;
@@ -544,9 +592,43 @@
         color: var(--color-primary-text);
     }
 
+    .list-qe::after {
+        left: calc(-1 * min(0.25rem, max(0px, var(--list-qe-s) - 100%)));
+        right: calc(-1 * max(0px, var(--list-qe-s) - 100% - 0.25rem));
+    }
+
     .list-qe-i {
         width: calc(1rem + var(--user-text-boost));
         height: calc(1rem + var(--user-text-boost));
+    }
+
+    /* The «Trang chủ» chip of the website's Home page (board 05): text and icon, never colour alone. In the
+       title row it sits after the name, its middle level with the name's first line; below 600 it is
+       hidden there and its copy leads the card's detail line (data-for="home", hidden from 600 up). */
+    .list-home {
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 1px 0.5rem;
+        border: 1px solid var(--color-primary-text);
+        border-radius: 0.75rem;
+        background: color-mix(in srgb, var(--color-primary-text) 8%, var(--color-surface));
+        color: var(--color-primary-text);
+        font-size: var(--text-caption);
+        font-weight: 600;
+        line-height: 1.5;
+        white-space: nowrap;
+    }
+
+    .list-tl > .list-home {
+        flex: none;
+        margin-inline-start: 0.5rem;
+        margin-block: calc((var(--list-nlh) - var(--text-caption) * 1.5 - 4px) / 2);
+    }
+
+    .list-m[data-for='home'] {
+        display: none;
     }
 
     /* The title field that replaces the name while it is being edited. */
@@ -580,7 +662,7 @@
         flex-wrap: wrap;
         align-items: center;
         column-gap: calc(var(--list-dw) + 2 * var(--list-dg));
-        row-gap: 0.125rem;
+        row-gap: 0.25rem;
         margin-top: 0.25rem;
         clip-path: inset(-100vh -100vw -100vh calc(-1 * var(--list-dg)));
         font-size: var(--text-small);
@@ -595,11 +677,14 @@
     }
 
     .list-m::before {
+        /* out of the flow, so a long path that needs the whole line does not wrap under an empty one */
         content: '·';
-        display: inline-block;
+        position: absolute;
+        inset-block: 0;
+        left: calc(-1 * (var(--list-dw) + var(--list-dg)));
+        display: grid;
+        place-items: center;
         width: var(--list-dw);
-        margin-inline: calc(-1 * (var(--list-dw) + var(--list-dg))) var(--list-dg);
-        text-align: center;
         pointer-events: none;
     }
 
@@ -611,15 +696,27 @@
         display: none;
     }
 
+    /* Views: an eye and the number; the words are its tooltip and what a screen reader says. */
+    .list-vw {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 0.25rem;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .list-vw svg {
+        align-self: center;
+    }
+
     /* Language versions (list.langs): the "Chưa dịch" note, then a chip per locale. A chip is drawn
        small (1px box, radius 4); its hit area is --list-qe-s (24 with a mouse at the default text
-       size, 44 on touch) through a transparent ::after, so neither the chip nor the line grows. The
-       hit area reaches at most --list-lc-up above the chip and the rest below. The chips' group,
-       like the path button, keeps 0.25rem above and below, so with the meta line's own gap a chip's
-       area stays 8px clear of the name and of a path button on the line above. Its popover and
-       menu hang from the meta line. */
+       size, up to 44 on touch) through a transparent ::after, so neither the chip nor the line grows.
+       It reaches --list-lc-up above the chip (the group's own margin, so a path button on the line
+       above keeps its 24) and takes the free room below, up to --list-air; the chips of a second line
+       stand over it. Its popover and menu hang from the meta line. */
     .list-m[data-for='langs'] {
-        --list-lc-up: 0.25rem;
+        --list-lc-up: 0.125rem;
         position: static;
     }
 
@@ -634,8 +731,9 @@
         vertical-align: middle;
     }
 
-    .list-lcg {
-        margin-block: 0.25rem;
+    .list-lcg,
+    .list-lsw {
+        margin-top: var(--list-lc-up, 0.125rem);
     }
 
     /* Too wide for its line, the group wraps inside itself beside its dot, so the dot never stands
@@ -643,6 +741,12 @@
     .list-m[data-for='langs'] {
         display: flex;
         align-items: center;
+    }
+
+    /* this item is not a positioned box (its popover hangs from the line), so its dot stays in the flow */
+    .list-m[data-for='langs']::before {
+        position: static;
+        margin-inline: calc(-1 * (var(--list-dw) + var(--list-dg))) var(--list-dg);
     }
 
     /* On touch the 44 hit areas of neighbouring chips do not overlap: a chip is at least its hit
@@ -690,8 +794,8 @@
         content: '';
         position: absolute;
         inset-inline: min(0px, calc((100% - var(--list-qe-s)) / 2));
-        top: calc(-1 * min(var(--list-lc-up), var(--list-lc-out) / 2));
-        bottom: calc(-1 * (var(--list-lc-out) - min(var(--list-lc-up), var(--list-lc-out) / 2)));
+        top: calc(-1 * min(var(--list-lc-up), var(--list-lc-out)));
+        bottom: calc(-1 * clamp(0px, var(--list-lc-out) - var(--list-lc-up), var(--list-air)));
     }
 
     .list-lc {
@@ -869,6 +973,16 @@
         gap: 0.25rem;
         font-size: var(--text-caption);
         color: var(--color-text-muted);
+    }
+
+    /* Why a scheduled post did not go up: the whole sentence, wrapped, its icon on the first line. */
+    .list-held {
+        align-items: flex-start;
+        overflow-wrap: anywhere;
+    }
+
+    .list-held > svg {
+        margin-top: 0.125rem;
     }
 
     /* A row outside the member's limits: the lock and the reason under the status, in the warning ink
@@ -1168,27 +1282,111 @@
         flex-shrink: 0;
     }
 
-    /* From a 900 screen the filters are one button per section (<x-bs-admin::filter-panel>), but with the side menu
-       open the list stays below 900 up to a ~1200 screen, and one line cannot hold them. As board 05 draws it there:
-       the filter buttons go first on their own line(s), wrapping (K42: «xuống hàng gọn, không cuộn ngang»), then
-       «Chọn tất cả» at the start and Sắp xếp at the end of the next line, 12px between lines. The host lets the filter
-       group shrink and wrap (min-[900px]:flex-wrap). */
+    /* The filter buttons of the one-row toolbar (<x-bs-admin::filter-panel>, measured by resources/js/admin-list-tools.js):
+       a button with no room left carries data-ov and the one button then stands beside them as «Lọc thêm» (data-fmore).
+       !important: the buttons' own show / hide utilities sit in a later layer and would win. */
+    .list-filters > [data-ov] {
+        display: none !important;
+    }
+
+    .list-filters[data-fmore='1'] > [data-lf-one] {
+        display: block !important;
+    }
+
+    .list-filters[data-fmore='1'] [data-lf-t='one'],
+    .list-filters:not([data-fmore='1']) [data-lf-t='more'] {
+        display: none;
+    }
+
+    /* «Lọc thêm» keeps the room of the count a first choice puts on it (the badge's own width and the gap before it), so
+       choosing never widens it under the member's hand. A count that shows steps back into that room; the one of the
+       other width is not displayed and takes nothing. */
+    .list-filters[data-fmore='1'] [data-lf] [data-lf-t='more'] {
+        margin-inline-end: 1.625rem;
+    }
+
+    .list-filters[data-fmore='1'] [data-lf] [data-lf-n] {
+        margin-inline-start: -1.625rem;
+    }
+
+    /* icons only: the label is gone and its room with it, so the count stays beside the icon */
+    .list-tools-row:is([data-fit='2'], [data-fit='3']) .list-filters[data-fmore='1'] [data-lf] [data-lf-n] {
+        margin-inline-start: 0;
+    }
+
+    /* The filters take the room left on the line and ask for none of their own, but for «Lọc thêm» when it shows
+       (--list-more-w, set by the script); a tools row around them is never narrower than what it must hold. */
+    .list-filters[data-fmore='1'] {
+        width: 0;
+        min-width: var(--list-more-w, 0) !important;
+    }
+
+    /* Beside Sắp xếp / Cột in a tools row, «Lọc thêm» stands next to them, at the end of the filters' room. */
+    .list-tools-row > .list-filters > [data-lf-one] {
+        margin-inline-start: auto;
+    }
+
+    /* From a 900 screen the toolbar of a list is one line: [search, 260 down to 180] [the filters, in the room left]
+       [its other buttons, at the end]. !important: as above, over the hosts' phone layout utilities. */
     @media (min-width: 900px) {
-        @container lt (width < 56.25rem) {
-            .list-tools-row {
-                flex-wrap: wrap;
-                row-gap: 0.75rem;
+        .list-filters[data-row-from='screen'] {
+            flex: 1 1 0 !important;
+            flex-wrap: nowrap !important;
+            min-width: 0;
+            margin-inline-start: 0 !important;
+        }
+
+        :not(.list-tools-row):has(> .list-filters[data-row-from='screen']) {
+            flex-wrap: nowrap !important;
+        }
+
+        :not(.list-tools-row):has(> .list-filters[data-row-from='screen']) > :first-child:not(.list-filters) {
+            flex: 0 1 16.25rem !important;
+            min-width: 11.25rem;
+        }
+
+        /* The leads list (board 16) the same, until it is the narrow column beside the lead being read. */
+        @container kl (width < 58.75rem) {
+            .list-filters[data-row-from='split'] {
+                flex: 1 1 0 !important;
+                flex-wrap: nowrap !important;
             }
 
-            .list-tools-row > .list-filters {
-                order: -1;
-                flex-basis: 100%;
+            :has(> .list-filters[data-row-from='split']) {
+                flex-wrap: nowrap !important;
             }
 
-            /* Sắp xếp (next after the filters in the source) goes to the line's end, with or without «Chọn tất cả» */
-            .list-tools-row > .list-filters + * {
-                margin-inline-start: auto;
+            :has(> .list-filters[data-row-from='split']) > :first-child {
+                flex: 0 1 16.25rem !important;
+                min-width: 11.25rem;
             }
+        }
+    }
+
+    /* A filter panel scrolls with a thin 8px bar and no arrows; the bar takes room only while there is something to scroll. */
+    .list-pop-scroll::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+    }
+
+    .list-pop-scroll::-webkit-scrollbar-thumb {
+        border-radius: 8px;
+        background: color-mix(in srgb, var(--color-text-muted) 45%, transparent);
+    }
+
+    .list-pop-scroll::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    .list-pop-scroll::-webkit-scrollbar-button {
+        display: none;
+        height: 0;
+    }
+
+    @supports not selector(::-webkit-scrollbar) {
+        .list-pop-scroll {
+            scrollbar-width: thin;
+            scrollbar-color: color-mix(in srgb, var(--color-text-muted) 45%, transparent) transparent;
         }
     }
 
@@ -1217,6 +1415,11 @@
             align-items: flex-start;
             gap: 0.5rem;
             padding: clamp(0.625rem, 2.5cqw, 0.75rem) 0.75rem;
+            padding-top: var(--list-over);
+        }
+
+        .list-pw > :first-child:not(:last-child, .list-av) {
+            margin-top: 0.625rem;
         }
 
         /* The 18px box starts at the card's inner edge; its 44 frame keeps the 8px gap to the name.
@@ -1225,6 +1428,16 @@
             display: flex;
             flex: 0 0 var(--spacing-hit);
             margin: 0 0 0 calc((1.125rem - var(--spacing-hit)) / 2);
+        }
+
+        /* The «Trang chủ» chip leaves the title row and leads the detail line. */
+        .list-tl > .list-home {
+            display: none;
+        }
+
+        .list-m[data-for='home'] {
+            display: block;
+            order: -2;
         }
 
         /* One detail line: author · date · views. */
@@ -1296,16 +1509,6 @@
         .list-qe {
             display: none;
         }
-
-        /* The chips' line is as tall as their hit area, which sits evenly around them, so a chip's
-           area never reaches past its line onto a path button or a name. */
-        .list-m[data-for='langs'] {
-            --list-lc-up: var(--list-qe-s);
-        }
-
-        .list-lcg {
-            min-height: var(--list-qe-s);
-        }
     }
 
     /* ── 600–899: one record per line ─────────────────────────────────────────────────────── */
@@ -1318,6 +1521,16 @@
             row-gap: 0.5rem;
             align-items: start;
             padding: clamp(0.625rem, 2.5cqw, 0.75rem) 0.75rem;
+        }
+
+        /* The status column is as wide as its content here: a whole sentence in it would leave the name no room,
+           so it stands in the line under the name, as on a card. */
+        .list-held {
+            display: none;
+        }
+
+        .list-m[data-for='when'][data-held] {
+            display: inline;
         }
 
         .list-c-chk {
@@ -1353,22 +1566,22 @@
         }
 
         /* The status column grows to its widest pill ("Đã gỡ khỏi website" on one line), never below
-           10.75rem; the date line under a pill wraps inside it and never widens it. */
+           9.5rem ("Sửa hôm nay, 18:04" and the header on one line); the date line under a pill wraps inside
+           it and never widens it. */
         .list-g {
             display: grid;
-            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [st] minmax(10.75rem, max-content) [act] auto [end];
+            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [st] minmax(9.5rem, max-content) [act] auto [end];
         }
 
         .list-r {
             display: grid;
             grid-column: chk / end;
             grid-template-columns: subgrid;
-            align-items: start;
+            align-items: center;
             min-height: calc(var(--spacing-hit) + 0.625rem);
         }
 
         .list-hd {
-            align-items: center;
             min-height: 0;
             padding-bottom: 0.625rem;
         }
@@ -1391,12 +1604,24 @@
             grid-column: main;
         }
 
+        .list-r:not(.list-hd) > .list-c-main {
+            padding-block: var(--list-air);
+        }
+
         .list-c-st {
             grid-column: st;
         }
 
+        .list-stw {
+            min-height: 0;
+        }
+
         .list-st-meta {
             contain: inline-size;
+        }
+
+        .list-pw {
+            align-items: center;
         }
 
         .list-c-au {
@@ -1417,25 +1642,10 @@
             grid-column: chk / end;
         }
 
-        /* The name cell's small targets (name, ✎, path, chips) take --list-qe-s: 24 with a mouse at
-           the default text size, 8px apart; 44 from the next size up and on touch. The title line
-           drops by half of what the name is short of 44, so its first line stays level with the
-           row's 44 controls; under it the meta line keeps 0.375rem, plus the 0.25rem of a path
-           button or chips' group, and the chips reach at most 0.125rem up: 8px clear of the name. */
+        /* Every cell is centred on the row; the name cell's lines read top to bottom, 0.625rem inside. */
         .list-r {
-            --list-tap: var(--list-qe-s);
-        }
-
-        .list-tl {
-            padding-top: calc((var(--spacing-hit) - var(--list-tap)) / 2);
-        }
-
-        .list-meta {
-            margin-top: 0.375rem;
-        }
-
-        .list-m[data-for='langs'] {
-            --list-lc-up: 0.125rem;
+            --list-name-top: 0px;
+            --list-air: 0.625rem;
         }
 
         .list-acts {
@@ -1448,7 +1658,7 @@
        shared minimum, resources/js/admin-list-fold.js). While it is a column, the name leaves the meta line. */
     @container list (width >= 56.25rem) {
         .list-rows:not([data-hide~='au']):not([data-fold~='au']) .list-g {
-            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [st] minmax(10.75rem, max-content) [au] 8.75rem [act] auto [end];
+            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [st] minmax(9.5rem, max-content) [au] fit-content(8.75rem) [act] auto [end];
         }
 
         .list-rows:not([data-hide~='au']):not([data-fold~='au']) .list-c-au {
@@ -1531,6 +1741,7 @@
 
     /* The sub line under the name (owner · email) shows from 768; the card line below 600 only. */
     .list-sub {
+        position: relative;
         display: none;
         margin-top: 0.125rem;
         font-size: var(--text-small);
@@ -1558,8 +1769,8 @@
         flex-wrap: wrap;
         align-items: center;
         column-gap: calc(var(--list-dw) + 2 * var(--list-dg));
-        row-gap: 0;
-        margin-top: 0.125rem;
+        row-gap: 0.125rem;
+        padding-top: 0.125rem;
         clip-path: inset(-100vh -100vw -100vh calc(-1 * var(--list-dg)));
         font-size: var(--text-small);
         line-height: 1.4;
@@ -1599,7 +1810,7 @@
             display: grid;
             grid-template-columns: minmax(0, 1fr) var(--spacing-hit);
             column-gap: 0.5rem;
-            padding: 0.5rem 0.75rem;
+            padding: var(--list-over) 0.75rem 0.5rem;
         }
 
         .list-rows[data-kind='facts'] .list-c-st,
@@ -1611,7 +1822,7 @@
             grid-column: 1 / -1;
         }
 
-        /* The name is the shared hit-sized box (.list-name), so the menu beside it lines up from the top. */
+        /* The menu lines up with the name from the top. */
         .list-rows[data-kind='facts'] .list-c-act {
             align-self: start;
             justify-content: center;
@@ -1640,10 +1851,20 @@
 
     @container list (width >= 48rem) {
         .list-rows[data-kind='facts'] .list-r {
+            --list-name-top: 0px;
+            --list-air: 0.625rem;
             flex-wrap: nowrap;
             align-items: center;
             column-gap: 0.75rem;
             padding: 0.625rem 1rem;
+        }
+
+        .list-rows[data-kind='facts'] .list-pw {
+            align-items: center;
+        }
+
+        .list-rows[data-kind='facts'] .list-av {
+            margin-top: 0;
         }
 
         .list-rows[data-kind='facts'] .list-hd {
@@ -1767,7 +1988,7 @@
 
         .list-rows[data-kind='facts'][data-card='acts'][data-grid] .list-r:not(.list-hd) {
             container: list / inline-size;
-            --list-tap: var(--spacing-hit);
+            --list-air: 0.5rem;
             --list-nlh: calc((0.9375rem + var(--user-text-boost)) * 1.45);
             display: flex;
             grid-column: auto;
@@ -1806,6 +2027,124 @@
         }
     }
 
+    /* data-cols="staff" (the platform's own staff, board c-nhan-su-van-hanh): a table from 768; below it a card:
+       name and status, then "group · second step · last sign-in" as plain words, then the row's button filling
+       its line beside ⋮. The reason a row is locked (.list-c-full) takes a line of its own at every width. */
+    .list-brk {
+        display: none;
+    }
+    @container list (width < 48rem) {
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-r:not(.list-hd) {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.25rem 0.5rem;
+            padding: 0.75rem;
+            padding-inline-start: 3.625rem; /* every line under the name starts where the name does */
+        }
+        .list-rows[data-cols='staff'] .list-brk {
+            display: block;
+            order: 3;
+            flex: 0 0 100%;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-main {
+            flex: 1 1 12em;
+            margin-inline-start: -2.875rem; /* the initials stand in the margin */
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-st {
+            display: block;
+            order: 2;
+            flex: 0 1 auto;
+            margin-inline-start: auto;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f {
+            display: block;
+            order: 4;
+        }
+        /* the « · » ends a fact instead of opening the next, so a line never starts with one */
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f::before {
+            content: none;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] :is(.list-c-f1, .list-c-f2)::after {
+            content: ' ·';
+        }
+        /* !important: the pill's own utilities sit in a later layer and would win. */
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f2 [data-s] {
+            display: inline !important;
+            padding: 0 !important;
+            background: none !important;
+            font-weight: 400 !important;
+            color: inherit !important;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f2 [data-s] svg {
+            display: none;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-act {
+            order: 5;
+            flex: 1 1 100%;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-acts {
+            flex: 1 1 auto;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-act [data-row-btn] {
+            display: inline-flex !important;
+            flex: 1 1 auto;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-full {
+            order: 6;
+            padding-inline-start: 0;
+        }
+    }
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-r {
+            flex-wrap: wrap;
+            row-gap: 0.25rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-main {
+            min-width: 9rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f1 {
+            flex: 0 0 7.5rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f2 {
+            flex: 0 0 9.375rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f3 {
+            display: none;
+            white-space: normal;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-st {
+            flex: 0 0 8.75rem;
+            min-width: 0;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-act {
+            flex: 0 0 calc(9.375rem + 7 * var(--user-text-boost));
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-full {
+            order: 9;
+            padding-inline-start: 2.875rem;
+        }
+    }
+    @container list (width >= 64rem) {
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f1 {
+            flex-basis: 9.375rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f2 {
+            flex-basis: 11.5rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-st {
+            flex-basis: 10.5rem;
+        }
+    }
+    @container list (width >= 73.75rem) {
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f2 {
+            flex-basis: 14rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f3 {
+            display: block;
+            flex: 0 0 9.5rem;
+        }
+    }
     /* data-cols="sites" (the console's website list): the status column holds "Đang hoạt động" on one
        line and the actions column holds «Mở website» + ⋮ side by side at every text size (board 04
        .wn-row); the customer column shares the room with the name. */
@@ -1825,8 +2164,8 @@
         }
     }
 
-    /* With «Đăng nhập dưới tên khách hàng» on the rows too (data-sup: the member may sign in as a customer),
-       the actions column holds [Mở website][⋮] over [Đăng nhập dưới tên khách hàng], so the ⋮ never sits
+    /* With «Đăng nhập hỗ trợ» on the rows too (data-sup: the member may sign in as a customer),
+       the actions column holds [Mở website][⋮] over [Đăng nhập hỗ trợ], so the ⋮ never sits
        alone; from board 04's wide table (1180 = 73.75rem) at the default text size the three sit on one
        line (board 04 .wn-cact). When the row has no room for that column beside the others at their least
        widths (the name 11.25rem, the customer 7.5rem), the whole column, its header «Thao tác» too, moves
@@ -1913,6 +2252,70 @@
         }
     }
 
+    /* A table this narrow (the menu beside it on a small laptop) has no room for whole times and the waiting button on
+       one line: both take a second line, so the row stays inside the list. */
+    @container list (48rem <= width < 56.25rem) {
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-r {
+            column-gap: 0.5rem;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-c-main {
+            min-width: 7.5rem;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-c-f2 {
+            flex: 0 0 calc(6.2 * var(--text-body));
+            white-space: normal;
+        }
+
+        /* as wide as its «Còn 20 giờ» */
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-c-f3 {
+            flex: 0 0 calc(7.2 * var(--text-body));
+            white-space: normal;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-c-act {
+            flex: 0 0 calc(var(--spacing-control-row) + 8.4 * var(--text-body));
+        }
+
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-c-act [data-row-btn] {
+            white-space: normal;
+        }
+    }
+
+    /* «Cột» on the members screen: a column turned off (data-hide) leaves the table with its header,
+       cells and track, and so does its copy under the name. Only from 900, where the menu is: the
+       narrower forms always show every field. */
+    @container list (width >= 56.25rem) {
+        .list-rows[data-cols='people'][data-hide~='email'] [data-col='email'],
+        .list-rows[data-cols='people'][data-hide~='status'] .list-c-st,
+        .list-rows[data-cols='invites'][data-hide~='roles'] .list-c-f1,
+        .list-rows[data-cols='invites'][data-hide~='by'] [data-col='by'],
+        .list-rows[data-cols='invites'][data-hide~='sent'] .list-c-f2 {
+            display: none;
+        }
+    }
+
+    /* Nothing stands beside the name on these cards, or a picture is already centred on it. */
+    .list-rows[data-kind='facts']:is([data-cols='forms'], [data-cols='blocks'], [data-cols='roles']) .list-r {
+        --list-name-top: 0px;
+    }
+
+    /* The switch under a name is drawn as its track; its hit area takes the gap above and the room below.
+       !important: the switch-row utility sits in a later layer and would win. */
+    .list-rows [data-sw='name'] {
+        position: relative;
+        min-height: 1.5rem !important;
+        margin-top: 0.375rem;
+        padding-block: 0 !important;
+    }
+
+    .list-rows [data-sw='name']::after {
+        content: '';
+        position: absolute;
+        inset: -0.375rem 0 calc(-1 * var(--list-air));
+    }
+
     /* A facts list whose card keeps its row buttons (list kind="facts" card-acts; boards 15 «Biểu mẫu»,
        22 «Lời mời», 28 «Thư viện khối»). Below 768 a card reads: [name … status] at the top (the
        status pill drops under the name when the two do not fit), the card line (or the facts the
@@ -1925,7 +2328,7 @@
             align-items: flex-start;
             column-gap: 0.5rem;
             row-gap: 0.375rem;
-            padding: 0.625rem 0.75rem;
+            padding: var(--list-over) 0.75rem 0.625rem;
         }
 
         .list-rows[data-kind='facts'][data-card='acts'] .list-c-main {
@@ -2211,6 +2614,8 @@
         }
 
         .list-rows[data-kind='facts'][data-cols='redirects'] .list-r:not(.list-hd) {
+            --list-name-top: calc((var(--spacing-hit) - var(--list-nlh)) / 2);
+            --list-air: 0.5rem;
             display: grid;
             grid-template-columns: var(--spacing-hit) minmax(0, 1fr) auto;
             column-gap: 0.5rem;
@@ -2313,6 +2718,7 @@
         }
 
         .list-rows[data-kind='facts'][data-cols='roles'] .list-r:not(.list-hd) {
+            --list-air: 0.5rem;
             display: grid;
             grid-template-columns: minmax(0, 1fr);
             row-gap: 0.375rem;
@@ -2439,6 +2845,11 @@
         white-space: normal;
     }
 
+    /* Inside its item the reason starts where the item's words do, with no indent of its own. */
+    .list-mi .list-mwhy {
+        padding: 0;
+    }
+
     /* A menu with a locked item and its reason keeps a readable line length. */
     .list-menu:has(.list-mi-locked) {
         width: min(20rem, calc(100vw - 2rem));
@@ -2499,7 +2910,7 @@
         }
 
         .list-rows[data-kind='posts'][data-kind] .list-g {
-            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [cat] fit-content(var(--list-w-cat)) [step] fit-content(var(--list-w-step)) [st] minmax(10.75rem, max-content) [act] auto [end];
+            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [cat] fit-content(var(--list-w-cat)) [step] fit-content(var(--list-w-step)) [st] minmax(9.5rem, max-content) [act] auto [end];
         }
 
         .list-rows[data-kind='posts'] .list-c-cat {
@@ -2507,23 +2918,12 @@
             grid-column: cat;
         }
 
-        .list-rows[data-kind='posts'] .list-r:not(.list-hd) > .list-c-cat {
-            padding-top: calc(0.3125rem + (var(--spacing-hit) - var(--list-tap)) / 2);
-        }
-
         .list-rows[data-kind='posts'] .list-m[data-for='cat'] {
             display: none;
         }
 
-        .list-rows[data-kind='posts'] .list-pw {
-            display: flex;
-            align-items: flex-start;
-            gap: 0.75rem;
-        }
-
         .list-rows[data-kind='posts'] .list-th {
             display: inline-flex;
-            margin-top: calc((var(--spacing-hit) - var(--list-tap)) / 2 - 0.375rem);
         }
 
         .list-rows[data-kind='posts'][data-hide~='cat'] .list-g {
@@ -2549,7 +2949,7 @@
         }
 
         .list-rows[data-kind='posts'][data-kind]:not([data-hide~='au']):not([data-fold~='au']) .list-g {
-            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [cat] fit-content(var(--list-w-cat)) [step] fit-content(var(--list-w-step)) [st] minmax(10.75rem, max-content) [au] 8.75rem [act] auto [end];
+            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [cat] fit-content(var(--list-w-cat)) [step] fit-content(var(--list-w-step)) [st] minmax(9.5rem, max-content) [au] fit-content(8.75rem) [act] auto [end];
         }
     }
 
@@ -2582,18 +2982,62 @@
             min-width: 0;
         }
 
-        .list-rows[data-kind='posts']:not([data-hide~='step']) .list-r:not(.list-hd) > .list-c-step {
-            padding-top: calc(0.3125rem + (var(--spacing-hit) - var(--list-tap)) / 2);
-        }
-
         .list-rows[data-kind='posts']:not([data-hide~='step']) .list-m[data-for='step'] {
             display: none;
         }
     }
 
+    /* A document's row (the «Văn bản» list): its kind and number over the title, then its days, issuer and state. */
+    .list-doc {
+        display: block;
+        margin-bottom: 0.125rem;
+        font-size: var(--text-caption);
+        line-height: 1.4;
+        font-weight: 500;
+        color: var(--color-text-muted);
+        overflow-wrap: anywhere;
+    }
+    .list-doc b {
+        font-family: var(--font-mono);
+        font-weight: 600;
+        color: var(--color-text-strong);
+    }
+    .list-doc-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.375rem;
+        margin: 0.125rem 0 0;
+        font-size: var(--text-caption);
+        line-height: 1.45;
+        color: var(--color-text-muted);
+        overflow-wrap: anywhere;
+    }
+    /* The mark beside it when a document is not simply in force (board 05 .ld-val): a quiet tint of its own ink,
+       lower than the record's status pill, which stays the only status look of the row. */
+    .list-doc-val {
+        --c: var(--color-text);
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 0.5rem;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--c) 11%, var(--color-surface));
+        color: var(--c);
+        font-weight: 600;
+    }
+    .list-doc-val[data-v='expired'] {
+        --c: var(--color-danger-text);
+    }
+    .list-doc-val[data-v='partial'] {
+        --c: var(--color-warning-text);
+    }
+    .list-doc-val[data-v='not_yet'] {
+        --c: color-mix(in oklab, var(--color-secondary-text) 80%, var(--color-text-strong));
+    }
+
     /* «Mô tả»: the record's excerpt under its name, wrapped in full like every other list text (never cut). */
     .list-desc {
-        margin: 0.25rem 0 0;
+        margin: 0.125rem 0 0;
         font-size: var(--text-caption);
         line-height: 1.45;
         color: var(--color-text-muted);
@@ -2734,15 +3178,18 @@
     }
 
     .list-rows[data-kind='catalog'] .list-cpy {
-        align-items: center;
         justify-content: center;
-        min-width: var(--spacing-hit);
-        min-height: var(--spacing-hit);
+        width: 1.5rem;
+        height: calc(var(--text-small) * 1.45);
         padding: 0;
         border: 0;
         border-radius: 0.25rem;
         background: transparent;
         color: var(--color-text-muted);
+    }
+
+    .list-rows[data-kind='catalog'] .list-cpy::after {
+        right: calc(-1 * max(0px, var(--list-qe-s) - 100%));
     }
 
     .list-rows[data-kind='catalog'] .list-cpy:hover {
@@ -2966,6 +3413,9 @@
 
     @container list (width < 56.25rem) {
         .list-rows[data-kind='catalog'] .list-meta > .list-m[data-for='langs'] {
+            /* the path and its copy button stand under the chips here: the gap is shared between them */
+            --list-air: 0.2rem;
+            margin-bottom: 0.1875rem;
             order: -1;
         }
     }
@@ -3030,4 +3480,12 @@
     to {
         visibility: visible;
     }
+}
+
+/* The «Trang chủ» chip's icon (board 05: 13px at the default text size, growing with it). Outside the
+   layers on purpose: <x-bs-admin::icon> carries the utility size-5, which a component-layer rule cannot beat. */
+.list-home .list-home-i {
+    flex: none;
+    width: calc(0.8125rem + var(--user-text-boost));
+    height: calc(0.8125rem + var(--user-text-boost));
 }

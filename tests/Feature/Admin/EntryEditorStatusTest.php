@@ -195,7 +195,7 @@ describe('«Khi lưu, … sẽ là»', function (): void {
             app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
 
             Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])
-                ->assertViewHas('statusPanel', null)->assertDontSeeHtml('data-status-btn')
+                ->assertViewHas('statusPanel', fn (mixed $value): bool => $value === null)->assertDontSeeHtml('data-status-btn')
                 ->set('statusTo', 'published')->assertSet('statusTo', '');
         });
     });
@@ -307,7 +307,7 @@ describe('«Hủy hẹn giờ»', function (): void {
         app(Tenancy::class)->enter(1, function () use ($writer): void {
             $page = esPage('hen', 'scheduled', Carbon::parse('2026-11-25 02:30:00 UTC'));
             Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid])
-                ->assertDontSeeHtml('data-sched-band')
+                ->assertDontSeeHtml('data-unsched')
                 ->call('unschedule');
             expect($page->fresh()?->status)->toBe('scheduled');
         });

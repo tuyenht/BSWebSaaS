@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Domains;
 
+use App\Modules\Shared\Http\SafeHttp;
 use Closure;
 
 /**
@@ -455,11 +456,12 @@ final class AuthoritativeDnsLookup implements DnsLookup
     /**
      * Name servers are asked only at globally routable IPv4 addresses: a domain owner must not be
      * able to make the platform send packets to its own network (loopback, private, reserved, the
-     * shared CGNAT range 100.64/10, the 192.0.0.0/24 protocol block — RFC 6890 "not global").
+     * shared CGNAT range 100.64/10, the 192.0.0.0/24 protocol block — RFC 6890 "not global") nor to a
+     * multicast group. What is public is SafeHttp's rule.
      */
     private static function globalIpv4(string $ip): bool
     {
-        return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_GLOBAL_RANGE) !== false;
+        return ! str_contains($ip, ':') && SafeHttp::isPublicIp($ip);
     }
 
     private static function normalize(string $host): string

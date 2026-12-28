@@ -32,7 +32,9 @@ final class PreloadHeadAssets
     {
         $response = $next($request);
 
-        if ($response instanceof Response && $response->getStatusCode() === 200) {
+        // a Markdown or plain text answer has no head, even when its text shows one, and may carry a Link of its own
+        $type = (string) $response->headers->get('Content-Type');
+        if ($response instanceof Response && $response->getStatusCode() === 200 && ($type === '' || str_starts_with($type, 'text/html'))) {
             $hints = $this->hints((string) $response->getContent());
             if ($hints !== []) {
                 $response->headers->set('Link', implode(', ', $hints));

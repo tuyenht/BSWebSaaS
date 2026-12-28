@@ -3,13 +3,16 @@
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
+use App\Modules\Admin\Support\FirstHints;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Rbac\Actions\AcceptInvitation as AcceptInvitationAction;
 use App\Modules\Rbac\Actions\AssignRole;
 use App\Modules\Rbac\Actions\CreateCustomRole;
@@ -27,6 +30,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -125,6 +129,7 @@ it('signs the staff member in as the chosen member, on record, and tells the own
         ->assertRedirect(route('admin.dashboard'));
 
     $this->assertAuthenticatedAs($editor);
+    expect(session('signed_in_host'))->toBe('a.test');
 
     $entered = AuditLog::query()->where('action', 'support.session.entered')->sole();
     expect($entered->actor_id)->toBe($editor->getKey())
@@ -148,6 +153,17 @@ it('names the staff member and the platform in the owner notice', function (): v
     expect($row['kind'])->toBe('security.support_sign_in')
         ->and(__('notifications.security.support_sign_in', $row['data']))
         ->toContain('Staff support')->toContain('Nền tảng X')->toContain('Sửa menu')->not->toContain(':platform');
+});
+
+it('stores no name for a staff member without one, so each reader reads the words in their own language', function (): void {
+    $owner = supportMember(1, 'owner');
+    $staff = platformStaff('support');
+    $staff->forceFill(['name' => ' '])->save();
+
+    enterSupport($this, supportToken($staff, supportMember(1, 'editor')))->assertStatus(303);
+
+    Notification::assertSentTo($owner, SupportSignInNotification::class,
+        fn (SupportSignInNotification $notice): bool => $notice->toSiteDatabase($owner)['data']['staff'] === '');
 });
 
 it('lets each link work once, within a minute, in the browser it was made for, on its own site', function (string $case): void {
@@ -208,7 +224,7 @@ it('ends a session on a customer\'s own domain with the website\'s sign-in page,
         'site_id' => 1, 'hostname' => 'congty-a.test', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
         'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now(),
     ]);
-    enterSupport($this, supportToken(platformStaff('support'), $owner, 15))->assertStatus(303);
+    enterSupport($this, supportToken(platformStaff('support'), $owner, 15), host: 'congty-a.test')->assertStatus(303);
 
     $this->travel(16)->minutes();
 
@@ -432,6 +448,32 @@ it('goes back to the console when the staff member leaves', function (): void {
     expect(AuditLog::query()->where('action', 'support.session.ended')->value('meta'))->toBe(['why' => 'left']);
 });
 
+it('ends a live support session on record, on its own website, when the member is signed out from the user menu', function (): void {
+    $owner = supportMember(1, 'owner');
+    $staff = platformStaff('support');
+    enterSupport($this, supportToken($staff, $owner))->assertStatus(303);
+    $this->get('http://a.test/admin')->assertOk();
+    // this device's entry, written for the support session
+    $device = SignedInDevices::keyOf(session()->getId());
+    expect(app(SignedInDevices::class)->exists($owner->getKey(), $device))->toBeTrue();
+
+    $this->post('http://a.test/admin/logout')->assertRedirect(route('admin.login'));
+
+    $this->assertGuest();
+    expect(app(SignedInDevices::class)->exists($owner->getKey(), $device))->toBeFalse();
+    $ended = AuditLog::query()->where('action', 'support.session.ended')->sole();
+    expect($ended->meta)->toBe(['why' => 'logged_out'])
+        ->and($ended->site_id)->toBe(1)
+        ->and($ended->actor_id)->toBe($owner->getKey())
+        ->and($ended->impersonator_id)->toBe($staff->getKey())
+        ->and($ended->support_session_ulid)->not->toBeNull()
+        ->toBe(AuditLog::query()->where('action', 'support.session.entered')->sole()->support_session_ulid);
+
+    // the session is over: the admin asks for a sign-in again, and its end is not recorded twice
+    $this->get('http://a.test/admin')->assertRedirect('http://a.test/admin/login');
+    expect(AuditLog::query()->where('action', 'support.session.ended')->count())->toBe(1);
+});
+
 it('ties every row of one support session to one session code, from the link to the exit', function (): void {
     $owner = supportMember(1, 'owner');
     $staff = platformStaff('support');
@@ -556,10 +598,27 @@ it('switches only the session\'s language for support staff, never the member\'s
     $owner = supportMember(1, 'owner');
 
     enterSupport($this, supportToken(platformStaff('support'), $owner))->assertStatus(303);
-    $this->get('http://a.test/admin/locale?set=en')->assertRedirect();
+    $this->get('http://a.test/admin/locale?set=en', ['X-Livewire-Navigate' => '1'])->assertRedirect();
 
     expect($owner->fresh()->preferences['locale'] ?? null)->toBeNull()
         ->and(session('locale'))->toBe('en');
+});
+
+it('changes the look on the staff member\'s screen, never the member\'s saved one', function (): void {
+    $this->withoutMiddleware(PreventRequestForgery::class);
+    $owner = supportMember(1, 'owner');
+    UserPreferences::set($owner, ['theme', 'contrast'], 'high');
+    $stored = $owner->fresh()->preferences;
+    enterSupport($this, supportToken(platformStaff('support'), $owner));
+
+    $this->postJson('http://a.test/admin/theme-preference', ['scheme' => 'dark'])
+        ->assertOk()->assertJsonPath('attributes.data-bs-theme', 'dark');
+    $this->deleteJson('http://a.test/admin/theme-preference')
+        ->assertOk()->assertJsonPath('attributes.data-contrast-auto', fn (mixed $auto): bool => $auto !== null);
+    $this->postJson('http://a.test/admin/hint-preference', ['key' => FirstHints::KEYS[0]])->assertOk();
+
+    expect(app(SupportSession::class)->active())->toBeTrue()
+        ->and($owner->fresh()->preferences)->toBe($stored);
 });
 
 it('locks linking a sign-in account or connecting a sender through OAuth during a support session', function (string $purpose): void {
@@ -690,7 +749,7 @@ it('lets only the website owner (or a platform operator) switch support sign-in,
     expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue();
 });
 
-it('locks the support switch on «Bảo mật & Nâng cao» during a support session, even for the owner', function (): void {
+it('locks the support switch and the passkey switch on «Bảo mật & Nâng cao» during a support session, even for the owner', function (): void {
     $owner = supportMember(1, 'owner');
     enterSupport($this, supportToken(platformStaff('support'), $owner))->assertStatus(303);
 
@@ -699,16 +758,19 @@ it('locks the support switch on «Bảo mật & Nâng cao» during a support ses
         ->assertSee('Không làm được việc này khi nhân viên hỗ trợ đang đăng nhập thay thành viên.')
         ->assertSeeHtml('data-adv-support-locked')
         ->assertDontSeeHtml('wire:click="toggleSupport"')
+        ->assertSeeHtml('data-passkey-switch')->assertDontSeeHtml('wire:click="togglePasskey"')
         ->getContent();
 
     // the action itself is refused too, whatever the page draws
     expect(preg_match('/wire:snapshot="([^"]*advanced-settings[^"]*)"/', $page, $m))->toBe(1);
-    $refused = $this->withHeader('User-Agent', SUPPORT_UA)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
-        'snapshot' => html_entity_decode($m[1]), 'updates' => [],
-        'calls' => [['method' => 'toggleSupport', 'params' => [], 'metadata' => []]],
-    ]]])->assertForbidden();
-    // refused by the support lock itself, not by an ended session (which is a 403 too)
-    expect($refused->exception?->getMessage())->toBe(__('admin.support.locked'));
+    foreach (['toggleSupport', 'togglePasskey', 'allowPasskey'] as $method) {
+        $refused = $this->withHeader('User-Agent', SUPPORT_UA)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+            'snapshot' => html_entity_decode($m[1]), 'updates' => [],
+            'calls' => [['method' => $method, 'params' => [], 'metadata' => []]],
+        ]]])->assertForbidden();
+        // refused by the support lock itself, not by an ended session (which is a 403 too)
+        expect($refused->exception?->getMessage())->toBe(__('admin.support.locked'), $method);
+    }
     expect(fn () => asMember($owner, true, fn () => app(SupportAccess::class)->set($owner, false)))
         ->toThrow(AuthorizationException::class);
     expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue()

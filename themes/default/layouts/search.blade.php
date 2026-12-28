@@ -25,6 +25,7 @@
 <body>
 @include('theme::partials.embed-code', ['embedSlot' => 'body_top'])
     <a class="sf-skip" href="#noi-dung">{{ __('storefront.skip_to_content') }}</a>
+@include('theme::partials.consent-bar')
     @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
     <main class="sf-search{{ $sfNone ? ' sf-search--none' : '' }}" id="noi-dung" tabindex="-1">
 @if (! $sfNone)
@@ -34,7 +35,18 @@
         <div class="sf-search__form">
             @include('theme::partials.sf-search-field', ['action' => $search, 'id' => 'sf-search-page-q', 'value' => $query])
         </div>
-@if ($results === null)
+@if (! empty($searchError))
+        <div class="sf-bnr bad" role="alert">
+            <p class="sf-bnr-h"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>{{ __('storefront.search.error_heading') }}</p>
+            <p>{{ __('storefront.search.error_text') }}</p>
+            <form action="{{ $search }}" method="get" data-search-retry>
+@foreach ($searchError as $name => $value)
+                <input type="hidden" name="{{ $name }}" value="{{ $value }}">
+@endforeach
+                <button type="submit" class="sf-btn out sm"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5"/></svg>{{ __('storefront.search.error_retry') }}</button>
+            </form>
+        </div>
+@elseif ($results === null)
 @if (! empty($quick))
         <p class="sf-search__p sf-search__p--g" id="sf-search-groups">{{ __('storefront.search.main_groups') }}</p>
         <ul class="sf-schips" aria-labelledby="sf-search-groups">

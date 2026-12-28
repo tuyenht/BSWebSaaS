@@ -99,14 +99,14 @@ runbook stays the reference for what each step does and why.
    - Blade changed → `docker exec bsweb_prod_app php artisan view:clear`.
    - Routes/middleware/config/events changed → `docker exec bsweb_prod_app php artisan optimize --except=views`.
    - `octane:reload` alone does NOT pick up a cached route or middleware change.
-   - Compiled views never cross a reload: Blaze compiles the admin components into calls that only the code that compiled them has. Cache everything except views (`optimize --except=views`), run `view:clear` right after `octane:reload`, then `view:clear` + `view:cache` once the new workers serve (`deploy.sh` `reload()` does this, the rollback too). To turn Blaze off: set `BLAZE_ENABLED=false` in `.env`, recreate the containers, `optimize --except=views` (the flag lives in the config cache), `octane:reload`, `view:clear`, `docker restart bsweb_prod_horizon bsweb_prod_scheduler` (they read the config at start), then `view:cache`.
-5. `docker exec bsweb_prod_app php artisan octane:reload`, then `docker restart bsweb_prod_horizon` (mail and jobs run on the queue).
+   - Compiled views never cross a reload: Blaze compiles the admin components into calls that only the code that compiled them has. Cache everything except views (`optimize --except=views`), run `view:clear` right after `octane:reload`, then `view:clear` + `view:cache` once the new workers serve (`deploy.sh` `reload()` does this, the rollback too). Before the code changes on disk `deploy.sh` also dates the compiled views ahead (`hold_views`), so the workers still in service keep drawing their own views until the `view:clear` right before the reload; without it a changed view that calls new code answers 500 until then. To turn Blaze off: set `BLAZE_ENABLED=false` in `.env`, recreate the containers, `optimize --except=views` (the flag lives in the config cache), `octane:reload`, `view:clear`, `docker restart -t 100 bsweb_prod_horizon`, `docker restart bsweb_prod_scheduler` (they read the config at start), then `view:cache`.
+5. `docker exec bsweb_prod_app php artisan octane:reload`, then `docker restart -t 100 bsweb_prod_horizon` (mail and jobs run on the queue; the time lets the jobs under way end). With step 6 to do, stop Horizon here and start it after step 6.
    - From the merge until this reload, the old workers serve old PHP against the new files on disk (Blade compiles on demand; a class moved in the delta is gone). Run steps 2–5 back to back.
    - Then `docker exec bsweb_prod_app php artisan storefront:purge-edge --all`: the pages kept at the Cloudflare edge were drawn by the old code, and they may be kept for up to a day. The engine runs it after every reload. The engine's build (step 6, and the rollback) puts the CSS and JS of every build that served in the last 2 days back beside the new ones, from a shared archive (`plans/reports/deploy-runs/build-archive/`), so a page still kept or open in a tab links files that exist; a failed build puts the serving files and manifest back before it stops (`scripts/deploy/README.md`, "Kept build files").
    - Commands that write data only the new code understands (a new field type, a new setting) run **after** the reload — never before — and the rollback must remove that data.
    - Idempotent data commands, safe to run on every deploy: `forms:sync-contact-fields`, `cms:rebuild-taxonomy-paths`, `cms:snapshot-published` (a baseline revision for each public post/page with none — needed once after `entry_revisions` first lands).
 6. A migration that adds, drops or retypes a column changes what `select *` on that table returns. PgBouncer keeps prepared statements per server connection (`MAX_PREPARED_STATEMENTS`), so an old plan fails with "cached plan must not change result type" until that connection closes (08/07: the scheduler failed every minute for 10 minutes).
-   - After such a migration, run `docker restart bsweb_prod_pgbouncer` right after step 5 — a few seconds without database connections.
+   - Stop Horizon (`docker stop -t 100 bsweb_prod_horizon`) before such a migration. After it, and again right after the reload of step 5, run `docker restart -t 2 bsweb_prod_pgbouncer` (a few seconds without database connections), then `docker start bsweb_prod_horizon`: a job running at the restart would lose its database half-way. The engine does it in this order.
    - The same applies to the shared dev database: `docker compose restart pgbouncer` after migrating from a worktree, before running tests.
 7. The delta changes `PermissionRegistry.php` (a new permission or role grant) → `docker exec bsweb_prod_app php artisan rbac:sync` right after the migrations. It is idempotent. Without it, a new permission does not exist on prod and every check for it is denied.
 8. The delta narrows what formatted text may hold or patches the sanitizer (`RichTextSanitizer.php`, or `ezyang/htmlpurifier` in `composer.lock`) → after step 5, `docker exec bsweb_prod_app php artisan cms:resanitize-bodies --dry-run` (prints per site how many bodies would change), then the same without `--dry-run`. Add `--site=<hostname>` for one site. It cleans stored page and post bodies and pending changes through the same cleaning every save uses, keeps their edit times and records no revision; it is idempotent (a second run changes 0) and keeps an editor's save made while it runs. A row it cannot clean is named (site, column, row id) and skipped; the others are still cleaned and the command ends with an error, so look at those rows and run it again. Then `docker exec bsweb_prod_app php artisan media:reconcile-content-usage`, so a picture the cleaning removed is no longer listed as used. Without it, the old markup stays stored until each body's next save (the storefront still checks it before printing).
@@ -172,15 +172,40 @@ Rollback: the old code ignores the table; `down()` drops it and no source data i
 - The containers get `.env` through `env_file` **when they are created**. Laravel never overrides a variable the process already has, so after an `.env` edit `optimize` re-caches the old value (26/09: the Cloudflare token replaced in `.env` is still the old one inside `bsweb_prod_app`). Only a recreate (`docker compose up -d app horizon scheduler` in `/opt/bswebsaas/prod`) applies it — a few seconds of downtime.
 - The app containers run their own tag, `bsweb/app:prod` (since 27/09 it points at the same build as `bsweb/app:dev`, `e00aba…`: PHP 8.5.7, FrankenPHP 1.12.4, plus the idle `pcov`). A dev rebuild moves only `bsweb/app:dev`. The tag must exist on the host before this compose file is used: `docker image inspect bsweb/app:prod`.
 - Changing the prod runtime is a deliberate step, never a side effect: build from the prod checkout (`docker build -f docker/frankenphp/Dockerfile -t bsweb/app:prod-next .`), compare `php -v`, `php -m` and `frankenphp version` with the running app, run the test suite in it, then `docker tag bsweb/app:prod-next bsweb/app:prod` and recreate at a quiet hour. Keep the old image under another tag until the new one has run for a day.
+- The Caddyfile (`docker/caddy/Caddyfile`) is bind-mounted as a single file (`docker-compose.prod.yml`), so moving the prod checkout leaves the running Caddy on the old file (the mount keeps the old inode) and `caddy reload` does not see the change. A release that changes it is not an engine release (`docker/*` stops the engine): move the checkout; validate the new file with the image prod runs (`docker run --rm --pull never -v "$PWD/docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`); recreate only Caddy (`docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate caddy`, container `bsweb-prod-caddy-1`; every site is down for the few seconds Caddy takes to start, so pick a quiet minute). Then check that a platform subdomain, the console and a customer domain each answer, and that the branch taken is right: sign in once on a platform subdomain and once on the console, and confirm the app recorded your own address for each (the `ip_address` of `auth.login.succeeded` in the audit log), not a Cloudflare address. Rollback = the old checkout + the same recreate.
 - qpdf in the image (`docker/frankenphp/Dockerfile`, `qpdf=12.2.0-1`) counts the pages of uploaded PDFs for the media library. The deploy engine stops on any `docker/*` path (class `server`, `scripts/deploy/README.md`), so the release that carries this line is not an engine release: it goes out as its own self-checking script, the way the image-only change of 23/11 did (`plans/tools/deploy-php-limits.sh`): it moves the prod checkout to the merged commit, switches the image, and rolls both back together; vendor, code and database do not change. It builds `bsweb/app:prod-next` from that commit's `docker/frankenphp/Dockerfile`, compare `php -v`, `php -m`, `frankenphp version` and `qpdf --version` with `docker run --rm bsweb/app:prod-next …`, then tag `bsweb/app:prod` and recreate app, horizon and scheduler with `--no-deps`. Later engine releases then start from that commit as `OLD`, so they never see the Dockerfile change. Until the switch the code runs without qpdf: PDFs show «PDF» with no page count and nothing is marked unreadable. After it, run `docker exec bsweb_prod_app php artisan media:pdf-pages --site=all` (a dry run) and then the same with `--apply`. The dev image (`bsweb/app:dev`) needs a rebuild too before the real-qpdf test runs locally (it skips without qpdf; CI installs it).
 - The first `docker compose up -d` after the switch to `bsweb/app:prod` recreates app, horizon and scheduler (a few seconds of 502) — which is also what applies an edited `.env`.
 - PgBouncer is pinned by digest (1.26.1), not `:latest`. Changing that line changes the service's config, so the next `docker compose up -d` recreates the pgbouncer container once — a few seconds without database connections.
 - Scripts that read `.env` themselves (the backup and the restore drill) see an edit at their next run.
-- Rotating `APP_KEY` ends every device listed under "Tài khoản của tôi › Phiên đăng nhập" (each member signs in again) and voids the marks of devices signed out from there: the device keys and password fingerprints are keyed with it. Rotate at a quiet hour and expect every member to sign in again.
+- **Adding a base domain to `BASE_DOMAINS` (or changing `PRIMARY_BASE`) needs an owner step first:** add the new domain to the hostnames of the Turnstile widget in the Cloudflare dashboard (Turnstile › the widget › Hostname management), and the Caddyfile matcher `*.baoson.net`. The app asks for a Turnstile check on every base domain and every name under it (`App\Modules\Shared\Support\TurnstileHosts`), and a widget that does not list the domain answers every check there with error 110200: every sign-in on that base is refused and every lead is filed as spam. After the recreate, open the sign-in page of one site on the new base and check that the check box appears and turns green. Customer domains never go on the widget: the app asks them for no Turnstile check.
+- Rotating `APP_KEY` ends every device listed under "Tài khoản của tôi › Phiên đăng nhập" (each member signs in again) and voids the marks of devices signed out from there: the device keys and password fingerprints are keyed with it. Rotate at a quiet hour and expect every member to sign in again. It also ends every MCP connection (below): renewals are encrypted with it.
 - The superuser password is **not** in `.env`. It lives in `/opt/bswebsaas/secrets/db-admin.env` (`DB_ADMIN_PASSWORD` and `POSTGRES_PASSWORD`, the same value; root only), read by the `postgres` and `migrate` services alone.
   - `DB_ADMIN_USERNAME` stays in `.env`: the postgres service, its healthcheck and every `psql -U "$POSTGRES_USER"` in the backup scripts need it.
   - A production app process that loads the password anyway logs a critical line on boot: `grep -a 'superuser database password' /opt/bswebsaas/prod/storage/logs/laravel.log | tail -1` should show nothing newer than the last reload (the file's times are UTC).
   - Postgres reads the file only to initialise an empty data directory, so a host without it keeps running; only `migrate` fails (it cannot sign in).
+
+### MCP connections: on, off, withdraw, clear up
+
+Claude Code reads a website's content through `/mcp/sites/{ulid}` on the console host, for platform staff who may manage websites (`platform.sites.manage`; among the shipped groups only super admin), while the website's owner leaves «Cho nhân viên hỗ trợ đăng nhập» on. A role on the website itself plays no part. Off unless `MCP_CONNECTIONS_ENABLED=true` **and** the two signing keys exist (`storage/oauth-private.key`, `storage/oauth-public.key`); otherwise every address of it answers 404.
+
+- **Turn on** (owner's step, once the whole path, from adding the address in Claude Code to a call, was tried on dev with the same commands). `passport:keys` refuses to overwrite keys that exist, and the rest of the line then does not run:
+  ```bash
+  docker exec bsweb_prod_app php artisan passport:keys && printf '\nMCP_CONNECTIONS_ENABLED=true\n' >> /opt/bswebsaas/prod/.env && docker compose --project-directory /opt/bswebsaas/prod -f /opt/bswebsaas/prod/docker-compose.prod.yml up -d app horizon scheduler && docker exec bsweb_prod_app php artisan optimize --except=views && docker exec bsweb_prod_app php artisan octane:reload
+  ```
+- **Turn off:** set that line of `.env` to `false`, then the last three commands of the line above. Connections are kept and work again once it is back on, unless their renewals ran out meanwhile.
+- **Withdraw** a connection (`<site>` is a website's code or one of its addresses):
+  ```bash
+  docker exec bsweb_prod_app php artisan mcp:revoke <site>                       # the 50 newest open ones, changes nothing
+  docker exec -it bsweb_prod_app php artisan mcp:revoke <site> <connection>      # one, asks first
+  docker exec -it bsweb_prod_app php artisan mcp:revoke <site> --user=<email>    # all of one person on that website
+  ```
+  A new password on their account (their own change, a reset link, the account taken back, an address given again with `account:give-address`), a passkey they remove from their account, or being taken off the platform's staff, ends all connections of a person on every website at once; invited back, they allow the application again. Three things only refuse each call and renewal and end nothing, so the connection works again once they are undone: the person is moved to a group that may not manage websites, the website's owner switches the support access off, the person's authenticator app is off. Should ending the connections of someone taken off the staff fail, the error is in the app log and their calls are still refused; joining the staff again, by an invitation or `rbac:bootstrap-super-admin`, ends what was left. Look in the app log then: if ending them fails again, whatever the error, withdraw their connections with `--user` on each website.
+- **Clear up** applications that registered and were never allowed anywhere. By hand, on the admin database role (the app's own role may not delete them and could not tell which are in use), so never from the scheduler:
+  ```bash
+  docker compose --profile ops run --rm --no-deps migrate php artisan mcp:prune-applications --dry-run   # then without --dry-run
+  ```
+  Ended tokens go by themselves every day (`passport:purge --expired`). Never run that with `--revoked`: the row of a used renewal is how a second use is noticed.
+- **Keys:** new signing keys end the access tokens only, and Claude Code renews by itself. A changed `APP_KEY` ends every connection; people connect again.
 
 ### Moving the superuser password out of the app (once per host)
 
@@ -200,16 +225,16 @@ Until this is done, `.env` holds `DB_ADMIN_PASSWORD` and the app containers can 
    The password never appears in a process list, on screen or in the Postgres log (the two `SET` lines keep this one statement out of it). Nothing running uses the superuser over the network, so the site is unaffected; the backup scripts sign in over the container's local socket.
 2. Run Deploy steps 1–3 only (merge, migrations through the `migrate` service, front-end build); steps 4–5 wait for step 4 here. Then remove the line from `.env` (`sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env`) and drop the config cache built with it: `docker exec bsweb_prod_app php artisan config:clear`. Without that, the containers recreated in step 3 boot from a cache that still holds the old password.
 3. `docker compose up -d` in `/opt/bswebsaas/prod`: recreates `postgres` (it now reads the secret file) and app, horizon and scheduler (they now start without the password). A few seconds without database connections.
-4. Only now: `docker exec bsweb_prod_app php artisan optimize --except=views`, `docker exec bsweb_prod_app php artisan octane:reload`, `docker exec bsweb_prod_app php artisan view:clear`, `docker restart bsweb_prod_horizon bsweb_prod_scheduler`. Running `optimize` before step 3 would copy the password back into the config cache: the old containers still carry it in their environment. Then Deploy steps 6–7 if the delta calls for them.
+4. Only now: `docker exec bsweb_prod_app php artisan optimize --except=views`, `docker exec bsweb_prod_app php artisan octane:reload`, `docker exec bsweb_prod_app php artisan view:clear`, `docker restart -t 100 bsweb_prod_horizon`, `docker restart bsweb_prod_scheduler`. Running `optimize` before step 3 would copy the password back into the config cache: the old containers still carry it in their environment. Then Deploy steps 6–7 if the delta calls for them.
 5. Prove the superuser still works where it should: `docker compose --profile ops run --rm --no-deps migrate php artisan migrate:status --database=pgsql_admin`.
 6. Run the check under "After", then a restore drill (`prod-db-backup-restore.md`) to confirm the backups still sign in. Record the new secret file in `docs/ops-log.md`.
 
-Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env && printf '\n' >> /opt/bswebsaas/prod/.env && grep '^DB_ADMIN_PASSWORD=' /opt/bswebsaas/secrets/db-admin.env >> /opt/bswebsaas/prod/.env`, check out the previous commit, `docker compose up -d`, then `optimize --except=views` → `octane:reload` → `view:clear` → `docker restart bsweb_prod_horizon bsweb_prod_scheduler` (the cache from step 4 has no password, so the old in-container migrate command would fail to sign in). Use the NEW password: the old one no longer works.
+Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env && printf '\n' >> /opt/bswebsaas/prod/.env && grep '^DB_ADMIN_PASSWORD=' /opt/bswebsaas/secrets/db-admin.env >> /opt/bswebsaas/prod/.env`, check out the previous commit, `docker compose up -d`, then `optimize --except=views` → `octane:reload` → `view:clear` → `docker restart -t 100 bsweb_prod_horizon`, `docker restart bsweb_prod_scheduler` (the cache from step 4 has no password, so the old in-container migrate command would fail to sign in). Use the NEW password: the old one no longer works.
 
 ## After
 
 - Check from the host: `docker exec bsweb_prod_app curl -sI -H 'Host: <domain>' http://localhost:80/<path>`. Octane listens on :80.
-- The app, Horizon and the scheduler log to `/opt/bswebsaas/prod/storage/logs/laravel.log` (times in UTC; time and level only, since a message can hold personal data): `grep -aoE '^\[[^]]+\] [a-z]+\.(ERROR|CRITICAL|ALERT|EMERGENCY)' /opt/bswebsaas/prod/storage/logs/laravel.log | tail -5`. `docker logs` holds only what the server processes print themselves, such as a crash at start; it carries no line of Laravel's log, so an empty result there proves nothing.
+- The app, Horizon and the scheduler log to `/opt/bswebsaas/prod/storage/logs/laravel.log` (times in UTC; time and level only, since a message can hold personal data): `grep -aoE '^\[[^]]+\] [a-z]+\.(ERROR|CRITICAL|ALERT|EMERGENCY)' /opt/bswebsaas/prod/storage/logs/laravel.log | tail -5`. `docker logs` holds only what the server processes print themselves, such as a crash at start; it carries no line of Laravel's log, so an empty result there proves nothing. The scheduler's own output proves nothing either: it prints «DONE» for a command that failed; look for `Scheduled command [` in the app log.
 - No app process holds the superuser password: in the process environment, `/app/.env` or the config cache. The check prints only SET or nothing, never a value; expect `env= dotenv-lines=0` and `config-cache=unset` for each container:
   ```bash
   for c in bsweb_prod_app bsweb_prod_horizon bsweb_prod_scheduler; do
@@ -218,11 +243,43 @@ Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env &
     docker exec "$c" php -r '$c = @include "/app/bootstrap/cache/config.php"; echo "config-cache=", empty($c["database"]["connections"]["pgsql_admin"]["password"]) ? "unset" : "SET", PHP_EOL;'
   done
   ```
-- Rollback:
+- Rollback with the engine: the release's own line with `rollback` at the end. Finish a rollback before going forward again: one that stopped half-way is run once more until it prints `XONG`, and only then the line runs with `5` (or the step the log names). In between, the files are one version and the workers in service may be the other. After a stop in step 7 or in a rollback, do not reload by hand: run the line again, so that the engine knows which code is in service. A run that was killed inside step 7 (a closed terminal, a restart of the machine) goes on with `7`, not with a rollback: the database and the files are the new ones already.
+- Rollback by hand:
   1. `git -C /opt/bswebsaas/prod reset --hard <previous-sha>`.
   2. `pnpm run build` → `optimize --except=views` → `octane:reload` → `view:clear` → restart horizon.
   3. Remove data the old code cannot render (whatever the deploy's post-reload commands added).
   4. If a migration broke data, restore the pre-deploy dump.
+
+### Reading the background bot check
+
+The lead forms, the sign-in and the reset request ask the visitor's browser for a small calculation and only count
+the answers (`config/botcheck.php`, `Shared\Support\BotCheck`); nobody is refused because of them. The daily summary,
+when it is sent, carries one line about it if there were checks. The detail comes from:
+
+```bash
+docker exec bsweb_prod_app php artisan bot-check:rates --days=7 --sites=50
+```
+
+It reads counters only. The sums are kept 35 days, the numbers per website 14. Days before every kept page was drawn
+again by the new code (`storefront:purge-edge --all`, step 5) count forms that could not ask yet: leave them out. To
+stop the check, set `driver` to `off` in `config/botcheck.php` and deploy: the server gives out and judges nothing
+more (the pages still ask and are told there is none), and the lead forms, the sign-in and the reset request
+work as they did before.
+
+## Giving a sign-in address back to an account
+
+An account that was taken back after an email change can be left without an address: its earlier one belongs to another account by now, or it is platform staff without an authenticator app. Nobody can sign in to it with an address, and the person sees a page that sends them to support. Check who they are first, over a channel you already had (the phone number on the contract, a paper in hand), never by the mail they write from alone.
+
+Run it inside the prod app container, with a terminal attached (it asks before it writes):
+
+```bash
+php artisan account:give-address <earlier address or account code> <new address> --by="<your staff email or name>" --reason="<how you checked who asks>"
+```
+
+- It needs nobody signed in to the console, so it also works when the only super admin is the one locked out.
+- It refuses an address another account holds. An account it cannot find by an earlier address (those are kept about ten days) is in the list it prints: use its code.
+- Every session, reset link and pending email change of the account ends. The person then opens the sign-in page and sets a password with «Quên mật khẩu»; platform staff turn the authenticator app on again at once.
+- The console's activity log has a line with who ran it, for which account and why.
 
 ## Loading a site's content pack
 

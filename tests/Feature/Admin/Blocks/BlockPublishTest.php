@@ -11,6 +11,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -153,9 +154,21 @@ it('says how many places show the block when «Lưu & xuất bản» publishes o
     app(Tenancy::class)->enter(1, function () use ($editor, $draft): void {
         Livewire::actingAs($editor)->test(BlockEditor::class, ['ulid' => $draft->ulid])
             ->call('addBlock', 'richtext')->call('saveAndPublish')
-            ->assertRedirect(route('admin.blocks.index'));
+            ->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('admin.blocks.index')).')');
         expect($draft->fresh()->status)->toBe(ContentBlock::PUBLISHED)
             ->and(session(Library::FLASH))->toBe(__('blocks.toast_published', ['name' => $draft->name, 'places' => trans_choice('blocks.n_places', 1, ['n' => 1])]));
+    });
+});
+
+it('takes the message the library left for the block editor as it shows it', function (): void {
+    $editor = blockLibraryUser(1, 'editor');
+    $draft = statusBlock('moi-tao', 'draft');
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $draft): void {
+        session()->put(Library::FLASH, 'Đã tạo khối');
+        Livewire::actingAs($editor)->test(BlockEditor::class, ['ulid' => $draft->ulid])->assertSet('toastMsg', 'Đã tạo khối');
+        expect(session(Library::FLASH))->toBeNull();
+        Livewire::actingAs($editor)->test(BlockEditor::class, ['ulid' => $draft->ulid])->assertSet('toastMsg', '');
     });
 });
 
@@ -198,8 +211,12 @@ it('offers «Lưu & xuất bản» in the block editor only while the block is a
     app(Tenancy::class)->enter(1, function () use ($editor, $draft): void {
         Livewire::actingAs($editor)->test(BlockEditor::class, ['ulid' => $draft->ulid])->assertSet('isDraft', true)
             ->call('addBlock', 'richtext')->call('saveAndPublish')
-            ->assertRedirect(route('admin.blocks.index'));
+            ->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('admin.blocks.index')).')');
         expect($draft->fresh()->status)->toBe(ContentBlock::PUBLISHED)
             ->and(session(Library::FLASH))->toBe(__('blocks.toast_published_none', ['name' => $draft->name]));
+
+        // said once: the library opened again is quiet
+        Livewire::actingAs($editor)->test(Library::class)->assertSet('toastMsg', __('blocks.toast_published_none', ['name' => $draft->name]));
+        Livewire::actingAs($editor)->test(Library::class)->assertSet('toastMsg', '');
     });
 });

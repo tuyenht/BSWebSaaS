@@ -158,9 +158,10 @@ it('shows the Menu and Sản phẩm tabs with the category tree and the link to 
         ->toMatch('#id="msm-tab-products" aria-controls="msm-pane-products" aria-selected="false" tabindex="-1">Sản phẩm</button>#')
         ->toContain('role="tabpanel" id="msm-pane-products" aria-labelledby="msm-tab-products" hidden');
     expect($pane)
-        // a caption names the tree; no thumbnails or counts
-        ->toContain('<p class="sf-drawer__cap" id="msm-products-cap">Nhóm sản phẩm</p>')
-        ->toContain('<nav class="sf-nav sf-nav--mob" aria-labelledby="msm-products-cap">')
+        // no visible caption (the tab names the tree), the list keeps a name for screen readers; no thumbnails or counts
+        ->not->toContain('sf-drawer__cap')
+        ->not->toContain('>Nhóm sản phẩm<')
+        ->toContain('<nav class="sf-nav sf-nav--mob" aria-label="Nhóm sản phẩm">')
         ->not->toContain('<img')
         ->toContain('Jig &amp; Đồ gá')
         ->toContain('Xem tất cả Jig &amp; Đồ gá')           // a top row's own page is its first row inside

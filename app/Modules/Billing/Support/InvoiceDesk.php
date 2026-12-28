@@ -69,6 +69,20 @@ final class InvoiceDesk
         return $number;
     }
 
+    /** The order code $typed is, in the table's spelling (8 letters or digits, upper case, blanks dropped); null when it is none. */
+    public static function orderCode(string $typed): ?string
+    {
+        $code = strtoupper((string) preg_replace(self::BLANKS, '', $typed));
+
+        return preg_match('/\A[A-Z0-9]{8}\z/', $code) === 1 ? $code : null;
+    }
+
+    /** Whether $typed says nothing: only spaces, invisible format marks and control characters. */
+    public static function blank(string $typed): bool
+    {
+        return preg_replace(self::BLANKS, '', $typed) === '';
+    }
+
     /** null when left out (blank). @throws InvoiceRefused lookup_code_invalid */
     public static function lookupCode(?string $typed): ?string
     {
@@ -214,8 +228,11 @@ final class InvoiceDesk
      * After the commit: the customer is e-mailed the issued invoice $ulid (its series, number and lookup
      * details as they are now) at the address on the invoice. Never undoes the write; a failure is reported.
      * $corrected: the details changed after an earlier e-mail.
+     *
+     * @return bool whether the e-mail was handed to the queue, not that it arrived (false: no usable address on the
+     *              invoice, or it could not be queued)
      */
-    public static function mail(string $ulid, bool $corrected = false): void
+    public static function mail(string $ulid, bool $corrected = false): bool
     {
         try {
             $row = DB::selectOne(<<<'SQL'
@@ -224,18 +241,22 @@ final class InvoiceDesk
                 where e.ulid = ? and e.status = 'issued'
                 SQL, [$ulid]);
             if (! $row instanceof stdClass) {
-                return;
+                return false;
             }
             $email = trim(Cast::string($row->email ?? ''));
             if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-                return;
+                return false;
             }
             Notification::route('mail', $email)->notify(new InvoiceIssued(
                 Cast::string($row->code), Cast::string($row->series), Cast::int($row->number),
                 is_string($row->lookup_code) ? $row->lookup_code : null, is_string($row->lookup_url) ? $row->lookup_url : null, $corrected,
             ));
+
+            return true;
         } catch (Throwable $e) {
             report($e);
+
+            return false;
         }
     }
 

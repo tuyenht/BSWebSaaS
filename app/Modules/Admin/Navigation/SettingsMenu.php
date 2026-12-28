@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Navigation;
 
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\SiteOwner;
 use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Billing\Policies\CustomerBillingPolicy;
+use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
@@ -109,7 +114,8 @@ final class SettingsMenu
     /**
      * Where the main menu's «Cài đặt» (and /admin/settings) leads: the first site-wide section,
      * opened on phones as the list of sections (LIST_HASH); a member who manages no site-wide
-     * setting goes to Tên miền when that is theirs to read, else to their own «Bảo mật».
+     * setting goes to Tên miền when that is theirs to read, else to «Thanh toán & hóa đơn» when the
+     * menu lists it for them, else to their own «Bảo mật».
      */
     public static function entryUrl(bool $manage, bool $domains): string
     {
@@ -118,6 +124,9 @@ final class SettingsMenu
         }
         if ($domains && Route::has('admin.settings.domains')) {
             return route('admin.settings.domains');
+        }
+        if (self::billing() && Route::has('admin.billing.index')) {
+            return route('admin.billing.index');
         }
 
         return AdminPlane::route('account', ['tab' => 'security']);
@@ -138,6 +147,10 @@ final class SettingsMenu
     private static function platform(): array
     {
         return [
+            self::group('platform', [
+                self::item('system-info', 'platform.settings.general', 'admin.system_info', 'ri-information-2'),
+                self::item('branding', 'platform.settings.branding', 'admin.system_branding', 'ri-palette'),
+            ]),
             self::group('ops', [
                 self::item('system-email', 'platform.settings.email', 'admin.system_email', 'ri-mail-send'),
                 self::item('system-social', 'platform.settings.social', 'admin.system_social', 'ri-shield-user'),
@@ -166,15 +179,24 @@ final class SettingsMenu
         // only the owner changes); another holder of settings.manage who opens the address reads it.
         $advanced = $manage && ($active === 'advanced' || SiteOwner::is(auth()->user()));
 
+        // Thanh toán & hóa đơn: the page itself opens for any member and tells whom to ask, so it stays while
+        // it is open.
+        $billing = $active === 'billing' || self::billing();
+
         $groups[] = self::group('general', $manage ? [
             self::item('general', 'admin.settings.general', 'admin.gs.title', 'ri-information-2'),
             self::item('appearance', 'admin.settings.appearance', 'admin.website_look', 'ri-palette'),
             self::item('admin-ui', 'admin.settings.admin-ui', 'admin.admin_ui', 'ri-layout-4'),
             self::item('langs', 'admin.settings.languages', 'admin.lng.title', 'ri-translate-2'),
         ] : []);
+        // Văn phong thương hiệu while the website may have AI write its posts; the page itself stays while it is
+        // open, so that what is stored can be deleted. The refusal asks the switch first, without a query.
+        $voice = $manage && ($active === 'ai-voice' || app(AiPostDrafts::class)->siteRefusal() === null);
+
         $groups[] = self::group('content', $manage ? [
             self::item('permalinks', 'admin.settings.permalinks', 'admin.pl.title', 'ri-links'),
             self::item('catalog', 'admin.settings.catalog', 'admin.catalog_settings', 'ri-box-3'),
+            $voice ? self::item('ai-voice', 'admin.settings.ai-voice', 'admin.voice.title', 'ri-quill-pen') : null,
         ] : []);
         $groups[] = self::group('marketing', $manage ? [
             self::item('seo', 'admin.settings.seo', 'admin.seoset.title', 'ri-search-eye'),
@@ -186,12 +208,27 @@ final class SettingsMenu
             $domains ? self::item('domains', 'admin.settings.domains', 'admin.domains', 'ri-global') : null,
             $manage ? self::item('email', 'admin.settings.email', 'admin.email_settings', 'ri-mail-send') : null,
             $manage ? self::item('social', 'admin.settings.social', 'admin.social_login', 'ri-shield-user') : null,
+            $manage ? self::item('quota', 'admin.settings.plan-usage', 'admin.pu.title', 'ri-sparkling-2') : null,
+            $billing ? self::item('billing', 'admin.billing.index', 'admin.bl.title', 'ri-bank-card') : null,
         ]);
         $groups[] = self::group('advanced', [
             $advanced ? self::item('advanced', 'admin.settings.advanced', 'admin.adv.title', 'ri-lock-2') : null,
         ], fold: true);
 
         return $groups;
+    }
+
+    /**
+     * Whether «Thanh toán & hóa đơn» is listed: for who may read what the website pays, once there is something
+     * to pay (an order, or customers may open one); never on the console, which has no website. The member's
+     * permissions, already read for this page, are asked first: only who holds this one costs a query.
+     */
+    private static function billing(): bool
+    {
+        $user = auth()->user();
+
+        return $user instanceof User && app(CurrentSite::class)->hasId() && $user->can(CustomerBillingPolicy::PERMISSION)
+            && app(CustomerBilling::class)->onMenu($user);
     }
 
     /**

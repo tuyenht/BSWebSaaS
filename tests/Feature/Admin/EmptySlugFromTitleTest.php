@@ -170,3 +170,16 @@ it('makes an emptied category slug again from the name on save, and keeps it whe
         expect($category->translationFor('vi')?->fresh()?->slug)->toBe('tin-cong-ty');
     });
 });
+
+it('gives a live page\'s unpublished text no address when its link is changed in the list', function (): void {
+    $editor = blankSlugEditor();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        // on the website in another language only, its Vietnamese text never published
+        $page = blankSlugPage($editor, 'Giới thiệu', 'cu', 'published');
+
+        Livewire::actingAs($editor)->test(Index::class)->call('saveSlug', $page->ulid, 'gioi-thieu');
+        expect($page->translationFor('vi')->fresh()->slug)->toBe('gioi-thieu')
+            ->and(SiteRoute::query()->where('entry_id', $page->id)->exists())->toBeFalse();
+    });
+});

@@ -23,6 +23,17 @@ final class ProductPrice
     /** The largest stock count, in digits: inside the integer column. */
     public const int STOCK_DIGITS = 7;
 
+    /** saleApplies() in SQL, over `products`, around its two moments: true or false, never null. */
+    private const array ON_SALE = [
+        '(products.sale_price is not null and products.price is not null and products.sale_price < products.price'
+        .' and (products.sale_starts_at is null or products.sale_starts_at <= ',
+        ') and (products.sale_ends_at is null or products.sale_ends_at >= ',
+        '))',
+    ];
+
+    /** The rule at the moment the statement's transaction began, for one that takes no binding for it. */
+    public const string ON_SALE_NOW = self::ON_SALE[0].'now()'.self::ON_SALE[1].'now()'.self::ON_SALE[2];
+
     /** Whether the text is blank or a whole number this reader accepts (at most $digits significant digits). */
     public static function readable(?string $typed, int $digits = self::AMOUNT_DIGITS): bool
     {
@@ -61,6 +72,24 @@ final class ProductPrice
         return $price !== null && $sale !== null && $sale < $price
             && ($from === null || $from <= $now)
             && ($to === null || $to >= $now);
+    }
+
+    /**
+     * saleApplies() for a statement that reads `products`: true or false, never null.
+     *
+     * @return array{0: literal-string, 1: list<string>} the condition in brackets and its bindings
+     */
+    public static function onSaleSql(DateTimeInterface $now): array
+    {
+        $at = self::moment($now);
+
+        return [self::ON_SALE[0].'?::timestamptz'.self::ON_SALE[1].'?::timestamptz'.self::ON_SALE[2], [$at, $at]];
+    }
+
+    /** A moment as a statement binds it, whatever the time zone of the connection. */
+    public static function moment(DateTimeInterface $at): string
+    {
+        return $at->format('Y-m-d H:i:s.uP');
     }
 
     /**

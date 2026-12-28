@@ -19,7 +19,7 @@ Sources with quotes and URLs: `docs/notes/seo-geo-sources.md` (read 2026-11-11).
 - Real status codes: missing = 404 (or 410 when removed for good), moved = 301 to the new URL, never a 200 "not found" page.
 - Every indexable page has a self `canonical`. Paged lists canonicalise to themselves.
 - Google stopped using rel=prev/next in 2019; keep them only as harmless link hints — crawlable `<a href>` links to every page plus a self canonical are what count.
-- `sitemap.xml` lists only pages that answer 200, are canonical and are indexable. Never list noindex pages (thank-you, search results, cart, checkout, account, admin).
+- `sitemap.xml` lists only pages that answer 200, are canonical and are indexable. Never list noindex pages (thank-you, search results, cart, checkout, account, admin). The one exception: on a name of the website other than its primary (above all the address it moved away from; the primary's `www` twin redirects whole), `sitemap.xml` lists that name's own addresses, each a 301, and `robots.txt` stays readable beside it, so search engines come back to them and move the result.
 - `lastmod` is the time of the last significant change, so Google and Bing keep trusting it. Never write a fake "now". A list page's lastmod is its newest member's change.
 - Add `<image:image><image:loc>` for each page's main images. Leave out `changefreq` and `priority`: both engines ignore them. The Google sitemap ping is gone.
 - `robots.txt` names the sitemap.
@@ -84,7 +84,9 @@ These rules apply to pack writers, demo content and the admin's writing hints.
 - Search crawlers decide visibility: Googlebot, Bingbot, OAI-SearchBot (ChatGPT search), PerplexityBot and Claude-SearchBot. Never block them by default.
 - Training crawlers (GPTBot, ClaudeBot, Google-Extended, CCBot) are a per-site business choice. Blocking them does not remove a site from AI search answers.
 - Do not add `nosnippet` / `max-snippet` limits unless a site asks: they also cut AI use.
-- `llms.txt`: Google Search does not use it. It is optional and not built now.
+- Markdown for AI tools (Google Search does not use it): every indexable page answers `?format=markdown` (content) and `?format=llms` (title, summary, links), converted from the page's own HTML (`ServePageFormat`, `Storefront\Markdown`), and `/llms.txt` (`/{locale}/llms.txt`) indexes the site. Never build a second version of the content; a new block or layout must pass the "says everything the page shows" test in `PageMarkdownTest`. Left out of `markdown` on purpose: a post's side column and previous/next bar (`llms` lists their links), and a line under the title that repeats the description.
+  - They answer only where the page is indexable and the site's `indexable` and `ai_bots` settings are on; otherwise 404 and no head tags. The head names them with `rel="alternate" type="text/markdown"` and `rel="describedby"`; never invent a `rel`, never vary the content of one address by bot name or `Accept` (the edge caches by address).
+  - `format` is shared by the edge only with those two exact values; `/page.md` and `?format=md` are 301s.
 
 ## 7. Speed (also an AI-search factor per Google)
 - Project gates: LCP ≤ 1.5 s, storefront JS ≤ 30 KB (CLAUDE.md §6). Google's own thresholds: INP < 200 ms, CLS < 0.1.

@@ -269,6 +269,7 @@ it('judges a status change on the post as it is now, not as the list loaded it',
 it('opens the editor for a new post but saves it only inside the limits, saying where', function (): void {
     [$jobs, $it, $news] = cwTree();
     cwSection('tin-tuc', $news);
+    cwSection('tuyen-dung', $jobs);
     $lan = cwMember('editor');
     cwLimit($lan, $jobs);
     app()->setLocale('vi');
@@ -284,7 +285,16 @@ it('opens the editor for a new post but saves it only inside the limits, saying 
         expect($editor->errors()->first('categoryId'))->toBe('Bạn chỉ được viết bài trong: Tuyển dụng.')
             ->and(Entry::query()->count())->toBe(0);
 
-        $editor->set('categoryId', $it->id)->call('save')->assertHasNoErrors();
+        // a category inside the limits but of another section is not a way out of this one
+        $editor->set('categoryId', $it->id)->call('save')->assertHasErrors(['categoryId']);
+        expect(Entry::query()->count())->toBe(0);
+
+        Livewire::actingAs($lan)->test(Editor::class, ['section' => 'tuyen-dung'])
+            ->set('title', 'Tuyển kỹ sư')
+            ->set('slug', 'tuyen-ky-su')
+            ->set('categoryId', $it->id)
+            ->call('save')
+            ->assertHasNoErrors();
         expect(Entry::query()->sole()->primaryCategory()?->id)->toBe($it->id);
     });
 });
@@ -549,7 +559,10 @@ it('lists posts for a limited member on a flat query budget', function (): void 
     // +1: the «Hướng dẫn» guide, on the first draw only, names the roles that publish and those that
     // send for review — one query for both, at most 20 roles, whatever the number of rows (the
     // workflow it words is the one the role card already read).
-    expect($unlimited)->toBeLessThanOrEqual(21)
+    // +1: the payment band under the top bar looks for the website's newest order of a plan.
+    // +1: why a draft or waiting row of the page did not go up on schedule, read once for them all.
+    // +1: who else has a row of the page open in the editor, read once for them all.
+    expect($unlimited)->toBeLessThanOrEqual(25) // +1: the account menu's security reminder (one passkey lookup on this address)
         ->and($limited)->toBeLessThanOrEqual($unlimited + 4);
 });
 
@@ -674,7 +687,7 @@ it('adds no query to the posts list of a member who is not limited', function ()
     // entries query. The rows' primary categories are read once, for the Chuyên mục column.
     expect(array_values(array_filter($queries, fn (string $q): bool => str_contains($q, 'root_id'))))->toBe([])
         ->and(array_values(array_filter($queries, fn (string $q): bool => str_contains($q, '"taxonomies"."path"'))))->toHaveCount(1)
-        ->and(count($queries))->toBeLessThanOrEqual(22);
+        ->and(count($queries))->toBeLessThanOrEqual(25); // the payment band's one read is among them; +1: why a row did not go up on schedule, once for the page; +1: who else has these rows open, once for the page
 });
 
 it('re-checks the limits on the locked row before saving a pending change', function (): void {

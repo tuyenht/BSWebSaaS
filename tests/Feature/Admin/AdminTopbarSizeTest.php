@@ -73,10 +73,13 @@ it('sizes the phone search dialog\'s buttons and field as 44px touch targets', f
     assert($dialog instanceof Element);
 
     // Board 01's phone search: ← «Đóng tìm kiếm» 44×44 and the field box 44 high; it only shows below 640px.
+    // Its only other button is the lost answer's «Thử lại», the shared button: 44 on touch through its hit area.
     $buttons = iterator_to_array($dialog->querySelectorAll('button'));
-    expect($buttons)->toHaveCount(1)
+    expect($buttons)->toHaveCount(2)
         ->and($buttons[0]->getAttribute('aria-label'))->toBe(__('admin.search_close'))
-        ->and(explode(' ', (string) $buttons[0]->getAttribute('class')))->toContain('size-hit')->not->toContain('size-10');
+        ->and(explode(' ', (string) $buttons[0]->getAttribute('class')))->toContain('size-hit')->not->toContain('size-10')
+        ->and(trim((string) $buttons[1]->textContent))->toBe(__('admin.search_page.retry'))
+        ->and(explode(' ', (string) $buttons[1]->getAttribute('class')))->toContain('hit-area', 'min-h-control')->not->toContain('size-10');
     $field = $dialog->querySelector('input[type=search]')?->closest('label');
     expect($field)->toBeInstanceOf(Element::class);
     assert($field instanceof Element);

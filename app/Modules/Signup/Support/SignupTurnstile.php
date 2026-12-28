@@ -31,7 +31,7 @@ final readonly class SignupTurnstile
     public function passes(?string $token, ?string $ip = null): bool
     {
         if (! $this->verifier->isConfigured()) {
-            return app()->environment('local', 'testing');
+            return $this->verifier->passable();
         }
 
         return $this->verifier->verify($token, $ip, failOpenOnTransportError: false, hostname: SignupHost::host() ?? '');

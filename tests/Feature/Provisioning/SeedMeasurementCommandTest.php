@@ -8,6 +8,8 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Media\Models\Media;
 use App\Modules\Provisioning\Actions\SeedMeasurementSite;
 use App\Modules\Provisioning\Support\FirstOwner;
+use App\Modules\Storefront\Tracking\GoogleTag;
+use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Tests\Fixtures\StorefrontCards;
@@ -47,6 +49,9 @@ it('seeds the measurement page and the news card grid', function (): void {
     $page = $this->get('http://cwv.platform.test/do-kiem')->assertOk()->getContent();
     expect($page)->toContain('data-sf-slider')
         ->and(substr_count($page, 'role="group" aria-roledescription="slide"'))->toBe(3)
+        // every slide holds its own two buttons
+        ->and(preg_match_all('#<a class="sf-slide__cta[^"]*" href="/lien-he"[^>]*>Nhận báo giá</a>#', $page))->toBe(3)
+        ->and(preg_match_all('#<a class="sf-slide__cta[^"]*" href="'.SeedMeasurementSite::NEWS_PATH.'"[^>]*>Xem tin tức</a>#', $page))->toBe(3)
         ->and($page)->toContain('src="http://cwv.platform.test/cwv-media/'.siteCode($siteId).'/slide-1.webp"')
         ->and($page)->toContain('sf-cards--icon')
         ->and($page)->toContain('sf-cards--product-overlay')
@@ -69,6 +74,12 @@ it('seeds the measurement page and the news card grid', function (): void {
     $post = $this->get('http://cwv.platform.test'.SeedMeasurementSite::CHILD_POST_PATH)->assertOk()->getContent();
     expect($post)->toMatch('#<section class="slot-categories[^"]*".*?aria-current="page"><span class="slot-categories__name">Tin công ty</span>#s');
     $this->get('http://cwv.platform.test'.SeedMeasurementSite::PRODUCT_PATH)->assertOk()->assertSee('Đồ gá kiểm bảng táp-lô');
+
+    // The list of official documents and one document's page, on the section switched on for this site.
+    $documents = $this->get('http://cwv.platform.test'.SeedMeasurementSite::DOCUMENTS_PATH)->assertOk()->getContent();
+    expect($documents)->toContain('href="'.SeedMeasurementSite::DOCUMENT_PATH.'"')
+        ->and(substr_count($documents, '<li class="sf-legal__card">'))->toBe(4);
+    $this->get('http://cwv.platform.test'.SeedMeasurementSite::DOCUMENT_PATH)->assertOk()->assertSee('15/2026/QĐ-TP');
 
     // The main menu has a parent with two sub-links: the phone-menu contrast pass needs them (tap-check.mjs).
     $home = $this->get('http://cwv.platform.test/')->assertOk()->getContent();
@@ -112,6 +123,31 @@ it('changes nothing when run again', function (): void {
     expect(measurementCounts($siteId))->toBe($first)
         ->and($this->get('http://cwv.platform.test/do-kiem')->getContent())->toBe($page)
         ->and(categoryCountDrift($siteId))->toBe([]);   // the category totals follow every seeded post and product
+});
+
+it('with --consent-bar switches on one tool that waits for consent, so the home asks a first-time visitor, and loads nothing from Google', function (): void {
+    $siteId = StorefrontCards::site('Đo tốc độ', 'cwv-consent.platform.test');
+    StorefrontCards::site('Đo tốc độ chính', 'cwv.platform.test');
+    $this->artisan('site:seed-measurement', ['--host' => 'cwv.platform.test'])->assertSuccessful();
+
+    $this->artisan('site:seed-measurement', ['--host' => 'cwv-consent.platform.test', '--consent-bar' => true])->assertSuccessful();
+    $first = measurementCounts($siteId);
+    $this->artisan('site:seed-measurement', ['--host' => 'cwv-consent.platform.test', '--consent-bar' => true])->assertSuccessful();
+
+    $tools = app(Tenancy::class)->enter($siteId, fn (): array => SiteIntegration::query()->where('enabled', true)->pluck('public_id', 'provider')->all());
+    expect($tools)->toBe(['gads' => SeedMeasurementSite::CONSENT_TOOL_ID])
+        ->and(measurementCounts($siteId))->toBe($first);
+
+    app()->forgetScopedInstances();
+    $home = (string) $this->get('http://cwv-consent.platform.test/')->assertOk()->getContent();
+    expect($home)->toContain('data-sf-consent-bar hidden>')->toContain('data-sf-consent-boot=')
+        // Ads waits for a grant: the held init script alone, no Google script tag on the measured page
+        ->toContain('>'.GoogleTag::INIT.'</script>')
+        ->not->toMatch('#<script[^>]*\ssrc="https://[^"]*google#')->not->toContain('googleadservices');
+
+    // the measurement site without the option has no bar
+    app()->forgetScopedInstances();
+    expect((string) $this->get('http://cwv.platform.test/')->assertOk()->getContent())->not->toContain('data-sf-consent');
 });
 
 it('writes nothing to another site', function (): void {

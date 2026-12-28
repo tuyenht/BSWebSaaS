@@ -2,6 +2,7 @@
 
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Tracking\Leads\LeadConversion;
@@ -10,6 +11,7 @@ use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use App\Modules\Storefront\Tracking\Leads\SendLeadConversion;
 use App\Modules\Storefront\Tracking\Leads\SendLeadWebhook;
 use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\Webhook\HostResolver;
 use App\Modules\Storefront\Tracking\Webhook\WebhookSender;
 use App\Modules\Tenancy\Context\ResolvedHost;
@@ -42,6 +44,7 @@ const LWH_IP = '93.184.216.34';
 
 beforeEach(function (): void {
     seedTenancy(); // sites 1 (a.test) / 2 (b.test)
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     Cache::flush();
     config(['services.turnstile.secret_key' => '']);
     Http::preventStrayRequests();
@@ -405,7 +408,7 @@ it('sends what failed on its next try', function (): void {
 
 // ── When ─────────────────────────────────────────────────────────────────────────────────────────
 
-it('sends only while the webhook is on and the website’s server switch and plan allow it', function (Closure $change): void {
+it('sends only while the webhook is on and the website’s server switch and plan allow it, and the plan has tracking tools', function (Closure $change): void {
     lwhHook();
     app(Tenancy::class)->enter(1, $change);
     Http::fake();
@@ -422,6 +425,7 @@ it('sends only while the webhook is on and the website’s server switch and pla
     'a value the key no longer opens' => [fn () => SiteIntegration::query()->where('provider', 'webhook')->update(['secret_enc' => 'not-a-ciphertext'])],
     'an address edited by hand into a private one' => [fn () => SiteIntegration::query()->where('provider', 'webhook')->update(['secret_enc' => app(SecretBox::class)->encrypt(json_encode(['url' => 'https://localhost/x', 'key' => LWH_KEY]))])],
     'no webhook' => [fn () => SiteIntegration::query()->where('provider', 'webhook')->delete()],
+    'the plan without tracking tools (the free trial)' => [fn () => SiteFeature::query()->updateOrCreate(['feature_key' => 'tracking.integrations'], ['value' => false])],
 ]);
 
 it('hands the lead over whatever the visitor’s ads consent or do-not-track says', function (array $headers): void {
@@ -449,6 +453,18 @@ it('queues nothing for a spam lead or a preview', function (): void {
     PreviewMode::enable($request);
     app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->capture($request, lwhLead()));
     Queue::assertNotPushed(SendLeadWebhook::class);
+});
+
+it('queues nothing for a lead kept past the website\'s hourly ceiling', function (): void {
+    Queue::fake();
+    lwhHook();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
+
+    lwhPost();
+    lwhPost(); // past the ceiling: kept, flagged, quiet
+
+    expect(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->orderBy('id')->pluck('is_spam')->all()))->toBe([false, true]);
+    Queue::assertPushed(SendLeadWebhook::class, 1);
 });
 
 it('runs no query of its own while it queues the lead, and pushes it only once the lead is committed', function (): void {
@@ -530,4 +546,31 @@ it('sends a website’s lead only to that website’s address, and never another
 
         return $request->url() === LWH_URL_B && hash_equals(hash_hmac('sha256', $sig[1].'.'.$request->body(), str_repeat('9', 64)), $sig[2]);
     });
+});
+
+it('signs a lead with the key read as it is sent: a renewed key signs new leads and those already waiting', function (): void {
+    lwhHook();
+    Http::fake(['*' => Http::response('', 200)]);
+    Queue::fake([SendLeadWebhook::class]);
+    lwhPost();
+    [$waiting] = lwhQueued();
+
+    $manager = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($manager, 'site-admin', ['settings.manage']));
+    $this->actingAs($manager->fresh());
+    $end = app(Tenancy::class)->enter(1, fn () => app(SiteIntegrations::class)->renewWebhookKey());
+    $key = app(Tenancy::class)->enter(1, fn () => app(SiteIntegrations::class)->webhook()['key']);
+    expect($key)->not->toBe(LWH_KEY)->and(substr($key, -4))->toBe($end);
+
+    lwhRun($waiting);
+    lwhRun(new SendLeadWebhook(1, (string) lwhLead()->ulid, 'a.test', 'vi'));
+
+    $signed = fn (string $with): Closure => function ($request) use ($with): bool {
+        preg_match('/\At=(\d+),v1=([0-9a-f]{64})\z/', $request->header('X-Signature')[0], $sig);
+
+        return hash_equals(hash_hmac('sha256', $sig[1].'.'.$request->body(), $with), $sig[2]);
+    };
+    Http::assertSentCount(2);
+    expect(Http::recorded($signed($key)))->toHaveCount(2)
+        ->and(Http::recorded($signed(LWH_KEY)))->toHaveCount(0);
 });

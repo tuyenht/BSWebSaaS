@@ -502,3 +502,23 @@ test('a touch outside a marked link asks for nothing', () => {
     doc.body.dispatchEvent(new window.Event('touchstart', { bubbles: true }));
     assert.equal(calls.length, 0);
 });
+
+test('every warm answer, used or not, is handed to the session dialog (admin-session.js decides what counts)', async () => {
+    const handed = [];
+    window.bsSessionTouch = (res) => handed.push(res);
+    try {
+        hover($('list'));
+        const page = response('https://a.test/admin/content?section=posts');
+        calls[0].resolve(page);
+        await turn();
+        leave($('list'));
+        mock.timers.tick(FRESH_MS);
+        hover($('media'));
+        const refused = response('https://a.test/admin/media', { status: 500 });
+        calls[1].resolve(refused);
+        await turn();
+        assert.deepEqual(handed, [page, refused]);
+    } finally {
+        delete window.bsSessionTouch;
+    }
+});

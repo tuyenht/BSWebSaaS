@@ -17,7 +17,8 @@ use Tests\TestCase;
  * signed-in operator reaches only the account page (where the app is turned on) and what that page
  * uses: its own Livewire updates, signing out, the session ping, the language switch, their own
  * theme and hint preferences and the start of a «Liên kết». Every other console page goes to the
- * account page's «Bảo mật» tab; any other request there is refused, and so is a console screen's
+ * account page's «Bảo mật» tab, but the one where an outside application asks for access, which says so
+ * itself and is refused all the same; any other request there is refused, and so is a console screen's
  * update sent under a website's host. Websites' admins and staff with the app are untouched.
  */
 
@@ -56,9 +57,9 @@ function cagWorkPages(): array
     $site = trim(Site::query()->orderBy('id')->firstOrFail()->ulid);
 
     return [
-        '/tenants', "/tenants/{$tenant}", '/sites', "/sites/{$site}", "/sites/{$site}/domains",
-        "/sites/{$site}/workflows", '/audit', '/support', '/support/back', '/notifications', '/plans',
-        '/plans/new', '/settings/email', '/settings/social', '/settings/security',
+        '/', '/tenants', "/tenants/{$tenant}", '/sites', "/sites/{$site}", "/sites/{$site}/domains",
+        "/sites/{$site}/workflows", '/audit', '/support', '/support/back', '/notifications', '/search', '/plans',
+        '/plans/new', '/payments', '/promotions', '/promotions/new', '/pricing', '/staff', '/ai', '/settings/email', '/settings/social', '/settings/security',
     ];
 }
 
@@ -103,13 +104,13 @@ function cagNextSnapshot(TestResponse $response): string
 
 it('sends an operator without the app from every console page to the account page\'s «Bảo mật» tab', function (): void {
     $operator = cagOperator(app: false);
-    $account = cagUrl('/account?tab=security');
+    $account = cagUrl('/account?tab=security#ac-h-tfa');
 
     foreach (cagWorkPages() as $path) {
         $this->actingAs($operator)->get(cagUrl($path))->assertRedirect($account);
     }
-    // the console's front page and «/admin» go on to the first console page, and from there here
-    $this->actingAs($operator)->get(cagUrl('/'))->assertRedirect(cagUrl('/tenants'));
+    // «/admin» goes on to the console's first page, and from there here
+    $this->actingAs($operator)->get(cagUrl('/admin'))->assertRedirect(route('platform.dashboard'));
     // not a way round: HEAD as GET, a JSON caller refused; OPTIONS answers no page
     $this->actingAs($operator)->call('HEAD', cagUrl('/tenants'))->assertRedirect($account);
     $this->actingAs($operator)->getJson(cagUrl('/tenants'))->assertForbidden();
@@ -120,7 +121,7 @@ it('sends an operator without the app from every console page to the account pag
 it('opens the account page, its own updates, signing out, the session ping and the language switch', function (): void {
     $operator = cagOperator(app: false);
 
-    $html = (string) $this->actingAs($operator)->get(cagUrl('/account?tab=security'))->assertOk()
+    $html = (string) $this->actingAs($operator)->get(cagUrl('/account?tab=security#ac-h-tfa'))->assertOk()
         ->assertSee(__('admin.account.tfa_plat_need_title'))->getContent();
     $this->actingAs($operator)->get(cagUrl('/account'))->assertOk();
     cagUpdate($this, $operator, [cagSnapshot($html)], ['tab' => 'profile'])->assertOk();
@@ -179,7 +180,7 @@ it('leaves staff with the app free on every console page', function (): void {
 
 it('opens the console at the next request once the app is turned on on the account page', function (): void {
     $operator = cagOperator(app: false);
-    $this->actingAs($operator)->get(cagUrl('/tenants'))->assertRedirect(cagUrl('/account?tab=security'));
+    $this->actingAs($operator)->get(cagUrl('/tenants'))->assertRedirect(cagUrl('/account?tab=security#ac-h-tfa'));
 
     // the page's own steps, each a real update through the gate
     $snapshot = cagSnapshot((string) $this->actingAs($operator)->get(cagUrl('/account'))->assertOk()->getContent());
@@ -236,4 +237,12 @@ it('runs the gate on the console and on /livewire/update, and only there', funct
     expect($console)->toContain(RequireConsoleAuthenticator::class)
         ->and($update)->toContain(RequireConsoleAuthenticator::class)
         ->and($tenantAdmin)->not->toContain(RequireConsoleAuthenticator::class);
+});
+
+it('lets one console page only say itself that the app is needed first', function (): void {
+    $own = collect(app('router')->getRoutes()->getRoutes())
+        ->filter(fn ($route): bool => array_key_exists(RequireConsoleAuthenticator::NOTICE, $route->getAction()))
+        ->map(fn ($route): ?string => $route->getName())->values()->all();
+
+    expect($own)->toBe(['mcp.oauth.authorize']);
 });

@@ -31,7 +31,7 @@
     </div>
 @endif
 @foreach ($section['options'] as $option)
-    <label @class([
+    <label wire:key="{{ $name }}-{{ $option['value'] }}" @class([
         'flex min-h-menu-row cursor-pointer items-center gap-2.5 py-1.5 pe-4 text-body text-text hover:bg-surface-hover has-checked:font-bold any-pointer-coarse:min-h-menu-row-touch',
         match (min(2, max(0, (int) ($option['depth'] ?? 0)))) { 1 => 'ps-8', 2 => 'ps-12', default => 'ps-4' },
         'border-t border-border' => $option['divider'] ?? false,
@@ -40,7 +40,7 @@
                name="{{ $name }}"
                value="{{ $option['value'] }}"
                wire:model.live="{{ $section['model'] }}"
-               class="size-4.5 shrink-0 accent-primary-text">
+               class="tick-box">
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ $option['label'] }}</span>
         @if (isset($option['count']))
             <span class="shrink-0 text-small font-normal text-text-muted">{{ is_int($option['count']) ? \Illuminate\Support\Number::format($option['count'], locale: app()->getLocale()) : $option['count'] }}</span>
@@ -50,7 +50,7 @@
 @if ($section['more'] ?? null)
     <button type="button" aria-expanded="false" wire:click="{{ $section['more']['call'] }}"
             class="flex min-h-menu-row w-full cursor-pointer items-center gap-2.5 ps-4 pe-4 text-start text-body text-text hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
-        <i class="ri-arrow-down-s-line text-lg text-primary-text" aria-hidden="true"></i><span class="min-w-0 font-semibold text-primary-text">{{ $section['more']['label'] }}</span>
+        <x-bs-admin::icon name="ri-arrow-down-s" class="size-ic shrink-0 text-primary-text" /><span class="min-w-0 font-semibold text-primary-text">{{ $section['more']['label'] }}</span>
     </button>
 @endif
 @if ($section['range'] ?? null)

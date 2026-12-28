@@ -64,8 +64,8 @@
                 </div>
                 <div class="flex shrink-0 items-center gap-2.5 @max-[27.875rem]/inv:order-1">
                     <span class="text-body text-text">{{ $invitation ? __('admin.plans_on') : __('admin.plans_off') }}</span>
-                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $invitation ? 'true' : 'false' }}"
-                            aria-label="{{ __('admin.plans_inv_title') }}" wire:click="toggleInvitation" wire:loading.attr="disabled" wire:target="toggleInvitation"></button>
+                    <x-bs-admin::switch :checked="$invitation"
+                        aria-label="{{ __('admin.plans_inv_title') }}" wire:click="toggleInvitation" wire:loading.attr="disabled" wire:target="toggleInvitation" />
                 </div>
             </div>
             @if ($invitation && ! $plansDiffer)
@@ -136,11 +136,11 @@
                     <span></span><span>{{ __('admin.plans_col_plan') }}</span><span>{{ __('admin.plans_col_sold') }}</span><span>{{ __('admin.plans_col_customers') }}</span><span>{{ __('admin.plans_col_features') }}</span><span class="text-end">{{ __('admin.plans_col_actions') }}</span>
                 </div>
 
-                <div wire:loading.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" class="w-full @min-[52rem]/pl:col-span-full">
+                <div wire:loading.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" aria-busy="true" class="w-full @min-[52rem]/pl:col-span-full">
                     @foreach (range(1, 4) as $i)
                         <div class="flex flex-col gap-2 border-b border-border px-4 py-4" aria-hidden="true">
-                            <div class="h-3.5 w-1/2 animate-pulse rounded bg-surface-muted"></div>
-                            <div class="h-3.5 w-3/4 animate-pulse rounded bg-surface-muted"></div>
+                            <x-bs-admin::skeleton ground="bg-surface-muted" class="h-3.5 w-1/2" />
+                            <x-bs-admin::skeleton ground="bg-surface-muted" class="h-3.5 w-3/4" />
                         </div>
                     @endforeach
                     <p class="sr-only">{{ __('admin.plans_loading') }}</p>
@@ -192,9 +192,9 @@
                                     </div>
                                 </div>
                                 <div class="col-start-2 row-start-1 flex items-center gap-2.5 justify-self-end @min-[52rem]/pl:col-start-auto @min-[52rem]/pl:row-start-auto @min-[52rem]/pl:justify-self-start">
-                                    <button type="button" class="switch hit-area" data-guide="row-switch" role="switch" aria-checked="{{ $row['sold'] ? 'true' : 'false' }}"
-                                            aria-label="{{ __('admin.plans_sold_aria', ['name' => $row['name']]) }}"
-                                            wire:click="toggleSold({{ Js::from($row['key']) }})" wire:loading.attr="disabled" wire:target="toggleSold"></button>
+                                    <x-bs-admin::switch data-guide="row-switch" :checked="$row['sold']"
+                                        aria-label="{{ __('admin.plans_sold_aria', ['name' => $row['name']]) }}"
+                                        wire:click="toggleSold({{ Js::from($row['key']) }})" wire:loading.attr="disabled" wire:target="toggleSold" />
                                     <x-bs-admin::status-pill :status="$statusPill[$row['status']]">{{ $statusText[$row['status']] }}</x-bs-admin::status-pill>
                                 </div>
                                 <div class="col-span-2 text-body text-text @min-[52rem]/pl:col-span-1">{{ $row['customers'] > 0 ? __('admin.plans_customers_n', ['n' => $num($row['customers'])]) : __('admin.plans_customers_none') }}</div>

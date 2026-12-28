@@ -200,8 +200,9 @@ it('puts the shared plan lock at every screen that shows a feature outside the p
     'permalinks' => ['settings/permalinks', 1],
     'roles' => ['roles/index', 1],
     'members: panel and invitation' => ['users/index', 2],
-    'dashboard' => ['dashboard', 1],
+    'dashboard: trial card, figure cards and storage' => ['dashboard', 3],
     'plans preview' => ['platform/plans/index', 1],
+    'a paused trial website' => ['../errors/partials/paused', 1],
 ]);
 
 it('draws the plan lock\'s bordered «Xem gói nâng cấp» to the support mailbox, a picture of it, or none', function (): void {
@@ -231,7 +232,7 @@ it('draws a checkbox row and a radio row with the same classes', function (): vo
     $box = $classOf(Blade::render('<x-bs-admin::option-row><input type="checkbox" value="a"><span>A</span></x-bs-admin::option-row>'));
     $radio = $classOf(Blade::render('<x-bs-admin::option-row><input type="radio" name="r" value="a"><span>A</span></x-bs-admin::option-row>'));
 
-    expect($box)->toBe($radio)->toContain('border-border-strong')->toContain('has-checked:border-primary-text')->toContain(e('[&>input]:size-4.5'));
+    expect($box)->toBe($radio)->toContain('border-border-strong')->toContain('has-checked:border-primary-text');
 });
 
 it('counts six first steps on a new website, the languages and the menus turning done from what it holds', function (): void {
@@ -274,8 +275,8 @@ it('shows «0/6» on a new website for whoever runs it', function (): void {
     $this->actingAs($member)->get('http://a.test/admin')->assertOk()
         ->assertSee(__('dash.start_progress', ['done' => 0, 'total' => 6]))
         ->assertSee(__('dash.step_langs'))->assertSee(__('dash.step_menus'))
-        ->assertSee('href="'.route('admin.settings.languages').'"', false)
-        ->assertSee('href="'.route('admin.menus.index').'"', false);
+        ->assertSee('href="'.route('admin.settings.languages').'#add-language"', false)
+        ->assertSee('href="'.route('admin.menus.index').'#menu-areas"', false);
 });
 
 it('offers no «Chọn ngôn ngữ» on a one-language plan, so the list can finish', function (): void {

@@ -19,6 +19,7 @@ const RC_KEY = 'k3y_Of-A-Visitor-0123456789';
 
 beforeEach(function (): void {
     seedTenancy();
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     foreach (['127.0.0.1', '203.0.113.7', '203.0.113.9', '203.0.113.10'] as $ip) {
         RateLimiter::clear('consent-ip:'.$ip);
         RateLimiter::clear('consent:1:'.$ip);
@@ -145,6 +146,49 @@ it('takes a withdrawal made on a page that still showed an older notice', functi
         ->and(rcRows()[0]['source'])->toBe('withdraw');
 });
 
+it('keeps what a choice takes back on a page that still shows an earlier notice, and grants nothing there', function (array $choices, string $left): void {
+    rcPost($this, rcJson(['choices' => ['analytics' => true, 'ads' => false, 'functional' => true]]))->assertNoContent();
+    rcPost($this, rcJson(['version' => 'v1', 'source' => 'settings', 'choices' => $choices]))->assertStatus(422);
+    rcPost($this, rcJson(['version' => 'v1', 'source' => 'settings', 'choices' => $choices]))->assertStatus(422); // sent again: nothing more to take back
+
+    $rows = rcRows();
+    $tally = (array) DB::connection('pgsql_admin')->selectOne('select sum(accepted)::int as accepted, sum(rejected)::int as rejected, sum(customized)::int as customized, sum(withdrawn)::int as withdrawn from consent_choice_daily where site_id = 1');
+    expect($rows)->toHaveCount(2)
+        ->and($rows[1])->toBe(['site_id' => 1, 'visitor_key' => RC_KEY, 'version' => 'v2', 'choices' => $left, 'gpc' => false, 'source' => 'withdraw'])
+        ->and($tally['withdrawn'])->toBe(1)
+        ->and($tally['accepted'] + $tally['rejected'] + $tally['customized'])->toBe(1);
+})->with([
+    'one group given back, one added' => [['analytics' => false, 'ads' => true, 'functional' => true], '{"ads": false, "analytics": false, "functional": true}'],
+    'one group given back, the other kept' => [['analytics' => true, 'ads' => false, 'functional' => false], '{"ads": false, "analytics": true, "functional": false}'],
+    'every group given back, one added' => [['analytics' => false, 'ads' => true, 'functional' => false], '{"ads": false, "analytics": false, "functional": false}'],
+]);
+
+it('stores nothing for a choice under a notice not in force that takes nothing back', function (): void {
+    rcPost($this, rcJson(['version' => 'v1']))->assertStatus(422); // a first choice: nothing was granted before
+    expect(rcRows())->toBe([]);
+
+    rcPost($this, rcJson())->assertNoContent();
+    rcPost($this, rcJson(['version' => 'v1', 'choices' => ['analytics' => true, 'ads' => true, 'functional' => true]]))->assertStatus(422);
+    rcPost($this, rcJson(['version' => 'v9', 'choices' => ['analytics' => true, 'ads' => true, 'functional' => true]]))->assertStatus(422);
+    expect(rcRows())->toHaveCount(1);
+});
+
+it('keeps what a choice takes back under a version no record names, by the notice the consent was given for', function (string $version, bool $keeps): void {
+    rcPost($this, rcJson(['choices' => ['analytics' => true, 'ads' => false, 'functional' => true]]))->assertNoContent();
+    foreach ([1, 2] as $time) { // sent again: nothing more to take back
+        rcPost($this, rcJson(['version' => $version, 'choices' => ['analytics' => $keeps, 'ads' => false, 'functional' => false]]))->assertStatus(422);
+    }
+
+    $rows = rcRows();
+    expect($rows)->toHaveCount(2)
+        ->and($rows[1])->toBe(['site_id' => 1, 'visitor_key' => RC_KEY, 'version' => 'v2', 'choices' => '{"ads": false, "analytics": '.($keeps ? 'true' : 'false').', "functional": false}', 'gpc' => false, 'source' => 'withdraw'])
+        ->and(DB::connection('pgsql_admin')->table('consent_notices')->where('site_id', 1)->where('version', $version)->exists())->toBeFalse();
+})->with([
+    'a page nobody chose on, one group kept' => ['default-0000000000', true],
+    'a page nobody chose on, every group given back' => ['default-0000000000', false],
+    'another website’s notice' => ['b1', true],
+]);
+
 it('records the platform’s default words as the notice a first choice answers, once, for a public language only', function (): void {
     DB::connection('pgsql_admin')->table('consent_notices')->where('site_id', 1)->where('locale', 'vi')->delete();
     $version = ConsentNotices::defaultVersion('vi');
@@ -222,7 +266,9 @@ it('limits each address on each website, and another website keeps its own count
     rcPost($this, rcJson(['choices' => ['analytics' => false, 'ads' => false, 'functional' => false]]))->assertStatus(429);
     rcPost($this, rcJson(['version' => 'b1']), host: 'b.test')->assertNoContent();
 
-    expect(rcRows())->toHaveCount(2);
+    // the refused «Từ chối» stored nothing, so the daily tally holds no refusal either
+    expect(rcRows())->toHaveCount(2)
+        ->and((int) DB::connection('pgsql_admin')->table('consent_choice_daily')->where('site_id', 1)->sum('rejected'))->toBe(0);
 });
 
 it('limits each address across every website, whatever website it names', function (): void {
@@ -259,13 +305,13 @@ it('refuses a body over the cap, by its length and by reading no further than th
     expect(rcRows())->toHaveCount(1);
 });
 
-it('takes one visitor’s choices one at a time, locking that visitor on this website before it checks for a repeat', function (): void {
+it('takes one visitor’s choices one at a time, locking that visitor on this website before it reads the latest one', function (string $version, int $status): void {
     $queries = [];
     DB::listen(function (QueryExecuted $q) use (&$queries): void {
         $queries[] = [$q->sql, $q->bindings];
     });
 
-    rcPost($this, rcJson())->assertNoContent();
+    rcPost($this, rcJson(['version' => $version]))->assertStatus($status);
 
     $key = rcChoice()['visitor_key'];
     $lock = array_search(true, array_map(fn (array $q): bool => str_contains($q[0], 'pg_advisory_xact_lock') && $q[1] === ['consent:1:'.$key], $queries), true);
@@ -273,7 +319,7 @@ it('takes one visitor’s choices one at a time, locking that visitor on this we
     expect($lock)->toBeInt()
         ->and($read)->toBeInt()
         ->and($lock)->toBeLessThan($read);
-});
+})->with(['the notice in force' => ['v2', 204], 'an earlier notice' => ['v1', 422]]);
 
 it('takes a choice from a visitor who brings the session cookie, such as one who has just sent a form', function (): void {
     rcPost($this, rcJson(), cookies: [(string) config('session.cookie') => 'anything'])->assertNoContent();
@@ -317,4 +363,43 @@ it('adds no query to an ordinary page request', function (): void {
 
     expect($sql)->not->toBeEmpty()
         ->and(array_filter($sql, fn (string $q): bool => str_contains($q, 'consent_')))->toBe([]);
+});
+
+it('counts a stored choice in the daily tally inside the same transaction, after the visitor’s lock and the record', function (): void {
+    $queries = [];
+    DB::listen(function (QueryExecuted $q) use (&$queries): void {
+        $queries[] = [$q->sql, DB::connection($q->connectionName)->transactionLevel()];
+    });
+
+    rcPost($this, rcJson())->assertNoContent();
+
+    $at = fn (string $needle): int|false => array_search(true, array_map(fn (array $q): bool => str_contains($q[0], $needle), $queries), true);
+    $lock = $at('pg_advisory_xact_lock');
+    $record = $at('insert into "consent_records"');
+    $tally = $at('insert into consent_choice_daily');
+    expect($lock)->toBeInt()
+        ->and($record)->toBeInt()
+        ->and($tally)->toBeInt()
+        ->and($lock)->toBeLessThan($record)
+        ->and($record)->toBeLessThan($tally)
+        ->and($queries[$tally][1])->toBeGreaterThanOrEqual(1)
+        ->and((int) DB::connection('pgsql_admin')->table('consent_choice_daily')->where('site_id', 1)->sum('accepted'))->toBe(1);
+});
+
+it('stores no record when its tally cannot be counted: the two commit or roll back together', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    // a day already at the largest count an integer holds: one more fails
+    $admin->statement("insert into consent_choice_daily (site_id, day, accepted) values (1, (now() at time zone 'Asia/Ho_Chi_Minh')::date, 2147483647)");
+
+    rcPost($this, rcJson())->assertStatus(500);
+
+    expect(rcRows())->toBe([])
+        ->and($admin->table('consent_choice_daily')->pluck('accepted')->all())->toBe([2147483647]);
+});
+
+it('counts nothing for a repeat it does not store', function (): void {
+    rcPost($this, rcJson())->assertNoContent();
+    rcPost($this, rcJson())->assertNoContent();
+
+    expect((int) DB::connection('pgsql_admin')->table('consent_choice_daily')->sum('accepted'))->toBe(1);
 });

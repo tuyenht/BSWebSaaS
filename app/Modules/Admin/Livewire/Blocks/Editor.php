@@ -7,15 +7,19 @@ namespace App\Modules\Admin\Livewire\Blocks;
 use App\Modules\Admin\Livewire\Blocks\Concerns\GatesBlockScreens;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
+use App\Modules\Admin\Livewire\Concerns\LeavesAfterSaving;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Builder\FormBlockIds;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ContentBlocks\PublishContentBlock;
 use App\Modules\Cms\Actions\ContentBlocks\SaveContentBlockBody;
 use App\Modules\Cms\ContentBlocks\ContentBlockVersion;
 use App\Modules\Cms\Exceptions\ContentBlockChangeRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Queries\ContentBlockUsages;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
@@ -50,6 +54,7 @@ final class Editor extends Component
     use GatesBlockScreens {
         GatesBlockScreens::boot as private bootLibrary;
     }
+    use LeavesAfterSaving;
     use WithMediaLibraryPicker;
 
     #[Locked]
@@ -119,7 +124,7 @@ final class Editor extends Component
         }
         $this->load($block);
         // the library's «Tạo & mở Trình dựng» says it was created as this screen opens
-        $flash = session(Library::FLASH);
+        $flash = session()->pull(Library::FLASH);
         if (is_string($flash) && $flash !== '') {
             $this->toast($flash);
         }
@@ -149,6 +154,7 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closePickSearch();
         if ($this->openBlock !== null) {
             $this->openBlock = match (true) {
                 $this->openBlock === $index => null,
@@ -193,6 +199,11 @@ final class Editor extends Component
             $this->toast(__(self::refusalKey($e->reason)), 'error');
 
             return false;
+        } catch (PublishBlockedException $blocked) {
+            $this->addError('blocks', $blocked->summary());
+            $this->toast(__('blocks.err_body'), 'error');
+
+            return false;
         } catch (AuthorizationException) {
             $this->toast(__('blocks.toast_cannot'), 'error');
 
@@ -217,6 +228,10 @@ final class Editor extends Component
             $this->toast(__(self::refusalKey($e->reason)), 'error');
 
             return;
+        } catch (PublishBlockedException $blocked) {
+            $this->addError('blocks', $blocked->summary());   // saved, still a draft
+
+            return;
         } catch (AuthorizationException) {
             $this->toast(__('blocks.toast_cannot'), 'error');
 
@@ -225,10 +240,10 @@ final class Editor extends Component
         $this->isDraft = false;
         $block = $this->block();
         $places = app(ContentBlockUsages::class)->countsFor([$block->id])[$block->id] ?? 0;
-        session()->flash(Library::FLASH, $places > 0
+        session()->put(Library::FLASH, $places > 0
             ? __('blocks.toast_published', ['name' => $this->blockName, 'places' => trans_choice('blocks.n_places', $places, ['n' => $places])])
             : __('blocks.toast_published_none', ['name' => $this->blockName]));
-        $this->redirectRoute('admin.blocks.index', navigate: true);
+        $this->leaveSaved(route('admin.blocks.index'));
     }
 
     /** «Lưu & quay lại»: save, then the library says it was saved. */
@@ -237,8 +252,8 @@ final class Editor extends Component
         if (! $this->save()) {
             return;
         }
-        session()->flash(Library::FLASH, __('blocks.toast_saved_back', ['name' => $this->blockName]));
-        $this->redirectRoute('admin.blocks.index', navigate: true);
+        session()->put(Library::FLASH, __('blocks.toast_saved_back', ['name' => $this->blockName]));
+        $this->leaveSaved(route('admin.blocks.index'));
     }
 
     /** The unsaved question's «Thoát không lưu»: this language's layout as last saved. */
@@ -270,6 +285,7 @@ final class Editor extends Component
 
     public function render(): View
     {
+        $this->nameBlocks();
         $urls = app(MediaUrlResolver::class);
         $schemas = $this->schemas();
         $buttonPanel = $this->buttonPanel($schemas);
@@ -291,7 +307,6 @@ final class Editor extends Component
             'schemas' => $schemas,
             'urls' => $urls,
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
-            'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
         ])->title($title);
@@ -301,6 +316,18 @@ final class Editor extends Component
     protected function pickedSingleImage(Media $media): void
     {
         $this->placeBlockImage($media);
+    }
+
+    /** A shared block's own layout is checked as its save checks it: it places no shared block. */
+    private function pasteRule(): ValidPageJson
+    {
+        return app(ValidPageJson::class)->forBlockBody();
+    }
+
+    /** «Thêm khối» here: the listed kinds (a shared block places no shared block). */
+    private function pasteKinds(): array
+    {
+        return $this->addableTypes();
     }
 
     private function authorizeEditing(): void
@@ -332,6 +359,7 @@ final class Editor extends Component
         $this->blocks = $this->layoutForEditor($this->normalizeBlocks($saved));
         $this->openBlock = null;
         $this->lookSplit = [];
+        $this->closePickSearch();
         $this->blockName = $block->name;
         $this->isDraft = $block->status !== ContentBlock::PUBLISHED;
         $this->version = ContentBlockVersion::current($block);
@@ -341,7 +369,7 @@ final class Editor extends Component
 
     private function hash(): string
     {
-        return hash('xxh128', (string) json_encode($this->blocks));
+        return hash('xxh128', (string) json_encode(FormBlockIds::drop($this->blocks)));
     }
 
     private function toast(string $message, string $tone = 'success'): void

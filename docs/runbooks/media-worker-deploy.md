@@ -59,10 +59,28 @@ wrangler deploy
 ```
 This binds `baoson-media` as `MEDIA` and routes `files.baoson.net/*` to the Worker.
 
-The Worker sends the Content-Type from the key's extension (jpg, jpeg, png, webp, gif, avif, pdf),
+The Worker sends the Content-Type from the key's extension (jpg, jpeg, png, webp, gif, avif, svg, pdf),
 never the object's stored metadata; every other extension and every key whose first segment starts
 with `_` (uploads in flight) is a 404. Responses carry `X-Content-Type-Options: nosniff` and a
 sandbox CSP; a PDF is `Content-Disposition: attachment`.
+
+**A new width** goes live here before the app asks for it, else every image asked at it is a 400:
+1. Add it to `ALLOWED_WIDTHS`, deploy, and check it on an image whose master is wider than it and is not an
+   AVIF: `curl -sI -H 'Accept: image/avif' "<image>?w=<width>"` must say 200 and `image/avif`.
+2. Only then add it to `config/media.php` (`widths`), and release the app.
+
+Each image then asked at the new width is one more unique transformation of the month's shared quota
+(step 4); past the quota that width answers the full master.
+
+**Taking a width out** goes the other way: out of the app first, released, and it stays in the Worker as
+long as a page kept by a browser, a search engine or Cloudflare may still ask for it. When in doubt leave
+it in: a width nobody asks for costs nothing.
+
+**Another quality** (`AVIF_QUALITY`): compare real pictures first, without a deploy, on a host whose zone has image
+transformations on: `https://<media host>/cdn-cgi/image/width=768,quality=<n>,format=avif,fit=scale-down/<key>`.
+After the deploy new visitors get the new pictures at once: the Worker runs on every request and asks for
+the new quality, which Cloudflare keeps apart from the old one. A browser that already holds a picture keeps
+it, up to a year. The quota (step 4) is not touched: neither the quality nor the format counts.
 
 ### Old folders of a moved website (`vars.LEGACY_PREFIXES` in `wrangler.jsonc`)
 Files a website filed before website codes (`an-vinh/…`, `co-khi-chinh-xac-an-vinh/library/…`) are
@@ -99,8 +117,8 @@ through this one Worker, so the limits are shared by all sites:
 - Workers Free: 100,000 requests a day (resets 00:00 UTC). Past it the route answers error 1027 —
   the route is *fail closed*, and *fail open* would not help, since nothing stands behind the `AAAA 100::`.
   Measured 07–14/11 with one demo site: 133–15,227 requests a day.
-- Image Transformations Free: 5,000 unique transformations a calendar month (image + width; the format
-  is not counted). Past it, sizes already cached keep working and a new size answers 9422, which the
+- Image Transformations Free: 5,000 unique transformations a calendar month (image + width; neither the
+  format nor the quality is counted, Cloudflare's pricing page, read 26/12/2026). Past it, sizes already cached keep working and a new size answers 9422, which the
   Worker turns into the raw master.
 - Both need the paid plans before the platform carries many sites; that is the owner's decision.
 
@@ -134,6 +152,10 @@ working.
 ```bash
 cd deploy/media-worker && wrangler rollback   # back to the previous Worker version; the host keeps answering
 ```
+Not past the deploy that added a width: the older Worker answers that width with a 400, and pages kept by a
+browser or by Cloudflare still ask for it even after the app stopped printing it. Deploy the older code
+with the width added to its list instead.
+
 Do not `wrangler delete`: the host is a placeholder record (step 2), so without the Worker it answers
 nothing. To give up the Worker altogether, first delete the `AAAA 100::` record, then re-attach the
 public custom domain (step 2 reversed), knowing that this makes every key of the bucket public,

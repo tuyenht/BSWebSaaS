@@ -174,8 +174,10 @@ trait EditsTaxonomyTree
     /**
      * A slug made from the name, made free for the language: no other category and no other route
      * (an entry, a product, a reserved page) may hold `/{slug}`. '' when the name leaves nothing usable.
+     *
+     * @param  (\Closure(string): list<string>)|null  $alsoTaken  given the slug, more used values among it and its numbered copies
      */
-    private function freeSlugFrom(string $name, string $locale, ?int $ownId): string
+    private function freeSlugFrom(string $name, string $locale, ?int $ownId, ?\Closure $alsoTaken = null): string
     {
         // Room for a "-NN" suffix inside the slug limit.
         $base = Slugger::make($name, null, TaxonomyRules::SLUG_MAX - 5);
@@ -197,6 +199,7 @@ trait EditsTaxonomyTree
                 '/',
             ),
             ...(PathBuilder::isReserved($candidate) ? [mb_strtolower($candidate)] : []),
+            ...($alsoTaken === null ? [] : $alsoTaken($candidate)),
         ]);
     }
 
@@ -218,7 +221,7 @@ trait EditsTaxonomyTree
             return null;
         }
 
-        $id = Media::query()->where('storage_key', $key)->where('mime', 'like', 'image/%')->orderBy('id')->value('id');
+        $id = Media::query()->where('storage_key', $key)->pictures()->orderBy('id')->value('id');
 
         return $id === null ? throw new TaxonomyChangeRejectedException('cover_invalid') : Cast::int($id);
     }

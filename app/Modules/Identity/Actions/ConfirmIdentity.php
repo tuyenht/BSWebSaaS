@@ -53,8 +53,8 @@ final readonly class ConfirmIdentity
 
     public function code(User $user, string $code): IdentityCheck
     {
-        $secret = Cast::string($user->two_factor_secret);
-        if ($user->two_factor_confirmed_at === null || $secret === '') {
+        // a secret that can no longer be read (null) is not «no app»: its codes are wrong ones, and counted
+        if ($user->two_factor_confirmed_at === null || $user->authenticatorSecret() === '') {
             return IdentityCheck::NoTwoFactor;
         }
         if (RateLimiter::tooManyAttempts(self::key($user), self::ATTEMPTS)) {

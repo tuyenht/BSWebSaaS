@@ -4,13 +4,19 @@ namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
+use App\Modules\Cms\Support\DefaultLanguageText;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\PublicationDate;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -20,11 +26,13 @@ use RuntimeException;
 /**
  * Workflow Tầng-1 (design.md §15.4 — permission-driven, no configuration). An actor
  * carrying entries.publish who may also edit this entry (EntryPolicy::publish) publishes
- * straight through: entry + translation go `published`, published_at is stamped, and the
- * route is synced (with a 301 on a slug change). Anyone else who may send this entry
- * (EntryPolicy::submit: entries.submit plus the right to edit it) parks a DRAFT as `pending`
- * for a publisher to review. Only published entries with a published translation reach the
- * public (RouteResolver).
+ * straight through: entry + translation go `published`, published_at is stamped (the rule of
+ * PublicationDate), and the route is synced (with a 301 on a slug change). Anyone else who may
+ * send this entry (EntryPolicy::submit: entries.submit plus the right to edit it) parks a DRAFT
+ * as `pending` for a publisher to review. Only published entries with a published translation reach the
+ * public (RouteResolver). A publish or a send from another language than the website's default takes the
+ * default-language text along when that text has never been on the website (DefaultLanguageText). The
+ * checks and the rollback cover both languages.
  *
  * Tầng-1 remains the behaviour for every site that has not switched a workflow on — which is
  * all of them by default. Where one IS active, this straight-through path would be a hole
@@ -39,6 +47,9 @@ final readonly class PublishEntry
         private EntryNotifier $notifier,
         private RecordEntryRevision $revisions,
         private CategoryPublicCounts $publicCounts,
+        private LegalDocumentPublication $documents,
+        private PublicationDate $publicationDate,
+        private DefaultLanguageText $defaultText,
     ) {}
 
     /**
@@ -51,6 +62,7 @@ final readonly class PublishEntry
      *
      * @throws AuthorizationException the actor may neither publish nor send this entry
      * @throws WorkflowGovernedException a workflow governs this entry — move it via a transition
+     * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website
      */
     public function handle(Entry $entry, string $locale, User $actor): string
     {
@@ -63,17 +75,20 @@ final readonly class PublishEntry
      * under the lock — so a row that someone else published a moment ago is not counted as this
      * person's publish.
      *
-     * @return array{status: string, moved: bool}
+     * `with` is the default language's code when its text moved along with $locale, else null.
+     *
+     * @return array{status: string, moved: bool, with: string|null}
      *
      * @throws AuthorizationException the actor may neither publish nor send this entry
      * @throws WorkflowGovernedException a workflow governs this entry — move it via a transition
+     * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website
      */
     public function attempt(Entry $entry, string $locale, User $actor): array
     {
         return DB::transaction(fn (): array => $this->handleLocked($entry, $locale, $actor));
     }
 
-    /** @return array{status: string, moved: bool} */
+    /** @return array{status: string, moved: bool, with: string|null} */
     private function handleLocked(Entry $entry, string $locale, User $actor): array
     {
         // Take the row lock FIRST, then read, like the workflow actions: the status and Trash
@@ -92,6 +107,10 @@ final readonly class PublishEntry
             throw new AuthorizationException(__('entries.err_publish_forbidden'));
         }
 
+        // read once for the workflow, the document's check and the address (the row is locked)
+        $entry->loadMissing('taxonomies');
+        app(SectionWrites::class)->guard($entry);
+
         // Tier-2 wins where it is active: publishing must not skip the stages a site configured.
         if ($this->workflows->forEntry($entry) !== null) {
             throw new WorkflowGovernedException;
@@ -103,6 +122,14 @@ final readonly class PublishEntry
         if ($gate->allows('publish', $entry)) {
             // past its end time it would be taken down again at once: the end time is moved or cleared first
             ExpiredContentException::guard($entry->expires_at);
+            $along = $this->defaultText->goingWith($entry, $locale);
+            $going = $along === null ? [$locale] : [$locale, $along->locale];
+            // an official document goes up with its number, day, issuer and the rest, or not at all
+            foreach ($going as $language) {
+                $this->documents->guard($entry, $language);
+            }
+            // a template's sample text, a placeholder or a reference that leads nowhere never goes live
+            PublishBlockedException::guard($entry, going: $going);
             $moved = $from !== 'published' || $translation->status !== 'published';
 
             // Atomic: a RouteConflictException from sync must roll back the status flip, or the
@@ -110,15 +137,13 @@ final readonly class PublishEntry
             // the caller can catch that and carry on (the bulk bar does).
             // The categories' public totals follow the flip of the entry and its translation, as one
             // change (CategoryPublicCounts), in the same savepoint.
-            DB::transaction(fn () => $this->publicCounts->track('entry_taxonomies', [$entry->id], function () use ($entry, $translation, $locale, $actor, $from): void {
+            DB::transaction(fn () => $this->publicCounts->track('entry_taxonomies', [$entry->id], function () use ($entry, $translation, $locale, $actor, $from, $along): void {
                 $languageWasLive = $translation->status === 'published';
                 $entry->update([
                     'status' => 'published',
-                    // «Đăng» means live now: a past date is kept (a post taken down and put back up keeps
-                    // its date), but a schedule still to come becomes now — a post put up early must not
-                    // show a date to come, stay out of search until then, or sit on top of the lists.
-                    // The scheduler (PublishScheduledEntry) keeps the slot: it runs only once it is due.
-                    'published_at' => $entry->published_at !== null && $entry->published_at <= now() ? $entry->published_at : now(),
+                    // «Đăng» means live now (PublicationDate); the scheduler (PublishScheduledEntry) keeps
+                    // the slot instead: it runs only once it is due
+                    'published_at' => $this->publicationDate->whenPutLive($entry),
                     // a post approved for later under a flow since switched off: it is live now, and the
                     // stage it was approved at goes too, so a flow switched back on reads it at its
                     // published stage, not as waiting for review
@@ -128,6 +153,10 @@ final readonly class PublishEntry
                 $translation->update(['status' => 'published']);
 
                 $this->routes->sync($entry, $locale, $translation->slug);
+                if ($along !== null) {
+                    $along->update(['status' => 'published']);
+                    $this->routes->sync($entry, $along->locale, $along->slug);
+                }
                 // a page's sub-pages follow the address it went live at (left behind while it was offline);
                 // a page already live: only a language going live now
                 if ($from !== 'published') {
@@ -146,7 +175,7 @@ final readonly class PublishEntry
                 $this->notifier->published($entry, $locale, $actor);   // tells the author, unless they published it
             }
 
-            return ['status' => 'published', 'moved' => $moved];
+            return ['status' => 'published', 'moved' => $moved, 'with' => $along?->locale];
         }
 
         if ($gate->allows('submit', $entry)) {
@@ -154,19 +183,23 @@ final readonly class PublishEntry
             // be taken offline by a re-send, a scheduled one must not lose the go-live a
             // publisher set, and an entry already waiting is not sent (or announced) twice.
             if ($from !== 'draft') {
-                return ['status' => $from, 'moved' => false];
+                return ['status' => $from, 'moved' => false, 'with' => null];
             }
+            // what could not go live is not sent to a publisher either
+            $along = $this->defaultText->goingWith($entry, $locale);
+            PublishBlockedException::guard($entry, going: $along === null ? [$locale] : [$locale, $along->locale]);
 
-            $this->publicCounts->track('entry_taxonomies', [$entry->id], function () use ($entry, $translation): void {
+            $this->publicCounts->track('entry_taxonomies', [$entry->id], function () use ($entry, $translation, $along): void {
                 $entry->update(['status' => 'pending']);
                 $translation->update(['status' => 'pending']);
+                $along?->update(['status' => 'pending']);
             });
 
             EntryStatusAudit::record($entry, $from, 'pending', 'submit', $actor);
 
             $this->notifier->awaitingPublisher($entry, $locale, $actor);   // the publishers who may edit it
 
-            return ['status' => 'pending', 'moved' => true];
+            return ['status' => 'pending', 'moved' => true, 'with' => $along?->locale];
         }
 
         throw new AuthorizationException(__('entries.err_publish_forbidden'));

@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\Http;
  * the `_incoming/` prefix is deleted 1 day after creation. Uploads land at `_incoming/{site}/{ulid}`
  * and are copied to their final content-hash key within seconds (RegisterMediaUpload), so a 1-day TTL
  * can only ever remove orphans — a browser that closed mid-upload, or a file that failed the register
- * gate. The rule is native R2 (server-side), so no app cron/queue runs; this command just declares it.
+ * gate. The rule is native R2 (server-side); this command just declares it. The app's own hourly pass
+ * (media:sweep-staged) usually removes them first; the rule still works while the app is down.
  *
  * Uses the Cloudflare account API token (services.cloudflare.api_token) — the R2 S3 credentials only
  * grant object access, not bucket configuration. The account id is derived from the R2 endpoint and

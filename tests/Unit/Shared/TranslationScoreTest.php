@@ -31,3 +31,10 @@ it('scores 0 a translation that changed the markup or lost a number of its sourc
         ->and(TranslationScore::of($source, '<p>Accuracy ±0.005 mm</p>', '<p>Accuracy <strong>±0.005 mm</strong></p>'))->toBe(0.0)
         ->and(TranslationScore::of($source, '<p>Accuracy <strong>±0.05 mm</strong></p>', '<p>Accuracy <strong>±0.005 mm</strong></p>'))->toBe(0.0);
 });
+
+it('reads the numbers that follow a sign smaller than', function (): void {
+    $source = 'Dung sai <5 mm, dày 20 mm';
+
+    expect(TranslationScore::of($source, 'Tolerance <5 mm, 20 mm thick', 'Tolerance <5 mm, 20 mm thick'))->toBe(100.0)
+        ->and(TranslationScore::of($source, 'Tolerance <5 mm, 30 mm thick', 'Tolerance <5 mm, 20 mm thick'))->toBe(0.0);
+});

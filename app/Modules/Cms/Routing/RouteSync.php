@@ -4,6 +4,7 @@ namespace App\Modules\Cms\Routing;
 
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
@@ -53,6 +54,18 @@ final readonly class RouteSync
     }
 
     /**
+     * The address of a live entry's text after its link, or a page above it, changed: moved for a published text
+     * and for one that has an address. A text that is neither gets its address when it is published.
+     */
+    public function follow(Entry $entry, EntryTranslation $text): void
+    {
+        if ($text->status === 'published'
+            || SiteRoute::query()->where('entry_id', $entry->id)->where('locale', $text->locale)->exists()) {
+            $this->sync($entry, $text->locale, $text->slug);
+        }
+    }
+
+    /**
      * Upsert the route for a product+locale at its composed path; returns that path. Mirrors sync():
      * on a slug/category change it moves the route and records a 301 from the old path. The path is
      * composed from PRIMITIVES (the product's primary category + slug) — Cms routing never references
@@ -87,7 +100,8 @@ final readonly class RouteSync
     /**
      * Re-sync the PUBLISHED descendants of a renamed ancestor page so their nested paths pick up
      * the new prefix — each records its own 301. The page tree is small per site; drafts are
-     * skipped (they carry no route until published). A visited-set guards against a parent cycle.
+     * skipped (they carry no route until published), and so is a live sub-page's text in this language
+     * that is not published and has no address yet. A visited-set guards against a parent cycle.
      */
     public function syncDescendants(Entry $ancestor, string $locale): void
     {
@@ -110,7 +124,7 @@ final readonly class RouteSync
                 if ($child->status === 'published') {
                     $translation = $child->translationFor($locale);
                     if ($translation !== null) {
-                        $this->sync($child, $locale, $translation->slug);
+                        $this->follow($child, $translation);
                     }
                 }
             }

@@ -6,6 +6,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 
 /*
@@ -68,9 +69,59 @@ it('keeps the post editor within its page weight', function (): void {
         // 321.9 KB before the top bar's «Kết quả nhanh» (board 01), on every admin page: the drop-down, the
         // phone's full-screen search with its own list, and the rows' five glyphs drawn once for both (14.3 KB)
         // 299.8 KB since each repeated icon is drawn once (the editor's answers share one hidden copy of it)
-        ->and($weight['kb'])->toBeLessThanOrEqual(310.0)
+        // 304.4 KB before board 01's other states in both lists on every admin page (the hints, «Đang tìm…»,
+        // the lost answer with «Thử lại», the wait line): 310.4 KB after their icons, countdown and read-out
+        // words were moved to one shared copy (2.9 KB saved); the states themselves stay drawn in each list;
+        // then «Gợi ý tiêu đề & mô tả» on the Google card (board 07): its button, tip, the suggestion's two
+        // fields with their keep / drop / undo buttons and the words line (5.7 KB, 20 elements, none per row): 316.1 KB;
+        // 320.6 KB with the session-expired dialog of board 25 on every admin page (its second step and the line for kept text)
+        // 323.8 KB with «Chưa mở được trang» (board 01) on every admin page: its title, line and two buttons
+        // then the look panel's text sizes (board 01) on every admin page: the four sizes from one row, the button back
+        // to the website's size and the «Theo máy» tile (5.3 KB)
+        // and the support desk's channels at the end of «Hướng dẫn», on every screen that has one (1.3 KB)
+        // 331.1 KB before «… đang sửa bài này» (board 07) on a saved post: its strip and the sentences its script says (1.7 KB)
+        // 333.6 KB before the cards of «Văn bản» (board 07): not drawn here, but the form carries their empty fields (1.3 KB)
+        // 334.9 KB before the AI writer's place in the text tab, empty where it is off (0.4 KB)
+        // 335.6 KB before the side menu opens the group of the post being edited and marks its list (0.4 KB)
+        // then «Website đang tạm ngưng» (board 25) on every page of a website: the box and its strip, in the words
+        // of four readers (10.9 KB, 1.6 KB as sent; kept in <template>s, so not drawn until it is needed)
+        // then the empty place of the payment band under the top bar, on every page of a website (1 element; 348.2 KB with it)
+        ->and($weight['kb'])->toBeLessThanOrEqual(349.0)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
-        // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>
-        ->and($weight['elements'])->toBeLessThanOrEqual(1410);
+        // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
+        // 1,446 with board 01's other states in both search lists (icon, words and «Thử lại» per state, about
+        // 18 elements a list, none per row); 1,466 with «Gợi ý tiêu đề & mô tả» (20 more, above); 1,494 with the
+        // session-expired dialog of board 25 on every admin page: the line for kept text, «Xoá chữ và thoát», and
+        // the step that asks with «Quay lại» and «Xoá và thoát» (28 elements, none per row); 1,499 with its red
+        // line when «Xoá và thoát» could not reach the server (template, line, icon and words: 5 elements)
+        // 10 more with the card of a page that could not be opened (two groups, title, line, buttons and icon)
+        // 19 more with the look panel's text sizes (10) and its «Theo máy» tile (9)
+        // 5 more with the support desk's channels at the end of «Hướng dẫn»: the heading, the list and one row per channel that is set
+        // 7 more with «… đang sửa bài này» (two boxes, head, line, icon and its shared copy; none per person)
+        // 3 more with the groups that turn the form off when the plan does not give the post's section
+        // 56 more with «Website đang tạm ngưng» on every page of a website (above; none per row)
+        // 1 more with the empty place of the payment band (above)
+        ->and($weight['elements'])->toBeLessThanOrEqual(1604);
+});
+
+it('adds only a button and the hidden card to the post editor where the AI writer is on and not opened', function (): void {
+    $ulid = app(Tenancy::class)->enter(1, fn () => Entry::query()->where('type', 'post')->value('ulid'));
+    $page = function () use ($ulid): array {
+        app()->forgetScopedInstances();
+        $html = (string) $this->actingAs($this->member)->get("http://a.test/admin/content/{$ulid}/edit")->assertOk()->getContent();
+
+        return [adminPageWeight($html), str_contains($html, 'id="entry-ai-write"')];
+    };
+    [$off, $none] = $page();
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'bs-ai.write_post.enabled' => true]);
+    aiWordsPlan(10_000);
+    DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
+    [$on, $button] = $page();
+
+    // the button and its icon, the icon's shared copy, and the empty post's card (icon, two lines, button), hidden
+    // in a post with text (3.4 KB); the panel comes at the first press
+    expect([$none, $button])->toBe([false, true])
+        ->and($on['kb'] - $off['kb'])->toBeLessThanOrEqual(3.6)
+        ->and($on['elements'] - $off['elements'])->toBeLessThanOrEqual(16);
 });

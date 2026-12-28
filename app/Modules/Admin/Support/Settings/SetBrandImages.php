@@ -67,7 +67,7 @@ final class SetBrandImages
             if ($wanted !== []) {
                 $found = Media::query()
                     ->whereIn('storage_key', array_values(array_unique($wanted)))
-                    ->where('mime', 'like', 'image/%')
+                    ->pictures()
                     ->orderBy('id')
                     ->lock('for key share')
                     ->get(['id', 'storage_key'])

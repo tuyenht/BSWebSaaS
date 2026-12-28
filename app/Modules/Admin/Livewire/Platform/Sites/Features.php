@@ -67,6 +67,10 @@ final class Features extends Component
     #[Locked]
     public string $toast = '';
 
+    /** 'success', or 'error': «Hoàn tác» put nothing back, and the message stays until it is closed. */
+    #[Locked]
+    public string $toastTone = 'success';
+
     /** Counts the messages shown: a new one, even with the same words, starts its own timer. */
     #[Locked]
     public int $toastSeq = 0;
@@ -185,9 +189,12 @@ final class Features extends Component
         $this->flash(__('admin.psites.feat_cleared', ['name' => $row['name'], 'plan' => PlanChangePreview::format($key, $row['plan'])]));
         $this->undo = $was === null || $putBack === null ? null : ['key' => $key, 'value' => $was, 'was' => $putBack];
         // the pressed button goes with the website's own value: focus stays on the same line, on «Sửa»
-        $this->js('document.querySelector('.json_encode('[data-sf-edit="'.$key.'"]').')?.focus()');
+        $this->focusEdit($key);
     }
 
+    /**
+     * «Hoàn tác»: the website's own value comes back, or the message says why it did not and what to do next.
+     */
     public function undoClear(): void
     {
         $undo = $this->undo;
@@ -199,13 +206,18 @@ final class Features extends Component
         $this->undo = null;
         // only while the website still follows its plan (checked where it is written): a value set since then stays
         try {
-            app(SiteFeatures::class)->restore($this->member(), $this->site(), $undo['key'], $undo['value'], $undo['was']);
-            $this->rowsRead = null;
+            $refused = app(SiteFeatures::class)->restore($this->member(), $this->site(), $undo['key'], $undo['value'], $undo['was']) ? null : 'changed';
         } catch (AuthorizationException) {
             abort(403);
-        } catch (FeatureChangeRejectedException) {
-            // the feature changed kind meanwhile: nothing to put back
+        } catch (FeatureChangeRejectedException $e) {
+            // every other reason means the feature no longer takes the value it had
+            $refused = $e->reason === 'setter_gone' ? 'setter' : 'kind';
         }
+        $this->rowsRead = null;
+        if ($refused !== null) {
+            $this->flash(__('admin.psites.feat_undo_'.$refused), 'error');
+        }
+        $this->focusEdit($undo['key']); // the pressed button went with its message
     }
 
     /** The message $seq hid itself or was closed; a newer one stays. */
@@ -271,9 +283,15 @@ final class Features extends Component
         return preg_match('/^\d{1,9}$/', $raw) === 1 && (int) $raw >= $min ? (int) $raw : null;
     }
 
-    private function flash(string $message): void
+    private function focusEdit(string $key): void
+    {
+        $this->js('document.querySelector('.json_encode('[data-sf-edit="'.$key.'"]').')?.focus()');
+    }
+
+    private function flash(string $message, string $tone = 'success'): void
     {
         $this->toast = $message;
+        $this->toastTone = $tone;
         $this->toastSeq++;
         $this->undo = null;
     }

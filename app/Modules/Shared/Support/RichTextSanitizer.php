@@ -13,7 +13,7 @@ use HTMLPurifier_HTMLDefinition;
 /**
  * Server-side allowlist sanitizer for admin rich text (Shared: catalog and CMS bodies — the
  * admin-rich-editor island is one shared module). Runs ON WRITE so the DB only ever stores clean
- * HTML and the storefront can render the field raw (its CSP is the second net). Three profiles:
+ * HTML and the storefront can render the field raw (its CSP is the second net). Four profiles:
  * `basic` for short teaser fields, `full` for product bodies (headings, sub/sup for technical
  * units, blockquote, tables, LIBRARY images by URL with the image sheet's caption, size, alignment
  * and link, youtube/vimeo embeds via SafeIframe, plus a
@@ -21,7 +21,7 @@ use HTMLPurifier_HTMLDefinition;
  * why it was chosen over symfony/html-sanitizer), and `cms` for page/post bodies: `full` with
  * images that name a library picture by id instead of an address (figure/figcaption +
  * `img[data-media-id|data-size|data-align|alt]`, never a `src`) — the address is built by the
- * server when the page is drawn. Registered as a singleton; it holds no request/tenant state, so
+ * server when the page is drawn; `simple` holds a text block that is no document. Registered as a singleton; it holds no request/tenant state, so
  * reuse across Octane workers is safe and skips rebuilding the purifier per save.
  */
 final class RichTextSanitizer
@@ -34,6 +34,8 @@ final class RichTextSanitizer
 
     /** The video players a frame may load (RichHtml holds stored frames to the same rule). */
     public const string SAFE_IFRAME = '%^(?:https?:)?//(?:www\.youtube(?:-nocookie)?\.com/embed/|player\.vimeo\.com/video/)%';
+
+    private const string SIMPLE_ALLOWED = 'p,br,strong,em,u,a[href],ul,ol,li,blockquote,h3,h4';
 
     private const string BASIC_ALLOWED = 'p,br,strong,em,b,i,u,ul,ol,li,a[href]';
 
@@ -80,14 +82,47 @@ final class RichTextSanitizer
         return $this->purifier('cms', self::CMS_ALLOWED, libraryImages: true)->purify($html);
     }
 
-    private function purifier(string $profile, string $allowed, bool $libraryImages = false, bool $sheetImages = false): HTMLPurifier
+    /**
+     * Simple text (a text block that is no document): paragraphs, line breaks, bold, italic, underline,
+     * links, lists, quotes and small headings, with no style. Whatever else it holds is reduced to its
+     * words: a large heading and each row of a table become a paragraph, a picture or a video is left
+     * out, words outside any element get a paragraph. Cleaning a cleaned text changes nothing.
+     */
+    public function simple(string $html): string
     {
-        return $this->purifiers[$profile] ??= new HTMLPurifier($this->config($allowed, $libraryImages, $sheetImages));
+        $html = $this->cms((string) preg_replace('~<(/?)h[16]\b~i', '<$1h2', $html));
+        $html = (string) preg_replace(
+            ['~<(/?)(?:h2|h5|tr|figure|figcaption|div)\b[^>]*>~', '~<(?:/?t[dh])\b[^>]*>~', '~<(/?)b>~', '~<(/?)i>~', '~<hr />~', '~\n\s*\n~'],
+            ['<$1p>', ' ', '<$1strong>', '<$1em>', '', "\n"],
+            $html,
+        );
+
+        // space between two blocks says nothing; the purifier writes some of its own there
+        return trim((string) preg_replace(
+            '~(</(?:p|ul|ol|li|blockquote|h3|h4)>)\s+(?=<)~',
+            '$1',
+            $this->purifier('simple', self::SIMPLE_ALLOWED, simple: true)->purify($html),
+        ));
     }
 
-    private function config(string $allowed, bool $libraryImages, bool $sheetImages): HTMLPurifier_Config
+    /** Whether a text the CMS profile printed holds nothing the simple kind may not. */
+    public static function looksSimple(string $html): bool
+    {
+        return preg_match('~<(?!/?(?:p|br|strong|em|u|a|ul|ol|li|blockquote|h3|h4)[ />])|<[^>]* (?:style|class)="~', $html) === 0;
+    }
+
+    private function purifier(string $profile, string $allowed, bool $libraryImages = false, bool $sheetImages = false, bool $simple = false): HTMLPurifier
+    {
+        return $this->purifiers[$profile] ??= new HTMLPurifier($this->config($allowed, $libraryImages, $sheetImages, $simple));
+    }
+
+    private function config(string $allowed, bool $libraryImages, bool $sheetImages, bool $simple): HTMLPurifier_Config
     {
         $config = HTMLPurifier_Config::createDefault();
+        if ($simple) {
+            $config->set('AutoFormat.AutoParagraph', true);
+            $config->set('AutoFormat.RemoveEmpty', true);
+        }
         $config->set('HTML.Allowed', $allowed);
         $config->set('CSS.AllowedProperties', self::ALLOWED_CSS);
         $config->set('URI.AllowedSchemes', ['http' => true, 'https' => true, 'mailto' => true, 'tel' => true]);

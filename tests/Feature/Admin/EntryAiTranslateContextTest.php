@@ -248,6 +248,27 @@ it('sends a formatted text\'s alt for translation and takes nothing else of its 
     TextTranslationAgent::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains((string) $prompt->agent->instructions(), 'translate only the text between tags and the values of'));
 });
 
+it('stores a post whose answer points two links at one address with each link\'s own', function (): void {
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => str_contains($text, '<a ')
+            ? '<p>See <a href="/lien-he">contact</a> and <a href="/lien-he">prices</a></p>'
+            : 'EN: '.$text, json_decode($prompt, true)),
+    ]);
+    $member = aicMember();
+
+    $en = app(Tenancy::class)->enter(1, function () use ($member): ?EntryTranslation {
+        aicEnglish();
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Xưởng mới', 'slug' => 'xuong-'.Str::lower(Str::random(6)), 'status' => 'draft',
+            'body' => ['blocks' => [['type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>Xem <a href="/lien-he">liên hệ</a> và <a href="/bang-gia">bảng giá</a></p>']]]]]);
+
+        return aicTranslate($member, $post->fresh() ?? $post);
+    });
+
+    expect((string) ($en?->body['blocks'][0]['props']['html'] ?? ''))
+        ->toMatch('/<a href="\/lien-he"[^>]*>contact<\/a> and <a href="\/bang-gia"[^>]*>prices<\/a>/');
+});
+
 it('stores the repaired text when the first answer leaves a Vietnamese sentence in the body, with exactly two agent calls', function (): void {
     config(['bs-ai.translate.repair' => true, 'bs-ai.translate.timeout' => 20, 'bs-ai.translate.budget' => 25]);
     TextTranslationAgent::fake(function (string $prompt): array {

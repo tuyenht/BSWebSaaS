@@ -1,0 +1,43 @@
+{
+    "language": "en",
+    "brand": "Sample Bakery H",
+    "material": "Orders by phone, collection from the shop. Bread is baked on site every morning.",
+    "passages": [
+        {
+            "kind": "text",
+            "text": "In today's fast-paced world, good bread is more important than ever. Our sourdough is made with three things: flour, water and salt."
+        },
+        {
+            "kind": "heading",
+            "text": "How we bake"
+        },
+        {
+            "kind": "text",
+            "text": "The dough rests for 18 hours before it goes into the oven, which gives the bread its flavour and a crust that stays crisp for longer than you would expect from a loaf made in a shop of our size, even when the weather is damp and warm. See <a href=\"https://example.org/flour\">where our flour comes from</a>."
+        },
+        {
+            "kind": "text",
+            "text": "Get in touch today."
+        }
+    ],
+    "edits": [
+        {
+            "instruction": "intro",
+            "change": [
+                1
+            ]
+        },
+        {
+            "instruction": "short_sentences",
+            "change": [
+                3
+            ]
+        },
+        {
+            "instruction": "call_to_action",
+            "change": [
+                4
+            ]
+        }
+    ]
+}

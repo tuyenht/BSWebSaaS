@@ -10,6 +10,8 @@
      (a name of its own, type-checked: a screen that @includes this view hands it all of its own variables). --}}
 <div class="flex flex-col gap-4">
     @php($ask = is_array($askAccess ?? null) ? $askAccess : null)
+    {{-- type-checked too: a screen's own `open` (the row it has open) is no way on --}}
+    @php($open = is_array($open ?? null) ? $open : null)
     <x-bs-admin::screen-head :title="$title" :guide="false" />
 
     <x-bs-admin::state-card :title="$heading" :icon="$icon ?? 'ri-lock-2'" :align="$align ?? 'center'">
@@ -23,12 +25,12 @@
         @if ($ask !== null && $ask['why'] !== null)
             <p id="noperm-why">{{ $ask['why'] }}</p>
         @endif
-        @if ($ask !== null || ($open ?? null) !== null || ($back ?? true))
+        @if ($ask !== null || $open !== null || ($back ?? true))
             <x-slot:actions>
                 @if ($ask !== null)
                     @include('admin::errors.partials.access-request', ['ask' => $ask, 'whyId' => $ask['why'] !== null ? 'noperm-why' : null])
                 @endif
-                @if (($open ?? null) !== null)
+                @if ($open !== null)
                     <x-bs-admin::button color="primary" :href="$open['url']">
                         <x-bs-admin::icon :name="$open['icon']" class="size-4" /> {{ $open['label'] }}
                     </x-bs-admin::button>

@@ -19,8 +19,11 @@ use LogicException;
  */
 final readonly class SiteSettings
 {
+    /** What the website's pages were last announced to search engines for (Storefront\IndexNow), written by RememberModuleState. */
+    public const string INDEXNOW = 'indexnow';
+
     /** @var list<string> */
-    public const array READABLE_GROUPS = ['catalog', 'forms'];
+    public const array READABLE_GROUPS = ['catalog', 'forms', self::INDEXNOW];
 
     /**
      * The stored value of $group/$key, or null when the site has no such setting.

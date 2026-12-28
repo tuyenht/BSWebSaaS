@@ -72,6 +72,28 @@ final class TranslationLint
         return $counts;
     }
 
+    /**
+     * Whether texts written in $language from $source are plainly in another one, as far as this check can
+     * tell: for a language other than Vietnamese, one of them keeps enough Vietnamese words to block a
+     * translation; for Vietnamese, the source has Vietnamese letters and the texts have none.
+     *
+     * @param  list<string>  $texts
+     */
+    public static function wrongLanguage(string $source, array $texts, string $language, ?string $brand = null): bool
+    {
+        if (TranslationRules::isVietnamese($language)) {
+            return self::hasVietnamese($source, 'vi') && ! self::hasVietnamese(implode("\n", $texts), 'vi');
+        }
+        $brandWords = self::brandWords(new TranslationContext('page', brand: $brand));
+        foreach ($texts as $text) {
+            if (self::leftoverBlocks($text, self::lowerLeftovers($text, $language, $brandWords), $language)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @return list<LintIssue> */
     private static function blocks(int $i, string $source, string $answer, string $from, string $to, ?TranslationContext $context): array
     {
@@ -90,7 +112,8 @@ final class TranslationLint
             $max = TranslationRules::range($base, $to)[1];
             $length = self::length($answer);
             if (in_array($role, $roles, true) && $length > $max) {
-                $issues[] = new LintIssue($i, $code, LintSeverity::Block, "The {$what} has {$length} characters, counting every letter, space and punctuation mark: write at most {$max}.");
+                $over = $length - $max;
+                $issues[] = new LintIssue($i, $code, LintSeverity::Block, "The {$what} has {$length} characters, counting every letter, space and punctuation mark: write at most {$max}. Shorten it by at least {$over} ".($over === 1 ? 'character' : 'characters').'.');
             }
         }
 
@@ -148,7 +171,7 @@ final class TranslationLint
     }
 
     /** A Google title's or description's length: every character, spaces and punctuation included, in composed form. */
-    private static function length(string $answer): int
+    public static function length(string $answer): int
     {
         return mb_strlen(trim(self::nfc($answer)));
     }

@@ -10,13 +10,15 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 
 /**
  * The public address of the current site's product list, or null when it has none: the site must
  * be entitled to products, have a products section built on a category with an address in that
- * language, and at least one published product (the storefront lists products on that category
- * only then — before that it lists posts). The address is built like every storefront link
- * (the site route + PathBuilder's language prefix).
+ * language, and at least one published product the website lists (CatalogMode::listed()): no link
+ * leads to an empty list. The page itself asks less, hasPublishedProducts(): the storefront lists
+ * products on that category once one is published, sold out and hidden or not — before that it lists
+ * posts. The address is built like every storefront link (the site route + PathBuilder's language prefix).
  *
  * A SCOPED binding: each answer is worked out at most once per site for one request or job and
  * flushed with it under Octane (never a static or a singleton). The storefront's category pages
@@ -64,9 +66,12 @@ final class ProductIndexLink
         return $this->roots[$site];
     }
 
-    /** Whether the site has at least one published product. */
+    /** Whether the site has a published product, listed or hidden while it is sold out: none while its plan has no products. */
     public function hasPublishedProducts(): bool
     {
+        if (! app(PlanWrites::class)->productsShown()) {
+            return false;
+        }
         $site = $this->site();
         if ($site === null) {
             return Product::query()->where('status', 'published')->exists();
@@ -75,13 +80,22 @@ final class ProductIndexLink
         return $this->published[$site] ??= Product::query()->where('status', 'published')->exists();
     }
 
+    /** Whether the site's lists hold at least one product; a read of its own only where sold-out products are hidden. */
+    private function listsProducts(): bool
+    {
+        $mode = app(CatalogMode::class);
+
+        return $this->hasPublishedProducts()
+            && (! $mode->hidesOutOfStock() || $mode->listed(Product::query())->where('status', 'published')->exists());
+    }
+
     private function resolve(string $locale): ?string
     {
         if (! in_array('catalog', app(Entitlement::class)->entitledModuleKeys(), true)) {
             return null;
         }
         $root = $this->catalogRoot();
-        if ($root === null || ! $this->hasPublishedProducts()) {
+        if ($root === null || ! $this->listsProducts()) {
             return null;
         }
         $path = SiteRoute::query()->where('taxonomy_id', $root)->where('locale', $locale)->value('path');

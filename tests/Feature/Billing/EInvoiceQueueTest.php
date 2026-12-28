@@ -16,6 +16,7 @@ use App\Modules\Billing\Notifications\InvoiceIssued;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\InvoiceQueue;
+use App\Modules\Billing\Support\InvoiceSeen;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -515,6 +516,71 @@ it('puts the buyer right on an invoice not issued yet, the Audit naming the fiel
     Notification::assertSentOnDemand(InvoiceIssued::class, fn (InvoiceIssued $mail, array $channels, AnonymousNotifiable $to): bool => $to->routes['mail'] === 'ketoan@anvinh.test');
 });
 
+it('changes and records nothing for a caller shown another buyer than the invoice has now, and asks nothing of a caller that names none', function (): void {
+    Event::fake([CheckoutPaid::class]);
+    Notification::fake();
+    $staff = eiqStaff();
+    [, $invoice] = eiqPaid($staff, 'FTEIQ14');
+    // from here on: the payment sent its own e-mail
+    Notification::fake();
+    $fix = app(CorrectInvoiceBuyer::class);
+    $record = fn (?string $seen) => app(RecordInvoiceIssued::class)->handle($staff, $invoice, 'C26TAA', 101, CarbonImmutable::now(), seen: $seen);
+    $binh = ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh@anvinh.test'];
+    $chi = ['buyer_name' => 'Lê Thị Chi'] + $binh;
+    $first = InvoiceSeen::buyer(eiqRow($invoice)['buyer']);
+
+    expect($fix->handle($staff, $invoice, $binh, $first))->toBe(['buyer_name', 'invoice_email'])
+        ->and(eiqRefusal(fn () => $fix->handle($staff, $invoice, $chi, $first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRefusal(fn () => $fix->handle($staff, $invoice, $chi, '')))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRefusal(fn () => $record($first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRow($invoice))->toMatchArray(['status' => 'requested', 'number' => null, 'buyer' => $binh])
+        ->and(eiqAudits('billing.invoice.buyer_corrected'))->toHaveCount(1)
+        ->and(eiqAudits('billing.invoice.issued'))->toBe([])
+        ->and($fix->handle($staff, $invoice, $chi))->toBe(['buyer_name']);
+    Notification::assertNothingSent();
+
+    $record(InvoiceSeen::buyer($chi));
+    // once issued, that is the reason, whatever the caller was shown
+    expect(eiqRow($invoice))->toMatchArray(['status' => 'issued', 'number' => 101])
+        ->and(eiqRefusal(fn () => $record($first)))->toBe(InvoiceRefused::ALREADY_ISSUED)
+        ->and(eiqRefusal(fn () => $fix->handle($staff, $invoice, $binh, $first)))->toBe(InvoiceRefused::BUYER_FROZEN)
+        // the values count, not the order they are kept in, nor a tax code left out or empty
+        ->and(InvoiceSeen::buyer(array_reverse($chi)))->toBe(InvoiceSeen::buyer($chi))
+        ->and(InvoiceSeen::buyer($chi + ['tax_code' => null]))->toBe(InvoiceSeen::buyer($chi))
+        ->and(InvoiceSeen::buyer($chi + ['tax_code' => '0312345678']))->not->toBe(InvoiceSeen::buyer($chi))
+        ->and((new InvoiceRefused(InvoiceRefused::CHANGED))->text())->not->toBe('billing.invoice.refusal.changed');
+});
+
+it('corrects and fills in nothing for a caller shown other details than the invoice has now, the one correction unused', function (): void {
+    Notification::fake();
+    $staff = eiqStaff();
+    [, $invoice] = eiqPaid($staff, 'FTEIQ15');
+    eiqRecord($staff, $invoice, 'C26TAA', 101);
+    $correct = app(CorrectIssuedInvoice::class);
+    $fill = app(FillInvoiceLookup::class);
+    $link = 'https://van.bkav.test/tra-cuu?ma=AB12';
+    $first = InvoiceSeen::details('C26TAA', 101, null, null, false);
+
+    $fill->handle($staff, $invoice, 'AB12', null, $first);
+    expect(eiqRefusal(fn () => $correct->handle($staff, $invoice, 'C26TAA', 101, 'CD34', null, $first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRefusal(fn () => $correct->handle($staff, $invoice, 'C26TAA', 102, null, null, $first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRefusal(fn () => $fill->handle($staff, $invoice, null, $link, $first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRefusal(fn () => $fill->handle($staff, $invoice, 'CD34', null, $first)))->toBe(InvoiceRefused::CHANGED)
+        ->and(eiqRow($invoice))->toMatchArray(['number' => 101, 'lookup_code' => 'AB12', 'lookup_url' => null, 'corrected' => false])
+        ->and(eiqAudits('billing.invoice.corrected'))->toBe([])
+        ->and(eiqAudits('billing.invoice.lookup_filled'))->toHaveCount(1);
+    Notification::assertSentOnDemandTimes(InvoiceIssued::class, 2);
+
+    $second = InvoiceSeen::details('C26TAA', 101, 'AB12', null, false);
+    $correct->handle($staff, $invoice, 'C26TAA', 102, null, null, $second);
+    // once corrected, that is the reason, whatever the caller was shown; a link left out is still filled in
+    expect(eiqRow($invoice))->toMatchArray(['number' => 102, 'lookup_code' => 'AB12', 'corrected' => true])
+        ->and(eiqRefusal(fn () => $correct->handle($staff, $invoice, 'C26TAA', 103, null, null, $second)))->toBe(InvoiceRefused::ALREADY_CORRECTED)
+        ->and(eiqRefusal(fn () => $fill->handle($staff, $invoice, null, $link, $second)))->toBe(InvoiceRefused::CHANGED);
+    $fill->handle($staff, $invoice, null, $link);
+    expect(eiqRow($invoice)['lookup_url'])->toBe($link);
+});
+
 it('requests the one original of a paid order once its customer\'s invoice details can be read, resolving the item waiting for staff in the same click', function (): void {
     $staff = eiqStaff();
     DB::connection('pgsql_admin')->table('billing_accounts')->update(['buyer_name' => "\u{0001}"]);
@@ -542,29 +608,63 @@ it('requests the one original of a paid order once its customer\'s invoice detai
         ->and(DB::table('einvoices')->count())->toBe(1);
 });
 
-it('reads the staff queue requested first then failed, oldest first, a page at a time by a cursor that names no bigint id', function (): void {
+/** Invoice $ulid was requested at $at (frozen by its guard, so it is planted with the checks switched off, privileged role only). */
+function eiqRequestedAt(string $ulid, CarbonImmutable $at): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $at): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('einvoices')->where('ulid', $ulid)->update(['created_at' => $at]);
+    });
+}
+
+it('reads the staff queue oldest first over both statuses, a page at a time by a cursor that names no bigint id', function (): void {
+    DB::connection('pgsql_admin')->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 1, 'code' => 'cccccc', 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
     $staff = eiqStaff();
+    [$firstOrder, $first] = eiqPaid($staff, 'FTEIQ14');
     $this->issuer->issueNext(new EInvoiceResult(EInvoiceStatus::Failed, errorCode: 'ERR_1'));
-    [$failedOrder, $failed] = eiqPaid($staff, 'FTEIQ14');
-    [$requestedOrder, $requested] = eiqPaid($staff, 'FTEIQ15', 'SITEB000000000000000000001');
+    [$failedOrder, $failed] = eiqPaid($staff, 'FTEIQ15', 'SITEB000000000000000000001');
+    [, $last] = eiqPaid($staff, 'FTEIQ16', 'SITEC000000000000000000001');
     $queue = app(InvoiceQueue::class);
+    $walk = function () use ($queue, $staff): array {
+        $seen = [];
+        $after = null;
+        do {
+            $page = $queue->page($staff, $after, 1);
+            $seen = [...$seen, ...array_column($page['rows'], 'invoice')];
+            $after = $page['next'];
+        } while ($after !== null && count($seen) < 10);
 
-    $first = $queue->page($staff, null, 1);
-    $second = $queue->page($staff, $first['next'], 1);
-    $whole = $queue->page($staff);
+        return $seen;
+    };
 
-    expect(array_column($first['rows'], 'invoice'))->toBe([$requested])
-        ->and($first['rows'][0])->toMatchArray(['kind' => 'original', 'status' => 'requested', 'code' => $requestedOrder->code, 'amount_vnd' => $requestedOrder->amountVnd, 'buyer_name' => 'Nguyễn Văn An'])
-        ->and($first['next'])->toBe('requested:'.$requested)
-        ->and(array_column($second['rows'], 'invoice'))->toBe([$failed])
-        ->and($second['rows'][0])->toMatchArray(['status' => 'failed', 'code' => $failedOrder->code])
-        ->and($second['next'])->toBeNull()
-        ->and(array_column($whole['rows'], 'invoice'))->toBe([$requested, $failed])
-        ->and($whole['next'])->toBeNull();
+    $one = $queue->page($staff, null, 1);
+    $two = $queue->page($staff, $one['next'], 1);
+    expect($one['rows'][0])->toMatchArray(['invoice' => $first, 'kind' => 'original', 'status' => 'requested', 'code' => $firstOrder->code, 'amount_vnd' => $firstOrder->amountVnd, 'buyer_name' => 'Nguyễn Văn An', 'of' => null, 'waiting' => null])
+        ->and($one['next'])->toBe($first)
+        ->and($two['rows'][0])->toMatchArray(['invoice' => $failed, 'status' => 'failed', 'code' => $failedOrder->code])
+        ->and($walk())->toBe([$first, $failed, $last])
+        ->and(array_column($queue->page($staff)['rows'], 'invoice'))->toBe([$first, $failed, $last])
+        ->and($queue->page($staff)['next'])->toBeNull()
+        ->and($queue->count($staff))->toBe(3);
 
-    eiqRecord($staff, $requested);
-    expect(array_column($queue->page($staff)['rows'], 'invoice'))->toBe([$failed])
-        ->and(fn () => $queue->page($staff, 'issued:'.$requested))->toThrow(InvalidArgumentException::class);
+    // requested at the same moment: in the order they were made, none twice and none left out
+    $moment = CarbonImmutable::now()->subDay();
+    foreach ([$first, $failed, $last] as $ulid) {
+        eiqRequestedAt($ulid, $moment);
+    }
+    expect($walk())->toBe([$first, $failed, $last]);
+    eiqRequestedAt($failed, $moment->subSecond());
+    expect($walk())->toBe([$failed, $first, $last]);
+
+    eiqRecord($staff, $first);
+    expect($walk())->toBe([$failed, $last])
+        ->and($queue->count($staff))->toBe(2)
+        // still read by its ulid once it left the queue, and where the cursor stood on it the page goes on
+        ->and($queue->invoice($staff, $first))->toMatchArray(['invoice' => $first, 'status' => 'issued'])
+        ->and(array_column($queue->page($staff, $first)['rows'], 'invoice'))->toBe([$last])
+        ->and($queue->invoice($staff, '01JNOTANINVOICE00000000000'))->toBeNull()
+        ->and($queue->invoice($staff, "x' or 1=1"))->toBeNull()
+        ->and(fn () => $queue->page($staff, 'requested:'.$last))->toThrow(InvalidArgumentException::class);
 });
 
 it('refuses anyone without the right to manage billing, and anyone in a support session, changing nothing', function (): void {
@@ -584,7 +684,9 @@ it('refuses anyone without the right to manage billing, and anyone in a support 
     foreach ($writes as $write) {
         expect(fn () => $write($member))->toThrow(AuthorizationException::class);
     }
-    expect(fn () => app(InvoiceQueue::class)->page($member))->toThrow(AuthorizationException::class);
+    expect(fn () => app(InvoiceQueue::class)->page($member))->toThrow(AuthorizationException::class)
+        ->and(fn () => app(InvoiceQueue::class)->invoice($member, $invoice))->toThrow(AuthorizationException::class)
+        ->and(fn () => app(InvoiceQueue::class)->count($member))->toThrow(AuthorizationException::class);
 
     eiqSupportSession($staff);
     foreach ($writes as $write) {

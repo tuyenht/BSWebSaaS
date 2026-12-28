@@ -88,7 +88,7 @@
     @endif
     <x-slot:footer>
         <x-bs-admin::button variant="outline" color="neutral" x-on:click="hide()">{{ __('entries.rev.close') }}</x-bs-admin::button>
-        @if (($revView['canRestore'] ?? false) === true)
+        @if (($revView['canRestore'] ?? false) === true && $closed === null)
             <x-bs-admin::button color="primary" wire:click="askRestore('{{ $revView['ulid'] }}')">
                 <x-bs-admin::icon name="ri-history" :class="$rowGlyph" /> {{ __('entries.rev.restore_this') }}
             </x-bs-admin::button>

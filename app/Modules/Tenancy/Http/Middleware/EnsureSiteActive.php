@@ -20,6 +20,10 @@ use Symfony\Component\HttpFoundation\Response;
  * Admin\Http\Middleware\ResumePausedSite then reopens it for its owner or an admin or refuses everyone
  * else with this same 403. The request then carries PAUSED, so that check costs nothing on an open site.
  * Every other status is refused as before.
+ *
+ * A Livewire update of a page behind this check passes it again, with the page's own parameter
+ * (AdminServiceProvider makes it one of Livewire's persistent middleware): the status is read afresh, one
+ * lookup by primary key per update.
  */
 final readonly class EnsureSiteActive
 {

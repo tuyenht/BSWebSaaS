@@ -4,15 +4,18 @@ use App\Modules\Admin\Livewire\Platform\Sites\Create;
 use App\Modules\Admin\Livewire\Platform\Sites\Index;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
+use App\Modules\Admin\Support\Sites\OwnerInvitation;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\OwnerInvites;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
 use App\Modules\Provisioning\Support\StaffSiteProvisioner;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Contracts\SiteProvisioner;
 use App\Modules\Shared\Sites\NewSite;
 use App\Modules\Shared\Sites\SiteRefused;
@@ -26,7 +29,11 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\Events\NotificationSending;
 use Illuminate\Notifications\SendQueuedNotifications;
@@ -257,10 +264,11 @@ it('keeps the website limit for every caller but the console\'s staff run', func
 
 it('checks a new customer\'s name, phone and plan', function (): void {
     scwPlan('basic', 'Cơ bản');
+    scwPlan('any', 'Đại lý', FeatureRegistry::LIMIT_MAX);
 
     Livewire::actingAs(scwStaff('super_admin'))->test(Create::class)
         ->assertSet('newPlan', 'basic')
-        ->call('pickMode', 'new')->assertSee('Cơ bản')
+        ->call('pickMode', 'new')->assertSee('Cơ bản')->assertSee('không giới hạn website')->assertDontSee('999.999.999')
         ->call('next')->assertSet('step', 1)->assertSee(__('admin.psites.wz_err_new_name'))
         ->set('newName', 'công ty an vinh')->call('next')->assertSet('step', 1)->assertSee(__('admin.psites.wz_err_new_name_taken', ['name' => 'công ty an vinh']))
         ->set('newName', 'Nha khoa Tâm Đức')->set('newPhone', '12ab')->call('next')->assertSet('step', 1)->assertSee(__('customers.phone_invalid'))
@@ -572,6 +580,23 @@ it('says a customer of the same name made during the run exists', function (): v
     expect(Site::query()->count())->toBe(0);
 });
 
+it('says the owner\'s email is a staff account, makes nothing, and goes on with another email', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $admin = scwStaff('super_admin');
+    $staff = User::factory()->create(['email' => 'chu@tamduc.vn']);
+    app(PlatformStaffRoster::class)->setRole($staff, 'billing');
+
+    $wizard = scwFilledNew($admin)->call('createSite')
+        ->assertSet('stopped.done', 0)->assertSet('stopped.message', __('provisioning.owner_is_staff'))
+        ->assertSee(__('provisioning.owner_is_staff'))
+        ->assertSet('createdCustomer', '');
+    expect(Site::query()->count())->toBe(0)
+        ->and(Tenant::query()->count())->toBe(1);
+
+    $wizard->call('edit', 5)->set('email', 'khac@tamduc.vn')->call('next')->call('createSite')
+        ->assertSet('stopped', null)->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+});
+
 it('turns the refusals a person can act on into SiteRefused', function (): void {
     scwSite($this->customer, 'first.platform.test'); // no plan: one website allowed
     $old = scwPlan('old', 'Cũ', 1, false);
@@ -585,8 +610,8 @@ it('turns the refusals a person can act on into SiteRefused', function (): void 
 
         throw new RuntimeException('not refused');
     };
-    $new = fn (string $host, string $name = 'Fresh', ?int $plan = null): NewSite => new NewSite(
-        siteName: 'Fresh', hostname: $host, locale: 'vi', ownerEmail: 'owner@fresh.vn', ownerName: 'Owner',
+    $new = fn (string $host, string $name = 'Fresh', ?int $plan = null, string $owner = 'owner@fresh.vn'): NewSite => new NewSite(
+        siteName: 'Fresh', hostname: $host, locale: 'vi', ownerEmail: $owner, ownerName: 'Owner',
         newTenantName: $name, newTenantPlanId: $plan, actorUserId: $staff->id,
     );
 
@@ -597,6 +622,7 @@ it('turns the refusals a person can act on into SiteRefused', function (): void 
         ->and($refused($new('first.platform.test'))->reason)->toBe(SiteRefused::ADDRESS)
         ->and($refused($new('fresh.platform.test', 'công ty an vinh'))->reason)->toBe(SiteRefused::NAME)
         ->and($refused($new('fresh.platform.test', 'Fresh', $old->id))->reason)->toBe(SiteRefused::PLAN)
+        ->and($refused($new('fresh.platform.test', owner: $staff->email))->reason)->toBe(SiteRefused::OWNER)
         ->and(Site::query()->count())->toBe(1)
         ->and(Tenant::query()->count())->toBe(1);
 });
@@ -621,6 +647,19 @@ it('keeps the address of the website a stopped run made, so finishing it never m
     expect(Site::query()->sole()->status)->toBe('active')
         ->and(Domain::query()->where('hostname', 'nha-khoa-khac.platform.test')->exists())->toBeFalse()
         ->and(AuditLog::query()->where('action', 'provisioning.site.limit_overridden')->exists())->toBeFalse();
+});
+
+it('finishes a website whose address the platform has kept for itself since', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $fail = true;
+    scwFailModules($fail);
+    $wizard = scwFilledNew(scwStaff('super_admin'))->call('createSite')->assertSet('stopped.done', 3);
+    $fail = false;
+    config(['tenancy.reserved_labels' => ['nha-khoa-tam-duc']]);
+
+    $wizard->call('createSite')->assertSet('stopped', null)->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+
+    expect(Site::query()->sole()->status)->toBe('active');
 });
 
 it('keeps the address and the customer of a run cut off after it made them', function (): void {
@@ -760,7 +799,9 @@ it('invites an owner the run makes, once, with a link that sets the password on 
     $site = Site::query()->where('name', 'Nha khoa Tâm Đức')->firstOrFail();
     $owner = User::query()->where('email', 'chu@tamduc.vn')->firstOrFail();
     Notification::assertSentToTimes($owner, SiteOwnerInvitationNotification::class, 1);
-    Notification::assertSentTo($owner, SiteOwnerInvitationNotification::class, fn (SiteOwnerInvitationNotification $mail): bool => $mail->tenantSiteId === $site->id && $mail->afterCommit === true && $mail->locale === 'en');
+    Notification::assertSentTo($owner, SiteOwnerInvitationNotification::class, fn (SiteOwnerInvitationNotification $mail): bool => $mail->tenantSiteId === $site->id && $mail->afterCommit === true && $mail->locale === 'en'
+        // never sent once the link is past its date
+        && abs($mail->validUntil - app(OwnerInvites::class)->expiresAt()->getTimestamp()) < 60);
 
     $link = scwInviteLink($owner);
     expect(parse_url($link['url'], PHP_URL_HOST))->toBe('nha-khoa.platform.test')
@@ -875,6 +916,102 @@ it('keeps the website when its invitation cannot be sent, and says so', function
     expect($site->status)->toBe('active')
         ->and(User::query()->where('email', 'chu@tamduc.vn')->exists())->toBeTrue()
         ->and(AuditLog::query()->where('action', 'provisioning.site.owner_invite_failed')->exists())->toBeTrue();
+});
+
+it('makes the website and sends no invitation, as a session that is over, when the sender\'s password is another by now', function (string $moment): void {
+    Notification::fake();
+    $staff = scwStaff('super_admin');
+    $wizard = scwFilled($staff, $this->customer);
+    $came = $stood = false;
+    $replace = function () use ($staff, &$came, &$stood): void {
+        $elsewhere = DB::connection('pgsql_admin');
+        $stood = $elsewhere->table('sites')->where('name', 'Nha khoa Tâm Đức')->exists();
+        $came = $elsewhere->table('users')->where('id', $staff->id)->update(['password' => Hash::make('mat-khau-khac-13579')]) === 1;
+    };
+    if ($moment === 'making the website') {
+        scwMeanwhile($replace);
+    } else {
+        DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($replace, &$came): void {
+            if (! $came && preg_match('/ from "users" where .* for share$/', $sql) === 1) {
+                $replace();
+            }
+        });
+    }
+
+    expect(fn () => $wizard->call('createSite'))->toThrow(AuthenticationException::class)
+        ->and($came)->toBeTrue()
+        ->and($stood)->toBe($moment === 'making the invitation')
+        ->and(session()->has(Create::DRAFT))->toBeFalse();   // the website is made: nothing is left to take up
+
+    $site = Site::query()->where('name', 'Nha khoa Tâm Đức')->sole();
+    $failed = AuditLog::query()->where('action', 'provisioning.site.owner_invite_failed')->get();
+    expect($site->status)->toBe('active')
+        ->and(User::query()->where('email', 'chu@tamduc.vn')->exists())->toBeTrue()
+        ->and(DB::table('password_reset_tokens')->count())->toBe(0)
+        ->and($failed)->toHaveCount(1)
+        ->and($failed[0]->site_id)->toBe($site->id)
+        ->and($failed[0]->actor_id)->toBe($staff->id)
+        ->and($failed[0]->meta)->toBe(['error' => PasswordReplaced::class, 'by_platform' => true]);
+    Notification::assertNothingSent();
+})->with(['making the website', 'making the invitation']);
+
+it('holds the sender\'s account while the invitation\'s link is made, and mails it once that is committed', function (): void {
+    $staff = scwStaff('super_admin');
+    $wizard = scwFilled($staff, $this->customer);
+    $steps = [];
+    $waited = null;
+    DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($staff, &$steps, &$waited): void {
+        if (preg_match('/ from "users" where .* for share$/', $sql) === 1) {
+            $steps[] = 'account';
+        }
+        if (! str_starts_with($sql, 'insert into "password_reset_tokens"')) {
+            return;
+        }
+        $steps[] = 'link';
+        $elsewhere = DB::connection('pgsql_admin');
+        $elsewhere->statement("set lock_timeout = '300ms'");
+        try {
+            $elsewhere->table('users')->where('id', $staff->id)->update(['password' => Hash::make('mat-khau-khac-13579')]);
+        } catch (QueryException $e) {
+            $waited = $e->getCode();
+        } finally {
+            $elsewhere->statement('reset lock_timeout');
+        }
+    });
+    Event::listen(TransactionCommitted::class, function (TransactionCommitted $event) use (&$steps): void {
+        if (end($steps) === 'link' && $event->connection->transactionLevel() === 0) {
+            $steps[] = 'committed';
+        }
+    });
+    Event::listen(NotificationSending::class, function (NotificationSending $event) use (&$steps): void {
+        $steps[] = $event->notification instanceof SiteOwnerInvitationNotification ? 'mail' : $event->notification::class;
+    });
+
+    $wizard->call('createSite')->assertSet('done.invite', 'sent');
+
+    expect($steps)->toBe(['account', 'link', 'committed', 'mail'])
+        ->and($waited)->toBe('55P03');
+});
+
+it('mails the invitation only after a transaction its caller holds open, and never when that is undone', function (): void {
+    scwSite($this->customer, 'first.platform.test');
+    $site = Site::query()->sole();
+    $staff = scwStaff('super_admin');
+    $mails = 0;
+    Event::listen(NotificationSending::class, function () use (&$mails): void {
+        $mails++;
+    });
+    $send = fn (): bool => app(OwnerInvitation::class)->send($site->ulid, 'owner@first.platform.test', 'vi', $staff);
+
+    DB::beginTransaction();
+    $handed = $send();
+    DB::rollBack();
+    expect([$handed, $mails, DB::table('password_reset_tokens')->count()])->toBe([true, 0, 0]);
+
+    DB::transaction(function () use ($send, &$mails): void {
+        expect([$send(), $mails])->toBe([true, 0]);
+    });
+    expect([$mails, DB::table('password_reset_tokens')->count()])->toBe([1, 1]);
 });
 
 it('lets an invitation link work for the invitation window only, and never as a reset link', function (): void {

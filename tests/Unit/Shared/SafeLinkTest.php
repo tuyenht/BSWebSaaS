@@ -45,3 +45,18 @@ it('builds tel and mailto links from safe values only', function (): void {
         ->and(SafeLink::mailto('not-an-email'))->toBeNull()
         ->and(SafeLink::mailto(null))->toBeNull();
 });
+
+it('keeps only web addresses for a link that leads off the page: no path, no other scheme', function (mixed $url, ?string $kept): void {
+    expect(SafeLink::web($url))->toBe($kept);
+})->with([
+    'https' => ['https://example.com/dieu-khoan', 'https://example.com/dieu-khoan'],
+    'http' => ['http://example.com', 'http://example.com'],
+    'outer spaces' => ['  https://example.com  ', 'https://example.com'],
+    'a path' => ['/dieu-khoan', null],
+    'no scheme' => ['example.com/dieu-khoan', null],
+    'javascript' => ['javascript:alert(1)', null],
+    'data' => ['data:text/html,hi', null],
+    'protocol-relative' => ['//evil.example', null],
+    'blank' => ['', null],
+    'not a string' => [null, null],
+]);

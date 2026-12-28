@@ -32,6 +32,10 @@ use stdClass;
  * the set in the same transaction, so it never takes effect and holds nobody on its features (the database
  * refuses, at commit, a staged set whose checkout can no longer be paid).
  *
+ * A checkout that used a promotion gives its use back in the same transaction, whole: every cancellation passes
+ * here, so none forgets it (PromotionUses::release(); an order that expires keeps its use, a late transfer may
+ * still pay it).
+ *
  * What the subscription stops holding leaves its counters in the same transaction (ItemCounters, moved
  * when the BillingLocks work returns).
  */
@@ -83,6 +87,8 @@ final class CheckoutCancellation
         }
         $checkoutId = Cast::int($checkout->id);
         DB::update("update billing_checkouts set status = 'cancelled', updated_at = now() where id = ?", [$checkoutId]);
+        // only a first plan or an order of services takes a promotion (the database refuses any other)
+        $given = $checkout->purpose === 'new' || $checkout->purpose === 'service' ? PromotionUses::release($locks, $actor, $checkoutId, $auditAction) : null;
         // what the checkout was to pay for never takes effect (the set guard stamps when and by whom)
         $locks->sets();
         $retired = DB::update(
@@ -109,6 +115,7 @@ final class CheckoutCancellation
         Catalog::audit($actor, $auditAction, [
             'checkout' => Cast::string($checkout->ulid), 'code' => Cast::string($checkout->code), 'amount_vnd' => Cast::int($checkout->amount_vnd),
             'was' => Cast::string($checkout->status), 'subscription_cancelled' => $endsSubscription, 'sets_retired' => $retired,
+            ...($given === null ? [] : ['promotion_released_vnd' => $given]),
             ...($endsSubscription ? ['trial' => $trial['trial'] ?? null, 'claim' => $trial['claim'] ?? null] : []),
         ]);
     }

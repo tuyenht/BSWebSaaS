@@ -9,7 +9,8 @@ use Illuminate\Http\Request;
 
 /**
  * The public host where new customers sign up (config tenancy.signup_host). Like the console host it
- * carries no tenant context: no site is resolved on it. Null when none is set, and then nothing of
+ * carries no tenant context. One page on it looks a website up, the one that reports a free-trial website
+ * (in the Signup module), and enters that website only for the look. Null when none is set, and then nothing of
  * sign-up is served anywhere.
  */
 final class SignupHost

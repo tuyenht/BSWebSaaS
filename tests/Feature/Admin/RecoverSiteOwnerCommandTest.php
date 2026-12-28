@@ -76,13 +76,14 @@ it('makes the account an owner, audits it with the reason and mails every owner 
         ->and($audit[0]['actor_id'])->toBe($this->operator->id)
         ->and($audit[0]['actor_label'])->toBe('van-hanh@example.test')
         ->and($audit[0]['auditable_id'])->toBe($newOwner->id)
-        ->and($audit[0]['meta'])->toMatchArray(['email' => 'chu-moi@example.test', 'reason' => 'Chủ cũ mất hộp thư, đã xác minh qua hợp đồng', 'owners_before' => 1, 'via' => 'console']);
+        ->and($audit[0]['meta'])->toMatchArray(['email' => 'chu-moi@example.test', 'reason' => 'Chủ cũ mất hộp thư, đã xác minh qua hợp đồng', 'owners_before' => 1, 'via' => 'console', 'by_platform' => true]);
 
     foreach ([$oldOwner, $newOwner] as $person) {
         Notification::assertSentTo($person, OwnerRecoveredNotification::class, function (OwnerRecoveredNotification $n) use ($person): bool {
             $mail = $n->toMail($person);
 
             return $n->tenantSiteId === 1
+                && $n->locale === null // each reader's own language (User::preferredLocale())
                 && $n->facts()['email'] === 'chu-moi@example.test'
                 && $n->facts()['reason'] === 'Chủ cũ mất hộp thư, đã xác minh qua hợp đồng'
                 && $mail->subject === __('notifications.mail.owner_recovered_subject');
@@ -239,4 +240,26 @@ it('still queues the other notices and reports the change when one notice cannot
         ->and(recoverAudit())->toHaveCount(1);
     Notification::assertSentTo($member, OwnerRecoveredNotification::class);
     Notification::assertCount(1);
+});
+
+it('refuses someone who joined the staff after the first look, before the role is given', function (): void {
+    recoverMember('owner');
+    $member = recoverMember('viewer');
+    $admin = DB::connection('pgsql_admin');
+    $support = $admin->table('roles')->where('site_id', 0)->where('name', 'support')->value('id');
+    $joined = false;
+    // the read of the website's owner role comes between the first look at the person and the grant
+    DB::listen(function ($query) use (&$joined, $admin, $support, $member): void {
+        if (! $joined && str_contains($query->sql, 'from "roles"') && in_array('owner', $query->bindings, true)) {
+            $joined = true;
+            $admin->table('model_has_roles')->insert(['role_id' => $support, 'model_type' => User::class, 'model_id' => $member->id, 'site_id' => 0]);
+        }
+    });
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(RecoverSiteOwner::class)->handle($this->operator->fresh(), $member->fresh(), 'Chủ mất hộp thư')))
+        ->toThrow(RoleChangeRejectedException::class, 'operator');
+
+    expect($joined)->toBeTrue()
+        ->and(recoverRoles($member))->toBe(['viewer'])
+        ->and(recoverAudit())->toBe([]);
 });

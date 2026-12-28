@@ -6,8 +6,11 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\OpenTransaction;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use SessionHandlerInterface;
+use Throwable;
 
 /**
  * A member's signed-in devices ("Phiên đăng nhập" on My account): a small index kept next to the
@@ -240,7 +243,11 @@ final readonly class SignedInDevices
         $currentKey = self::keyOf($currentSessionId);
         $current = null;
         $rows = [];
-        foreach ($this->entries($user, $currentKey, self::LIST_MAX) as $key => $entry) {
+        $entries = $this->entries($user, $currentKey, self::LIST_MAX, $failure);
+        if ($failure !== null) {
+            report($failure);   // the list is drawn all the same
+        }
+        foreach ($entries as $key => $entry) {
             $row = [
                 'key' => $key,
                 'current' => $key === $currentKey,
@@ -292,18 +299,33 @@ final readonly class SignedInDevices
      * devices were signed out and how many support sessions ended (kept apart: the member's count
      * never includes a support session).
      *
+     * One that fails keeps none of the others: all are tried, those signed in under an older password too,
+     * and the first failure is thrown at the end; at once when the caller's transaction went with it. A caller
+     * that carries on after it must not put the whole call in a savepoint: that would undo the end rows of
+     * support sessions that are over.
+     *
      * @return array{members: int, support: int}
      */
     public function signOutOthers(User $user, string $currentSessionId): array
     {
         $currentKey = self::keyOf($currentSessionId);
         $ended = ['members' => 0, 'support' => 0];
-        foreach ($this->entries($user, $currentKey, null) as $key => $entry) {
+        $open = OpenTransaction::now();
+        foreach ($this->entries($user, $currentKey, null, $failure) as $key => $entry) {
             if ($key === $currentKey) {
                 continue;
             }
-            $this->end($user, $key, $entry);
-            $ended[$entry['kind'] === self::KIND_SUPPORT ? 'support' : 'members']++;
+            try {
+                $this->end($user, $key, $entry);
+                $ended[$entry['kind'] === self::KIND_SUPPORT ? 'support' : 'members']++;
+            } catch (Throwable $e) {
+                // an end row written after that would be saved for a change that is undone
+                $open->goneThrows($e);
+                $failure ??= $e;
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
 
         return $ended;
@@ -314,9 +336,11 @@ final readonly class SignedInDevices
      */
     private function end(User $user, string $key, array $entry): void
     {
-        // The support session's end row first: if it cannot be written the session stays as it is.
+        // The support session's end row first: if it cannot be written the session stays as it is. In a
+        // savepoint of its own, so that failure leaves the caller's transaction usable; what the store of
+        // sessions does after it never undoes the row.
         if ($entry['kind'] === self::KIND_SUPPORT && $entry['code'] !== '') {
-            $this->support->endAsMember($user, $entry['code']);
+            DB::transaction(fn (): bool => $this->support->endAsMember($user, $entry['code']));
         }
         // The mark before the session goes: if the store fails in between, the session is still
         // signed out at its next request, never left signed in with nothing marking it ended.
@@ -326,12 +350,18 @@ final readonly class SignedInDevices
 
     /**
      * The member's live entries, newest first (all of them when $limit is null); dead ones are
-     * dropped from the index on the way.
+     * dropped from the index on the way. $failure is the first one met while ending a session signed in
+     * under an older password, null when there was none; the rest are read all the same. One that took the
+     * caller's transaction with it is thrown at once.
+     *
+     * @param-out Throwable|null $failure
      *
      * @return array<string, array{sid: string, kind: string, code: string, device: string, browser: string, site: int|null, last: int}>
      */
-    private function entries(User $user, string $currentKey, ?int $limit): array
+    private function entries(User $user, string $currentKey, ?int $limit, ?Throwable &$failure = null): array
     {
+        $failure = null;
+        $open = OpenTransaction::now();
         $uid = Cast::int($user->getKey());
         $set = self::setKey($uid);
         Redis::zremrangebyscore($set, '-inf', '('.(now()->getTimestamp() - self::ttl()));
@@ -361,7 +391,12 @@ final readonly class SignedInDevices
                 // signed in under a password the member no longer has: out now rather than at its next
                 // request (a support session on record, as any end); the asking one is re-seeded by its own request
                 if ($key !== $currentKey) {
-                    $this->end($user, $key, $entry);
+                    try {
+                        $this->end($user, $key, $entry);
+                    } catch (Throwable $e) {
+                        $open->goneThrows($e);
+                        $failure ??= $e;
+                    }
                 }
 
                 continue;

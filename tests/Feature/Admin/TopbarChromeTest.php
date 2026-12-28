@@ -1,5 +1,7 @@
 <?php
 
+use App\Modules\Admin\Navigation\NavItem;
+use App\Modules\Admin\Navigation\NavSection;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -83,8 +85,9 @@ it('gives the platform console the shared tools and its own account link, never 
         ->assertSee('data-bs-lazy="bsBell"', false)                               // the same bell panel as a website's…
         ->assertDontSee('ntf-note', false)                                        // …without the canvas's "Chờ backend" annotation,
         ->assertDontSee('Chờ backend', false)
-        ->assertDontSee('wire:name="admin.notification-bell"', false)            // no notification store on the console yet:
-        ->assertDontSee('ntf-badge', false)                                       // no component, no badge, no rows
+        ->assertDontSee('wire:name="admin.notification-bell"', false)            // the console's own bell, never a website's
+        ->assertSee('wire:name="admin.platform.notification-bell"', false)
+        ->assertDontSee('ntf-badge', false)                                       // nothing unread: no badge
         ->assertDontSee('notifOpen', false)                                       // the old placeholder is gone
         ->assertSee('>Quản trị nền tảng</span>', false)                           // operator's primary-role label
         ->assertDontSee('Super Admin', false)
@@ -163,31 +166,42 @@ it('gives the platform console a menu button that drives the drawer, the laid-ov
         ->and($backdrop->getAttribute('x-transition:leave'))->toBe('platform-fade');
 
     // With a sidebar, the topbar logo is the phone/tablet way home; the sidebar carries it from 1024px.
-    $home = platformShellOne($dom, 'header > a[href="'.route('platform.tenants.index').'"]');
+    $home = platformShellOne($dom, 'header > a[href="'.route('platform.dashboard').'"]');
     expect(platformShellClasses($home))->toContain('lg:hidden')
-        ->and($aside->querySelector('a.sidebar-brand-link[href="'.route('platform.tenants.index').'"]'))->toBeInstanceOf(Element::class);
+        ->and($aside->querySelector('a.sidebar-brand-link[href="'.route('platform.dashboard').'"]'))->toBeInstanceOf(Element::class);
 });
 
-it('keeps the logo and a way home in the topbar at every width when the operator may see no console screen', function (): void {
+it('keeps the logo and a way home in the topbar at every width when the member has no console menu', function (): void {
     $host = (string) config('tenancy.platform_host');
     $operator = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(function () use ($operator): void {
         $operator->assignRole('billing');
-        // billing's two screens are Khách hàng and Gói & tính năng: take both away
+        // billing's screens are the customers, the plans with their price board, the payments received and the AI screen: take them all away
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.tenants.view');
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.billing.manage');
+        $operator->roles()->firstOrFail()->revokePermissionTo('platform.billing.view');
+        $operator->roles()->firstOrFail()->revokePermissionTo('platform.ai.view');
     });
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    app(PlatformAccess::class)->forgetMemo();
+    // the right to handle customers' requests for more AI still opens the AI screen, and no other
+    $items = fn (NavSection $s): array => array_map(fn (NavItem $i): string => $i->key, $s->items);
+    expect(array_merge(...array_map($items, app(PlatformNav::class)->sections($operator->fresh(), null))))->toBe(['dashboard', 'ai']);
+
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->roles()->firstOrFail()->revokePermissionTo('platform.ai.requests'));
     app(PermissionRegistrar::class)->forgetCachedPermissions();
     app(PlatformAccess::class)->forgetMemo();
     $operator = $operator->fresh();
 
-    // Still an operator (the console lets them in), but no nav link is theirs to see.
+    // Still an operator (the console lets them in): «Tổng quan», open to all of the staff, is all they have.
     expect(app(PlatformAccess::class)->isOperator($operator))->toBeTrue()
-        ->and(app(PlatformNav::class)->sections($operator, null))->toBe([]);
+        ->and(array_map(fn (NavSection $s): string => $s->key, app(PlatformNav::class)->sections($operator, null)))->toBe(['top']);
 
-    // No console screen opens for this operator, so the layout is rendered on a probe route that
-    // sits behind the console's own middleware.
-    Route::domain($host)->middleware(['web', 'auth', 'platform'])
+    // Someone who is not staff has no menu at all; no console screen opens for them, so the layout is
+    // rendered on a probe route.
+    $operator = User::factory()->create();
+    expect(app(PlatformNav::class)->sections($operator, null))->toBe([]);
+    Route::domain($host)->middleware(['web', 'auth'])
         ->get('/__shell-probe', fn () => view('admin::layouts.platform', ['slot' => new HtmlString('<p>probe</p>')]));
 
     $dom = platformShellDom((string) $this->actingAs($operator)->get("http://{$host}/__shell-probe")->assertOk()->getContent());
@@ -196,7 +210,7 @@ it('keeps the logo and a way home in the topbar at every width when the operator
         ->and($dom->querySelector('[aria-controls="platform-sidebar"]'))->toBeNull()
         ->and($dom->querySelector('div.platform-shell'))->toBeNull(); // no rail padding on the content
 
-    $home = platformShellOne($dom, 'header > a[href="'.route('platform.tenants.index').'"]');
+    $home = platformShellOne($dom, 'header > a[href="'.route('platform.dashboard').'"]');
     expect(platformShellClasses($home))->not->toContain('lg:hidden')
         ->and($home->firstElementChild)->toBeInstanceOf(Element::class); // the logo (or the initials chip)
 });
@@ -240,7 +254,7 @@ it('sizes the shell text by the text roles and gives its small links a 44px hit 
     expect($items)->toHaveCount(1)
         ->and((string) $items[0]->getAttribute('@click'))->toContain('$store.adminTheme.open = true')
         ->and(platformShellClasses($items[0]))->toContain('min-h-menu-row', 'any-pointer-coarse:min-h-menu-row-touch')
-        ->and($dom->querySelectorAll('button.fixed[aria-label="'.__('admin.customize_theme').'"]')->length)->toBe(0);
+        ->and($dom->querySelectorAll('button.fixed[aria-label="'.__('admin.appearance').'"]')->length)->toBe(0);
 });
 
 it('gives the platform console logo and footer link a 44px hit area and caption-size footer text', function (): void {
@@ -251,7 +265,7 @@ it('gives the platform console logo and footer link a 44px hit area and caption-
 
     $dom = platformShellDom((string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent());
 
-    expect(platformShellClasses(platformShellOne($dom, 'header a[href="'.route('platform.tenants.index').'"]')))->toContain('hit-area')
+    expect(platformShellClasses(platformShellOne($dom, 'header a[href="'.route('platform.dashboard').'"]')))->toContain('hit-area')
         ->and(platformShellClasses(platformShellOne($dom, 'div.admin-content > footer')))->toContain('text-caption')->not->toContain('text-xs')
         ->and(platformShellClasses(platformShellOne($dom, 'div.admin-content > footer a[href]')))->toContain('hit-area', 'inline-block');
 });
@@ -450,9 +464,9 @@ it('draws the top bar\'s icon buttons with one shared button on both planes', fu
 
     // a website: search (phone), language, fullscreen, light/dark, the bell (the phone search's ← is in its own
     // full-screen dialog; it is skipped because that dialog sits in a <template x-teleport> fragment, which the
-    // DOM scan does not enter); the console: the last four
+    // DOM scan does not enter); the console: the same five, for an operator its search lets in
     expect(topbarIconButtons($site))->toHaveCount(5)
-        ->and(topbarIconButtons($console))->toHaveCount(4);
+        ->and(topbarIconButtons($console))->toHaveCount(5);
     foreach ([$site, $console] as $dom) {
         foreach (topbarIconButtons($dom) as $button) {
             expect(platformShellClasses($button))->toContain('rounded-lg', 'text-topbar-fg-strong', 'hover:bg-topbar-button-hover', 'transition-colors');

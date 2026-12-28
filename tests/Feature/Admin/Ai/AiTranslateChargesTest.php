@@ -286,7 +286,7 @@ it('holds a part against the Basic plan\'s 60,000 words a month, pooled for the 
         expect(app(AiWordQuota::class)->state()['limit'])->toBe(60_000);
         $answer = atcPart($member, atcPage($member));
         expect($answer['ok'])->toBeFalse()
-            ->and($answer['message'])->toBe(__('entries.ai.err_quota', ['words' => (string) $words, 'left' => (string) ($words - 1)]));
+            ->and($answer['message'])->toBe(__('entries.ai.err_quota_month', ['words' => (string) $words, 'left' => (string) ($words - 1)]));
     });
     TextTranslationAgent::assertNeverPrompted();
     expect(atcUsed())->toBe(60_000 - $words + 1);

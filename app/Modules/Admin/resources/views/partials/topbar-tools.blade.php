@@ -25,7 +25,7 @@
         @if ($flag($current['code']))
             <img src="{{ $flag($current['code']) }}" alt="{{ $current['label'] }}" class="size-5 rounded-full object-cover">
         @else
-            <span class="text-xs font-semibold uppercase">{{ $current['code'] }}</span>
+            <span class="text-caption font-semibold uppercase">{{ $current['code'] }}</span>
         @endif
     </x-bs-admin::topbar-button>
     <div x-show="langOpen" @click.outside="langOpen = false" x-transition x-cloak role="menu"
@@ -40,7 +40,7 @@
                 @if ($flag($l['code']))
                     <img src="{{ $flag($l['code']) }}" alt="" class="size-5 shrink-0 rounded-full object-cover">
                 @else
-                    <span class="grid size-5 shrink-0 place-items-center rounded-full bg-surface-muted text-[10px] font-semibold uppercase">{{ $l['code'] }}</span>
+                    <span class="grid min-h-5 min-w-5 shrink-0 place-items-center rounded-full bg-surface-muted text-caption font-semibold uppercase">{{ $l['code'] }}</span>
                 @endif
                 <span>{{ $l['label'] }}</span>
             </a>
@@ -71,15 +71,18 @@
     <x-bs-admin::icon name="sun" x-show="$store.adminTheme.state.scheme === 'dark'" x-cloak />
 </x-bs-admin::topbar-button>
 
-{{-- Notifications — a website's admin: the reader's own notices on this site (the bell component),
-     except on an error page inside the frame (errorFrame: the bell would record the page's address,
-     and that page never repeats the code it could not find). The platform console has no
-     notification store yet: the same bell frame (partials/bell-frame) with the empty state, no badge,
-     no request. --}}
-@if (! \App\Modules\Admin\Support\AdminPlane::isPlatform() && auth()->user() instanceof \App\Modules\Identity\Models\User)
-@if (empty($errorFrame))
+{{-- Notifications — the reader's own notices, on this site or on the platform console (one bell component
+     per plane), except on an error page inside the frame (errorFrame: the bell would record the page's
+     address, and that page never repeats the code it could not find). On the console the
+     bell is for whoever has its search ($consoleSearch: an operator with the authenticator app on);
+     anyone else has every other request refused there (staff without the app have only their account
+     page), and gets the same bell as a still frame with the empty state, no badge, no request. --}}
+@if (\App\Modules\Admin\Support\AdminPlane::isPlatform() ? ! ($consoleSearch ?? false) : ! auth()->user() instanceof \App\Modules\Identity\Models\User)
+@include('admin::partials.bell-frame', ['still' => true, 'platform' => true])
+@elseif (empty($errorFrame))
+@if (\App\Modules\Admin\Support\AdminPlane::isPlatform())
+<livewire:admin.platform.notification-bell />
+@else
 <livewire:admin.notification-bell />
 @endif
-@else
-@include('admin::partials.bell-frame', ['platform' => true])
 @endif

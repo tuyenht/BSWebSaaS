@@ -51,7 +51,9 @@ final class ThemeServiceProvider extends ServiceProvider
         ],
         'richtext' => [
             'heading' => ['type' => 'text'],
-            'paragraphs' => ['type' => 'list', 'of' => ['type' => 'textarea']],
+            'html' => ['type' => 'html', 'simple' => true],
+            // The text of a block saved before `html` (SectionText): read and printed, never drawn in a form.
+            'paragraphs' => ['type' => 'list', 'of' => ['type' => 'textarea'], 'replaced' => true],
         ],
         'features' => [
             'heading' => ['type' => 'text'],
@@ -69,12 +71,15 @@ final class ThemeServiceProvider extends ServiceProvider
         ] + SectionProps::LIST_LAYOUT,
         'about' => [
             'heading' => ['type' => 'text'],
-            'paragraphs' => ['type' => 'list', 'of' => ['type' => 'textarea']],
+            'html' => ['type' => 'html', 'simple' => true],
+            'paragraphs' => ['type' => 'list', 'of' => ['type' => 'textarea'], 'replaced' => true],
             'image_url' => ['type' => 'image'],
             'cta_label' => ['type' => 'text'],
             'cta_url' => ['type' => 'url', 'action' => 'cta_label'],
             'variant' => ['type' => 'enum', 'options' => SectionProps::ABOUT_VARIANTS, 'default' => 'default'],
             'image_focus' => ['type' => 'enum', 'options' => SectionProps::ABOUT_IMAGE_FOCUS, 'default' => 'center'],
+            'image_ratio' => ['type' => 'enum', 'options' => SectionProps::ABOUT_IMAGE_RATIOS, 'default' => 'auto'],
+            'image_corner' => ['type' => 'enum', 'options' => SectionProps::ABOUT_IMAGE_CORNERS, 'default' => 'soft'],
             // Shortcut tiles under the text, typed buttons like the quick links.
             'links' => ['type' => 'list', 'max' => SectionProps::ABOUT_LINKS_MAX_ITEMS, 'of' => [
                 'icon' => ['type' => 'enum', 'options' => SectionProps::QUICK_LINK_ICONS, 'default' => 'link'],
@@ -167,19 +172,22 @@ final class ThemeServiceProvider extends ServiceProvider
             'pattern' => ['type' => 'enum', 'options' => SectionProps::BAND_PATTERNS, 'default' => 'off'],
             'mark' => ['type' => 'enum', 'options' => SectionProps::BAND_MARKS, 'default' => 'none'],
         ],
-        // The home slider: up to five photos with a heading and a line each, and the same two buttons
-        // on every slide. autoplay is seconds per slide (0 = off, else 5–15); overlay is the darkening
-        // over the photos in percent (55–80, so white text stays readable on any picture).
+        // The home slider: up to five photos, each with a heading, a line and its own two buttons (a
+        // blank label = no such button on that slide). autoplay is seconds per slide (0 = off, else
+        // 5–15); overlay is the darkening over the photos in percent (55–80, so white text stays
+        // readable on any picture). The band itself has no button. SlideButtons::move gives the slides
+        // those of an older body where blocks come in from outside (the block editors, a restored
+        // version, block slots, a content pack); a copy of a stored body is taken as it is.
         'hero_slider' => [
             'slides' => ['type' => 'list', 'of' => [
                 'image_url' => ['type' => 'image'],
                 'heading' => ['type' => 'text'],
                 'subheading' => ['type' => 'textarea'],
+                'cta_label' => ['type' => 'text'],
+                'cta_url' => ['type' => 'url', 'action' => 'cta_label'],
+                'cta2_label' => ['type' => 'text'],
+                'cta2_url' => ['type' => 'url', 'action' => 'cta2_label'],
             ]],
-            'cta_label' => ['type' => 'text'],
-            'cta_url' => ['type' => 'url', 'action' => 'cta_label'],
-            'cta2_label' => ['type' => 'text'],
-            'cta2_url' => ['type' => 'url', 'action' => 'cta2_label'],
             'autoplay' => ['type' => 'int', 'default' => 0],
             'overlay' => ['type' => 'int', 'default' => 60],
         ],
@@ -273,7 +281,8 @@ final class ThemeServiceProvider extends ServiceProvider
             'variant' => ['type' => 'enum', 'options' => SectionProps::STATS_VARIANTS, 'default' => 'default'],
         ],
         // Formatted text ("Văn bản có định dạng", ADR-19): `html` is the one prop type printed without
-        // escaping, allowed on this block only. Every write runs it through RichTextSanitizer::cms (the
+        // escaping. `simple` on it (the texts of `richtext` and `about`) keeps paragraphs, lists, links,
+        // quotes and small headings only (SchemaHtml::clean). Every write runs it through RichTextSanitizer::cms (the
         // body casts); images name a library picture by id and get their address when the page is drawn.
         'richtext_html' => [
             'html' => ['type' => 'html'],

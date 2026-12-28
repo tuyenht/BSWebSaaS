@@ -29,10 +29,10 @@
 @if ($hasButton || $hasButton2)
             <div class="cta__actions">
 @if ($hasButton)
-                <a class="cta__button cta__button--pill" href="{{ $button['href'] }}"@if ($button['blank']) target="_blank" rel="noopener"@elseif ($button['download']) download=""@endif>{{ $props['button_label'] }}@if ($button['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+                <a class="cta__button cta__button--pill" href="{{ $button['href'] }}"@if ($button['blank']) target="_blank" rel="noopener"@elseif ($button['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button', 'words' => $props['button_label']])@if ($button['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
 @if ($hasButton2)
-                <a class="cta__button cta__button--pill {{ $tone === 'zalo' ? 'cta__button--zalo' : 'cta__button--outline' }}" href="{{ $button2['href'] }}"@if ($button2['blank']) target="_blank" rel="noopener"@elseif ($button2['download']) download=""@endif>{{ $props['button2_label'] }}@if ($button2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+                <a class="cta__button cta__button--pill {{ $tone === 'zalo' ? 'cta__button--zalo' : 'cta__button--outline' }}" href="{{ $button2['href'] }}"@if ($button2['blank']) target="_blank" rel="noopener"@elseif ($button2['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button2', 'words' => $props['button2_label']])@if ($button2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
             </div>
 @endif
@@ -53,10 +53,10 @@
         <div class="cta__actions">
 @endif
 @if (! empty($props['button_label']) && $button !== null)
-        <a class="cta__button cta__button--pill" href="{{ $button['href'] }}"@if ($button['blank']) target="_blank" rel="noopener"@elseif ($button['download']) download=""@endif>{{ $props['button_label'] }}@if ($button['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+        <a class="cta__button cta__button--pill" href="{{ $button['href'] }}"@if ($button['blank']) target="_blank" rel="noopener"@elseif ($button['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button', 'words' => $props['button_label']])@if ($button['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
 @if ($hasButton2)
-        <a class="cta__button cta__button--pill cta__button--outline" href="{{ $button2['href'] }}"@if ($button2['blank']) target="_blank" rel="noopener"@elseif ($button2['download']) download=""@endif>{{ $props['button2_label'] }}@if ($button2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+        <a class="cta__button cta__button--pill cta__button--outline" href="{{ $button2['href'] }}"@if ($button2['blank']) target="_blank" rel="noopener"@elseif ($button2['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button2', 'words' => $props['button2_label']])@if ($button2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
         </div>
 @endif
     </div>
@@ -77,10 +77,10 @@
 @if ($hasButton || $hasButton2)
         <div class="cta__actions">
 @if ($hasButton)
-            <a class="cta__button cta__button--pill" href="{{ $button['href'] }}"@if ($button['blank']) target="_blank" rel="noopener"@elseif ($button['download']) download=""@endif>{{ $props['button_label'] }}@if ($button['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+            <a class="cta__button cta__button--pill" href="{{ $button['href'] }}"@if ($button['blank']) target="_blank" rel="noopener"@elseif ($button['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button', 'words' => $props['button_label']])@if ($button['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
 @if ($hasButton2)
-            <a class="cta__button cta__button--pill cta__button--outline" href="{{ $button2['href'] }}"@if ($button2['blank']) target="_blank" rel="noopener"@elseif ($button2['download']) download=""@endif>{{ $props['button2_label'] }}@if ($button2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+            <a class="cta__button cta__button--pill cta__button--outline" href="{{ $button2['href'] }}"@if ($button2['blank']) target="_blank" rel="noopener"@elseif ($button2['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button2', 'words' => $props['button2_label']])@if ($button2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
         </div>
 @endif
@@ -100,10 +100,10 @@
 @if ($hasButton2 || (! empty($props['button_label']) && $button !== null))
             <div class="cta__actions">
 @if (! empty($props['button_label']) && $button !== null)
-                <a class="cta__button" href="{{ $button['href'] }}"@if ($button['blank']) target="_blank" rel="noopener"@elseif ($button['download']) download=""@endif>{{ $props['button_label'] }}@if ($button['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+                <a class="cta__button" href="{{ $button['href'] }}"@if ($button['blank']) target="_blank" rel="noopener"@elseif ($button['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button', 'words' => $props['button_label']])@if ($button['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
 @if ($hasButton2)
-                <a class="cta__button cta__button--outline" href="{{ $button2['href'] }}"@if ($button2['blank']) target="_blank" rel="noopener"@elseif ($button2['download']) download=""@endif>{{ $props['button2_label'] }}@if ($button2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+                <a class="cta__button cta__button--outline" href="{{ $button2['href'] }}"@if ($button2['blank']) target="_blank" rel="noopener"@elseif ($button2['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button2', 'words' => $props['button2_label']])@if ($button2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
             </div>
 @endif
@@ -125,10 +125,10 @@
     <div class="cta__actions">
 @endif
     @if (! empty($props['button_label']) && $button !== null)
-        <a class="cta__button" href="{{ $button['href'] }}"@if ($button['blank']) target="_blank" rel="noopener"@elseif ($button['download']) download=""@endif>{{ $props['button_label'] }}@if ($button['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+        <a class="cta__button" href="{{ $button['href'] }}"@if ($button['blank']) target="_blank" rel="noopener"@elseif ($button['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button', 'words' => $props['button_label']])@if ($button['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
     @endif
 @if ($hasButton2)
-        <a class="cta__button cta__button--outline" href="{{ $button2['href'] }}"@if ($button2['blank']) target="_blank" rel="noopener"@elseif ($button2['download']) download=""@endif>{{ $props['button2_label'] }}@if ($button2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+        <a class="cta__button cta__button--outline" href="{{ $button2['href'] }}"@if ($button2['blank']) target="_blank" rel="noopener"@elseif ($button2['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button2', 'words' => $props['button2_label']])@if ($button2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
     </div>
 @endif
 </section>

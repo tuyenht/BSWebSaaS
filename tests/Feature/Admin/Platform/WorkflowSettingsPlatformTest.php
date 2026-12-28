@@ -300,7 +300,9 @@ it('draws the switchboard in the website page tab: no header of its own, the lan
         ->assertSee('data-wf-state', false)
         // the website page has the title; the embedded screen draws no head, «Tải lại» or guide
         ->assertDontSee(__('admin.wf.desc'))
-        ->assertDontSee(__('admin.wf.reload'));
+        ->assertDontSee(__('admin.wf.reload'))
+        // the platform's own pages have no website that could close under them
+        ->assertDontSee('bsSiteClosed', false);
 
     Livewire::actingAs($operator)->test(Detail::class, ['ulid' => wfpUlid(1)])
         ->set('tab', 'quy-trinh')->assertSet('tab', 'quy-trinh')->assertSee(__('admin.wf.list_title'));
@@ -373,7 +375,7 @@ it('reads the website page tab in a fixed number of queries, however many sectio
         // 16 measured: the console page (operator, website, tabs) plus the switchboard's flat read in the
         // website's context (sections, flows, the two tallies, customer and plan, language). The website
         // itself is read once, by its public key, without its addresses (the console links to none of them)
-        ->and($one)->toBeLessThanOrEqual(16);
+        ->and($one)->toBeLessThanOrEqual(18); // +1 each: the account menu's security reminder (one passkey lookup on this address) and the bell's unread count
 });
 
 it('sends the operator from the old website address to the console tab of that website, and keeps members out', function (): void {

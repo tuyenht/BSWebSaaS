@@ -104,6 +104,18 @@ it('flags the submission as spam when turnstile verification fails', function ()
     Notification::assertNothingSent();
 });
 
+it('holds a clean lead past the website\'s hourly ceiling in spam, apart from what the filter judged', function (): void {
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
+    $form = contactForm();
+    $send = fn (?string $honeypot = null) => app(Tenancy::class)->enter(1, fn () => app(SubmitForm::class)->handle(
+        $form, ['name' => 'Khách', 'email' => 'k@example.test'], honeypot: $honeypot, ceilingWeight: 1,
+    )->only(['status', 'is_spam', 'is_held']));
+
+    expect($send())->toBe(['status' => 'new', 'is_spam' => false, 'is_held' => false])
+        ->and($send())->toBe(['status' => 'spam', 'is_spam' => true, 'is_held' => true])
+        ->and($send('http://spam.example'))->toBe(['status' => 'spam', 'is_spam' => true, 'is_held' => false]);
+});
+
 it('passes turnstile when verification succeeds and stores the lead as new', function (): void {
     config(['services.turnstile.secret_key' => 'test-secret']);
     Http::fake([

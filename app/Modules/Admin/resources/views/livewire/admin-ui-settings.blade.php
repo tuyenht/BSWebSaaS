@@ -5,7 +5,7 @@
     // settings, each drawn as picture cards; the first card keeps the platform's default and names it (X),
     // so the owner sees what the default resolves to. Only the values the panel can draw today are offered.
     $groups = [
-        'layout' => ['layout_width', 'position', 'sidebar_size'],
+        'layout' => ['layout', 'layout_width', 'position', 'sidebar_size'],
         'look' => ['scheme', 'topbar', 'sidebar', 'sidebar_image', 'text_size'],
     ];
     $opt = fn (string $axis, string $value): string => $axis === 'text_size' ? __('admin.account.fs_'.$value) : __('admin.aui.o.'.$axis.'.'.$value);

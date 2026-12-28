@@ -17,6 +17,7 @@ use App\Modules\Media\Support\ObjectClaims;
 use App\Modules\Media\Support\PurgedObjects;
 use App\Modules\Media\Support\RawAddresses;
 use App\Modules\Media\Support\StagedUpload;
+use App\Modules\Media\Support\SvgIconCheck;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Database\Eloquent\Builder;
@@ -36,7 +37,8 @@ use Illuminate\Support\Facades\DB;
  * The new file comes through the presigned upload and its one gate (StagedUpload). It must be of the
  * old file's group (a picture for a picture, a file of the same type otherwise: covers and picture
  * blocks need pictures, download buttons need documents), and not a file the library already holds
- * (unique per site and collection, the Trash included).
+ * (unique per site and collection, the Trash included). An SVG icon is never replaced: the presigned
+ * upload takes no SVG, and another picture is chosen on the screen that uses the icon.
  *
  * The caller decides who may: it passes the query of the live row that person may replace (the
  * upload right and the right to delete that file), and the row is read again under its lock through
@@ -180,7 +182,7 @@ final readonly class ReplaceMedia
     private function assertSameGroup(Media $media, StagedUpload $upload): void
     {
         $image = str_starts_with($media->mime, 'image/');
-        if ($image !== $upload->isImage() || (! $image && $media->mime !== $upload->mime)) {
+        if ($media->mime === SvgIconCheck::MIME || $image !== $upload->isImage() || (! $image && $media->mime !== $upload->mime)) {
             throw new MediaRejectedException('replace_group');
         }
     }

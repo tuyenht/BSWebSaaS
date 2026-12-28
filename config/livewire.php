@@ -130,7 +130,8 @@ return [
 
     'temporary_file_upload' => [
         // This application's own values (the rest of this file is Livewire's published default):
-        // the redirect import's CSV is at most 1 MB, so nothing larger is ever stored; the files land
+        // the redirect import's CSV and the platform's logo (PlatformLogo::MAX_BYTES) are at most 1 MB
+        // each, so nothing larger is ever stored; the files land
         // on their own local disk (config/filesystems.php), emptied of files over a day old every hour
         // (`uploads:purge-temporary`, routes/console.php) rather than only on a later upload; and the
         // signed upload address, which can be sent again while it lasts, takes at most a few files a
@@ -139,11 +140,8 @@ return [
         'rules' => ['required', 'file', 'max:1024'],         // kilobytes
         'directory' => null,                                  // Example: 'tmp'                     | Default: 'livewire-tmp'
         'middleware' => 'throttle:livewire-uploads',
-        'preview_mimes' => [                                  // Supported file types for temporary pre-signed file URLs...
-            'png', 'gif', 'bmp', 'svg', 'wav', 'mp4',
-            'mov', 'avi', 'wmv', 'mp3', 'm4a',
-            'jpg', 'jpeg', 'mpga', 'webp', 'wma',
-        ],
+        // no uploaded file is ever shown from an address of its own: the logo field shows a sample the server drew
+        'preview_mimes' => [],
         'max_upload_time' => 5, // Max duration (in minutes) before an upload is invalidated...
         'cleanup' => true, // Should cleanup temporary uploads older than 24 hrs...
     ],

@@ -1,2 +1,2 @@
-@props(['url', 'color', 'text'])
+@props(['url', 'color', 'align' => 'center'])
 {{ $slot }}: {{ $url }}

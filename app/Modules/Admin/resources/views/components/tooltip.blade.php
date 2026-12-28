@@ -18,7 +18,7 @@
         {{ $slot }}
     </span>
     <span x-show="show" x-transition x-cloak id="{{ $tid }}" role="tooltip"
-          class="absolute {{ $pos }} left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded bg-admin-dark px-2 py-1 text-xs text-white shadow-card">
+          class="absolute {{ $pos }} left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-caption text-white shadow-card">
         {{ $text }}
     </span>
 </span>

@@ -8,7 +8,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 
 /*
  * The writer takes content in the shape RecordEntryRevision::snapshot produces and writes it through
- * the editor's checks. It never records a revision and never moves the status — those are the
+ * the editor's checks. It never records a revision and never moves the entry's status — those are the
  * caller's decisions, made from what write() reports (RestoreEntryRevisionTest covers the restore
  * road end to end).
  */
@@ -114,3 +114,20 @@ it('writes one language, reports whether the shared fields changed, and records 
             ->and(EntryRevision::query()->where('entry_id', $page->id)->count())->toBe(0);
     });
 });
+
+it('takes a language written off the website out of the ones that come back with the entry, unless its text is the same', function (string $entryStatus, string $expected): void {
+    app(Tenancy::class)->enter(1, function () use ($entryStatus, $expected): void {
+        $page = writerPage();
+        $page->translations()->update(['status' => 'published']);
+        $page->update(['status' => $entryStatus]);
+        $writer = app(EntryContentWriter::class);
+        $content = $writer->read(RecordEntryRevision::snapshot($page, $page->translationFor('vi')), 'page');
+
+        $writer->write($page->fresh(), 'vi', $content);
+        expect($page->fresh()->translationFor('vi')->status)->toBe('published');
+
+        $writer->write($page->fresh(), 'vi', [...$content, 'title' => 'Trang mới']);
+        expect($page->fresh()->translationFor('vi')->status)->toBe($expected)
+            ->and($page->fresh()->status)->toBe($entryStatus);
+    });
+})->with([['draft', 'draft'], ['pending', 'pending'], ['archived', 'archived'], ['scheduled', 'draft'], ['published', 'published']]);

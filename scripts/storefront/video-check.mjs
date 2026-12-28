@@ -60,10 +60,10 @@ check(() => assert.equal(unknown.querySelector('iframe'), null));
 // A video set to play on its own: its muted player goes in once half of it is in view, without taking
 // focus; one pressed first is no longer watched; with reduced motion nothing is watched at all.
 const MUTED = 'https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&autoplay=1&mute=1';
-const autoBox = (title) => `<div class="sf-video sf-video--blank" data-sf-video data-src="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;autoplay=1" data-autoplay="${MUTED.replaceAll('&', '&amp;')}" data-title="${title}">
+const autoBox = (title, autoplay = MUTED) => `<div class="sf-video sf-video--blank" data-sf-video data-src="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;autoplay=1" data-autoplay="${autoplay.replaceAll('&', '&amp;')}" data-title="${title}">
 <a class="sf-video__play" href="https://www.youtube.com/watch?v=SxwkhMy4Ywo"><span class="sf-video__notice">Bấm để xem video trên YouTube</span></a></div>`;
 const loadWith = async (reduced, tag) => {
-    const page = new JSDOM(`<!doctype html><body><input id="here">${autoBox('Tự phát')}${autoBox('Bấm trước')}${box('https://player.vimeo.com/video/123456789?autoplay=1', 'Không tự phát')}</body>`);
+    const page = new JSDOM(`<!doctype html><body><input id="here">${autoBox('Tự phát')}${autoBox('Bấm trước')}${autoBox('Địa chỉ lạ', 'https://evil.example/embed/x?autoplay=1&mute=1')}${autoBox('Đang đứng trên nút')}${box('https://player.vimeo.com/video/123456789?autoplay=1', 'Không tự phát')}</body>`);
     const watch = { callback: null, observed: new Set(), made: 0 };
     page.window.matchMedia = (query) => ({ matches: reduced && query.includes('reduce'), media: query });
     page.window.IntersectionObserver = class {
@@ -84,12 +84,15 @@ const loadWith = async (reduced, tag) => {
 {
     const { page, watch } = await loadWith(false, 'in-view');
     const pdoc = page.window.document;
-    const [auto, pressed, plain] = pdoc.querySelectorAll('[data-sf-video]');
+    const [auto, pressed, stranger, focused, plain] = pdoc.querySelectorAll('[data-sf-video]');
     const here = pdoc.getElementById('here');
     here.focus();
     // nothing loads at first paint; only the two autoplay boxes are watched, at half in view
     check(() => assert.equal(pdoc.querySelectorAll('iframe').length, 0));
-    check(() => assert.deepEqual([...watch.observed], [auto, pressed]));
+    // an autoplay address that is not a known player is never watched
+    check(() => assert.deepEqual([...watch.observed], [auto, pressed, focused]));
+    check(() => assert.ok(!watch.observed.has(stranger)));
+    check(() => assert.equal(stranger.querySelector('.sf-video__play').tagName, 'BUTTON'));
     check(() => assert.equal(watch.options.threshold, 0.5));
     check(() => assert.ok(!watch.observed.has(plain)));
     // pressed before it came into view: no longer watched, plays its own (sound) player
@@ -105,6 +108,17 @@ const loadWith = async (reduced, tag) => {
     check(() => assert.equal(pdoc.activeElement, here));
     check(() => assert.ok(!watch.observed.has(auto)));
     check(() => assert.equal(plain.querySelector('iframe'), null));
+    check(() => assert.equal(stranger.querySelector('iframe'), null));
+    // a box already playing is not rebuilt when the watcher reports it in view again
+    const playing = pressed.querySelector('iframe');
+    watch.callback([{ target: pressed, isIntersecting: true }]);
+    check(() => assert.equal(pressed.querySelector('iframe'), playing));
+    check(() => assert.equal(playing.getAttribute('src'), 'https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&autoplay=1'));
+    // focus on the box's own button when it scrolls into view goes to the player it becomes
+    focused.querySelector('button').focus();
+    check(() => assert.equal(pdoc.activeElement, focused.querySelector('button')));
+    watch.callback([{ target: focused, isIntersecting: true }]);
+    check(() => assert.equal(pdoc.activeElement, focused.querySelector('iframe')));
 }
 {
     const { page, watch } = await loadWith(true, 'reduced');

@@ -16,8 +16,10 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
@@ -34,6 +36,7 @@ use Livewire\Livewire;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableMembers();
     DB::connection('pgsql_admin')->statement('truncate invitations, invitation_roles, audit_logs, users restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -246,7 +249,7 @@ it('fills the invite dialog from a withdrawn invitation, and opens the member of
         ->assertSee($joined->name), 'accepted');
 });
 
-it('pages through the invitations by keyset, newest invitation first', function (): void {
+it('pages through the invitations by keyset, last sent invitation first', function (): void {
     $owner = invTabMember('owner');
     invTabMember('viewer');
     $per = MemberDirectory::PER_PAGE[0];
@@ -257,8 +260,6 @@ it('pages through the invitations by keyset, newest invitation first', function 
         $this->travel(1)->seconds();
     }
     $newest = sprintf('m%02d@', $per + 3);
-    // mailed again just now: it keeps its place (the order is when it was created, which the index serves)
-    invTabSet('m01@example.test', ['sent_at' => now()]);
 
     // the pager's own links carry the cursor (an invitation ulid), as the browser would send it
     $cursor = function (Testable $page, string $way): string {
@@ -417,4 +418,22 @@ it('mails no new link for an invitation, and keeps the old one, while the site h
 
     Notification::assertNothingSent();
     expect(invTabRow('nohost@example.test')?->token_hash)->toBe($row->token_hash);
+});
+
+it('mails nothing again, as a session that is over, when the sender\'s password is another by now', function (): void {
+    $owner = invTabMember('owner');
+    invTabMember('viewer');
+    $link = invTabInvite($owner, 'tam@example.test');
+    $sent = invTabRow('tam@example.test');
+    $this->travel(InviteMember::RESEND_COOLDOWN_SECONDS + 1)->seconds();
+
+    invTabPage($owner, function (Testable $page) use ($owner, $link, $sent): void {
+        $came = justBeforeMemberLock(fn () => DB::table('users')->where('id', $owner->id)->update(['password' => Hash::make('mat-khau-khac-13579')]));
+
+        expect(fn () => $page->call('resendInvitation', $sent->ulid))->toThrow(AuthenticationException::class)
+            ->and($came())->toBeTrue()
+            ->and($sent->fresh()->token_hash)->toBe(Invitation::hashToken($link))   // the link mailed before still works
+            ->and($sent->fresh()->sent_at->equalTo($sent->sent_at))->toBeTrue();
+    });
+    Notification::assertNothingSent();
 });

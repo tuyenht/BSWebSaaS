@@ -50,7 +50,7 @@
         <p id="{{ $id }}-req" class="m-0 px-2 pb-1 pt-1.5 text-caption font-semibold text-text-muted">{{ __('admin.list.cols_required') }}</p>
         @foreach ($locked as $name)
             <label title="{{ $lockedTitle }}" class="flex min-h-menu-row cursor-not-allowed items-center gap-2.5 rounded px-2 text-body text-text-muted any-pointer-coarse:min-h-menu-row-touch">
-                <input type="checkbox" checked disabled aria-describedby="{{ $id }}-req" class="size-4 shrink-0 rounded border-border-strong">
+                <input type="checkbox" checked disabled aria-describedby="{{ $id }}-req" class="tick-box">
                 <span class="min-w-0 flex-1">{{ $name }}</span>
                 <x-bs-admin::icon name="ri-lock" class="size-4 shrink-0 text-text-muted" />
             </label>
@@ -59,7 +59,7 @@
         <p class="m-0 px-2 pb-1 pt-1 text-caption font-semibold text-text-muted">{{ __('admin.list.cols_optional') }}</p>
         @foreach ($options as $key => $name)
             <label class="flex min-h-menu-row cursor-pointer items-center gap-2.5 rounded px-2 text-body text-text hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
-                <input type="checkbox" value="{{ $key }}" wire:model.live="{{ $model }}" class="size-4 shrink-0 accent-primary-text">
+                <input type="checkbox" value="{{ $key }}" wire:model.live="{{ $model }}" class="tick-box">
                 {{ $name }}
             </label>
         @endforeach

@@ -37,6 +37,7 @@ const IWH_IP = '54.86.120.10';
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();

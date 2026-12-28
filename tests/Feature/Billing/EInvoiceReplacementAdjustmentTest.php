@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Billing\Actions\CorrectInvoiceBuyer;
 use App\Modules\Billing\Actions\RecordInvoiceIssued;
 use App\Modules\Billing\Actions\RequestAdjustment;
 use App\Modules\Billing\Actions\RequestReplacement;
@@ -7,6 +8,7 @@ use App\Modules\Billing\Actions\WithdrawInvoiceRequest;
 use App\Modules\Billing\Exceptions\InvoiceRefused;
 use App\Modules\Billing\Jobs\IssueEInvoiceJob;
 use App\Modules\Billing\Support\InvoiceQueue;
+use App\Modules\Billing\Support\InvoiceSeen;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
@@ -339,12 +341,13 @@ it('replaces an issued invoice once, never once it is adjusted, and adjusts only
     $originalNumber = (int) DB::table('einvoices')->where('ulid', $original)->value('number');
     $replace = app(RequestReplacement::class);
 
-    $replacement = $replace->handle($staff, $original, ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh@anvinh.test']);
+    $replacement = $replace->handle($staff, $original, ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh@anvinh.test'], '  Sai   tên người mua ');
 
     expect(DB::table('einvoices')->where('ulid', $replacement)->first(['kind', 'status', 'adjust_net_vnd']))->toEqual((object) ['kind' => 'replacement', 'status' => 'requested', 'adjust_net_vnd' => null])
         ->and($this->issuer->requests()[0])->toMatchObject(['einvoiceUlid' => $replacement, 'kind' => EInvoiceKind::Replacement, 'replacesNumber' => $originalNumber, 'adjustNetVnd' => null])
         ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.invoice.replacement_requested')->value('meta'), true))
-        ->toMatchArray(['invoice' => $replacement, 'replaces' => $original, 'buyer_fields' => ['buyer_name', 'invoice_email']])
+        ->toMatchArray(['invoice' => $replacement, 'replaces' => $original, 'buyer_fields' => ['buyer_name', 'invoice_email'], 'note' => 'Sai tên người mua'])
+        ->and(riaRefusal(fn () => $replace->handle($staff, $original, null, str_repeat('a', 501))))->toBe(InvoiceRefused::NOTE_TOO_LONG)
         // one live replacement per invoice; nothing is asked of a replacement not issued yet
         ->and(riaRefusal(fn () => $replace->handle($staff, $original)))->toBe(InvoiceRefused::ALREADY_REPLACED)
         ->and(riaRefusal(fn () => $replace->handle($staff, $replacement)))->toBe(InvoiceRefused::NOT_ISSUED)
@@ -482,6 +485,26 @@ it('withdraws only a replacement or an adjustment still requested, and only with
         ->toBe(['issued', 'issued', 'requested', 'requested'])
         ->and(DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->count())->toBe(1);
 });
+
+it('puts right the buyer of a replacement or an adjustment that waits, and of one withdrawn only for who says they know', function (bool $replaces): void {
+    $staff = riaStaff();
+    [, $original] = riaIssued($staff);
+    $ulid = $replaces ? app(RequestReplacement::class)->handle($staff, $original) : riaAdjust($staff, $original, -20_000, -2_000);
+    $fix = fn (string $name, ?string $seen = null, bool $known = false): array => app(CorrectInvoiceBuyer::class)->handle($staff, $ulid, ['buyer_kind' => 'person', 'buyer_name' => $name, 'invoice_email' => 'an@anvinh.test'], $seen, $known);
+    expect($fix('Trần Thị Bình'))->toBe(['buyer_name']);
+    riaWithdraw($staff, $ulid);
+
+    expect(riaRefusal(fn () => $fix('Lê Thị Chi')))->toBe(InvoiceRefused::WITHDRAWN)
+        // the reason to say first, whatever the caller was shown
+        ->and(riaRefusal(fn () => $fix('Lê Thị Chi', InvoiceSeen::buyer(null))))->toBe(InvoiceRefused::WITHDRAWN)
+        ->and(json_decode((string) DB::table('einvoices')->where('ulid', $ulid)->value('buyer_snapshot'), true)['buyer_name'])->toBe('Trần Thị Bình')
+        ->and(DB::table('audit_logs')->where('action', 'billing.invoice.buyer_corrected')->count())->toBe(1);
+
+    expect(riaRefusal(fn () => $fix('Lê Thị Chi', InvoiceSeen::buyer(null), true)))->toBe(InvoiceRefused::CHANGED)
+        ->and($fix('Lê Thị Chi', null, true))->toBe(['buyer_name']);
+    riaRecord($staff, $ulid);
+    expect(riaRefusal(fn () => $fix('Trần Thị Bình', null, true)))->toBe(InvoiceRefused::BUYER_FROZEN);
+})->with(['a replacement' => [true], 'an adjustment' => [false]]);
 
 it('refuses a second identical adjustment while the first is still requested', function (): void {
     $staff = riaStaff();

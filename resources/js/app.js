@@ -28,6 +28,7 @@ import './admin-lazy.js';
 
 // The shared name-column rule of table-style lists (window.bsListFold): side columns fold under the name.
 import './admin-list-fold.js';
+import './admin-list-tools.js';
 
 // A shared list's states (Alpine.data 'bsListState'): a list request that did not come back gives way to
 // «Chưa tải được danh sách … Thử lại».
@@ -43,12 +44,25 @@ import './admin-list-menu.js';
 // and the element is aria-busy meanwhile ([data-repeat] buttons may be pressed again). Before the picker's.
 import './admin-click-guard.js';
 
+// `x-trap="$drawn(open)"`: a focus trap starts once its box is drawn.
+import './admin-drawn-trap.js';
+
+// What a dialog gives the focus back to, though the button that opened it was turned off meanwhile
+// (window.bsOpener).
+import './admin-opener.js';
+
 // «Đang mở trang…» while a wire:navigate page is on its way: the bar at once, the layer after 0.4 s, the
 // slow-connection line after 8 s (<x-bs-admin::nav-loading>).
 import './admin-nav-loading.js';
 
 // The «Chọn ảnh» picker: its frame shows the moment an opener is clicked, and no picker click is sent twice.
 import './admin-picker-wait.js';
+
+// The picker's grid and list as one listbox: arrow keys, one Tab stop (Alpine.data 'bsPickList').
+import './admin-pick-list.js';
+
+// The arrow keys in every group of drawn choices (role="radio" buttons).
+import './admin-choice-keys.js';
 
 // Where a toast stands while a dialog is open, so it never covers the dialog's buttons (window.bsToastSpot).
 import './admin-toast-spot.js';
@@ -64,8 +78,21 @@ import './admin-session.js';
 // The topbar search box: the placeholder that fits, the phone-width magnifier (Alpine.data 'bsTopSearch').
 import './admin-top-search.js';
 import './admin-nav.js';
+import './admin-menu-layouts.js';
 // The settings frame's section menu: its search box and the phone list page (Alpine.data 'bsSetNav').
 import './admin-settings-nav.js';
+// the brand colour: one block per page change, and its preview on the console
+import './admin-brand.js';
+// A button that brings a switch further down the page into view and focuses it (window.bsShowSwitch).
+import './admin-show-switch.js';
+
+// A link to another screen opens the exact place its fragment names (data-jump).
+import './admin-jump.js';
+
+// Whether the post editor's text is empty (window.bsBlankText).
+import './admin-writer-start.js';
+// The sums of the box «Nâng cấp bài viết / trang» (window.bsUpgrade).
+import './admin-ai-upgrade.js';
 
 // A screen's «Hướng dẫn» (x-bs-admin::guide): its drawer and cards download on the first press.
 document.addEventListener('click', (e) => {
@@ -94,6 +121,19 @@ document.addEventListener('livewire:navigated', () => {
     }
     import('./admin-guide.js').then((m) => m.offer(), () => {});
 });
+
+// The background bot check of the sign-in page and the reset request (page-check.js): fetched only where its field is.
+// Also when a link inside the admin ends on the sign-in page (the session was over): that opens it without a load.
+let checkField;
+const mountCheck = () => {
+    const field = document.querySelector('[data-bs-check]');
+    if (field && field !== checkField) {
+        checkField = field;
+        import('./page-check.js').then((m) => m.signIn(field)).catch(() => {});
+    }
+};
+mountCheck();
+document.addEventListener('livewire:navigated', mountCheck);
 
 let uploader = null;
 
@@ -142,28 +182,41 @@ document.addEventListener('livewire:navigated', mountRichEditors);
 // A form that brings its writing area onto the page without a navigation (the post/page editor, when
 // removing a block leaves only written text) asks for the editors to be started again.
 document.addEventListener('bs-rich-editors-remount', mountRichEditors);
+// The page builder's «Soạn thảo» asks for its writing areas on the same engine (proseAreas): loaded
+// here, so the builder's own chunk stays free of it; the answer goes to detail.done.
+document.addEventListener('bs-prose-areas', ({ detail }) => import('./admin-rich-editor.js').then((m) => detail.done(m.proseAreas(detail.root))));
 
 // Quick-upload dropzone on the picker's source-select screen: drag-drop or "browse files" stages
 // the File objects on window.__pendingPickerFiles and opens the device pane, whose island drains
 // them on init (a File can't survive a Livewire round-trip, so it's handed over client-side).
 // window.bsStagePickerFiles does the staging for any other drop that opens the picker on its device
-// pane (the post editor's empty cover box: pictures only, `type` 'image/').
-window.bsStagePickerFiles = (files, type = '') => {
+// pane (the post editor's empty cover box: pictures only, `type` 'image/'). `append` adds to files
+// staged but not yet collected instead of replacing them (a photo from the «Chụp ảnh» pane).
+window.bsStagePickerFiles = (files, type = '', append = false) => {
     const list = Array.from(files ?? []).filter((f) => f.type.startsWith(type));
-    window.__pendingPickerFiles = list.length ? list : null;
+    const kept = append && Array.isArray(window.__pendingPickerFiles) ? window.__pendingPickerFiles : [];
+    const all = [...kept, ...list];
+    window.__pendingPickerFiles = all.length ? all : null;
 
     return list.length;
 };
 
+// Opens the uploader for files just staged. When that fails, only these files leave the staged list (another
+// hand-off may still be on its way) and the promise gives false.
+function openStaged(wire, files) {
+    return Promise.resolve(wire.openPickerSource('device')).then(
+        () => true,
+        () => {
+            const left = (window.__pendingPickerFiles ?? []).filter((f) => !files.includes(f));
+            window.__pendingPickerFiles = left.length ? left : null;
+
+            return false;
+        },
+    );
+}
+
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('pickerQuickUpload', () => ({
-        pick() {
-            this.$refs.quickInput?.click();
-        },
-        onChange(event) {
-            this.stage(event.target.files);
-            event.target.value = ''; // allow re-picking the same file
-        },
         onDrop(event) {
             this.stage(event.dataTransfer?.files);
         },
@@ -171,8 +224,9 @@ document.addEventListener('alpine:init', () => {
             if (!files?.length) {
                 return;
             }
-            window.bsStagePickerFiles(files);
-            this.$wire.openPickerSource('device');
+            const list = Array.from(files); // the drop's own list is emptied once the event is over
+            window.bsStagePickerFiles(list);
+            openStaged(this.$wire, list);
         },
     }));
 });
@@ -194,6 +248,44 @@ document.addEventListener('alpine:init', () => {
         destroy() {
             this._uploader?.destroy();
             this._uploader = null;
+        },
+    }));
+});
+
+// Picker «Chụp ảnh» pane: loaded only when the pane renders; a used photo is staged like dropped files
+// and handed to the «Ảnh trong máy» uploader, so they go up through the same pipeline.
+// The camera goes off whenever the pane stops being seen: the picker's ✕, «Hủy», Escape and backdrop
+// only hide it (`shut` on the picker root, no redraw), so that is watched here; leaving the pane
+// (another source, «Nguồn») removes it and runs destroy(); a wire:navigate stops it before the swap.
+document.addEventListener('alpine:init', () => {
+    window.Alpine.data('pickerCamera', () => ({
+        _camera: null,
+        _off: null,
+        async init() {
+            this._off = () => this.destroy();
+            document.addEventListener('livewire:navigating', this._off);
+            this.$watch('shut', (shut) => {
+                if (shut) {
+                    this.destroy();
+                }
+            });
+            const { createPickerCamera } = await import('./media-picker-camera.js');
+            // the pane may have been removed, or the picker closed, during the import
+            if (this.$el.isConnected && !this.shut && this._off) {
+                this._camera = createPickerCamera(this.$el, (files) => {
+                    window.bsStagePickerFiles(files, 'image/', true); // beside files not collected yet
+
+                    return openStaged(this.$wire, files);
+                });
+            }
+        },
+        destroy() {
+            if (this._off) {
+                document.removeEventListener('livewire:navigating', this._off);
+                this._off = null;
+            }
+            this._camera?.destroy();
+            this._camera = null;
         },
     }));
 });
@@ -265,37 +357,77 @@ function applyThemeAttributes(attributes) {
     }
 }
 
+// A choice made while a reset was on its way is newer than the reset's answer: its axis stays.
+function withoutPending(attributes) {
+    const { axes } = themeConfig();
+    const kept = { ...attributes };
+    for (const field of Object.keys(readPendingTheme())) {
+        delete kept[axes[field]?.attr];
+    }
+    return kept;
+}
+
 async function postTheme(url, method, body) {
     const token = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
-    return fetch(url, {
+    const response = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token, Accept: 'application/json' },
         body: body ? JSON.stringify(body) : undefined,
+        // a network that hangs must not hold up the choices after this one
+        signal: AbortSignal.timeout(15000),
     });
+    // an answer under this session counts for the session dialog (admin-session.js)
+    window.bsSessionTouch?.(response);
+    return response;
 }
 
 document.addEventListener('alpine:init', () => {
     window.Alpine.store('adminTheme', {
         open: false,
         state: readThemeFromHtml(),
+        // "Theo máy": the device decides light/dark (state.scheme is what it chose)
+        schemeAuto: document.documentElement.hasAttribute('data-scheme-auto'),
+        // the member chose a text size of their own (else the website's applies)
+        ownTextSize: themeConfig().ownTextSize === true || readPendingTheme().text_size !== undefined,
+        // the website's text size (the platform's on the console)
+        siteTextSize: themeConfig().siteTextSize ?? 'md',
+
+        // The size in use is not the website's: the only time «Về mặc định» has something to do.
+        // Without a size of their own a member has the website's, whatever was read last.
+        get textSizeDiffers() {
+            return this.ownTextSize && this.state.text_size !== this.siteTextSize;
+        },
+        // «Về mặc định» could not reach the server: the panel says so, until the next choice.
+        resetFailed: false,
         _queue: Promise.resolve(),
 
         set(field, value) {
+            this.resetFailed = false;
             const { axes } = themeConfig();
             const spec = axes[field];
-            if (!spec || !spec.values.includes(value)) {
+            const auto = field === 'scheme' && value === 'auto';
+            if (!spec || !(auto || spec.values.includes(value))) {
                 return;
             }
-            this.state[field] = value;
             if (field === 'scheme') {
                 // An explicit light/dark pick ends "Theo máy" (the saved value replaces 'auto').
-                document.documentElement.removeAttribute('data-scheme-auto');
+                document.documentElement.toggleAttribute('data-scheme-auto', auto);
+                this.schemeAuto = auto;
+            }
+            if (field === 'text_size') {
+                this.ownTextSize = true;
             }
             if (field === 'contrast') {
                 // A contrast picked here is the member's own: the device no longer decides.
                 document.documentElement.removeAttribute('data-contrast-auto');
             }
-            document.documentElement.setAttribute(spec.attr, value);
+            if (auto) {
+                window.__adminSchemeAuto?.();
+                this.state.scheme = readThemeFromHtml().scheme;
+            } else {
+                this.state[field] = value;
+                document.documentElement.setAttribute(spec.attr, value);
+            }
             if (field === 'sidebar_size') {
                 // A size chosen on a settings page shows at once instead of under the fold.
                 this.unfolded = this.onSettings && value !== 'sm';
@@ -316,6 +448,13 @@ document.addEventListener('alpine:init', () => {
         // in Settings (`unfolded`, never saved); leaving Settings ends both.
         onSettings: document.querySelector('[data-set-shell]') !== null,
         unfolded: false,
+
+        // From 1024px the horizontal menu has no side column to size, colour or fill with a picture.
+        desk: window.matchMedia?.('(min-width: 64rem)').matches ?? true,
+
+        get sideHeld() {
+            return this.desk && this.state.layout === 'horizontal';
+        },
 
         get folded() {
             return this.state.sidebar_size === 'sm' || (this.onSettings && !this.unfolded);
@@ -346,16 +485,59 @@ document.addEventListener('alpine:init', () => {
         reset() {
             const { resetUrl } = themeConfig();
             localStorage.removeItem(THEME_PENDING_KEY);
-            this._enqueue(async () => {
+            this._enqueueReset(async () => {
                 const response = await postTheme(resetUrl, 'DELETE');
                 if (response.ok) {
                     const { attributes } = await response.json();
                     const size = this.state.sidebar_size;
-                    applyThemeAttributes(attributes);
-                    this.state = readThemeFromHtml();
+                    applyThemeAttributes(withoutPending(attributes));
+                    this.siteTextSize = attributes[themeConfig().axes.text_size?.attr] ?? this.siteTextSize;
+                    this.ownTextSize = readPendingTheme().text_size !== undefined;
+                    this._read();
                     this._refold(size);
+                    window.Livewire?.dispatch('admin-look-saved');
                 }
+                return response.ok;
             });
+        },
+
+        // "Về mặc định" under the text size: only that choice is given back.
+        resetTextSize() {
+            const { resetUrl, axes } = themeConfig();
+            const pending = readPendingTheme();
+            delete pending.text_size;
+            writePendingTheme(pending);
+            this._enqueueReset(async () => {
+                const response = await postTheme(resetUrl, 'DELETE', { axis: 'text_size' });
+                if (response.ok) {
+                    const { attributes } = await response.json();
+                    // a size picked since the press stays
+                    const newer = readPendingTheme().text_size !== undefined;
+                    if (!newer) {
+                        document.documentElement.setAttribute(axes.text_size.attr, attributes[axes.text_size.attr]);
+                    }
+                    this.ownTextSize = newer;
+                    // with the own size gone, the answer's size is the website's
+                    this.siteTextSize = attributes[axes.text_size.attr];
+                    this._read();
+                    window.Livewire?.dispatch('admin-look-saved');
+                }
+                return response.ok;
+            });
+        },
+
+        // The screen changes only with the server's answer: without one the panel says so. The last reset decides.
+        _enqueueReset(task) {
+            this.resetFailed = false;
+            this._enqueue(async () => {
+                this.resetFailed = !(await task().catch(() => false));
+            });
+        },
+
+        // what <html> shows now
+        _read() {
+            this.state = readThemeFromHtml();
+            this.schemeAuto = document.documentElement.hasAttribute('data-scheme-auto');
         },
 
         retryPending() {
@@ -386,6 +568,10 @@ document.addEventListener('alpine:init', () => {
                 writePendingTheme(pending);
 
                 if (response.ok) {
+                    // a saved size is the member's own, also after a reset answered in between
+                    if (fields.text_size !== undefined) {
+                        this.ownTextSize = true;
+                    }
                     // Adopt the server's resolved attributes (heals site-default drift),
                     // except on axes that still have a newer unsaved change.
                     const { attributes } = await response.json();
@@ -395,8 +581,15 @@ document.addEventListener('alpine:init', () => {
                             document.documentElement.setAttribute(spec.attr, attributes[spec.attr]);
                         }
                     }
-                    this.state = readThemeFromHtml();
+                    // "Theo máy" is a flag of its own: the device decides again over the server's scheme.
+                    if (!('scheme' in pending)) {
+                        document.documentElement.toggleAttribute('data-scheme-auto', 'data-scheme-auto' in attributes);
+                    }
+                    window.__adminSchemeAuto?.();
+                    window.__adminContrastAuto?.();
+                    this._read();
                     this._refold(size);
+                    window.Livewire?.dispatch('admin-look-saved');
                 }
             });
         },
@@ -409,13 +602,56 @@ document.addEventListener('alpine:init', () => {
     });
 
     window.Alpine.store('adminTheme').retryPending();
+
+    const desk = window.matchMedia?.('(min-width: 64rem)');
+    desk?.addEventListener('change', () => (window.Alpine.store('adminTheme').desk = desk.matches));
+
+    // "Theo máy": theme-boot repaints <html> on a device switch (its listener is the earlier one);
+    // the store reads it again, so the top bar's light/dark button shows what the page shows.
+    window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => window.Alpine.store('adminTheme')._read());
 });
 
-// Settings fold, kept in step with the page wire:navigate brings in (also fires on the first load).
+// A page from Livewire's own copy (Back and Forward) brings back the look <html> had when the reader left it:
+// a choice made on a later page would be undone. What <html> shows just before the swap goes back over it.
+const lookAttributes = () => [...Object.values(themeConfig().axes).map((spec) => spec.attr), 'data-scheme-auto', 'data-contrast-auto'];
+let fromCopy = false;
+let lookBefore = null;
+document.addEventListener('livewire:navigate', (event) => {
+    fromCopy = event.detail?.cached === true;
+    lookBefore = null;
+});
+document.addEventListener('livewire:navigating', () => {
+    const html = document.documentElement;
+    lookBefore = fromCopy ? lookAttributes().map((name) => [name, html.getAttribute(name)]) : null;
+});
+
+// The page wire:navigate brings in (also fires on the first load) writes the server's attributes on
+// <html>: a choice still being saved goes back over them, the device decides its two again, the store
+// reads what shows, and the settings fold follows.
 document.addEventListener('livewire:navigated', () => {
+    for (const [name, value] of lookBefore ?? []) {
+        if (value === null) {
+            document.documentElement.removeAttribute(name);
+        } else {
+            document.documentElement.setAttribute(name, value);
+        }
+    }
+    lookBefore = null;
+    window.__adminPendingLook?.();
+    window.__adminSchemeAuto?.();
+    window.__adminContrastAuto?.();
     const theme = window.Alpine?.store('adminTheme');
     if (!theme) {
         return;
+    }
+    theme._read();
+    // the website's text size and whether the member has their own, as the new page knows them. Read once:
+    // the copy Livewire keeps for Back, or a link to a place on this page, must not say it again later.
+    const textSize = document.querySelector('meta[name="bs-text-size"]');
+    if (textSize) {
+        theme.siteTextSize = textSize.dataset.site;
+        theme.ownTextSize = textSize.dataset.own === '1' || readPendingTheme().text_size !== undefined;
+        textSize.remove();
     }
     theme.onSettings = document.querySelector('[data-set-shell]') !== null;
     if (!theme.onSettings) {
@@ -435,7 +671,13 @@ document.addEventListener('admin-chrome-changed', (event) => {
         const store = window.Alpine?.store('adminTheme');
         if (store) {
             const size = store.state.sidebar_size;
-            store.state = readThemeFromHtml();
+            if (typeof event.detail.ownTextSize === 'boolean') {
+                store.ownTextSize = event.detail.ownTextSize;
+            }
+            if (typeof event.detail.siteTextSize === 'string') {
+                store.siteTextSize = event.detail.siteTextSize;
+            }
+            store._read();
             store._refold(size);
         }
     }

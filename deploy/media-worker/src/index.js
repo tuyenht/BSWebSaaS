@@ -20,7 +20,14 @@
 
 import { legacyPrefixes, legacyTarget, publicKey, typeOf } from './keys.js';
 
-const ALLOWED_WIDTHS = new Set([320, 640, 960, 1280, 1600, 2048]);
+// Every width of the app's config/media.php `widths` must be here. A new one goes live here first: the
+// app may ask for it only once the deployed Worker answers it, else the image is a 400.
+const ALLOWED_WIDTHS = new Set([320, 640, 768, 960, 1280, 1600, 2048]);
+// How much of a picture an AVIF keeps, of 100; Cloudflare's own default is 85. At 80 seven real pictures of
+// a website (people, machines, a drawing) were 24 to 32% lighter at w=768 and looked nearly the same side by
+// side at twice their size; 75 saves only 7 to 10% more and skin and grass lose more of their grain. WebP and
+// JPEG stay at the default, except a WebP that Cloudflare answers for a picture too large to draw as an AVIF.
+const AVIF_QUALITY = 80;
 const CACHE_CONTROL = 'public, max-age=31536000, immutable';
 // A transform that failed (a usage limit reached, a Cloudflare fault) is served the master for a few
 // minutes only, so a browser asks again for the small image instead of keeping the large one for a year.
@@ -80,8 +87,10 @@ export default {
     const moved = await movedTo(env, ctx, url.origin, key);
     if (moved !== null) return redirect(moved, url.search);
 
-    // (b) No width, or not a raster image → the raw master (canonical / L2 fallback).
-    if (width === null || !type.startsWith('image/')) return serveRaw(request, env, key, type);
+    // (b) No width, not an image, or a vector picture (sharp at any size, nothing to resize) → the raw
+    // master (canonical / L2 fallback). An svg is sent under the safety headers like every answer, so
+    // opened on its own it can run no script.
+    if (width === null || !type.startsWith('image/') || type === 'image/svg+xml') return serveRaw(request, env, key, type);
 
     // (c) Width → transform via cf.image to the client's best format, sourced from the internal raw
     // path. Format is an explicit transform param (not 'auto'), so Cloudflare's image cache splits
@@ -89,7 +98,7 @@ export default {
     const format = pickFormat(request.headers.get('Accept') || '');
     const originUrl = `${url.origin}${ORIGIN_PREFIX}${encodeURIComponent(key)}`;
     const resp = await fetch(originUrl, {
-      cf: { image: { width, format, fit: 'scale-down' } },
+      cf: { image: { width, format, fit: 'scale-down', ...(format === 'avif' ? { quality: AVIF_QUALITY } : {}) } },
     });
     // A failed transform answers an error status or `Cf-Resized: err=…`; the master then stands in,
     // briefly. A working one does not always carry Cf-Resized on this subrequest (measured 14/11/2026:
@@ -99,8 +108,9 @@ export default {
       return shortLived(await serveRaw(request, env, key, type));
     }
 
-    // Only raster output we asked for or that cf.image passes through; anything else (an svg, a
-    // body that is not an image) falls back to the master under its extension's type.
+    // Only raster output we asked for or that cf.image passes through; anything else (a vector or a
+    // body that is not an image, from a raster master that did not transform) falls back to the
+    // master under its extension's type. An svg master never gets here: (b) serves it as itself.
     const outType = (resp.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     if (!RASTER.has(outType)) return shortLived(await serveRaw(request, env, key, type));
     const headers = new Headers();

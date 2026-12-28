@@ -229,6 +229,15 @@ it('moves a ready plan up now for staff with a reason, no money, the website on 
         ->and(HeldPeriod::forNextPeriod($sub)->itemId)->toBe(spnItem('plan.ind'));
 });
 
+it('moves a website to a plan sold by quote only, which nobody orders', function (): void {
+    $sub = spnRunning('plan.biz');
+    DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.ind')->update(['is_quote_only' => true]);
+
+    $done = app(ChangeSitePlanNow::class)->handle(spnStaff(), SPN_SITE, ['plan' => 'plan.ind'], 'Theo báo giá đã chốt');
+
+    expect($done['item'])->toBe(spnItem('plan.ind'))->and(spnSub($sub)['price_id'])->toBe(spnPriceNow('plan.ind'));
+});
+
 it('moves a ready plan to the custom plan and down again now, the website given what each gives in its own tenancy, what it drops hidden', function (): void {
     $staff = spnStaff();
     $sub = spnRunning('plan.biz');

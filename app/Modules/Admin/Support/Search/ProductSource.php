@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Search;
 
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\WordRange;
@@ -200,7 +201,7 @@ final readonly class ProductSource implements SearchSource
                     implode(' · ', array_values(array_filter([
                         self::label(),
                         $sku === '' ? '' : Cast::string(__('admin.search_sku', ['sku' => $sku])),
-                        implode(' ', array_map(strtoupper(...), $langs)),
+                        implode(', ', array_map(LangName::short(...), $langs)),
                     ], static fn (string $part): bool => $part !== ''))),
                     Cast::string($row['status'] ?? ''),
                     $langs,

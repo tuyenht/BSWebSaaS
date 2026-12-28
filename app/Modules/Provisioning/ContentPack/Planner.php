@@ -42,6 +42,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\ButtonLink;
+use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use App\Modules\Workflow\Models\Workflow;
 use Carbon\CarbonInterface;
@@ -368,6 +369,7 @@ final class Planner
 
     // ---------------------------------------------------------------- images
 
+    /** The picture or file of each slot the website already holds; an SVG icon of a contact channel is none. */
     private function resolveSlots(Pack $pack): void
     {
         $hashes = [];
@@ -380,7 +382,7 @@ final class Planner
             }
         }
         if ($hashes !== []) {
-            $rows = Media::query()->whereIn('hash', array_values(array_unique(array_map(fn (string $at): string => explode("\0", $at, 2)[1], $hashes))))
+            $rows = Media::query()->choosable()->whereIn('hash', array_values(array_unique(array_map(fn (string $at): string => explode("\0", $at, 2)[1], $hashes))))
                 ->get(['id', 'collection', 'hash', 'storage_key', 'mime', 'size']);
             $byHash = [];
             foreach ($rows as $row) {
@@ -411,10 +413,10 @@ final class Planner
         }
 
         $wanted = array_values(array_unique($keys));
-        $byKey = Media::query()->whereIn('storage_key', $wanted)->get(['id', 'storage_key', 'mime', 'size'])->keyBy('storage_key');
+        $byKey = Media::query()->choosable()->whereIn('storage_key', $wanted)->get(['id', 'storage_key', 'mime', 'size'])->keyBy('storage_key');
         $byPrevious = [];
         foreach (['moved_from', 'seed_source'] as $field) {
-            $previousRows = Media::query()->select(['id', 'storage_key', 'mime', 'size'])->selectRaw("meta->>'{$field}' AS previous_key")
+            $previousRows = Media::query()->choosable()->select(['id', 'storage_key', 'mime', 'size'])->selectRaw("meta->>'{$field}' AS previous_key")
                 ->whereIn(DB::raw("meta->>'{$field}'"), $wanted)->orderBy('id')->get();
             foreach ($previousRows as $row) {
                 $byPrevious[Cast::string($row->getAttribute('previous_key'))] ??= $row;
@@ -551,7 +553,7 @@ final class Planner
         $skip = null;
         if ($draftPending) {
             $skip = [PlanItem::SKIP_DRAFT, 'a staff draft is waiting; overwriting would make it stale'];
-        } elseif ($ledger !== null && ! in_array($ledger['hash'], [...self::ledgerHashes($current, $ledger, $desired), ...self::olderMaskHashes($item, $current)], true)) {
+        } elseif ($ledger !== null && ! in_array($ledger['hash'], [...self::ledgerHashes($current, $ledger, $desired), ...self::olderMaskHashes($item, $current)], true) && ! self::bandButtonMatches($current, $ledger, $desired)) {
             $skip = [PlanItem::SKIP_EDITED, 'edited by staff since the last load'];
         } elseif ($ledger === null && $evidence !== null) {
             $skip = [PlanItem::SKIP_EDITED, $evidence];
@@ -624,6 +626,37 @@ final class Planner
         $older = array_diff_key($current, ['mask_ulid' => true, 'mask_media' => true]);
 
         return [CanonicalHash::of($older), CanonicalHash::of(['mask_media' => ''] + $older)];
+    }
+
+    /**
+     * Whether the ledger line holds the hash of a state whose «Băng chuyển ảnh» buttons sat on the band, as
+     * a load recorded it before cms:slider-slide-buttons moved a stored body's buttons onto the slides (the
+     * move is not a staff edit). Each distinct button value among the slides is tried as the band's (the
+     * editor offers at most five slides; more only means fewer tries); only a hash equal to the stored one
+     * counts. Not recoverable, so planned skip:edited (`--force-item` loads the item anyway): a slide that
+     * held its own value equal to the band's; a band dropped because every slide had its own; and a body
+     * that needs a different try per button field, or per slider when it holds several (one try applies to
+     * every field and every slider).
+     *
+     * @param  array<string, mixed>  $current
+     * @param  array{hash: string, ref: string, parent?: string|null, created?: bool}  $ledger
+     * @param  array<string, mixed>|null  $desired
+     */
+    private static function bandButtonMatches(array $current, array $ledger, ?array $desired): bool
+    {
+        $tried = [];
+        for ($rank = 0; $rank < 5; $rank++) {
+            $lifted = SlideButtons::liftToBand($current, $rank);
+            if (! is_array($lifted) || $lifted === $current || in_array($lifted, $tried, true)) {
+                continue;
+            }
+            $tried[] = $lifted;
+            if (in_array($ledger['hash'], self::ledgerHashes(Cast::arr($lifted), $ledger, $desired), true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1794,9 +1827,9 @@ final class Planner
             $row = [
                 'title' => $title,
                 'excerpt' => self::text($item->data, 'excerpt', $locale),
-                // as the body cast will store it (formatted text sanitized), so the read-back check and the
-                // next run's comparison see the same body
-                'body' => SanitizedPageBody::cleanBody(['blocks' => $this->resolveBody(Cast::arr($bodies[$locale] ?? $bodies[$this->locale] ?? []), $item->key)]),
+                // as the editor stores it (formatted text sanitized, a slider's band buttons on each slide), so
+                // the read-back check and the next run's comparison see the same body
+                'body' => SanitizedPageBody::cleanBody(['blocks' => SlideButtons::moveAll(Cast::arr($this->resolveBody(Cast::arr($bodies[$locale] ?? $bodies[$this->locale] ?? []), $item->key)))['blocks']]),
                 'seo_title' => self::text($item->data, 'seo_title', $locale),
                 'seo_description' => self::text($item->data, 'seo_description', $locale),
                 'status' => $status,
@@ -2624,7 +2657,7 @@ final class Planner
 
     /**
      * A block-slot map (slot → language → {"blocks": […]}) with each block list cleaned the way the
-     * page editor stores it.
+     * page editor stores it (LayoutSlotInput: formatted text sanitized, a slider's band buttons on each slide).
      *
      * @param  array<string, mixed>  $slots
      * @return array<string, mixed>
@@ -2638,7 +2671,7 @@ final class Planner
             $cleaned = [];
             foreach ($perLocale as $locale => $text) {
                 $clean = SanitizedPageBody::cleanBody(['blocks' => Cast::arr(Cast::arr($text)['blocks'] ?? null)])['blocks'];
-                $cleaned[$locale] = ['blocks' => is_array($clean) ? array_values($clean) : []];
+                $cleaned[$locale] = ['blocks' => is_array($clean) ? array_values(SlideButtons::moveAll($clean)['blocks']) : []];
             }
             $slots[$slot] = $cleaned;
         }

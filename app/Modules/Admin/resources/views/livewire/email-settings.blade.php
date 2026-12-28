@@ -1,20 +1,20 @@
 <x-bs-admin::settings-shell :active="$scope === 'platform' ? 'system-email' : 'email'" :head="false" :unsaved="$changes" :invalid="count($errors->keys())">
     {{-- Flash + OAuth-connect errors --}}
     @if (session('status'))
-        <div class="rounded border border-admin-success/30 bg-admin-success/10 px-4 py-3 text-sm text-admin-success-text">{{ session('status') }}</div>
+        <div class="rounded border border-success-base/30 bg-success-base/10 px-4 py-3 text-body text-success-text">{{ session('status') }}</div>
     @endif
     @error('oauth')
-        <div class="rounded border border-danger-base/25 bg-danger-soft px-4 py-3 text-sm text-danger-text">{{ $message }}</div>
+        <div class="rounded border border-danger-base/25 bg-danger-soft px-4 py-3 text-body text-danger-text">{{ $message }}</div>
     @enderror
     @if ($oauthError = \App\Modules\Admin\Support\OAuthError::messageFor(request()->query('oauth_error')))
-        <div class="rounded border border-danger-base/25 bg-danger-soft px-4 py-3 text-sm text-danger-text">{{ $oauthError }}</div>
+        <div class="rounded border border-danger-base/25 bg-danger-soft px-4 py-3 text-body text-danger-text">{{ $oauthError }}</div>
     @endif
     @if (request('oauth') === 'connected')
-        <div class="rounded border border-admin-success/30 bg-admin-success/10 px-4 py-3 text-sm text-admin-success-text">{{ __('admin.oauth_connected_ok') }}</div>
+        <div class="rounded border border-success-base/30 bg-success-base/10 px-4 py-3 text-body text-success-text">{{ __('admin.oauth_connected_ok') }}</div>
     @endif
 
     @if ($scope === 'platform')
-        <div class="rounded border border-admin-warning/40 bg-admin-warning/10 px-4 py-3 text-sm text-admin-warning-text">{{ __('admin.system_default_warning') }}</div>
+        <div class="rounded border border-warning-base/40 bg-warning-base/10 px-4 py-3 text-body text-warning-text">{{ __('admin.system_default_warning') }}</div>
     @endif
 
     @if ($scope !== 'platform')
@@ -102,8 +102,7 @@
         {{-- The outbox picker: native-feel radios (arrows move between the four, Space picks); the (i) sits beside each, never inside --}}
         <div class="@container rounded-md border border-border-strong bg-surface p-4 shadow-card sm:p-5" x-data="{ info: null }">
             <h2 id="em-outbox-title" class="mb-3 text-caption font-bold tracking-[.04em] text-text-muted uppercase">{{ __('admin.em_outbox_title') }}</h2>
-            <div role="radiogroup" aria-labelledby="em-outbox-title" class="flex flex-col gap-2.5"
-                 x-data="{ step(el, by) { const r = [...$root.querySelectorAll('[role=radio]')]; r[(r.indexOf(el) + by + r.length) % r.length].focus() } }">
+            <div role="radiogroup" aria-labelledby="em-outbox-title" class="flex flex-col gap-2.5">
                 @foreach ($rows as $k => $r)
                     @php
                         $sel = $provider === $k;
@@ -122,8 +121,6 @@
                             ])>
                             <button type="button" role="radio" aria-checked="{{ $sel ? 'true' : 'false' }}" tabindex="{{ $sel ? 0 : -1 }}"
                                     wire:click="$set('provider', @js($k))"
-                                    x-on:keydown.down.prevent="step($el, 1)" x-on:keydown.right.prevent="step($el, 1)"
-                                    x-on:keydown.up.prevent="step($el, -1)" x-on:keydown.left.prevent="step($el, -1)"
                                     class="flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md py-[11px] ps-[13px] text-start @max-[35rem]:basis-full @max-[35rem]:pb-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text">
                                 <span @class(['inline-flex size-[18px] shrink-0 items-center justify-center rounded-full border-2', 'border-primary-text' => $sel, 'border-border-input' => ! $sel])>
                                     @if ($sel)<span class="size-2 rounded-full bg-primary-text"></span>@endif
@@ -157,7 +154,7 @@
                             @elseif ($quota !== null)
                                 {{-- Today's mails left on the shared outbox, the bar filled by the share already used; hidden in a narrow card, as on the board --}}
                                 <span class="inline-flex shrink-0 items-center gap-[7px] text-caption whitespace-nowrap text-text @max-[35rem]:hidden">
-                                    {{ __('admin.em_quota_left', ['n' => \Illuminate\Support\Number::format($quota['left'], locale: app()->getLocale())]) }}
+                                    {{ $quota['limit'] === 0 ? __('admin.em_quota_none') : __('admin.em_quota_left', ['n' => \Illuminate\Support\Number::format($quota['left'], locale: app()->getLocale())]) }}
                                     <span class="inline-block h-[5px] w-11 overflow-hidden rounded-full bg-border-strong" aria-hidden="true"><span class="block h-full bg-success-base" style="width: {{ $quota['used_pct'] }}%"></span></span>
                                 </span>
                             @endif
@@ -239,11 +236,12 @@
                                 @if ($k === 'platform')
                                     {{ __('admin.em_info_platform', ['name' => $fromName !== '' ? $fromName : $siteName, 'address' => $platformFrom]) }}
                                     @if ($replyTo !== '') {{ __('admin.em_info_platform_reply', ['reply' => $replyTo]) }} @endif
-                                    @if ($quota !== null) {{ __('admin.em_info_platform_quota', ['limit' => \Illuminate\Support\Number::format($quota['limit'], locale: app()->getLocale())]) }} @endif
-                                @elseif ($k === 'other')
-                                    {{ __('admin.em_info_other') }}
+                                    @if ($quota !== null && $quota['limit'] === 0) {{ __('admin.em_info_platform_quota_zero') }} @elseif ($quota !== null) {{ __('admin.em_info_platform_quota', ['limit' => \Illuminate\Support\Number::format($quota['limit'], locale: app()->getLocale())]) }} @endif
+                                    @if ($quota !== null && $quota['limit'] === 0) {{ __('admin.em_info_platform_invites') }} @endif
+                                    @if ($quota !== null) {{ __('admin.em_info_platform_ack') }} @endif
                                 @else
-                                    {{ __('admin.em_info_mailbox') }}
+                                    {{ __($k === 'other' ? 'admin.em_info_other' : 'admin.em_info_mailbox') }}
+                                    {{ __('admin.em_info_accounts') }}
                                 @endif
                             </p>
                         </div>
@@ -263,7 +261,7 @@
     <form x-data x-on:submit.prevent class="overflow-hidden rounded-md border border-border bg-surface shadow-card">
         <div class="border-b border-border px-5 py-3">
             {{-- The console's page says what it is in the warning above; a website's is who the mail is from (its own service is set up in «Chọn dịch vụ»). --}}
-            <h2 class="text-[15px] font-semibold text-text-strong">{{ $scope === 'platform' ? __('admin.email_settings') : __('admin.em_sender_title') }}</h2>
+            <h2 class="text-lead font-semibold text-text-strong">{{ $scope === 'platform' ? __('admin.email_settings') : __('admin.em_sender_title') }}</h2>
         </div>
         <div class="space-y-5 p-5">
             @if ($scope === 'platform')
@@ -271,8 +269,8 @@
                     <x-bs-admin::input id="em-smtp-host" :label="__('admin.smtp_host')" wire:model.live.blur="smtpHost" placeholder="smtp.gmail.com" />
                     <x-bs-admin::input id="em-smtp-port" :label="__('admin.smtp_port')" type="number" wire:model.live.blur="smtpPort" placeholder="587" />
                     <div>
-                        <label class="mb-1.5 block text-sm font-medium text-body-text">{{ __('admin.smtp_encryption') }}</label>
-                        <select wire:model.live="smtpEncryption" class="field block w-full rounded border border-border-strong bg-surface px-3 text-text focus:border-primary-text">
+                        <label for="smtp-encryption" class="mb-1.5 block text-body font-medium text-text">{{ __('admin.smtp_encryption') }}</label>
+                        <select id="smtp-encryption" wire:model.live="smtpEncryption" class="field block w-full rounded border border-border-strong bg-surface px-3 text-text focus:border-primary-text">
                             <option value="tls">{{ __('admin.encryption_tls') }}</option>
                             <option value="ssl">{{ __('admin.encryption_ssl') }}</option>
                             <option value="null">{{ __('admin.encryption_none') }}</option>
@@ -283,7 +281,7 @@
                         <x-bs-admin::input id="em-smtp-password" :label="__('admin.smtp_password')" type="password" wire:model.live.blur="smtpPassword" autocomplete="new-password"
                                         :placeholder="$smtpPasswordSet ? __('admin.secret_stored') : ''" />
                         @if ($smtpPasswordSet)
-                            <p class="mt-1 text-xs text-body-muted">{{ __('admin.leave_blank_keep') }}</p>
+                            <p class="mt-1 text-caption text-text-muted">{{ __('admin.leave_blank_keep') }}</p>
                         @endif
                     </div>
                 </div>
@@ -292,16 +290,16 @@
             {{-- Sender identity --}}
             <div class="grid gap-4 border-t border-border-soft pt-5 sm:grid-cols-2">
                 <x-bs-admin::input id="em-from-address" :label="__('admin.from_address')" type="email" wire:model.live.blur="fromAddress" placeholder="no-reply@example.com" />
-                <x-bs-admin::input id="em-from-name-platform" :label="__('admin.from_name')" wire:model.live.blur="fromName" :placeholder="config('admin.brand.name')" />
+                <x-bs-admin::input id="em-from-name-platform" :label="__('admin.from_name')" wire:model.live.blur="fromName" :placeholder="app(\App\Modules\Shared\Support\PlatformBrand::class)->name()" />
             </div>
 
             {{-- Actions --}}
             <div class="flex flex-wrap items-center gap-3 border-t border-border-soft pt-5">
                 <x-bs-admin::button type="button" variant="outline" wire:click="sendTest" wire:loading.attr="disabled" wire:target="sendTest">{{ __('admin.send_test_email') }}</x-bs-admin::button>
                 @if ($testResult === 'ok')
-                    <span class="text-sm text-admin-success-text">{{ __('admin.test_email_sent') }}</span>
+                    <span class="text-body text-success-text">{{ __('admin.test_email_sent') }}</span>
                 @elseif ($testResult === 'error')
-                    <span class="text-sm text-admin-danger-text">{{ __('admin.test_email_failed') }}</span>
+                    <span class="text-body text-danger-text">{{ __('admin.test_email_failed') }}</span>
                 @endif
             </div>
         </div>

@@ -192,6 +192,9 @@
                 @endif
 @include('theme::partials.consent-links')
             </p>
+@if (! empty($trial['line']))
+@include('theme::partials.trial-line')
+@endif
         </div>
     </div>
 </footer>

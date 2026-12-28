@@ -4,6 +4,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaUsageLocator;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Actions\PurgeMedia;
@@ -15,6 +16,7 @@ use App\Modules\Media\Models\MediaFolder;
 use App\Modules\Media\Services\ExternalImageFetcher;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaKey;
+use App\Modules\Media\Support\SvgIconCheck;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VideoEmbed;
 use App\Modules\Tenancy\Context\BrandMediaIds;
@@ -83,7 +85,7 @@ trait WithMediaLibraryPicker
         $this->reset('pickerTab', 'pickerType', 'pickerFormat', 'pickerSearch', 'pickerFolderId',
             'pickerTrash', 'pickerSelected', 'pickerPage', 'pickerNewFolderOpen', 'pickerNewFolderName',
             'pickerNewFolderSlug', 'pickerNewFolderSlugEdited', 'pickerNewFolderSlugFallback',
-            'pickerSource', 'pickerUrlInput', 'pickerUrlPreview', 'pickerUrlSaveCopy',
+            'pickerSource', 'pickerUrlInput', 'pickerUrlPreview',
             'pickerDetailUlid', 'pickerDetailAlt');
         if ($this->imagePickerMode === 'single') {
             $this->pickerType = 'image';   // a slot takes a picture, nothing else
@@ -117,7 +119,7 @@ trait WithMediaLibraryPicker
         $this->forceRender(); // the pick changes the host, not just the picker
 
         // Only ids from THIS site's LIVE library — never an arbitrary id from the wire payload.
-        $media = Media::query()->whereKey($mediaId)->first();
+        $media = Media::query()->choosable()->whereKey($mediaId)->first();
         if ($media === null) {
             return;
         }
@@ -188,8 +190,9 @@ trait WithMediaLibraryPicker
             ],
         );
         if ($options->fails()) {
-            foreach ($options->errors()->messages() as $field => $messages) {
-                $this->addError($field, $messages[0]);
+            // plain words, not the validator's field names: each wrong choice is named in the dialog
+            foreach (array_keys($options->errors()->messages()) as $field) {
+                $this->addError($field, __($field === 'videoRatio' ? 'catalog.video_ratio_invalid' : 'catalog.video_option_invalid'));
             }
 
             return;
@@ -247,15 +250,6 @@ trait WithMediaLibraryPicker
     {
         // Wide enough for article bodies; the CDN resizes on demand anyway.
         return app(MediaUrlResolver::class)->url($media->storage_key, 1200);
-    }
-
-    /**
-     * Whether the rich editor may show a picture from another website by its link (no copy kept). A
-     * host whose stored HTML names only library pictures says no: a link is then always copied in.
-     */
-    protected function editorHotlinks(): bool
-    {
-        return true;
     }
 
     /*
@@ -406,7 +400,7 @@ trait WithMediaLibraryPicker
         // sees. Either way the id is re-checked against THIS site's scoped query — never trusted.
         $exists = $this->pickerTrash
             ? MediaDeleteRights::visibleTrash(Media::onlyTrashed())->whereKey($mediaId)->exists()
-            : Media::query()->whereKey($mediaId)->exists();
+            : Media::query()->choosable()->whereKey($mediaId)->exists();
         if (! $exists) {
             return;
         }
@@ -519,7 +513,7 @@ trait WithMediaLibraryPicker
     |------------------------------------------------------------------------
     */
 
-    /** Upload-tab screen: null = source grid; 'url' now, device/camera/clouds in later phases. */
+    /** Upload-tab screen: null = source grid; 'device', 'camera' or 'url' (clouds in a later phase). */
     public ?string $pickerSource = null;
 
     public string $pickerUrlInput = '';
@@ -533,20 +527,25 @@ trait WithMediaLibraryPicker
     #[Locked]
     public ?array $pickerUrlPreview = null;
 
-    /** "Lưu bản sao vào Thư viện ảnh" — default ON (hotlinks die when the origin deletes them). */
+    /**
+     * Read by nothing: the copy is always kept. A page opened before its switch went away still sends
+     * it, and a field Livewire does not know would refuse that page's every later save. To be removed
+     * a release later.
+     */
     public bool $pickerUrlSaveCopy = true;
 
     public function openPickerSource(string $source): void
     {
         abort_unless(Gate::allows('media.view'), 403);
 
-        if ($source === 'device') {
-            abort_unless(Gate::allows('media.upload'), 403); // device upload writes real media
-            $this->pickerSource = 'device';
+        if ($source === 'device' || $source === 'camera') {
+            // both write real media: a photo taken goes up through the device pane's uploader
+            abort_unless(Gate::allows('media.upload'), 403);
+            $this->pickerSource = $source;
 
             return;
         }
-        if ($source === 'url') { // camera/clouds join in phase 5
+        if ($source === 'url') { // clouds join in phase 5
             $this->pickerSource = 'url';
         }
     }
@@ -597,7 +596,7 @@ trait WithMediaLibraryPicker
         $url = trim($this->pickerUrlInput);
 
         // Fast client-shape check before any network: public http(s) URL with an image extension.
-        if (preg_match('#^https?://\S+\.(jpe?g|png|webp|gif|avif)([?\#]\S*)?$#i', $url) !== 1) {
+        if (preg_match('#^https?://\S+\.(jpe?g|png|webp|gif)([?\#]\S*)?$#i', $url) !== 1) {
             $this->addError('pickerUrlInput', __('media.picker_url_invalid'));
 
             return;
@@ -637,57 +636,47 @@ trait WithMediaLibraryPicker
         return $this->pickerTab === 'upload' && $this->pickerSource === 'url' && $this->pickerUrlPreview !== null;
     }
 
-    /** Insert the previewed URL image: import a copy through register, or hotlink (editor only). */
+    /**
+     * Insert the previewed URL image: always a copy in the library. By default a page shows library
+     * pictures only (the storefront's CSP), and a picture on another server can go away.
+     */
     private function insertUrlPreview(): void
     {
         $preview = $this->pickerUrlPreview;
         if ($preview === null) {
             return;
         }
+        abort_unless(Gate::allows('media.upload'), 403);
 
-        // A gallery row or a slot must reference a library master — hotlinking is an editor-only choice.
-        $saveCopy = $this->imagePickerMode !== 'editor' || ! $this->editorHotlinks() || $this->pickerUrlSaveCopy;
-
-        if ($saveCopy) {
-            abort_unless(Gate::allows('media.upload'), 403);
-
-            try {
-                $media = app(RegisterMediaUpload::class)->handle(
-                    $preview['tempKey'],
-                    $preview['filename'],
-                    mayRestore: Gate::allows('media.delete.any'),
-                );
-            } catch (MediaRejectedException $e) {
-                // Register may already have deleted the staged bytes: drop the preview so a second
-                // "Chèn" asks for a fresh preview instead of failing on a missing upload.
-                $this->discardStagedUrlPreview();
-                $this->addError('pickerUrlInput', $e->userMessage());
-
-                return;
-            } catch (RuntimeException $e) {
-                report($e);
-                $this->discardStagedUrlPreview();
-                $this->addError('pickerUrlInput', __('media.err_unexpected'));
-
-                return;
-            }
-
-            $this->reset('pickerUrlInput', 'pickerUrlPreview', 'pickerUrlSaveCopy');
-            $this->showImagePicker = false;
-            match ($this->imagePickerMode) {
-                'editor' => $this->dispatch('admin-editor-insert-image', url: $this->editorImageUrl($media)),
-                'single' => $this->pickedSingleImage($media),
-                default => $this->addGalleryImage($media->id),
-            };
+        try {
+            $media = app(RegisterMediaUpload::class)->handle(
+                $preview['tempKey'],
+                $preview['filename'],
+                is_int(Auth::id()) ? Auth::id() : null,
+                mayRestore: Gate::allows('media.delete.any'),
+            );
+        } catch (MediaRejectedException $e) {
+            // Register may already have deleted the staged bytes: drop the preview so a second
+            // "Chèn" asks for a fresh preview instead of failing on a missing upload.
+            $this->discardStagedUrlPreview();
+            $this->addError('pickerUrlInput', $e->userMessage());
 
             return;
-        } else {
-            $this->dispatch('admin-editor-insert-image', url: $preview['url']);
-            Storage::disk(MediaKey::disk())->delete($preview['tempKey']); // fetched only to validate
+        } catch (RuntimeException $e) {
+            report($e);
+            $this->discardStagedUrlPreview();
+            $this->addError('pickerUrlInput', __('media.err_unexpected'));
+
+            return;
         }
 
-        $this->reset('pickerUrlInput', 'pickerUrlPreview', 'pickerUrlSaveCopy');
+        $this->reset('pickerUrlInput', 'pickerUrlPreview');
         $this->showImagePicker = false;
+        match ($this->imagePickerMode) {
+            'editor' => $this->dispatch('admin-editor-insert-image', url: $this->editorImageUrl($media)),
+            'single' => $this->pickedSingleImage($media),
+            default => $this->addGalleryImage($media->id),
+        };
     }
 
     /** Footer "Chèn ảnh": editor → caret insert (first pick); gallery → host hook, picked order. */
@@ -702,7 +691,7 @@ trait WithMediaLibraryPicker
             return;
         }
 
-        $items = Media::query()->whereIn('id', $this->pickerSelected)->get()
+        $items = Media::query()->choosable()->whereIn('id', $this->pickerSelected)->get()
             ->sortBy(fn (Media $m): int => (int) array_search($m->id, $this->pickerSelected, true))
             ->values();
         if ($items->isEmpty()) {
@@ -903,7 +892,7 @@ trait WithMediaLibraryPicker
             $page = $this->pickerQuery()->paginate(self::PICKER_PER_PAGE, ['*'], 'pickerPage', $this->pickerPage);
         }
 
-        $formats = Media::query()->select('mime')->distinct()->pluck('mime')
+        $formats = Media::query()->choosable()->select('mime')->distinct()->pluck('mime')
             ->map(fn (mixed $mime): string => is_string($mime) ? (Media::MIME_EXT_LABELS[$mime] ?? Str::after($mime, '/')) : '')
             ->filter(fn (string $ext): bool => $ext !== '')
             ->unique()->sort()->values()->all();
@@ -912,15 +901,14 @@ trait WithMediaLibraryPicker
         $places = $detail === null ? ['listed' => [], 'more' => ['gallery' => 0, 'description' => 0, 'cover' => 0, 'content' => 0]] : app(MediaUsageLocator::class)->placesOf($detail, $this->pickerContentLocale());
         $uploaderName = null;
         if ($detail?->created_by !== null) {
-            $name = User::query()->whereKey($detail->created_by)->value('name');
-            $uploaderName = is_string($name) ? $name : null;
+            $uploaderName = SitePersonName::named([$detail->created_by], $detail->site_id)[$detail->created_by] ?? SitePersonName::left();
         }
 
         return [
             'open' => true,
             'page' => $page,
             'folders' => self::pickerFolders(),
-            'total' => Media::query()->count(),
+            'total' => Media::query()->choosable()->count(),
             'formats' => $formats,
             'selectedPreview' => Media::query()->whereIn('id', array_slice($this->pickerSelected, 0, 3))->get(),
             'urls' => app(MediaUrlResolver::class),
@@ -942,7 +930,7 @@ trait WithMediaLibraryPicker
      */
     private static function pickerFolders(): Collection
     {
-        $all = MediaFolder::query()->withCount('media')->orderBy('position')->orderBy('name')->orderBy('id')->get();
+        $all = MediaFolder::query()->withCount(['media' => fn (Builder $query) => $query->where('mime', '<>', SvgIconCheck::MIME)])->orderBy('position')->orderBy('name')->orderBy('id')->get();
         $kidsN = [];
         foreach ($all as $f) {
             if ($f->parent_id !== null) {
@@ -980,7 +968,7 @@ trait WithMediaLibraryPicker
             return $query->orderByDesc('deleted_at')->orderByDesc('id');
         }
 
-        $query = Media::query();
+        $query = Media::query()->choosable(); // an SVG is only ever a contact channel's icon
 
         if ($this->pickerFolderId !== null) {
             // a folder holds its sub-folders' files too, as in the library

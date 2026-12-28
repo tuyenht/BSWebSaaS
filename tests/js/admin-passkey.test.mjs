@@ -1,6 +1,6 @@
 // Passkeys in the browser (resources/js/admin-passkey.js) without a browser: base64url both ways, the
 // options parsed with and without the browser's JSON helpers, the answer's JSON, how a prompt that
-// ended is read, the signals that do nothing where the browser lacks them, and the account card's
+// ended is read, what the browser says of the passkey it made, the signals that do nothing where the browser lacks them, and the account card's
 // part and the sign-in step's part (unsupported flag, answers handed to Livewire, an aborted prompt dropped,
 // fresh options opened from the click, the offer after a code).
 // `node --test tests/js/admin-passkey.test.mjs`.
@@ -91,11 +91,23 @@ test('creates and proves through navigator.credentials, passing the abort signal
         get: async (arg) => (calls.push(['get', arg]), cred),
     });
     const signal = new AbortController().signal;
-    assert.deepEqual(await m.createPasskey(OPTIONS, { signal, w }), { ok: true, response: '{"id":"k"}' });
+    assert.deepEqual(await m.createPasskey(OPTIONS, { signal, w }), { ok: true, response: '{"id":"k"}', discoverable: null });
     assert.deepEqual(await m.getPasskey('{"challenge":"AQID"}', { w }), { ok: true, response: '{"id":"k"}' });
     assert.equal(calls[0][1].signal, signal);
     assert.equal(calls[0][1].publicKey.rp.id, 'a.test');
     assert.equal(calls[1][0], 'get');
+});
+
+test('tells whether the browser says the passkey made is discoverable: yes, no, or nothing', async () => {
+    const made = (results) => browser({ create: async () => ({ toJSON: () => ({ id: 'k' }), getClientExtensionResults: results }) });
+    const said = async (results) => (await m.createPasskey(OPTIONS, { w: made(results) })).discoverable;
+    assert.equal(await said(() => ({ credProps: { rk: true } })), true);
+    assert.equal(await said(() => ({ credProps: { rk: false } })), false);
+    for (const results of [undefined, () => undefined, () => ({}), () => ({ credProps: {} }), () => ({ credProps: null }),
+        () => ({ credProps: { rk: 'true' } }), () => ({ credProps: { rk: 1 } }), () => { throw err('TypeError'); }]) {
+        assert.equal(await said(results), null);
+    }
+    assert.equal(m.creationOptions('{"challenge":"AQID","user":{"id":"AQID"},"extensions":{"credProps":true}}', {}).extensions.credProps, true);
 });
 
 test('says why a prompt gave no passkey', async () => {
@@ -128,7 +140,7 @@ function part(w) {
     p.$wire = {
         pkUnsupported: false,
         $set: (k, v) => sent.push(['$set', k, v]),
-        passkeyCreated: (r) => sent.push(['created', r]),
+        passkeyCreated: (...a) => sent.push(['created', ...a]),
         passkeyFailed: (r) => sent.push(['failed', r]),
     };
     return { p, sent };
@@ -146,9 +158,9 @@ test('the card says once that the browser makes no passkeys, and opens no prompt
 });
 
 test('the card hands the answer back, and drops the answer of a prompt it aborted', async () => {
-    const { p, sent } = part(browser({ create: async () => ({ toJSON: () => ({ id: 'k' }) }) }));
+    const { p, sent } = part(browser({ create: async () => ({ toJSON: () => ({ id: 'k' }), getClientExtensionResults: () => ({ credProps: { rk: true } }) }) }));
     await p.create(OPTIONS);
-    assert.deepEqual(sent, [['created', '{"id":"k"}']]);
+    assert.deepEqual(sent, [['created', '{"id":"k"}', true]]);
 
     const failing = part(browser({ create: async () => { throw err('SecurityError'); } }));
     await failing.p.create(OPTIONS);
@@ -190,7 +202,7 @@ function stepPart(w, wire = {}) {
         passkeyFailed: (r) => sent.push(['failed', r]),
         offerBegin: () => sent.push(['offerBegin']),
         offerCreate: () => sent.push(['offerCreate']),
-        offerCreated: (r) => sent.push(['offerCreated', r]),
+        offerCreated: (...a) => sent.push(['offerCreated', ...a]),
         offerFailed: (r) => sent.push(['offerFailed', r]),
         ...wire,
     };
@@ -276,11 +288,11 @@ test('a second click while a prompt is open does nothing', () => {
 });
 
 test('the offer makes the passkey from the options at hand, else goes on through the server', async () => {
-    const made = stepPart(browser({ create: async () => ({ toJSON: () => ({ id: 'new' }) }) }));
+    const made = stepPart(browser({ create: async () => ({ toJSON: () => ({ id: 'new' }), getClientExtensionResults: () => ({ credProps: { rk: false } }) }) }));
     made.p.init();
     made.p.offer();
     await new Promise((r) => setTimeout(r, 0));
-    assert.deepEqual(made.sent, [['offerBegin'], ['offerCreated', '{"id":"new"}']]);
+    assert.deepEqual(made.sent, [['offerBegin'], ['offerCreated', '{"id":"new"}', false]]);
 
     const failed = stepPart(browser({ create: async () => { throw err('NotAllowedError'); } }));
     failed.p.init();

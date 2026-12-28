@@ -54,6 +54,9 @@ final class PermissionRegistry
         'catalog.view',
         'catalog.manage',
         'settings.manage',
+        // Reading the website's own activity log (who did what, support staff included) and taking its
+        // file: only whoever runs the website by default.
+        'activity.view',
         'users.invite',
         'users.manage',
         'roles.manage',
@@ -90,6 +93,11 @@ final class PermissionRegistry
         'platform.billing.view',
         'platform.users.manage',
         'platform.audit.view',
+        // The console's AI screen: changing the AI catalog, and reading what a staff group may read of it.
+        'platform.ai.manage',
+        'platform.ai.view',
+        // Customers' requests for more AI words or images: reading, taking and closing them, one right for all three.
+        'platform.ai.requests',
     ];
 
     /**
@@ -131,10 +139,20 @@ final class PermissionRegistry
         return [...self::TENANT_PERMISSIONS, ...self::PLATFORM_PERMISSIONS];
     }
 
+    /**
+     * Permissions that belong to another resource's module and group: the activity log comes with the
+     * website's settings, not as a module of its own.
+     *
+     * @var array<string, string> first part of the name => the resource it belongs to
+     */
+    private const array BELONGS_TO = ['activity' => 'settings'];
+
     /** The resource a permission acts on (`entries.edit.own` → `entries`) — the module-ownership key. */
     public static function prefixOf(string $permission): string
     {
-        return explode('.', $permission, 2)[0];
+        $prefix = explode('.', $permission, 2)[0];
+
+        return self::BELONGS_TO[$prefix] ?? $prefix;
     }
 
     /**
@@ -183,10 +201,11 @@ final class PermissionRegistry
             'super_admin' => ['level' => 100, 'permissions' => '*'],
             'support' => ['level' => 50, 'permissions' => [
                 'platform.tenants.view', 'platform.sites.view', 'platform.audit.view', 'platform.sites.impersonate',
-                'platform.billing.view',
+                'platform.billing.view', 'platform.ai.view', 'platform.ai.requests',
             ]],
             'billing' => ['level' => 40, 'permissions' => [
-                'platform.billing.manage', 'platform.billing.view', 'platform.tenants.view',
+                'platform.billing.manage', 'platform.billing.view', 'platform.tenants.view', 'platform.ai.view',
+                'platform.ai.requests',
             ]],
         ];
     }

@@ -26,7 +26,8 @@ use Illuminate\Auth\Access\AuthorizationException;
  * Staff only (platform.billing.manage), never in a support session; a reason is required (reason_required), of at most
  * ConfirmPayment::NOTE_MAX characters (note_too_long).
  * Locks: the order, then the invoice (InvoiceLocks): of two staff withdrawing one request at once, one wins
- * and the other is refused (not_withdrawable). One Audit line names the person and the reason.
+ * and the other is refused (not_withdrawable). The invoice keeps who withdrew it and the reason, and 2144's guard
+ * when (InvoiceRecords lists them); one Audit line names the person and the reason too.
  */
 final readonly class WithdrawInvoiceRequest
 {
@@ -48,7 +49,7 @@ final readonly class WithdrawInvoiceRequest
                 throw new InvoiceRefused(InvoiceRefused::NOT_WITHDRAWABLE);
             }
             $checkoutId = Cast::int($invoice->checkout_id);
-            $locks->write($invoice, ['status' => 'failed']);
+            $locks->write($invoice, ['status' => 'failed', 'withdrawn_by' => Cast::int($actor->getKey()), 'withdrawn_reason' => $reason]);
             InvoiceDesk::audit($actor, 'billing.invoice.withdrawn', [
                 'invoice' => $invoiceUlid, 'kind' => $invoice->kind, 'code' => InvoiceDesk::code($checkoutId), 'reason' => $reason,
             ]);

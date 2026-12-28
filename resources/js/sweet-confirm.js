@@ -18,12 +18,7 @@ const LOGOUT_SVG =
 const PUBLISH_SVG =
     '<svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM9.71002 19.6674C8.74743 17.6259 8.15732 15.3742 8.02731 13H4.06189C4.458 16.1765 6.71639 18.7747 9.71002 19.6674ZM10.0307 13C10.1811 15.4388 10.8778 17.7297 12 19.752C13.1222 17.7297 13.8189 15.4388 13.9693 13H10.0307ZM19.9381 13H15.9727C15.8427 15.3742 15.2526 17.6259 14.29 19.6674C17.2836 18.7747 19.542 16.1765 19.9381 13ZM4.06189 11H8.02731C8.15732 8.62577 8.74743 6.37407 9.71002 4.33256C6.71639 5.22533 4.458 7.8235 4.06189 11ZM10.0307 11H13.9693C13.8189 8.56122 13.1222 6.27025 12 4.24799C10.8778 6.27025 10.1811 8.56122 10.0307 11ZM14.29 4.33256C15.2526 6.37407 15.8427 8.62577 15.9727 11H19.9381C19.542 7.8235 17.2836 5.22533 14.29 4.33256Z"/></svg>';
 
-// SweetAlert2 paints its buttons with inline colours, so read the admin tokens at call time
-// (app.css, the brand from its one table) instead of copying their hex: a palette change then
-// reaches the dialog too. No brand fallback: an unset token leaves SweetAlert2's own colour.
-function adminColor(token, fallback = undefined) {
-    return getComputedStyle(document.documentElement).getPropertyValue(token).trim() || fallback;
-}
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /**
  * @param {object} opts
@@ -32,6 +27,10 @@ function adminColor(token, fallback = undefined) {
  *   sign-out arrow in a red circle, or the globe in a green circle (a post goes live on the website).
  * @param {boolean} [opts.focusCancel] open focused on Cancel; by default only a destructive dialog does, so
  *   a question whose second Enter must not make the change (a shortcut opened it) asks for it.
+ * @param {string} [opts.note] a line of its own under the text (with `opts.noteIcon`, trusted icon markup from the
+ *   server, drawn before it): what the answer leads to, e.g. «Bản dịch lại thành thay đổi chờ duyệt».
+ * @param {boolean} [opts.closed] answer only once the dialog is gone and the focus is back on its opener: for a caller
+ *   whose next step moves the focus itself (else the dialog, closing later, takes it back).
  * @param {string} [opts.deny] a third button between the two (e.g. «Thoát không lưu»); with it the answer is
  *   'confirm', 'deny' or false instead of true / false, and on a phone the three buttons stack.
  */
@@ -40,31 +39,40 @@ async function bsConfirm(opts = {}) {
     const danger = opts.danger !== false; // default: destructive styling
     const isTrash = typeof opts.icon === 'string' && opts.icon.startsWith('trash');
 
+    let gone;
+    const closed = opts.closed ? new Promise((resolve) => (gone = resolve)) : null;
     const result = await Swal.fire({
-        title: opts.title ?? '',
-        text: opts.text ?? '',
+        // another dialog or a toast opened meanwhile takes this one's place without didClose
+        ...(closed ? { didClose: gone, didDestroy: gone } : {}),
+        // The title and the button words may carry a name someone typed, and SweetAlert2 reads both as HTML:
+        // every caller passes plain text, so they are escaped here, once for all dialogs.
+        title: escapeHtml(opts.title ?? ''),
+        // a note is a second line with its own icon, so the body is built as HTML from escaped text
+        ...(opts.note
+            ? { html: `<p class="bs-swal-text">${escapeHtml(opts.text ?? '')}</p><p class="bs-swal-note">${opts.noteIcon ?? ''}<span>${escapeHtml(opts.note)}</span></p>` }
+            : { text: opts.text ?? '' }),
         // A trash bin instead of "!"; the circle stays amber (reversible) or turns red (permanent).
         icon: opts.icon === 'trash-danger' || opts.icon === 'logout' ? 'error' : (opts.icon === 'publish' ? 'success' : 'warning'),
         iconHtml: isTrash ? BIN_SVG : (opts.icon === 'logout' ? LOGOUT_SVG : (opts.icon === 'publish' ? PUBLISH_SVG : undefined)),
-        iconColor: opts.icon === 'publish' ? adminColor('--color-success-text') : undefined,
         showCancelButton: true,
-        confirmButtonText: opts.confirm ?? 'OK',
-        cancelButtonText: opts.cancel ?? 'Cancel',
-        confirmButtonColor: danger ? adminColor('--color-danger-base', '#f06548') : adminColor('--color-primary'),
-        cancelButtonColor: adminColor('--color-text-faint', '#adb5bd'),
+        confirmButtonText: escapeHtml(opts.confirm ?? 'OK'),
+        cancelButtonText: escapeHtml(opts.cancel ?? 'Cancel'),
         reverseButtons: true, // Cancel on the left, primary action on the right (platform norm)
         focusCancel: opts.focusCancel ?? danger, // a destructive dialog opens focused on Cancel, not the delete button
-        // a third answer between the two: the two that do not go on drawn as outlines, the one that
-        // drops something in the danger colour (admin-builder.css)
-        ...(opts.deny ? {
-            showDenyButton: true,
-            denyButtonText: opts.deny,
-            cancelButtonColor: adminColor('--color-surface', '#fff'),
-            denyButtonColor: adminColor('--color-surface', '#fff'),
-            customClass: { actions: 'bs-swal-stack', cancelButton: 'bs-swal-out', denyButton: 'bs-swal-out bs-swal-out--danger' },
-        } : {}),
+        ...(opts.deny ? { showDenyButton: true, denyButtonText: escapeHtml(opts.deny) } : {}),
+        // Drawn by the admin's own classes, the unsaved-changes dialog's buttons (admin-unsaved.css), so it
+        // follows the colour scheme: SweetAlert2 styles and colours no button.
+        buttonsStyling: false,
+        customClass: {
+            popup: 'bs-swal',
+            actions: opts.deny ? 'bs-swal-actions bs-swal-stack' : 'bs-swal-actions',
+            confirmButton: danger ? 'sx-ud-b sx-ud-d hit-area' : 'sx-ud-b sx-ud-p hit-area',
+            cancelButton: 'sx-ud-b sx-ud-s hit-area',
+            denyButton: 'sx-ud-b sx-ud-x hit-area',
+        },
     });
 
+    await closed;
     if (opts.deny) {
         return result.isConfirmed ? 'confirm' : (result.isDenied ? 'deny' : false);
     }

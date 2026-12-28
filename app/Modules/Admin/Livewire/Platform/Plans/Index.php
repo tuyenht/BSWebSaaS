@@ -95,7 +95,7 @@ final class Index extends Component
 
     public function mount(): void
     {
-        $handed = session('plans.toast');
+        $handed = session()->pull('plans.toast');
         if (is_array($handed) && is_string($handed['text'] ?? null)) {
             $this->say($handed['text'], is_array($handed['undo'] ?? null) ? Cast::arr($handed['undo']) : null);
         }

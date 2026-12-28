@@ -13,8 +13,8 @@ interface TenantMailConfigurator
 {
     /**
      * Apply the site's mail settings (tenant override → platform default). With none configured the
-     * log mailer is forced, so a send never reaches another tenant's transport. Returns whether a
-     * real transport was configured.
+     * log mailer is forced, so a send reaches nobody, never another tenant's transport. Returns
+     * whether a real transport was configured.
      */
     public function apply(): bool;
 }

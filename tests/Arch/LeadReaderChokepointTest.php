@@ -44,6 +44,7 @@ function leadReaderAllowed(): array
         'LeadListQuery.php' => [
             '/FormSubmission::query\(\)/' => 'leads() itself: the one query that picks a side of the Trash',
             '/\bform_submissions\.\w+/' => 'column names of the query leads() started, not a new read',
+            '/->fromSub\(\$union, \'form_submissions\'\)/' => 'the to-do order wraps its per-status leads() branches in a subquery named like the table, so the site scope and column names still apply: not a new read',
         ],
         'Inbox.php' => [
             '/FormSubmission::query\(\)->where(?:Key|In)\([^;]*?->update\(/s' => 'writes by id of leads already read through leads(): trash, restore, change of status',
@@ -51,8 +52,8 @@ function leadReaderAllowed(): array
         'LeadFileDownloadController.php' => [
             '/FormSubmission::query\(\)->whereKey\(\$file->form_submission_id\)->first\(\[[^\]]*\'deleted_at\'\]\)/' => 'reads the lead of one stored file with its deleted_at, and LeadPolicy::downloadFile decides for a trashed one',
         ],
-        'FormList.php' => [
-            '/from form_submissions s where s\.site_id = \? and s\.form_id = f\.id and s\.status <> \\\\\'spam\\\\\'\'\.\(\$withTrash \? \'\' : \' and s\.deleted_at is null\'\)/' => 'the count per form: it names deleted_at itself, with or without the Trash',
+        'AsksToDeleteForm.php' => [
+            '/from form_submissions s where s\.site_id = \? and s\.form_id = f\.id and \'\.\(\$forDelete \? \'\(s\.status <> \\\\\'spam\\\\\' or s\.is_held\)\' : \'s\.status <> \\\\\'spam\\\\\' and s\.deleted_at is null\'\)/' => 'the count per form: it names deleted_at itself for the list, and takes the Trash and held leads for the delete question',
         ],
     ];
 }

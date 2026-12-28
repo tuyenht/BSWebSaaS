@@ -181,7 +181,8 @@ it('plans the storefront grid category lookup on the slug index, generic plan in
 
     expect($sql)->toContain('slug::text = ?')->and($bindings)->toContain('muc-7');
 
-    $scans = lclScans(lclGenericPlan($sql, $bindings));
+    // the same statement also asks whether the plan opens the category's section: other tables, read by their own keys
+    $scans = lclScans(lclGenericPlan($sql, $bindings), 'taxonomy_translations');
     expect($scans)->toHaveCount(1)
         ->and($scans[0][0])->toBe('taxonomy_translations_site_id_locale_slug_text_index')
         ->and($scans[0][1])->toContain('(slug)::text = $');

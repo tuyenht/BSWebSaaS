@@ -28,7 +28,11 @@ use Illuminate\Support\Facades\DB;
  *  - `users.max`: SiteHeadcount, for every plan;
  *  - `seo.indexable`: SiteSeo (noindex on every page, robots.txt closed, no sitemap), its value riding the
  *    storefront's one settings read (indexableExpression(), indexableFrom());
- *  - `trial.ads_after_days`: adsFrom(), for the platform ad block (not built: no design yet).
+ *  - `trial.ads_after_days`, `trial.footer_notice`: the platform's ad block and the footer's trial line
+ *    (Theme's TrialNotices); both, and the creation date the ad day counts from, ride the storefront's one
+ *    settings read (createdExpression(), adsFromOf());
+ *  - `trial.form_submissions_monthly`: how many leads a month may email the website's owner; past it a lead
+ *    is still kept and listed, only its email is not sent (Forms' TrialLeadMails, through hasRoom()).
  *
  * No site context → the registry defaults (no cap, indexable, no ad), as Entitlement answers.
  */
@@ -45,6 +49,10 @@ final readonly class TrialRules
     public const string INDEXABLE = 'seo.indexable';
 
     public const string ADS = 'trial.ads_after_days';
+
+    public const string FORM_LEADS = 'trial.form_submissions_monthly';
+
+    public const string FOOTER_NOTICE = 'trial.footer_notice';
 
     /**
      * "On the free trial" as one SQL condition on a `sites` row named `s`: the plan it carries, else its
@@ -81,6 +89,61 @@ final readonly class TrialRules
     public function accountsMax(): int
     {
         return $this->limit(self::ACCOUNTS);
+    }
+
+    /** How many leads a month may email the website's owner (TrialLeadMails); the registry default is no cap. */
+    public function formLeadsMonthly(): int
+    {
+        return $this->limit(self::FORM_LEADS);
+    }
+
+    /**
+     * formLeadsMonthly() as SQL, for a screen that reads it inside a statement it runs anyway (no round trip of
+     * its own); formLeadsMonthlyFrom() reads what it yielded. Inside a site context only.
+     *
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    public function formLeadsMonthlyExpression(): array
+    {
+        return $this->entitlement->featureValueExpression(self::FORM_LEADS);
+    }
+
+    /**
+     * The limit $key (ENTRIES, PRODUCTS) as SQL, for a screen that reads it inside a statement it runs anyway;
+     * limitFrom() reads what it yielded. Inside a site context only.
+     *
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    public function limitExpression(string $key): array
+    {
+        return $this->entitlement->featureValueExpression($key);
+    }
+
+    /** The limit $key from what limitExpression() yielded. */
+    public function limitFrom(mixed $stored, string $key): int
+    {
+        return Cast::int($this->entitlement->valueFrom($stored, $key));
+    }
+
+    /**
+     * isTrial() as SQL, for a screen that reads it inside a statement it runs anyway: true on the free trial, false
+     * or NULL otherwise (no plan, a website in the trash). Without a site context, false.
+     *
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    public function onTrialExpression(): array
+    {
+        if (! $this->current->hasId()) {
+            return ['select false', []];
+        }
+
+        return ['select '.self::ON_FREE_PLAN.' from sites s where s.id = ? and s.deleted_at is null', [$this->current->id()]];
+    }
+
+    /** formLeadsMonthly() from what formLeadsMonthlyExpression() yielded. */
+    public function formLeadsMonthlyFrom(mixed $stored): int
+    {
+        return Cast::int($this->entitlement->valueFrom($stored, self::FORM_LEADS));
     }
 
     /** Whether the website's plan lets search engines find it (the website's own «Cho Google tìm thấy» setting comes on top, SiteSeo). */
@@ -133,9 +196,38 @@ final readonly class TrialRules
             return null;
         }
         $created = Site::query()->whereKey($this->current->id())->value('created_at');
-        if (! $created instanceof DateTimeInterface) {
+
+        return $created instanceof DateTimeInterface ? self::daysAfter($created, $days) : null;
+    }
+
+    /**
+     * The website's creation as one SQL expression (a jsonb string, NULL for a website in the trash), for a
+     * read that already goes to the database; adsFromOf() reads it. Inside a site context only.
+     *
+     * @return array{0: literal-string, 1: list<int>} the SQL and its bindings
+     */
+    public function createdExpression(): array
+    {
+        return ['(select to_jsonb(s.created_at) from sites s where s.id = ? and s.deleted_at is null)', [$this->current->id()]];
+    }
+
+    /**
+     * adsFrom() from values already read: the stored `trial.ads_after_days` (featureValueExpression(), null
+     * for the default) and the creation time createdExpression() yielded.
+     */
+    public function adsFromOf(mixed $storedDays, mixed $created): ?CarbonImmutable
+    {
+        $days = Cast::int($this->entitlement->valueFrom($storedDays, self::ADS));
+        if ($days >= FeatureRegistry::LIMIT_MAX || ! is_string($created) || $created === '') {
             return null;
         }
+
+        return self::daysAfter(CarbonImmutable::parse($created), $days);
+    }
+
+    /** $created plus $days days in UTC, or null when no calendar reaches it. */
+    private static function daysAfter(DateTimeInterface $created, int $days): ?CarbonImmutable
+    {
         $from = CarbonImmutable::instance($created)->utc();
         // a number of days no calendar reaches is never, like the default
         if ($days > (9999 - $from->year) * 366) {
@@ -162,12 +254,13 @@ final readonly class TrialRules
     }
 
     /**
-     * Whether one more row fits under the cap $key (ENTRIES, PRODUCTS) on the current website. Call it in
+     * Whether one more row fits under the cap $key (ENTRIES, PRODUCTS, FORM_LEADS) on the current website. Call it in
      * the transaction that writes the row, before the write. A website without a cap (every plan but the
-     * trial) costs one query and waits for nobody. A capped one takes the cap's lock for the website,
-     * held to the end of the transaction, so two saves cannot both take the last place, then counts the
-     * rows it holds: $count is given the cap and need not count past it. Take the lock before any other
-     * lock the write takes (the page tree's, PageRules::lock).
+     * trial) costs one query and waits for nobody here; a plan with a number of pages takes the lock of
+     * ENTRIES for each new page (Cms's PageCap). A capped one takes the cap's lock for the website, held to
+     * the end of the transaction, so two saves cannot both take the last place, then counts the rows it
+     * holds: $count is given the cap and need not count past it. Take the lock before any other lock the
+     * write takes (the page tree's, PageRules::lock).
      *
      * @param  Closure(int): int  $count
      */
@@ -177,9 +270,24 @@ final readonly class TrialRules
         if ($limit >= FeatureRegistry::LIMIT_MAX) {
             return true;
         }
-        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['trial-cap:'.$key.':'.$this->current->id()]);
+        $this->lock($key);
 
         return $count($limit) < $limit;
+    }
+
+    /**
+     * The lock of the cap $key for the current website, held to the end of the transaction (taking it again
+     * is free). With $wait false it is taken only when nobody else holds it; whether it is held now.
+     */
+    public function lock(string $key, bool $wait = true): bool
+    {
+        $name = ['trial-cap:'.$key.':'.$this->current->id()];
+        if (! $wait) {
+            return (bool) DB::scalar('select pg_try_advisory_xact_lock(hashtextextended(?, 0))', $name);
+        }
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', $name);
+
+        return true;
     }
 
     /** A limit's value for the current website, in one query (a site context), else the registry default. */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Http\Controllers;
 
+use App\Modules\Storefront\Support\VisitorLimit;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -36,10 +37,10 @@ final readonly class RecordCspReport
     /** Where browsers send the reports (the report-uri of the Report-Only policy). */
     public const string PATH = '/_csp-report';
 
-    /** Reports one address may send to one website in DECAY_SECONDS. */
+    /** Reports one visitor may send to one website a minute (VisitorLimit). */
     public const int MAX_ATTEMPTS = 20;
 
-    /** Reports one address may send across every website in DECAY_SECONDS (one host header per website is free to pick). */
+    /** Reports one known address may send across every website a minute (one host header per website is free to pick). */
     public const int MAX_ATTEMPTS_PER_ADDRESS = 60;
 
     /** Log lines one website may write in DECAY_SECONDS, from every address together. */
@@ -59,18 +60,9 @@ final readonly class RecordCspReport
     /** The current site arrives per call, never through the constructor: it is request-scoped (Octane). */
     public function __invoke(Request $request, CurrentSite $site): Response
     {
-        $address = $request->ip() ?? 'unknown';
-        $throttles = [
-            'csp-report-ip:'.$address => self::MAX_ATTEMPTS_PER_ADDRESS,
-            'csp-report:'.$site->id().':'.$address => self::MAX_ATTEMPTS,
-        ];
-        foreach ($throttles as $key => $max) {
-            if (RateLimiter::tooManyAttempts($key, $max)) {
-                return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
-            }
-        }
-        foreach (array_keys($throttles) as $key) {
-            RateLimiter::hit($key, self::DECAY_SECONDS);
+        if (VisitorLimit::waitEverywhere($request, 'csp-report-ip:', self::MAX_ATTEMPTS_PER_ADDRESS) > 0
+            || VisitorLimit::wait($request, 'csp-report:'.$site->id().':', self::MAX_ATTEMPTS) > 0) {
+            return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
         }
 
         $body = (int) $request->headers->get('Content-Length', '0') > self::MAX_BODY ? null : $this->read($request);

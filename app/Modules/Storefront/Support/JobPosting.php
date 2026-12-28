@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\JobDeadline;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 
 /**
@@ -99,18 +100,21 @@ final readonly class JobPosting
 
     /**
      * The first non-empty paragraph of the body as plain text of at most 300 characters: a
-     * formatted body (one `richtext_html` block) gives its first <p>, a text block its first paragraph.
+     * formatted body (one `richtext_html` block) gives its first <p>, a text block its first paragraph
+     * (of its formatted text, or of the plain paragraphs of a block saved before it).
      */
     private function firstParagraph(mixed $body): string
     {
         $blocks = is_array($body) ? ($body['blocks'] ?? []) : [];
-        foreach (is_array($blocks) ? $blocks : [] as $block) {
+        foreach (is_array($blocks) ? HiddenBlocks::visible($blocks) : [] as $block) {
             if (! is_array($block) || ! is_array($block['props'] ?? null)) {
                 continue;
             }
             $candidates = match ($block['type'] ?? null) {
-                'richtext' => is_array($block['props']['paragraphs'] ?? null) ? $block['props']['paragraphs'] : [],
-                'richtext_html' => preg_match_all('~<p\b[^>]*>(.*?)</p>~is', $this->text($block['props']['html'] ?? null), $found) > 0 ? $found[1] : [],
+                'richtext' => is_string($block['props']['html'] ?? null)
+                    ? self::paragraphsOf($block['props']['html'])
+                    : (is_array($block['props']['paragraphs'] ?? null) ? $block['props']['paragraphs'] : []),
+                'richtext_html' => self::paragraphsOf($this->text($block['props']['html'] ?? null)),
                 default => [],
             };
             foreach ($candidates as $candidate) {
@@ -122,6 +126,12 @@ final readonly class JobPosting
         }
 
         return '';
+    }
+
+    /** @return list<string> what each paragraph of a formatted text holds */
+    private static function paragraphsOf(string $html): array
+    {
+        return preg_match_all('~<p\b[^>]*>(.*?)</p>~is', $html, $found) > 0 ? $found[1] : [];
     }
 
     private function text(mixed $value): string

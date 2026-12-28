@@ -7,6 +7,7 @@ namespace App\Modules\Monitoring\Support;
 use App\Modules\Shared\Support\RequestId;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\ResolvedHost;
+use App\Modules\Tenancy\Context\SiteWorkFailed;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
@@ -23,6 +24,9 @@ use Throwable;
  */
 final readonly class EventCapture
 {
+    /** Every statement passes here, so it never tells where a fault happened. */
+    private const string STATEMENT_PASSAGE = 'app/Modules/Tenancy/Database/TrackedPostgresConnection.php';
+
     public function __construct(private Application $app) {}
 
     /**
@@ -43,7 +47,7 @@ final readonly class EventCapture
         };
 
         return $this->event(
-            fingerprint: substr(hash('sha256', get_debug_type($e).'|'.$file.'|'.$line), 0, 20),
+            fingerprint: substr(hash('sha256', self::exceptionClass($e).'|'.$file.'|'.$line), 0, 20),
             kind: $kind,
             e: $e,
             location: $file.':'.$line,
@@ -103,6 +107,8 @@ final readonly class EventCapture
         $host = $request?->attributes->get(ResolvedHost::class);
         $host = $host instanceof ResolvedHost ? $host : null;
         $current = $this->app->make(CurrentSite::class);
+        // a sweep reports a website's fault after leaving its context
+        $siteId ??= $e instanceof SiteWorkFailed ? $e->siteId : null;
 
         return new ErrorEvent(
             fingerprint: $fingerprint,
@@ -116,9 +122,9 @@ final readonly class EventCapture
             method: $request?->getMethod(),
             job: $job,
             command: $command,
-            exception: get_debug_type($e),
+            exception: self::exceptionClass($e),
             location: $location,
-            sqlState: $this->sqlState($e),
+            sqlState: $e instanceof SiteWorkFailed ? $e->sqlState : $this->sqlState($e),
             userId: $this->loadedUserId(),
             requestId: $request !== null ? RequestId::accept($request->headers->get(RequestId::HEADER)) : null,
         );
@@ -176,7 +182,8 @@ final readonly class EventCapture
 
     /**
      * Where in OUR code it happened: the throw site when it is ours, else the nearest caller that
-     * is — so a fault raised inside the framework is pinned to the line of ours that called it.
+     * is — so a fault raised inside the framework is pinned to the line of ours that called it, and a
+     * failed query to the line that sent it, not to the connection class all of them pass through.
      * Paths are relative to the project root.
      *
      * @return array{string, int}
@@ -191,7 +198,8 @@ final readonly class EventCapture
             $file = $frame['file'] ?? null;
             $line = $frame['line'] ?? null;
 
-            if (is_string($file) && is_int($line) && str_starts_with($file, $base) && ! str_starts_with($file, $vendor)) {
+            if (is_string($file) && is_int($line) && str_starts_with($file, $base) && ! str_starts_with($file, $vendor)
+                && $file !== $base.self::STATEMENT_PASSAGE) {
                 return [substr($file, strlen($base)), $line];
             }
         }
@@ -199,6 +207,12 @@ final readonly class EventCapture
         $file = $e->getFile();
 
         return [str_starts_with($file, $base) ? substr($file, strlen($base)) : basename($file), $e->getLine()];
+    }
+
+    /** The kind of fault to name: for a website's fault in a sweep, the one that was behind it. */
+    private static function exceptionClass(Throwable $e): string
+    {
+        return $e instanceof SiteWorkFailed ? $e->causeClass ?? $e::class : get_debug_type($e);
     }
 
     /** A database error contributes its SQLSTATE code — never its message, SQL or bindings. */

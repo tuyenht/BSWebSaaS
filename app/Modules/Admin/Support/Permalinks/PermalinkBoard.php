@@ -169,7 +169,7 @@ final readonly class PermalinkBoard
             }
         }
 
-        return $best === null || $bestLocale === null ? null : $this->paths->publicUrl($best, $bestLocale);
+        return $best === null ? null : $this->paths->publicUrl($best, $bestLocale);
     }
 
     /**

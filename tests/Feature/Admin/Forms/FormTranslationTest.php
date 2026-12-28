@@ -186,6 +186,52 @@ it('saves only that language\'s texts, choices line by line, and removes a versi
     });
 });
 
+it('writes only the boxes changed on the page, and keeps what a colleague wrote in the others meanwhile', function (): void {
+    $manager = ftMember();
+
+    app(Tenancy::class)->enter(1, function () use ($manager): void {
+        ftLanguages('en');
+        $form = ftForm();
+        $open = fn () => Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid, 'locale' => 'en']);
+
+        // this page empties the field's label on purpose, names the material and its last choice
+        $mine = $open()->set('fields.0.label', '')->set('fields.1.label', 'Material')->set('fields.1.choices', "\n\nCopper");
+        // a colleague writes the name, the sentence, the same label and the first choice, then the choices change places
+        $open()->set('name', 'Ask for a quote')->set('success', 'Thank you!')->set('fields.1.label', 'Raw material')->set('fields.1.choices', 'Stainless 304')
+            ->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'));
+        Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->set('fields.1.choices', "Đồng\nInox 304\nNhôm")->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'));
+
+        $mine->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'))
+            ->assertSet('name', 'Ask for a quote')
+            ->assertSet('success', 'Thank you!')
+            ->assertSet('fields.0.label', '')
+            ->assertSet('fields.1.label', 'Material')
+            ->assertSet('fields.1.choices', "Copper\nStainless 304");
+        expect($mine->instance()->changeCount())->toBe(0);
+
+        $form->refresh();
+        $fields = FormField::query()->where('form_id', $form->id)->get()->keyBy('key');
+        expect($form->name)->toEqual(['vi' => 'Yêu cầu báo giá', 'en' => 'Ask for a quote'])
+            ->and($form->success_message)->toEqual(['vi' => 'Cảm ơn bạn!', 'en' => 'Thank you!'])
+            ->and($fields['name']->label)->toEqual(['vi' => 'Họ tên'])
+            // the same box written by both: the last save wins
+            ->and($fields['material']->label)->toEqual(['vi' => 'Vật liệu', 'en' => 'Material'])
+            ->and($fields['material']->options['choices'])->toEqual([
+                ['value' => 'dong', 'label' => ['vi' => 'Đồng', 'en' => 'Copper']],
+                ['value' => 'inox', 'label' => ['vi' => 'Inox 304', 'en' => 'Stainless 304']],
+                ['value' => 'nhom', 'label' => ['vi' => 'Nhôm']],
+            ]);
+
+        // a text that was there when the page opened, emptied on purpose, goes even if somebody rewrote it meanwhile
+        $mine->set('success', '')->set('fields.1.choices', "\nStainless 304");
+        $open()->set('success', 'Thanks a lot!')->call('save');
+        $mine->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'))->assertSet('fields.1.choices', "\nStainless 304");
+        expect($form->refresh()->success_message)->toEqual(['vi' => 'Cảm ơn bạn!'])
+            ->and(FormField::query()->where('form_id', $form->id)->where('key', 'material')->firstOrFail()->options['choices'][0]['label'])->toEqual(['vi' => 'Đồng']);
+    });
+});
+
 it('keeps more choice lines than the field has from being saved, and says how many', function (): void {
     $manager = ftMember();
 

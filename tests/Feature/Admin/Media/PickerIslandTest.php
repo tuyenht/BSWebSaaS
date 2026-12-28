@@ -145,7 +145,7 @@ it('adds the picked pictures to the product strip, draws the product again, and 
 it('closes in the browser first: every close control hides the dialog there and keeps the focus way back', function (): void {
     $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/partials/media-picker-modal.blade.php'));
 
-    expect($source)->toContain("@island(name: 'mediaPicker', always: true)", '@endisland', 'x-show="! shut"', 'x-trap="! shut"',
+    expect($source)->toContain("@island(name: 'mediaPicker', always: true)", '@endisland', 'x-show="! shut"', 'x-trap="$drawn(! shut)"',
         'x-on:keydown.escape.window="close()"', 'x-on:click.self="close()"', 'wire:key="media-picker-{{ $pickerOpens }}"')
         ->and(substr_count($source, 'x-on:click="close()"'))->toBe(3)
         ->and($source)->not->toContain('wire:click="closeImagePicker"', 'wire:click.self="closeImagePicker"');
@@ -246,7 +246,8 @@ it('opens the picker from the hosts\' buttons as an island call', function (stri
     expect(substr_count($source, 'wire:island="mediaPicker" wire:click="open'))->toBe($count);
 })->with([
     'entry cover' => ['livewire/entries/editor.blade.php', 2],
-    'block picture' => ['livewire/entries/partials/prop-input.blade.php', 1],
+    // the builder's grouped picture field, and the plain one of the other block editors
+    'block picture' => ['livewire/entries/partials/prop-input.blade.php', 2],
     'block background' => ['livewire/entries/partials/block-look.blade.php', 2],
     'product pictures' => ['livewire/catalog/editor.blade.php', 3],
     'share picture' => ['livewire/seo-settings.blade.php', 2],

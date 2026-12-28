@@ -10,6 +10,9 @@
     // when the dialog opens.
     'body' => null,
     'saveLabel' => null,
+    // false while the page has no save to offer (content locked for this member): the dialog then asks
+    // without its save button. Rides on the redrawn count too.
+    'saveable' => true,
     // An editor's own words for discarding and leaving, in place of "Bỏ thay đổi và rời đi".
     'discardLabel' => null,
     // A CSS selector for the part of the page this dialog guards (a drawer: `[data-unsaved-scope=…]`,
@@ -30,7 +33,7 @@
     $glyph = 'size-[1.15em] shrink-0';
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsUnsaved" x-data="bsUnsaved(@js($config))" data-unsaved-guard>
-    <span hidden x-ref="count" data-unsaved-count="{{ (int) $count }}" @if ($body !== null) data-unsaved-body="{{ $body }}" @endif @if ($saveLabel !== null) data-unsaved-save="{{ $saveLabel }}" @endif></span>
+    <span hidden x-ref="count" data-unsaved-count="{{ (int) $count }}" @if ($body !== null) data-unsaved-body="{{ $body }}" @endif @if ($saveLabel !== null) data-unsaved-save="{{ $saveLabel }}" @endif @unless ($saveable) data-unsaved-nosave @endunless></span>
     <div wire:ignore>
         <div x-show="open" x-cloak class="sx-udw" x-on:click.self="stay()">
             <div class="sx-ud" role="dialog" aria-modal="true" aria-labelledby="{{ $seed }}-t" aria-describedby="{{ $seed }}-d" x-ref="box" x-on:keydown.window="key($event)">
@@ -45,7 +48,7 @@
                     @endif
                 </p>
                 <div class="sx-ud-foot" x-ref="foot">
-                    <button type="button" class="sx-ud-b sx-ud-p hit-area" data-ud="p" aria-busy="false" x-bind:aria-busy="busy ? 'true' : 'false'" x-on:click="saveGo()">
+                    <button type="button" class="sx-ud-b sx-ud-p hit-area" data-ud="p" x-show="!nosave" x-bind:disabled="nosave" aria-busy="false" x-bind:aria-busy="busy ? 'true' : 'false'" x-on:click="saveGo()">
                         <span data-ud-t x-show="section">{{ __('admin.unsaved.save_section') }}</span>
                         <span data-ud-t x-show="!section" x-text="saveText || {{ \Illuminate\Support\Js::from($saveLabel ?? __('admin.unsaved.save_leave')) }}">{{ $saveLabel ?? __('admin.unsaved.save_leave') }}</span>
                     </button>

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Audit\Support\AuditMonths;
 use App\Modules\Shared\Support\Cast;
@@ -19,20 +20,35 @@ use Illuminate\Support\Number;
  */
 final readonly class AuditEntryView
 {
+    /** What the platform writes as the person when it acted by itself; each reads «Hệ thống». */
+    public const array SYSTEM_LABELS = ['console', 'system', 'scheduler'];
+
+    /**
+     * What Laravel gives a command's own request: this browser name together with this address. The
+     * name alone proves nothing, because every visitor chooses their own.
+     */
+    public const string COMMAND_AGENT = 'Symfony';
+
+    public const string COMMAND_ADDRESS = '127.0.0.1';
+
     /** The keys that name what the action was done to, the first one present wins. */
     private const array TARGET_KEYS = ['hostname', 'name', 'member', 'role'];
 
     /** The keys shown under "Chi tiết", in this order. */
-    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'value', 'rows', 'confirmed'];
+    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'was_status', 'value', 'rows', 'complete', 'confirmed', 'connections_ended'];
 
-    /** Values of `why`, `factor`, `provider`, `context` and `confirmed` that have words; any other value is left out. */
+    /** Values of `why`, `factor`, `provider`, `context`, `confirmed` and `was_status` that have words; any other value is left out. */
     private const array WORDED = [
-        'why' => ['left', 'expired', 'replaced'],
-        'factor' => ['email_otp', 'totp', 'recovery', 'social', 'passkey'],
+        'why' => ['left', 'expired', 'replaced', 'logged_out', 'member_ended', 'ended_by', 'another_site', 'another_host', 'staff_lost_right', 'staff_taken_back', 'switched_off', 'site_inactive', 'member_removed'],
+        'factor' => ['email_otp', 'totp', 'recovery', 'social', 'passkey', 'passkey_primary'],
         'provider' => ['google', 'facebook', 'microsoft', 'yahoo'],
         'context' => ['after_sign_in'],
         'confirmed' => ['password'],
+        'was_status' => ['draft', 'pending', 'rejected'],
     ];
+
+    /** Why an outside application's connection was stopped, in codes: its `reason` has words, where other actions keep what a person wrote. */
+    private const array CONNECTION_STOPPED = ['command', 'console'];
 
     /**
      * @param  array<int, string>  $names  user id => name, for every actor and staff member on the page
@@ -73,11 +89,19 @@ final readonly class AuditEntryView
         return $this->person($row->getAttribute('actor_id'), $row->getAttribute('actor_label'));
     }
 
+    /** The address the action came from, or null: none is known, or the platform did it by itself. */
+    public function ip(AuditLog $row): ?string
+    {
+        $ip = Cast::string($row->getAttribute('ip_address'));
+
+        return $ip === '' || $this->ownWork($row) || $this->byCommand($row) ? null : $ip;
+    }
+
     /** "Chrome · Windows"; "Tự động" for work the system did by itself; "—" when nothing is known. */
     public function device(AuditLog $row): string
     {
         $agent = Cast::string($row->getAttribute('user_agent'));
-        if ($agent === '') {
+        if ($agent === '' || $this->byCommand($row) || $this->ownWork($row)) {
             return $this->isSystem($row) ? __('admin.audit.automatic') : '—';
         }
 
@@ -88,10 +112,11 @@ final readonly class AuditEntryView
     public function target(AuditLog $row): string
     {
         // a plan feature is stored by its key; only a known one staff may see is named (an internal plan
-        // value never is: FeatureRegistry::listed()), the key itself is never shown
+        // value never is: FeatureRegistry::listed()), in the reader's language; the key itself is never
+        // shown. AuditLogFilter searches by this same name.
         $feature = $row->meta['feature'] ?? null;
         if (is_string($feature) && isset(FeatureRegistry::listed()[$feature])) {
-            return FeatureRegistry::listed()[$feature]['name'];
+            return PlanFeatureText::name($feature);
         }
         // a month of the log removed ('YYYY-MM'), named as the screen writes months
         $month = self::month($row);
@@ -106,7 +131,10 @@ final readonly class AuditEntryView
             }
         }
 
-        return '';
+        // one action on a domain and its www twin; or the spelling chosen to run
+        $names = $row->meta['hostnames'] ?? $row->meta['runs'] ?? [];
+
+        return implode(', ', array_filter(is_array($names) ? $names : [$names], is_string(...)));
     }
 
     /**
@@ -129,14 +157,40 @@ final readonly class AuditEntryView
                 continue;
             }
             if ($key === 'rows') {
-                // the rows a removed month held: only beside that month, other rows may use the word
-                if (self::month($row) !== null && is_int($meta['rows'])) {
-                    $details[] = ['label' => Cast::string(__('admin.audit.meta.rows')), 'value' => Cast::string(Number::format($meta['rows'], locale: app()->getLocale()))];
+                // the rows a removed month held, or the rows a downloaded file held (the closing row of
+                // a download says whether the file is whole); other rows may use the word otherwise
+                $label = match (true) {
+                    self::month($row) !== null => 'admin.audit.meta.rows',
+                    array_key_exists('complete', $meta) => 'admin.audit.meta.rows_file',
+                    default => null,
+                };
+                if ($label !== null && is_int($meta['rows'])) {
+                    $details[] = ['label' => Cast::string(__($label)), 'value' => Cast::string(Number::format($meta['rows'], locale: app()->getLocale()))];
                 }
 
                 continue;
             }
-            $value = $this->worded($key, $meta[$key]);
+            if ($key === 'complete') {
+                // whether a downloaded file is whole, beside the rows it held
+                if (is_bool($meta['complete'])) {
+                    $details[] = ['label' => Cast::string(__('admin.audit.meta.complete')), 'value' => Cast::string(__($meta['complete'] ? 'admin.audit.meta.complete_yes' : 'admin.audit.meta.complete_no'))];
+                }
+
+                continue;
+            }
+            if ($key === 'reason' && $row->action === 'mcp.connection.stopped') {
+                if (in_array($meta['reason'], self::CONNECTION_STOPPED, true)) {
+                    $details[] = ['label' => Cast::string(__('admin.audit.meta.reason')), 'value' => Cast::string(__('admin.audit.meta.connection_stopped_'.$meta['reason']))];
+                }
+
+                continue;
+            }
+            $feature = $meta['feature'] ?? null;
+            // a limit's number has its unit, as on the plan screens
+            $value = in_array($key, ['value', 'was'], true) && is_int($meta[$key]) && is_string($feature)
+                && isset(FeatureRegistry::listed()[$feature]) && PlanFeatureText::isLimit($feature)
+                ? PlanFeatureText::value($feature, $meta[$key])
+                : $this->worded($key, $meta[$key]);
             if ($value !== null) {
                 $details[] = ['label' => __('admin.audit.meta.'.$key), 'value' => $value];
             }
@@ -171,17 +225,29 @@ final readonly class AuditEntryView
     private function isSystem(AuditLog $row): bool
     {
         return $row->getAttribute('actor_id') === null
-            && in_array($row->getAttribute('actor_label'), [null, '', 'console'], true);
+            && in_array($row->getAttribute('actor_label'), [null, '', ...self::SYSTEM_LABELS], true);
+    }
+
+    /** Written by the platform about its own work: no person, and a label that says so. */
+    private function ownWork(AuditLog $row): bool
+    {
+        return $row->getAttribute('actor_id') === null && in_array($row->getAttribute('actor_label'), self::SYSTEM_LABELS, true);
+    }
+
+    /** Written by a command: the address and the browser are the ones Laravel makes up for it. */
+    private function byCommand(AuditLog $row): bool
+    {
+        return $row->getAttribute('user_agent') === self::COMMAND_AGENT && $row->getAttribute('ip_address') === self::COMMAND_ADDRESS;
     }
 
     private function person(mixed $id, mixed $label): string
     {
-        $name = $id === null ? null : ($this->names[Cast::int($id)] ?? null);
-        if ($name !== null && $name !== '') {
+        $name = $id === null ? '' : trim($this->names[Cast::int($id)] ?? '');
+        if ($name !== '') {
             return $name;
         }
         $label = Cast::string($label);
 
-        return $label === '' || $label === 'console' ? __('admin.audit.system') : $label;
+        return $label === '' || in_array($label, self::SYSTEM_LABELS, true) ? __('admin.audit.system') : $label;
     }
 }

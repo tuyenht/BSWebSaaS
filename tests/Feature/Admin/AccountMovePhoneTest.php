@@ -152,6 +152,7 @@ it('moves the app to a new phone with a code of the old one, keeping two-step si
         $row = $notice->toSiteDatabase($user);
 
         return $row['kind'] === 'security.two_factor_disabled' && ($row['data']['sentence'] ?? null) === 'moved'
+            && $notice->locale === app()->getLocale()
             && $notice->toMail($user)->subject === 'Xác thực 2 lớp đã chuyển sang điện thoại mới';
     });
 });
@@ -280,7 +281,7 @@ it('counts step 1 codes against the sign-in budget: wrong codes at sign-in leave
     $before = movePhoneState($user);
 
     // three wrong codes at the sign-in challenge
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
     foreach (range(1, 3) as $try) {
         Livewire::test(TwoFactorChallenge::class)->set('code', '000000')->call('verify')->assertHasErrors('code');
     }
@@ -312,7 +313,7 @@ it('locks the sign-in challenge after five wrong codes at step 1, even for a rig
         }
     });
 
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
     Livewire::test(TwoFactorChallenge::class)->set('code', totpCode($secret))->call('verify')
         ->assertHasErrors('code')->assertSee('Quá nhiều lần thử.')->assertNoRedirect();
     expect(movePhoneLocks($user))->toBe(1);

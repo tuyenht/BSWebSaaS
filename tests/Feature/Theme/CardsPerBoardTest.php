@@ -24,7 +24,7 @@ function newsCard(): array
 }
 
 it('draws the short news card of a block: the date, the title and read more, no chip and no excerpt', function (): void {
-    $html = cardView('theme::partials.sf-card', ['card' => newsCard(), 'kind' => 'news', 'short' => true]);
+    $html = cardView('theme::partials.sf-card', ['card' => newsCard(), 'kind' => 'news', 'showCategory' => false, 'showExcerpt' => false]);
 
     expect($html)->toContain('sf-card__meta sf-card__meta--plain')->toContain('01/06/2024')->toContain('Tin số một ạ')
         ->not->toContain('sf-card__chip')->not->toContain('Tin nội bộ')->not->toContain('sf-card__text')->not->toContain('Đoạn trích');
@@ -35,7 +35,7 @@ it('keeps the chip and the excerpt on a list page card and on a card of a block 
 
     expect($html)->toContain('sf-card__chip')->toContain('Tin nội bộ')->toContain('Đoạn trích dài của tin')->not->toContain('sf-card__meta--plain');
 })->with([
-    'a list page card' => [['list' => true, 'short' => true]],
+    'a list page card' => [['list' => true, 'showCategory' => false, 'showExcerpt' => false]],
     'no short flag' => [[]],
 ]);
 

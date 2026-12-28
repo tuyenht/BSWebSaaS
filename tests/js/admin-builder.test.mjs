@@ -3,10 +3,11 @@
 // preview loads, what an empty written body is, how the right panel's forms follow the builder opening
 // and closing; and what the frame's own script (resources/js/sf-builder-bridge.js) tells it. `node --test tests/js/admin-builder.test.mjs`.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, formsKeeper, freshFrame, history, insPick, makeNonce, markHint, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -14,6 +15,16 @@ const loadingWin = { name: 'loading' };
 const frames = { shown: { win: shownWin, nonce: 'a'.repeat(32) }, loading: { win: loadingWin, nonce: 'b'.repeat(32) } };
 const ctx = { origin: ORIGIN, frames, count: 3 };
 const msg = (data, { origin = ORIGIN, source = shownWin } = {}) => ({ origin, source, data });
+
+test('the phone mark of a hidden block stays over the «+» at the block’s bottom edge, and off its name on a low block', () => {
+    const css = readFileSync(new URL('../../resources/css/sf-builder-bridge.css', import.meta.url), 'utf8');
+    const reach = -Number(css.match(/\.pbx-ins \{[^}]*margin-top: calc\((-?\d+)px/)[1]); // how far the «+» goes into the block
+    const [, low, room, high] = css.match(/bottom: clamp\((\d+)px \* var\(--pbx-i, 1\), 100% - (\d+)px \* var\(--pbx-i, 1\), (\d+)px \* var\(--pbx-i, 1\)\)/).map(Number);
+    const bottom = (block) => Math.max(low, Math.min(block - room, high));
+    assert.equal(reach, 20);
+    assert.ok(bottom(180) >= reach + 2, 'clear of the «+»');
+    assert.ok(60 - bottom(60) - 26 >= 26, 'most of the name of a 60px block stays free');
+});
 
 test('believes a shown page only from this origin, from the frame on screen, with its nonce', () => {
     const ok = { type: 'scroll', nonce: 'a'.repeat(32), i: 1, off: 20 };
@@ -71,6 +82,10 @@ test('drops numbers out of range or not whole', () => {
     assert.equal(at({ type: 'rects', rects: [[0, 0, 10]] }), null);
     assert.equal(at({ type: 'rects', rects: [[0, 0, 10, 10], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1]] }), null, 'more rects than blocks');
     assert.notEqual(at({ type: 'rects', rects: [[0, 0, 10, 10]] }), null);
+    assert.notEqual(at({ type: 'rects', rects: [[0, 0, 10, 10]], pill: null }), null);
+    assert.notEqual(at({ type: 'rects', rects: [[0, 0, 10, 10]], pill: [240, 20] }), null);
+    assert.equal(at({ type: 'rects', rects: [[0, 0, 10, 10]], pill: [240] }), null);
+    assert.equal(at({ type: 'rects', rects: [[0, 0, 10, 10]], pill: ['240', 20] }), null);
 });
 
 test('knows only the refusal codes the preview gives, and a wait only with 429', () => {
@@ -172,14 +187,16 @@ test('reads a written body with nothing to see as empty', () => {
 });
 
 // The frame's script, run in a page (jsdom) whose marked elements carry `marks` as data-pb-i, in order,
-// each 100px high below the one before (an empty mark is 0 high: `empty` lists their positions). What it
+// each 100px high below the one before (an empty mark is 0 high: `empty` lists their positions), further down
+// by the rooms the frame's script gave the names. What it
 // posts to the editor is collected; `tell` sends it a message as the editor would (or as anyone else
 // would, with its options).
 let runs = 0;
+await import('../../resources/js/sf-builder-type.js'); // read once here, so no test ends while its page still loads it
 const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'MutationObserver', 'requestAnimationFrame'];
-async function bridge(t, marks, { empty = [] } = {}) {
+async function bridge(t, marks, { empty = [], html = null } = {}) {
     const nonce = 'b'.repeat(32);
-    const body = marks.map((i, k) => (empty.includes(k) ? `<div data-pb-i="${i}" data-pb-empty="draft"></div>` : `<section data-pb-i="${i}"><a href="/x">x</a></section>`)).join('');
+    const body = html ?? marks.map((i, k) => (empty.includes(k) ? `<div data-pb-i="${i}" data-pb-empty="draft"></div>` : `<section data-pb-i="${i}"><a href="/x">x</a></section>`)).join('');
     const dom = new JSDOM(`<!doctype html><html><head><meta name="bs-pb" content="${nonce}"></head><body>${body}<form><button>s</button></form></body></html>`,
         { url: `${ORIGIN}/preview`, pretendToBeVisual: true });
     const w = dom.window;
@@ -187,21 +204,37 @@ async function bridge(t, marks, { empty = [] } = {}) {
     const parent = { postMessage: (m, to) => sent.push({ m, to }) };
     Object.defineProperty(w, 'parent', { value: parent, configurable: true });
     w.scrollTo = () => {};
-    Array.from(w.document.querySelectorAll('[data-pb-i]')).forEach((el, k) => {
-        const h = empty.includes(k) ? 0 : 100;
-        const top = k * 100;
-        el.getBoundingClientRect = () => ({ top, left: 0, right: 1000, bottom: top + h, width: 1000, height: h });
+    const marked = Array.from(w.document.querySelectorAll('[data-pb-i]'));
+    const px = (v) => Number.parseFloat(v) || 0;
+    const rooms = (k) => marked.slice(0, k + 1).reduce((sum, el, n) => sum + px(el.style.marginTop) + (n < k ? px(el.style.minHeight) : 0), 0);
+    marked.forEach((el, k) => {
+        el.getBoundingClientRect = () => {
+            const h = empty.includes(k) ? px(el.style.minHeight) : 100;
+            const top = k * 100 + rooms(k);
+
+            return { top, left: 0, right: 1000, bottom: top + h, width: 1000, height: h };
+        };
     });
     for (const name of GLOBALS) {
         globalThis[name] = name === 'window' ? w : name === 'document' ? w.document : w[name];
     }
-    t.after(() => {
+    t.after(async () => {
+        await new Promise((r) => setTimeout(r));
         for (const name of GLOBALS) {
             delete globalThis[name];
         }
         w.close();
     });
     await import(`../../resources/js/sf-builder-bridge.js?run=${++runs}`);
+    // jsdom lays nothing out: the room under the last block sits where the blocks above end
+    const room = w.document.querySelector('.pbx-gap');
+    if (room) {
+        room.getBoundingClientRect = () => {
+            const top = marked.length * 100 + rooms(marked.length);
+
+            return { top, left: 0, right: 1000, bottom: top + 74, width: 1000, height: 74 };
+        };
+    }
     const tell = (data, { origin = ORIGIN, source = parent, key = nonce } = {}) => {
         const e = new w.MessageEvent('message', { data: { ...data, nonce: key }, origin });
         Object.defineProperty(e, 'source', { value: source });
@@ -211,6 +244,150 @@ async function bridge(t, marks, { empty = [] } = {}) {
     return { sent, w, doc: w.document, tell, layer: () => w.document.querySelector('.pbx') };
 }
 const SAY = { pick: 'Chọn khối :name', ins: 'Chèn khối vào đây', pill: 'Chèn khối', end: 'Thêm khối vào cuối trang' };
+
+const BLOCKS = '<main><section data-pb-i="0" class="sf-band sf-band--dark sf-faq">F</section>'
+    + '<div data-pb-i="1" data-pb-hidden class="sf-s sf-s--sch-soft sf-s--pt-l"><section class="hero">H</section></div>'
+    + '<div data-pb-i="2" class="sf-s sf-s--image sf-s--ov-0"><section class="cta">C</section></div>'
+    + '<section data-pb-i="3" data-pb-hidden class="page-band">T</section></main>';
+
+test('a set tried from the editor is drawn as the page will draw it, and put back exactly when it ends', async (t) => {
+    const p = await bridge(t, [], { html: BLOCKS });
+    p.tell({ type: 'init', names: ['a', 'b', 'c', 'd'], say: SAY });
+    await new Promise((r) => setTimeout(r, 30));
+    const main = p.doc.querySelector('main');
+    // every block's attributes and classes, in no order (a style emptied is none)
+    const shape = () => [...main.querySelectorAll('*')].map((el) => [el.tagName, [...el.classList].sort().join(' '), el.getAttributeNames().filter((n) => n !== 'class' && el.getAttribute(n) !== '').sort().map((n) => `${n}=${el.getAttribute(n)}`)]);
+    const before = shape();
+    const at = (i) => p.doc.querySelector(`[data-pb-i="${i}"]`);
+    // a block with no wrapper gets the one the page prints, which takes its place; an older band goes plain
+    const faq = p.doc.querySelector('.sf-faq');
+    // jsdom lays nothing out: the wrapper is as large as what it holds
+    p.w.Element.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, right: 1000, bottom: 100, width: 1000, height: 100 });
+    const room = faq.style.marginTop;
+    p.tell({ type: 'look', i: 0, set: 'brand' });
+    assert.equal(at(0).className, 'sf-s sf-s--sch-brand');
+    assert.equal(at(0).firstElementChild, faq);
+    assert.equal(faq.hasAttribute('data-pb-i'), false);
+    // the room of its name goes above the wrapper, and back
+    assert.equal(room, '36px');
+    assert.deepEqual([at(0).style.marginTop, faq.style.marginTop], [room, '']);
+    assert.deepEqual([faq.classList.contains('sf-band--dark'), faq.classList.contains('sf-band--none')], [false, true]);
+    // the next set ends the one before
+    p.tell({ type: 'look', i: 1, set: 'dark' });
+    assert.equal(faq.parentElement, main);
+    assert.equal(faq.style.marginTop, room);
+    assert.equal(at(1).className, 'sf-s sf-s--pt-l sf-s--sch-dark');
+    p.tell({ type: 'look', i: 3, set: 'light' });
+    assert.equal(at(3).className, 'sf-s sf-s--sch-light');
+    assert.equal(at(3).hasAttribute('data-pb-hidden'), true);
+    p.tell({ type: 'look', i: 3, set: null });
+    assert.deepEqual(shape(), before);
+});
+
+test('a set leaves a photo block as it is, and only a listed set on a whole block is taken', async (t) => {
+    const p = await bridge(t, [], { html: BLOCKS });
+    p.tell({ type: 'init', names: ['a', 'b', 'c', 'd'], say: SAY });
+    await new Promise((r) => setTimeout(r, 30));
+    const main = p.doc.querySelector('main');
+    const before = main.innerHTML;
+    for (const more of [{ i: 2, set: 'dark' }, { i: 0, set: 'sf-s--x' }, { i: 0 }, { i: 1.5, set: 'dark' }, { i: 4, set: 'dark' }, { i: '0', set: 'dark' }]) {
+        p.tell({ type: 'look', ...more });
+        assert.equal(main.innerHTML, before, JSON.stringify(more));
+    }
+    p.tell({ type: 'look', i: 0, set: 'dark' }, { key: 'c'.repeat(32) });
+    assert.equal(main.innerHTML, before, 'another load’s nonce');
+});
+
+test('a block holding a frame is not moved: a plain band wears the set itself, any other keeps its look', async (t) => {
+    const p = await bridge(t, [], { html: '<main><section data-pb-i="0" class="sf-band sf-band--none"><iframe></iframe></section><div data-pb-i="1" class="richtext"><iframe></iframe></div></main>' });
+    p.tell({ type: 'init', names: ['a', 'b'], say: SAY });
+    await new Promise((r) => setTimeout(r, 30));
+    const band = p.doc.querySelector('[data-pb-i="0"]');
+    p.tell({ type: 'look', i: 0, set: 'soft' });
+    assert.equal(band.className, 'sf-band sf-band--none sf-s sf-s--sch-soft');
+    p.tell({ type: 'look', i: 1, set: 'soft' });
+    assert.equal(band.className, 'sf-band sf-band--none');
+    assert.equal(p.doc.querySelector('[data-pb-i="1"]').className, 'richtext');
+    assert.equal(p.doc.querySelector('.sf-s'), null);
+});
+
+test('an older band under its wrapper goes plain; one that cannot be moved wears the set itself, and a block that takes no set keeps its band', async (t) => {
+    const p = await bridge(t, [], { html: '<main><div data-pb-i="0" class="sf-s sf-s--pt-l"><section class="sf-band sf-band--tint">F</section></div>'
+        + '<div data-pb-i="1" class="about-band about-band--tint"><iframe></iframe></div>'
+        + '<div data-pb-i="2" class="about-band about-band--surface">A</div>'
+        + '<div data-pb-i="3" class="other"><div class="sf-band--dark"><iframe></iframe></div></div></main>' });
+    p.tell({ type: 'init', names: ['a', 'b', 'c', 'd'], say: SAY });
+    const main = p.doc.querySelector('main');
+    const at = (i) => p.doc.querySelector(`[data-pb-i="${i}"]`);
+    const names = () => [...main.querySelectorAll('*')].map((el) => [...el.classList].sort().join(' '));
+    const before = names();
+    p.tell({ type: 'look', i: 0, set: 'dark' });
+    assert.equal(at(0).className, 'sf-s sf-s--pt-l sf-s--sch-dark');
+    assert.equal(at(0).firstElementChild.className, 'sf-band sf-band--none');
+    p.tell({ type: 'look', i: 1, set: 'dark' });
+    assert.equal(at(1).className, 'about-band sf-s sf-s--sch-dark');
+    p.tell({ type: 'look', i: 2, set: 'dark' });
+    assert.equal(at(2).className, 'sf-s sf-s--sch-dark');
+    assert.equal(at(2).firstElementChild.className, 'about-band');
+    p.tell({ type: 'look', i: 3, set: 'dark' });
+    assert.deepEqual(names(), before, 'no set can be shown on it: it stays as it is');
+});
+
+test('a block holding the focus is not moved into a wrapper, nor out of one before the focus has left it', async (t) => {
+    const p = await bridge(t, [], { html: '<main><div data-pb-i="0" class="hero"><p tabindex="-1">Gõ</p></div><p id="other" tabindex="-1">x</p></main>' });
+    p.tell({ type: 'init', names: ['a'], say: SAY });
+    p.doc.querySelector('main').inert = false;
+    const main = p.doc.querySelector('main');
+    const hero = p.doc.querySelector('.hero');
+    const words = hero.firstElementChild;
+    const other = p.doc.querySelector('#other');
+    words.focus();
+    p.tell({ type: 'look', i: 0, set: 'dark' });
+    assert.equal(hero.parentElement, main);
+    assert.equal(p.doc.querySelector('.sf-s'), null);
+    assert.equal(p.doc.activeElement, words);
+    // typed in while the set shows: the colours go at once, the block once the focus has left
+    other.focus();
+    p.tell({ type: 'look', i: 0, set: 'dark' });
+    assert.equal(hero.parentElement.className, 'sf-s sf-s--sch-dark');
+    words.focus();
+    p.tell({ type: 'look', i: 0, set: null });
+    assert.equal(p.doc.activeElement, words);
+    assert.equal(p.doc.querySelector('.sf-s'), null);
+    other.focus();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(hero.parentElement, main);
+    assert.equal(hero.dataset.pbI, '0');
+    // the next set comes between the focus leaving and the block going back
+    p.tell({ type: 'look', i: 0, set: 'dark' });
+    words.focus();
+    p.tell({ type: 'look', i: 0, set: null });
+    other.focus();
+    p.tell({ type: 'look', i: 0, set: 'soft' });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(hero.parentElement.className, 'sf-s sf-s--sch-soft');
+    p.tell({ type: 'look', i: 0, set: null });
+    assert.equal(hero.parentElement, main);
+    assert.equal(hero.dataset.pbI, '0');
+});
+
+test('where the browser can move a block without taking it off the page, it is moved so both ways, the focus in it or not', async (t) => {
+    const p = await bridge(t, [], { html: '<main><div data-pb-i="0" class="hero"><p tabindex="-1">Gõ</p></div></main>' });
+    const main = p.doc.querySelector('main');
+    const hero = p.doc.querySelector('.hero');
+    const moves = [];
+    p.w.Element.prototype.moveBefore = function (el, before) {
+        moves.push([this.className || this.tagName, el.className]);
+        this.insertBefore(el, before);
+    };
+    p.tell({ type: 'init', names: ['a'], say: SAY });
+    p.tell({ type: 'look', i: 0, set: 'dark' });
+    hero.firstElementChild.focus();
+    p.tell({ type: 'look', i: 0, set: null });
+    assert.deepEqual(moves, [['sf-s sf-s--sch-dark', 'hero'], ['MAIN', 'hero']]);
+    assert.equal(hero.parentElement, main);
+    assert.equal(p.doc.querySelector('.sf-s'), null);
+});
 
 // The editor as formsKeeper sees it: each call waits until the test answers it; an answered open or
 // close redraws data-pb-forms as the server would (when `draws` lets it), before the promise settles.
@@ -392,6 +569,44 @@ test('the frame passes Escape on only when the page itself did not use it', asyn
     assert.equal(keys(), 1, 'only Escape');
 });
 
+test('the frame leaves room for «Thêm khối vào cuối trang» right after the last block, before the rest of the page', async (t) => {
+    const { doc } = await bridge(t, [0, 1, 1, 2]);
+    const gap = doc.querySelector('.pbx-gap');
+    assert.ok(gap, 'one room in the flow');
+    assert.equal(doc.querySelectorAll('.pbx-gap').length, 1);
+    assert.equal(gap.previousElementSibling, Array.from(doc.querySelectorAll('[data-pb-i]')).at(-1), 'right after the last block');
+    assert.equal(gap.nextElementSibling.tagName, 'FORM', 'the rest of the page (the footer) comes after it');
+    assert.equal(gap.getAttribute('aria-hidden'), 'true');
+    assert.equal(gap.inert, true);
+});
+
+test('a block hidden from visitors is veiled with a pill saying so, its own button still choosing it and naming it hidden', async (t) => {
+    const { sent, w, doc, tell } = await bridge(t, [], { html: '<section data-pb-i="0">a</section><section data-pb-i="1" data-pb-hidden>b</section><div data-pb-i="2" data-pb-empty="draft" data-pb-hidden></div>' });
+    tell({ type: 'init', names: ['A', 'Giá $& $1', 'C'], say: { ...SAY, off: 'Đã ẩn — khách không thấy khối này', offShort: 'Đã ẩn · khách không thấy' } });
+    await new Promise((r) => w.setTimeout(r, 60));
+    const pick = (i) => doc.querySelector(`.pbx-pick[data-i="${i}"]`);
+    assert.equal(pick(0).querySelector('.pbx-off'), null, 'a block visitors get has no pill');
+    assert.equal(pick(0).classList.contains('pbx-pick--off'), false);
+    assert.equal(pick(0).getAttribute('aria-label'), 'Chọn khối A');
+    assert.equal(pick(1).classList.contains('pbx-pick--off'), true);
+    assert.equal(pick(1).querySelectorAll('.pbx-off').length, 1);
+    assert.equal(pick(1).querySelector('.pbx-off').textContent, 'Đã ẩn — khách không thấy khối này');
+    assert.equal(pick(1).querySelector('.pbx-off').dataset.short, 'Đã ẩn · khách không thấy', 'the shorter words of a phone-wide page');
+    assert.equal(pick(1).querySelector('.pbx-off').getAttribute('aria-hidden'), 'true');
+    assert.equal(pick(1).getAttribute('aria-label'), 'Chọn khối Giá $& $1 · Đã ẩn — khách không thấy khối này');
+    assert.equal(pick(2).classList.contains('pbx-pick--off'), true, 'a hidden shared block that shows nothing too');
+    // a press on the pill is a press on the block
+    pick(1).querySelector('.pbx-off').dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+    assert.equal(sent.at(-1).m.i, 1);
+});
+
+test('the room goes after a shared block’s wrapper, at the level of the first block', async (t) => {
+    const { doc } = await bridge(t, [], { html: '<main><section data-pb-i="0">a</section><div class="shared"><section data-pb-i="1">b</section><section data-pb-i="1">c</section></div></main><footer>f</footer>' });
+    const gap = doc.querySelector('.pbx-gap');
+    assert.equal(gap.parentElement.tagName, 'MAIN');
+    assert.equal(gap.previousElementSibling.className, 'shared');
+});
+
 test('the frame draws the builder’s buttons in the order of the blocks, with the editor’s words, over an inert page', async (t) => {
     const { doc, tell, layer } = await bridge(t, [0, 1, 1, 2]);
     assert.equal(layer().children.length, 0, 'nothing before the editor sends the names');
@@ -408,10 +623,10 @@ test('the frame draws the builder’s buttons in the order of the blocks, with t
     assert.equal(buttons[0].getAttribute('aria-label'), 'Chèn khối vào đây');
     assert.equal(buttons[5].textContent, 'Thêm khối vào cuối trang');
     assert.equal(layer().style.getPropertyValue('--pbx-b'), '2px');
-    // the shared block's button covers its two elements together (100px each, from 100px)
-    assert.equal(buttons[3].style.top, '100px');
-    assert.equal(buttons[3].style.height, '200px');
-    assert.equal(buttons[5].style.top, '400px', 'the end goes after the last block');
+    // the shared block's button covers the strip of its name (36px) and its two elements together (100px each)
+    assert.equal(buttons[3].style.top, '136px');
+    assert.equal(buttons[3].style.height, '236px');
+    assert.equal(buttons[5].style.top, '472px', 'the end goes after the last block');
 
     tell({ type: 'init', names: ['<img src=x onerror=alert(1)>'], say: SAY });
     assert.equal(layer().querySelector('img'), null, 'a name is text, never markup');
@@ -449,7 +664,7 @@ test('a block’s button chooses it, saying whether the keyboard pressed it; an 
     tell({ type: 'select', i: 1 });
     assert.equal(layer().querySelector('.pbx-pick[data-i="1"]').getAttribute('aria-pressed'), 'true');
     // where the chosen block is seen goes back (its toolbar sits at its top right), once per change
-    assert.deepEqual(sentOf('rects').at(-1).rects, [[0, 100, 1000, 100]]);
+    assert.deepEqual(sentOf('rects').at(-1).rects, [[0, 136, 1000, 136]], 'its name included');
     const many = sentOf('rects').length;
     tell({ type: 'select', i: 1 });
     assert.equal(sentOf('rects').length, many + 1, 'the editor asked: it is answered, the same box too');
@@ -525,7 +740,7 @@ test('ranks by the whole search in the name, then words starting a word, then wo
 });
 
 test('closes the dialog when the editor inserted the template, keeps it open with the reason when not', async () => {
-    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed' } };
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', call_lost: 'LOST', call_error: 'ERROR', err_403: 'E403', err_404: 'E404', err_419: 'E419' } };
     const part = tplPick(cfg);
     part.$watch = () => {};
     part.$wire = { applyPageTemplate: async () => ({ at: 3 }) };
@@ -540,10 +755,185 @@ test('closes the dialog when the editor inserted the template, keeps it open wit
     assert.equal(part.error, 'Ảnh trong Thùng rác');
     assert.equal(part.live(), 'Ảnh trong Thùng rác');
 
-    part.$wire = { applyPageTemplate: async () => { throw new Error('offline'); } };
+    // a call that did not come back says why in the builder's own words, never the box's title again
+    for (const [err, said] of [[new Error('offline'), 'LOST'], [{ status: 0 }, 'LOST'], [{ status: 500 }, 'ERROR'], [{ status: 403 }, 'E403'], [{ status: 404 }, 'E404'], [{ status: 419 }, 'E419'], [undefined, 'LOST']]) {
+        part.$wire = { applyPageTemplate: async () => { throw err; } };
+        await part.apply(keyOf('Nha khoa'));
+        assert.equal(part.error, said);
+        assert.equal(part.live(), said);
+        assert.equal(part.busy, null);
+        assert.equal(part.tp, true);
+    }
+    // answered with nothing it can read
+    part.$wire = { applyPageTemplate: async () => null };
     await part.apply(keyOf('Nha khoa'));
-    assert.equal(part.error, 'failed');
+    assert.equal(part.error, 'ERROR');
+});
+
+test('a template refused because the website stopped being open says nothing in the dialog: the frame’s box does', async (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    const part = tplPick({ rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', call_lost: 'LOST', call_error: 'ERROR', err_403: 'E403' } });
+    part.$watch = () => {};
+    part.open();
+    for (const [body, said] of [['<h1>closed</h1>', ''], ['<h1>no right</h1>', 'E403']]) {
+        part.$wire = { applyPageTemplate: async () => { throw { status: 403, body }; } };
+        await part.apply(keyOf('Nha khoa'));
+        assert.equal(part.error, said);
+        assert.equal(part.busy, null);
+        assert.equal(part.tp, true);
+    }
+});
+
+test('a block or a paste refused because the website stopped being open is not blamed on the connection', async (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const [body, said] of [['<h1>closed</h1>', ''], ['<h1>no right</h1>', 'failed']]) {
+        const refuse = async () => { throw { status: 403, body }; };
+        const part = insPick({ say: { full: 'full', failed: 'failed', going: 'going' } });
+        part.$wire = { addBlock: refuse, insertBlockPreset: refuse };
+        part.open({ at: 1 });
+        await part.empty('hero');
+        assert.equal(part.error, said);
+        await part.preset('preset:hero-sales');
+        assert.equal(part.error, said);
+        assert.equal(part.ip, true);
+        assert.equal(part.busy, null);
+
+        const code = codePart({ checkPageCode: refuse });
+        code.paste = 'a';
+        code.typedPaste();
+        t.mock.timers.tick(CODE_WAIT);
+        await new Promise((go) => setImmediate(go));
+        assert.equal(code.checking, false);
+        assert.equal(code.report === null, said === '');
+        assert.equal(code.canApply(), false);
+    }
+});
+
+test('names the words for a call that did not come back by its status', () => {
+    assert.deepEqual([null, undefined, 'x', {}, { status: 0 }, { status: '500' }, { status: 403 }, { status: 404 }, { status: 419 }, { status: 422 }, { status: 500 }].map(lostKey),
+        ['call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'err_403', 'err_404', 'err_419', 'call_error', 'call_error']);
+});
+
+test('fills a sentence in one pass, a name holding a placeholder staying as written', () => {
+    assert.equal(fill('Áp mẫu “:name” cho trang :page?', { name: 'Spa :n', page: 'Giới thiệu' }), 'Áp mẫu “Spa :n” cho trang Giới thiệu?');
+    assert.equal(fill('Trang đang có :n khối, mẫu có :m khối; :n khối cũ', { n: 4, m: 9 }), 'Trang đang có 4 khối, mẫu có 9 khối; 4 khối cũ');
+    assert.equal(fill(':max khối', { n: 1 }), ':max khối');
+    assert.deepEqual(askFor('template:spa', { n: 2, m: 7, name: 'Spa', page: 'Trang chủ', v: 4 }, { ask_title: ':name → :page', ask_text: ':n / :m', ask_text_some: ':n / các', ask_replace: 'Thay :n' }),
+        { key: 'template:spa', v: 4, n: 2, title: 'Spa → Trang chủ', text: '2 / 7', ok: 'Thay 2', danger: true });
+});
+
+test('says «các khối» when the template\'s count is not known, never «0 khối»', () => {
+    const say = { ask_title: ':name', ask_text: 'đặt :m khối của mẫu', ask_text_some: 'đặt các khối của mẫu', ask_replace: 'Thay :n' };
+    for (const m of [0, undefined, null, -1, 1.5, '3']) {
+        const q = askFor('k', { n: 2, m, name: 'x', page: 'y', v: 1 }, say);
+        assert.equal(q.text, 'đặt các khối của mẫu', `m = ${m}`);
+    }
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).text, 'đặt 3 khối của mẫu');
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).v, null, 'no version given: none kept');
+
+    // a page that could not be brought back: the sentence without «Hoàn tác», the editor's reason
+    const words = { ...say, ask_text_big: 'không hoàn tác được :m' };
+    const stays = askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1, why: 'lớn quá', both: true }, words);
+    assert.deepEqual([stays.why, stays.both, stays.text], ['lớn quá', true, 'không hoàn tác được 3']);
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1, why: 'lớn quá' }, words).both, false);
+    assert.equal('why' in askFor('k', { n: 2, m: 3, name: 'x', page: 'y', v: 1 }, say), false);
+});
+
+test('sends no answer the question has turned off: never «Thay toàn bộ», «Thêm vào cuối trang» only when it can go', () => {
+    const part = tplPick({ rows: libRows(), say: {} });
+    const sent = [];
+    part.apply = (key, mode, v) => sent.push([key, mode, v]);
+    part.ask = { key: 'k', v: 1, why: 'lớn quá', both: true };
+    part.choose('replace');
+    part.choose('append');
+    assert.deepEqual(sent, []);
+    part.ask = { key: 'k', v: 1, why: 'có khối lạ', both: false };
+    part.choose('replace');
+    part.choose('append');
+    assert.deepEqual(sent, [['k', 'append', 1]]);
+});
+
+// A page that has blocks: the editor answers with the question; it takes the dialog's place, once the
+// dialog is closed; «Huỷ» sends nothing, each answer sends the template again with its mode.
+test('asks on a page that has blocks: Huỷ sends nothing, each answer sends its mode, a refusal stays in the question', async (t) => {
+    const heard = [];
+    globalThis.window = new EventTarget();
+    window.addEventListener('bs-ins-done', (e) => heard.push(e.detail.at));
+    t.after(() => delete globalThis.window);
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', call_lost: 'LOST', ask_title: 'Áp “:name” cho trang :page?', ask_text: 'Có :n khối, mẫu :m khối', ask_text_some: 'Có :n khối, các khối', ask_replace: 'Thay toàn bộ :n khối', ask_stale: 'Trang vừa thay đổi, nay có :n khối.' } };
+    const part = tplPick(cfg);
+    part.$watch = () => {};
+    const order = [];
+    part.$nextTick = async () => order.push(['tick', part.tp, part.ask]);
+    const calls = [];
+    let answer = { ask: { n: 3, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 7 } };
+    part.$wire = { applyPageTemplate: async (k, mode, v) => (calls.push([k, mode, v]), answer) };
+    const key = keyOf('Nha khoa');
+
+    part.open();
+    await part.apply(key);
+    assert.deepEqual(calls, [[key, null, null]]);
+    assert.equal(part.tp, false);
+    assert.deepEqual(order, [['tick', false, null]], 'the dialog closes first, the question comes after');
+    assert.deepEqual(part.ask, { key, v: 7, n: 3, title: 'Áp “Nha khoa” cho trang Dịch vụ?', text: 'Có 3 khối, mẫu 9 khối', ok: 'Thay toàn bộ 3 khối', danger: true, stale: '' });
+
+    part.cancelAsk();
+    assert.equal(part.ask, null);
+    assert.equal(calls.length, 1, '«Huỷ» sends nothing');
+    assert.equal(await part.choose('replace'), undefined, 'no question, no answer');
+    assert.equal(calls.length, 1);
+
+    part.open();
+    await part.apply(key);
+    answer = { at: 0 };
+    await part.choose('replace');
+    assert.deepEqual(calls.at(-1), [key, 'replace', 7], 'the answer names the version it was asked on');
+    assert.equal(part.ask, null);
+    assert.equal(part.tp, false);
+    assert.deepEqual(heard, [null], 'the builder hears that every block was replaced');
+
+    answer = { ask: { n: 1, m: 2, name: 'x', page: 'y', v: 2 } };
+    part.open();
+    await part.apply(key);
+    answer = { error: 'Trang chứa tối đa 256 KB' };
+    await part.choose('append');
+    assert.deepEqual(calls.at(-1), [key, 'append', 2]);
+    assert.notEqual(part.ask, null, 'a refusal stays in the question');
+    assert.equal(part.error, 'Trang chứa tối đa 256 KB');
+    assert.deepEqual(heard, [null], 'nothing heard for a refusal');
+
+    // an answer while the first is on its way: one call; «Huỷ» waits for it
+    let release;
+    part.$wire.applyPageTemplate = (k, mode, v) => (calls.push([k, mode, v]), new Promise((go) => { release = go; }));
+    const n = calls.length;
+    const first = part.choose('append');
+    part.choose('replace');
+    part.cancelAsk();
+    assert.equal(calls.length, n + 1);
+    assert.notEqual(part.ask, null);
+    release({ at: 1 });
+    await first;
+    assert.equal(part.ask, null);
     assert.equal(part.busy, null);
+    assert.deepEqual(heard, [null, null], 'after blocks added at the end no block is chosen either');
+
+    // the page changed since the question: the editor asks again; the question shows the blocks it has
+    // now, says the page changed, and the next answer names the new version
+    const sent = [];
+    part.$wire.applyPageTemplate = async (k, mode, v) => (sent.push([k, mode, v]), { ask: { n: 6, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 9 } });
+    part.ask = askFor(key, { n: 3, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 7 }, cfg.say);
+    await part.choose('replace');
+    assert.deepEqual(sent, [[key, 'replace', 7]]);
+    assert.deepEqual(part.ask, { key, v: 9, n: 6, title: 'Áp “Nha khoa” cho trang Dịch vụ?', text: 'Có 6 khối, mẫu 9 khối', ok: 'Thay toàn bộ 6 khối', danger: true, stale: 'Trang vừa thay đổi, nay có 6 khối.' });
+    assert.equal(part.error, part.ask.stale, 'said on its own, not as a failure');
+    assert.equal(part.busy, null);
+    part.$wire.applyPageTemplate = async (k, mode, v) => (sent.push([k, mode, v]), { at: 0 });
+    await part.choose('replace');
+    assert.deepEqual(sent.at(-1), [key, 'replace', 9]);
+    assert.equal(part.ask, null);
 });
 
 // «Chọn khối để chèn» (builder/insert): everything goes in at the place it was opened for; the builder
@@ -639,11 +1029,11 @@ test('the insert pill says «Chèn khối», its tip where; the box sent is the 
 
     const boxes = () => sent.filter((s) => s.m.type === 'rects').map((s) => s.m.rects);
     tell({ type: 'select', i: 1 });
-    // scrolled 150px down: the top half of block 1 (100–200) is above the page's view
+    // scrolled 150px down: the top of block 1 (136–272, its name included) is above the page's view
     Object.defineProperty(w, 'scrollY', { value: 150, configurable: true });
     w.dispatchEvent(new w.Event('scroll'));
     await new Promise((done) => w.requestAnimationFrame(() => done()));
-    assert.deepEqual(boxes().at(-1), [[0, 0, 1000, 50]]);
+    assert.deepEqual(boxes().at(-1), [[0, 0, 1000, 122]]);
     // scrolled past it: no box, the toolbar goes with the block
     Object.defineProperty(w, 'scrollY', { value: 400, configurable: true });
     w.dispatchEvent(new w.Event('scroll'));
@@ -738,7 +1128,7 @@ test('a new page says no box until it is told the chosen block; a box is cut to 
     Object.defineProperty(w, 'scrollX', { value: 300, configurable: true });
     tell({ type: 'select', i: 2 });
     // block 2 is 1000 wide from x 0; the page is scrolled 300 sideways: only what is in view
-    assert.deepEqual(boxes().at(-1), [[0, 200, Math.min(700, w.innerWidth), 100]]);
+    assert.deepEqual(boxes().at(-1), [[0, 272, Math.min(700, w.innerWidth), 136]]);
 });
 
 test('the block toolbar: at the block, held inside the frame, kept while it has the focus', (t) => {
@@ -752,10 +1142,21 @@ test('the block toolbar: at the block, held inside the frame, kept while it has 
     b.scale = 1;
     b.box = [0, 100, 390, 230];
     assert.deepEqual(b.barAt(), { top: '126px', right: '6px' }, '6px inside the block\'s top right');
+    b.pill = [240, 120];
+    assert.deepEqual(b.barAt(), { top: '140px', right: '6px' }, 'below «Chèn khối», which it would cover (its left edge is at 214 of the page)');
+    b.pill = [214, 120];
+    assert.deepEqual(b.barAt(), { top: '126px', right: '6px' }, 'beside it: in the corner');
+    b.pill = null;
     b.box = [0, 690, 390, 10];
     assert.deepEqual(b.barAt(), { top: '664px', right: '6px' }, 'held at the frame\'s bottom, never under it');
     b.box = [0, 100, 120, 200];
     assert.deepEqual(b.barAt(), { top: '126px', right: '214px' }, 'a narrow block at the left: held at the frame\'s left');
+    b.box = [0, 100, 390, 230];
+    b.foot = 36;
+    assert.deepEqual(b.barAt(), { top: '258px', right: '6px' }, 'a block lying over the one above: at its bottom right, above the strip of its name');
+    b.foot = 0;
+    b.box = [0, 100, 120, 200];
+
     b.scale = 0.5;
     assert.deepEqual(b.barAt(), {}, 'drawn smaller: over the frame\'s top right (its own place)');
 
@@ -943,6 +1344,53 @@ function undoRig(t) {
 
     return { b, calls, land };
 }
+
+test('a template added at the end leaves no block chosen, and «Hoàn tác» brings back the choice', async (t) => {
+    const { b, land } = undoRig(t);
+    b.open = true;
+    b.sel = 1;
+    b.hist.now.sel = 1;
+    b.committing = () => {};
+    land(() => {
+        b.$wire.blocks = [...b.$wire.blocks, { type: 'faq', props: {} }];
+    });
+    b.placed({ detail: { at: null }, preventDefault: () => {} });
+    assert.equal(b.sel, null);
+    assert.equal(b.count, 3);
+
+    assert.equal(await b.step(-1), true);
+    assert.equal(b.$wire.blocks.length, 2);
+    assert.equal(b.sel, 1);
+});
+
+test('a template in place of every block is a step of its own, leaves none chosen, and «Hoàn tác» brings back the layout with its choice', async (t) => {
+    const { b, land } = undoRig(t);
+    const first = JSON.stringify(b.$wire.blocks);
+    b.open = true;
+    b.sel = 1;
+    b.hist.now.sel = 1; // what the watcher of the choice keeps
+    b.committing = () => {}; // the dialog tells the builder before the landed update is read
+    land(() => {
+        b.$wire.blocks = [{ type: 'process', props: {} }, { type: 'faq', props: {} }, { type: 'form', props: {} }];
+    });
+    let kept = true;
+    b.placed({ detail: { at: null }, preventDefault: () => (kept = false) });
+    assert.equal(kept, false);
+    assert.equal(b.sel, null, 'the block chosen before is gone');
+    assert.equal(b.refocus, null);
+    assert.equal(b.count, 3);
+    assert.equal(b.hist.past.length, 1);
+    assert.equal(b.hist.past[0].sel, 1, 'the step before keeps its own choice');
+
+    b.placed({ detail: { at: 2 }, preventDefault: () => {} });
+    assert.equal(b.sel, 2, 'a block put at a place is chosen');
+    b.placed({ detail: {}, preventDefault: () => {} });
+    assert.equal(b.sel, 2, 'no place named: nothing changes');
+
+    assert.equal(await b.step(-1), true);
+    assert.equal(JSON.stringify(b.$wire.blocks), first);
+    assert.equal(b.sel, 1);
+});
 
 test('a delete asks nothing, says «Đã xóa khối “…”» with «Hoàn tác», and that puts the block back', async (t) => {
     const { b, calls } = undoRig(t);
@@ -1293,7 +1741,7 @@ test('the chosen block is shown once, by the first page that holds it, after «S
     await b.start(null, false, { sel: 4 });
     assert.equal(b.sel, 4);
     ready(3); // an older page, without block 4 yet
-    assert.deepEqual(selects().at(-1), { i: 4, show: false, type: 'select', nonce: 'b'.repeat(32) });
+    assert.deepEqual(selects().at(-1), { i: 4, show: false, over: 0, type: 'select', nonce: 'b'.repeat(32) });
     ready(5);
     assert.equal(selects().at(-1).show, true, 'scrolled to');
     ready(5);
@@ -1370,10 +1818,57 @@ test('the focus a block going in left for the next page is not taken back once t
     assert.equal(focuses().length, 1);
 });
 
+test('«Ẩn / hiện với khách» sends the state wanted once, keeps the block chosen and the focus on its button', async (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    const barHide = el('barHide');
+    b.$refs.bar = { querySelector: (s) => (s === '[data-pb-bar-hide]' ? barHide : null), contains: () => false };
+    b.$refs.hid = { dataset: { pbHiddenAt: '[1]', pbSharedAt: '[1,2]', pbSay: 'Đã ẩn' } };
+    b.$refs.live.dataset.pbNames = '["A","B","C","D"]';
+    b.readNames();
+    assert.deepEqual([0, 1, 2].map((i) => b.isHidden(i)), [false, true, false]);
+    assert.deepEqual([0, 1, 2, null].map((i) => b.canHide(i)), [true, true, false, false], 'not for a shared block’s place, unless it is hidden');
+
+    const calls = [];
+    let answer;
+    b.sel = 0;
+    b.$wire = { hideBlock: (i, off) => { calls.push([i, off]); doc.activeElement = doc.body; return new Promise((r) => { answer = r; }); } };
+    doc.activeElement = barHide;
+    const first = b.hide(0, true, true);
+    const second = b.hide(0, true, true);
+    await second;
+    while (!answer) {
+        await Promise.resolve();
+    }
+    answer();
+    await first;
+    assert.deepEqual(calls, [[0, true]], 'a second press while the first is out does nothing');
+    assert.equal(b.sel, 0);
+    assert.equal(b.busy, false);
+    assert.equal(doc.activeElement, barHide);
+
+    await b.hide(null, true);
+    assert.equal(calls.length, 1, 'no block chosen: nothing');
+
+    // a broken list from the server hides nothing
+    b.$refs.hid = { dataset: { pbHiddenAt: '{"a":1' } };
+    b.readNames();
+    assert.equal(b.isHidden(1), false);
+});
+
+test('a call that fails while hiding a block is said, and the builder goes on', async (t) => {
+    const { b } = liveBuilder(t);
+    const said = [];
+    b.lost = (err) => said.push(err.status);
+    b.$wire = { hideBlock: async () => { throw Object.assign(new Error('x'), { status: 419 }); } };
+    await b.hide(0, true);
+    assert.deepEqual(said, [419]);
+    assert.equal(b.busy, false);
+});
+
 test('«Nhân bản» gives the focus back to the button pressed, which was disabled while the copy was made', async (t) => {
     const { b, doc, el } = liveBuilder(t);
     const barDup = el('barDup');
-    const railDup = el('railDup');
+    const railDup = el('railDup', { closest: (q) => (q === '.pb-row' ? {} : null) });
     b.$refs.bar = { querySelector: (s) => (s === '[data-pb-bar-dup]' ? barDup : null), contains: () => false };
     b.$root = { querySelector: (s) => (s === '[data-pb-dup="1"]' ? railDup : null) };
     b.$refs.live.dataset.pbCount = '4';
@@ -1382,10 +1877,6 @@ test('«Nhân bản» gives the focus back to the button pressed, which was disa
     await b.dup(1, true);
     assert.equal(doc.activeElement, barDup);
     assert.equal(b.sel, 2);
-
-    doc.activeElement = railDup;
-    await b.dup(1);
-    assert.equal(doc.activeElement, railDup);
 
     // refused (the page is full): the focus comes back all the same
     b.$wire = { duplicateBlock: async () => { doc.activeElement = doc.body; return null; } };
@@ -1637,6 +2128,7 @@ test('a step or a delete whose call did not come back says so in plain words; a 
     // refused because the page changed meanwhile (another change landed first): a redo says it could not
     // be redone, an undo that it could not be undone
     b.$wire.restoreLayout = async () => {
+        b.$wire.blocks = [...b.$wire.blocks, { type: 'faq', props: {} }];
         b.$wire.layoutVersion++;
 
         return null;
@@ -2059,4 +2551,1367 @@ test('a member\'s own toggle is kept until the next click on the page; a click w
     assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
     assert.equal((await markHint(panel, 1, { text: 'Gia công cơ khí chính xác', img: '' }))?.textContent.trim(), 'Tiêu đề');
     assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
+});
+
+// «Soạn thảo»: the builder's side of the writing areas (proseAreas itself needs Jodit and a browser)
+function proseRig(t) {
+    globalThis.window = { location: { origin: ORIGIN } };
+    globalThis.document = { activeElement: null, dispatchEvent: () => {} };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const log = [];
+    const pv = {
+        sync: () => log.push('sync'),
+        flush: () => log.push('flush'),
+        destroy: () => log.push('destroy'),
+        focus: (i) => log.push(['focus', i]),
+    };
+    b.$nextTick = (f) => f();
+    b.$refs = { prose: {}, h1fo: { focus: () => log.push('h1fo') } };
+    b.$root = { querySelector: () => null };
+    b.$wire = { $commit: async () => log.push('commit') };
+    b.liveCount = () => 3;
+    b.fitFrame = () => {};
+    b.load = () => log.push('load');
+    b.pvWait = Promise.resolve(pv);
+    b.closeDrawer = () => {};
+
+    return { b, log, pv };
+}
+
+test('«Soạn thảo» opens on the writing areas with the caret in the block asked, and closes sending what was written first', async (t) => {
+    const { b, log, pv } = proseRig(t);
+    await b.openProse(1);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(b.writing, true);
+    assert.equal(b.pv, pv);
+    assert.deepEqual(log.filter((x) => Array.isArray(x)), [['focus', 1]]);
+
+    log.length = 0;
+    await b.pvSync();
+    assert.deepEqual(log, ['sync'], 'a second sync follows the cards the editor drew');
+
+    log.length = 0;
+    await b.closeProse(2);
+    assert.equal(b.writing, false);
+    assert.equal(b.pv, null);
+    assert.ok(log.indexOf('flush') < log.indexOf('destroy'), 'the areas are flushed before they go');
+    assert.equal(b.sel, 2);
+    assert.equal(b.showNext, true);
+});
+
+test('«Soạn thảo» is not opened twice, and a close with nothing open does nothing', async (t) => {
+    const { b, log } = proseRig(t);
+    await b.openProse(0);
+    const was = b.pv;
+    await b.openProse(0);
+    assert.equal(b.pv, was);
+    b.writing = false;
+    log.length = 0;
+    await b.closeProse();
+    assert.deepEqual(log, []);
+});
+
+test('leaving the builder while «Soạn thảo» is open flushes and destroys the writing areas', async (t) => {
+    const { b, log } = proseRig(t);
+    await b.openProse(0);
+    log.length = 0;
+    globalThis.window.removeEventListener = () => {};
+    globalThis.document.documentElement = { classList: { remove: () => {} } };
+    const asks = [];
+    b.pace = { stop: () => log.push('stop'), ask: (ms) => asks.push(ms) };
+    // the last flush fires the field's input, as a writing area with unsent text does
+    b.pv.flush = () => {
+        log.push('flush');
+        b.typed({ target: { closest: () => null } });
+    };
+    b.open = true;
+    b.destroy();
+    assert.deepEqual(log, ['flush', 'destroy', 'stop']);
+    assert.equal(b.open, false);
+    assert.deepEqual(asks, []);
+    assert.equal(b.writing, false);
+    assert.equal(b.pv, null);
+});
+
+test('a writing area that finished loading after «Soạn thảo» closed is destroyed, not kept', async (t) => {
+    const { b, log } = proseRig(t);
+    b.writing = true;
+    const p = b.pvSync();
+    b.writing = false;
+    await p;
+    assert.equal(b.pv ?? null, null);
+    assert.deepEqual(log, ['destroy']);
+});
+
+test('typing in a writing area of «Soạn thảo» sends nothing and marks nothing; elsewhere it does', (t) => {
+    const { b } = proseRig(t);
+    const asks = [];
+    b.pace = { ask: (ms) => asks.push(ms) };
+    b.open = true;
+    b.writing = true;
+    const inArea = { target: { closest: (s) => (s === '[data-pv-area]' ? {} : null) } };
+    b.dirty = false;
+    b.typed(inArea);
+    assert.equal(b.dirty, false);
+    assert.deepEqual(asks, []);
+
+    const field = { target: { closest: () => null } };
+    b.typed(field);
+    assert.equal(b.dirty, true);
+    assert.deepEqual(asks, [], 'while writing no preview call follows');
+    b.writing = false;
+    b.typed(field);
+    assert.equal(asks.length, 1);
+});
+
+test('a page that cannot be shown says so, and leaves «Mã trang» closed', (t) => {
+    const { b } = liveBuilder(t);
+    b.say = (key) => key;
+    b.startOff = () => {};
+    assert.equal(b.code, false);
+    b.failed(422, 0);
+    assert.deepEqual([b.state, b.code, b.errText()], ['error', false, 'err_422']);
+    b.openCode();
+    assert.deepEqual([b.code, b.errText()], [true, 'err_422'], 'the drawer opened by hand keeps the message');
+    b.failed(0, 0);
+    assert.deepEqual([b.code, b.errText()], [true, 'err_time'], 'a later error does not close it');
+});
+
+test('no script gives an object the same name twice: the last one would win silently', () => {
+    const dir = new URL('../../resources/js/', import.meta.url);
+    let read = 0;
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.js'))) {
+        for (const [, body] of readFileSync(new URL(file, dir), 'utf8').matchAll(/\n    return \{\n([\s\S]*?)\n    \};/g)) {
+            const names = [...body.matchAll(/^        (?:async )?((?:[gs]et )?[\w$]+)(?:,$|: |\()/gm)].map((m) => m[1]);
+            read += names.length;
+            assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), [], file);
+        }
+    }
+    assert.ok(read > 500, `names read: ${read}`);
+});
+
+test('a key pressed while a letter is being composed is the keyboard\'s, not the builder\'s', (t) => {
+    const dom = new JSDOM('<!doctype html><body><div id="ov"><div id="area" contenteditable="true" tabindex="0"></div><button id="last"></button></div></body>');
+    const d = dom.window.document;
+    globalThis.Element = dom.window.Element;
+    globalThis.document = d;
+    t.after(() => {
+        delete globalThis.Element;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.open = true;
+    b.writing = true;
+    b.$refs = { ov: d.getElementById('ov') };
+    b.stops = () => [d.getElementById('area'), d.getElementById('last')];
+    const did = [];
+    b.escape = () => did.push('escape');
+    d.addEventListener('keydown', (e) => b.key(e));
+    d.getElementById('last').focus();
+    const press = (key, init = {}) => {
+        const e = new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+        d.getElementById('area').dispatchEvent(e);
+
+        return e.defaultPrevented;
+    };
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+        assert.equal(press('Escape', init), false);
+        assert.equal(press('Tab', init), false);
+    }
+    assert.deepEqual(did, []);
+    assert.equal(press('Escape'), true);
+    assert.deepEqual(did, ['escape']);
+});
+
+test('Escape in «Soạn thảo» steps back to the page', async (t) => {
+    const { b, log } = proseRig(t);
+    await b.openProse(0);
+    b.code = false;
+    b.menu = false;
+    b.drawer = null;
+    b.escape();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(b.writing, false);
+    assert.ok(log.includes('flush'));
+});
+
+test('«Soạn thảo» keeps the writing engine it waited for, even read back through a wrapper as Alpine does', async (t) => {
+    const { b, log, pv } = proseRig(t);
+    let kept = null;
+    Object.defineProperty(b, 'pv', {
+        configurable: true,
+        get: () => (kept ? new Proxy(kept, {}) : null),
+        set: (v) => {
+            kept = v;
+        },
+    });
+    b.writing = true;
+    await Promise.all([b.pvSync(), b.pvSync()]);
+    assert.equal(kept, pv);
+    assert.ok(!log.includes('destroy'));
+});
+
+test('the bar\'s «Soạn thảo» opens the writing areas with no block in context and the focus left on it; «Trình dựng» closes', async (t) => {
+    const { b, log } = proseRig(t);
+    globalThis.window.getComputedStyle = () => ({ visibility: 'visible' });
+    const btn = (name) => ({ getClientRects: () => [1], closest: () => null, focus: () => log.push(name) });
+    const prose = btn('prose-tab');
+    const layout = btn('builder-tab');
+
+    await b.mode(false, layout);
+    assert.equal(b.writing, false, '«Trình dựng» while the layout shows does nothing');
+
+    await b.mode(true, prose);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(b.writing, true);
+    assert.equal(b.pvCtx, false, 'no block in context: «Quay lại bố cục» stays hidden, the pair shows');
+    assert.deepEqual(log.filter((x) => Array.isArray(x)), [], 'no writing area takes the caret');
+
+    log.length = 0;
+    await b.mode(false, layout);
+    assert.equal(b.writing, false);
+    assert.equal(log.at(-1), 'builder-tab', 'the focus stays on the button pressed');
+});
+
+test('«Soạn thảo» opened from a block is in that block\'s context until it closes; from the bar a layout card focuses its block', async (t) => {
+    const { b, log } = proseRig(t);
+    globalThis.window.getComputedStyle = () => ({ visibility: 'visible' });
+    const el = (name) => ({ getClientRects: () => [1], closest: () => null, focus: () => log.push(name) });
+
+    await b.openProse(1, el('panel'));
+    assert.equal(b.pvCtx, true);
+    await b.closeProse();
+    assert.equal(b.pvCtx, false);
+    assert.equal(log.at(-1), 'panel', 'back on «Mở khung lớn»');
+
+    b.$root = { querySelector: (q) => (q === '[data-pb-pick="2"]' ? el('pick-2') : null) };
+    await b.mode(true, el('prose-tab'));
+    log.length = 0;
+    await b.closeProse(2);
+    assert.equal(b.sel, 2);
+    assert.equal(log.at(-1), 'pick-2');
+
+    // «Về Trình dựng» on the card of a block's text: that block, the caret in the same text in the panel
+    b.textFocus = (i) => log.push(`text-${i}`);
+    await b.openProse(1, el('panel'));
+    log.length = 0;
+    await b.closeProse(1, true);
+    assert.equal(b.sel, 1);
+    assert.equal(log.at(-1), 'text-1');
+    assert.equal(log.includes('panel'), false);
+});
+
+
+test('a slide shown with the page\'s arrows or dots is believed only as a block and a place in its list', () => {
+    const ok = { type: 'slide', nonce: 'a'.repeat(32), i: 2, n: 4 };
+    assert.deepEqual(trusted(msg(ok), ctx), ok);
+    assert.equal(trusted(msg({ ...ok, i: 3 }), ctx), null, 'no such block');
+    assert.equal(trusted(msg({ ...ok, n: -1 }), ctx), null);
+    assert.equal(trusted(msg({ ...ok, n: 1.5 }), ctx), null);
+    assert.equal(trusted(msg({ ...ok, n: 100 }), ctx), null);
+    assert.equal(trusted(msg(ok, { source: loadingWin }), ctx), null, 'the frame still loading');
+});
+
+test('a card of the right panel names its block, list and place', () => {
+    assert.deepEqual(itemOf('3.slides.1'), { i: 3, list: 'slides', n: 1 });
+    for (const bad of ['', '3.slides', 'x.slides.1', '3.Slides.1', '3.slides.1.cta', null, undefined]) {
+        assert.equal(itemOf(bad), null, String(bad));
+    }
+});
+
+test('a slide chosen on the page marks its own card in «Nội dung»', async () => {
+    const dom = new JSDOM(`<div id="p">${[0, 1].map((n) => `<div class="prop-list__item" data-pb-item="0.slides.${n}"><label>Tiêu đề<input wire:model="blocks.0.props.slides.${n}.heading" value="Ảnh ${n}"></label></div>`).join('')}</div>`, { pretendToBeVisual: true });
+    const w = dom.window;
+    const saved = { requestAnimationFrame: globalThis.requestAnimationFrame, document: globalThis.document, window: globalThis.window };
+    globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+    globalThis.document = w.document;
+    globalThis.window = w;
+    w.HTMLElement.prototype.getClientRects = function () { return [{}]; };
+    w.matchMedia = () => ({ matches: false });
+    w.HTMLElement.prototype.scrollIntoView = function () {};
+    try {
+        const at = await markItem(w.document.getElementById('p'), 0, 'slides', 1);
+        assert.equal(at?.dataset.pbItem, '0.slides.1');
+        assert.ok(at.classList.contains('pb-hit'));
+        assert.equal(w.document.querySelectorAll('.pb-hit').length, 1);
+    } finally {
+        Object.assign(globalThis, saved);
+    }
+});
+
+// A slider of three drawn slides (the second slide of the list is not drawn, as one past the fifth is not) in block 0, with the
+// slider's own dots, which show their slide as sf-slider.js does.
+const SLIDER = `<section class="sf-slider" data-sf-slider data-interval="0" data-pb-i="0"><div class="sf-slider__controls">${[0, 1, 2].map((k) => `<button data-sf-dot="${k}"></button>`).join('')}</div><div class="sf-slider__viewport">${[0, 2, 3].map((n, k) => `<div class="sf-slide${k === 0 ? ' is-active' : ''}" data-pb-slide="${n}"></div>`).join('')}</div></section><section data-pb-i="1"><p>x</p></section>`;
+const SL_SAY = { ...SAY, slPrev: 'Ảnh trước', slNext: 'Ảnh sau', slGo: 'Xem ảnh :n/:total', slOf: 'Ảnh :n/:total', slGroup: 'Chọn ảnh', slTip: 'Ảnh :n/:total — bấm chấm hoặc mũi tên để xem ảnh khác' };
+
+async function sliderBridge(t) {
+    const b = await bridge(t, [0, 1], { html: SLIDER });
+    b.doc.querySelectorAll('[data-sf-dot]').forEach((dot) => dot.addEventListener('click', () => {
+        b.doc.querySelectorAll('.sf-slide').forEach((s, k) => s.classList.toggle('is-active', String(k) === dot.dataset.sfDot));
+    }));
+    b.tell({ type: 'init', names: ['Băng chuyển ảnh', 'Đoạn văn'], say: SL_SAY });
+
+    return { ...b, box: () => b.layer().querySelector('.pbx-sl[data-i="0"]'), active: () => b.doc.querySelector('.sf-slide.is-active').dataset.pbSlide };
+}
+
+test('a slider gets arrows, a named dot per slide and «Ảnh n/N» on the layer, over its block\'s button', async (t) => {
+    const { layer, box } = await sliderBridge(t);
+    const kids = Array.from(layer().children);
+    assert.ok(kids.indexOf(box()) > kids.indexOf(layer().querySelector('.pbx-pick[data-i="0"]')), 'drawn over the block\'s own button');
+    assert.equal(layer().querySelectorAll('.pbx-sl').length, 1, 'only the slider');
+    assert.deepEqual(Array.from(box().querySelectorAll('button'), (b) => b.getAttribute('aria-label')), ['Ảnh trước', 'Ảnh sau', 'Xem ảnh 1/3', 'Xem ảnh 2/3', 'Xem ảnh 3/3']);
+    assert.equal(box().querySelector('.pbx-sl-count').textContent, 'Ảnh 1/3');
+    assert.equal(box().querySelector('.pbx-sl-count').getAttribute('aria-live'), 'polite');
+    assert.equal(box().querySelector('.pbx-sl-dots').getAttribute('aria-label'), 'Chọn ảnh');
+    assert.deepEqual(Array.from(box().querySelectorAll('.pbx-sl-dot'), (d) => d.getAttribute('aria-current')), ['true', 'false', 'false']);
+});
+
+test('the arrows and dots show another slide, wrap round, and say the slide\'s place in the list', async (t) => {
+    const { sent, box, active, w } = await sliderBridge(t);
+    const slides = () => sent.filter((s) => s.m.type === 'slide').map((s) => [s.m.i, s.m.n]);
+    box().querySelector('.pbx-sl-next').click();
+    assert.equal(active(), '2');
+    box().querySelector('.pbx-sl-dot:nth-child(3)').click();
+    assert.equal(active(), '3');
+    assert.equal(box().querySelector('.pbx-sl-count').textContent, 'Ảnh 3/3');
+    box().querySelector('.pbx-sl-next').click();
+    assert.equal(active(), '0', 'past the last comes the first');
+    box().querySelector('.pbx-sl-prev').click();
+    assert.equal(active(), '3', 'before the first comes the last');
+    assert.deepEqual(slides(), [[0, 2], [0, 3], [0, 0], [0, 3]]);
+    assert.equal(sent.filter((s) => s.m.type === 'insert' || s.m.type === 'select').length, 0, 'not a block chosen, nothing inserted');
+    void w;
+});
+
+test('the editor\'s slide is shown, unless the page does not draw it', async (t) => {
+    const { tell, active, sent, box } = await sliderBridge(t);
+    tell({ type: 'slide', i: 0, n: 3 });
+    assert.equal(active(), '3');
+    assert.equal(box().querySelector('.pbx-sl-count').textContent, 'Ảnh 3/3');
+    tell({ type: 'slide', i: 0, n: 1 });
+    assert.equal(active(), '3', 'slide 2 of the list is not drawn');
+    tell({ type: 'slide', i: 1, n: 0 });
+    tell({ type: 'slide', i: 5, n: 0 });
+    assert.equal(active(), '3');
+    assert.equal(sent.filter((s) => s.m.type === 'slide').length, 0, 'the editor is not told back');
+});
+
+// board 27 keeps the slide each slider shows by the block's id (pvSlide[b.id]): a page drawn again after
+// the blocks moved shows it on the same slider, wherever that slider went; a block without an id keeps none
+test('the slide a slider shows follows its block when the blocks move or one is removed', (t) => {
+    globalThis.window = { location: { origin: ORIGIN }, getComputedStyle: () => ({ getPropertyValue: () => '0px', fontSize: '16px' }) };
+    globalThis.document = { documentElement: {}, getElementById: () => null, activeElement: null };
+    globalThis.requestAnimationFrame = (f) => f();
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+        delete globalThis.requestAnimationFrame;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'hero_slider' }, { type: 'text' }, { type: 'hero_slider' }] };
+    const told = [];
+    b.tell = (type, data) => told.push([type, data]);
+    const slides = () => told.filter(([type]) => type === 'slide').map(([, data]) => data);
+    b.count = 3;
+    b.names = ['Băng chuyển ảnh', 'Đoạn văn', 'Băng chuyển ảnh'];
+    b.ids = ['slider-first', 'text-block', 'slider-second'];
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const fromPage = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+
+    fromPage({ type: 'slide', i: 0, n: 2 });
+    fromPage({ type: 'slide', i: 2, n: 1 });
+    assert.deepEqual(b.slideAt, { 'slider-first': 2, 'slider-second': 1 });
+
+    // the first slider moved to the end, the second to the top: each page drawn again shows each its own slide
+    b.ids = [b.ids[2], b.ids[1], b.ids[0]];
+    b.hello();
+    assert.deepEqual(slides(), [{ i: 2, n: 2 }, { i: 0, n: 1 }]);
+
+    // the first slider removed: only the other is told, at its place
+    told.length = 0;
+    b.ids = [b.ids[0], b.ids[1]];
+    b.count = 2;
+    b.hello();
+    assert.deepEqual(slides(), [{ i: 0, n: 1 }]);
+
+    // a block with no id (or a malformed one) keeps no slide, so none is shown on another block later
+    b.ids = [null, 'Bad id'];
+    b.frames.a.print = b.printNow();
+    fromPage({ type: 'slide', i: 0, n: 3 });
+    fromPage({ type: 'slide', i: 1, n: 3 });
+    assert.equal(Object.values(b.slideAt).includes(3), false);
+    told.length = 0;
+    b.hello();
+    assert.deepEqual(slides(), []);
+});
+
+test('a slide chosen on the page opens the group of «Nội dung» that holds its card', async () => {
+    const card = (n) => `<div class="prop-list__item" data-pb-item="0.slides.${n}"><label>Tiêu đề<input wire:model="blocks.0.props.slides.${n}.heading" value="Ảnh ${n}"></label></div>`;
+    const dom = new JSDOM(`<div id="p"><div data-pb-groups="0"><div data-pb-grp="btn"><label>Nút<input wire:model="blocks.0.props.autoplay" value="0"></label></div><div data-pb-grp="list">${card(0)}${card(1)}</div></div></div>`, { pretendToBeVisual: true });
+    const w = dom.window;
+    const saved = { requestAnimationFrame: globalThis.requestAnimationFrame, document: globalThis.document, window: globalThis.window };
+    globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+    globalThis.document = w.document;
+    globalThis.window = w;
+    w.HTMLElement.prototype.getClientRects = function () { return [{}]; };
+    w.matchMedia = () => ({ matches: false });
+    w.HTMLElement.prototype.scrollIntoView = function () {};
+    const opened = [];
+    w.document.querySelector('[data-pb-groups]').addEventListener('pb-grp', (e) => opened.push(e.detail));
+    try {
+        const at = await markItem(w.document.getElementById('p'), 0, 'slides', 1);
+        assert.equal(at?.dataset.pbItem, '0.slides.1');
+        assert.deepEqual(opened, ['list']);
+    } finally {
+        Object.assign(globalThis, saved);
+    }
+});
+
+test('the dots of a slider say which slide shows and how to see another (board 27 dotsLabel)', async (t) => {
+    const { box } = await sliderBridge(t);
+    assert.equal(box().querySelector('.pbx-sl-dots').title, 'Ảnh 1/3 — bấm chấm hoặc mũi tên để xem ảnh khác');
+    box().querySelector('.pbx-sl-next').click();
+    assert.equal(box().querySelector('.pbx-sl-dots').title, 'Ảnh 2/3 — bấm chấm hoặc mũi tên để xem ảnh khác');
+});
+
+test('a block dragged to another place takes the chosen block along, or moves it one place to close the gap', () => {
+    // [A B C D E], C chosen
+    assert.equal(followSort(2, 2, 0), 0, 'the chosen block dragged: it stays chosen where it went');
+    assert.equal(followSort(2, 0, 4), 1, 'a block before it goes past it: one place up');
+    assert.equal(followSort(2, 0, 2), 1, 'dropped on its place: one place up');
+    assert.equal(followSort(2, 4, 0), 3, 'a block after it goes before it: one place down');
+    assert.equal(followSort(2, 4, 2), 3);
+    assert.equal(followSort(2, 0, 1), 2, 'two blocks before it swap: it stays');
+    assert.equal(followSort(2, 3, 4), 2, 'two blocks after it swap: it stays');
+    assert.equal(followSort(null, 0, 3), null, 'none chosen: none chosen');
+    assert.equal(followSort(2, 1, 1), 2, 'dropped where it was: nothing moves');
+    assert.equal(followSort(2, '1', 3), 2, 'a place that is not a number changes nothing');
+});
+
+test('a dropped row is one call with the busy guard of the buttons; a drop while a change is out draws the rows again', async (t) => {
+    const { b } = liveBuilder(t);
+    const calls = [];
+    let answer;
+    b.$wire = {
+        layoutVersion: 0,
+        sortBlocks: (from, to) => (calls.push(['sortBlocks', from, to]), new Promise((r) => {
+            answer = () => {
+                b.$wire.layoutVersion++;
+                r();
+            };
+        })),
+        $refresh: async () => calls.push(['$refresh']),
+    };
+    b.sel = 2;
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    // the rows' keys come as text ('0' is a key, where 0 would be none to the sort plugin)
+    const first = b.sorted('0', '3');
+    await tick();
+    assert.equal(b.busy, true);
+    await b.sorted(1, 2);
+    assert.deepEqual(calls, [['sortBlocks', 0, 3], ['$refresh']], 'the second drop is not sent: the rows are drawn again');
+    answer();
+    await first;
+    assert.equal(b.busy, false);
+    assert.equal(b.sel, 1, 'the chosen block moved one place up as the dragged one went past it');
+    await b.sorted(2, 2);
+    assert.equal(calls.length, 2, 'dropped where it was: no call');
+
+    // a drag never starts from a handle while a change is out
+    let stopped = 0;
+    const handle = { closest: (s) => (s === '[x-sort\\:handle]' ? handle : null) };
+    const ev = { target: handle, preventDefault: () => stopped++, stopPropagation: () => stopped++ };
+    b.busy = true;
+    b.held(ev);
+    assert.equal(stopped, 2);
+    b.busy = false;
+    b.held(ev);
+    assert.equal(stopped, 2, 'not busy: the drag starts');
+});
+
+test('«Sao chép khối» and «Dán khối đã sao chép» are one call each, the pasted block chosen and shown', async (t) => {
+    const { b } = liveBuilder(t);
+    const calls = [];
+    b.$wire = {
+        copyBlock: async (i) => calls.push(['copyBlock', i]),
+        pasteBlock: async () => (calls.push(['pasteBlock']), 4),
+    };
+    b.$refs.live.dataset.pbCount = '5';
+    await b.copy(1);
+    await b.copy('1');
+    await b.paste();
+    assert.deepEqual(calls, [['copyBlock', 1], ['pasteBlock']]);
+    assert.equal(b.sel, 4);
+    assert.equal(b.showNext, true);
+    // refused (nothing copied, the page is full): no block chosen in its stead
+    b.$wire.pasteBlock = async () => null;
+    b.sel = 1;
+    await b.paste();
+    assert.equal(b.sel, 1);
+    // busy: nothing sent
+    b.busy = true;
+    await b.paste();
+    await b.copy(0);
+    assert.equal(calls.length, 2);
+});
+
+test('a drop the editor did not take, or whose call was lost, draws the rows again in its order; the focus comes back', async (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    b.say = (key) => key;
+    const ov = el('ov', { contains: (x) => x !== doc.body });
+    b.$refs.ov = ov;
+    const rows = { '[data-pb-pick="2"]': el('row2'), '[data-pb-pick="0"]': el('row0') };
+    b.$root = { querySelector: (q) => rows[q] ?? null };
+    const calls = [];
+    b.$wire = {
+        layoutVersion: 4,
+        // refused: the editor keeps its order (no new version of the layout)
+        sortBlocks: async (from, to) => calls.push(['sortBlocks', from, to]),
+        $refresh: async () => calls.push(['$refresh']),
+    };
+    b.sel = 2;
+    doc.activeElement = doc.body;
+    await b.sorted(0, 1);
+    assert.deepEqual(calls, [['sortBlocks', 0, 1], ['$refresh']], 'refused: the rows are drawn again');
+    assert.equal(b.toast, null, 'refused: nothing is said to have moved');
+    assert.equal(b.sel, 2, 'refused: the chosen block stays where it is');
+    assert.equal(doc.activeElement.name, 'row2', 'the focus the drag dropped goes to the chosen row');
+
+    // the call lost on the way: said in plain words, the rows drawn again
+    b.$wire.sortBlocks = async () => {
+        calls.push(['sortBlocks']);
+        throw { status: 419 };
+    };
+    doc.activeElement = doc.body;
+    await b.sorted(0, 1);
+    assert.deepEqual(calls.slice(2), [['sortBlocks'], ['$refresh']]);
+    assert.equal(b.toast.text, 'err_419');
+    assert.equal(b.busy, false);
+    assert.equal(doc.activeElement.name, 'row2');
+
+    // no connection at all: the redraw fails too, and nothing more is thrown
+    b.$wire.$refresh = async () => {
+        throw new Error('offline');
+    };
+    await b.sorted(0, 1);
+    assert.equal(b.busy, false);
+
+    // taken: no redraw (the answer drew the rows); the chosen block followed, the focus on its row
+    b.$wire = {
+        layoutVersion: 4,
+        sortBlocks: async (from, to) => {
+            calls.push(['sortBlocks', from, to]);
+            b.$wire.layoutVersion++;
+        },
+        $refresh: async () => calls.push(['$refresh']),
+    };
+    calls.length = 0;
+    doc.activeElement = doc.body;
+    await b.sorted(2, 0);
+    assert.deepEqual(calls, [['sortBlocks', 2, 0]]);
+    assert.deepEqual([b.toast.text, b.toast.tone], ['moved', 'success']);
+    assert.equal(b.sel, 0);
+    assert.equal(doc.activeElement.name, 'row0');
+    // the member's focus elsewhere is left there
+    const other = el('other');
+    doc.activeElement = other;
+    await b.sorted(0, 1);
+    assert.equal(doc.activeElement, other);
+});
+
+test('a drop, a paste and a copy record their step before choosing a block: «Hoàn tác» chooses the block chosen before', async (t) => {
+    const { b, land } = undoRig(t);
+    // as on the page: Livewire's end of an update reloads on the next frame, and Alpine's watch of the
+    // chosen block writes it into the step on screen a moment after it changes
+    const frames = [];
+    globalThis.requestAnimationFrame = (f) => frames.push(f);
+    let sel = null;
+    Object.defineProperty(b, 'sel', {
+        configurable: true,
+        get: () => sel,
+        set: (v) => {
+            const was = sel;
+            sel = v;
+            if (v !== was) {
+                queueMicrotask(() => {
+                    if (b.hist) {
+                        b.hist.now.sel = v;
+                    }
+                });
+            }
+        },
+    });
+    const drawn = async () => {
+        await settle();
+        frames.splice(0).forEach((f) => f());
+        await settle();
+    };
+    b.$wire.sortBlocks = async (from, to) => land(() => {
+        const blocks = [...b.$wire.blocks];
+        blocks.splice(to, 0, ...blocks.splice(from, 1));
+        b.$wire.blocks = blocks;
+    });
+    b.$wire.pasteBlock = async () => land(() => {
+        b.$wire.blocks = [...b.$wire.blocks, { type: 'faq', props: {} }];
+
+        return b.$wire.blocks.length - 1;
+    });
+
+    // [cta, hero], hero chosen, dragged to the top
+    b.sel = 1;
+    await drawn();
+    await b.sorted(1, 0);
+    await drawn();
+    assert.equal(b.sel, 0);
+    assert.equal(b.hist.past.at(-1).sel, 1, 'the step before keeps hero chosen where it was');
+    assert.equal(b.hist.now.sel, 0);
+    assert.equal(await b.step(-1), true);
+    await drawn();
+    assert.deepEqual(b.$wire.blocks.map((x) => x.type), ['cta', 'hero']);
+    assert.equal(b.sel, 1, '«Hoàn tác» chooses hero in its old place');
+
+    // a paste: the pasted block chosen, the step before keeps its own choice
+    await b.paste();
+    await drawn();
+    assert.equal(b.sel, 2);
+    assert.equal(b.hist.past.at(-1).sel, 1);
+    assert.equal(b.hist.now.sel, 2);
+
+    // a copy («Nhân bản»): the same
+    b.sel = 0;
+    await drawn();
+    await b.dup(0);
+    await drawn();
+    assert.equal(b.sel, 1);
+    assert.equal(b.hist.past.at(-1).sel, 0);
+});
+
+test('a row picked while a drop is on its way stays the member\'s choice, at its block\'s new place', async (t) => {
+    const { b } = liveBuilder(t);
+    let answer;
+    b.$wire = {
+        layoutVersion: 0,
+        sortBlocks: () => new Promise((r) => {
+            answer = () => {
+                b.$wire.layoutVersion++;
+                r();
+            };
+        }),
+        $refresh: async () => {},
+    };
+    // [A B C D], C chosen; A dragged to the end
+    b.$refs.live.dataset.pbCount = '4';
+    b.sel = 2;
+    const drop = b.sorted(0, 3);
+    await settle();
+    // B picked meanwhile, on its row as drawn before the answer (its place then: 1)
+    b.pick(1);
+    answer();
+    await drop;
+    assert.equal(b.sel, 0, 'B is chosen, at its new place [B C D A]; not C, the block chosen at the drop');
+});
+
+test('a formatted text added from «Thêm Khối» records its step before it is chosen', async (t) => {
+    const { b } = liveBuilder(t);
+    b.say = (key) => key;
+    b.pvSync = async () => {};
+    const seen = [];
+    b.track = () => seen.push(b.sel);
+    b.$wire = { addBlock: async () => (seen.push('added'), 3) };
+    b.sel = 1;
+    await b.addProse();
+    await settle();
+    assert.deepEqual(seen.slice(seen.indexOf('added')), ['added', 1], 'the step before keeps the block chosen then');
+    assert.equal(b.sel, 3);
+});
+
+test('a copy tells the member\'s other tabs, and a tab told so asks the editor what is copied now', async (t) => {
+    const { b } = liveBuilder(t);
+    const sent = [];
+    const calls = [];
+    b._clip = { postMessage: (m) => sent.push(m) };
+    b.$wire = { builderOpen: true, copyBlock: async () => {}, refreshClip: async () => calls.push('refreshClip') };
+    await b.copy(0);
+    assert.deepEqual(sent, [1], 'told, with nothing of the block in it');
+
+    // a copy that never reached the editor tells nobody
+    b.say = (key) => key;
+    b.$wire.copyBlock = async () => {
+        throw { status: 500 };
+    };
+    await b.copy(0);
+    assert.equal(sent.length, 1);
+
+    await b.clipMoved();
+    assert.deepEqual(calls, ['refreshClip']);
+    // the builder is closed: opening it reads what is copied
+    b.$wire.builderOpen = false;
+    await b.clipMoved();
+    assert.equal(calls.length, 1);
+    // no connection: nothing thrown
+    b.$wire = { builderOpen: true, refreshClip: async () => { throw new Error('offline'); } };
+    await b.clipMoved();
+});
+
+test('a key, a click, words typed and anything added on the page in the frame count as the member’s own action', (t) => {
+    let acted = 0;
+    const page = globalThis.document;
+    globalThis.window = { location: { origin: ORIGIN }, bsPersonActed: () => (acted += 1) };
+    globalThis.document = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], removeEventListener: () => {} };
+    t.after(() => {
+        delete globalThis.window;
+        globalThis.document = page;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.count = 2;
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: '' };
+    b.escape = () => {};
+    b.$nextTick = () => {};
+    b.choose = () => {};
+    b.insertAt = () => {};
+    b.addPress = () => {};
+    b.onType = () => {};
+    const say = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+
+    say({ type: 'rects', rects: [] });
+    say({ type: 'scroll', i: 0, off: 0 });
+    assert.equal(acted, 0);
+    say({ type: 'key', key: 'Escape' });
+    say({ type: 'select', i: 0 });
+    say({ type: 'insert', at: 0 });
+    assert.equal(acted, 3);
+    say({ type: 'add', i: 0, path: 'btn' });
+    say({ type: 'text', i: 0, ask: 1, text: 'x', path: '', of: 1, card: false, y: 0 });
+    say({ type: 'typed', ask: 1, text: 'xy' });
+    say({ type: 'done', ask: 1, text: 'xy', back: false });
+    assert.equal(acted, 7);
+});
+
+test('a call refused because the website stopped being open says nothing: the frame’s box does', (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    const b = builder({ preview: '/p', say: { err_403: 'no right' }, lib: {} });
+
+    b.lost({ status: 403, body: '<h1>closed</h1>' });
+    assert.equal(b.toast, null);
+    b.lost({ status: 403, body: '<h1>no right</h1>' });
+    assert.equal(b.toast.text, 'no right');
+});
+
+test('forms refused because the website stopped being open say nothing, and are asked for again once an update lands', async (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    const told = [];
+    const asked = [];
+    let answer = '<h1>closed</h1>';
+    const keeper = formsKeeper({
+        drawn: () => false,
+        call: (open) => {
+            asked.push(open);
+
+            return Promise.reject({ status: 403, body: answer });
+        },
+        told: (status) => told.push(status),
+    });
+
+    keeper.sync(true);
+    await settle();
+    assert.deepEqual(told, [null]);
+    assert.deepEqual(asked, [true], 'not sent again by itself');
+
+    answer = '<h1>no right</h1>'; // the website is open again: an update landed
+    keeper.redrawn();
+    await settle();
+    assert.deepEqual(asked, [true, true]);
+    assert.deepEqual(told, [null, 403], 'another refusal keeps its words');
+});
+
+// blocks of the frame's page laid out by `at` ([top, height] each, the strip of its name included; the page
+// scrolled to its top)
+const layOut = (f, at) => {
+    Array.from(f.doc.querySelectorAll('[data-pb-i]')).forEach((el, k) => {
+        const [top, h] = at[k];
+        el.getBoundingClientRect = () => {
+            const strip = Number.parseFloat(el.style.marginTop) || 0;
+
+            return { top: top + strip, left: 0, right: 1000, bottom: top + h, width: 1000, height: h - strip };
+        };
+    });
+};
+const pickOf = (f, i) => f.layer().querySelector(`.pbx-pick[data-i="${i}"]`).style;
+
+test('each named block has a room for its name above it, on its own margin, as tall as the name is drawn', async (t) => {
+    const f = await bridge(t, [], { html: '<header class="site-header"></header><main><section data-pb-i="0" style="margin-top: -40px">a</section><section data-pb-i="1" style="margin-top: 10px">b</section><section data-pb-i="1">b2</section><section data-pb-i="2">c</section><div data-pb-i="3" data-pb-empty="draft"></div></main>' });
+    const els = Array.from(f.doc.querySelectorAll('[data-pb-i]'));
+    const margins = () => els.map((el) => el.style.marginTop);
+    // before the editor's first word every place has one, so the page is not moved once more under its reader;
+    // the first block is not pulled up over the page's title here
+    assert.deepEqual(margins(), ['36px', '46px', '', '36px', '']);
+    const init = { type: 'init', names: ['A', 'B', null, 'D'], say: SAY };
+    f.tell(init);
+    assert.deepEqual(margins(), ['36px', '46px', '', '', ''], 'written text has no name, a shared block one for all its blocks');
+    assert.equal(els[4].style.minHeight, '44px', 'a block that shows nothing is a line of its own, its name in it');
+    assert.equal(f.doc.querySelectorAll('main > *').length, 6, 'nothing is put between two blocks (the room after the last is the one of «Thêm khối»)');
+    f.tell({ type: 'scale', s: 0.5 });
+    assert.deepEqual(margins(), ['72px', '82px', '', '', '']);
+    assert.equal(els[4].style.minHeight, '88px');
+    f.tell({ ...init, boost: 16 });
+    assert.equal(margins()[1], `${10 + 1.4 * 28 * 2}px`, 'larger words, a taller strip');
+});
+
+test('a first block pulled up over the header keeps its name below the header; what is read stays in place as the rooms change', async (t) => {
+    const f = await bridge(t, [0, 1]);
+    const head = f.doc.createElement('header');
+    head.className = 'site-header';
+    f.doc.body.prepend(head);
+    head.getBoundingClientRect = () => ({ top: 0, bottom: 80, height: 80, width: 1000, left: 0, right: 1000 });
+    const [a, b] = f.doc.querySelectorAll('[data-pb-i]');
+    const px = (el) => Number.parseFloat(el.style.marginTop) || 0;
+    a.style.marginTop = '';
+    // the website draws the first block 40px up over the header
+    a.getBoundingClientRect = () => ({ top: 40 + px(a), bottom: 340 + px(a), height: 300, width: 1000, left: 0, right: 1000 });
+    f.tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    assert.equal(a.getBoundingClientRect().top - 36, 80, 'the name begins where the header ends');
+
+    // read from the middle of the page: the rooms above grow, the page follows
+    const to = [];
+    f.w.scrollTo = (o) => to.push(o.top);
+    Object.defineProperty(f.w, 'scrollY', { value: 500, configurable: true });
+    a.getBoundingClientRect = () => ({ top: -500 + px(a), bottom: -200 + px(a), height: 300, width: 1000, left: 0, right: 1000 });
+    b.getBoundingClientRect = () => ({ top: -200 + px(a) + px(b), bottom: 400 + px(a) + px(b), height: 600, width: 1000, left: 0, right: 1000 });
+    const was = b.getBoundingClientRect().top;
+    f.tell({ type: 'scale', s: 0.5 });
+    const by = b.getBoundingClientRect().top - was;
+    assert.ok(by >= 36);
+    assert.deepEqual(to, [500 + by]);
+});
+
+test('a block the next one is drawn over ends where that one begins, with 44 real pixels left to press', async (t) => {
+    const f = await bridge(t, [0, 1, 2]);
+    layOut(f, [[0, 300], [258, 200], [470, 100]]);
+    f.tell({ type: 'init', names: ['Băng tiêu đề', 'Số liệu', 'Giới thiệu'], say: SAY });
+    assert.deepEqual([pickOf(f, 0).top, pickOf(f, 0).height], ['0px', '258px'], 'ends at the band of figures');
+    assert.deepEqual([pickOf(f, 1).top, pickOf(f, 1).height], ['258px', '200px'], 'the one on top keeps its own box');
+    assert.equal(f.layer().querySelector('.pbx-ins[data-i="1"]').style.top, '258px', 'the line stays at the next block\'s top');
+
+    layOut(f, [[0, 300], [10, 200], [220, 30]]);
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    assert.equal(pickOf(f, 0).height, '80px', 'never less than its name and 44');
+    layOut(f, [[0, 60], [10, 200], [220, 30]]);
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    assert.equal(pickOf(f, 0).height, '60px', 'nor taller than it is');
+
+    f.tell({ type: 'scale', s: 0.5 });
+    layOut(f, [[0, 300], [10, 200], [220, 30]]);
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    assert.equal(pickOf(f, 0).height, '160px', 'at half size, the same on the screen');
+});
+
+test('a block ends at the first of the later blocks drawn over it, also past a shared block that shows nothing', async (t) => {
+    const f = await bridge(t, [0, 1, 2], { empty: [1] });
+    layOut(f, [[0, 300], [300, 0], [260, 200]]);
+    f.tell({ type: 'init', names: ['Băng tiêu đề', 'Khối chung', 'Số liệu'], say: SAY });
+    assert.equal(pickOf(f, 0).height, '260px');
+    layOut(f, [[0, 300], [280, 100], [240, 200]]);
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    assert.equal(pickOf(f, 0).height, '240px', 'the highest of two');
+});
+
+test('«Chèn khối» shows at the line the mouse is near and at the chosen block\'s top and bottom, never for a finger', async (t) => {
+    const f = await bridge(t, [0, 1, 2]);
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    const lines = (cls) => Array.from(f.layer().querySelectorAll('.pbx-ins')).filter((el) => el.classList.contains(cls)).map((el) => Number(el.dataset.i));
+    const at = (y, pointerType) => {
+        const e = new f.w.MouseEvent('pointermove', { clientX: 500, clientY: y, bubbles: true });
+        Object.defineProperty(e, 'pointerType', { value: pointerType });
+        f.w.dispatchEvent(e);
+    };
+    assert.deepEqual(lines('is-near'), []);
+    at(146, 'mouse');
+    assert.deepEqual(lines('is-near'), [1]);
+    at(186, 'mouse');
+    assert.deepEqual(lines('is-near'), [], 'the middle of a block');
+    at(146, 'mouse');
+    at(136, 'touch');
+    assert.deepEqual(lines('is-near'), [], 'a finger shows none');
+
+    // the page moves under a still mouse
+    const frame = () => new Promise((done) => f.w.requestAnimationFrame(() => f.w.requestAnimationFrame(done)));
+    const scrollTo = async (y) => {
+        Object.defineProperty(f.w, 'scrollY', { value: y, configurable: true });
+        f.w.dispatchEvent(new f.w.Event('scroll'));
+        await frame();
+    };
+    at(146, 'mouse');
+    await scrollTo(40);
+    assert.deepEqual(lines('is-near'), [], 'now over the middle of a block');
+    await scrollTo(136);
+    assert.deepEqual(lines('is-near'), [2], 'the line that came under it');
+    at(100, 'touch');
+    await scrollTo(0);
+    assert.deepEqual(lines('is-near'), [], 'a finger went by last: none');
+
+    f.tell({ type: 'select', i: 1, show: false });
+    assert.deepEqual(lines('is-on'), [1, 2]);
+    f.tell({ type: 'select', i: 2, show: false });
+    assert.deepEqual(lines('is-on'), [2, 3], 'the last block: its top and the end');
+    f.tell({ type: 'select', i: null });
+    assert.deepEqual(lines('is-on'), []);
+});
+
+test('a block shown on choosing starts below the toolbar that lies over the page', async (t) => {
+    const f = await bridge(t, [0, 1, 2]);
+    const to = [];
+    f.w.scrollTo = (o) => to.push(o.top);
+    Object.defineProperty(f.w, 'innerHeight', { value: 400, configurable: true });
+    layOut(f, [[0, 500], [500, 500], [1000, 500]]);
+    f.tell({ type: 'scale', s: 0.5 });
+    f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    f.tell({ type: 'select', i: 1, show: true, over: 30 });
+    assert.deepEqual(to, [500 - 24 - 60], 'thirty pixels on the screen are sixty of the page at half size');
+    f.tell({ type: 'select', i: 2, show: true, over: 'x' });
+    assert.equal(to.at(-1), 1000 - 24, 'anything but a number counts for nothing');
+    f.tell({ type: 'select', i: 0, show: true, over: 30 });
+    assert.equal(to.length, 2, 'the first block, at the top already: nothing moves');
+});
+
+test('the frame opens at the phone\'s size in a window as narrow as one, unless the member chose a size', (t) => {
+    const kept = {};
+    globalThis.window = { innerWidth: 390, localStorage: { getItem: (k) => kept[k] ?? null } };
+    t.after(() => { delete globalThis.window; });
+    assert.equal(keptDevice(), 'phone');
+    window.innerWidth = 641;
+    assert.equal(keptDevice(), 'desktop');
+    kept['bswebsaas:pb:device'] = 'tablet';
+    window.innerWidth = 390;
+    assert.equal(keptDevice(), 'tablet', 'the member\'s own choice stays');
+});
+
+// a colour set card of the right panel as the editor's listeners see it
+const card = (set, { i = 1, keyboard = false } = {}) => {
+    const el = { dataset: { pbLook: String(i), pbSet: set }, matches: () => keyboard, isConnected: true };
+    el.closest = () => el;
+    el.contains = (to) => to === el;
+
+    return el;
+};
+const hear = (b, type, target, more = {}) => b.lookHear({ type, target, relatedTarget: null, pointerType: 'mouse', ...more });
+
+test('a colour set under the mouse shows on the chosen block of the page until the pointer leaves', (t) => {
+    const { b, told } = liveBuilder(t);
+    let asked = 0;
+    b.$wire = new Proxy({}, { get: () => () => { asked++; } });
+    b.sel = 1;
+    const looks = () => told.filter((m) => m.type === 'look').map((m) => [m.i, m.set]);
+    const soft = card('soft');
+    hear(b, 'pointerover', soft);
+    hear(b, 'pointerover', soft, { relatedTarget: soft }); // from one part of the card to another
+    assert.deepEqual(looks(), [[1, 'soft']]);
+    hear(b, 'pointerout', soft);
+    const dark = card('dark');
+    hear(b, 'pointerover', dark);
+    hear(b, 'focusout', soft, { relatedTarget: dark }); // the focus left on a card pressed before goes
+    assert.deepEqual(looks().slice(1), [[1, null], [1, 'dark']]);
+    hear(b, 'pointerover', { closest: () => null }); // its leave was not heard: the card is gone, or changed
+    assert.deepEqual(looks().slice(1), [[1, null], [1, 'dark'], [1, null]]);
+    hear(b, 'pointerout', soft); // nothing is shown: nothing to end
+    hear(b, 'pointerover', soft, { pointerType: 'touch' }); // a tap only chooses
+    hear(b, 'pointerover', card('soft', { i: 2 })); // not the chosen block's card
+    hear(b, 'pointerover', { closest: () => null });
+    assert.equal(looks().length, 4);
+    b.rev++; // the page on screen is behind the blocks
+    hear(b, 'pointerover', soft);
+    assert.equal(looks().length, 4);
+    assert.equal(asked, 0, 'the editor is not asked');
+});
+
+// the same with the editor's updates: each one sent is ended by hand, the blocks as `blocks` leaves them
+const trying = (t) => {
+    const live = liveBuilder(t);
+    const { b, told } = live;
+    globalThis.requestAnimationFrame = (f) => f();
+    t.after(() => { delete globalThis.requestAnimationFrame; });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'T', prose: false, blocks: ['hero', 'cta', 'faq'] };
+    b.track = () => {};
+    b.readNames = () => {};
+    b.askStale = () => {};
+    b.open = true;
+    b.sel = 1;
+    b.frames.a.print = b.printNow();
+    const update = () => {
+        const cb = {};
+        b.committing({ component: { id: 'ed' }, succeed: (f) => (cb.s = f), respond: (f) => (cb.r = f) });
+
+        return { lost: () => cb.r(), done: (blocks = b.$wire.blocks) => { b.$wire.blocks = blocks; cb.r(); cb.s(); } };
+    };
+    // the next page, drawn from the blocks as they are
+    const drawn = () => {
+        live.ready();
+        b.frames.a.print = b.printNow();
+    };
+
+    return { b, update, drawn, looks: () => told.filter((m) => m.type === 'look').map((m) => m.set) };
+};
+
+test('a pressed set stays on the page until the page drawn with it is in, wherever the pointer, the focus and the choice go', (t) => {
+    const { b, update, drawn, looks } = trying(t);
+    const dark = card('dark', { keyboard: true });
+    hear(b, 'pointerover', dark);
+    hear(b, 'click', dark);
+    const u = update();
+    hear(b, 'pointerout', dark);
+    hear(b, 'focusin', dark);
+    hear(b, 'focusout', dark);
+    hear(b, 'pointerover', { closest: () => null });
+    b.lookOff(); // another block chosen, a drawer
+    u.done(['hero', 'cta dark', 'faq']);
+    assert.deepEqual(looks(), ['dark'], 'saved: the page on its way shows it');
+    b.failed(0, 0);
+    assert.deepEqual(looks(), ['dark'], 'the page did not come: what is saved stays shown');
+    drawn();
+    assert.equal(b.looking, null);
+    assert.deepEqual(looks(), ['dark']);
+    // no preview on (a tap): the press holds nothing
+    hear(b, 'click', dark);
+    assert.equal(b.looking, null);
+});
+
+test('a set pressed for nothing ends once the page is right again, the pointer gone or not', (t) => {
+    for (const end of ['lost', 'done']) {
+        const { b, update, looks } = trying(t);
+        const dark = card('dark');
+        hear(b, 'pointerover', dark);
+        hear(b, 'click', dark);
+        const u = update();
+        const other = update();
+        hear(b, 'pointerout', dark);
+        other[end]();
+        assert.deepEqual(looks(), ['dark'], 'another update ended: the press is still on its way');
+        u[end]();
+        assert.deepEqual(looks(), ['dark', null], end);
+
+        hear(b, 'pointerover', dark);
+        hear(b, 'click', dark);
+        update()[end]();
+        assert.deepEqual(looks().slice(2), ['dark', null], 'still pointed at');
+        hear(b, 'pointerout', dark);
+        assert.deepEqual(looks().slice(2), ['dark', null]);
+    }
+});
+
+test('a press undone under a still pointer shows the old colours: before its page is in, and after two fast presses', (t) => {
+    const early = trying(t);
+    const dark = card('dark');
+    hear(early.b, 'pointerover', dark);
+    hear(early.b, 'click', dark);
+    early.update().done(['hero', 'cta dark', 'faq']);
+    early.update().done(['hero', 'cta', 'faq']);
+    early.b.keepRev();
+    assert.deepEqual(early.looks(), ['dark', null]);
+
+    const { b, update, drawn, looks } = trying(t);
+    const soft = card('soft');
+    hear(b, 'pointerover', soft);
+    hear(b, 'click', soft);
+    const one = update();
+    hear(b, 'pointerout', soft, { relatedTarget: dark });
+    hear(b, 'pointerover', dark, { relatedTarget: soft });
+    hear(b, 'click', dark);
+    const two = update();
+    one.done(['hero', 'cta soft', 'faq']);
+    two.done(['hero', 'cta dark', 'faq']);
+    drawn();
+    update().done(['hero', 'cta soft', 'faq']);
+    drawn();
+    assert.deepEqual(looks(), ['soft']);
+});
+
+test('a page drawn for an earlier edit is told the set whose press is still on its way', (t) => {
+    const { b, update, drawn, looks } = trying(t);
+    const dark = card('dark');
+    hear(b, 'pointerover', dark);
+    const words = update();
+    hear(b, 'click', dark);
+    const press = update();
+    words.done(['hero', 'cta typed', 'faq']);
+    drawn();
+    assert.deepEqual(looks(), ['dark', 'dark']);
+    hear(b, 'pointerout', dark);
+    press.done(['hero', 'cta typed dark', 'faq']);
+    drawn();
+    assert.deepEqual(looks(), ['dark', 'dark']);
+    assert.equal(b.looking, null);
+});
+
+test('a mouse at rest over what scrolls under it does not end the set the keyboard is on', (t) => {
+    const { b, looks } = trying(t);
+    const soft = card('soft', { keyboard: true });
+    hear(b, 'focusin', soft);
+    hear(b, 'pointerover', { closest: () => null });
+    assert.deepEqual(looks(), ['soft']);
+    hear(b, 'focusout', soft);
+    assert.deepEqual(looks(), ['soft', null]);
+});
+
+test('closing the builder ends a pressed set too', (t) => {
+    const { b, looks } = trying(t);
+    window.history = { state: { bsBuilder: 1 }, back() {} };
+    b.startOff = () => {};
+    b.pvOff = () => {};
+    b.disarm = () => {};
+    hear(b, 'pointerover', card('dark'));
+    hear(b, 'click', card('dark'));
+    b.close();
+    assert.deepEqual(looks(), ['dark', null]);
+    assert.equal(b.looking, null);
+});
+
+test('a card reached while the page waits for the editor shows its set once the page is right, if it is still pointed at', (t) => {
+    const { b, update, drawn, looks } = trying(t);
+    const soft = card('soft');
+    const dark = card('dark', { keyboard: true });
+    hear(b, 'pointerover', soft);
+    hear(b, 'click', soft);
+    let u = update();
+    hear(b, 'pointerout', soft, { relatedTarget: dark });
+    hear(b, 'pointerover', dark, { relatedTarget: soft });
+    u.done(['hero', 'cta soft', 'faq']);
+    assert.deepEqual(looks(), ['soft']);
+    drawn();
+    assert.deepEqual(looks(), ['soft', 'dark']);
+    hear(b, 'pointerout', dark);
+    // the keyboard's focus, on an update that changes nothing
+    u = update();
+    hear(b, 'focusin', dark);
+    assert.deepEqual(looks().slice(2), [null]);
+    u.done();
+    assert.deepEqual(looks().slice(3), ['dark']);
+    // pressed and drawn, then undone under a still pointer: the old colours are seen, not the card's
+    hear(b, 'click', dark);
+    update().done(['hero', 'cta dark', 'faq']);
+    drawn();
+    update().done(['hero', 'cta soft', 'faq']);
+    drawn();
+    assert.deepEqual(looks().slice(4), []);
+    // left meanwhile, or taken away by the redraw: nothing to show
+    u = update();
+    hear(b, 'pointerover', soft);
+    hear(b, 'pointerout', soft);
+    u.lost();
+    u = update();
+    hear(b, 'pointerover', soft);
+    soft.isConnected = false;
+    u.lost();
+    assert.deepEqual(looks().slice(4), []);
+});
+
+test('choosing another block or a drawer ends a set being tried', (t) => {
+    const { b, looks } = trying(t);
+    const watch = {};
+    Object.assign(window, { addEventListener() {}, innerWidth: 1366, localStorage: { getItem: () => null } });
+    b.preview = null;
+    b.watchSave = () => {};
+    b.$watch = (key, f) => { watch[key] = f; };
+    b.typeTell = () => {};
+    b.init();
+    for (const [key, to] of [['sel', 2], ['drawer', 'left']]) {
+        b.sel = 1;
+        hear(b, 'pointerover', card('dark'));
+        b[key] = to;
+        watch[key](to);
+        assert.deepEqual(looks().splice(-2), ['dark', null], key);
+        assert.equal(b.looking, null, key);
+    }
+});
+
+test('the keyboard’s focus previews a set as the mouse does; a focus by press does not; Escape ends it, and a page drawn anew is told it again', (t) => {
+    const { b, told, ready } = liveBuilder(t);
+    b.sel = 1;
+    const looks = () => told.filter((m) => m.type === 'look').map((m) => m.set);
+    hear(b, 'focusin', card('brand'));
+    assert.deepEqual(looks(), []);
+    const brand = card('brand', { keyboard: true });
+    hear(b, 'focusin', brand);
+    hear(b, 'focusout', brand);
+    assert.deepEqual(looks(), ['brand', null]);
+    hear(b, 'focusin', brand);
+    b.deselect = () => {};
+    b.escape();
+    assert.deepEqual(looks().slice(2), ['brand', null]);
+    ready();
+    assert.deepEqual(looks().slice(4), [], 'ended by Escape: the next page is not told');
+    hear(b, 'focusin', brand);
+    ready();
+    assert.deepEqual(looks().slice(4), ['brand', 'brand'], 'the new page shows the blocks as they are, the focus is still on the card');
+});
+
+test('«Nhân bản» pressed in a row gives the focus to the same button of the copy, whose row is the chosen one', async (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    const mine = el('mine', { closest: (s) => (s === '.pb-row' ? {} : null) });
+    const copy = el('copy');
+    b.$root = { querySelector: (s) => (s === '[data-pb-dup="2"]' ? copy : null) };
+    b.$refs.live.dataset.pbCount = '4';
+    b.$wire = { duplicateBlock: async (i) => i + 1 };
+    doc.activeElement = mine;
+    await b.dup(1);
+    assert.equal(b.sel, 2);
+    assert.equal(doc.activeElement, copy);
+});
+
+test('a row\'s button that is no longer drawn does not keep the focus from the chosen row', (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    const gone = el('gone', { getClientRects: () => [], closest: (s) => (s === '.pb-act' ? {} : null) });
+    const row = el('row');
+    b.$root = { querySelector: (s) => (s === '[data-pb-pick="1"]' ? row : null) };
+    b.sel = 1;
+    doc.activeElement = gone;
+    b.focusBack(gone);
+    assert.equal(doc.activeElement, row);
+});
+
+test('the second press of a double-click that chose a row is dropped, whatever lies there by then; any other press counts', (t) => {
+    const { b } = liveBuilder(t);
+    // a press on the rows as the browser sends it: the list hears it first, then the button unless it was stopped
+    const press = (act, e) => {
+        let went = true;
+        b.again({ detail: 1, timeStamp: 0, clientX: 90, clientY: 500, ...e, stopPropagation() { went = false; } });
+        if (went) {
+            act();
+        }
+
+        return went;
+    };
+    const did = [];
+    const button = () => did.push('dup');
+    b.sel = 0;
+    press(() => b.pick(2), { timeStamp: 1000 });
+    assert.equal(press(button, { timeStamp: 1900, detail: 2 }), false, 'a slow double-click, as the computer is set');
+    assert.equal(press(button, { timeStamp: 1950, detail: 3 }), false);
+    assert.equal(b.sel, 2);
+    assert.deepEqual(did, []);
+
+    let focused = 0;
+    const row = { closest: (q) => (q === 'button' ? { focus: () => (focused += 1) } : null) };
+    press(() => b.pick(3), { timeStamp: 3000, target: row });
+    assert.equal(press(button, { timeStamp: 3300, clientX: 96 }), false, 'a double tap: a finger\'s taps are not counted');
+    assert.equal(focused, 1, 'the focus goes back to the row: Enter straight after presses no button under the pointer');
+    assert.equal(press(button, { timeStamp: 3600 }), true, 'the same place later');
+
+    press(() => b.pick(1), { timeStamp: 5000 });
+    assert.equal(press(button, { timeStamp: 5150, clientY: 536 }), true, 'one press on a button straight after choosing');
+    assert.equal(press(button, { timeStamp: 5250, clientY: 536, detail: 2 }), true, 'and pressed again quickly («Lên», «Lên»)');
+
+    press(() => b.pick(2), { timeStamp: 7000, detail: 0 });
+    assert.equal(press(button, { timeStamp: 7050, detail: 0 }), true, 'the keyboard is never held back');
+
+    b.sel = 2;
+    press(() => b.pick(2), { timeStamp: 9000 });
+    assert.equal(b.sel, null, 'let go');
+    assert.equal(press(() => b.pick(2), { timeStamp: 9200, detail: 2 }), true, 'nothing was chosen by that press');
+});
+
+test('how far the toolbar reaches is not measured while no block is chosen, nor for a page that shows none', (t) => {
+    const { b, told } = liveBuilder(t);
+    let reads = 0;
+    b.$refs.bar = { style: { display: '' }, get offsetHeight() { reads++; return 50; } };
+    b.$refs.barw = { getBoundingClientRect: () => ({ top: 100 }) };
+    b.$refs.frame_a = { getBoundingClientRect: () => ({ top: 110 }) };
+    b.scale = 0.5;
+    b.sel = null;
+    assert.equal(b.barOver(), 0);
+    b.sel = 1;
+    b.hello(false);
+    const over = () => told.findLast((m) => m.type === 'select').over;
+    assert.equal(over(), 0);
+    assert.equal(reads, 0);
+    b.hello(true);
+    assert.equal(over(), 40);
+});
+
+test('the floating figures: the name at the block\'s bottom edge with what it lies over, no strip above, and the toolbar told', async (t) => {
+    const html = '<section data-pb-i="0"><a href="/x">x</a></section><section data-pb-i="1" class="sf-band sf-stats--floating"><a href="/y">y</a></section>';
+    const b = await bridge(t, [0, 1], { html });
+    b.tell({ type: 'init', names: ['Banner', 'Số liệu nổi bật'], say: { ...SAY, floatOver: 'nổi lên khối trên' } });
+    const [first, floating] = b.doc.querySelectorAll('[data-pb-i]');
+    assert.notEqual(first.style.marginTop, '', 'another block keeps the strip of its name');
+    assert.equal(floating.style.marginTop, '', 'the floating one stays where the website draws it');
+    const pick = b.layer().querySelector('.pbx-pick[data-i="1"]');
+    assert.ok(pick.classList.contains('pbx-pick--foot'));
+    assert.equal(pick.querySelector('.pbx-tag').textContent, 'Số liệu nổi bật· nổi lên khối trên');
+    assert.equal(b.layer().querySelector('.pbx-pick[data-i="0"] .pbx-float'), null);
+    b.sent.length = 0;
+    b.tell({ type: 'select', i: 1 });
+    assert.equal(b.sent.filter((s) => s.m.type === 'rects').at(-1).m.foot, 36, 'how tall the strip of its name is there');
+    b.tell({ type: 'select', i: 0 });
+    assert.equal(b.sent.filter((s) => s.m.type === 'rects').at(-1).m.foot, 0);
+});
+
+test('«Lưu & thu nhỏ» says it is saving while its save is on the way, and a second press sends nothing', async (t) => {
+    globalThis.window = { location: { origin: ORIGIN } };
+    globalThis.document = { querySelector: () => null };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    let sent = 0;
+    let answer;
+    b.$refs = { live: { dataset: { pbSave: 'save' } }, status: null };
+    b.$wire = { save: () => {
+        sent++;
+
+        return new Promise((r) => {
+            answer = r;
+        });
+    } };
+    b.changes = () => 1;
+    b.disarm = () => {};
+    b.justStopped = () => false;
+    b.unkeptStops = () => false;
+    b.toBad = async () => {};
+    const first = b.saveShrink();
+    assert.equal(b.saving, true);
+    await b.saveShrink();
+    assert.equal(sent, 1);
+    answer();
+    await first;
+    assert.equal(b.saving, false);
+    assert.equal(b.busy, false);
+});
+
+test('the save state is read from the editor’s own pill: its state, the whole line and the phone’s short words', (t) => {
+    const dom = new JSDOM(`<div data-entry-editor><div class="ped-bar">
+        <span class="bs-save-state" data-s="saved"><span class="bs-save-state-l">Đã lưu lúc 09:40</span><span class="bs-save-state-s">Đã lưu 09:40</span></span>
+        <span class="bs-save-state" data-s="dirty" style="display: none"><span class="bs-save-state-l"> 3 thay đổi chưa lưu </span><span class="bs-save-state-s">Chưa lưu</span></span>
+    </div></div>`);
+    let redrawn;
+    globalThis.document = dom.window.document;
+    globalThis.MutationObserver = class {
+        constructor(f) {
+            redrawn = f;
+        }
+
+        observe() {}
+    };
+    t.after(() => {
+        delete globalThis.document;
+        delete globalThis.MutationObserver;
+        dom.window.close();
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.watchSave();
+    assert.deepEqual([b.st, b.stText, b.stShort], ['saved', 'Đã lưu lúc 09:40', 'Đã lưu 09:40']);
+    dom.window.document.querySelector('[data-s="dirty"]').style.display = '';
+    redrawn();
+    assert.deepEqual([b.st, b.stText, b.stShort], ['dirty', '3 thay đổi chưa lưu', 'Chưa lưu']);
 });

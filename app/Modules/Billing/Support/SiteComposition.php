@@ -9,7 +9,6 @@ use App\Modules\Tenancy\Actions\SyncSiteFeatures;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 use stdClass;
@@ -89,8 +88,9 @@ final readonly class SiteComposition
         } catch (Throwable $e) {
             try {
                 $this->leave($setting, $before);
-            } catch (QueryException) {
-                // the transaction was aborted: it rolls back whole, the setting with it
+            } catch (Throwable) {
+                // the transaction was aborted or its connection lost: it rolls back whole, the setting
+                // with it, and the first error is the one to report
             }
 
             throw $e;
@@ -164,10 +164,7 @@ final readonly class SiteComposition
         foreach ($rows as $row) {
             $key = Cast::string($row->feature_key);
             $feature = FeatureRegistry::all()[$key] ?? null;
-            // only what one website holds: a key gone from the registry, a customer's or the catalog's own is left,
-            // and so is a gift key, which staff alone set (a grant of it from before SaveItem refused one)
-            if ($feature === null || $feature['scope'] !== 'site' || FeatureRegistry::internal($key) || FeatureRegistry::pooled($key) !== null
-                || FeatureRegistry::isGift($key)) {
+            if ($feature === null || ! self::ofOneWebsite($key)) {
                 continue;
             }
             $value = json_decode(Cast::string($row->value), false, 4, JSON_THROW_ON_ERROR);
@@ -183,6 +180,17 @@ final readonly class SiteComposition
         ksort($values);
 
         return $values;
+    }
+
+    /**
+     * Whether one website holds $key by its own composition: a key gone from the registry, a customer's or the
+     * catalog's own is none, and neither is a gift key, which staff alone set (a grant of it from before SaveItem
+     * refused one).
+     */
+    public static function ofOneWebsite(string $key): bool
+    {
+        return (FeatureRegistry::all()[$key]['scope'] ?? null) === 'site' && ! FeatureRegistry::internal($key)
+            && FeatureRegistry::pooled($key) === null && ! FeatureRegistry::isGift($key);
     }
 
     /** Back to the context the caller had: the website was entered inside the caller's transaction, where its setting outlives the call. */

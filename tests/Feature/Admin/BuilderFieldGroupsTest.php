@@ -188,3 +188,33 @@ it('sums up a contact block by its phone, without tel:', function (): void {
         expect(bfgSummary(bfgOpen($member, $page)->html(), 'contact'))->toBe('0915668383');
     });
 });
+
+it('keeps a field the source has no use for out of its group and out of the closed summary', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $registry = app(ComponentRegistry::class);
+        $groups = static fn (string $type, array $props): array => array_column(FieldGroups::build(['type' => $type, 'props' => $props], $registry->schemaFor($type), 'vi'), null, 'key');
+        $count = static fn (int $n): string => __('entries.grp.n_items', ['n' => $n]);
+
+        $category = $groups('entry_grid', []);
+        expect($category['src']['props'])->toContain('taxonomy_key', 'limit', 'offset')
+            ->and($category['more']['props'])->toContain('tabs')
+            ->and($category['more']['summary'])->toBe($count(count($category['more']['props'])));
+
+        $picked = $groups('entry_grid', ['source' => 'picked']);
+        expect($picked['src']['props'])->toContain('source', 'entry_keys')->not->toContain('taxonomy_key', 'limit', 'offset')
+            ->and($picked['more']['props'])->not->toContain('tabs')
+            ->and($picked['more']['summary'])->toBe($count(count($category['more']['props']) - 1))
+            // the form still walks every field, so none takes another's place when the source changes
+            ->and($picked['src']['places'])->toBe($category['src']['places'])
+            ->and($picked['more']['places'])->toBe($category['more']['places']);
+
+        expect($groups('product_grid', [])['src']['props'])->toContain('source', 'limit', 'sort')->not->toContain('taxonomy_key')
+            ->and($groups('product_grid', ['source' => 'category'])['src']['props'])->toContain('taxonomy_key', 'limit', 'sort')
+            ->and($groups('product_grid', ['source' => 'picked'])['src']['props'])->toContain('product_keys')->not->toContain('taxonomy_key', 'limit', 'sort');
+
+        // a group with nothing left to draw is no group
+        $only = ['source' => ['type' => 'enum'], 'heading' => ['type' => 'text'], 'tabs' => ['type' => 'enum']];
+        expect(array_column(FieldGroups::build(['type' => 'entry_grid', 'props' => []], $only, 'vi'), 'key'))->toContain('more')
+            ->and(array_column(FieldGroups::build(['type' => 'entry_grid', 'props' => ['source' => 'picked']], $only, 'vi'), 'key'))->not->toContain('more');
+    });
+});

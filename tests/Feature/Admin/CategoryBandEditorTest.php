@@ -18,8 +18,10 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Livewire\Livewire;
 
 /*
@@ -145,7 +147,7 @@ it('opens a hidden band empty, and saving it gives the category blocks of its ow
     beIn(1, function (): void {
         Livewire::actingAs($this->editor)->test(BandEditor::class, ['ulid' => $this->jobs->ulid, 'slot' => 'before_list'])
             ->assertSet('blocks', [])->call('addBlock', 'cta')->call('saveAndReturn')->assertHasNoErrors()
-            ->assertRedirect(route('admin.taxonomies.index', ['section' => 'tin-tuc', 'open' => $this->jobs->ulid]));
+            ->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('admin.taxonomies.index', ['section' => 'tin-tuc', 'open' => $this->jobs->ulid])).')');
         expect(session(BandEditor::FLASH))->toBe(__('categories.band_saved_back', ['band' => __('categories.ui_band_top'), 'name' => 'Tuyển dụng']));
     });
 
@@ -304,7 +306,7 @@ it('opens the builder on a flat query budget, whatever the number of blocks in t
     $open(1); // the first request of the run also fills the per-process caches (permissions, settings)
     $few = $open(1);
     $many = $open(8);
-    expect(count($many))->toBe(count($few), implode("\n", $many))->and(count($few))->toBeLessThanOrEqual(13, implode("\n", $few));
+    expect(count($many))->toBe(count($few), implode("\n", $many))->and(count($few))->toBeLessThanOrEqual(15, implode("\n", $few)); // +1: the account menu's security reminder (one passkey lookup on this address); +1: the payment band under the top bar, one read
 });
 
 it('never overwrites a change made meanwhile, and refuses a block the band does not take', function (): void {
@@ -334,5 +336,67 @@ it('draws a shared block placed in a band as its plain row, never as a block del
             ->assertSet('blocks.0.type', 'reusable_ref')
             ->assertDontSeeHtml('data-ref-card')
             ->assertDontSee(__('entries.ref.gone_name'));
+    });
+});
+
+it('opens a band whose lists have other keys as lists, and saves them so', function (): void {
+    $first = ['q' => 'Giá bao nhiêu?', 'a' => 'Liên hệ'];
+    $second = ['q' => 'Bao lâu?', 'a' => 'Hai tuần'];
+    $third = ['q' => 'Ở đâu?', 'a' => 'Hà Nội'];
+    beIn(1, fn () => Taxonomy::query()->whereKey($this->jobs->id)->update(['meta' => ['layout_blocks' => ['after_list' => [
+        'vi' => ['blocks' => [['type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => ['a' => $first, 'b' => $second]]]]],
+    ]]]]));
+
+    beIn(1, function () use ($first, $second, $third): void {
+        $page = Livewire::actingAs($this->editor)->test(BandEditor::class, ['ulid' => $this->jobs->ulid, 'slot' => 'after_list']);
+        expect($page->get('blocks')[0]['props']['items'])->toEqual([$first, $second]);
+
+        $page->set('blocks.0.props.items.k', $third);
+        expect($page->get('blocks')[0]['props']['items'])->toEqual([$first, $second, $third]);
+        $page->call('save')->assertHasNoErrors()->assertSet('toastTone', 'success');
+    });
+
+    expect(beStored($this->jobs, 'after_list')['vi']['blocks'][0]['props']['items'])->toEqual([$first, $second, $third]);
+});
+
+it('opens a band saved with plain paragraphs with its text formatted', function (): void {
+    beIn(1, function (): void {
+        $old = ['blocks' => [['type' => 'about', 'props' => ['paragraphs' => ["Một\nhai", 'Ba']]]]];
+        $this->jobs->forceFill(['meta' => [LayoutSlots::META_KEY => ['after_list' => ['vi' => $old]]]])->save();
+
+        $page = Livewire::actingAs($this->editor)->test(BandEditor::class, ['ulid' => $this->jobs->ulid, 'slot' => 'after_list']);
+        expect($page->get('blocks.0.props'))->toBe(['html' => '<p>Một<br />hai</p><p>Ba</p>']);
+    });
+});
+
+it('knows each block of a band by an id while the form is open, and stores, counts and copies none', function (): void {
+    beIn(1, function (): void {
+        $same = ['type' => 'about', 'props' => ['html' => '<p>Một</p>', 'heading' => 'A']];
+        $old = ['vi' => ['blocks' => [$same, $same]]];
+        $this->jobs->forceFill(['meta' => [LayoutSlots::META_KEY => ['after_list' => $old]]])->save();
+        // the row itself, read in the same transaction as the writes
+        $row = fn (): string => (string) DB::table('taxonomies')->where('site_id', 1)->where('id', $this->jobs->id)->value('meta');
+        $before = $row();
+        expect($before)->toContain('Một');
+
+        $page = Livewire::actingAs($this->editor)->test(BandEditor::class, ['ulid' => $this->jobs->ulid, 'slot' => 'after_list']);
+        $ids = array_column($page->get('blocks'), 'form_id');
+        expect($ids)->toHaveCount(2)->and($ids[0])->not->toBe($ids[1])
+            ->and($row())->toBe($before);
+        // two blocks that say the same trade places: each keeps its id, and nothing is unsaved
+        $page->assertViewHas('changes', 0)->assertSeeHtml($ids[0])->call('moveDown', 0)->assertViewHas('changes', 0);
+        expect(array_column($page->get('blocks'), 'form_id'))->toBe([$ids[1], $ids[0]]);
+        // a block that comes in gets one, the others keep theirs, and it goes with its block
+        $page->call('addBlock', 'richtext')->assertViewHas('changes', 1);
+        $new = array_column($page->get('blocks'), 'form_id')[2];
+        expect($ids)->not->toContain($new);
+        $page->call('removeBlock', 0);
+        expect(array_column($page->get('blocks'), 'form_id'))->toBe([$ids[0], $new]);
+        $page->call('removeBlock', 1)->assertViewHas('changes', 1);
+
+        $page->set('blocks.0.props.html', '<p>Hai</p>')->call('save')->assertHasNoErrors()->assertViewHas('changes', 0);
+        expect($row())->toContain('Hai')->not->toContain('form_id')
+            ->and(json_decode($row(), true)[LayoutSlots::META_KEY]['after_list']['vi']['blocks'])->toEqual([['type' => 'about', 'props' => ['html' => '<p>Hai</p>', 'heading' => 'A']]])
+            ->and(array_column($page->get('blocks'), 'form_id'))->toBe([$ids[0]]);
     });
 });

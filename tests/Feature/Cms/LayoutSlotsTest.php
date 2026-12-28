@@ -183,6 +183,24 @@ describe('saving', function (): void {
         });
     });
 
+    it('stores the items of a block as a list, whatever keys they come with', function (): void {
+        $category = lsCategory(1, 'Đồ gá cơ khí');
+        $this->actingAs(lsSettingsAdmin());
+        app(Tenancy::class)->enter(1, function () use ($category): void {
+            $first = ['q' => 'Giá bao nhiêu?', 'a' => 'Liên hệ'];
+            $second = ['q' => 'Bao lâu?', 'a' => 'Hai tuần'];
+            $slots = ['after_list' => ['vi' => ['blocks' => [['type' => 'faq', 'props' => ['items' => ['b' => $first, 'a' => $second]]]]]]];
+
+            app(SetLayoutBlocks::class)->handle($slots);
+            app(SetCategoryLayoutBlocks::class)->handle($category, $slots);
+
+            $site = SiteSetting::query()->where('key', 'layout_blocks')->value('value');
+            $own = Taxonomy::query()->whereKey($category->id)->value('meta')['layout_blocks'];
+            expect($site['after_list']['vi']['blocks'][0]['props']['items'])->toEqual([$first, $second])
+                ->and($own['after_list']['vi']['blocks'][0]['props']['items'])->toEqual([$first, $second]);
+        });
+    });
+
     it('cleans formatted text the way a page body is cleaned', function (): void {
         $this->actingAs(lsSettingsAdmin());
         app(Tenancy::class)->enter(1, function (): void {

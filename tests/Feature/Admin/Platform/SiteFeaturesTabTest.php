@@ -16,6 +16,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 
@@ -246,9 +247,43 @@ it('keeps a value set after «Bỏ ghi đè» when «Hoàn tác» comes late', f
     // another member gives the website a new value meanwhile: «Tắt», the same as its plan
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'rbac.custom_roles', 'value' => false]));
 
-    $tab->call('undoClear')->assertSet('undo', null)->assertSet('toast', '');
+    $before = $tab->get('toastSeq');
+    // said as an error, without «Hoàn tác», until it is closed; the row shows the value that holds
+    $tab->call('undoClear')->assertSet('undo', null)
+        ->assertSet('toast', __('admin.psites.feat_undo_changed'))->assertSet('toastTone', 'error')
+        ->assertSeeHtml('data-tone="error"')->assertDontSeeHtml('data-toast-undo')->assertDontSeeHtml('this.arm(')
+        ->assertSee(__('admin.psites.feat_src_own'));
+    // the focus goes to the row's «Sửa», and the message before it, hiding late, leaves this one
+    expect(json_encode($tab->effects['xjs'] ?? [], JSON_UNESCAPED_SLASHES))->toContain('data-sf-edit=')->toContain('rbac.custom_roles');
+    $tab->call('dismissToast', $before)->assertSet('toast', __('admin.psites.feat_undo_changed'))
+        ->call('dismissToast', $tab->get('toastSeq'))->assertSet('toast', '');
     expect(sftState('rbac.custom_roles'))->toBe([false, false])
         ->and(AuditLog::query()->where('site_id', 1)->pluck('action')->all())->toBe(['tenancy.site.feature_override_cleared']);
+});
+
+it('says so when «Hoàn tác» cannot put the value back because the account that set it is gone', function (): void {
+    $setter = sftStaff('super_admin');
+    app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.max', 4, $setter->id, 'Khách cần thêm ngôn ngữ'));
+    $tab = Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])->call('clear', 'locales.max');
+    DB::connection('pgsql_admin')->table('users')->where('id', $setter->id)->update(['ulid' => (string) Str::ulid()]);
+
+    $tab->call('undoClear')->assertSet('undo', null)
+        ->assertSet('toast', __('admin.psites.feat_undo_setter'))->assertSet('toastTone', 'error');
+    expect(sftState('locales.max'))->toBe([2, null]);
+
+    // the next message is an ordinary one again
+    $tab->call('edit', 'locales.max')->set('value', '3')->set('reason', 'Đặt lại')->call('save')->assertSet('toastTone', 'success');
+});
+
+it('says so when «Hoàn tác» cannot put the value back because the feature no longer takes such a value', function (): void {
+    // a limit of today that was a switch when «Bỏ ghi đè» read it
+    Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, [
+        'ulid' => $this->ulid,
+        'undo' => ['key' => 'locales.max', 'value' => true, 'was' => ['reason' => null, 'by' => null, 'at' => '2026-12-01T03:00:00+00:00']],
+    ])->call('undoClear')->assertSet('undo', null)
+        ->assertSet('toast', __('admin.psites.feat_undo_kind'))->assertSet('toastTone', 'error');
+
+    expect(sftState('locales.max'))->toBe([2, null])->and(AuditLog::query()->count())->toBe(0);
 });
 
 it('writes only to the website it was opened for', function (): void {
@@ -333,6 +368,23 @@ it('refuses a hand value for the languages bought: only what the customer pays f
 
     // nor taken away by hand: a value the paid plan wrote stays
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'locales.extra', 'value' => 1, 'reason' => 'Gói website khách đã mua']));
+
+    // so both buttons of that row are locked, and say why when pressed; the row of what is given stays open
+    $tab = fn (User $as): string => html_entity_decode(Livewire::actingAs($as)->test(Features::class, ['ulid' => $this->ulid])->html(), ENT_QUOTES);
+    $rowOf = function (string $html): string {
+        $start = (int) strpos($html, 'wire:key="sf-locales.extra"');
+
+        return substr($html, $start, (int) strpos($html, 'wire:key="sf-', $start + 10) - $start);
+    };
+    $html = $tab($staff);
+    $row = $rowOf($html);
+    // whoever may not set the other rows either is told the same of this one: no role may
+    expect($rowOf($tab(sftStaff('support'))))->toContain((string) Js::from(__('admin.psites.feat_err_bought_only')));
+    expect(substr_count($row, 'aria-disabled="true"'))->toBe(2)
+        ->and($row)->not->toContain('wire:click=')
+        ->and(substr_count($row, (string) Js::from(__('admin.psites.feat_err_bought_only'))))->toBe(2)
+        ->and($html)->toContain('wire:click="edit(\'locales.gift\')"');
+
     Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->call('clear', 'locales.extra');
 
     expect(sftState('locales.extra'))->toBe([1, 1])
@@ -417,7 +469,7 @@ it('reads the tab in the same number of queries however much the website and its
     }
 
     expect($queries())->toBe($few)
-        ->and($few)->toBeLessThanOrEqual(16); // 16 measured
+        ->and($few)->toBeLessThanOrEqual(18); // 16 measured; +1 each: the account menu's security reminder (one passkey lookup on this address) and the bell's unread count (support reads the notices of requests for more AI words or images)
 });
 
 it('shows beside a website\'s own value why it was given, who gave it and the day, as board 04 does', function (): void {

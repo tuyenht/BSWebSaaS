@@ -121,7 +121,7 @@ it('shows the source-language explanation with "Đã hiểu" until the member di
     hintTwoLanguages();
     $admin = hintAdmin();
     $colleague = hintAdmin();
-    $sentence = 'Đây là bản nguồn — nhập đủ và chuẩn các nhãn có chip VI.';
+    $sentence = 'Đây là bản nguồn — nhập đủ và chuẩn các ô có nhãn “Việt”.';
 
     app(Tenancy::class)->enter(1, function () use ($admin, $sentence): void {
         app(SiteLocale::class)->forget();

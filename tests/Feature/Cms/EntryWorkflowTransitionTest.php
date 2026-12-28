@@ -2,6 +2,7 @@
 
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
@@ -10,11 +11,14 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowLog;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 
 /*
  * Cms as the workflow engine's first consumer (design.md §15.4 tier-2). The engine decides IF a
@@ -154,6 +158,29 @@ it('walks a post draft → pending → published, going live only at the publish
 
     // End-to-end: the approved post actually serves.
     $this->get('http://a.test/tin-tuc/ban-tin')->assertOk();
+});
+
+it('publishes the language it approves though a save took it back to a draft while the approval waited for the row', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.approve']);
+        $entry = newsPost();
+        activeNewsWorkflow();
+        $entry->update(['status' => 'pending', 'workflow_state' => 'pending']);
+        $entry->translations()->update(['status' => 'published']);   // the text that was on the website
+        $saved = false;
+        DB::listen(function (QueryExecuted $query) use ($entry, &$saved): void {
+            if (! $saved && str_contains($query->sql, 'for update') && str_contains($query->sql, '"entries"')) {
+                $saved = true;
+                DB::table('entry_translations')->where('entry_id', $entry->id)->update(['status' => 'draft']);
+            }
+        });
+
+        expect(app(ApplyEntryWorkflowTransition::class)->handle($entry, 'vi', $editor->fresh(), 'approve'))->toBe('published')
+            ->and($saved)->toBeTrue()
+            ->and($entry->fresh()->translationFor('vi')->status)->toBe('published');
+    });
 });
 
 it('takes live content back offline when it is retracted', function (): void {
@@ -308,5 +335,72 @@ it('never moves an entry that sits in the Trash, even one the screen loaded befo
         expect($row->status)->toBe('pending')
             ->and($row->workflow_state)->toBe('pending')
             ->and(SiteRoute::query()->count())->toBe(0);
+    });
+});
+
+it('takes a default-language text that was never on the website along at every stage', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.submit', 'entries.review', 'entries.approve']);
+        SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $entry = newsPost();
+        $entry->translations()->create(['locale' => 'en', 'title' => 'News', 'slug' => 'news', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $workflow = activeNewsWorkflow();
+        $workflow->states()->create(['key' => 'checked', 'label' => 'Đã kiểm']);
+        $workflow->transitions()->create(['key' => 'check', 'label' => 'Kiểm xong', 'from_state' => 'pending', 'to_state' => 'checked', 'required_permission' => 'entries.review']);
+        $workflow->transitions()->create(['key' => 'release', 'label' => 'Duyệt đăng', 'from_state' => 'checked', 'to_state' => 'published', 'required_permission' => 'entries.approve']);
+        $action = app(ApplyEntryWorkflowTransition::class);
+        $statuses = fn (): array => $entry->translations()->orderBy('locale')->pluck('status', 'locale')->all();
+
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'submit');
+        expect($statuses())->toBe(['en' => 'pending', 'vi' => 'pending']);
+
+        // sent back together, and sent again
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'reject', 'Sửa lại');
+        expect($statuses())->toBe(['en' => 'draft', 'vi' => 'draft']);
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'submit');
+
+        // from one stage of review to the next
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'check');
+        expect($statuses())->toBe(['en' => 'pending', 'vi' => 'pending']);
+
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'release');
+        expect($statuses())->toBe(['en' => 'published', 'vi' => 'published'])
+            ->and(SiteRoute::query()->where('entry_id', $entry->id)->orderBy('locale')->pluck('locale')->all())->toBe(['en', 'vi']);
+
+        // it was on the website now: taking the post off and putting it back moves the asked language alone
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'retract', 'Gỡ để sửa');
+        $entry->translations()->where('locale', 'vi')->update(['status' => 'draft']);
+        foreach (['submit', 'approve'] as $key) {
+            $action->handle($entry->fresh(), 'en', $editor->fresh(), $key);
+        }
+        expect($statuses())->toBe(['en' => 'published', 'vi' => 'draft']);
+    });
+});
+
+it('changes neither language when an approval finds the default-language address taken', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.submit', 'entries.approve']);
+        SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        activeNewsWorkflow();
+        $action = app(ApplyEntryWorkflowTransition::class);
+        $live = newsPost();
+        $entry = newsPost(slug: 'ban-tin-moi');
+        $entry->translations()->create(['locale' => 'en', 'title' => 'News', 'slug' => 'news', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        foreach ([[$live, 'vi'], [$entry, 'en']] as [$post, $locale]) {
+            $action->handle($post->fresh(), $locale, $editor->fresh(), 'submit');
+        }
+        $action->handle($live->fresh(), 'vi', $editor->fresh(), 'approve');
+        $entry->translations()->where('locale', 'vi')->update(['slug' => 'ban-tin']);
+
+        expect(fn () => $action->handle($entry->fresh(), 'en', $editor->fresh(), 'approve'))->toThrow(RouteConflictException::class)
+            ->and($entry->fresh()->status)->toBe('pending')
+            ->and($entry->translations()->pluck('status')->unique()->all())->toBe(['pending'])
+            ->and(SiteRoute::query()->where('entry_id', $entry->id)->count())->toBe(0);
     });
 });

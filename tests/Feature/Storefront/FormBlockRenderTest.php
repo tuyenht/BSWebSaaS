@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Dom\HTMLDocument;
 use Illuminate\Foundation\Vite as FoundationVite;
@@ -145,8 +146,8 @@ it('omits the Turnstile widget when no site_key is configured (dev)', function (
         ->not->toContain('challenges.cloudflare.com');
 });
 
-it('includes the Turnstile widget when a site_key is configured', function (): void {
-    config(['services.turnstile.site_key' => '0x4AAAAAADtFZhUYB224F9cf']);
+it('includes the Turnstile widget when a site_key is configured, on a host the widget serves', function (): void {
+    config(['services.turnstile.site_key' => '0x4AAAAAADtFZhUYB224F9cf', 'tenancy.base_domains' => ['test']]); // a.test: under the base
     seedContactPageWithForm();
     // A Vite that prints the entry it was asked for, so the test sees the loader is wired in.
     Vite::clearResolvedInstance();
@@ -165,6 +166,17 @@ it('includes the Turnstile widget when a site_key is configured', function (): v
         ->not->toContain('challenges.cloudflare.com/turnstile/v0/api.js')
         // Shown only when the visitor has to act, so a passed check leaves no empty box above the button.
         ->toContain('data-appearance="interaction-only"');
+});
+
+it('omits the Turnstile widget on a customer domain, where the platform\'s widget does not answer', function (): void {
+    // a.test is not under the platform base (platform.test): a customer's own domain.
+    config(['services.turnstile.site_key' => '0x4AAAAAADtFZhUYB224F9cf']);
+    seedContactPageWithForm();
+
+    expect($this->get('http://a.test/lien-he')->assertOk()->getContent())
+        ->toContain('lead-form__form')
+        ->not->toContain('cf-turnstile')
+        ->not->toContain('data-sitekey');
 });
 
 it('heads the form with its own heading, else with the form name', function (): void {
@@ -595,6 +607,24 @@ it('renders a page with a consent form within its query budget', function (): vo
     // 13 for the page, + the site's settings read for its time zone (how long the edge may keep the
     // page, EdgeCacheHeaders): this page reads no other setting, so that read is its own here
     expect($html)->toContain('lead-form__policy')
+        ->and($count)->toBe(14);
+});
+
+it('renders a page with a consent form within the same query budget when the website chose its privacy page', function (): void {
+    $policy = seedConsentAndPolicy('quy-dinh-du-lieu'); // no privacy slug: only the choice finds it
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create([
+        'group_name' => PrivacyPolicyLink::SETTING_GROUP, 'key' => PrivacyPolicyLink::SETTING_KEY, 'value' => ['ulid' => $policy->ulid],
+    ]));
+    $this->get('http://a.test/lien-he')->assertOk(); // warm the per-site reads that outlive a request
+    app()->forgetScopedInstances();
+
+    $html = '';
+    $count = countQueries(function () use (&$html): void {
+        $html = $this->get('http://a.test/lien-he')->assertOk()->getContent();
+    });
+
+    // the choice rides the page's one settings read: the same 14 as a page found by its slug
+    expect($html)->toContain('class="lead-form__policy" href="/quy-dinh-du-lieu"')
         ->and($count)->toBe(14);
 });
 

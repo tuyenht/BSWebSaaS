@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Notifications;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -14,10 +15,10 @@ use Illuminate\Notifications\Notification;
 /**
  * «Hóa đơn điện tử»: the mail to the address on an issued invoice, once it is issued (and again when staff
  * fill in a lookup code or link left out, or correct what they typed), sent after the commit. Like
- * PaymentReceived: a platform mail, no website context, queued, in Vietnamese; the plain mail layout until
+ * PaymentReceived: a platform mail, no website context, queued encrypted, in Vietnamese; the plain mail layout until
  * the owner designs the billing mails.
  */
-final class InvoiceIssued extends Notification implements ShouldQueue
+final class InvoiceIssued extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
 

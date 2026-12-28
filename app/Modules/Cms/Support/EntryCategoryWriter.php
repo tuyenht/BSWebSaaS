@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Support;
 
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 /**
@@ -22,8 +25,10 @@ use Illuminate\Support\Facades\Gate;
  *    member can neither see it go nor take it off.
  *
  * For a member who is not limited — or when no person acts (a pending change folded in by the
- * system) — the requested list is written exactly as given. Runs inside the caller's transaction
- * and tenant context.
+ * system) — the requested list is written exactly as given. A live post whose main category becomes one
+ * of the «Văn bản» section needs a document's facts there (LegalDocumentPublication): without them the
+ * write is refused, and so is a post filed into a section the website's plan does not give (SectionWrites),
+ * whoever acts. Runs inside the caller's transaction and tenant context.
  */
 final class EntryCategoryWriter
 {
@@ -35,12 +40,32 @@ final class EntryCategoryWriter
      * @return list<int>
      *
      * @throws AuthorizationException the primary category, or an added or removed one, lies outside the actor's limits
+     * @throws SectionReadOnlyException the post would go into a section the plan does not give
+     * @throws IncompleteLegalDocumentException a live post moved into the «Văn bản» section without a document's facts
      */
     public function assign(Entry $entry, array $categoryIds, ?User $actor): array
     {
         $written = $this->resolve($entry, $categoryIds, $actor);
-        $entry->assignCategories($written);
-        $entry->unsetRelation('taxonomies');
+        app(SectionWrites::class)->guardFiling($entry, $written);
+        if ($entry->status !== 'published') {
+            $entry->assignCategories($written);
+            $entry->unsetRelation('taxonomies');
+
+            return $written;
+        }
+
+        // The refusal takes the new filing and its counts back itself: an admin screen shows it as a form
+        // error, and that request's transaction is still committed.
+        try {
+            DB::transaction(fn () => app(CategoryItemCounts::class)->batch(function () use ($entry, $written): void {
+                if ($entry->assignCategories($written)) {
+                    $entry->unsetRelation('taxonomies');
+                    app(LegalDocumentPublication::class)->guardLive($entry);
+                }
+            }));
+        } finally {
+            $entry->unsetRelation('taxonomies');
+        }
 
         return $written;
     }

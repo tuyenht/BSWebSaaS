@@ -3,12 +3,16 @@
 use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Support\LoginTurnstile;
 use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SignInCeilings;
 use App\Modules\Identity\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\URL;
 use Livewire\Livewire;
 
 /*
@@ -21,6 +25,9 @@ use Livewire\Livewire;
 beforeEach(function (): void {
     // platform_settings writes don't roll back between tests, so start clean (the toggle tests write it).
     DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+    // The sign-in page on a host the platform's Turnstile widget serves (under the base `platform.test`):
+    // a customer's own domain gets no widget at all (LoginBotCheckByHostTest).
+    URL::forceRootUrl('https://admin.platform.test');
 });
 
 it('blocks a valid credential when the Turnstile challenge fails (captcha gates before auth)', function (): void {
@@ -304,6 +311,65 @@ it('gives the network count of a right password back only into the window it was
 
     // the other try's count stays: nothing of this try's was in the new window to give back
     expect(RateLimiter::attempts($ipKey))->toBe(1);
+});
+
+it('gives the network count of a right try back whenever the second turns meanwhile', function (): void {
+    $ipKey = 'admin-login-ip:'.sha1('127.0.0.1');
+    $start = CarbonImmutable::parse('2026-12-27 08:00:00', 'UTC');
+    $left = [];
+    $turn = 0;
+    // the clock goes one second on after its first reading, then after its second, and so on past the last one
+    do {
+        $turn++;
+        $readings = 0;
+        RateLimiter::clear($ipKey);
+        Carbon::setTestNow(static function () use ($start, $turn, &$readings): CarbonImmutable {
+            return $start->addSeconds(++$readings > $turn ? 1 : 0);
+        });
+        $try = new SignInCeilings(null);
+        $refused = $try->take();
+        $try->passed();
+        $turned = $readings > $turn;
+        Carbon::setTestNow($start->addSecond());
+        $left[] = [$refused, (int) RateLimiter::attempts($ipKey)];
+    } while ($turned);
+
+    expect(count($left))->toBeGreaterThan(5)
+        ->and(array_unique($left, SORT_REGULAR))->toBe([[null, 0]]);
+});
+
+it('gives nothing back into a window that opens in the very second the try was counted', function (): void {
+    $ipKey = 'admin-login-ip:'.sha1('127.0.0.1');
+    $opened = CarbonImmutable::parse('2026-12-27 08:00:00.500', 'UTC');
+    RateLimiter::clear($ipKey);
+    Carbon::setTestNow($opened);
+    RateLimiter::hit($ipKey, 60);
+
+    // counted 0.2 seconds before that window runs out
+    Carbon::setTestNow($opened->addMilliseconds(59_800));
+    $try = new SignInCeilings(null);
+    expect($try->take())->toBeNull()->and((int) RateLimiter::attempts($ipKey))->toBe(2);
+
+    // another try opens the next one 0.4 seconds later, before the answer to the first
+    Carbon::setTestNow($opened->addMilliseconds(60_200));
+    expect(RateLimiter::hit($ipKey, 60))->toBe(1);
+    $try->passed();
+
+    expect((int) RateLimiter::attempts($ipKey))->toBe(1);
+});
+
+it('lets a right try through with its count kept when the give-back finds no store', function (): void {
+    $ipKey = 'admin-login-ip:'.sha1('127.0.0.1');
+    RateLimiter::clear($ipKey);
+    $try = new SignInCeilings(null);
+    expect($try->take())->toBeNull();
+
+    $store = config('cache.limiter');
+    config(['cache.limiter' => 'no-such-store']);
+    $try->passed();
+    config(['cache.limiter' => $store]);
+
+    expect((int) RateLimiter::attempts($ipKey))->toBe(1);
 });
 
 it('leaves the address count as it was when the network ceiling refuses a try', function (): void {

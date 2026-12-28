@@ -10,6 +10,7 @@ use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Provisioning\Exceptions\HostnameNotPlatformSubdomainException;
 use App\Modules\Provisioning\Exceptions\HostnameOwnedByAnotherTenantException;
 use App\Modules\Provisioning\Exceptions\HostnamePendingVerificationException;
+use App\Modules\Provisioning\Exceptions\OwnerIsPlatformStaffException;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
 use App\Modules\Provisioning\Exceptions\TenantSelectionException;
 use App\Modules\Shared\Contracts\SiteProvisioner;
@@ -60,6 +61,8 @@ final readonly class StaffSiteProvisioner implements SiteProvisioner
         } catch (HostnameNotPlatformSubdomainException|HostnamePendingVerificationException|HostnameOwnedByAnotherTenantException $e) {
             // a reserved label too (HostnameReservedLabelException extends the first)
             throw new SiteRefused(SiteRefused::ADDRESS, previous: $e);
+        } catch (OwnerIsPlatformStaffException $e) {
+            throw new SiteRefused(SiteRefused::OWNER, previous: $e);
         } catch (TenantSelectionException $e) {
             // a new customer was asked for, and meanwhile the address got a website (host_taken) or
             // another customer took the name (name_exists): the two races ProvisionSite settles under its locks

@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
  *
  * @phpstan-type PriceRow array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int, tiers: list<array{from: int, vnd: int|null}>}
  * @phpstan-type Feature array{id: int, code: string, on_sale: bool, included: bool, role: 'base'|'task'|'other', price: PriceRow|null, cost: int}
- * @phpstan-type Plan array{id: int, code: string, on_sale: bool, free: bool, price: PriceRow|null, words: int, images: int, components: array<string, int>}
+ * @phpstan-type Plan array{id: int, code: string, on_sale: bool, quote_only: bool, free: bool, price: PriceRow|null, words: int, images: int, components: array<string, int>}
  */
 final readonly class SiteCatalog
 {
@@ -45,7 +45,7 @@ final readonly class SiteCatalog
             ->whereIn('i.kind', ['feature', 'plan'])
             ->where('i.is_composition', false)
             ->orderBy('i.id')
-            ->get(['i.id', 'i.code', 'i.kind', 'i.is_sold', 'i.is_coming_soon', 'i.is_included_everywhere', 'i.composition_role',
+            ->get(['i.id', 'i.code', 'i.kind', 'i.is_sold', 'i.is_coming_soon', 'i.is_quote_only', 'i.is_included_everywhere', 'i.composition_role',
                 'i.ai_words_monthly', 'i.ai_images_monthly', 'p.is_active', 'p.is_free']);
 
         $ids = [];
@@ -104,6 +104,7 @@ final readonly class SiteCatalog
                 'id' => $id, 'code' => $code,
                 // «Đang bán» of a plan has one source, plans.is_active (billing-pricing-spec §2.2 a)
                 'on_sale' => Cast::bool($r['is_active']) && ! Cast::bool($r['is_coming_soon']),
+                'quote_only' => Cast::bool($r['is_quote_only']),
                 'free' => Cast::bool($r['is_free']),
                 'price' => $prices[$id] ?? null,
                 'words' => Cast::int($r['ai_words_monthly']), 'images' => Cast::int($r['ai_images_monthly']),

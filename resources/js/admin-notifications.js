@@ -17,6 +17,8 @@ export function bsNotifications() {
     return {
         failed: '',
         retry: null,
+        // named here, so it is this part's own: a name nothing declares is written on the page's outermost x-data
+        stopIntercept: null,
 
         init() {
             if (!this.$wire) {

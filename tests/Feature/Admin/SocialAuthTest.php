@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SocialAuth;
+use App\Modules\Admin\Support\SocialLinkGrant;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\SocialIdentity;
@@ -221,7 +222,7 @@ it('refuses the provider\'s answer when the app was switched off after the start
     $user = User::factory()->create();
     Http::fake();
 
-    $start = $purpose === 'connect' ? $this->actingAs($user) : $this;
+    $start = $purpose === 'connect' ? $this->actingAs($user)->withSession([SocialLinkGrant::KEY => ['user' => $user->id, 'provider' => 'google', 'host' => 'a.test', 'until' => now()->getTimestamp() + 60]]) : $this;
     $location = (string) $start->get('http://a.test/admin/oauth/google/start?purpose='.$purpose)->headers->get('Location');
     expect($location)->toContain('accounts.google.com');
     parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
@@ -480,9 +481,12 @@ it('records which Facebook account a member linked', function (): void {
     $member = User::factory()->create();
     fakeFacebook('fb-4', 'mine@example.com');
 
-    $start = $this->actingAs($member)->get('http://a.test/admin/oauth/facebook/start?purpose=connect');
+    $start = $this->actingAs($member)->withSession([SocialLinkGrant::KEY => ['user' => $member->id, 'provider' => 'facebook', 'host' => 'a.test', 'until' => now()->getTimestamp() + 60]])
+        ->get('http://a.test/admin/oauth/facebook/start?purpose=connect');
     parse_str((string) parse_url((string) $start->headers->get('Location'), PHP_URL_QUERY), $query);
-    $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state'])
+    $return = (string) $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state'])
+        ->assertRedirectContains('http://a.test/admin/oauth/return?')->headers->get('Location');
+    $this->withCookie('oauth_login_nonce', (string) $start->getCookie('oauth_login_nonce')?->getValue())->get($return)
         ->assertRedirectContains('/admin/account?tab=linked&oauth=connected');
 
     expect(SocialIdentity::query()->where('user_id', $member->getKey())->value('sub'))->toBe('fb-4');

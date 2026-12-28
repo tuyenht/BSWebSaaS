@@ -10,7 +10,7 @@
 <x-bs-admin::modal model="retentionOpen" dismiss="cancelRetention" :title="__('leads.ret_title')" :close-label="__('admin.close')" size="md"
     wire:loading.attr="aria-busy" wire:target="saveRetention">
     <div class="flex flex-col gap-3.5"
-         x-init="$wire.$watch('retentionOpen', (open) => { if (open) { $nextTick(() => requestAnimationFrame(() => (document.querySelector('input[name=lr-months]:checked') ?? document.getElementById('lr-opt-12'))?.focus())) } })">
+         x-init="void $wire.$watch('retentionOpen', (open) => { if (open) { $nextTick(() => requestAnimationFrame(() => (document.querySelector('input[name=lr-months]:checked') ?? document.getElementById('lr-opt-12'))?.focus())) } })">
         <p class="m-0 [text-wrap:pretty]">{{ __('leads.ret_text') }}</p>
 
         <div class="flex flex-col gap-2" role="radiogroup" aria-label="{{ __('leads.ret_group') }}"
@@ -19,7 +19,7 @@
                 <label wire:key="lr-{{ $key }}"
                        class="flex min-h-hit cursor-pointer items-start gap-2.5 rounded-md border border-border-strong px-3 py-2.5 has-checked:border-primary-text has-checked:bg-primary-text/6">
                     <input id="lr-opt-{{ $key }}" type="radio" name="lr-months" value="{{ $key }}" wire:model="retentionPick"
-                           class="mt-0.5 size-4.5 shrink-0 accent-primary">
+                           class="tick-box mt-0.5">
                     <span class="min-w-0 [overflow-wrap:anywhere]">
                         <b class="font-semibold text-text-strong">{{ __('leads.ret_opt_'.$key) }}</b><br>
                         <span class="text-small text-text-muted">{{ __('leads.ret_opt_'.$key.'_hint') }}</span>

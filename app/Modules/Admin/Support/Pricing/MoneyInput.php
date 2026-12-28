@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Pricing;
 
 use App\Modules\Billing\Actions\SchedulePrice;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 
 /**
  * A whole number typed the Vietnamese way on «Giá & bán hàng»: an amount of đồng («1.200.000», «1 200 000»,
@@ -17,8 +18,8 @@ final class MoneyInput
     /** The most đồng a price may be, the catalog's own bound. */
     public const int MAX_PRICE = SchedulePrice::MAX_PRICE;
 
-    /** The most a count may be (the catalog's integer columns). */
-    public const int MAX_COUNT = 2_147_483_647;
+    /** The most a count may be: what a feature's limit takes (a plan's counts become limits; an AI pack's units keep the same maximum). */
+    public const int MAX_COUNT = FeatureRegistry::LIMIT_MAX;
 
     /** Digits alone, or groups of three after the first one to three, all split by dots or all by spaces. */
     private const string SHAPE = '/^(?:\d+|\d{1,3}(?:\.\d{3})+|\d{1,3}(?: \d{3})+)$/';

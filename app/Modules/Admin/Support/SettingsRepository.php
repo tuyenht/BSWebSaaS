@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Models\SiteSetting;
 
 /**
@@ -44,29 +45,40 @@ final class SettingsRepository
      * website's scope (BelongsToSite), and a new one is created for the current website. Inside the
      * request's tenant transaction this is a savepoint: the lock lasts until that transaction ends.
      *
+     * A row that does not exist cannot be locked, so two first writers may both read null. The new row is
+     * then inserted only while there is none (waiting for a writer that has not committed yet), and
+     * $change is asked again with the other writer's value when that one came first.
+     *
      * @param  callable(array<string, mixed>|null): (array<string, mixed>|null)  $change
      * @return array<string, mixed>|null the value written, or null when nothing was written
      */
     public function change(string $group, string $key, callable $change): ?array
     {
         return (new SiteSetting)->getConnection()->transaction(function () use ($group, $key, $change): ?array {
-            $row = SiteSetting::query()
+            $locked = static fn () => SiteSetting::query()
                 ->where('group_name', $group)
                 ->where('key', $key)
-                ->lockForUpdate()
-                ->first();
+                ->lockForUpdate();
 
+            $row = $locked()->first();
             $value = $change(is_array($row?->value) ? $row->value : null);
+            if ($value !== null && $row === null) {
+                $now = now();
+                // a JSON null, never committed: the save below always writes over it, with its events and who saved
+                $new = SiteSetting::query()->insertOrIgnore([
+                    'site_id' => app(CurrentSite::class)->id(), 'group_name' => $group, 'key' => $key, 'value' => 'null', 'created_at' => $now, 'updated_at' => $now,
+                ]) === 1;
+                $row = $locked()->firstOrFail();
+                if (! $new) {
+                    $value = $change($row->value);
+                }
+            }
             if ($value === null) {
                 return null;
             }
 
-            if ($row === null) {
-                SiteSetting::query()->create(['group_name' => $group, 'key' => $key, 'value' => $value]);
-            } else {
-                $row->value = $value;
-                $row->save();
-            }
+            $row->value = $value;
+            $row->save();
 
             return $value;
         });

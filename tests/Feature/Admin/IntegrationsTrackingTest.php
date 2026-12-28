@@ -29,6 +29,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -403,13 +404,26 @@ it('«Khôi phục» on a website that never saved the page writes no tracking s
     expect(itrTracking())->toBeNull();
 });
 
+it('warns that data is collected unasked only for a tool that runs without consent', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->set('consentMode', 'off')
+            ->call('toggle', 'meta')->set('ids.meta', '481920735560284')
+            ->call('toggle', 'gads')->set('ids.gads', 'AW-123456789')->assertDontSee(__('admin.int.consent_ga_unasked'))
+            ->call('toggle', 'ga4')->assertDontSee(__('admin.int.consent_ga_unasked'))   // switched on, its id not typed yet
+            ->set('ids.ga4', 'G-8XY2AVML7Q')->assertSee(__('admin.int.consent_ga_unasked'))
+            ->set('consentMode', 'strict')->assertDontSee(__('admin.int.consent_ga_unasked'))->assertSee(__('admin.int.sec_consent_on'));
+    });
+});
+
 it('stores the consent mode and when «Tắt hỏi» was chosen', function (): void {
     $admin = itrAdmin();
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->call('toggle', 'meta')->set('ids.meta', '481920735560284')
-            ->set('consentMode', 'off')->assertSee('chưa xin phép')
+            ->set('consentMode', 'off')->assertSee('không chạy với khách nào')->assertDontSee(__('admin.int.consent_ga_unasked'))
             ->call('save')->assertHasNoErrors();
     });
     $first = itrTracking();
@@ -472,7 +486,7 @@ it('has every tool’s words in all four languages', function (): void {
             expect(IntegrationsSettings::LINKS)->toHaveKey($tool);
         }
         foreach (['load_note.heavy_facade', 'load_note.heavy_idle', 'load_note.heavy_now', 'load_note.tag_idle', 'load_note.tag_now', 'scope_note.all', 'scope_note.campaign',
-            'cm.off', 'cm.mode', 'cm.strict', 'server_locked', 'secret_bad', 'foreign_msg', 'foreign_toast', 'need_on', 't.sgtm.name'] as $key) {
+            'cm.off', 'cm.mode', 'cm.strict', 'server_locked', 'server_ask', 'secret_bad', 'foreign_msg', 'foreign_toast', 'need_on', 't.sgtm.name'] as $key) {
             expect(Lang::has('admin.int.'.$key, $locale, false))->toBeTrue("{$locale}: admin.int.{$key}");
         }
         expect(Lang::has('admin.audit.act.settings.integrations.changed', $locale, false))->toBeTrue();

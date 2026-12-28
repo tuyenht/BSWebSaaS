@@ -7,7 +7,8 @@ cannot give, so the times come from CI instead: the per-test durations the shard
 summed per class and averaged over the runs given (runner speed varies from run to run).
 
 Usage: python3 scripts/ci-shard-timings.py <run-id> [<run-id> ...]
-Take full runs on main (nightly or `gh workflow run ci.yml --ref main`) that passed.
+Take full runs that passed on main (nightly or `gh workflow run ci.yml --ref main`), or on a pull
+request up to date with it; a class only that pull request has is then one line too many, which Pest ignores.
 Needs `gh` signed in. Classes added after the file was written are dealt out in turn by Pest,
 which prints a WARN that the file is out of date: rerun this script then.
 """
@@ -39,13 +40,15 @@ def run_timings(run_id: str) -> dict[str, float]:
     jobs = json.loads(gh('run', 'view', run_id, '--json', 'jobs,conclusion'))
     if jobs['conclusion'] != 'success':
         sys.exit(f'run {run_id} is {jobs["conclusion"]}: use a green run')
-    shards = [j for j in jobs['jobs'] if re.match(r'Pest shard \d+/\d+$', j['name'])]
+    # One job per shard ("Pest shard 3/11") until the lanes, then one job per group of lanes ("Pest job 5"),
+    # whose log holds one group per lane; the class headers and times read the same either way.
+    shards = [j for j in jobs['jobs'] if re.match(r'Pest (?:shard \d+/\d+|job \d+)$', j['name'])]
     if not shards:
         sys.exit(f'run {run_id} has no Pest shard jobs')
     timings: dict[str, float] = {}
     for job in shards:
         current = None
-        for line in gh('api', f'repos/{REPO}/actions/jobs/{job["databaseId"]}/logs').splitlines():
+        for line in gh('api', f'repos/{REPO}/actions/jobs/{job["databaseId"]}/logs', '--allow-escape-sequences').splitlines():
             line = STAMP.sub('', ANSI.sub('', line))
             if m := CLASS.match(line):
                 current = m.group(1)

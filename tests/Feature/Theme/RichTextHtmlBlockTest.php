@@ -1,11 +1,17 @@
 <?php
 
+use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
+use App\Modules\Admin\Livewire\Categories\BandEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
+use App\Modules\Cms\Data\TaxonomyData;
+use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Rendering\RichHtml;
 use Illuminate\Foundation\Vite;
@@ -320,14 +326,44 @@ describe('the builder', function (): void {
         app(TeamContext::class)->forget();
     });
 
-    it('does not offer the block in the add list, and refuses to add it', function (): void {
-        app(Tenancy::class)->enter(1, function (): void {
-            $editor = User::factory()->create();
-            grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+    it('offers the block in the page builder\'s add list and adds it; shared blocks and category bands neither offer nor add it', function (): void {
+        // there the formatted text's field is still a raw HTML text area
+        DB::connection('pgsql_admin')->table('site_modules')->insert([
+            ['site_id' => 1, 'module_key' => 'blocks', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+        $member = User::factory()->create();
+        app(Tenancy::class)->enter(1, fn () => grantRole($member, 'editor', ['entries.view', 'entries.create', 'entries.edit.any', 'taxonomies.manage']));
+        app(TeamContext::class)->forget();
+        $member = $member->fresh();
+        $librarian = blockLibraryUser(1, 'editor');
 
-            Livewire::actingAs($editor->fresh())
+        app(Tenancy::class)->enter(1, function () use ($member, $librarian): void {
+            $page = Livewire::actingAs($member)
                 ->test(Editor::class)
+                // «Đoạn văn» right before «Tiêu đề + đoạn ngắn» (board 27 LIB)
+                ->assertViewHas('availableTypes', function (array $types): bool {
+                    $at = array_search('richtext_html', $types, true);
+
+                    return is_int($at) && ($types[$at + 1] ?? null) === 'richtext' && count(array_keys($types, 'richtext_html', true)) === 1;
+                })
+                ->call('addBlock', 'richtext_html')
+                ->assertHasNoErrors('blocks');
+            expect(array_column($page->get('blocks'), 'type'))->toBe(['richtext_html']);
+
+            $block = ContentBlock::query()->create(['key' => 'rt-khoi', 'name' => 'Khối', 'region' => 'inline', 'status' => 'draft']);
+            Livewire::actingAs($librarian)
+                ->test(BlockEditor::class, ['ulid' => $block->ulid])
                 ->assertViewHas('availableTypes', fn (array $types): bool => ! in_array('richtext_html', $types, true) && in_array('richtext', $types, true))
+                ->call('addBlock', 'richtext_html')
+                ->assertHasErrors('blocks')
+                ->assertSet('blocks', []);
+
+            $root = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Tin tức']));
+            ContentSection::query()->create(['key' => 'tin-tuc', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $root->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+            $category = app(CreateTaxonomy::class)->handle('post_cat', $root, new TaxonomyData(names: ['vi' => 'Tuyển dụng']));
+            Livewire::actingAs($member)
+                ->test(BandEditor::class, ['ulid' => $category->ulid, 'slot' => 'after_list'])
+                ->assertViewHas('availableTypes', fn (array $types): bool => ! in_array('richtext_html', $types, true) && $types !== [])
                 ->call('addBlock', 'richtext_html')
                 ->assertHasErrors('blocks')
                 ->assertSet('blocks', []);
@@ -337,7 +373,7 @@ describe('the builder', function (): void {
         expect($registry->has('richtext_html'))->toBeTrue()
             ->and($registry->listedTypes())->not->toContain('richtext_html')
             // the formatted-text block, the four blocks only a block slot may hold and a shared block's
-            // place (chosen through the block library, not the add list) stay out of the list
+            // place (chosen through the block library, not the add list) stay out of the shared list
             ->and(count($registry->listedTypes()))->toBe(count($registry->types()) - 6);
     });
 });

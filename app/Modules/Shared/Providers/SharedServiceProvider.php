@@ -4,12 +4,34 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Providers;
 
+use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\AnthropicPostWriter;
+use App\Modules\Shared\Ai\AnthropicSeoSuggester;
+use App\Modules\Shared\Ai\AnthropicTextEditor;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
+use App\Modules\Shared\Ai\AnthropicVoiceLearner;
 use App\Modules\Shared\Ai\Console\AiEvalCommand;
 use App\Modules\Shared\Ai\CurrentWritingGuide;
+use App\Modules\Shared\Contracts\BotChallenge;
+use App\Modules\Shared\Contracts\PostWriter;
+use App\Modules\Shared\Contracts\SeoSuggester;
+use App\Modules\Shared\Contracts\TextEditor;
 use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Contracts\VoiceLearner;
+use App\Modules\Shared\Support\BotCheck\AltchaChallenge;
+use App\Modules\Shared\Support\BotCheck\Console\BotCheckRatesCommand;
+use App\Modules\Shared\Support\BotCheck\NoChallenge;
+use App\Modules\Shared\Support\BotCheck\TurnstileChallenge;
+use App\Modules\Shared\Support\NoPostWriter;
+use App\Modules\Shared\Support\NoSeoSuggester;
+use App\Modules\Shared\Support\PlainTextMarkdown;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
+use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\View\Factory as ViewFactory;
+use Illuminate\Mail\Markdown;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -36,16 +58,60 @@ final class SharedServiceProvider extends ServiceProvider
             ? new AnthropicTextTranslator
             : new UntranslatedTextTranslator);
 
+        // «Gợi ý tiêu đề & mô tả», decided at each resolve for the same reason
+        $this->app->bind(SeoSuggester::class, static fn (): SeoSuggester => AnthropicSeoSuggester::configured()
+            ? new AnthropicSeoSuggester
+            : new NoSeoSuggester);
+
+        // «Viết bài bằng AI», decided at each resolve; without its switch or its key nothing is written
+        $this->app->bind(PostWriter::class, static fn (): PostWriter => AnthropicPostWriter::configured()
+            ? new AnthropicPostWriter
+            : new NoPostWriter);
+
+        // Editing passages of a text and checking one, each behind its own switch, decided at each resolve;
+        // what is off refuses without a call
+        $this->app->bind(TextEditor::class, static fn (): TextEditor => new AnthropicTextEditor(
+            edits: AnthropicTextEditor::configured(AiTask::Rewrite),
+            checks: AnthropicTextEditor::configured(AiTask::Check),
+        ));
+
+        // Learning a website's manner of writing, behind its own switch, decided at each resolve
+        $this->app->bind(VoiceLearner::class, static fn (): VoiceLearner => new AnthropicVoiceLearner(on: AnthropicVoiceLearner::configured()));
+
         // The house writing guide, read once per request or queued job by the first translation that
         // needs it; scoped, so it never outlives either (a guide set or cleared is seen at the next one).
         $this->app->scoped(CurrentWritingGuide::class);
+
+        // The platform's name, tagline and support channels, read when first asked for and kept for
+        // one request or queued job, for the same reason.
+        $this->app->scoped(PlatformBrand::class);
+
+        // The background bot check, by config (`botcheck.driver`); no driver holds any state.
+        $this->app->bind(BotChallenge::class, static fn (Application $app): BotChallenge => match (config('botcheck.driver')) {
+            'altcha' => $app->make(AltchaChallenge::class),
+            'turnstile' => $app->make(TurnstileChallenge::class),
+            default => $app->make(NoChallenge::class),
+        });
+
+        // The mail renderer whose plain-text part carries no Markdown marks (the HTML part is the
+        // framework's own). Replaces the framework's instance with the same options.
+        $this->app->extend(Markdown::class, static function (Markdown $markdown, Application $app): Markdown {
+            $config = $app->make(ConfigRepository::class);
+
+            return new PlainTextMarkdown($app->make(ViewFactory::class), [
+                'theme' => $config->get('mail.markdown.theme', 'default'),
+                'paths' => $config->get('mail.markdown.paths', []),
+                'extensions' => $config->get('mail.markdown.extensions', []),
+            ]);
+        });
     }
 
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
             // `ai:eval <task>`: compares AI models on a job's fixed samples (Shared\Ai\AiGateway::probe)
-            $this->commands([AiEvalCommand::class]);
+            // `bot-check:rates`: how the background bot check would have judged the last days
+            $this->commands([AiEvalCommand::class, BotCheckRatesCommand::class]);
         }
     }
 }

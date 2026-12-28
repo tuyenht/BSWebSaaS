@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Support;
 
+use App\Modules\Theme\Components\HiddenBlocks;
 use Illuminate\Support\Str;
 
 /**
@@ -112,16 +113,17 @@ final class BlockIds
 
     /**
      * A block with only its own keys the contract allows besides type and props: a well-formed id and
-     * src, else none (a caller that needs one runs assign()).
+     * src, else none (a caller that needs one runs assign()), and `disabled` while it is hidden from
+     * visitors (HiddenBlocks).
      *
      * @param  array<array-key, mixed>  $block
-     * @return array{id?: string, src?: string}
+     * @return array{id?: string, src?: string, disabled?: true}
      */
     public static function keysOf(array $block): array
     {
         $id = self::valid($block['id'] ?? null);
         $src = self::valid($block['src'] ?? null);
 
-        return ($id !== null ? ['id' => $id] : []) + ($src !== null ? ['src' => $src] : []);
+        return ($id !== null ? ['id' => $id] : []) + ($src !== null ? ['src' => $src] : []) + HiddenBlocks::keyOf($block);
     }
 }

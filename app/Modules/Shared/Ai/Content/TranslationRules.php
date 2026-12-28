@@ -9,14 +9,14 @@ namespace App\Modules\Shared\Ai\Content;
  * TextTranslationAgent) and the data the deterministic check of its answers uses (TranslationLint).
  * Source: the Bảo Sơn Content Engine v1.8.2 (§8 numbers, names and claims kept exactly; §9 length of
  * the Google title and description) and the platform's own translation rules. The longest Google title
- * and description are hard limits (an answer over them fails the check and is repaired once); the
- * shortest are hints.
+ * and description are hard limits (an answer over them fails the check and is repaired once, and one
+ * still over them is shortened by SeoTextCutter); the shortest are hints.
  * Rules hold no website, brand or customer name: a website's own names arrive through TranslationContext.
  * Change a rule or a limit -> raise VERSION (it is logged with every check and printed by `ai:eval`).
  */
 final class TranslationRules
 {
-    public const VERSION = '5';
+    public const VERSION = '6';
 
     /** What the prompt says must stay exactly as written (one bullet each). */
     public const KEEP = [
@@ -75,6 +75,18 @@ final class TranslationRules
     public const HALF_LIMIT_LANGUAGES = ['ja', 'zh', 'ko'];
 
     /**
+     * Short linking words a Google title or description shortened at a word boundary must not end on
+     * (lower-case, by language; a language not listed drops none).
+     */
+    public const TRAILING_WORDS = [
+        'en' => ['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'into', 'nor', 'of', 'on', 'or', 'the', 'to', 'via', 'with'],
+        'vi' => ['các', 'cho', 'của', 'để', 'hoặc', 'những', 'tại', 'và', 'với'],
+        'fr' => ['à', 'au', 'aux', 'avec', 'de', 'des', 'du', 'en', 'et', 'la', 'le', 'les', 'ou', 'par', 'pour', 'un', 'une'],
+        'de' => ['das', 'dem', 'den', 'der', 'des', 'die', 'ein', 'eine', 'für', 'im', 'mit', 'oder', 'und', 'von', 'zu'],
+        'es' => ['con', 'de', 'del', 'el', 'en', 'la', 'las', 'los', 'o', 'para', 'por', 'un', 'una', 'y'],
+    ];
+
+    /**
      * The most fixed terms (a name the website shows in both languages: the item's categories, then
      * the website's categories, navigation pages and products its texts hold) one call is given.
      */
@@ -118,8 +130,18 @@ final class TranslationRules
         return in_array(self::base($language), self::CJK_LANGUAGES, true);
     }
 
+    /**
+     * The linking words a shortened Google text must not end on, in the language (none when not listed).
+     *
+     * @return list<string>
+     */
+    public static function trailingWords(string $language): array
+    {
+        return self::TRAILING_WORDS[self::base($language)] ?? [];
+    }
+
     /** The language code without its region (`en-GB` → `en`). */
-    private static function base(string $language): string
+    public static function base(string $language): string
     {
         return strtolower(explode('-', str_replace('_', '-', $language))[0]);
     }

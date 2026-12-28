@@ -24,6 +24,7 @@ w vite.config.js "export default { plugins: [laravel({ input: ['resources/css/st
 w resources/css/storefront.css 'a{}'
 w resources/js/app.js 'x()'
 w config/app.php "<?php return ['name' => env('APP_NAME', 'x')];"
+w config/octane.php '<?php return ["listeners" => ["one"]];'
 w .env.example 'APP_NAME=x'
 w routes/console.php "<?php
 Schedule::command('audit:months')->daily();"
@@ -136,7 +137,12 @@ branch t-unknown; w weird/thing.txt x; w app/Modules/X/Foo.php '<?php // 2'; git
 branch t-sched; w routes/console.php "<?php
 Schedule::command('audit:months')->daily();
 Schedule::command('x:new')->daily();"; git -C "$SRC" add -A && gitc -m sched; SCHED=$(git -C "$SRC" rev-parse HEAD)
+branch t-sched2; w routes/console.php "<?php
+Schedule::command('audit:months')->daily();
+Schedule::command('xa')->daily();
+Schedule::command('x:b')->daily();"; git -C "$SRC" add -A && gitc -m sched2; SCHED2=$(git -C "$SRC" rev-parse HEAD)
 branch t-env; w config/app.php "<?php return ['name' => env('APP_NAME', 'x'), 'k' => env('NEW_KEY', 'd')];"; git -C "$SRC" add -A && gitc -m env; ENVK=$(git -C "$SRC" rev-parse HEAD)
+branch t-env2; w config/app.php "<?php return ['name' => env('APP_NAME', 'x'), 'k' => env('A_NEW', 'd'), 'l' => env('AZ_NEW', 'd')];"; git -C "$SRC" add -A && gitc -m env2; ENVK2=$(git -C "$SRC" rev-parse HEAD)
 branch t-worker; w deploy/media-worker/src/index.js "export default {};"; git -C "$SRC" add -A && gitc -m worker; WORKER=$(git -C "$SRC" rev-parse HEAD)
 branch t-perm; w app/Modules/Rbac/Registry/PermissionRegistry.php '<?php // a new permission'; git -C "$SRC" add -A && gitc -m perm; PERM=$(git -C "$SRC" rev-parse HEAD)
 # a migration prod already ran, edited after it shipped (its down() and docblock), beside a new one
@@ -147,6 +153,11 @@ return new class extends Migration {
 };"
 git -C "$SRC" add -A && gitc -m edit; EDIT=$(git -C "$SRC" rev-parse HEAD)
 EDIT_SHA=$(git -C "$SRC" show "$EDIT:database/migrations/0001_01_01_000000_base.php" | sha256sum | cut -d' ' -f1)
+branch t-octane; w config/octane.php '<?php return ["listeners" => ["one", "two"]];'; git -C "$SRC" add -A && gitc -m octane; OCT=$(git -C "$SRC" rev-parse HEAD)
+OCT_SHA=$(git -C "$SRC" show "$OCT:config/octane.php" | sha256sum | cut -d' ' -f1)
+w docker-compose.prod.yml 'services: {}'; git -C "$SRC" add -A && gitc -m octcompose; OCTC=$(git -C "$SRC" rev-parse HEAD)
+OCTC_SHA=$(git -C "$SRC" show "$OCTC:docker-compose.prod.yml" | sha256sum | cut -d' ' -f1)
+branch t-octdel; git -C "$SRC" rm -q config/octane.php; gitc -m octdel; OCTDEL=$(git -C "$SRC" rev-parse HEAD)
 branch t-editdel; git -C "$SRC" rm -q database/migrations/0002_01_01_000000_more.php; gitc -m editdel; EDITDEL=$(git -C "$SRC" rev-parse HEAD)
 # outside a transaction: a column change and a CONCURRENTLY index in one file
 branch t-colconc; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
@@ -297,12 +308,13 @@ fresh() { # fresh <target>: a new fake prod at OLD, its fake DB files, profile a
     echo 'col|sites|extra|text|null' > "$FAKE/catalog-add-2100_01_01_000000_add_col"
     echo 'idx|sites|sites_extra_idx|valid' > "$FAKE/catalog-add-2100_01_01_000100_add_idx"
     echo 1 > "$FAKE/oneoff-count"; echo 2 > "$FAKE/pre-count"
+    mkdir -p "$PROD/storage/framework/views"; echo old > "$PROD/storage/framework/views/page.php"   # a view the serving workers compiled
     mkdir -p "$PROD/storage/logs"   # an old line of each kind: from before the run, never counted
     printf '[2026-01-01 00:00:00] production.ERROR: cached plan must not change result type\n[2026-01-01 00:00:00] production.CRITICAL: The superuser database password is loaded\n' > "$PROD/storage/logs/laravel.log"
     printf '/bai-1\n/bai-2\n' > "$FAKE/pages"; echo 404 > "$FAKE/code_bai-1"   # release_pages keeps the first that opens
     cat > "$S/profile" <<EOF
 PROD=$PROD PREFIX=fake_deploy_ COMPOSE_PROJECT=fake-deploy BK=$S/bk SECRETS=$S/secret.env DEPLOY_RUNS=$RUNS
-REPO=t/t IMAGE=fake:img MIN_DISK_GB=0 LOCK_RETRY_SLEEP=0 STUB_BIN=$STUB
+REPO=t/t IMAGE=fake:img MIN_DISK_GB=0 LOCK_RETRY_SLEEP=0 QUIET_FROM=0 QUIET_TO=59 STUB_BIN=$STUB
 EOF
     release
 }
@@ -367,7 +379,7 @@ composer-lock M composer.lock
 npm M package.json
 assets M resources/js/app.js
 routes M routes/web.php
-server A config/octane.php
+server M config/octane.php
 server A docker-compose.prod.yml
 server A deploy/Caddyfile
 worker A deploy/media-worker/src/index.js
@@ -432,7 +444,7 @@ ok '[ ! -s "$FAKE/calls.log" ]' "plan called no docker, gh or pnpm"
 ok 'grep -q "2100_01_01_000000_add_col: \[table\] PgBouncer: restart" "$PLAN"' "add_col flagged table only (down() and comments ignored), restart"
 ok 'grep -q "add_idx: \[raw nonadd table concurrent\] PgBouncer: no-restart (PGB_SKIP: index only)" "$PLAN"' "add_idx raw + concurrent, restart narrowed"
 ok 'grep -qF "launch $ECOMMIT $EBLOB $REL $(sha256sum "$REL" | cut -d" " -f1)" "$PLAN"' "the owner line carries commit, engine blob and release sha256"
-ok 'grep -q "một lần trước khi nạp lại.*: early" "$PLAN" && grep -q "optimize (trừ view), một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): early, octane:reload, view:clear" "$PLAN"' "the plan names the pre-reload one-off between optimize and octane:reload"
+ok 'grep -q "một lần trước khi nạp lại.*: early" "$PLAN" && grep -q "optimize (trừ view), một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): early, view:clear, octane:reload, view:clear" "$PLAN"' "the plan names the pre-reload one-off between optimize and octane:reload"
 release 'unset "MIG_OK[2100_01_01_000100_add_idx]"'
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
 ok '[ "$RC" = 1 ] && grep -q "MIG_OK" "$PLAN"' "raw SQL migration without a reviewed reason stops"
@@ -499,9 +511,11 @@ ok '[ "$RC" = 0 ] && says "===== XONG"' "deploy ends XONG (rc $RC)"
 [ "$RC" = 0 ] || tail -25 "$OUT"
 ok 'head_is "$FULL"' "prod HEAD is TARGET"
 ok 'grep -qx 2100_01_01_000100_add_idx "$FAKE/migrations.txt" && grep -qx 2100_01_01_000000_add_col "$FAKE/migrations.txt"' "both migrations recorded"
-A=$(line_of "MIGRATED 2100_01_01_000000_add_col"); R=$(line_of "restart -t 2 fake_deploy_pgbouncer"); B=$(line_of "MIGRATED 2100_01_01_000100_add_idx")
+A=$(line_of "MIGRATED 2100_01_01_000000_add_col"); R=$(line_of "restart -t 2 fake_deploy_pgbouncer"); H=$(line_of "docker stop -t 100 fake_deploy_horizon"); H2=$(line_of "docker start fake_deploy_horizon"); B=$(line_of "MIGRATED 2100_01_01_000100_add_idx")
 ok '[ -n "$A" ] && [ -n "$R" ] && [ -n "$B" ] && [ "$A" -lt "$R" ] && [ "$R" -lt "$B" ]' "PgBouncer restarted right after the column migration, before the index one ($A < $R < $B)"
+ok '[ -n "$H" ] && [ -n "$H2" ] && [ "$H" -lt "$A" ] && [ "$R" -lt "$H2" ] && [ "$H2" -lt "$B" ]' "Horizon is down from before the column migration until after its restart of PgBouncer, and up for the index one ($H < $A < $R < $H2 < $B)"
 ok '[ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 2 ]' "two PgBouncer restarts in all (after add_col, at the reload)"
+ok 'says "Dòng lỗi trong nhật ký app từ bước 0 tới lúc nạp lại" && { says "$(TZ=Asia/Ho_Chi_Minh date "+%d/%m") giờ Việt Nam)" || says "$(TZ=Asia/Ho_Chi_Minh date -d "15 minutes ago" "+%d/%m") giờ Việt Nam)"; }' "the count of step 8 names its moment as Vietnam time"
 M=$(line_of "MIGRATED 2100_01_01_000100_add_idx"); G=$(line_of "pnpm run build")
 ok '[ "$M" -lt "$G" ]' "migrations ran before the code build"
 ok 'says "OK   lịch chạy thêm = products:purge-trash"' "schedule diff equals the declared job"
@@ -516,8 +530,9 @@ O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:relo
 ok '[ -n "$O" ] && [ -n "$V2" ] && [ -n "$V3" ] && [ -n "$C" ] && [ "$(calls "artisan optimize$")" = 0 ] && [ "$L" -lt "$V2" ] && [ "$V2" -lt "$V3" ] && [ "$V3" -lt "$C" ]' "no compiled view crosses the reload: optimize skips views, view:clear right after octane:reload, view:clear + view:cache at the end ($O; $L < $V2 < $V3 < $C)"
 L=$(line_of "artisan octane:reload"); E=$(line_of "artisan storefront:purge-edge --all")
 ok '[ -n "$E" ] && [ "$L" -lt "$E" ] && [ "$(calls "artisan storefront:purge-edge --all")" = 1 ]' "the edge purge is queued once, after the reload ($L < $E)"
-S1=$(line_of "docker stop fake_deploy_scheduler"); V1=$(line_of "artisan view:clear"); O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:reload"); R=$(line_of "docker restart fake_deploy_horizon fake_deploy_scheduler")
-ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$V1" -lt "$O" ] && [ "$O" -lt "$L" ] && [ "$L" -lt "$R" ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started by the restart after the reload ($S1 < $V1 < $O < $L < $R)"
+S1=$(line_of "docker stop fake_deploy_scheduler"); V1=$(line_of "artisan view:clear"); O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:reload"); R=$(line_of "docker restart fake_deploy_scheduler"); H=$(line_of "docker stop -t 100 fake_deploy_horizon" 2); H2=$(line_of "docker start fake_deploy_horizon" 2); K=$(line_of "restart -t 2 fake_deploy_pgbouncer" 2)
+ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$S1" -lt "$O" ] && [ "$O" -lt "$V1" ] && [ "$V1" -lt "$L" ] && [ "$L" -lt "$H" ] && [ "$H" -lt "$K" ] && [ "$K" -lt "$H2" ] && [ "$H2" -lt "$R" ] && [ "$(calls "docker start fake_deploy_horizon")" = 2 ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started last; after the reload Horizon ends its jobs, PgBouncer restarts, Horizon starts; the views the old workers draw go only right before the reload ($S1 < $O < $V1 < $L < $H < $K < $H2 < $R)"
+ok '[ "$(calls "VIEWS held")" = 1 ]' "the compiled views of the serving code are kept in use when the new files land"
 ok '! says "Bỏ qua xoá trang lưu ở Cloudflare"' "a long command list (the writer cut off by an early reader) does not make the purge look missing"
 ok '[ -s "$PROD/public/build/assets/served-before.css" ] && [ -s "$PROD/public/build/assets/storefront.css-${FULL:0:7}" ]' "the previous build's files stay beside the new build"
 ok '[ ! -e "$PROD/public/build/assets/kept-from-older.css" ]' "a file the serving manifest does not name is not carried into the next build"
@@ -544,6 +559,7 @@ touch "$FAKE/no-purge-command"; release; launch rollback
 ok 'says "Bỏ qua xoá trang lưu ở Cloudflare: bản code này chưa có storefront:purge-edge" && [ "$(calls "artisan storefront:purge-edge --all")" = 1 ]' "a rollback to code without the purge command skips it and goes on"
 rm -f "$FAKE/no-purge-command"
 ok '[ "$RC" = 0 ] && head_is "$OLD"' "rollback puts the code back on OLD"
+ok '[ "$(calls "VIEWS held")" = 2 ]' "a rollback keeps the compiled views of the outgoing code in use too"
 ok '[ "$(calls "MIGRATED")" = 2 ]' "rollback ran no migration"
 ok '[ "$(calls "artisan fake:pre")" = 1 ] && [ "$(calls "artisan octane:reload")" = 2 ]' "rollback reloads without the pre-reload one-off"
 B=$PROD/public/build/assets
@@ -567,6 +583,11 @@ ok '[ "$RC" = 0 ] && says "===== XONG" && says "OK   migration mới nhất đã
 echo "== a migration that drops or changes a snapshot line needs SCHEMA_REMOVED_OK (or its reason) before anything runs"
 SH_REL=('DECLARED=(migration)' 'MIGRATIONS=(2400_01_01_000000_relax)' 'declare -gA MIG_OK=([2400_01_01_000000_relax]="test")')
 shplan() { ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?; }
+fresh "$FULL"; shplan
+ok 'grep -q "horizon dừng trong lúc chạy tệp có khởi động lại PgBouncer" "$PLAN" && grep -q "view:clear, dừng horizon (chờ việc đang chạy xong, tối đa 100 giây), khởi động lại PgBouncer, bật horizon, khởi động lại scheduler, view:clear" "$PLAN"' "the plan names the stop of Horizon around both restarts of PgBouncer"
+ok '[ "$RC" = 0 ] && ! grep -q "không có PGB_SKIP" "$PLAN"' "an index file with PGB_SKIP keeps no job waiting"
+release 'PGB_SKIP=()'; shplan
+ok '[ "$RC" = 0 ] && grep -q "LƯU Ý 2100_01_01_000100_add_idx có lệnh chỉ mục CONCURRENTLY và không có PGB_SKIP" "$PLAN" && ! grep -q "LƯU Ý 2100_01_01_000000_add_col" "$PLAN"' "the plan warns of an index file that would hold the queue while it builds"
 fresh "$SHRINK"; release "${SH_REL[@]}"; shplan
 ok '[ "$RC" = 1 ] && grep -q "SCHEMA_REMOVED_OK trống" "$PLAN" && grep -q "2400_01_01_000000_relax" "$PLAN"' "a ->change() in up() with SCHEMA_REMOVED_OK empty stops the plan"
 release "${SH_REL[@]}"; launch
@@ -596,6 +617,8 @@ fresh "$NEWTABLE"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "MIG_NOTX_OK"' "a new table built outside a transaction stops without its reason too"
 fresh "$BRIEFLY"; release "${NOTX_REL[@]}"; launch
 ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)" && says "ngoài giao dịch: only a short column add"' "with its reason the file passes and the plan prints the reason"
+fresh "$BRIEFLY"; release "${NOTX_REL[@]}"; shplan
+ok '[ "$RC" = 0 ] && ! grep -q "không có PGB_SKIP" "$PLAN"' "a file outside a transaction without CONCURRENTLY gets no such warning"
 fresh "$TXIDX"; release "${CC_REL[@]}"; launch
 ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)"' "inside a transaction a column change beside an index needs no reason"
 fresh "$NOTXDATA"; release "${CC_REL[@]}"; launch
@@ -612,16 +635,50 @@ FL=$(for i in $(seq 1 30); do bash "$HERE/../deploy.sh" flags "$SRC" "$BIG" | aw
 ok '[ "$FL" = "raw nonadd table concurrent;" ]' "a 200 KB migration gets the same flags on 30 runs (no flag lost to an early grep exit)"
 fresh "$BIG"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "MIG_NOTX_OK"' "the 200 KB file outside a transaction stops without its reason"
+echo "== a stop between view:clear and the reload, then a rollback: views compiled in between are not kept"
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
+ok '[ "$RC" = 1 ] && [ -e "$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared" ]' "the stop leaves the mark that the old workers compile the new views"
+rm "$PROD/storage/framework/views/page.php"; echo mixed > "$PROD/storage/framework/views/mixed.php"; launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ ! -e "$PROD/storage/framework/views/mixed.php" ] && [ ! -e "$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared" ]' "the rollback drops them once the files are back, and its reload takes the mark away"
+fresh "$FULL"; rm -r "$PROD/storage/framework/views"; launch
+ok '[ "$RC" = 0 ] && says "không giữ được giao diện đã dịch sẵn"' "a missing folder of compiled views is said and stops nothing"
+echo "== the mark of mixed views goes with the views it names, and is set only while other code serves"
+V=storage/framework/views
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; H=$(calls "VIEWS held")
+touch "$FAKE/fail-build-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ]' "a rollback that stops in its build has dropped the mixed views and their mark"
+echo old > "$PROD/$V/page.php"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "going forward again holds the views the old workers compiled since"
+fresh "$FULL"; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; touch "$FAKE/fail-build-once"; launch
+touch "$FAKE/fail-reload-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ ! -e "$M" ]' "a rollback before any reload leaves no mark when its own reload fails: the old workers draw their own views"
+H=$(calls "VIEWS held"); launch 5
+ok '[ "$RC" = 0 ] && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "going forward again after that holds them"
+touch "$FAKE/fail-reload-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ -e "$M" ]' "with the new code in service a rollback whose reload fails leaves the mark"
+touch "$FAKE/fail-build-once"; launch 5
+ok '[ "$RC" = 1 ] && head_is "$FULL" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ]' "going forward from there drops the mixed views and the mark"
+echo new > "$PROD/$V/page.php"; H=$(calls "VIEWS held"); launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "a rollback after that holds the views of the code in service"
+echo "== a mark left behind (a reload by hand, a run killed right after its reload) costs one compile, no more"
+fresh "$FULL"; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; launch; : > "$M"; H=$(calls "VIEWS held"); launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ] && [ "$(calls "VIEWS held")" = "$H" ]' "the rollback finishes, with the views dropped instead of held and the mark gone"
+echo old > "$PROD/$V/page.php"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "the next move of the files holds the views again"
+: > "$M"; launch 7
+ok '[ "$RC" = 0 ] && [ ! -e "$M" ]' "a resume at 7 takes it away too"
+git -C "$PROD" reset -q --hard "$OLD"; : > "$M"; rm -r "$PROD/$V"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && says "không giữ được giao diện đã dịch sẵn" && [ ! -e "$M" ]' "step 5 with the mark and no folder of compiled views says so and goes on"
 echo "== pre-reload one-off: a stop at the reload, then resume at 7"
 fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan fake:pre")" = 1 ]' "octane:reload fails after the pre-reload one-off applied"
-ok '[ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler")" -lt "$(line_of "docker start fake_deploy_scheduler")" ]' "a stop between the scheduler's stop and its restart starts it again"
+ok '[ "$(calls "docker stop fake_deploy_scheduler")" = 2 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler" 2)" -lt "$(line_of "docker start fake_deploy_scheduler")" ]' "a stop between the scheduler's stop and its restart starts it again"
 launch 7
 ok '[ "$RC" = 0 ] && says "Bỏ qua early: đã chạy" && [ "$(calls "artisan fake:pre")" = 1 ] && [ "$(calls "artisan fake:oneoff")" = 1 ]' "resume at 7 skips the marked pre-reload one-off and finishes"
 
 echo "== the scheduler after an exit that skips die"
 fresh "$FULL"; touch "$FAKE/exit-in-pre"; launch
-ok '[ "$RC" = 3 ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler")" -lt "$(line_of "docker start fake_deploy_scheduler")" ] && ! says "chưa bật lại được"' "an exit inside a pre-reload one-off starts the scheduler again, once (rc $RC)"
+ok '[ "$RC" = 3 ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 2 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler" 2)" -lt "$(line_of "docker start fake_deploy_scheduler")" ] && ! says "chưa bật lại được"' "an exit inside a pre-reload one-off starts the scheduler again, once (rc $RC)"
 fresh "$FULL"; touch "$FAKE/exit-in-pre" "$FAKE/fail-start"; launch
 ok '[ "$RC" = 3 ] && says "Lịch chạy nền (fake_deploy_scheduler) đang dừng và chưa bật lại được"' "a failed start on that exit is said in the log"
 fresh "$FULL"; touch "$FAKE/fail-reload-once" "$FAKE/fail-start"; launch
@@ -654,7 +711,14 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "mật khẩu superuser"'
 fresh "$FULL"; printf '[2026-01-02 00:00:00] production.ERROR: no mail for someone@example.test\n[2026-01-02 00:00:00] production.WARNING: w\n' > "$FAKE/log-on-reload"; launch
 ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 1" && says "[2026-01-02 00:00:00] production.ERROR" && ! says "no mail for"' "another error is counted and shown by time and level only, and does not stop the run"
 fresh "$FULL"; launch
-ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0"' "lines from before the run are not counted"
+ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0" && says "từ bước 0 tới lúc nạp lại: 0"' "lines from before the run are not counted"
+fresh "$FULL"; echo '[2026-01-02 00:00:00] production.ERROR: no database for someone@example.test' > "$FAKE/log-on-migrate"; touch "$FAKE/fail-reload-once"; launch; launch 0
+ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0" && says "từ bước 0 tới lúc nạp lại: 2" && ! says "no database for"' "errors logged during the migrations are counted apart, also after a resume from step 0"
+ok '! says "chỉ đếm phần còn lại"' "a whole log carries no word about a part"
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; : > "$PROD/storage/logs/laravel.log"; launch 7
+ok '[ "$RC" = 0 ] && says "từ bước 0 tới lúc nạp lại: 0" && says "chỉ đếm phần còn lại"' "a log emptied before the reload: the count says that it is a part"
+fresh "$FULL"; touch "$FAKE/log-emptied-on-reload"; launch
+ok '[ "$RC" = 0 ] && says "đã bị làm rỗng sau lúc nạp lại" && ! says "từ bước 0 tới lúc nạp lại:"' "a log emptied at the reload gives no count of what came before"
 fresh "$FULL"; echo "stderr=? debug" > "$FAKE/log-channel"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 0)" && head_is "$OLD"' "an app that logs elsewhere stops the run before anything changes"
 fresh "$FULL"; echo "single=/app/storage/logs/laravel.log critical" > "$FAKE/log-channel"; launch
@@ -688,18 +752,44 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không đọc được d
 fresh "$FULL"; launch; rm "$PROD/storage/logs/laravel.log"; launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD"' "a rollback goes on without the log file"
 
+echo "== Horizon and PgBouncer at the reload"
+fresh "$FULL"; touch "$FAKE/fail-pgbouncer-at-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "docker start fake_deploy_horizon")" = 2 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 3 ] && [ "$(line_of "restart -t 2 fake_deploy_pgbouncer" 3)" -lt "$(line_of "docker start fake_deploy_horizon" 2)" ] && ! says "chưa bật lại được"' "a restart of PgBouncer that fails while Horizon is down is done over, then Horizon and the scheduler start again"
+touch "$FAKE/fail-start-horizon"; launch 7
+ok '[ "$RC" = 1 ] && says "Việc nền (fake_deploy_horizon) đang dừng và chưa bật lại được"' "a Horizon that does not start again is said"
+rm -f "$FAKE/fail-start-horizon"; launch 7
+ok '[ "$RC" = 0 ]' "a resume at 7 finishes"
+fresh "$SCHED"; release 'DECLARED=(schedule)' 'SCHEDULE_ADDED=(x:new)'; launch
+ok '[ "$RC" = 0 ] && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 0 ] && [ "$(calls "docker stop -t 100 fake_deploy_horizon")" = 1 ] && [ "$(calls "docker start fake_deploy_horizon")" = 1 ] && [ "$(line_of "docker restart fake_deploy_scheduler")" -lt "$(line_of "docker stop -t 100 fake_deploy_horizon")" ]' "without a flagged migration Horizon ends its jobs too, PgBouncer stays up and the scheduler does not wait"
+
+echo "== the lists compared are sorted one way, whatever the language of the machine"
+if locale -a 2>/dev/null | grep -ixE 'en_US\.utf-?8' >/dev/null; then
+    fresh "$ENVK2"; release 'ENV_DEFAULT_OK=(A_NEW)'; ( export LC_ALL=en_US.UTF-8; shplan )
+    ok 'grep -qE "code đọc: AZ_NEW A_NEW" "$PLAN" && grep -q "chưa có: AZ_NEW (" "$PLAN" && ! grep -q "comm:" "$PLAN"' "the plan under en_US names the one new setting that is not accepted"
+    fresh "$SCHED2"; release 'DECLARED=(schedule)' 'SCHEDULE_ADDED=(xa x:b)'; ( export LC_ALL=en_US.UTF-8; launch; exit "$RC" ); RC=$?
+    ok '[ "$RC" = 0 ]' "a run under en_US compares the scheduled jobs in one order"
+else echo "  (no en_US here: not checked)"
+fi
+
 echo "== lock timeout: retried, PgBouncer restarted after every attempt"
 fresh "$FULL"; echo 1 > "$FAKE/lockfail-2100_01_01_000000_add_col"; launch
-ok '[ "$RC" = 0 ] && says "Chưa lấy được khóa bảng (lần 1)"' "one lock timeout, then success"
+ok '[ "$RC" = 0 ] && says "Chưa lấy được khóa bảng hoặc bị kẹt khóa (lần 1)"' "one lock timeout, then success"
 ok '[ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 3 ]' "three restarts (failed attempt, good attempt, reload)"
 
 echo "== failed column migration: PgBouncer restarted, code untouched"
 fresh "$FULL"; touch "$FAKE/fail-2100_01_01_000000_add_col"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 4)" && head_is "$OLD"' "stop in step 4, prod still on OLD"
-ok '[ "$(calls "restart -t 2 fake_deploy_pgbouncer")" -ge 1 ]' "PgBouncer restarted after the failed attempt"
+ok '[ "$(calls "restart -t 2 fake_deploy_pgbouncer")" -ge 1 ] && [ "$(calls "docker start fake_deploy_horizon")" = 1 ] && [ "$(line_of "restart -t 2 fake_deploy_pgbouncer")" -lt "$(line_of "docker start fake_deploy_horizon")" ]' "PgBouncer restarted after the failed attempt, then Horizon started"
 rm -f "$FAKE/fail-2100_01_01_000000_add_col"; launch 4
 ok '[ "$RC" = 0 ] && head_is "$FULL"' "resume at step 4 finishes"
 ok '[ "$(calls "MIGRATED 2100_01_01_000000_add_col")" = 1 ]' "each migration ran once"
+
+echo "== a column migration already recorded when step 4 is resumed (the run was killed before its mark)"
+fresh "$FULL"; touch "$FAKE/fail-2100_01_01_000100_add_idx"; launch
+rm -f "$FAKE/fail-2100_01_01_000100_add_idx" "$RUNS/${OLD:0:7}-${FULL:0:8}/mig-2100_01_01_000000_add_col"; touch "$FAKE/fail-stop-horizon"; launch 4
+ok '[ "$RC" = 1 ] && says "đã được ghi" && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 2 ] && [ "$(line_of "restart -t 2 fake_deploy_pgbouncer" 2)" -lt "$(line_of "docker start fake_deploy_horizon" 2)" ]' "a stop while Horizon ends its jobs restarts PgBouncer, then starts Horizon"
+rm -f "$FAKE/fail-stop-horizon"; launch 4
+ok '[ "$RC" = 0 ] && [ "$(calls "restart -t 2 fake_deploy_pgbouncer")" = 4 ] && [ "$(calls "MIGRATED 2100_01_01_000000_add_col")" = 1 ]' "the next resume restarts PgBouncer for it once more and finishes"
 
 echo "== stop in step 6, resume at 6"
 fresh "$FULL"; served; touch "$FAKE/fail-build-once"; launch
@@ -780,18 +870,28 @@ fresh "$WORKER"; release 'DECLARED=(worker)'; launch
 ok '[ "$RC" = 0 ]' "a declared media Worker change lets the app deploy go on"
 fresh "$PERM"; release 'DECLARED=(permission)'; launch
 L1=$(line_of "artisan octane:reload"); S=$(line_of "artisan rbac:sync"); L2=$(line_of "artisan octane:reload" 2)
-ok '[ "$RC" = 0 ] && [ "$(calls "artisan rbac:sync")" = 1 ] && [ "$(calls "artisan octane:reload")" = 2 ] && [ -n "$L1" ] && [ -n "$S" ] && [ -n "$L2" ] && [ "$L1" -lt "$S" ] && [ "$S" -lt "$L2" ]' "a permission change syncs once after the reload, then reloads again so no worker keeps the old list ($L1 < $S < $L2)"
+ok '[ "$RC" = 0 ] && [ "$(calls "artisan rbac:sync")" = 1 ] && [ "$(calls "artisan octane:reload")" = 2 ] && [ -n "$L1" ] && [ -n "$S" ] && [ -n "$L2" ] && [ "$L1" -lt "$S" ] && [ "$S" -lt "$L2" ] && [ "$(line_of "docker start fake_deploy_horizon" 2)" -gt "$L2" ]' "a permission change syncs once after the reload, then reloads again so no worker keeps the old list ($L1 < $S < $L2)"
 fresh "$PERM"; release 'DECLARED=(permission)'; touch "$FAKE/fail-reload-after-sync"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan rbac:sync")" = 1 ]' "the reload after rbac:sync fails"
 launch 7
 ok '[ "$RC" = 0 ] && says "Bỏ qua rbac:sync: đã chạy" && [ "$(calls "artisan rbac:sync")" = 1 ] && [ "$(calls "artisan octane:reload")" = 4 ]' "resume at 7 skips the done rbac:sync and still reloads after it"
 launch rollback
-ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ] && [ "$(calls "artisan octane:reload")" = 6 ]' "a rollback after a permission sync syncs back to the old list and reloads again"
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ] && [ "$(calls "artisan octane:reload")" = 6 ] && [ "$(line_of "docker start fake_deploy_horizon" "$(calls "docker start fake_deploy_horizon")")" -gt "$(line_of "artisan octane:reload" 6)" ]' "a rollback after a permission sync syncs back to the old list and reloads again"
+launch 5
+ok '[ "$RC" = 0 ] && says "XONG" && [ "$(calls "artisan rbac:sync")" = 3 ]' "going forward again after that rollback syncs the new list again"
+fresh "$PERM"; release 'DECLARED=(permission)'; touch "$FAKE/fail-sync-once"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan rbac:sync")" = 1 ]' "rbac:sync itself stops half-way"
+launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "artisan rbac:sync")" = 2 ]' "a rollback after a half-done sync still syncs back to the old list"
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
-ok '[ "$RC" = 0 ] && grep -q "octane:reload, view:clear, khởi động lại horizon + scheduler, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi octane:reload lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
-fresh "$ENVK"; launch
+ok '[ "$RC" = 0 ] && grep -q "octane:reload, view:clear, khởi động lại scheduler, dừng horizon (chờ việc đang chạy xong, tối đa 100 giây) rồi bật lại, view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare, rbac:sync rồi octane:reload và dừng, bật horizon lần nữa" "$PLAN"' "the plan names the sync after the reload and the second reload"
+fresh "$ENVK"; shplan
+ok '[ "$RC" = 0 ] && grep -q "LƯU Ý bước 1 sẽ dừng nếu .env trên prod chưa có: NEW_KEY " "$PLAN"' "the plan names a new env key the release does not allow to default"
+launch
 ok '[ "$RC" = 1 ] && says "thiếu khóa mới: NEW_KEY"' "a new env key missing on prod stops"
-fresh "$ENVK"; release 'ENV_DEFAULT_OK=(NEW_KEY)'; launch
+fresh "$ENVK"; release 'ENV_DEFAULT_OK=(NEW_KEY)'; shplan
+ok '[ "$RC" = 0 ] && ! grep -q "bước 1 sẽ dừng" "$PLAN"' "the plan says nothing of a key allowed to default"
+launch
 ok '[ "$RC" = 0 ]' "the same key allowed to default passes"
 
 echo "== an edited migration passes only with its exact bytes at TARGET pinned in MIG_EDIT_OK"
@@ -825,6 +925,31 @@ LOGF=$(ls "$RUNS"/*-run-*.log | head -1)
 ok 'grep -qF "lý do: down() hardened, up() unchanged" "$LOGF" && grep -qF "| +<?php /** down() hardened */" "$LOGF"' "the run log records the reason and the diff"
 fresh "$EDIT"; release "${ED_REL[@]}" "${PIN/$EDIT_SHA/$ZERO}"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "có sha256 $EDIT_SHA" && head_is "$OLD" && [ "$(calls "pg_dump")" = 0 ]' "a wrong sha stops the run in step 1, before any dump or write"
+
+echo "== config/octane.php passes only with its exact bytes at TARGET pinned in SERVER_OK; no other server file does"
+OPIN="declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA · listeners only\")"
+fresh "$OCT"; release "$OPIN"; plan_out
+ok '[ "$RC" = 0 ] && says "config/octane.php sửa đúng tệp đã duyệt (SERVER_OK): listeners only" && says "+<?php return [\"listeners\" => [\"one\", \"two\"]];"' "plan: the right sha passes and prints its reason and its diff"
+release; plan_out
+ok '[ "$RC" = 1 ] && says "config/octane.php  ← không có trong SERVER_OK"' "an unlisted octane.php stops"
+release "${OPIN/$OCT_SHA/$ZERO}"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK ghi sha256 $ZERO, tệp ở ${OCT:0:8} có sha256 $OCT_SHA"' "a wrong sha stops and names the expected and the actual sha"
+release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA ·  \")"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK[config/octane.php] thiếu lý do"' "an empty reason stops"
+release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA\")"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK[config/octane.php] không theo dạng"' "a value without its \"· reason\" part stops"
+fresh "$OCTC"; release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA · r\" [docker-compose.prod.yml]=\"$OCTC_SHA · r\")"; plan_out
+ok '[ "$RC" = 1 ] && says "docker-compose.prod.yml  ← SERVER_OK không nhận tệp này"' "another server file stops even when pinned"
+release "$OPIN"; plan_out
+ok '[ "$RC" = 1 ] && says "DỪNG  server" && says "docker-compose.prod.yml"' "a pinned octane.php does not let the server file beside it through"
+fresh "$OCTDEL"; release "$OPIN"; plan_out
+ok '[ "$RC" = 1 ] && says "config/octane.php"' "a deleted octane.php stops even when pinned"
+fresh "$FULL"; release "$OPIN"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK nêu tệp không được sửa trong bản này: config/octane.php"' "a pin for a file the release leaves alone stops"
+fresh "$OCT"; release "$OPIN"; launch
+ok '[ "$RC" = 0 ] && says "===== XONG" && head_is "$OCT" && [ "$(calls "artisan octane:reload")" = 1 ]' "a run with it pinned ends XONG with one reload (rc $RC)"
+fresh "$OCT"; release "${OPIN/$OCT_SHA/$ZERO}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && head_is "$OLD" && [ "$(calls "pg_dump")" = 0 ]' "a wrong sha stops the run in step 1, before any dump or write"
 
 echo "== step 0 guards"
 fresh "$FULL"; echo '[{"event":"pull_request","status":"completed","conclusion":"success"}]' > "$FAKE/ci.json"; launch

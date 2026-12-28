@@ -5,11 +5,14 @@ namespace App\Modules\Cms\Providers;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Components\LatestPostsComponent;
 use App\Modules\Cms\Console\BlockCategoryKeys;
+use App\Modules\Cms\Console\CountPublishBlocked;
 use App\Modules\Cms\Console\CountWrongTemplates;
 use App\Modules\Cms\Console\FillMissingUlids;
 use App\Modules\Cms\Console\FlushEntryViews;
+use App\Modules\Cms\Console\OpenLegalDocumentSections;
 use App\Modules\Cms\Console\PruneEntryRevisions;
 use App\Modules\Cms\Console\PublishDueEntries;
+use App\Modules\Cms\Console\PurgeEditSessions;
 use App\Modules\Cms\Console\PurgeTrashedEntries;
 use App\Modules\Cms\Console\PurgeTrashedMenuItems;
 use App\Modules\Cms\Console\PurgeTrashedRedirects;
@@ -29,13 +32,18 @@ use App\Modules\Cms\Listeners\ForgetMemberCategoryScopes;
 use App\Modules\Cms\Listeners\KeepCustomRolesWithinCategoryScope;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Navigation\MenuTargets;
 use App\Modules\Cms\Navigation\SpecialLinks;
 use App\Modules\Cms\Observers\ContentBlockObserver;
+use App\Modules\Cms\Observers\EntryBytesObserver;
+use App\Modules\Cms\Observers\EntryCountsObserver;
 use App\Modules\Cms\Observers\EntryObserver;
+use App\Modules\Cms\Observers\EntryTranslationCountsObserver;
 use App\Modules\Cms\Observers\TaxonomyObserver;
 use App\Modules\Cms\Policies\ContentBlockPolicy;
 use App\Modules\Cms\Policies\EntryPolicy;
@@ -46,18 +54,25 @@ use App\Modules\Cms\Routing\CategoryDependents;
 use App\Modules\Cms\Routing\EntryPageLinks;
 use App\Modules\Cms\Routing\PermalinkKinds;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\ActorCapacities;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EditPresence;
+use App\Modules\Cms\Support\EntryBytesReconciler;
+use App\Modules\Cms\Support\EntryCountsReconciler;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\EntryReviewReach;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LayoutSlotBlocks;
+use App\Modules\Cms\Support\PostsInLanguage;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Events\CustomRolePermissionsAdding;
 use App\Modules\Rbac\Events\InvitationAccepted;
 use App\Modules\Rbac\Events\SiteMembershipChanged;
+use App\Modules\Shared\Contracts\CounterReconciler;
 use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -80,6 +95,13 @@ final class CmsServiceProvider extends ServiceProvider
         // requests, yet is shared within a request so bulk route-sync doesn't re-resolve per entry.
         $this->app->scoped(SectionResolver::class);
 
+        // What the plan takes off the website, read once per request and per website; scoped so one
+        // website's hidden categories never answer for another.
+        $this->app->scoped(HiddenSections::class);
+
+        // Whether a language of the website has only a few versions, told to every list of posts of the request.
+        $this->app->scoped(PostsInLanguage::class);
+
         // CategoryScopes memoizes per request which categories a member may write in; scoped for the
         // same reason — a limit read in one request must never answer for another.
         $this->app->scoped(CategoryScopes::class);
@@ -88,9 +110,20 @@ final class CmsServiceProvider extends ServiceProvider
         // section and limit memos it reads, so a queue read in one request never answers for another.
         $this->app->scoped(EntryReviewReach::class);
 
+        // Who has what open in an editor: holds the request's website, so it is scoped with it.
+        $this->app->scoped(EditPresence::class);
+
+        // Whether the person acting is a member of the website or the platform's staff, read once per
+        // request; scoped so an answer never outlives the request it was read in.
+        $this->app->scoped(ActorCapacities::class);
+
         // The category totals' open bulk batches belong to one request or job; scoped so a batch
         // can never be carried into the next Octane operation.
         $this->app->scoped(CategoryItemCounts::class);
+        // The page and post totals of "Tổng quan", recounted nightly by counters:reconcile.
+        $this->app->tag([EntryCountsReconciler::class], CounterReconciler::TAG);
+        // What the pages and posts take of the plan's storage, recounted nightly too.
+        $this->app->tag([EntryBytesReconciler::class], CounterReconciler::TAG);
         $this->app->scoped(CategoryPublicCounts::class);
 
         // The blocks of the slots around posts, lists and products: reads the request's settings memo
@@ -150,6 +183,14 @@ final class CmsServiceProvider extends ServiceProvider
 
         // Purging an entry drops its block image usage rows (polymorphic, no FK cascade).
         Entry::observe(EntryObserver::class);
+        // The website's page and post totals (EntryCounts), after EntryObserver: its Home-page guard refuses a trash first.
+        Entry::observe(EntryCountsObserver::class);
+        // ... and a language going live or off, which moves an entry on or off the website.
+        EntryTranslation::observe(EntryTranslationCountsObserver::class);
+        // What the website's pages and posts take of its storage (EntryBytes), in the same transaction.
+        Entry::observe(EntryBytesObserver::class);
+        EntryTranslation::observe(EntryBytesObserver::class);
+        LegalDocumentDetail::observe(EntryBytesObserver::class);
         // A file deleted for good is no entry's cover any more (its id, and a value left beside it in meta). Registered
         // here, before MediaServiceProvider's observer drops the usage rows that find those entries.
         // Media never depends on Cms: Cms listens.
@@ -159,12 +200,15 @@ final class CmsServiceProvider extends ServiceProvider
         // Deleting a shared block drops its body's usage rows (polymorphic, no FK cascade).
         ContentBlock::observe(ContentBlockObserver::class);
 
+        // These three read the current website, so each is built by the request's own application when the
+        // event fires: named by class, the dispatcher would build it from the application Octane booted,
+        // which knows no website.
         // A member's category limits on a site follow their roles there (left the site, or never limited).
-        Event::listen(SiteMembershipChanged::class, ForgetMemberCategoryScopes::class);
+        Event::listen(static fn (SiteMembershipChanged $event) => app(ForgetMemberCategoryScopes::class)->handle($event));
         // An accepted invitation's category limits become the new member's, in the accepting transaction.
-        Event::listen(InvitationAccepted::class, CopyInvitationCategoryScopes::class);
+        Event::listen(static fn (InvitationAccepted $event) => app(CopyInvitationCategoryScopes::class)->handle($event));
         // A limited actor never makes a custom role work on their axis when it did not before.
-        Event::listen(CustomRolePermissionsAdding::class, KeepCustomRolesWithinCategoryScope::class);
+        Event::listen(static fn (CustomRolePermissionsAdding $event) => app(KeepCustomRolesWithinCategoryScope::class)->handle($event));
 
         // "Tự thêm trang mới": a published page joins the menus that asked for new pages.
         Event::listen(EntryPublished::class, AddPublishedPageToMenu::class);
@@ -184,11 +228,14 @@ final class CmsServiceProvider extends ServiceProvider
                 PurgeTrashedMenuItems::class,
                 PurgeTrashedEntries::class,
                 PurgeTrashedRedirects::class,
+                CountPublishBlocked::class,
+                PurgeEditSessions::class,
                 CountWrongTemplates::class,
                 ReconcileCategoryCounts::class,
                 ReconcileCategoryPublicCounts::class,
                 RetirePrivateEntryStatus::class,
                 ReconcileFormPlacements::class,
+                OpenLegalDocumentSections::class,
             ]);
         }
     }

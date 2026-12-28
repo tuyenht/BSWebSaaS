@@ -7,6 +7,7 @@ use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Forms\Actions\EnsureContactForm;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
@@ -24,7 +25,8 @@ use Livewire\Livewire;
 /*
  * «Mẫu trang dựng sẵn» of «Trình dựng» (board 27, PR #1154 task 1): the platform's template library
  * in database/page-templates — every template and block preset is a valid page once its pictures are
- * this website's library pictures; a template goes at the end of the page, never replacing it; its
+ * this website's library pictures; on a page that has blocks, «Thêm vào cuối trang» puts a template at
+ * the end (the question itself: EntryEditorBuilderTemplateAskTest); its
  * pictures are copied into the library once; `:brand` is the platform's brand; the search ignores
  * Vietnamese marks and puts the best name first.
  */
@@ -108,6 +110,24 @@ it('reads every template and block preset of the library, each with blocks', fun
     expect($library->template('template:not-there'))->toBeNull();
 });
 
+it('asks only for forms a new website has, so no form block is left empty', function (): void {
+    $library = app(PageTemplateLibrary::class);
+    $keys = [];
+    foreach ([...$library->templates(), ...$library->presets()] as $card) {
+        $blocks = ($library->template($card['key']) ?? $library->preset($card['key']))['blocks'] ?? [];
+        array_walk_recursive($blocks, function (mixed $value, int|string $name) use (&$keys, $card): void {
+            if ($name === 'form_key') {
+                $keys[$value][] = $card['key'];
+            }
+        });
+    }
+    // what ProvisionSite gives every new website
+    $has = app(Tenancy::class)->enter(1, fn (): string => app(EnsureContactForm::class)->handle(['a@example.com'])->key);
+
+    expect($keys)->toHaveKey($has)
+        ->and(array_diff_key($keys, [$has => true]))->toBe([]);
+});
+
 it('passes ValidPageJson for all 55 templates and 28 presets once their pictures are library pictures', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ptlMember();
@@ -174,15 +194,15 @@ it('names the platform brand in place of :brand (white-label)', function (): voi
     expect($all)->not->toContain(':brand')->toContain('Thương Hiệu Thử');
 });
 
-it('inserts a template at the end of the page, never replacing it, its pictures from the library', function (): void {
+it('inserts a template at the end of the page with «Thêm vào cuối trang», its pictures from the library', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ptlMember();
         $template = ptlWithPictures();
         $page = ptlPage($member, [['type' => 'hero', 'props' => ['heading' => 'Đầu trang']]]);
         $n = count($template['blocks']);
 
-        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
-            ->call('applyPageTemplate', $template['key'])
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $component->call('applyPageTemplate', $template['key'], 'append', $component->get('layoutVersion'))
             ->assertHasNoErrors()
             ->assertDispatched('bs-toast');
 
@@ -198,7 +218,7 @@ it('inserts a template at the end of the page, never replacing it, its pictures 
         expect($copied)->toBeGreaterThan(0)->toBeLessThanOrEqual(count($slots));
 
         // a second time: the same pictures again, none copied twice
-        $component->call('applyPageTemplate', $template['key'])->assertHasNoErrors();
+        $component->call('applyPageTemplate', $template['key'], 'append', $component->get('layoutVersion'))->assertHasNoErrors();
         expect($component->get('blocks'))->toHaveCount(1 + 2 * $n)
             ->and(Media::query()->count())->toBe($copied);
     });
@@ -227,8 +247,8 @@ it('inserts the Vietnamese template in another language too, saying it is to be 
         $page->translations()->create(['locale' => 'en', 'title' => 'Sample page', 'slug' => 'sample-page', 'status' => 'draft', 'body' => ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Top']]]]]);
         $template = ptlWithPictures();
 
-        $component = Livewire::withQueryParams(['locale' => 'en'])->actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
-            ->call('applyPageTemplate', $template['key'])
+        $component = Livewire::withQueryParams(['locale' => 'en'])->actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $component->call('applyPageTemplate', $template['key'], 'append', $component->get('layoutVersion'))
             ->assertHasNoErrors()
             ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains($params['text'], __('entries.tpl.translate', ['lang' => Locales::label('en')])));
 
@@ -244,9 +264,10 @@ it('keeps a written body as the first block and gives copied photos their alt te
         $page = ptlPage($member, [['type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>Lời giới thiệu riêng</p>']]]);
         $template = ptlWithPictures();
 
-        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $component
             ->assertSet('prose', true)
-            ->call('applyPageTemplate', $template['key'])
+            ->call('applyPageTemplate', $template['key'], 'append', $component->get('layoutVersion'))
             ->assertHasNoErrors()
             ->assertSet('prose', false);
 
@@ -271,8 +292,8 @@ it('refuses a member who may not upload pictures when the template needs new one
         $template = ptlWithPictures();
         $page = ptlPage($writer, [['type' => 'hero', 'props' => ['heading' => 'Đầu trang']]]);
 
-        $component = Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid])
-            ->call('applyPageTemplate', $template['key'])
+        $component = Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid]);
+        $component->call('applyPageTemplate', $template['key'], 'append', $component->get('layoutVersion'))
             ->assertHasErrors('blocks');
         expect($component->get('blocks'))->toHaveCount(1)
             ->and($component->get('blocks')[0]['props']['heading'] ?? null)->toBe('Đầu trang');

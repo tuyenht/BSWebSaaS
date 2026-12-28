@@ -50,14 +50,15 @@
     <section class="min-w-0 rounded-md border border-border bg-surface shadow-card" aria-labelledby="tm-h-list">
         {{-- Card header: title, how many names the plan allows, add --}}
         @php
-            $full = $limit > 0 && $overview->used >= $limit;
+            $full = $limit > 0 && ! $overview->allowsOneMore($limit);
             $addLocked = $full || $locked;
+            $kept = $limit > 0 ? $overview->keptBeside()?->name : null;
         @endphp
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3" data-jump="add-domain">
             <h2 id="tm-h-list" data-guide="list-head" class="m-0 min-w-0 flex-[1_1_13.75rem] text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.domains_card_title') }}</h2>
-            <span class="text-small text-text-muted">{{ $limit === 0 ? __('admin.domains_none_in_plan') : __('admin.domains_used', ['u' => $overview->used, 'l' => $limit]) }}</span>
+            <span class="text-small text-text-muted">{{ $limit === 0 ? __('admin.domains_none_in_plan') : __($overview->used >= $limit && ! $full ? 'admin.domains_used_one_more' : 'admin.domains_used', ['u' => $overview->used, 'l' => $limit]) }}</span>
             @if ($manage && $limit > 0 && ! $inFrame)
-                <x-bs-admin::button wire:click="openAdd" class="@max-[37.4999rem]:w-full"
+                <x-bs-admin::button wire:click="openAdd" data-jump-focus class="@max-[37.4999rem]:w-full"
                     :aria-disabled="$addLocked ? 'true' : null" :aria-describedby="$full ? 'tm-lim-why' : null">
                     <x-bs-admin::icon name="ri-add" :class="$glyph" />
                     <span>{{ __('admin.domains_add') }}</span>
@@ -115,6 +116,7 @@
                         $g->alt !== null ? [$g->alt, __('admin.domains_role_redirect', ['host' => $display($g->runs)]), $g->rowState(false)] : null,
                     ]));
                 $pill = $g->platform ? 'active' : $g->state;
+                $checking = isset($checks[$g->name]);
             @endphp
             <div wire:key="dg-{{ $g->name }}" class="flex flex-wrap gap-x-3 gap-y-2 px-4 py-3.5 @max-[37.4999rem]:p-3 {{ $loop->first ? '' : 'border-t border-border' }}">
                 <div class="flex min-w-0 flex-[1_1_0] flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -125,8 +127,15 @@
                     @if ($g->platform)
                         <x-bs-admin::status-pill status="domain-platform">{{ __('admin.domains_chip_platform') }}</x-bs-admin::status-pill>
                     @endif
+                    @if ($g->name === $kept)
+                        <x-bs-admin::status-pill status="domain-kept">{{ __('admin.domains_chip_kept') }}</x-bs-admin::status-pill>
+                    @endif
                     <span wire:loading.remove wire:target="check({{ Js::from($g->name) }})" class="contents">
-                        <x-bs-admin::status-pill :status="'domain-'.$pill">{{ $g->state === 'expiring' ? __('admin.domains_st_expiring', ['n' => $g->daysLeft]) : __('admin.domains_st_'.$pill) }}</x-bs-admin::status-pill>
+                        @if ($checking)
+                            <x-bs-admin::status-pill status="domain-verified">{{ __('admin.domains_st_checking') }}</x-bs-admin::status-pill>
+                        @else
+                            <x-bs-admin::status-pill :status="'domain-'.$pill">{{ $g->state === 'expiring' ? __('admin.domains_st_expiring', ['n' => $g->daysLeft]) : __('admin.domains_st_'.$pill) }}</x-bs-admin::status-pill>
+                        @endif
                     </span>
                     <span wire:loading wire:target="check({{ Js::from($g->name) }})">
                         <x-bs-admin::status-pill status="domain-verified">{{ __('admin.domains_st_checking') }}</x-bs-admin::status-pill>
@@ -143,13 +152,18 @@
                                 <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" />{{ __('admin.domains_busy_enable') }}
                             </span>
                         @endif
-                        <span role="status" wire:loading.inline-flex wire:target="check({{ Js::from($g->name) }})" class="min-h-control items-center gap-1.5 text-small text-info-text">
+                        {{-- Read out: one line that is always here, its words set by the server, so a check is
+                             announced once (the line below comes and goes, and is only looked at). --}}
+                        <span role="status" wire:key="tm-check-said-{{ $g->name }}" class="sr-only">{{ $checking ? __('admin.domains_busy_check') : '' }}</span>
+                        {{-- The press shows at once (wire:loading), then until the outcome is in. --}}
+                        <span aria-hidden="true" wire:key="{{ $checking ? 'tm-checking-' : 'tm-check-press-' }}{{ $g->name }}" class="{{ $checking ? 'inline-flex ' : '' }}min-h-control items-center gap-1.5 text-small text-info-text"
+                            @if (! $checking) wire:loading.inline-flex wire:target="check({{ Js::from($g->name) }})" @endif>
                             <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" />{{ __('admin.domains_busy_check') }}
                         </span>
                         @if ($next)
                             <x-bs-admin::button variant="outline" color="primary" size="sm" class="@max-[37.4999rem]:flex-1" data-guide="row-next" wire:click="{{ $next[0] }}({{ Js::from($g->name) }})"
                                 wire:loading.attr="disabled" wire:target="{{ $next[0] }}({{ Js::from($g->name) }})"
-                                :aria-disabled="$locked ? 'true' : null">
+                                :aria-disabled="$locked || ($checking && $next[0] === 'check') ? 'true' : null">
                                 <x-bs-admin::icon :name="$next[1]" :class="$glyph" />
                                 <span>{{ $next[2] }}</span>
                             </x-bs-admin::button>
@@ -252,8 +266,7 @@
                         <span id="tm-www-l" class="block font-semibold text-text-strong">{{ __('admin.domains_dlg_www_label') }} · {{ $addWww ? __('admin.domains_dlg_www_on') : __('admin.domains_dlg_www_off') }}</span>
                         <span class="block text-small text-text-muted">{{ __($addWww ? 'admin.domains_dlg_www_hint_on' : 'admin.domains_dlg_www_hint_off', ['n' => $n]) }}</span>
                     </div>
-                    <button type="button" role="switch" aria-checked="{{ $addWww ? 'true' : 'false' }}" aria-labelledby="tm-www-l" wire:click="toggleWww"
-                            class="switch hit-area"></button>
+                    <x-bs-admin::switch :checked="$addWww" aria-labelledby="tm-www-l" wire:click="toggleWww" />
                 </div>
                 @if ($preview['name'] !== '')
                     <x-bs-admin::alert color="info" class="text-small">{{ __('admin.domains_dlg_preview', ['run' => $preview['runs'], 'alt' => $preview['alt']]).($preview['typedWww'] && $addWww ? ' '.__('admin.domains_dlg_preview_www_note') : '') }}</x-bs-admin::alert>

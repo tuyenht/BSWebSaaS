@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\ThirdPartyCode;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\SiteResolver;
@@ -32,21 +33,37 @@ use Illuminate\Http\Request;
  * resources/js/sf-consent.js decides in the browser: it shows the bar to a visitor without a choice for
  * this notice, records the choice through RecordConsent, writes it into the `__Host-bs_consent` cookie
  * (ConsentCookie; over plain HTTP on a customer's own domain, `bs_consent`, never on a platform
- * subdomain: `platform`) and tells the Google tag (GoogleTag) through a Consent Mode update.
+ * subdomain: `platform`), tells the Google tag (GoogleTag) through a Consent Mode update and, once the
+ * visitor allows ads, loads Meta Pixel and TikTok Pixel. Their ids (`pixels`, AdPixels) are named only on
+ * a page with the bar and only on the website's own domain (AdPixels::runsOn()), as both write their
+ * cookies on the parent domain. `clears` marks every page of such a website there, the bar or not: turning
+ * ads off deletes those cookies on it too.
  *
  * A group shows only when one of the website's tools needs it, with the names of those tools («Đang
  * dùng»). The words and the tools make the notice (ConsentNotices::shown()), and a choice answers
  * that notice's version.
  *
  * Reads, once per request and only for a website whose «Tích hợp» screen was ever saved and that asks
- * for consent: the switched-on tools (one query), the notice (one query) and the privacy page
+ * for consent: the switched-on tools with the pixels' ids (one query), the notice (one query) and the privacy page
  * (PrivacyPolicyLink, up to three); on a `www.` host, whether the name without it is the website's too
  * (SiteResolver, from the shared cache, which keeps a found name 5 minutes and a missing one 60
  * seconds; up to three queries on a cold cache). Registered scoped: the decision is the request's.
+ *
+ * «Xem trước trên website» of the cookie notice (ConsentNoticePreviewController) is the one exception
+ * to "no preview": on that preview only (marked by previewNotice(), on the request itself) the page
+ * draws the bar in the words the member is still editing (ConsentNoticeDraft; the published words when
+ * there is no draft), whatever the website asks, with the tools in use, and marks it inert (`i` in the
+ * script's config): the script then sends nothing and writes no cookie, and its version
+ * (PREVIEW_VERSION, a label of the platform's that no notice ever holds) would answer no notice anyway.
  */
 final class ConsentBanner
 {
-    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool}|false|null */
+    /** The version the preview's bar shows: in the platform's own labels, and never one of its notices. */
+    public const string PREVIEW_VERSION = ConsentNotices::DEFAULT_PREFIX.'preview';
+
+    private const string PREVIEW = 'storefront.consent-preview';
+
+    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}|false|null */
     private array|false|null $page = null;
 
     public function __construct(
@@ -54,12 +71,22 @@ final class ConsentBanner
         private readonly ConsentNotices $notices,
         private readonly PrivacyPolicyLink $policy,
         private readonly SiteResolver $sites,
+        private readonly ConsentNoticeDraft $drafts,
     ) {}
+
+    /**
+     * Marks the request as the cookie notice's preview: drawn in preview mode (PreviewMode), the page
+     * shows the inert bar in the member's draft. Kept on the request, so it never outlives it under Octane.
+     */
+    public static function previewNotice(Request $request): void
+    {
+        $request->attributes->set(self::PREVIEW, true);
+    }
 
     /**
      * What the banner of a page in $locale shows, or null when the page has no banner.
      *
-     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool}|null
+     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}|null
      */
     public function forPage(string $locale): ?array
     {
@@ -68,10 +95,13 @@ final class ConsentBanner
         return $this->page === false ? null : $this->page;
     }
 
-    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool}|false */
+    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}|false */
     private function decide(string $locale): array|false
     {
         $request = request();
+        if (PreviewMode::on() && $request->attributes->getBoolean(self::PREVIEW)) {
+            return $this->preview($locale);
+        }
         $bar = ThirdPartyCode::mayRun($request);
         if (! $bar && ! self::websitePage($request)) {
             return false;
@@ -81,11 +111,14 @@ final class ConsentBanner
             return false;
         }
 
-        $groups = $this->notices->tools();
+        $on = $this->notices->switchedOn();
+        $groups = $this->notices->tools($on);
         if ($groups === []) {
             return false;
         }
         $shown = $this->notices->shown($locale, $groups);
+        $resolved = $request->attributes->get(ResolvedHost::class);
+        $pixels = AdPixels::runsOn($resolved instanceof ResolvedHost ? $resolved : null, $request->getHost()) ? AdPixels::config($on) : [];
 
         return [
             'locale' => $locale,
@@ -97,6 +130,47 @@ final class ConsentBanner
             'bar' => $bar,
             'cleanup' => $this->cleanup($request),
             'platform' => self::platformSubdomain($request),
+            'inert' => false,
+            'clears' => $pixels !== [],
+            'pixels' => $bar ? $pixels : [],
+        ];
+    }
+
+    /**
+     * The bar of the cookie notice's preview in $locale: the member's draft over the platform's default
+     * words, or the words a page shows now when there is no draft; never a choice to keep.
+     *
+     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool, inert: bool, clears: bool, pixels: array<string, array{string, bool}>}
+     */
+    private function preview(string $locale): array
+    {
+        $groups = $this->notices->tools();
+        $draft = $this->drafts->get($locale);
+        if ($draft === null) {
+            $text = $this->notices->shown($locale, $groups)['text'];
+        } else {
+            $text = ConsentNotices::defaultText($locale);
+            foreach ($draft as $part => $value) {
+                $value = mb_trim($value);   // as publishing writes them: the spaces of any keyboard are no words
+                if ($value !== '') {
+                    $text[$part] = $value;
+                }
+            }
+        }
+
+        return [
+            'locale' => $locale,
+            'version' => self::PREVIEW_VERSION,
+            'text' => $text,
+            'groups' => $groups,
+            'policy' => $this->policy->url($locale),
+            'path' => RecordConsent::PATH,
+            'bar' => true,
+            'cleanup' => [],
+            'platform' => false,
+            'inert' => true,
+            'clears' => false,
+            'pixels' => [],
         ];
     }
 

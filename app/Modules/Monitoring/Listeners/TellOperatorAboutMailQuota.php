@@ -12,8 +12,8 @@ use Throwable;
 /**
  * Mails the platform's operator, on the monitoring mailer, when a website reaches its abuse ceiling
  * of the shared outbox (its ordinary mails now wait for the next day) or when all websites together
- * reach 90% of the platform's daily ceiling. The counting side sends each at most once a day
- * (MailQuotaReached); a website's own 80% / 100% thresholds are not for the operator.
+ * reach 90% of the platform's daily ceiling. The counting side sends each ceiling at most
+ * once a day (MailQuotaReached); a website's own 80% / 100% thresholds are not for the operator.
  * Never throws: the mail that crossed the threshold has been sent already.
  */
 final readonly class TellOperatorAboutMailQuota

@@ -129,24 +129,25 @@ it('lists the library on a flat query budget (no N+1 across rows)', function ():
     expect($count)->toBeLessThanOrEqual(30);
 });
 
-it('lays the tools out as board 12 draws them: select-all, search, Sort and the view switch on one row, the filters below', function (): void {
+it('lays the tools out as board 12 draws them: select-all, search, the filters, Sort and the view switch on one row', function (): void {
     $manager = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($manager, 'admin', ['media.view', 'media.delete.any']));
     seedMediaAsset(1, ['original_filename' => 'xuong.png']);
 
     $html = $this->actingAs($manager)->get('http://a.test/admin/media')->assertOk()->getContent();
 
-    // Two layouts, one copy each of «Chọn tất cả» and Sắp xếp: the wide row first, then the narrow one.
+    // «Chọn tất cả» and the view switch have a copy for each layout; there is one Sắp xếp for both.
     preg_match_all('/aria-controls="(sm-[0-9a-f]{8}(?:-wide)?)"/', $html, $sorts);
-    expect(array_values(array_unique($sorts[1])))->toHaveCount(2)
-        ->and($sorts[1][0])->toEndWith('-wide')
-        ->and(substr_count($html, e(__('media.lib.sel_all_aria'))))->toBe(2);
+    $view = 'aria-label="'.e(__('media.lib.view_label')).'"';
+    expect(array_values(array_unique($sorts[1])))->toHaveCount(1)
+        ->and(substr_count($html, e(__('media.lib.sel_all_aria'))))->toBe(2)
+        ->and(substr_count($html, $view))->toBe(2);
 
-    // Row 1 in the order seen (the Tab order): select-all, search, Sort, grid / list; the filter buttons come after it.
+    // The wide row in the order seen (the Tab order): select-all, search, the filter buttons, Sort, grid / list.
     $at = fn (string $needle): int|false => strpos($html, $needle);
-    $wide = $at('-wide"');
+    $sort = $at('aria-controls="'.$sorts[1][0].'"');
     expect($at(e(__('media.lib.sel_all_aria'))))->toBeLessThan($at('id="media-search"'))
-        ->and($at('id="media-search"'))->toBeLessThan($wide)
-        ->and($wide)->toBeLessThan($at('aria-label="'.e(__('media.lib.view_label')).'"'))
-        ->and($at('aria-label="'.e(__('media.lib.view_label')).'"'))->toBeLessThan($at('data-fsec="kinds"'));
+        ->and($at('id="media-search"'))->toBeLessThan($at('data-fsec="kinds"'))
+        ->and($at('data-fsec="kinds"'))->toBeLessThan($sort)
+        ->and($sort)->toBeLessThan(strrpos($html, $view));
 });

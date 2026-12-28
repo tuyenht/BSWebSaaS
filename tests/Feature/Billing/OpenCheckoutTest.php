@@ -535,20 +535,54 @@ it('pauses a website whose first plan\'s order the gateway refused while the cus
         ->and(ocSiteStatuses())->toBe([1 => 'paused', 2 => 'active']);
 });
 
+/** The subscription as if made $minutes ago, as time passing would leave it (its start is guarded: privileged role, guards off). */
+function ocMadeAgo(int $subscription, int $minutes): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($subscription, $minutes): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update('update subscriptions set created_at = now() - make_interval(mins => ?) where id = ?', [$minutes, $subscription]);
+    });
+}
+
+it('opens no new order for a first plan in its last days, kept for staff to confirm, and says from when one can be placed', function (int $minutes, bool $opens, string $status = 'expired'): void {
+    $staff = ocStaff();
+    [$subscription, $first] = ocExpiredFirstPlan();
+    ocMadeAgo($subscription, (ExpireBilling::PENDING_MAX_DAYS - ExpireBilling::CONFIRM_DAYS) * 24 * 60 + $minutes);
+    $open = fn () => app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+
+    if ($opens) {
+        expect($open()->ulid)->not->toBe($first);
+
+        return;
+    }
+    // the pass that marks it expired may still be to come (an expired order never opens again: guards off)
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($first, $status): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('billing_checkouts')->where('ulid', $first)->update(['status' => $status]);
+    });
+    $refused = null;
+    try {
+        $open();
+    } catch (CheckoutRefused $e) {
+        $refused = $e;
+    }
+    $ends = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $subscription)->value('created_at'))->addDays(ExpireBilling::PENDING_MAX_DAYS);
+
+    expect($refused?->reason)->toBe(CheckoutRefused::FIRST_PLAN_ENDING)
+        ->and($refused?->text())->toContain($ends->setTimezone('Asia/Ho_Chi_Minh')->format('d/m/Y'))
+        // the order whose money may still be confirmed stays
+        ->and(DB::table('billing_checkouts')->pluck('status', 'ulid')->all())->toBe([$first => $status]);
+})->with(['ten minutes before those days' => [-10, true], 'as they began' => [0, false], 'near their end' => [3 * 24 * 60 - 10, false], 'its last order still open' => [60, false, 'open']]);
+
 it('expires a first plan ordered again and again once it is PENDING_MAX_DAYS old, so a website never stays out of the limit', function (bool $over): void {
     $days = ExpireBilling::PENDING_MAX_DAYS - ($over ? 0 : 1);
     $staff = ocStaff();
     $gateway = ocGateway();
     ocTrialCustomer();
     [$subscription] = ocExpiredFirstPlan();
-    // made $days days ago, as time passing would leave it (its start is guarded: privileged role, guards off)
-    DB::connection('pgsql_admin')->transaction(function ($admin) use ($subscription, $days): void {
-        $admin->statement('set local session_replication_role = replica');
-        $admin->update('update subscriptions set created_at = now() - make_interval(days => ?) where id = ?', [$days, $subscription]);
-    });
-
     // ordered again: the same pending plan, its expired order replaced by a new one, open for days yet
     $again = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+    ocMadeAgo($subscription, $days * 24 * 60);
 
     expect(DB::table('billing_checkouts')->where('ulid', $again->ulid)->value('subscription_id'))->toBe($subscription)
         ->and(app(ExpireBilling::class)->pendingSubscriptions())->toBe($over ? 1 : 0)

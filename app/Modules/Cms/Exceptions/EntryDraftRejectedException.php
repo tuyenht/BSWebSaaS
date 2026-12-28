@@ -23,6 +23,8 @@ use DomainException;
  *  - subpage_path_taken: a language the change puts live ($locale) moves a live sub-page of the page
  *    to $path (unprefixed, as a route stores it), and that address belongs to other content (the
  *    page's own address is free).
+ *  - subpage_scheduled: the change gives the page another link, and a scheduled page under it, which
+ *    the person may not publish, would go live at another address ($sentence: ScheduledSubPages::heldBy()).
  *  - workflow_governed: an approval workflow governs the entry; the change must be approved.
  *  - change_open: a live entry with a pending change cannot be scheduled (it would leave the website
  *    and go back on at the time with content nobody who may publish has put there); the change is
@@ -32,10 +34,10 @@ final class EntryDraftRejectedException extends DomainException
 {
     public const array REASONS = [
         'change_locked', 'change_pending', 'change_stale', 'not_live', 'content_invalid',
-        'category_governed', 'locale_disabled', 'slug_taken', 'subpage_path_taken', 'workflow_governed', 'change_open',
+        'category_governed', 'locale_disabled', 'slug_taken', 'subpage_path_taken', 'subpage_scheduled', 'workflow_governed', 'change_open',
     ];
 
-    public function __construct(public readonly string $reason, public readonly string $path = '', public readonly string $locale = '')
+    public function __construct(public readonly string $reason, public readonly string $path = '', public readonly string $locale = '', public readonly string $sentence = '')
     {
         parent::__construct($reason);
     }
@@ -55,6 +57,8 @@ final class EntryDraftRejectedException extends DomainException
     /** The sentence to show, in the current locale. */
     public function userMessage(): string
     {
-        return __('entries.change_err_'.$this->reason, ['path' => $this->path]);
+        return $this->reason === 'subpage_scheduled'
+            ? $this->sentence
+            : __('entries.change_err_'.$this->reason, ['path' => $this->path]);
     }
 }

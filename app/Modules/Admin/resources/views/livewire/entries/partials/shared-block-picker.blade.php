@@ -58,9 +58,11 @@
         clearQ() { this.q = ''; this.$nextTick(() => document.getElementById('ref-pick-q')?.focus()); },
         async insert(r) {
             if (this.cap || this.busy) { return; }
-            this.busy = true; this.pick = r.ulid; this.insErr = false;
-            let at = null;
-            try { at = await $wire.insertSharedBlock(r.ulid, this.at); } catch (e) { at = null; } finally { this.busy = false; this.pick = null; }
+            this.busy = true; this.pick = r.ulid; this.insErr = false; this.notice = '';
+            let at = null, closed = false;
+            // the website stopped being open: the frame's box says so (admin-session.js), the list stays as it was
+            try { at = await $wire.insertSharedBlock(r.ulid, this.at); } catch (e) { closed = e?.status === 403 && typeof e.body === 'string' && e.body === window.bsClosedRefusal; } finally { this.busy = false; this.pick = null; }
+            if (closed) { return; }
             if (typeof at !== 'number') {
                 this.insErr = true;
                 await this.load();
@@ -82,7 +84,7 @@
                 <div class="flex flex-col gap-2">
                     <p class="m-0 text-small text-text-muted" aria-hidden="true">{{ __('entries.ref.loading') }}</p>
                     @for ($k = 0; $k < 3; $k++)
-                        <div class="h-14 shrink-0 animate-pulse rounded-[0.625rem] bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></div>
+                        <x-bs-admin::skeleton radius="rounded-[0.625rem]" class="h-14 shrink-0" />
                     @endfor
                 </div>
             </template>

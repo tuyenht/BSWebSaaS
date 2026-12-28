@@ -9,7 +9,7 @@
     with neither, the body keeps its single column. The `after_post` slot's blocks close the page. A post whose body opens with a title band gets its h1 and
     breadcrumb from that band instead, printed full width above the columns. A post's own look («Mẫu hiển thị», $layoutVariant) changes two
     things on any layout that includes this one: `hero` puts the cover photo at the full page width
-    above the band, `wide` draws no side column (the contents stay as the closed list above the text).
+    above the band (no cover: the same frame, empty, named «no cover photo yet»), `wide` draws no side column (the contents stay as the closed list above the text).
     Everything comes server-built from the controller; no id reaches the markup.
 --}}
 @php
@@ -30,6 +30,8 @@
     $sfRelated = $sfPlain ? [] : ($related ?? []);
     $sfToc = $toc ?? [];
     $sfHero = ($layoutVariant ?? null) === 'hero' && $sfCover !== null;
+    // The hero look of a post with no cover keeps the full-width frame, empty: the soft brand tint with a picture glyph.
+    $sfHeroEmpty = ($layoutVariant ?? null) === 'hero' && $sfCover === null;
     $sfWide = ($layoutVariant ?? null) === 'wide';
     $sfAside = $sfWide ? '' : trim((string) (($slotHtml ?? [])['post_aside'] ?? ''));
     // The news look: who wrote it and how long it takes (under the title), a share bar beside the text and a reading
@@ -50,16 +52,24 @@
 <html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
 <head>
 @include('theme::partials.head')
+@if (isset($legalDocument))
+@include('theme::partials.legal-styles')
+@endif
 @include('theme::partials.tracking', ['trackingSlot' => 'head'])
 @include('theme::partials.embed-code', ['embedSlot' => 'head'])
 </head>
 <body>
 @include('theme::partials.embed-code', ['embedSlot' => 'body_top'])
     <a class="sf-skip" href="#noi-dung"@if (! empty($preview)) target="_self"@endif>{{ __('storefront.skip_to_content') }}</a>
+@include('theme::partials.consent-bar')
 @if (! empty($preview))
     <p class="sf-preview" role="note">{{ __(! empty($previewLive) ? 'storefront.preview_band_live' : 'storefront.preview_band') }}</p>
 @endif
     @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
+@if (isset($legalDocument))
+{{-- an official document has a page body of its own --}}
+@include('theme::partials.legal-document')
+@else
 @if ($sfRail)
     <div class="post-progress" aria-hidden="true"><span class="post-progress__bar"></span></div>
 @endif
@@ -72,6 +82,10 @@
                 <figcaption class="post-cover__caption">{{ $sfCover['caption'] }}</figcaption>
 @endif
             </figure>
+@elseif ($sfOwnBand && $sfHeroEmpty)
+            <div class="post-cover post-cover--hero">
+                <div class="post-cover__empty" role="img" aria-label="{{ __('storefront.post_cover_none') }}">@include('theme::partials.sf-icon', ['name' => 'image', 'size' => 32, 'stroke' => 1.5])</div>
+            </div>
 @endif
 @if ($sfOwnBand)
             <header class="post-band{{ $sfJobBand ? ' post-band--job' : '' }}">
@@ -198,6 +212,7 @@
         <div class="slot-band">{!! $sfAfter !!}</div>
 @endif
     </main>
+@endif
 @include('theme::partials.embed-code', ['embedSlot' => 'body_end'])
     @include('theme::partials.footer', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
 @include('theme::partials.embed-code', ['embedSlot' => 'foot'])

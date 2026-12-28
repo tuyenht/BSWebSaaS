@@ -8,13 +8,17 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -22,6 +26,7 @@ use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowState;
 use App\Modules\Workflow\Models\WorkflowTransition;
+use Closure;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +66,15 @@ final readonly class ApproveEntryForLater
     /** The audit mark of a post taken out of the due queue because an address its publication writes is taken. */
     public const string HELD_ADDRESS = 'address';
 
+    /** The audit mark of an official document taken out of the due queue because its facts are not complete. */
+    public const string HELD_DOCUMENT = 'document';
+
+    /** The audit mark of a post taken out of the due queue because its content fails «Kiểm tra trước khi đăng». */
+    public const string HELD_BLOCKED = 'blocked';
+
+    /** The audit mark of a post taken out of the due queue because its section is outside the website's plan. */
+    public const string HELD_PLAN = 'plan';
+
     public function __construct(
         private EntryWorkflowResolver $workflows,
         private ApplyEntryWorkflowTransition $transitions,
@@ -86,10 +100,12 @@ final readonly class ApproveEntryForLater
             if ($entry->trashed()) {
                 throw new AuthorizationException(__('entries.err_publish_forbidden'));
             }
+            app(SectionWrites::class)->guard($entry);
             if ($publishAt <= now()) {
                 throw new SchedulePastException;
             }
             ExpiredContentException::guard($entry->expires_at, $publishAt);
+            PublishBlockedException::guard($entry, going: [$locale]);
             if (! $entry->translationFor($locale) instanceof EntryTranslation) {
                 throw InvalidTransitionException::notDefined($transitionKey);
             }
@@ -247,10 +263,16 @@ final readonly class ApproveEntryForLater
      * when the row was no longer due (trashed, cancelled, rescheduled or gone) and nothing was written.
      * With the flow switched off since, the post is no longer governed: the approver and the stage are
      * cleared and it goes live as an ordinary scheduled post (PublishScheduledEntry), whether the approver
-     * still exists or not, its author told. Any other failure (a route conflict) propagates, leaving the row
-     * scheduled, for the sweep's own handling.
+     * still exists or not, its author told. Any other failure (a route conflict, an official document whose
+     * facts are not complete) propagates, leaving the row scheduled, for the sweep's own handling.
+     *
      *
      * @return 'published'|'held'|'skipped'|'not_due'
+     *
+     * @throws RouteConflictException
+     * @throws IncompleteLegalDocumentException
+     * @throws PublishBlockedException content that still holds an error of «Kiểm tra trước khi đăng» (nothing was written)
+     * @throws SectionReadOnlyException the plan no longer gives the post's section (nothing was written)
      */
     public function publishDue(Entry $entry): string
     {
@@ -271,6 +293,8 @@ final readonly class ApproveEntryForLater
             if (! $due) {
                 return 'not_due';
             }
+
+            app(SectionWrites::class)->guard($entry);   // before any other answer: its section is not the plan's any more
 
             $approverId = $entry->scheduled_by;
             $workflow = $this->workflows->forEntry($entry);
@@ -318,6 +342,9 @@ final readonly class ApproveEntryForLater
 
             try {
                 $this->transitions->handle($entry, $locale, $approver, $move->key);
+            } catch (PublishBlockedException $blocked) {
+                // not a lost right: entries:publish-due takes it out of the queue and says why (holdBlocked)
+                throw $blocked;
             } catch (AuthorizationException) {
                 $entry->refresh();
 
@@ -348,7 +375,65 @@ final readonly class ApproveEntryForLater
      */
     public function holdTakenAddress(Entry $entry, RouteConflictException $conflict): bool
     {
-        return DB::transaction(function () use ($entry, $conflict): bool {
+        return $this->leaveQueue($entry, 'failed_address', ['held' => self::HELD_ADDRESS, 'path' => $conflict->path, 'locale' => $conflict->locale],
+            static fn (string $locale): array => ['path' => $conflict->address($locale)]);
+    }
+
+    /**
+     * entries:publish-due after a due post was refused because it is an official document that lacks
+     * something it needs on the website (LegalDocumentPublication; the refused publication rolled back,
+     * so the row is still scheduled). It leaves the due queue the way holdTakenAddress() takes a post out
+     * of it, so it is told once, not every minute: its author and whoever scheduled it.
+     *
+     * @return bool false when the row was no longer due (trashed, cancelled, rescheduled or gone) and nothing was written
+     */
+    public function holdIncompleteDocument(Entry $entry, IncompleteLegalDocumentException $refused): bool
+    {
+        return $this->leaveQueue($entry, 'failed_document', ['held' => self::HELD_DOCUMENT, 'missing' => $refused->missing],
+            static fn (string $locale): array => ['missing' => $refused->missing]);
+    }
+
+    /**
+     * entries:publish-due after a due post was refused because its content still holds an error of «Kiểm tra
+     * trước khi đăng» (a template's sample text, a placeholder, a form or a category that is gone): it stays
+     * so until someone edits it, so it leaves the due queue the way holdTakenAddress() takes a post out of
+     * it, its author and whoever scheduled it told once how many errors to fix.
+     *
+     * @return bool false when the row was no longer due (trashed, cancelled, rescheduled or gone) and nothing was written
+     */
+    public function holdBlocked(Entry $entry, PublishBlockedException $blocked): bool
+    {
+        $errors = count($blocked->errors);
+
+        return $this->leaveQueue($entry, 'failed_blocked', ['held' => self::HELD_BLOCKED, 'errors' => $errors],
+            static fn (string $locale): array => ['n' => $errors]);
+    }
+
+    /**
+     * entries:publish-due after a due post was refused because the website's plan no longer gives its
+     * section (SectionWrites): the post is kept and only read there, so its time passes and it leaves the
+     * due queue the way holdTakenAddress() takes a post out of it, not one word of it changed. Its author
+     * and whoever scheduled it are told once, not every minute.
+     *
+     * @return bool false when the row was no longer due (trashed, cancelled, rescheduled or gone) and nothing was written
+     */
+    public function holdClosedSection(Entry $entry): bool
+    {
+        return $this->leaveQueue($entry, 'failed_plan', ['held' => self::HELD_PLAN], static fn (string $locale): array => []);
+    }
+
+    /**
+     * Take a due post that cannot be published off the schedule, its time and approver cleared, and tell
+     * its author and whoever scheduled it why, once. $sentence is the notice's sentence for a post with no
+     * approval flow; `_draft` and `_review` after it name the two ends under one (a draft at the flow's
+     * initial stage, or waiting for review again).
+     *
+     * @param  array<string, mixed>  $mark  what the audit line says held it
+     * @param  Closure(string): array<string, mixed>  $facts  what the notice carries besides the post, for its language
+     */
+    private function leaveQueue(Entry $entry, string $sentence, array $mark, Closure $facts): bool
+    {
+        return DB::transaction(function () use ($entry, $sentence, $mark, $facts): bool {
             $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->first();
             if ($locked === null) {
                 return false;
@@ -372,25 +457,32 @@ final readonly class ApproveEntryForLater
                 $atStart = $stage instanceof WorkflowState && $stage->is_initial;
             }
             $status = $atStart ? EntryStatus::Draft->value : EntryStatus::Pending->value;
+            $mark += ['slot' => $this->slotOf($entry)];
 
             $entry->update(['status' => $status, 'published_at' => null, 'scheduled_by' => null]
                 + ($workflow instanceof Workflow ? [] : ['workflow_state' => null]));
             if ($workflow instanceof Workflow && $atStart) {
                 $this->translationsToDraft($entry);
             }
-            EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $status, 'scheduler', null, ['held' => self::HELD_ADDRESS, 'path' => $conflict->path], actorLabel: 'system');
+            EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $status, 'scheduler', null, $mark, actorLabel: 'system');
 
             $locale = $this->localeOf($entry);
             if ($locale !== null) {
-                $this->notifier->scheduleAddressTaken($entry, $locale, $scheduler, match (true) {
-                    ! $workflow instanceof Workflow => 'failed_address',
-                    $atStart => 'failed_address_draft',
-                    default => 'failed_address_review',
-                }, $conflict->address($locale));
+                $this->notifier->scheduleImpossible($entry, $locale, $scheduler, $sentence.match (true) {
+                    ! $workflow instanceof Workflow => '',
+                    $atStart => '_draft',
+                    default => '_review',
+                }, $facts($locale));
             }
 
             return true;
         });
+    }
+
+    /** The time the post was due, for its audit line: read before the entry's time is cleared. */
+    private function slotOf(Entry $entry): ?string
+    {
+        return $entry->published_at?->toImmutable()->utc()->format(DATE_ATOM);
     }
 
     /**
@@ -424,12 +516,13 @@ final readonly class ApproveEntryForLater
         $stage = $workflow->states->firstWhere('key', EntryWorkflowResolver::originIn($workflow, $entry));
         $atStart = $stage instanceof WorkflowState && $stage->is_initial;
         $status = $atStart ? EntryStatus::Draft->value : EntryStatus::Pending->value;
+        $slot = $this->slotOf($entry);
 
         $entry->update(['status' => $status, 'published_at' => null, 'scheduled_by' => null]);
         if ($atStart) {
             $this->translationsToDraft($entry);
         }
-        EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $status, 'scheduler', null, ['held' => $why], actorLabel: 'system');
+        EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $status, 'scheduler', null, ['held' => $why, 'slot' => $slot], actorLabel: 'system');
         if ($locale !== null) {
             $this->notifier->scheduleFailed($entry, $locale, $approverId, $atStart ? self::HELD_TO_DRAFT : $why);
         }

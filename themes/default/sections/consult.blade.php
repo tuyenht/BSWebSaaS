@@ -29,7 +29,7 @@
     <p class="slot-consult__text">{{ $props['text'] }}</p>
 @endif
 @if (! empty($props['button_label']) && $sfButton !== null)
-    <a class="slot-consult__button" href="{{ $sfButton['href'] }}"@if ($sfButton['blank']) target="_blank" rel="noopener"@elseif ($sfButton['download']) download=""@endif>{{ $props['button_label'] }}@if ($sfButton['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+    <a class="slot-consult__button" href="{{ $sfButton['href'] }}"@if ($sfButton['blank']) target="_blank" rel="noopener"@elseif ($sfButton['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'button', 'words' => $props['button_label']])@if ($sfButton['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
 @if (($sfLines['call'] ?? null) !== null)
     <a class="slot-consult__call" href="{{ $sfLines['call'] }}">{{ __('storefront.hotline_number', ['phone' => $sfLines['phone']]) }}</a>

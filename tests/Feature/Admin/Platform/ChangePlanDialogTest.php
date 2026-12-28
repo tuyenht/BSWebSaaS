@@ -75,7 +75,7 @@ it('moves a customer to the chosen plan, recording the reason and both plans', f
         ->assertSee(__('admin.customers_dlg_current_tag'))
         ->call('choose', $pro->key)
         ->assertSet('to', $pro->key)
-        ->assertSee('Số ngôn ngữ tối đa')
+        ->assertSee('Số ngôn ngữ')->assertDontSee('Số ngôn ngữ tối đa')
         ->assertSee(__('admin.customers_dlg_change_up'))
         ->assertSee(__('admin.customers_dlg_apply', ['n' => 2, 'list' => ': A · B']))
         ->set('reason', 'Khách gia hạn năm')

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Actions\Concerns;
 
+use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -18,6 +19,10 @@ use Illuminate\Support\Facades\Gate;
  * actions follow (EditsTaxonomyTree::authorizeManage). A member limited to some product categories
  * changes only products inside them (CatalogPolicy, asked about the product) and files a product only
  * under a category inside them (authorizeFiling).
+ *
+ * The website's plan comes on top, whoever acts (a super_admin, the console too): with no products in
+ * it every change is refused (ProductsReadOnlyException), while moving to the Trash and deleting for
+ * good stay allowed. $byPlan false is for the system taking down what has reached its end time.
  */
 trait AuthorizesCatalogChange
 {
@@ -26,11 +31,14 @@ trait AuthorizesCatalogChange
      *
      * @throws AuthorizationException
      */
-    private function authorizeCatalog(string $ability, Product|string $subject = Product::class): void
+    private function authorizeCatalog(string $ability, Product|string $subject = Product::class, bool $byPlan = true): void
     {
         $user = Auth::user();
         if ($user instanceof User) {
             Gate::forUser($user)->authorize($ability, $subject);
+        }
+        if ($byPlan && ! in_array($ability, ['delete', 'forceDelete'], true)) {
+            ProductsReadOnlyException::guard();
         }
     }
 

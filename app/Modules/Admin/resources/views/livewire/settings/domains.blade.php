@@ -34,7 +34,7 @@
         // section «Tên miền»), its add button ending the frame's title row; the platform console keeps
         // its own title and the button on the card.
         $inFrame = $siteUlid === null && $allowed;
-        $full = $inFrame && ! ($failed ?? false) && $limit > 0 && $overview->used >= $limit;
+        $full = $inFrame && ! ($failed ?? false) && $limit > 0 && ! $overview->allowsOneMore($limit);
         $addLocked = $full || ($inFrame && ! ($failed ?? false) && $locked);
     @endphp
     @if ($inFrame)
@@ -76,6 +76,12 @@
 
             @include('admin::livewire.settings.domains-body')
         </div>
+    @endif
+
+    {{-- Only while a check of this tab runs; the certificate's own poll above keeps its schedule. In a
+         background tab too: the owner is often at their registrar meanwhile, and it ends by itself. --}}
+    @if ($allowed && ! ($failed ?? false) && $checks !== [])
+        <span hidden wire:key="tm-check-poll" wire:poll.2s.keep-alive="finishChecks"></span>
     @endif
 
     <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$toastUndo ? 'undo' : null" :seq="$toastSeq" />

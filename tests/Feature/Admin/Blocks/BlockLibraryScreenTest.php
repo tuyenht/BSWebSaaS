@@ -22,6 +22,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
@@ -252,14 +253,16 @@ it('saves one language of a block in the block editor with the version it read, 
     $block = libraryBlock(1, 'footer', 'Chân trang');
 
     $this->actingAs($editor)->get('http://a.test/admin/blocks/'.$block->ulid.'/edit')->assertOk()
-        ->assertSeeText('Đang sửa khối dùng chung · Chân trang')->assertSeeText('Lưu & quay lại');
+        ->assertSeeText('Đang sửa khối dùng chung · Chân trang')->assertSeeText('Lưu & quay lại')
+        // a screen of its own, without the builder's phone menu: its save stays in the band
+        ->assertDontSee('data-pb-menu-save', false);
 
     app(Tenancy::class)->enter(1, function () use ($editor, $block): void {
         $page = Livewire::actingAs($editor)->test(BlockEditor::class, ['ulid' => $block->ulid])->assertSet('blocks', []);
         $page->call('addBlock', 'richtext');
         expect($page->get('blocks'))->toHaveCount(1);
 
-        $page->call('saveAndReturn')->assertHasNoErrors()->assertRedirect(route('admin.blocks.index'));
+        $page->call('saveAndReturn')->assertHasNoErrors()->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('admin.blocks.index')).')');
         $body = ContentBlockTranslation::query()->where('content_block_id', $block->id)->where('locale', 'vi')->value('body');
         expect($body['blocks'][0]['type'] ?? null)->toBe('richtext');
 
@@ -432,22 +435,22 @@ it('takes the focus into each «Khối dùng chung» dialog, keeps it there and 
 
         // «Thêm khối»: the name field takes the focus
         $form = libraryDialogBox($page->call('openAdd')->assertSet('formOpen', true)->html(), __('blocks.form_title_new'));
-        expect($form)->toContain('x-trap="open"', 'aria-modal="true"')
+        expect($form)->toContain('x-trap="$drawn(open)"', 'aria-modal="true"')
             ->and($form)->toMatch('/<input[^>]*id="block-name"[^>]*autofocus/');
 
         // «N nơi»: the first control of the dialog (its ✕) takes it
         $usage = libraryDialogBox($page->call('closeForm')->call('showUsage', $block->ulid)->assertSet('usageOpen', true)->html(), __('blocks.usage_title'));
-        expect($usage)->toContain('x-trap="open"', 'aria-modal="true"');
+        expect($usage)->toContain('x-trap="$drawn(open)"', 'aria-modal="true"');
 
         // «Xóa»: «Ở lại» takes it, so Enter never deletes by accident
         $ask = libraryDialogBox($page->call('closeUsage')->call('askDelete', $block->ulid)->assertSet('confirmOpen', true)->html(), __('blocks.del_title'));
-        expect($ask)->toContain('x-trap="up"', 'role="alertdialog"')
+        expect($ask)->toContain('x-trap="$drawn(open)"', 'role="alertdialog"')
             ->and($ask)->toMatch('/<button[^>]*autofocus[^>]*>\s*'.preg_quote(__('blocks.del_stay'), '/').'/');
     });
 
     // the form dialogs keep what had the focus when they opened and focus it again when they close
-    $modal = Blade::render('<x-bs-admin::modal model="open" title="Sửa"><p>Nội dung</p></x-bs-admin::modal>');
-    expect($modal)->toContain('this.opener = document.activeElement', 'back.focus()');
+    $modal = html_entity_decode(Blade::render('<x-bs-admin::modal model="open" title="Sửa"><p>Nội dung</p></x-bs-admin::modal>'), ENT_QUOTES | ENT_HTML5);
+    expect($modal)->toContain('this.opener = window.bsOpener?.(this.$root) ?? document.activeElement', 'window.bsFocusBack?.(this.$root, () => back)');
 });
 
 it('draws a block\'s card in the board\'s order: code, then region, its language chips, then usage, and «Sửa» on its own row', function (): void {

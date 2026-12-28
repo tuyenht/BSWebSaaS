@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\File;
  *  - dialogs: an element with role="dialog" / role="alertdialog" or aria-modal;
  *  - message boxes: an element with role="status", role="alert" or aria-live (a plain live line
  *    and an error line count too: <x-bs-admin::alert> draws the box, the shared toast the message);
+ *    aria-live="off" is not one: it keeps a part inside a live box (a countdown) from being read out;
  *  - buttons: a raw <button> or <a> carrying one of the button component's fill colours.
  *
  * The views below already had some when this test was written. It is a ratchet: a count may only
@@ -26,6 +27,9 @@ use Illuminate\Support\Facades\File;
 const ADMIN_HAND_BUILT_PARTS = [
     // the sign-in surface's own error box (.auth-alert of the sign-in board), outside the admin frame
     'accept-invitation.blade.php' => [0, 3, 0],
+    // two muted lines under the AI button, as the board draws them: «đang dịch…» while it works, and
+    // what it answered (the block's message boxes are the shared alert)
+    'consent-notice-settings.blade.php' => [0, 2, 0],
     // error lines under the inline name and slug fields
     'catalog/index.blade.php' => [0, 2, 0],
     // error lines under the panel's fields, the tree's error state and lines read out inside a shared alert
@@ -33,6 +37,9 @@ const ADMIN_HAND_BUILT_PARTS = [
     'categories/index.blade.php' => [0, 5, 0],
     // a dashboard card's error line above its "Thử lại"
     'dashboard/card-error.blade.php' => [0, 1, 0],
+    // «Lượt xem website»: its «Chọn ngày» box (a popover under its button, neither the modal nor the
+    // drawer), the box's hint line and the card's own error line above its "Thử lại"
+    'dashboard/views-chart.blade.php' => [1, 2, 0],
     // the error line under the signature's link address field (inside its small link box)
     'email-settings-sign.blade.php' => [0, 1, 0],
     // the template editor's question before another language or the list (the shared unsaved dialog's
@@ -42,6 +49,9 @@ const ADMIN_HAND_BUILT_PARTS = [
     // the page builder (board 27): the frame's scale line «Đang xem khung … ở tỷ lệ …%», its loading veil
     // and the frame's error read out, all drawn on the frame as the board draws them
     'entries/partials/builder/frame.blade.php' => [0, 3, 0],
+    // «Nội dung lấy tự động» (board 27): a small box at the card clicked on the page, which stays usable
+    // around it: neither the shared modal (dims the page, holds the focus) nor the drawer draws it
+    'entries/partials/builder/bound-pop.blade.php' => [1, 0, 0],
     // «Mã trang» (board 27): a drawer over the full-screen builder, which the shared drawer (a layer under the
     // builder) cannot draw; its loading line, its error line and the paste report tinted as the board draws it
     'entries/partials/builder/code.blade.php' => [1, 3, 0],
@@ -61,20 +71,38 @@ const ADMIN_HAND_BUILT_PARTS = [
     // covers the whole screen below the two-pane width (design 17 .sp-detail), which neither the modal
     // (a dimmed, centred dialog) nor the drawer (a side panel) draws
     'entries/review-inbox.blade.php' => [1, 0, 0],
+    // the line only a screen reader hears after a field moved: the place it stands at now
+    'forms/editor.blade.php' => [0, 1, 0],
     // The floating contact screen is being redesigned; its channel error box moves to the shared alert with that work.
     'floating-contact-settings.blade.php' => [0, 1, 0],
     'login.blade.php' => [0, 1, 0],
+    // the polite line under the button saying the account is being taken back (a hint, not a box)
+    'not-me.blade.php' => [0, 1, 0],
+    // the line under one invitation of the «Không phải tôi» result: withdrawn, or not (each inside its row)
+    'partials/sent-invitations.blade.php' => [0, 2, 0],
     // the library's error state and its loading line, as board 12 draws them
     'media/library.blade.php' => [0, 2, 0],
     // the error line under the new folder's name field
     'media/library-new-folder.blade.php' => [0, 1, 0],
     // + the screen's error state (heading, words, "Thử lại", as its board draws it, not a tinted alert)
     'menus/index.blade.php' => [0, 5, 0],
+    // the loading line and the error state, as the board draws them
+    'platform/ai/index.blade.php' => [0, 2, 0],
+    // the list's two loading lines (the first rows, older ones) and its error state, as the board draws them
+    'platform/ai/requests.blade.php' => [0, 3, 0],
     'platform/audit/cleanup-dialog.blade.php' => [0, 2, 0],
     // + the list's error state
     'platform/audit/index.blade.php' => [0, 2, 0],
+    // the screen's error state (heading, words, "Thử lại", as its board draws it, not a tinted alert)
+    'platform/overview.blade.php' => [0, 1, 0],
     // the lists' error states
     'platform/plans/index.blade.php' => [0, 2, 0],
+    // the same sign-in surface: the closed link, a refusal, and «signed in with another address»
+    'platform/staff/accept.blade.php' => [0, 3, 0],
+    // the filter line, the list's loading line and its error state
+    'platform/staff/index.blade.php' => [0, 3, 0],
+    // the line under the customer search saying there are more, or none, as its board draws it: plain small text
+    'platform/promotions/partials/customers.blade.php' => [0, 1, 0],
     // the list's loading line, read out while it loads, as board 20 draws it
     'platform/support/index.blade.php' => [0, 1, 0],
     // the list's loading line and its error state, as board 04 draws them
@@ -86,8 +114,17 @@ const ADMIN_HAND_BUILT_PARTS = [
     // the role editor's three live lines its board draws inline: the note under a permission row, the
     // «Xem trước khi lưu» summary and the save bar's change count (each re-read as the draft changes)
     'roles/index.blade.php' => [0, 3, 0],
+    // the live box around the shared alert: it stays while the alert in it changes, so each change is read out
+    'settings/ai-voice.blade.php' => [0, 1, 0],
     // + the screen's error state
     'settings/domains-body.blade.php' => [0, 3, 0],
+    // «Gói & mức dùng»: the skeleton card while the 30 days are read, and the board's one-line card with a
+    // coloured edge (why a block is missing, or what holds for this website), which the shared alert does not draw
+    'settings/plan-usage.blade.php' => [0, 1, 0],
+    'settings/partials/plan-usage-notice.blade.php' => [0, 1, 0],
+    // the line saying which role the clean-up list is kept to, with «Xem tất cả» in it that wraps under the
+    // words on a phone (its board's .tv-clfl: plain text on a pale band, which the shared alert does not draw)
+    'users/clean-up.blade.php' => [0, 1, 0],
     // the list's error state (its error lines are the shared field-error)
     'users/index.blade.php' => [0, 1, 0],
     // the invitations list's error state (heading, words, "Thử lại", as its board draws it)
@@ -134,7 +171,7 @@ function adminHandBuiltParts(string $source): array
         if (preg_match('/\brole\s*=\s*["\'](?:alert)?dialog["\']|\baria-modal\b/', $attributes) === 1) {
             $counts[0]++;
         }
-        if (preg_match('/\brole\s*=\s*["\'](?:status|alert)["\']|\baria-live\b/', $attributes) === 1) {
+        if (preg_match('/\brole\s*=\s*["\'](?:status|alert)["\']|\baria-live\b(?!\s*=\s*["\']off["\'])/', $attributes) === 1) {
             $counts[1]++;
         }
         if (in_array(strtolower($name), ['button', 'a'], true) && preg_match(ADMIN_BUTTON_FILLS, $attributes) === 1) {
@@ -151,6 +188,7 @@ it('reads hand-built dialogs, message boxes and buttons, and only those', functi
         <div x-show="open && n > 1" role="dialog" aria-modal="true"></div>
         <div role="alertdialog"></div>
         <p role="status">Đang tải</p><span aria-live="polite"></span><div role="alert">Lỗi</div>
+        <span aria-live="off" x-text="left"></span>
         <button type="button" class="rounded bg-admin-danger-solid px-3 text-white">Xóa</button>
         <a href="/" class="hover:bg-admin-primary text-accent">Mở</a>
         <span class="bg-admin-primary text-white">Nhãn</span>

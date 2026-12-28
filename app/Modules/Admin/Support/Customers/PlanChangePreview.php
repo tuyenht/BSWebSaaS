@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Customers;
 
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
+use App\Modules\Admin\Support\Sites\SiteUsage;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
-use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\PlanFeature;
 use App\Modules\Tenancy\Models\Site;
@@ -27,7 +28,7 @@ use Illuminate\Support\Number;
  *
  * Usage is counted where the database already knows it:
  * - websites: the customer's websites counted toward `sites.max` (Tenancy\Entitlement\SiteLimit);
- * - per live website, own domains (a name and its www. spelling count once, as AttachDomain does)
+ * - per live website, own domains (the ones that count toward the limit: DomainAllowance)
  *   against `custom_domains.max`, and switched-on languages against `locales.max` plus the
  *   languages bought for that website and given to it (`locales.extra`, `locales.gift`, which stay
  *   whatever the plan).
@@ -82,7 +83,7 @@ final readonly class PlanChangePreview
                 $feature['kind'] === 'boolean' => $b === FeatureRegistry::restricts($key) ? 'lose' : 'add',
                 default => (int) $b > (int) $a ? 'up' : 'down',
             };
-            $rows[] = ['key' => $key, 'name' => $feature['name'], 'from' => self::format($key, $a), 'to' => self::format($key, $b), 'change' => $change];
+            $rows[] = ['key' => $key, 'name' => PlanFeatureText::name($key), 'from' => self::format($key, $a), 'to' => self::format($key, $b), 'change' => $change];
         }
 
         return $rows;
@@ -107,8 +108,8 @@ final readonly class PlanChangePreview
         }
 
         // the websites' own domains, through the site relation (a hostname is resolved only by SiteResolver)
-        $domains = Site::query()->whereIn('id', $liveSites->pluck('id')->all())->with('domains:id,site_id,hostname,kind')->get(['id'])
-            ->mapWithKeys(fn (Site $s): array => [$s->id => $s->domains->where('kind', 'custom')->pluck('hostname')->all()]);
+        $domains = Site::query()->whereIn('id', $liveSites->pluck('id')->all())->with('domains:id,site_id,hostname,kind,is_primary')->get(['id'])
+            ->mapWithKeys(fn (Site $s): array => [$s->id => $s->domains->where('kind', 'custom')->pluck('is_primary', 'hostname')->all()]);
 
         $out = [];
         foreach ($liveSites as $site) {
@@ -124,11 +125,7 @@ final readonly class PlanChangePreview
             $out[] = [
                 'site' => $site->name,
                 'own' => Cast::strings(is_array($own) ? $own : []),
-                // a name and its www. spelling count once, as AttachDomain does
-                'domains' => count(array_unique(array_map(
-                    fn (mixed $host): string => DomainName::pairKey(Cast::string($host)),
-                    Cast::arr($domains->get($site->id)),
-                ))),
+                'domains' => SiteUsage::domainNames(Cast::arr($domains->get($site->id))),
                 'locales' => Cast::int($row->locales ?? null),
                 'locales_extra' => Cast::int($row->locales_extra ?? null),
                 'locales_gift' => Cast::int($row->locales_gift ?? null),
@@ -181,7 +178,8 @@ final readonly class PlanChangePreview
             return $value ? __('admin.customers_value_yes') : __('admin.customers_value_no');
         }
 
-        return $key === 'media.storage_mb' ? __('admin.customers_value_mb', ['n' => self::num((int) $value)]) : self::num((int) $value);
+        return PlanFeatureText::noLimit($key, (int) $value)
+            ?? ($key === 'media.storage_mb' ? __('admin.customers_value_mb', ['n' => self::num((int) $value)]) : self::num((int) $value));
     }
 
     private static function num(int $n): string

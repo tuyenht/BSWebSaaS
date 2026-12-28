@@ -13,6 +13,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -32,7 +33,7 @@ use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
- * «Đăng nhập dưới tên khách hàng» (design 20, the start box), opened from the website list and the
+ * «Đăng nhập hỗ trợ» (design 20, the start box), opened from the website list and the
  * website page (design 04): the staff member picks one of the website's members, writes a reason and
  * a duration, and the browser goes to the website's own admin through a single-use link
  * (SupportSignIn). One component on both pages; a page opens it with
@@ -273,7 +274,7 @@ final class StartDialog extends Component
         $mark = "\u{E000}";
         $notice = explode($mark, Cast::string(__('notifications.security.support_sign_in', [
             'staff' => SupportSession::staffLabel($staff),
-            'platform' => Cast::string(config('admin.brand.name')),
+            'platform' => app(PlatformBrand::class)->name(),
             'member' => $chosen['name'] ?? '…',
             'at' => app(SiteTime::class)->now()->format('d/m/Y H:i'),
             'reason' => $mark,

@@ -29,15 +29,15 @@ it('marks the thank-you page noindex and no other page', function (): void {
     $home = $this->get('http://mau.platform.test/')->assertOk()->getContent();
 
     expect($thanks)->toContain('<meta name="robots" content="noindex">')
-        ->and($other)->not->toContain('name="robots"')
-        ->and($home)->not->toContain('name="robots"');
+        ->and($other)->toContain('<meta name="robots" content="max-image-preview:large">')
+        ->and($home)->toContain('<meta name="robots" content="max-image-preview:large">');
 });
 
 it('keeps a page indexable when no form points at it', function (): void {
     app(Tenancy::class)->enter($this->siteId, fn () => Form::query()->where('key', 'contact')->update(['settings' => []]));
     Cache::flush();
 
-    expect($this->get('http://mau.platform.test/cam-on')->assertOk()->getContent())->not->toContain('name="robots"');
+    expect($this->get('http://mau.platform.test/cam-on')->assertOk()->getContent())->toContain('<meta name="robots" content="max-image-preview:large">');
 });
 
 it('reads the forms once and then answers from the cache', function (): void {
@@ -64,6 +64,6 @@ it('counts only forms that are active as thank-you pages', function (): void {
     app(Tenancy::class)->enter($this->siteId, fn () => Form::query()->where('key', 'contact')->update(['status' => 'disabled']));
     Cache::flush();
 
-    expect($this->get('http://mau.platform.test/cam-on')->assertOk()->getContent())->not->toContain('name="robots"');
+    expect($this->get('http://mau.platform.test/cam-on')->assertOk()->getContent())->toContain('<meta name="robots" content="max-image-preview:large">');
     expect($this->get('http://mau.platform.test/sitemap.xml')->assertOk()->getContent())->toContain('/cam-on');
 });

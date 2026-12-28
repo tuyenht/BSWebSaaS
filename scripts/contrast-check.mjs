@@ -332,6 +332,7 @@ const ROWS = [
     // Secondary text.
     { item: 'Chữ phụ', role: 'Chữ phụ (muted) trên thẻ', fg: '--color-text-muted', bg: ['--color-surface'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Chữ phụ (muted) trên nền trang', fg: '--color-text-muted', bg: ['--color-bg'], min: 4.5 },
+    { item: 'Chữ phụ', role: 'Ghi chú dưới hàng ngôn ngữ của Mẫu thư (nền brand 10% trên thẻ)', fg: '--color-text-muted', bgs: [['--color-surface', '--color-primary-soft']], min: 4.5 },
     { item: 'Chữ phụ', role: 'Footer', fg: '--color-footer-fg', bg: ['--color-bg'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Breadcrumb + phụ đề (screen-head)', fg: '--color-text-muted', bg: ['--color-bg'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Tab chưa chọn (x-bs-admin::tabs, trang Nội dung)', fg: '--color-text-muted', bg: ['--color-surface'], min: 4.5 },
@@ -349,8 +350,11 @@ const ROWS = [
         { item: 'Màu ngữ nghĩa', role: `${hue} solid — chữ trắng (nút, badge${hue === 'danger' ? ', số đếm sidebar' : ''})`, fg: WHITE, bg: [`--color-${hue}`], min: 4.5 }
     )),
     { item: 'Màu ngữ nghĩa', role: 'warning solid — chữ (nút, badge)', fg: '--color-on-warning', bg: ['--color-warning'], min: 4.5 },
+    { item: 'Màu ngữ nghĩa', role: 'cần xem lại — chữ trắng (số thư rác chưa xem lại, nhãn «Mới vào»)', fg: '--color-on-review', bg: ['--color-review'], min: 4.5 },
     // The editor's «Trạng thái duyệt» panel (on the editor's card): its warning notes sit on a 15% tint, not the 10% soft one.
     { item: 'Màu ngữ nghĩa', role: 'warning — ghi chú nền 15% trên thẻ (khung Trạng thái duyệt)', fg: '--color-warning-text', bg: ['--color-surface', ['--color-warning-base', 0.15]], min: 4.5 },
+
+    { item: 'Màu ngữ nghĩa', role: 'thông báo lỗi — viền trái + biểu tượng trên nền hộp thông báo', fg: '--color-toast-danger', bg: ['--color-text-strong'], min: 3 },
 
     // The input's own boundary, against its fill and against the page around it.
     { item: 'Viền ô nhập', role: 'Viền ô nhập (input / select / textarea)', fg: '--color-border-input', bgs: [['--color-surface'], ['--color-bg']], min: 3 },
@@ -378,12 +382,25 @@ const ROWS = [
         { item: 'Sidebar gradient', role: `${variant} — mục đang chọn, chữ trên nền active (mọi điểm của dải)`, state: { sidebar: variant }, fg: '--color-sidebar-fg-active', bg: [{ gradient: variant }, '--color-sidebar-active'], min: 4.5 },
     ]),
 
+    // The shared confirmation box (bsConfirm), on its card. Its main buttons are the «Nút chính» and
+    // «danger solid» rows, its outlines' edge the «Viền ô nhập» row, its icon circles the status inks.
+    { item: 'Hộp hỏi', role: 'Tiêu đề, chữ nút «Hủy» — thường và khi rê', fg: '--color-text-strong', bgs: [['--color-surface'], ['--color-surface-hover']], min: 4.5 },
+    { item: 'Hộp hỏi', role: 'Nội dung và dòng ghi chú', fg: '--color-text', bg: ['--color-surface'], min: 4.5 },
+    { item: 'Hộp hỏi', role: 'Nút viền nguy hiểm (deny) — chữ, thường và khi rê', fg: '--color-danger-text', bgs: [['--color-surface'], ['--color-surface', ['--color-danger-text', 0.08]]], min: 4.5 },
+
+    { item: 'Hộp hỏi', role: 'Nút chính nguy hiểm — chữ trắng khi rê và khi nhấn', fg: WHITE, bgs: [['color-mix(in srgb, var(--color-danger) 93%, black)'], ['color-mix(in srgb, var(--color-danger) 88%, black)']], min: 4.5 },
+
     // Modal close button (an icon: 3:1).
     { item: 'Modal', role: 'Modal — nút đóng (icon)', fg: '--color-text-muted', bg: ['--color-surface'], min: 3 },
 
     // Secondary role (button + badge): the fill under white, the -text as ink / soft / outline.
     { item: 'Secondary', role: 'Secondary solid — chữ trắng (nút, badge)', fg: WHITE, bg: ['--color-secondary'], min: 4.5 },
     { item: 'Secondary', role: 'Secondary — chữ / soft / outline (nút, badge)', fg: '--color-secondary-text', bgs: [['--color-surface'], ['--color-surface', ['--color-secondary-base', 0.1]]], min: 4.5 },
+
+    // A row's quiet marks: their own ink over an 11% tint of it (.list-doc-val, the status pill).
+    { item: 'Danh sách', role: 'Tình trạng hiệu lực «Hết hiệu lực» — chữ trên nền 11% của chính nó', fg: '--color-danger-text', bg: ['--color-surface', ['--color-danger-text', 0.11]], min: 4.5 },
+    { item: 'Danh sách', role: 'Tình trạng hiệu lực «Hết hiệu lực một phần»', fg: '--color-warning-text', bg: ['--color-surface', ['--color-warning-text', 0.11]], min: 4.5 },
+    { item: 'Danh sách', role: 'Tình trạng hiệu lực «Chưa có hiệu lực» · nhãn «Đã hẹn giờ»', fg: 'color-mix(in oklab, var(--color-secondary-text) 80%, var(--color-text-strong))', bg: ['--color-surface', ['color-mix(in oklab, var(--color-secondary-text) 80%, var(--color-text-strong))', 0.11]], min: 4.5 },
 
     // Topbar text (role line under the name + platform nav links) and the icon focus rings kept in
     // item 1 (ring-topbar-fg) — measured on the light topbar AND the dark (navy) topbar.
@@ -398,6 +415,10 @@ const ROWS = [
     // The icon buttons (x-bs-admin::topbar-button, board 01 .tb-ib): the icon at rest, on hover and pressed.
     { item: 'Topbar', role: 'Nút biểu tượng thanh trên — topbar sáng (thường, rê, nhấn)', fg: '--color-topbar-fg-strong', bgs: [['--color-topbar-bg'], ['--color-topbar-bg', '--color-topbar-button-hover'], ['--color-topbar-bg', '--color-topbar-press']], min: 3 },
     { item: 'Topbar', role: 'Nút biểu tượng thanh trên — topbar tối (thường, rê, nhấn)', state: { topbar: 'dark' }, fg: '--color-topbar-fg-strong', bgs: [['--color-topbar-bg'], ['--color-topbar-bg', '--color-topbar-button-hover'], ['--color-topbar-bg', '--color-topbar-press']], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (vàng) — topbar sáng', fg: '--color-topbar-warn', bg: ['--color-topbar-bg'], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (vàng) — topbar tối', state: { topbar: 'dark' }, fg: '--color-topbar-warn', bg: ['--color-topbar-bg'], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (xanh) — topbar sáng', fg: '--color-topbar-note', bg: ['--color-topbar-bg'], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (xanh) — topbar tối', state: { topbar: 'dark' }, fg: '--color-topbar-note', bg: ['--color-topbar-bg'], min: 3 },
     { item: 'Topbar', role: 'Topbar sáng — chữ ô tìm', fg: '--color-topbar-search-fg', bg: ['--color-topbar-bg', '--color-topbar-search'], min: 4.5 },
     { item: 'Topbar', role: 'Topbar sáng — chữ gợi ý ô tìm', fg: '--color-topbar-search-placeholder', bg: ['--color-topbar-bg', '--color-topbar-search'], min: 4.5 },
 
@@ -568,6 +589,83 @@ for (const seed of SEEDS) {
     if (!passes(result, 4.5)) failures++;
     lines.push(`| ${seed.name} | \`${seed.body}\` | \`${placeholder}\` | ${cell(result, 4.5)} |`);
 }
+
+// Sign-in pages (layouts/auth, platform-intro): the footer text is painted over the moving .auth-bg
+// gradient, which axe cannot resolve in jsdom. Read both from public/assets/css/auth.css and measure
+// the footer at 101 points of the gradient (the background slides over a 200% box, so every point
+// between the first and last stop can sit under the text).
+const authRules = parseRules(read('public/assets/css/auth.css'));
+const authDecl = (selector, property) => authRules.find((rule) => rule.selector === selector)?.declarations[property];
+const authStops = splitArgs(authDecl('.auth-bg', 'background').match(/linear-gradient\((.*)\)$/)[1]).slice(1).map((stop) => parseColor(stop, {}));
+const authFooter = parseColor(authDecl('.auth-footer', 'color'), {});
+const authPoint = (t) => {
+    const span = t * (authStops.length - 1);
+    const i = Math.min(Math.floor(span), authStops.length - 2);
+    const f = span - i;
+    const [a, b] = [authStops[i], authStops[i + 1]];
+    return rgba(a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f);
+};
+const authSamples = Array.from({ length: 101 }, (_, k) => {
+    const bg = authPoint(k / 100);
+    return { value: ratio(over(authFooter, bg), bg), bg: hex(bg) };
+});
+const authWorst = authSamples.reduce((low, sample) => (sample.value < low.value ? sample : low));
+const authEnds = [authSamples[0], authSamples[100]].map((sample) => `${shown(sample.value)}:1`).join(' / ');
+if (!passes(authWorst, 4.5)) failures++;
+lines.push('', '**Màn đăng nhập — chân trang** (`.auth-footer` trên dải gradient `.auth-bg` của `auth.css`; 101 điểm, báo điểm kém nhất).', '');
+lines.push('| Chữ | Điểm kém nhất | Hai đầu dải | Ngưỡng |', '|---|---|---|---|');
+lines.push(`| \`${authDecl('.auth-footer', 'color')}\` | ${shown(authWorst.value)}:1 trên \`${authWorst.bg}\` ${passes(authWorst, 4.5) ? '✅' : '❌'} | ${authEnds} | 4.5 |`);
+
+// The language row on the same gradient: its buttons' text over the pill's see-through slate. Only
+// rules outside @media count (parseRules flattens media blocks), and the last such rule for each
+// selector is the one that applies (auth.css adds the large-text block at its end).
+const authBaseRules = parseRules(read('public/assets/css/auth.css').replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, ''));
+const authDeclLast = (selector, property) => authBaseRules.findLast((rule) => rule.selector === selector && rule.declarations[property] !== undefined)?.declarations[property];
+const pillBg = parseColor(authDeclLast('.auth-lang-pill', 'background'), {});
+const langText = parseColor(authDeclLast('.auth-lang-btn', 'color'), {});
+const langSamples = Array.from({ length: 101 }, (_, k) => {
+    const bg = over(pillBg, authPoint(k / 100));
+    return { value: ratio(over(langText, bg), bg), bg: hex(bg) };
+});
+const langWorst = langSamples.reduce((low, sample) => (sample.value < low.value ? sample : low));
+if (!passes(langWorst, 4.5)) failures++;
+lines.push('', '**Màn đăng nhập — hàng ngôn ngữ** (chữ `.auth-lang-btn` trên viên thuốc `.auth-lang-pill` phủ dải `.auth-bg`; 101 điểm, báo điểm kém nhất).', '');
+lines.push('| Chữ | Nền viên thuốc | Điểm kém nhất | Ngưỡng |', '|---|---|---|---|');
+lines.push(`| \`${authDeclLast('.auth-lang-btn', 'color')}\` | \`${authDeclLast('.auth-lang-pill', 'background')}\` | ${shown(langWorst.value)}:1 trên \`${langWorst.bg}\` ${passes(langWorst, 4.5) ? '✅' : '❌'} | 4.5 |`);
+
+// Slider dots (sf-slider.css, board 27): a dot sits on any photo or background, so the dot is read on
+// every grey from black to white. A control reaches 3:1 (WCAG 1.4.11) when its fill or its ring does
+// against the background around it; the current dot's outer rings are the white border and the dark shadow.
+const sliderRules = parseRules(read('resources/css/sf-slider.css'));
+const sliderDecl = (selector, property) => sliderRules.find((rule) => rule.selector === selector)?.declarations[property];
+const ringColor = (value) => parseColor(value.replace(/^(?:0\s+){0,3}[\d.]+px\s+(?:solid\s+)?/, ''), {});
+const dotMark = '.sf-slider__dot-mark';
+const dotCurrent = '.sf-slider__dot[aria-current="true"] .sf-slider__dot-mark';
+const dotLayers = {
+    'chấm chưa chọn': [parseColor(sliderDecl(dotMark, 'background'), {}), ringColor(sliderDecl(dotMark, 'border'))],
+    'chấm đang chọn (viền ngoài)': [ringColor(sliderDecl(dotCurrent, 'border')), ringColor(sliderDecl(dotCurrent, 'box-shadow'))],
+};
+// The builder preview draws its own copy of the dots (.pbx-sl-dot, scaled with the frame): it must keep
+// the same fill and ring colours, so a change on one side only fails here.
+const bridge = stripComments(read('resources/css/sf-builder-bridge.css'));
+const bridgeDot = bridge.slice(bridge.indexOf('.pbx-sl-dot {'), bridge.indexOf('\n}', bridge.indexOf('.pbx-sl-dot {')));
+const ringText = (value) => value.replace(/^(?:0\s+){0,3}[\d.]+px\s+(?:solid\s+)?/, '');
+const dotColours = [sliderDecl(dotMark, 'background'), ringText(sliderDecl(dotMark, 'border')), ringText(sliderDecl(dotCurrent, 'border')), ringText(sliderDecl(dotCurrent, 'box-shadow'))];
+const missingInBridge = dotColours.filter((colour) => bridgeDot === '' || !bridgeDot.includes(colour));
+if (missingInBridge.length > 0) failures++;
+lines.push('', '**Storefront — chấm chuyển ảnh** (`sf-slider.css`, bảng 27; đo trên 256 mức xám từ đen tới trắng, đạt khi ruột hoặc viền ≥ 3:1).', '');
+lines.push('| Chấm | Mức xám kém nhất | Ngưỡng |', '|---|---|---|');
+for (const [name, layers] of Object.entries(dotLayers)) {
+    const worst = Array.from({ length: 256 }, (_, g) => {
+        const bg = rgba(g, g, g);
+        return { value: Math.max(...layers.map((layer) => ratio(over(layer, bg), bg))), bg: hex(bg) };
+    }).reduce((low, sample) => (sample.value < low.value ? sample : low));
+    if (!passes(worst, 3)) failures++;
+    lines.push(`| ${name} | ${shown(worst.value)}:1 trên \`${worst.bg}\` ${passes(worst, 3) ? '✅' : '❌'} | 3 |`);
+}
+lines.push('', missingInBridge.length === 0
+    ? 'Bản xem trước trong trình dựng (`.pbx-sl-dot`, `sf-builder-bridge.css`) dùng đúng các màu đó. ✅'
+    : `Bản xem trước trong trình dựng (\`.pbx-sl-dot\`) thiếu màu: ${missingInBridge.join(' · ')} ❌`);
 
 lines.push('', failures === 0 ? '**Kết quả:** mọi cặp được gác đều đạt ngưỡng.' : `**Kết quả:** ${failures} cặp được gác chưa đạt.`);
 console.log(lines.join('\n'));

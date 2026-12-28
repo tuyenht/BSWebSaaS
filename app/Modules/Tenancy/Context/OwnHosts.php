@@ -88,8 +88,8 @@ final class OwnHosts
         return false;
     }
 
-    /** @return list<string> the hosts the media library's pictures are served from */
-    private static function mediaHosts(): array
+    /** @return list<string> the hosts the media libraries' files are served from, every website's alike */
+    public static function mediaHosts(): array
     {
         $hosts = [];
         foreach (['media.cloudflare.base', 'media.imgproxy.base'] as $key) {

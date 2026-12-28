@@ -7,15 +7,18 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\ButtonActions;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Components\BlockIcons;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 
@@ -107,6 +110,35 @@ trait EditsButtonActions
         }
     }
 
+    /**
+     * The icon beside a button's words (`$field` `icon`, '' takes it off) or where it stands (`pos`),
+     * from the bar over the words on the page. `$path` names the button by its link, as above.
+     */
+    public function setButtonIcon(string $path, string $field, string $value): void
+    {
+        $this->authorizeEditing();
+        $base = $this->buttonPath($path) ? BlockIcons::buttonBase(Str::afterLast($path, '.')) : null;
+        $known = match ($field) {
+            'icon' => BlockIcons::allows(BlockIcons::BUTTONS, $value),
+            'pos' => in_array($value, BlockIcons::POSITIONS, true),
+            default => false,
+        };
+        if ($base === null || ! $known) {
+            return;
+        }
+
+        $blocks = $this->blocks;
+        $key = Str::beforeLast($path, '.').'.'.$base.($field === 'icon' ? '_icon' : '_icon_pos');
+        if ($value === '') {
+            data_forget($blocks, $key);
+        } else {
+            data_set($blocks, $key, $value);
+        }
+        $this->resetErrorBag('blocks');
+        /** @var list<array<string, mixed>> $blocks */
+        $this->blocks = $blocks;
+    }
+
     public function toggleButtonBlank(string $path): void
     {
         $this->authorizeEditing();
@@ -129,7 +161,7 @@ trait EditsButtonActions
     public function pickButtonPage(string $path, string $ulid): void
     {
         $this->authorizeEditing();
-        if (! $this->buttonPath($path) || ! Entry::query()->where('ulid', $ulid)->whereIn('type', ['page', 'post'])->where('status', 'published')->exists()) {
+        if (! $this->buttonPath($path) || ! app(ButtonActions::class)->mayPick($ulid, $this->locale)) {
             return;
         }
         $this->putButton($path, ['k' => 'page', 'page' => $ulid]);
@@ -235,6 +267,12 @@ trait EditsButtonActions
         }
     }
 
+    /** What the blocks are drawn in, for the places a button can lead to; an entry's editor says which. */
+    protected function anchorHost(): AnchorHost
+    {
+        return AnchorHost::page();
+    }
+
     /**
      * What the panel draws for every button, and the library's documents while the dialog is open.
      *
@@ -252,7 +290,7 @@ trait EditsButtonActions
             'searching' => $this->buttonSearching,
             'queries' => $this->buttonQueries,
             'results' => $this->buttonResults,
-        ], $this->locale, fn (): string => $this->sitePhone());
+        ], $this->locale, fn (): string => $this->sitePhone(), $this->anchorHost());
 
         // Keep each open search's results for the next redraw; a closed search drops its own.
         $results = [];
@@ -285,7 +323,7 @@ trait EditsButtonActions
     /** Whether $path names a button link of its block's schema (top level or in a list item). */
     private function buttonPath(string $path): bool
     {
-        if (preg_match('/\A(\d+)\.props\.(\w+)(?:\.(\d+)\.(\w+))?\z/', $path, $m) !== 1) {
+        if (preg_match('/\A(0|[1-9]\d*)\.props\.(\w+)(?:\.(0|[1-9]\d*)\.(\w+))?\z/', $path, $m) !== 1) {
             return false;
         }
         $type = $this->blocks[(int) $m[1]]['type'] ?? null;

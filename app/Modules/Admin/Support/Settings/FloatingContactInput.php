@@ -202,7 +202,7 @@ final class FloatingContactInput
 
     /**
      * Why a channel's own icon picture cannot be used, in plain words for the member: the picture is
-     * not in this site's library (removed since, or another site's), is not a PNG or WebP by its
+     * not in this site's library (removed since, or another site's), is not an SVG, PNG or WebP by its
      * content, or is larger than 50 KB. The library check is ContactIconImages::problems().
      *
      * @param  'missing'|'type'|'size'  $problem

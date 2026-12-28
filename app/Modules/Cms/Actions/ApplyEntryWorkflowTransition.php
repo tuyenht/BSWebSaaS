@@ -5,13 +5,20 @@ namespace App\Modules\Cms\Actions;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
+use App\Modules\Cms\Support\DefaultLanguageText;
 use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\PublicationDate;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Services\WorkflowEngine;
@@ -34,6 +41,9 @@ use RuntimeException;
  * content live, so a site may call its final stage anything. Rejecting live content back down
  * therefore takes it offline again, which is the point of an approval gate. A pending change to
  * the live entry is folded into it then (EntryDraftFolder), in the same transaction.
+ *
+ * A move made from another language takes a default-language text that has never been on the website along
+ * at every stage, as «Đăng» and «Gửi duyệt» do (DefaultLanguageText): what goes live was sent and judged.
  */
 final readonly class ApplyEntryWorkflowTransition
 {
@@ -45,6 +55,9 @@ final readonly class ApplyEntryWorkflowTransition
         private RecordEntryRevision $revisions,
         private CategoryPublicCounts $publicCounts,
         private EntryDraftFolder $folder,
+        private LegalDocumentPublication $documents,
+        private PublicationDate $publicationDate,
+        private DefaultLanguageText $defaultText,
     ) {}
 
     /**
@@ -53,6 +66,8 @@ final readonly class ApplyEntryWorkflowTransition
      * @throws EntryNotGovernedException no workflow governs this entry (the caller should use tier-1)
      * @throws InvalidTransitionException not a move of this flow from where the entry stands, or a missing required note
      * @throws AuthorizationException the actor lacks the move's permission, or sends an entry they may not edit
+     * @throws SectionReadOnlyException a move a section outside the website's plan does not take (SectionWrites::allowsMove())
+     * @throws IncompleteLegalDocumentException a move that publishes an official document lacking something it needs on the website
      */
     public function handle(
         Entry $entry,
@@ -90,6 +105,9 @@ final readonly class ApplyEntryWorkflowTransition
             if ($entry->trashed()) {
                 throw new AuthorizationException(__('entries.err_publish_forbidden'));
             }
+            // the language too: a save that finished while this waited may have changed its status
+            $translation->refresh();
+            $entry->loadMissing('taxonomies');   // read once for the checks and the address below
 
             // An entry created before the workflow was switched on carries no state yet: live
             // content stands at the published stage, anything else at the initial one — never
@@ -99,13 +117,28 @@ final readonly class ApplyEntryWorkflowTransition
             // The engine knows the move's permission, not the entry: sending someone else's
             // draft along also needs the right to edit it. Judged on the locked row.
             $this->workflows->authorizeMove($workflow, $transitionKey, $entry, $actor);
+            app(SectionWrites::class)->guardMove($entry, $workflow, $transitionKey);
 
             $destination = $this->engine->apply(
                 $workflow, $transitionKey, $fromState, $actor, $entry->id, $locale, $note, $assignTo,
             );
+            // judged before anything is written: the default-language text that moves with this one
+            $along = $this->defaultText->goingWith($entry, $locale);
+            $going = $along === null ? [$locale] : [$locale, $along->locale];
             // not live past its end time (the move and its trail row roll back with the refusal)
             if ($destination->is_published) {
                 ExpiredContentException::guard($entry->expires_at);
+                foreach ($going as $language) {
+                    $this->documents->guard($entry, $language);   // nor an official document before its facts are complete
+                }
+            }
+            // live, or sent for review from the start: never with a template's sample text, a placeholder
+            // or a reference that leads nowhere; sent back, moved between review stages, or off the
+            // website («Lưu trữ») is always allowed (the stage that puts it live judges it again)
+            if ($destination->is_published || (! $destination->is_initial && ! $destination->is_terminal && $fromState === $workflow->initialState()?->key)) {
+                // a live entry that stays live puts up nothing it already shows; one leaving the website for
+                // review is judged on all it would put back
+                PublishBlockedException::guard($entry, going: $going, keepsLive: $wasLive && $destination->is_published);
             }
 
             // Map the workflow stage onto the public lifecycle: live only when the stage says so;
@@ -122,14 +155,12 @@ final readonly class ApplyEntryWorkflowTransition
             $entry->update([
                 'workflow_state' => $destination->key,
                 'status' => $status,
-                // Going live keeps the original publication date when there is one in the PAST
-                // (a post taken down and approved again keeps its date), but a slot still in the
-                // future — an entry that was scheduled before the flow was switched on — becomes
-                // now: the decision to publish is being taken today, and post lists order by
-                // this column, so a future date would park it at the top of the news page.
+                // Going live dates the entry by the same rule as «Đăng» (PublicationDate): the decision to
+                // publish is being taken today, and post lists order by this column, so a slot still to
+                // come — an entry scheduled before the flow was switched on — must not park it on top.
                 // A post approved for later that a move takes elsewhere drops the time it was approved for.
                 'published_at' => match (true) {
-                    $destination->is_published => $this->publicationDate($entry),
+                    $destination->is_published => $this->publicationDate->whenPutLive($entry),
                     $entry->scheduled_by !== null => null,
                     default => $entry->published_at,
                 },
@@ -140,6 +171,7 @@ final readonly class ApplyEntryWorkflowTransition
             // read under the lock (the translation in hand was read before it); asked only where it matters
             $languageWasLive = $wasLive && $destination->is_published && $entry->translationFor($locale)?->status === 'published';
             $translation->update(['status' => $status]);
+            $along?->update(['status' => $status]);
 
             // Leaving the website: a pending change of the live entry goes into it, nobody's work lost.
             if ($wasLive && $status !== 'published') {
@@ -148,6 +180,9 @@ final readonly class ApplyEntryWorkflowTransition
 
             if ($destination->is_published) {
                 $this->routes->sync($entry, $locale, $translation->slug);
+                if ($along !== null) {
+                    $this->routes->sync($entry, $along->locale, $along->slug);
+                }
                 // a page's sub-pages follow the address it went live at (left behind while it was offline);
                 // a page already live: only a language going live now
                 if (! $wasLive) {
@@ -191,13 +226,5 @@ final readonly class ApplyEntryWorkflowTransition
             'archived' => null,   // taken off the website: nothing waits for anyone
             default => $assignTo === null ? $this->notifier->awaitingReview($entry, $locale, $actor, 'entries.review') : null,
         };
-    }
-
-    /** The date to stamp when content goes live — see the call site for why a future slot is dropped. */
-    private function publicationDate(Entry $entry): DateTimeInterface
-    {
-        $existing = $entry->published_at;
-
-        return $existing instanceof DateTimeInterface && $existing <= now() ? $existing : now();
     }
 }

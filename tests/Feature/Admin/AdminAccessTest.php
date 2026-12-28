@@ -1,13 +1,17 @@
 <?php
 
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
+use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Livewire\Login;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Laravel\Octane\Events\RequestReceived;
+use Laravel\Octane\Listeners\PrepareLivewireForNextOperation;
 use Livewire\Livewire;
 
 /*
@@ -97,7 +101,15 @@ it('routes Livewire updates through the plane-aware tenant-context middleware', 
 
     expect($route)->not->toBeNull()
         ->and($route->gatherMiddleware())->toContain(ResolveLivewireContext::class)
-        ->and(app('livewire')->getUpdateUri())->toBe('/livewire/update');
+        ->and(app('livewire')->getUpdateUri())->toBe('/livewire/update')
+        // the page's own checks of the website's state, run again for its updates
+        ->and(app('livewire')->getPersistentMiddleware())->toContain(EnsureSiteActive::class, ResumePausedSite::class);
+});
+
+it('clears what Livewire remembers of the last update before each request of a worker', function (): void {
+    // Livewire skips a page's checks when the update before it came from the same page; kept between
+    // requests, that would let the next update of a worker past them
+    expect(config('octane.listeners')[RequestReceived::class])->toContain(PrepareLivewireForNextOperation::class);
 });
 
 it('logs out and returns to the tenant login', function (): void {

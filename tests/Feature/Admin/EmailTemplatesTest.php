@@ -4,21 +4,32 @@ use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Models\MailTemplate;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Support\Mail\MailTemplateCatalog;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplateRenderer;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
+use App\Modules\Admin\Support\MailHostGuard;
+use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SecretCipher;
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Theming\ReadableColor;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Database\QueryException;
+use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mailer\Transport\AbstractTransport;
+use Symfony\Component\Mime\Email;
 
 /*
  * «Mẫu thư» on a website's Email page: the website words its automatic mails itself (one copy per
@@ -36,6 +47,11 @@ beforeEach(function (): void {
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
+});
+
+// The platform's sender would stay for the next file, whose mails then try to leave through it.
+afterEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
 });
 
 /** @param list<string> $permissions */
@@ -210,10 +226,10 @@ it('writes a link in the website colour, deepened when that colour is too light 
     $r = app(MailTemplateRenderer::class);
     $body = '<p>Xem <a href="https://a.test/">trang của chúng tôi</a> nhé.</p>';   // a link inside a sentence (a link alone on its line becomes a button)
 
-    $dark = $r->html($body, [], '#2050a0', '#ffffff');
+    $dark = $r->html($body, [], '#2050a0');
     expect($dark)->toContain('style="color:#2050a0;text-decoration:underline;"');   // a readable colour stays as chosen
 
-    $amber = $r->html($body, [], '#f59e0b', '#212529');
+    $amber = $r->html($body, [], '#f59e0b');
     preg_match('/<a [^>]*style="color:(#[0-9a-f]{6});/', $amber, $m);
     expect($m[1] ?? null)->not->toBeNull()->not->toBe('#f59e0b')
         ->and(ReadableColor::ratio($m[1], '#ffffff'))->toBeGreaterThanOrEqual(4.5);   // the amber link is deepened until it reads
@@ -227,7 +243,7 @@ it('fills the variables after cleaning: a link only with a web address, every ot
         '{customer_name}' => '<b>An</b> <script>x()</script>',
         '{reset_url}' => 'https://a.test/dat-lai?t=1&u=2',
         '{site_url}' => 'javascript:alert(1)',
-    ], '#2050a0', '#ffffff');
+    ], '#2050a0');
 
     expect($html)
         ->toContain('href="https://a.test/dat-lai?t=1&amp;u=2"')     // the token in the address works
@@ -241,7 +257,10 @@ it('fills the variables after cleaning: a link only with a web address, every ot
     // the subject is plain text: no tags, no line breaks, at most 200 characters
     expect($r->subject("Xin chào {customer_name}\n<i>nhé</i>", ['{customer_name}' => '<b>An</b>']))
         ->toBe('Xin chào <b>An</b> nhé')   // the wording's tags go; a value is shown as typed
-        ->and(mb_strlen($r->subject('Chào {customer_name}', ['{customer_name}' => str_repeat('ă', 400)])))->toBe(200);
+        ->and(mb_strlen($r->subject('Chào {customer_name}', ['{customer_name}' => str_repeat('ă', 400)])))->toBe(200)
+        // a sign smaller than is text: nothing after it is lost, as stored and as sent
+        ->and(MailTemplateRenderer::plainSubject('Đơn hàng <5 triệu của {customer_name}'))->toBe('Đơn hàng <5 triệu của {customer_name}')
+        ->and($r->subject('Đơn hàng <5 triệu của {customer_name}', ['{customer_name}' => 'An']))->toBe('Đơn hàng <5 triệu của An');
 });
 
 it('answers 403 to a member without the Email page\'s permission', function (): void {
@@ -433,6 +452,20 @@ it('sends the mail in its wording in code when the template cannot be read, and 
     expect($armed)->toBeFalse();
 });
 
+it('shows the platform\'s sender in the preview of the invitation, which the website still words', function (): void {
+    mailTplModules('users');
+    $admin = mailTplAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(EmailTemplates::class, ['fromName' => 'An Vinh', 'fromAddress' => 'lienhe@anvinh.test', 'platformFromAddress' => 'no-reply@nen-tang.test'])
+            ->call('open', 'team_invite')
+            ->assertSet('editing', 'team_invite')
+            ->assertSee('&lt;no-reply@nen-tang.test&gt;', false)
+            ->assertDontSee('lienhe@anvinh.test')
+            ->assertDontSee(__('admin.mt_sys_note_secure'));
+    });
+});
+
 it('sends the member invitation in the website\'s wording, its personal message as text', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         app(MailTemplateStore::class)->put('team_invite', 'vi', '{inviter_name} mời bạn vào {site_name}', '<p>Vai trò: {roles}</p><p>{invite_message}</p><p><a href="{accept_url}">Nhận lời mời</a></p><p>Hạn {expires_at}</p>');
@@ -511,10 +544,10 @@ it('previews the typed template with sample values, cleaned', function (): void 
 it('never lets a variable ride inside another address, nor count as present from an image\'s words', function (): void {
     $r = app(MailTemplateRenderer::class);
     $sneaky = $r->clean('<p><a href="https://evil.test/r?u={reset_url}">Đặt lại</a> <a href="https://evil.test/{reset_url}">Mở</a></p>');
-    $html = $r->html($sneaky, ['{reset_url}' => 'https://a.test/dat-lai/abc'], '#2050a0', '#ffffff');
+    $html = $r->html($sneaky, ['{reset_url}' => 'https://a.test/dat-lai/abc'], '#2050a0');
     expect($html)->not->toContain('evil.test')->not->toContain('a.test/dat-lai')->toContain('Đặt lại');
     // only a link variable may be a link's address: a value the public typed never becomes one
-    $typed = $r->html('<p><a href="{customer_name}">Mở</a></p>', ['{customer_name}' => 'https://evil.test/phish'], '#2050a0', '#ffffff');
+    $typed = $r->html('<p><a href="{customer_name}">Mở</a></p>', ['{customer_name}' => 'https://evil.test/phish'], '#2050a0');
     expect($typed)->not->toContain('evil.test')->not->toContain('<a')->toContain('Mở');
 
     mailTplModules('users');
@@ -563,6 +596,99 @@ it('turns a template back on, and resets only the templates the website sees', f
             ->call('askReset', '*')->call('doReset');
         expect(MailTemplate::query()->pluck('template_key')->all())->toBe(['team_invite']);
     });
+});
+
+/** «Gửi thử» of $template by a new member of site 1, whose own mail server resolves to $ownAddress. */
+function mailTplSendTest(string $template, string $ownAddress): Testable
+{
+    app()->instance(MailHostGuard::class, new MailHostGuard(fn (string $host): array => [$ownAddress]));
+    $admin = mailTplAdmin();
+
+    return app(Tenancy::class)->enter(1, function () use ($admin, $template): Testable {
+        app(SettingsRepository::class)->put('email', 'config', [
+            'provider' => 'other', 'method' => 'smtp_password', 'from_address' => 'info@anvinh.test', 'reply_to' => 'chu@anvinh.test',
+            'smtp' => ['host' => 'smtp.anvinh.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'u', 'password' => SecretCipher::encrypt('own')],
+        ]);
+
+        return Livewire::actingAs($admin)->test(EmailTemplates::class)
+            ->call('open', $template)
+            ->assertSet('editing', $template)
+            ->call('sendTest', 'Thử', '<p>Chào bạn</p>');
+    });
+}
+
+/** @return array{platform: ArrayTransport, own: ArrayTransport} the two servers a test mail can leave through */
+function mailTplServers(): array
+{
+    config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef')]);
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+    $servers = ['platform' => new ArrayTransport, 'own' => new ArrayTransport];
+    Mail::extend('smtp', fn (): ArrayTransport => $servers['platform']);
+    Mail::extend('site_smtp', fn (): ArrayTransport => $servers['own']);
+
+    return $servers;
+}
+
+it('tests the invitation through the platform\'s outbox, as the real one leaves, even when the website\'s own server cannot be used', function (): void {
+    $servers = mailTplServers();
+    mailTplModules('users');
+    app(PlatformSettings::class)->put('email', 'config', [
+        'method' => 'smtp_password', 'from_address' => 'no-reply@nen-tang.test',
+        'smtp' => ['host' => 'smtp.nen-tang.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'relay', 'password' => SecretCipher::encrypt('pw')],
+    ]);
+
+    mailTplSendTest('team_invite', '10.0.0.5')->assertSet('toastTone', 'success');
+
+    expect($servers['own']->messages())->toHaveCount(0)
+        ->and($servers['platform']->messages())->toHaveCount(1);
+    $mail = $servers['platform']->messages()->first()?->getOriginalMessage();
+    assert($mail instanceof Email);
+    expect($mail->getFrom()[0]->getAddress())->toBe('no-reply@nen-tang.test')
+        ->and($mail->getReplyTo())->toBe([]);
+
+    // Control: a mail the website sends itself still reports its own server.
+    mailTplSendTest('welcome', '10.0.0.5')->assertSet('toastTone', 'error')
+        ->assertSet('toast', __('admin.mt_test_failed'));
+    expect($servers['platform']->messages())->toHaveCount(1);
+});
+
+it('names the platform\'s shared outbox when its server refuses the invitation\'s test', function (): void {
+    mailTplServers();
+    mailTplModules('users');
+    app(PlatformSettings::class)->put('email', 'config', [
+        'method' => 'smtp_password', 'from_address' => 'no-reply@nen-tang.test',
+        'smtp' => ['host' => 'smtp.nen-tang.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'relay', 'password' => SecretCipher::encrypt('pw')],
+    ]);
+    Mail::extend('smtp', fn (): AbstractTransport => new class extends AbstractTransport
+    {
+        protected function doSend(SentMessage $message): void
+        {
+            throw new TransportException('down');
+        }
+
+        public function __toString(): string
+        {
+            return 'failing://';
+        }
+    });
+
+    mailTplSendTest('team_invite', '93.184.216.34')->assertSet('toastTone', 'error')
+        ->assertSet('toast', __('admin.mt_test_failed_platform'));
+});
+
+it('says the invitation\'s test failed when the platform has no outbox, though the website\'s own server works', function (): void {
+    $servers = mailTplServers();
+    mailTplModules('users');
+
+    // The place to look is the platform's shared outbox, not the website's own on the Sending tab.
+    mailTplSendTest('team_invite', '93.184.216.34')->assertSet('toastTone', 'error')
+        ->assertSet('toast', __('admin.mt_test_failed_platform'));
+    expect($servers['own']->messages())->toHaveCount(0)
+        ->and($servers['platform']->messages())->toHaveCount(0);
+
+    // Control: a mail the website sends itself leaves through its own server.
+    mailTplSendTest('welcome', '93.184.216.34')->assertSet('toastTone', 'success');
+    expect($servers['own']->messages())->toHaveCount(1);
 });
 
 it('holds test mails at the per-minute cap, sending nothing', function (): void {
@@ -633,5 +759,25 @@ describe('the list on the board', function (): void {
                 ->assertSet('toast', __('admin.mt_discarded'))
                 ->assertSet('toastTone', 'success');
         });
+    });
+});
+
+it('keeps the platform\'s own mail to its staff off every website', function (): void {
+    $modules = array_values(array_filter(array_unique(array_column(MailTemplateCatalog::TEMPLATES, 'module'))));
+    mailTplModules('users', 'contacts');
+    $admin = mailTplAdmin();
+
+    expect(MailTemplateCatalog::visible($modules))->not->toContain('staff_invite')->toContain('team_invite')
+        ->and(MailTemplateCatalog::editable('staff_invite'))->toBeFalse()
+        ->and(MailTemplateCatalog::switchable('staff_invite'))->toBeFalse();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(EmailTemplates::class)
+            ->assertDontSee('staff_invite')
+            ->call('open', 'staff_invite')->assertSet('editing', null)
+            ->call('save', 'Mời', '<p><a href="{accept_url}">Nhận</a></p>')
+            ->call('toggle', 'staff_invite')
+            ->assertDontSee('staff_invite');
+        expect(MailTemplate::query()->count())->toBe(0);
     });
 });

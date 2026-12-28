@@ -4,22 +4,29 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Jobs\LearnSiteVoice;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\DisplayName;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\SecondFactorGuesses;
+use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Admin\Support\SocialAuth;
+use App\Modules\Admin\Support\SocialLinkGrant;
 use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Passwords\PasswordReplaced;
+use App\Modules\Identity\Security\SecurityCheck;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -27,8 +34,13 @@ use App\Modules\Notifications\Registry\NotificationKinds;
 use App\Modules\Notifications\Support\NotificationPreferences;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Contracts\OutsideConnections;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\OpenTransaction;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -45,6 +57,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Throwable;
@@ -64,7 +77,7 @@ use Throwable;
  * The same page serves both planes: a website's admin (/admin/account, its layout) and the
  * platform console (/account, the console's layout, operators only). On the console it reads no
  * website: no site chip, no site defaults, and the notification choices give way to a note (the
- * console has no notification store yet).
+ * console's notices offer no choice per kind yet).
  */
 final class Account extends Component
 {
@@ -99,6 +112,9 @@ final class Account extends Component
     /** When the setup started; a setup left open longer than TFA_PENDING_SECONDS is dropped. */
     private const string TFA_SESSION_AT = 'account.tfa_secret_at';
 
+    /** Whose password opened the setup: the session may sign in as someone else before it is finished. */
+    private const string TFA_SESSION_USER = 'account.tfa_secret_user';
+
     private const int TFA_PENDING_SECONDS = 600;
 
     /**
@@ -112,7 +128,7 @@ final class Account extends Component
 
     /**
      * Kinds shown in the notification table and who receives each (a permission, `owner` for the
-     * site owner role, null for everyone). Kinds the platform does not send yet stay out.
+     * site owner role, null for everyone; any of them, or all of those NEEDS_ALL names). Kinds the platform does not send yet stay out.
      */
     private const array NOTICE_AUDIENCE = [
         'workflow.pending_review' => ['entries.review', 'entries.approve'],
@@ -124,10 +140,17 @@ final class Account extends Component
         'security.two_factor_disabled' => null,
         'security.support_sign_in' => 'owner',
         'security.domain_taken_over' => ['domains.manage'],
+        'system.storage_near_limit' => ['settings.manage', 'media.view'],
+        'system.ai_topup_done' => ['settings.manage', 'billing.manage'],
+        'system.ai_voice_learned' => ['settings.manage'],
         'system.domain_problem' => ['domains.manage'],
         'member.access_requested' => ['users.manage'],
+        'member.upgrade_requested' => ['billing.manage'],
         'member.role_changed' => null,
     ];
+
+    /** Kinds sent only to a member who holds every right of their audience. */
+    private const array NEEDS_ALL = ['system.storage_near_limit', 'system.ai_topup_done'];
 
     /** The icon of each kind of device (board 23). */
     private const array DEVICE_ICONS = [
@@ -142,7 +165,7 @@ final class Account extends Component
     ];
 
     /** Kinds whose sender also mails (the only ones with an e-mail switch). */
-    private const array MAILED = ['system.domain_problem'];
+    private const array MAILED = ['system.domain_problem', 'system.storage_near_limit', 'system.ai_topup_done', 'member.upgrade_requested'];
 
     #[Url(except: 'profile')]
     public string $tab = 'profile';
@@ -224,7 +247,7 @@ final class Account extends Component
 
     public bool $dialogOpen = false;
 
-    /** '' | 'enable' | 'regen' | 'codes' | 'disable' | 'unlink' */
+    /** '' | 'enable' | 'regen' | 'codes' | 'disable' | 'link' | 'unlink' | 'email' | a passkey dialog */
     #[Locked]
     public string $dialog = '';
 
@@ -244,6 +267,18 @@ final class Account extends Component
     /** Where the code of the current step went (shown in its wording). */
     #[Locked]
     public string $emailSentTo = '';
+
+    /**
+     * The hourly number of code mails is used up: 'resend' when a code of the current step was
+     * already mailed and can still be used, 'dead' when it no longer can, 'entry' when none was
+     * mailed, '' when mails can go out. Set by the server's answer to the latest send or code.
+     */
+    #[Locked]
+    public string $emailCap = '';
+
+    /** Unix time from which a code can be mailed again (only while $emailCap is set). */
+    #[Locked]
+    public int $emailCapUntil = 0;
 
     public string $newEmail = '';
 
@@ -397,6 +432,13 @@ final class Account extends Component
      * out at once (a support session too, on record) and counted for the message; rotating the
      * hash signs out any session the device index does not know (AuthenticateSession). This one is
      * re-seeded so the member stays in.
+     *
+     * The current password is checked, and the new one hashed, before the member's row is locked (both
+     * are slow on purpose). Under the lock the account must still have the password that was checked:
+     * when something else replaced it meanwhile (a reset, or an email change taken back), the one typed
+     * here is no longer the account's, and it is refused as any wrong one.
+     *
+     * No passkey of the member replaces the new password until it has passed step two under it.
      */
     public function changePassword(): void
     {
@@ -425,13 +467,32 @@ final class Account extends Component
             return;
         }
 
-        // Counted while the index still knows the old password; then the new one is saved.
-        $others = $this->signOutOthersQuietly($user);
-        $user->forceFill(['password' => Hash::make($this->password)])->save();
+        $hash = Hash::make($this->password);
+        try {
+            [$others, $changed] = DB::transaction(function () use ($user, $hash): array {
+                $changed = $user->lockUnderSamePassword();
+                // before anyone is signed out: a line that undoes the change leaves the other devices as they were
+                Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
+                // Counted while the index still knows the old password; then the new one is saved.
+                $others = $this->signOutOthersQuietly($user);
+                $changed->forceFill(['password' => $hash])->save();
+                app(PasskeyService::class)->requirePasswordFirst($changed);
+                event(new PasswordChanged($changed));
+
+                return [$others, $changed];
+            });
+        } catch (PasswordReplaced) {
+            $this->addError('current_password', __('admin.account.pw_current_wrong'));
+
+            return;
+        }
+        // Only now the signed-in member: this browser's session takes their password at the end of the request
+        // (AuthenticateSession), and one that was undone would sign it out, as it still does on a website when
+        // the request's own transaction fails later.
+        $user->setRawAttributes($changed->getAttributes(), sync: true);
         // A new session id with the new password: an id copied before the change is worth nothing.
         session()->regenerate(true);
         session()->put('password_hash_'.Cast::string(config('auth.defaults.guard')), $user->getAuthPassword());
-        Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
         $this->reset('current_password', 'password', 'password_confirmation');
         $this->passwordChanged = true;
@@ -484,10 +545,14 @@ final class Account extends Component
         $this->writable();
         $user = $this->member();
 
+        $open = OpenTransaction::now();
         try {
             $ended = app(SignedInDevices::class)->signOutOthers($user, session()->getId());
         } catch (Throwable $e) {
-            $this->failed($e);
+            $open->goneThrows($e);
+            // a lock conflict too: the support sessions that did end keep their end row
+            report($e);
+            $this->notify(__('admin.account.ses_failed'), 'error');
 
             return;
         }
@@ -523,6 +588,9 @@ final class Account extends Component
         if ($this->dialog !== 'enable' || $user->two_factor_confirmed_at !== null) {
             return;
         }
+        if ($this->refusedWithoutPassword($user, 'confirmPassword')) {
+            return;
+        }
         if (! $this->passwordMatches($user, $this->confirmPassword, 'confirmPassword', __('admin.account.dlg_pw_wrong'))) {
             return;
         }
@@ -530,6 +598,7 @@ final class Account extends Component
         $this->closeDialog();
         session()->put(self::TFA_SESSION, app(TwoFactorService::class)->generateSecret());
         session()->put(self::TFA_SESSION_AT, now()->getTimestamp());
+        session()->put(self::TFA_SESSION_USER, $user->getKey());
         $this->tfaStep = 1;
         $this->reset('tfaCode', 'recoveryCodes');
         $this->resetErrorBag('tfaCode');
@@ -553,7 +622,7 @@ final class Account extends Component
 
     public function cancelTwoFactor(): void
     {
-        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT]);
+        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT, self::TFA_SESSION_USER]);
         $this->tfaStep = 0;
         $this->reset('tfaCode');
         $this->resetErrorBag('tfaCode');
@@ -583,25 +652,38 @@ final class Account extends Component
             return;
         }
 
-        if (! app(TwoFactorService::class)->enable($user, $secret, $code)) {
+        try {
+            $enabled = app(TwoFactorService::class)->enable($user, $secret, $code);
+        } catch (PasswordReplaced) {
+            // the password this setup was opened with is no longer the account's: back to asking for it
+            $this->cancelTwoFactor();
+            $this->openDialog('enable');
+            $this->addError('confirmPassword', __('admin.account.dlg_pw_wrong'));
+
+            return;
+        }
+        if (! $enabled) {
             $this->addError('tfaCode', __('admin.account.tfa_code_wrong'));
 
             return;
         }
 
         RateLimiter::clear($key);
-        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT]);
+        session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT, self::TFA_SESSION_USER]);
         // A new sign-in factor is a security event too: the member hears of it in the bell and by
         // mail (the same locked notice as turning it off), so it cannot be added quietly.
         Audit::record('auth.2fa.enabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             turnedOn: true,
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
-        $this->recoveryCodes = Cast::strings($user->refresh()->two_factor_recovery_codes);
+        // read from what enable() has just stored on $user: never read again, or this session would take over
+        // the hash of a password replaced in between and stay signed in
+        $this->recoveryCodes = $user->recoveryCodes();
         $this->tfaStep = 3;
         $this->reset('tfaCode');
+        $this->securityChanged($user);
     }
 
     /** "Xong" after the member confirmed they kept the codes: they are never shown again. */
@@ -627,6 +709,11 @@ final class Account extends Component
 
             return;
         }
+        if ($this->refusedWithoutPassword($user)) {
+            $this->mvStep = 0;
+
+            return;
+        }
 
         $this->mvStep = 1;
         $this->focus('ac-mv-pw');
@@ -644,6 +731,11 @@ final class Account extends Component
         $this->resetErrorBag(['mvPassword', 'mvOld']);
         $user = $this->member();
         if ($this->mvStep !== 1 || $user->two_factor_confirmed_at === null) {
+            return;
+        }
+        if ($this->refusedWithoutPassword($user, 'mvPassword')) {
+            $this->focus('ac-mv-pw');
+
             return;
         }
 
@@ -701,7 +793,7 @@ final class Account extends Component
             'user' => Cast::int($user->getKey()),
             'step' => 2,
             'secret' => $service->generateSecret(),
-            'from' => $service->fingerprint(Cast::string($user->two_factor_secret)),
+            'from' => $service->fingerprint($user),
             'recovery' => $isApp ? null : TwoFactorService::recoveryDigest($typed),
             'at' => now()->getTimestamp(),
         ]);
@@ -778,7 +870,18 @@ final class Account extends Component
             return;
         }
 
-        $result = app(TwoFactorService::class)->moveTo($user, $move['from'], $move['secret'], $code, $move['recovery']);
+        try {
+            $result = app(TwoFactorService::class)->moveTo($user, $move['from'], $move['secret'], $code, $move['recovery']);
+        } catch (PasswordReplaced) {
+            // the password of step 1 is no longer the account's: step 1 again
+            $this->forgetMove();
+            $this->reset('mvPassword', 'mvOld', 'mvNew', 'mvUsedRecovery');
+            $this->mvStep = 1;
+            $this->addError('mvPassword', __('admin.account.dlg_pw_wrong'));
+            $this->focus('ac-mv-pw');
+
+            return;
+        }
         if ($result === TwoFactorService::MOVE_WRONG_CODE) {
             $this->addError('mvNew', __('admin.account.mv_new_wrong'));
             $this->focus('ac-mv-new');
@@ -809,13 +912,15 @@ final class Account extends Component
             'actor_label' => $user->email,
             'meta' => ['factor' => $move['recovery'] === null ? 'totp' : 'recovery'],
         ]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             moved: true,
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         $this->reset('mvPassword', 'mvOld', 'mvNew');
         $this->mvStep = 4;
+        // a move begun with a recovery code leaves one code fewer
+        $this->securityChanged($user);
         $this->notify(__('admin.account.mv_toast'));
         $this->focus('ac-mv-done');
     }
@@ -844,7 +949,7 @@ final class Account extends Component
 
     // ───────────────────────────── dialogs ─────────────────────────────
 
-    /** Open a confirm dialog: turn two-factor on / regenerate codes / turn it off (all ask for the password) or unlink a provider. */
+    /** Open a confirm dialog: turn two-factor on / regenerate codes / turn it off / link a provider (all ask for the password) or unlink one. */
     public function openDialog(string $kind, string $provider = ''): void
     {
         $this->writable();
@@ -856,15 +961,17 @@ final class Account extends Component
             'regen' => $twoFactorOn,
             // Platform staff cannot turn the authenticator app off, on the console or on a website.
             'disable' => $twoFactorOn && ! $this->keepsAuthenticator($user),
+            // the dialog asks for the password: nothing to open for a member who has none
+            'link' => ! $this->lacksPassword($user) && $this->linkable($user, $provider),
             'unlink' => $user->socialIdentities()->where('provider', $provider)->exists(),
             default => false,
         };
-        if (! $allowed) {
+        if (! $allowed || (in_array($kind, ['enable', 'regen', 'disable'], true) && $this->refusedWithoutPassword($user))) {
             return;
         }
 
         $this->dialog = $kind;
-        $this->dialogProvider = $kind === 'unlink' ? $provider : '';
+        $this->dialogProvider = in_array($kind, ['link', 'unlink'], true) ? $provider : '';
         $this->reset('confirmPassword', 'recoveryCodes');
         $this->resetErrorBag('confirmPassword');
         $this->dialogOpen = true;
@@ -872,6 +979,11 @@ final class Account extends Component
 
     public function closeDialog(): void
     {
+        if ($this->dialog === 'email') {
+            // only the change pending in this browser session is dropped (EmailChange::cancel)
+            app(EmailChange::class)->cancel($this->member(), session()->getId());
+            $this->resetEmailChange();
+        }
         $this->endPasskeyDialog();
         $this->dialogOpen = false;
         $this->dialog = '';
@@ -888,17 +1000,23 @@ final class Account extends Component
         if ($this->dialog !== 'regen' || $user->two_factor_confirmed_at === null) {
             return;
         }
+        if ($this->refusedWithoutPassword($user, 'confirmPassword')) {
+            return;
+        }
         if (! $this->passwordMatches($user, $this->confirmPassword, 'confirmPassword', __('admin.account.dlg_pw_wrong'))) {
             return;
         }
 
         $codes = app(TwoFactorService::class)->generateRecoveryCodes();
-        $user->forceFill(['two_factor_recovery_codes' => $codes])->save();
+        if (! $this->saveUnderCheckedPassword($user, ['two_factor_recovery_codes' => $codes])) {
+            return;
+        }
         Audit::record('auth.2fa.recovery_regenerated', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
         $this->recoveryCodes = $codes;
         $this->dialog = 'codes';
         $this->reset('confirmPassword');
+        $this->securityChanged($user);
     }
 
     public function disableTwoFactor(): void
@@ -910,25 +1028,94 @@ final class Account extends Component
         if ($this->dialog !== 'disable' || $user->two_factor_confirmed_at === null) {
             return;
         }
+        if ($this->refusedWithoutPassword($user, 'confirmPassword')) {
+            return;
+        }
         if (! $this->passwordMatches($user, $this->confirmPassword, 'confirmPassword', __('admin.account.dlg_pw_wrong'))) {
             return;
         }
 
-        $user->forceFill([
+        $saved = $this->saveUnderCheckedPassword($user, [
             'two_factor_secret' => null,
             'two_factor_recovery_codes' => null,
             'two_factor_confirmed_at' => null,
-        ])->save();
+            'two_factor_secret_set_at' => null,
+        ]);
+        if (! $saved) {
+            return;
+        }
 
         // Weakening sign-in is a security event: on record, and the member is told in the bell
         // and by mail (a locked notice), so a hijacked session cannot do it quietly.
         Audit::record('auth.2fa.disabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         $this->closeDialog();
         $this->tfaStep = 0;
+        $this->securityChanged($user);
+    }
+
+    /**
+     * Saves $values on the member with their row locked, while the account still has the password the
+     * dialog just checked. False, with nothing saved and the line of a wrong password, when it does not.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    private function saveUnderCheckedPassword(User $user, array $values): bool
+    {
+        try {
+            DB::transaction(static function () use ($user, $values): void {
+                $user->lockUnderSamePassword();
+                $user->forceFill($values)->save();
+            });
+        } catch (PasswordReplaced) {
+            $this->addError('confirmPassword', __('admin.account.dlg_pw_wrong'));
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * «Liên kết»: the member's password again (ConfirmIdentity, with its own try limit), then on to the
+     * provider. The confirmation is a one-time grant the start of the link spends (SocialLinkGrant), so
+     * opening the start's address without it links nothing. The console's start takes only this page's
+     * form post (CSRF token), which the browser sends on account-link-start.
+     */
+    public function linkProvider(): void
+    {
+        $this->writable();
+        $this->resetErrorBag('confirmPassword');
+        $user = $this->member();
+        if ($this->dialog !== 'link') {
+            return;
+        }
+        $provider = $this->dialogProvider;
+        if (! $this->linkable($user, $provider)) {
+            $this->closeDialog();
+
+            return;
+        }
+
+        $check = app(ConfirmIdentity::class)->password($user, $this->confirmPassword);
+        if (! $check->confirmed()) {
+            $this->addError('confirmPassword', $this->identityRefused($check, $user));
+            $this->focus('ac-dlg-pw');
+
+            return;
+        }
+
+        SocialLinkGrant::put($user, $provider);
+        $this->closeDialog();
+        if (AdminPlane::isPlatform()) {
+            $this->dispatch('account-link-start', provider: $provider);
+
+            return;
+        }
+        $this->redirectRoute('admin.oauth.start', ['provider' => $provider, 'purpose' => 'connect'], navigate: false);
     }
 
     public function unlinkProvider(): void
@@ -1020,12 +1207,7 @@ final class Account extends Component
 
         $options = app(AccountPasskeys::class)->options($user, $this->confirmPassword);
         if ($options instanceof IdentityCheck) {
-            $this->addError('confirmPassword', match ($options) {
-                IdentityCheck::Throttled => __('admin.account.throttled', ['seconds' => app(ConfirmIdentity::class)->retryIn($user)]),
-                IdentityCheck::NoPassword => __('admin.account.pk_why_no_password'),
-                IdentityCheck::Missing => __('admin.account.dlg_pw_required'),
-                default => __('admin.account.dlg_pw_wrong'),
-            });
+            $this->addError('confirmPassword', $this->identityRefused($options, $user));
             $this->focus('ac-dlg-pw');
 
             return;
@@ -1059,9 +1241,10 @@ final class Account extends Component
     /**
      * The browser made a passkey (its JSON answer): kept under its suggested name, the member told
      * in the bell and by mail (AccountPasskeys), then step 3 names it. A refused answer (the
-     * challenge ran out, another add filled the ten) reads as a prompt that ended too late.
+     * challenge ran out, the password or address changed since, another add filled the ten) reads as a
+     * prompt that ended too late. $discoverable: what the browser said of the passkey (AccountPasskeys::add()).
      */
-    public function passkeyCreated(string $response): void
+    public function passkeyCreated(string $response, mixed $discoverable = null): void
     {
         $this->writable();
         if ($this->dialog !== 'pkAdd' || $this->pkStep !== 'wait' || ! $this->pkWaiting) {
@@ -1069,8 +1252,18 @@ final class Account extends Component
         }
 
         $this->reset('pkOptions', 'pkOptionsUntil');
-        $passkey = app(AccountPasskeys::class)->add($this->member(), $response);
         $this->pkWaiting = false;
+        try {
+            $passkey = app(AccountPasskeys::class)->add($this->member(), $response, discoverable: $discoverable);
+        } catch (PasswordReplaced) {
+            // the password of step 1 is no longer the account's: step 1 again
+            $this->pkError = '';
+            $this->pkStep = 'ask';
+            $this->addError('confirmPassword', __('admin.account.dlg_pw_wrong'));
+            $this->focus('ac-dlg-pw');
+
+            return;
+        }
         if ($passkey === null) {
             $this->pkError = 'cancel';
 
@@ -1082,6 +1275,7 @@ final class Account extends Component
         $this->pkError = '';
         $this->pkStep = 'name';
         $this->focus('ac-pk-name');
+        $this->securityChanged($this->member());
     }
 
     /** The browser's prompt ended without a passkey: 'exists' (this device has one already), else cancelled or timed out. */
@@ -1128,7 +1322,7 @@ final class Account extends Component
     /**
      * «Xóa khóa»: removes the passkey (the member is told in the bell and by mail), then hands the
      * passkeys this host still accepts to the browser (account-passkey-signal), so a provider that
-     * listens hides the removed one.
+     * listens hides the removed one. The toast says how many outside applications stopped with it.
      */
     public function removePasskey(): void
     {
@@ -1143,18 +1337,38 @@ final class Account extends Component
         $accepted = app(AccountPasskeys::class)->remove($user, $this->pkTarget);
         if ($accepted !== null) {
             $this->dispatch('account-passkey-signal', accepted: $accepted->toArray());
-            $this->notify(__('admin.account.pk_removed_toast', ['name' => $name]));
+            $this->notify($accepted->connectionsEnded > 0
+                ? trans_choice('admin.account.pk_removed_ended_toast', $accepted->connectionsEnded, ['name' => $name])
+                : __('admin.account.pk_removed_toast', ['name' => $name]));
             if ($this->pkFresh === $this->pkTarget) {
                 $this->pkFresh = '';
             }
+            $this->securityChanged($user);
         }
         $this->closeDialog();
     }
 
-    /** The dialog was closed from the browser (Escape, the backdrop, ✕): a passkey dialog ends as «Hủy» would. */
+    /**
+     * The shared dialog's `dismiss`: Escape, the backdrop or ✕ hid it in the browser, which sends the
+     * closed state (updatedDialogOpen) with this call at once, so a pending email change is dropped
+     * then and not at its expiry. Any other dialog is left to updatedDialogOpen. Not #[Renderless]:
+     * closing a passkey dialog may raise the toast, which is drawn outside the dialog.
+     */
+    public function dismissDialog(): void
+    {
+        $this->writable();
+        if ($this->dialog === 'email') {
+            $this->closeDialog();
+        }
+    }
+
+    /**
+     * The dialog was closed from the browser (Escape, the backdrop, ✕): a passkey dialog or the
+     * email change ends as «Hủy» would.
+     */
     public function updatedDialogOpen(bool $open): void
     {
-        if (! $open && in_array($this->dialog, ['pkAdd', 'pkRen', 'pkDel'], true)) {
+        if (! $open && in_array($this->dialog, ['pkAdd', 'pkRen', 'pkDel', 'email'], true)) {
             $this->closeDialog();
         }
     }
@@ -1162,8 +1376,8 @@ final class Account extends Component
     // ───────────────────────────── sign-in email ─────────────────────────────
 
     /**
-     * "Đổi email": open the change at its first step. An account without a password cannot
-     * change its email (it would pass with no secret at all); it sets one first.
+     * "Đổi email": open the «Đổi email đăng nhập» dialog at its first step. An account without a
+     * password cannot change its email (it would pass with no secret at all); it sets one first.
      */
     public function openEmailChange(): void
     {
@@ -1178,6 +1392,27 @@ final class Account extends Component
         }
 
         $this->emailStep = 1;
+        $this->dialog = 'email';
+        $this->dialogProvider = '';
+        $this->dialogOpen = true;
+        $this->focus('ac-em-new');
+    }
+
+    /**
+     * Step 2 with the authenticator app: «Dùng mã khôi phục» ↔ «Dùng mã trên ứng dụng». The field
+     * and its error start empty again; which code is checked is still decided by verifyEmailFactor.
+     */
+    public function toggleEmailRecovery(): void
+    {
+        $this->writable();
+        if ($this->emailStep !== 2 || $this->emailFactor !== EmailChange::FACTOR_APP) {
+            return;
+        }
+
+        $this->emailUseRecovery = ! $this->emailUseRecovery;
+        $this->reset('emailFactorCode');
+        $this->resetErrorBag('emailFactorCode');
+        $this->focus('ac-em-f');
     }
 
     /** Checked when the member leaves the field. */
@@ -1204,12 +1439,13 @@ final class Account extends Component
         }
 
         $new = $this->checkNewEmail($user);
-        if ($this->emailPassword === '') {
+        $pwMissing = $this->emailPassword === '';
+        if ($pwMissing) {
             $this->addError('emailPassword', __('admin.account.dlg_pw_required'));
-
-            return;
         }
-        if ($new === null || ! $this->passwordMatches($user, $this->emailPassword, 'emailPassword', __('admin.account.dlg_pw_wrong'))) {
+        if ($pwMissing || $new === null || ! $this->passwordMatches($user, $this->emailPassword, 'emailPassword', __('admin.account.dlg_pw_wrong'))) {
+            $this->focus($new === null ? 'ac-em-new' : 'ac-em-pw');
+
             return;
         }
 
@@ -1220,11 +1456,12 @@ final class Account extends Component
         $this->emailSentTo = '';
         if ($this->emailFactor === EmailChange::FACTOR_MAIL) {
             $this->emailSentTo = $user->email;
-            if ($change->sendCode($user, session()->getId(), toNew: false) !== EmailChange::SENT) {
-                $this->notify(__('admin.account.em_wait'), 'info');
-            }
         }
         $this->emailStep = 2;
+        if ($this->emailFactor === EmailChange::FACTOR_MAIL && $this->mailEmailCode($user) !== EmailChange::SENT) {
+            $this->notify($this->emailSendRefused(), 'info');
+        }
+        $this->focus('ac-em-f');
     }
 
     /** Step 2: the code of the second step; once it passes, a code goes to the new address. */
@@ -1240,7 +1477,12 @@ final class Account extends Component
         $recovery = $this->emailUseRecovery && $this->emailFactor === EmailChange::FACTOR_APP;
         $code = $recovery ? trim($this->emailFactorCode) : (string) preg_replace('/\s+/', '', $this->emailFactorCode);
         if ($recovery ? $code === '' : preg_match('/^\d{6}$/', $code) !== 1) {
-            $this->addError('emailFactorCode', $recovery ? __('admin.account.em_recovery_wrong') : __('admin.account.tfa_code_format'));
+            $this->addError('emailFactorCode', match (true) {
+                $recovery => __('admin.account.em_recovery_wrong'),
+                $this->emailNoCode() => __('admin.account.em_no_code'),
+                default => __('admin.account.tfa_code_format'),
+            });
+            $this->focus('ac-em-f');
 
             return;
         }
@@ -1253,15 +1495,29 @@ final class Account extends Component
             return;
         }
 
+        if ($recovery) {
+            // a recovery code was used up: the top bar's reminder may now ask for a new set
+            $this->securityChanged($user);
+        }
         $this->emailSentTo = (string) $change->newAddress($user, session()->getId());
         $this->reset('emailFactorCode', 'emailUseRecovery', 'emailCode');
         $this->emailStep = 3;
-        if ($change->sendCode($user, session()->getId(), toNew: true) !== EmailChange::SENT) {
-            $this->notify(__('admin.account.em_wait'), 'info');
+        $this->focus('ac-em-code');
+        $sent = $this->mailEmailCode($user) === EmailChange::SENT;
+        // one toast at a time: when the code must wait, the member still learns how many recovery codes are left
+        $said = array_filter([
+            $recovery ? __('admin.account.em_rc_used', ['count' => count($user->recoveryCodes())]) : '',
+            $sent ? '' : $this->emailSendRefused(),
+        ]);
+        if ($said !== []) {
+            $this->notify(implode(' ', $said), $sent ? 'success' : 'info');
         }
     }
 
-    /** "Gửi lại mã": the code of the current step again, after the cooldown and within the hourly caps. */
+    /**
+     * "Gửi lại mã": the code of the current step again, after the cooldown and within the hourly
+     * caps. When either refuses it, digits already typed stay: the code mailed last still counts.
+     */
     public function resendEmailCode(): void
     {
         $this->writable();
@@ -1271,12 +1527,18 @@ final class Account extends Component
             return;
         }
 
-        match (app(EmailChange::class)->sendCode($user, session()->getId(), $toNew)) {
+        $result = $this->mailEmailCode($user);
+        match ($result) {
             EmailChange::SENT => $this->notify(__('admin.account.em_resent', ['email' => $this->emailSentTo])),
-            EmailChange::WAIT => $this->notify(__('admin.account.em_wait'), 'info'),
+            EmailChange::WAIT, EmailChange::CAPPED => $this->notify($this->emailSendRefused(), 'info'),
             default => $this->emailChangeGone(),
         };
-        $this->reset($toNew ? 'emailCode' : 'emailFactorCode');
+        $field = $toNew ? 'emailCode' : 'emailFactorCode';
+        // an older error would hide the hint, or still ask for the press just made
+        $this->resetErrorBag($field);
+        if (! in_array($result, [EmailChange::WAIT, EmailChange::CAPPED], true)) {
+            $this->reset($field);
+        }
     }
 
     /**
@@ -1296,7 +1558,8 @@ final class Account extends Component
 
         $code = (string) preg_replace('/\s+/', '', $this->emailCode);
         if (preg_match('/^\d{6}$/', $code) !== 1) {
-            $this->addError('emailCode', __('admin.account.tfa_code_format'));
+            $this->addError('emailCode', __($this->emailNoCode() ? 'admin.account.em_no_code' : 'admin.account.tfa_code_format'));
+            $this->focus('ac-em-code');
 
             return;
         }
@@ -1304,6 +1567,7 @@ final class Account extends Component
         $result = app(EmailChange::class)->confirm($user, session()->getId(), $code);
         if ($result === EmailChange::TAKEN) {
             $this->addError('emailCode', __('admin.account.em_taken'));
+            $this->focus('ac-em-code');
 
             return;
         }
@@ -1314,19 +1578,19 @@ final class Account extends Component
         }
 
         // Unlike a password change nothing else signs those devices out, so a failure is said out loud.
-        // In its own savepoint: a failed statement there must not abort the request's transaction,
-        // which still has to commit the change.
+        // A failed statement or a lock conflict there undoes that device's own savepoint alone, and the
+        // request's transaction still commits the change; without that transaction nothing was changed.
+        $open = OpenTransaction::now();
         try {
-            $others = DB::transaction(fn (): int => app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members']);
+            $others = app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e)) {
-                throw $e;
-            }
+            $open->goneThrows($e);
             report($e);
             $others = null;
         }
         session()->regenerate(true);
         $this->resetEmailChange();
+        $this->closeEmailDialog();
         match (true) {
             $others === null => $this->notify(__('admin.account.em_done_others_kept'), 'error'),
             $others > 0 => $this->notify(__('admin.account.em_done_others', ['count' => $others])),
@@ -1347,13 +1611,16 @@ final class Account extends Component
         $this->resetEmailChange();
         $this->newEmail = $new;
         $this->emailStep = 1;
+        $this->focus('ac-em-pw');
     }
 
+    /** «Hủy»: drop the change and close the dialog. */
     public function cancelEmailChange(): void
     {
         $this->writable();
         app(EmailChange::class)->cancel($this->member(), session()->getId());
         $this->resetEmailChange();
+        $this->closeEmailDialog();
     }
 
     // ───────────────────────────── preferences ─────────────────────────────
@@ -1448,6 +1715,14 @@ final class Account extends Component
         $readOnly = app(SupportSession::class)->active();
         $twoFactorOn = $user->two_factor_confirmed_at !== null;
         $secret = $this->tfaStep === 1 || $this->tfaStep === 2 ? $this->pendingSecret() : null;
+        // A setup on screen whose record is gone (expired, or another account's): closed, never an empty step.
+        if (in_array($this->tfaStep, [1, 2], true) && ($secret === null || $twoFactorOn)) {
+            $this->cancelTwoFactor();
+            $secret = null;
+            if (! $twoFactorOn) {
+                $this->notify(__('admin.account.tfa_gone'), 'info');
+            }
+        }
         // A step 2 or 3 on screen whose record is gone (expired, or another account's): closed, as a step would.
         $move = in_array($this->mvStep, [2, 3], true) ? $this->pendingMove() : null;
         if (in_array($this->mvStep, [2, 3], true) && $move === null) {
@@ -1455,21 +1730,30 @@ final class Account extends Component
         }
         $moveSecret = $this->mvStep === 2 && $twoFactorOn ? $move['secret'] ?? null : null;
         $platform = AdminPlane::isPlatform();
+        $passkeyCard = $this->passkeyCard($user, $twoFactorOn);
+        $codesLeft = count($user->recoveryCodes());
+        $twoFactorSince = $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null;
 
         $view = view('admin::livewire.account', [
             'user' => $user,
             'platform' => $platform,
-            'platformName' => $platform ? Cast::string(config('admin.brand.name')) : '',
+            'platformName' => $platform ? app(PlatformBrand::class)->name() : '',
             'readOnly' => $readOnly,
             'initials' => self::initials($user->name),
             'roleLabel' => RoleLabel::topOf($user),
             'siteName' => ! $platform && app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
             'twoFactorOn' => $twoFactorOn,
             'needTwoFactor' => $platform && ! $twoFactorOn,
+            // a support session has its own reason, which comes first
+            'noPassword' => ! $readOnly && $this->lacksPassword($user),
             // only the «Bảo mật» tab shows it: other tabs ask nothing more of the database
             'keepsAuthenticator' => $this->tab === 'security' && $this->keepsAuthenticator($user),
-            'twoFactorSince' => $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null,
-            'codesLeft' => count(Cast::strings($user->two_factor_recovery_codes)),
+            'twoFactorSince' => $twoFactorSince,
+            'codesLeft' => $codesLeft,
+            'emailCapText' => $this->emailCapText(),
+            // with no code mailed in this step the step line never says one was, not even once the hour is over
+            'emailNotSent' => $this->emailCap === 'entry' || $this->emailCapHolds(),
+            'emailNoCode' => $this->emailNoCode(),
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,
             'tfaKey' => $secret !== null ? implode(' ', str_split($secret, 4)) : null,
             'tfaRawKey' => $secret,
@@ -1477,10 +1761,13 @@ final class Account extends Component
             'mvKey' => $moveSecret !== null ? implode(' ', str_split($moveSecret, 4)) : null,
             'mvRawKey' => $moveSecret,
             'providers' => $this->providerRows($user),
+            // platform staff may link an account but never sign in by it: the «Tài khoản liên kết» tab says so
+            'linkedStaff' => $this->tab === 'linked' && $this->isPlatformStaff($user),
             'locales' => Locales::available(),
             'prefs' => $this->preferenceState($user),
             'noticeGroups' => $this->noticeGroups($user),
-            ...$this->passkeyCard($user, $twoFactorOn),
+            ...$passkeyCard,
+            ...$this->securityCheckCard($user, $passkeyCard['passkeys'], $twoFactorSince),
             ...($this->tab === 'sessions' ? $this->deviceRows($user) : ['devices' => [], 'deviceOthers' => 0]),
         ]);
         $view->layout($platform ? 'admin::layouts.platform' : 'admin::layouts.app');
@@ -1492,17 +1779,63 @@ final class Account extends Component
     // ───────────────────────────── helpers ─────────────────────────────
 
     /**
+     * «Kiểm tra bảo mật» at the top of «Bảo mật» (board 23): the account's security tasks, safest
+     * first, from the same source as the account menu's reminder (SecurityCheck), built from the
+     * passkey rows the tab already lists, so it asks the database nothing more. A done task reads
+     * «Đã xong»; «Thiết bị đang đăng nhập» closes the list (neutral, never counted). Only a task
+     * still to do counts in the chip; whether its button shows is the view's call (support session,
+     * a locked passkey add).
+     *
+     * @param  list<array<string, mixed>>  $passkeys
+     * @return array{checkRows: list<array{key: string, icon: string, tone: string, name: string, desc: string, done: bool}>, checkTodo: int, checkWarn: bool}
+     */
+    private function securityCheckCard(User $user, array $passkeys, ?string $twoFactorSince): array
+    {
+        if ($this->tab !== 'security') {
+            return ['checkRows' => [], 'checkTodo' => 0, 'checkWarn' => false];
+        }
+
+        $check = SecurityCheck::of($user, $passkeys !== []);
+        $t = self::accountText(...);
+        $rows = [
+            $check->hasPasskey
+                ? ['key' => 'passkey', 'icon' => 'ri-fingerprint', 'tone' => 'ok', 'name' => $t('chk_pk_name'), 'desc' => $t('chk_pk_ok', ['count' => count($passkeys)]), 'done' => true]
+                : ['key' => 'passkey', 'icon' => 'ri-fingerprint', 'tone' => $check->appOn ? 'info' : 'warn', 'name' => $t('chk_pk_name'), 'desc' => $t('chk_pk_todo'), 'done' => false],
+            $check->appOn
+                ? ['key' => 'app', 'icon' => 'ri-smartphone', 'tone' => 'ok', 'name' => $t('chk_app_name'), 'desc' => $t('chk_app_ok', ['date' => (string) $twoFactorSince]), 'done' => true]
+                : ['key' => 'app', 'icon' => 'ri-smartphone', 'tone' => 'warn', 'name' => $t('chk_app_name'), 'desc' => $t('chk_app_todo'), 'done' => false],
+        ];
+        if ($check->appOn) {
+            $rows[] = $check->fewCodes()
+                ? ['key' => 'codes', 'icon' => 'ri-key-2', 'tone' => 'warn', 'name' => $t('chk_codes_name'), 'desc' => $t('chk_codes_few', ['count' => $check->codesLeft]), 'done' => false]
+                : ['key' => 'codes', 'icon' => 'ri-key-2', 'tone' => 'ok', 'name' => $t('chk_codes_name'), 'desc' => $t('chk_codes_ok', ['count' => $check->codesLeft]), 'done' => true];
+        }
+        $rows[] = ['key' => 'devices', 'icon' => 'ri-computer', 'tone' => 'neutral', 'name' => $t('chk_dev_name'), 'desc' => $t('chk_dev_desc'), 'done' => false];
+
+        return ['checkRows' => $rows, 'checkTodo' => count($check->todo()), 'checkWarn' => $check->warns()];
+    }
+
+    /** @param array<string, int|string> $replace */
+    private static function accountText(string $key, array $replace = []): string
+    {
+        return Cast::string(__('admin.account.'.$key, $replace));
+    }
+
+    /**
      * What the passkey card and its dialogs draw (read on the «Bảo mật» tab only, where they are). «Chưa có bước 2» shows
      * when this account can sign in with no second step at all: no authenticator app, and no
      * password (a password sign-in always asks for an emailed code, Login), so only Google or
-     * Facebook vouching for the mailbox lets it in; platform staff never skip the code.
+     * Facebook vouching for the mailbox lets it in; platform staff never skip the code. The card says a passkey
+     * signs in alone (`passkeyAlone`) where the switch of this website, or of the console, is on, unless the member
+     * has passkeys here and none of them may (Passkey::canSignInAlone()); its text tells when one passes step two first.
+     * The outside applications that would stop with a passkey are counted only while its removal is being confirmed.
      *
-     * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}}
+     * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyAlone: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}, passkeyConnections: int}
      */
     private function passkeyCard(User $user, bool $twoFactorOn): array
     {
         if ($this->tab !== 'security') {
-            return ['passkeys' => [], 'passkeyHost' => '', 'passkeyLock' => null, 'passkeyLeft' => 0, 'passkeyNoStep' => false, 'passkeyTarget' => null];
+            return ['passkeys' => [], 'passkeyHost' => '', 'passkeyLock' => null, 'passkeyLeft' => 0, 'passkeyNoStep' => false, 'passkeyAlone' => false, 'passkeyTarget' => null, 'passkeyConnections' => 0];
         }
 
         $rows = $this->passkeyRows($user);
@@ -1519,7 +1852,9 @@ final class Account extends Component
             'passkeyLock' => $this->passkeyLock($user, count($rows)),
             'passkeyLeft' => max(0, PasskeyService::MAX_PER_HOST - count($rows)),
             'passkeyNoStep' => ! $twoFactorOn && $this->lacksPassword($user) && ! $this->keepsAuthenticator($user),
+            'passkeyAlone' => ($rows === [] || in_array(true, array_column($rows, 'alone'), true)) && app(PasskeyFirstSwitch::class)->on(),
             'passkeyTarget' => $target,
+            'passkeyConnections' => $this->dialog === 'pkDel' && $target !== null ? app(OutsideConnections::class)->countOf($user->id) : 0,
         ];
     }
 
@@ -1600,17 +1935,18 @@ final class Account extends Component
     }
 
     /**
-     * Sign the other devices out after a password change. The password is already changed, so a
-     * failure here only loses the count: rotating the hash still signs those sessions out.
+     * Sign the other devices out for a password change, in the transaction that makes it. A failure
+     * here only loses the count: rotating the hash still signs those sessions out. One that took the
+     * transaction with it is thrown on: the new password would be saved without the lock on the row.
      */
     private function signOutOthersQuietly(User $user): int
     {
+        $open = OpenTransaction::now();
         try {
+            // a failed statement or a lock conflict there undoes its own savepoint alone, never the password change
             return app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e)) {
-                throw $e;
-            }
+            $open->goneThrows($e);
             report($e);
 
             return 0;
@@ -1658,6 +1994,11 @@ final class Account extends Component
      */
     private function keepsAuthenticator(User $user): bool
     {
+        return $this->isPlatformStaff($user);
+    }
+
+    private function isPlatformStaff(User $user): bool
+    {
         return AdminPlane::isPlatform() || app(PlatformAccess::class)->isOperator($user);
     }
 
@@ -1697,14 +2038,15 @@ final class Account extends Component
      * The passkey card's rows, oldest first (a new passkey joins at the end), in one query of the
      * columns they need: the provider, its icon and whether it syncs are read from the stored record.
      *
-     * @return list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}>
+     * @return list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}>
      */
     private function passkeyRows(User $user): array
     {
         $time = app(SiteTime::class);
         $today = $time->now();
+        $console = AdminPlane::isPlatform();
         $rows = [];
-        foreach ($this->passkeyQuery($user)->orderBy('id')->get(['id', 'ulid', 'name', 'credential', 'created_at', 'last_used_at']) as $passkey) {
+        foreach ($this->passkeyQuery($user)->orderBy('id')->get(['id', 'ulid', 'name', 'credential', 'is_discoverable', 'created_at', 'last_used_at']) as $passkey) {
             $provider = $passkey->providerName();
             $name = self::passkeyName($passkey);
             $added = $time->forDisplay($passkey->created_at);
@@ -1716,6 +2058,7 @@ final class Account extends Component
                 // the provider's Remix line icon, drawn by the admin icon set under its short name
                 'icon' => (string) preg_replace('/-line$/', '', $passkey->providerIcon()),
                 'synced' => $passkey->synced(),
+                'alone' => $passkey->canSignInAlone($console),
                 'meta' => implode(' · ', array_filter([
                     $provider !== null && $provider !== $name ? $provider : null,
                     $added !== null ? __('admin.account.pk_added_on', ['date' => $added->format('d/m/Y')]) : null,
@@ -1780,9 +2123,11 @@ final class Account extends Component
     {
         $secret = session(self::TFA_SESSION);
         // A setup left open (the member walked away) is dropped, so a session picked up later
-        // cannot finish it and read the recovery codes without the password.
-        if (now()->getTimestamp() - Cast::int(session(self::TFA_SESSION_AT)) > self::TFA_PENDING_SECONDS) {
-            session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT]);
+        // cannot finish it and read the recovery codes without the password. So is one another account
+        // started in this session: it is never shown to, nor finished by, anyone else.
+        if (Cast::int(session(self::TFA_SESSION_USER)) !== Cast::int(auth()->id())
+            || now()->getTimestamp() - Cast::int(session(self::TFA_SESSION_AT)) > self::TFA_PENDING_SECONDS) {
+            session()->forget([self::TFA_SESSION, self::TFA_SESSION_AT, self::TFA_SESSION_USER]);
 
             return null;
         }
@@ -1954,10 +2299,77 @@ final class Account extends Component
         return $email;
     }
 
+    /** Ask for a code mail of the current step and keep what the hourly caps answered for the dialog. */
+    private function mailEmailCode(User $user): string
+    {
+        $send = app(EmailChange::class)->sendCode($user, session()->getId(), toNew: $this->emailStep === 3);
+        $this->reset('emailCap', 'emailCapUntil');
+        if ($send->result === EmailChange::CAPPED) {
+            $this->emailCap = match (true) {
+                $send->codeStands => 'resend',
+                $send->codeMailed => 'dead',
+                default => 'entry',
+            };
+            // The full minute the member is told, never the exact second: the page's snapshot carries it.
+            $this->emailCapUntil = (int) ceil((now()->getTimestamp() + $send->retryIn) / 60) * 60;
+        }
+
+        return $send->result;
+    }
+
+    /** Why the code mail just asked for did not go out: the hourly caps, else the short wait. */
+    private function emailSendRefused(): string
+    {
+        return $this->emailCapText() ?? __('admin.account.em_wait');
+    }
+
+    /**
+     * The sentence of the used-up hourly number: from what time on the website's clock (the full
+     * minute after the caps lift, so never too early) and how many minutes that is from now, rounded
+     * up. The same words whichever cap is full. Null when no cap refused the last mail, or
+     * once that time has come: «Gửi lại mã» sends again then.
+     */
+    private function emailCapText(): ?string
+    {
+        if (! $this->emailCapHolds()) {
+            return null;
+        }
+
+        $opens = CarbonImmutable::createFromTimestampUTC($this->emailCapUntil);
+        $key = match (true) {
+            $this->emailCap === 'resend' => 'em_cap_resend',
+            $this->emailStep === 3 => 'em_cap_entry_new',
+            default => 'em_cap_entry_current',
+        };
+
+        return __('admin.account.'.$key, [
+            'time' => (string) app(SiteTime::class)->forDisplay($opens)?->format('H:i'),
+            'minutes' => max(1, (int) ceil(($this->emailCapUntil - now()->getTimestamp()) / 60)),
+        ]);
+    }
+
+    /** No code was mailed in this step, and one can be again now: there is nothing to type yet. */
+    private function emailNoCode(): bool
+    {
+        return $this->emailCap === 'entry' && ! $this->emailCapHolds();
+    }
+
+    /** Whether the hourly caps that refused the last code mail are still full, as far as the dialog was told. */
+    private function emailCapHolds(): bool
+    {
+        return $this->emailCap !== '' && now()->getTimestamp() < $this->emailCapUntil;
+    }
+
     /** A code of the change was refused: say why, on $field (a gone change starts again). */
     private function emailCodeRefused(string $field, string $result, User $user, bool $recovery): void
     {
         $app = $field === 'emailFactorCode' && $this->emailFactor === EmailChange::FACTOR_APP;
+        // The code mailed last is dead. While no other can be mailed, say from when, not «Gửi lại mã».
+        $capped = null;
+        if (! $app && in_array($result, [EmailChange::LOCKED, EmailChange::EXPIRED], true) && $this->emailCapHolds()) {
+            $this->emailCap = $this->emailCap === 'entry' ? 'entry' : 'dead';
+            $capped = $this->emailCapText();
+        }
         match ($result) {
             EmailChange::WRONG => $this->addError($field, match (true) {
                 $app && $recovery => __('admin.account.em_recovery_wrong'),
@@ -1966,10 +2378,13 @@ final class Account extends Component
             }),
             EmailChange::LOCKED => $this->addError($field, $app
                 ? __('admin.account.throttled', ['seconds' => app(EmailChange::class)->retryIn($user)])
-                : __('admin.account.em_locked')),
-            EmailChange::EXPIRED => $this->addError($field, __('admin.account.em_code_expired')),
+                : $capped ?? __('admin.account.em_locked')),
+            EmailChange::EXPIRED => $this->addError($field, $capped ?? __(! $app && $this->emailNoCode() ? 'admin.account.em_no_code' : 'admin.account.em_code_expired')),
             default => $this->emailChangeGone(),
         };
+        if ($this->emailStep !== 1) {
+            $this->focus($field === 'emailFactorCode' ? 'ac-em-f' : 'ac-em-code');
+        }
     }
 
     /** The pending change is gone (expired, another session, the account changed): start again from the address. */
@@ -1980,11 +2395,21 @@ final class Account extends Component
         $this->newEmail = $new;
         $this->emailStep = 1;
         $this->notify(__('admin.account.em_gone'), 'info');
+        $this->focus('ac-em-pw');
+    }
+
+    /** The «Đổi email đăng nhập» dialog is shut once the change ends (done or «Hủy»); any other dialog stays. */
+    private function closeEmailDialog(): void
+    {
+        if ($this->dialog === 'email') {
+            $this->dialogOpen = false;
+            $this->dialog = '';
+        }
     }
 
     private function resetEmailChange(): void
     {
-        $this->reset('emailStep', 'emailFactor', 'emailSentTo', 'newEmail', 'emailPassword', 'emailFactorCode', 'emailUseRecovery', 'emailCode');
+        $this->reset('emailStep', 'emailFactor', 'emailSentTo', 'emailCap', 'emailCapUntil', 'newEmail', 'emailPassword', 'emailFactorCode', 'emailUseRecovery', 'emailCode');
         $this->resetErrorBag(['newEmail', 'emailPassword', 'emailFactorCode', 'emailCode']);
     }
 
@@ -2038,6 +2463,38 @@ final class Account extends Component
         return true;
     }
 
+    /** Why ConfirmIdentity did not take the password typed in a dialog. */
+    private function identityRefused(IdentityCheck $check, User $user): string
+    {
+        return match ($check) {
+            IdentityCheck::Throttled => __('admin.account.throttled', ['seconds' => app(ConfirmIdentity::class)->retryIn($user)]),
+            IdentityCheck::NoPassword => __('admin.account.pk_why_no_password'),
+            IdentityCheck::Missing => __('admin.account.dlg_pw_required'),
+            default => __('admin.account.dlg_pw_wrong'),
+        };
+    }
+
+    /**
+     * A change to two-step sign-in asks for the password again, so an account that has none (it signs
+     * in by a provider only) is refused with the sentence the page shows by the buttons: on $field
+     * where a dialog or step is open, in the toast where one was asked to open.
+     */
+    private function refusedWithoutPassword(User $user, ?string $field = null): bool
+    {
+        if (! $this->lacksPassword($user)) {
+            return false;
+        }
+
+        $why = self::accountText('pk_why_no_password');
+        if ($field === null) {
+            $this->notify($why, 'info');
+        } else {
+            $this->addError($field, $why);
+        }
+
+        return true;
+    }
+
     private function lacksPassword(User $user): bool
     {
         return $user->getAuthPassword() === '';
@@ -2050,19 +2507,43 @@ final class Account extends Component
         $this->repaint();
     }
 
+    /**
+     * A sign-in factor changed here: the account menu in the top bar (topbar-user) gets the tasks left
+     * (SecurityReminder, the same list the page load drew), so its dot, its «Bảo mật tài khoản» row and
+     * the account button's label follow at once, appearing or going away. Nothing in a support session
+     * (the reminder is not drawn there, and changes are refused anyway).
+     */
+    private function securityChanged(User $user): void
+    {
+        $reminder = app(SecurityReminder::class)->forShell($user);
+        if ($reminder !== null) {
+            $this->dispatch('account-security-changed', warn: $reminder['warn'], tasks: $reminder['tasks']);
+        }
+    }
+
+    /** The look panel saved a choice: draw «Giao diện» again from the same stored preferences. */
+    #[On('admin-look-saved')]
+    public function lookSaved(): void {}
+
     /** Repaint <html> at once with the member's new appearance (app.js `admin-chrome-changed`). */
     private function repaint(): void
     {
         $user = $this->member();
         UserPreferences::reload($user);
-        $this->dispatch('admin-chrome-changed', attributes: app(AdminChromeResolver::class)->attributes($user));
+        $state = $this->preferenceState($user);
+        $this->dispatch('admin-chrome-changed', attributes: app(AdminChromeResolver::class)->attributes($user),
+            ownTextSize: $state['ownTextSize'], siteTextSize: $state['siteTextSize']);
         $this->savedNote = 'ui';
     }
 
     private function receives(User $user, string $kind): bool
     {
-        // The console has no notification store yet: nothing there to choose.
+        // The console's notices (PlatformNotificationKinds) offer no choice per kind yet.
         if (AdminPlane::isPlatform() || ! array_key_exists($kind, self::NOTICE_AUDIENCE)) {
+            return false;
+        }
+        // nothing sends it while the platform has the learning switched off
+        if ($kind === LearnSiteVoice::KIND && ! AiGateway::enabled(AiTask::LearnVoice)) {
             return false;
         }
 
@@ -2074,9 +2555,17 @@ final class Account extends Component
             return $user->hasRole('owner');
         }
 
-        foreach ($audience as $permission) {
-            if ($user->can($permission)) {
-                return true;
+        return in_array($kind, self::NEEDS_ALL, true)
+            ? array_all($audience, fn (string $permission): bool => $user->can($permission))
+            : array_any($audience, fn (string $permission): bool => $user->can($permission));
+    }
+
+    /** Whether «Liên kết» shows for this provider: offered here and not linked yet. */
+    private function linkable(User $user, string $provider): bool
+    {
+        foreach ($this->providerRows($user) as $row) {
+            if ($row['key'] === $provider) {
+                return ! $row['linked'];
             }
         }
 
@@ -2087,7 +2576,7 @@ final class Account extends Component
      * The sign-in providers a member can link: those that support linking and are switched on
      * for this site, plus any the member already linked (so a link can always be removed).
      *
-     * @return list<array{key: string, label: string, linked: bool, email: ?string, since: ?string, lastWay: bool}>
+     * @return list<array{key: string, label: string, linked: bool, email: ?string, since: ?string, lastWay: bool, noPassword: bool}>
      */
     private function providerRows(User $user): array
     {
@@ -2117,6 +2606,8 @@ final class Account extends Component
                 'email' => $link !== null ? Cast::string($link->getAttribute('email')) : null,
                 'since' => $created instanceof DateTimeInterface ? $time->forDisplay($created)?->format('m/Y') : null,
                 'lastWay' => $link !== null && $noPassword && $links->count() === 1,
+                // linking asks for the password first: without one «Liên kết» is off (linkProvider refuses it too)
+                'noPassword' => $link === null && $noPassword,
             ];
         }
 

@@ -6,7 +6,7 @@ Nguồn: `PRICING.TRACE` trong canvas `project/ai-quota.js` (artifact b61448fc�
 |---|---|---|---|---|---|---|
 | Nút liên hệ nổi & thanh hỗ trợ: 12 kênh | mọi gói | ✅ đã chạy | c-floating-contact-panel | Admin FloatingContactSettings; Storefront ContactClickCounter (đếm lượt bấm 30 ngày theo kênh) | contact.floating (đề xuất) |  |
 | Biểu mẫu + hộp thư khách | mọi gói | ✅ đã chạy | 15-bieu-mau, 16-khach-lien-he | Forms SubmitForm (ô đồng ý), Admin Forms Inbox, LeadCsvExport (xác nhận lại mật khẩu), lọc thư rác; email báo khách mới gửi qua hàng đợi (NewLeadNotification, nút «Mở khách này»); khách nhận thư xác nhận theo mẫu «Xác nhận đã nhận liên hệ» (tắt được ở tab «Mẫu thư», 1 thư mỗi địa chỉ mỗi 10 phút, theo ngôn ngữ trang) | module contacts (ModuleCatalog) | Tự xóa theo thời hạn: chờ owner chốt thời hạn |
-| Tích hợp & theo dõi | mọi gói | 🟡 một phần | c-integrations-panel | Admin IntegrationsSettings: chỉ xác minh Google Search Console, Bing, Facebook | tracking.integrations (đề xuất) | Chưa có mã: GA4, Tag Manager, Google Ads, Clarity, Pixel Meta/TikTok/Zalo/LinkedIn, gửi sự kiện từ máy chủ, tệp đối tượng bám đuổi, tên miền theo dõi riêng, xin phép cookie, danh sách nguồn mã (CSP), webhook sang CRM, khung chat nhúng |
+| Tích hợp & theo dõi | mọi gói | 🟡 một phần | c-integrations-panel | Admin IntegrationsSettings: chỉ xác minh Google Search Console, Bing, Facebook; khung chat nhúng Tawk.to, Zalo OA: nút «Chat» trên website, chỉ tải khi khách bấm (Storefront ChatWidget) | tracking.integrations (đề xuất) | Chưa có mã: GA4, Tag Manager, Google Ads, Clarity, Pixel Meta/TikTok/Zalo/LinkedIn, gửi sự kiện từ máy chủ, tệp đối tượng bám đuổi, tên miền theo dõi riêng, xin phép cookie, danh sách nguồn mã (CSP), webhook sang CRM |
 | SEO chuẩn và tốc độ cao | mọi gói | ✅ đã chạy | — | Admin SeoSettings, Settings/Permalinks, Settings/Redirects; sitemap; JSON-LD | permalinks.custom, redirects.external |  |
 | Tìm kiếm trong website | mọi gói | ✅ đã chạy | c-ket-qua-tim-kiem | Storefront SiteSearch + entry_search_words | — |  |
 | Email thông báo | mọi gói | ✅ đã chạy | c-email-settings | Admin EmailSettings, EmailDnsStatus | mail.platform_daily |  |
@@ -28,7 +28,7 @@ Nguồn: `PRICING.TRACE` trong canvas `project/ai-quota.js` (artifact b61448fc�
 | Thêm ngôn ngữ | 199.000 ₫ (từ ngôn ngữ thứ hai 149.000 ₫; dịch lần đầu 50.000 chữ, owner 11/12) | ✅ đã chạy | — | Admin LanguageSettings; AI dịch | locales.extra | AI dịch có cho bài viết, trang và sản phẩm (sản phẩm: bản nháp theo ngôn ngữ, «Đăng» mới hiện cho khách; #1441, lên prod bản 33) |
 | Thêm 10 trang riêng | 29.000 ₫ | 🟡 một phần | — | Chưa có khóa đếm trang | site.pages_max (đề xuất) | Giới hạn 30 trang riêng chưa được chặn trong mã |
 | Thêm tên miền riêng | 29.000 ₫ | ✅ đã chạy | 21-ten-mien | Admin Settings/Domains | custom_domains.max |  |
-| Thêm dung lượng lưu trữ | 19.000 ₫ | 🟡 một phần | 12-thu-vien-anh-tep | Hạn mức tính trên tệp | media.storage_mb | Tính cả nội dung: issue #1383 |
+| Thêm dung lượng lưu trữ | 19.000 ₫ | 🟡 một phần | 12-thu-vien-anh-tep | Hạn mức tính trên tệp và nội dung | media.storage_mb | Báo khi dùng tới 80% / 95%: issue #1383 |
 | Thêm 10 tài khoản quản trị | 99.000 ₫ | ✅ đã chạy | 22-thanh-vien | Chặn mời khi vượt hạn mức | users.max |  |
 | AI kèm gói | mọi gói | ✅ đã chạy | c-dieu-phoi-ai, c-han-ngach-ai-va-mua-them | Hạn mức từ AI theo tháng | ai.words_monthly |  |
 

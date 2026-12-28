@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Site;
 use Closure;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +18,8 @@ use Illuminate\Support\Facades\DB;
  * callers that run outside a tenant context and so cannot lean on CurrentSite — e.g. an error
  * page, rendered after Tenancy::enter has already cleared the context — and for the current site
  * inside one. Feature modules use this instead of reaching into Tenancy\Models
- * (app/Modules/README.md). Read-only, and it hands back names, never ids.
+ * (app/Modules/README.md). Read-only, and it hands back names, never ids
+ * (connectable() and named() alone add the id their caller enters the website with).
  */
 final readonly class SiteDirectory
 {
@@ -40,6 +42,43 @@ final readonly class SiteDirectory
     }
 
     /**
+     * The website an outside application names by its ulid (its MCP address), whatever its status:
+     * the caller decides which may connect. Null when there is none or it was removed. host is its
+     * primary name, '' while it has none. The id is for the caller's own Tenancy::enter, never shown.
+     *
+     * @return array{id: int, name: string, status: string, host: string}|null
+     */
+    public function connectable(string $ulid): ?array
+    {
+        $site = Site::query()->where('ulid', $ulid)
+            ->addSelect(['id', 'name', 'status', 'host' => Domain::query()->select('hostname')
+                ->whereColumn('domains.site_id', 'sites.id')->where('is_primary', true)->limit(1)])
+            ->first();
+
+        return $site === null ? null : [
+            'id' => $site->id,
+            'name' => $site->name,
+            'status' => $site->status,
+            'host' => Cast::string($site->getAttribute('host')),
+        ];
+    }
+
+    /**
+     * The website an operator names on the command line, by its permanent code or a verified hostname.
+     * Null when there is none or it was removed. The id is for the caller's own Tenancy::enter.
+     *
+     * @return array{id: int, name: string}|null
+     */
+    public function named(string $codeOrHost): ?array
+    {
+        $given = mb_strtolower(trim($codeOrHost));
+        $site = Site::query()->where('code', $given)->first(['id', 'name'])
+            ?? Site::query()->find($this->sites->resolve($given)?->siteId, ['id', 'name']);
+
+        return $site === null ? null : ['id' => $site->id, 'name' => $site->name];
+    }
+
+    /**
      * The stored name of the current site, exactly as saved ('' when unset) — the staging folder of
      * a presigned upload still nests it, so it is never trimmed or replaced by a display name. Takes
      * the context rather than an id: it reads the current site's own row.
@@ -57,6 +96,17 @@ final readonly class SiteDirectory
     public function codeOfCurrent(CurrentSite $current): string
     {
         return Cast::string(Site::query()->withTrashed()->whereKey($current->id())->value('code'));
+    }
+
+    /**
+     * The verified host names of the current site, its primary first: the ones it may be served at.
+     *
+     * @return list<string>
+     */
+    public function verifiedHostsOfCurrent(CurrentSite $current): array
+    {
+        return Cast::strings(Domain::query()->where('site_id', $current->id())->whereNotNull('verified_at')
+            ->orderByDesc('is_primary')->orderBy('id')->pluck('hostname')->all());
     }
 
     /**
@@ -120,6 +170,61 @@ final readonly class SiteDirectory
     }
 
     /**
+     * Whether $host, with or without «www.», is a verified name of any website here: a removed website's too,
+     * for as long as its row stands. A name that only waits counts for nobody, as anyone may enter any name.
+     * It says no more than that: whose it is stays unknown to the caller.
+     */
+    public function isVerifiedHostOfAnySite(string $host): bool
+    {
+        $bare = str_starts_with($host, 'www.') ? substr($host, 4) : $host;
+
+        return Domain::query()->whereIn('hostname', [$bare, 'www.'.$bare])->whereNotNull('verified_at')->exists();
+    }
+
+    /**
+     * hostsOf for many websites in one query.
+     *
+     * @param  list<int>  $siteIds
+     * @return array<int, list<string>> website id => its host names; a website with none is left out
+     */
+    public function hostsOfMany(array $siteIds): array
+    {
+        if ($siteIds === []) {
+            return [];
+        }
+
+        $hosts = [];
+        foreach (Domain::query()->whereIn('site_id', $siteIds)->orderBy('id')->get(['id', 'site_id', 'hostname']) as $domain) {
+            $hosts[$domain->site_id][] = $domain->hostname;
+        }
+
+        return $hosts;
+    }
+
+    /**
+     * The address a running website is read at right now: its primary, and whether that is the
+     * customer's own domain (then verified, still pointing here, with HTTPS on) or a platform subdomain.
+     * Null for a website that is not open or is gone, and while its own domain is not in service. Read
+     * from the database, for a caller outside any tenant context.
+     *
+     * @return array{host: string, own: bool}|null
+     */
+    public function addressInService(int $siteId): ?array
+    {
+        $domain = Domain::query()
+            ->where('site_id', $siteId)
+            ->where('is_primary', true)
+            ->where('is_redirect', false)
+            ->where(fn (EloquentBuilder $query) => $query->where('kind', 'subdomain')
+                ->orWhere(fn (EloquentBuilder $own) => $own->where('kind', 'custom')->where('ssl_status', 'active')
+                    ->whereNotNull('verified_at')->whereNull('failing_since')))
+            ->whereIn('site_id', Site::query()->select('id')->whereKey($siteId)->where('status', 'active'))
+            ->first(['hostname', 'kind']);
+
+        return $domain === null ? null : ['host' => strtolower($domain->hostname), 'own' => $domain->kind === 'custom'];
+    }
+
+    /**
      * Every host name of the site that $host resolves to (SiteResolver: a live name, also one that
      * only redirects), or [] when it resolves to none.
      *
@@ -130,6 +235,29 @@ final readonly class SiteDirectory
         $resolved = $this->sites->resolve($host);
 
         return $resolved === null ? [] : $this->hostsOf($resolved->siteId);
+    }
+
+    /**
+     * The website's own verified domains (never the platform subdomain), in one query: the one that is
+     * its primary, by the rule it is served on (SiteResolver::primaryOf: verified and not failing), null
+     * when there is none; and the others, which send their visitors on to it. Read from the database.
+     *
+     * @return array{primary: string|null, others: list<string>}
+     */
+    public function ownDomainsOf(int $siteId): array
+    {
+        $rows = Domain::query()
+            ->where('site_id', $siteId)
+            ->where('kind', 'custom')
+            ->whereNotNull('verified_at')
+            ->orderBy('id')
+            ->get(['hostname', 'is_primary', 'failing_since']);
+        $primary = $rows->first(static fn (Domain $row): bool => $row->is_primary && $row->failing_since === null);
+
+        return [
+            'primary' => $primary !== null ? $primary->hostname : null,
+            'others' => Cast::strings($rows->where('is_primary', false)->pluck('hostname')->all()),
+        ];
     }
 
     /**

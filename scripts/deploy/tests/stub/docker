@@ -32,7 +32,8 @@ artisan() {
             if [ -e "$FAKE/log-emptied-on-reload" ]; then : > "$FAKE_PROD/storage/logs/laravel.log"; fi
             if [ -e "$FAKE/log-on-reload" ]; then cat "$FAKE/log-on-reload" >> "$FAKE_PROD/storage/logs/laravel.log"; fi
             echo "ok $1" ;;
-        view:clear|view:cache|optimize|rbac:sync|media:reconcile-content-usage|fake:oneoff|fake:pre) echo "ok $1" ;;
+        rbac:sync) if [ -e "$FAKE/fail-sync-once" ]; then rm -f "$FAKE/fail-sync-once"; echo "sync failed"; exit 1; fi; echo "ok $1" ;;
+        view:clear|view:cache|optimize|media:reconcile-content-usage|fake:oneoff|fake:pre) echo "ok $1" ;;
         list) # a long list with the command near the top, like the real one: a reader that stops at the match cuts the writer off
             [ -e "$FAKE/no-purge-command" ] || echo "storefront:purge-edge   Drop the pages kept at the edge"
             seq -f 'fake:command-%g   A command' 1 20000 ;;
@@ -81,6 +82,7 @@ compose_migrate() { # docker compose --profile ops run --rm --no-deps [-v DIR:/d
                 if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$FAKE/lockfail-$m"; echo "SQLSTATE[55P03]: Lock not available: 7 ERROR: canceling statement due to lock timeout"; exit 1; fi
                 [ ! -e "$FAKE/fail-$m" ] || { echo "SQLSTATE[42P01]: boom"; exit 1; }
                 echo "$m" >> "$FAKE/migrations.txt"; echo "MIGRATED $m" >> "$FAKE/calls.log"
+                [ ! -e "$FAKE/log-on-migrate" ] || cat "$FAKE/log-on-migrate" >> "$FAKE_PROD/storage/logs/laravel.log"
                 [ ! -f "$FAKE/catalog-add-$m" ] || cat "$FAKE/catalog-add-$m" >> "$FAKE/catalog.txt"
                 if [ -f "$FAKE/catalog-del-$m" ]; then grep -vxF -f "$FAKE/catalog-del-$m" "$FAKE/catalog.txt" > "$FAKE/catalog.tmp"; mv "$FAKE/catalog.tmp" "$FAKE/catalog.txt"; fi
                 [ ! -d "$FAKE/after-$m" ] || cp "$FAKE/after-$m"/* "$FAKE"/   # e.g. a page code that changes with this migration
@@ -93,9 +95,11 @@ case "$1" in
     image) exit 0 ;;
     inspect) echo true ;;
     ps) exit 0 ;;
-    restart) [ ! -e "$FAKE/fail-restart" ] || exit 1; exit 0 ;;
-    stop) exit 0 ;;
-    start) [ ! -e "$FAKE/fail-start" ] || exit 1; exit 0 ;;
+    restart)
+        if [ -e "$FAKE/fail-pgbouncer-at-reload" ] && [ "${*: -1}" = fake_deploy_pgbouncer ] && grep -q "artisan octane:reload" "$FAKE/calls.log"; then rm -f "$FAKE/fail-pgbouncer-at-reload"; exit 1; fi
+        [ ! -e "$FAKE/fail-restart" ] || exit 1; exit 0 ;;
+    stop) case "$*" in *"-t 100 "*horizon) [ ! -e "$FAKE/fail-stop-horizon" ] || exit 1 ;; esac; exit 0 ;;
+    start) case "${*: -1}" in *horizon) [ ! -e "$FAKE/fail-start-horizon" ] || exit 1 ;; *) [ ! -e "$FAKE/fail-start" ] || exit 1 ;; esac; exit 0 ;;
     logs) n=${*: -1}; [ ! -e "$FAKE/logs-fail" ] || { echo "error from daemon"; exit 1; }; cat "$FAKE/logs-$n" 2>/dev/null; cat "$FAKE/logs-err-$n" >&2 2>/dev/null; exit 0 ;;
     compose) shift; compose_migrate "$@" ;;
     exec)
@@ -114,7 +118,10 @@ case "$1" in
                    elif [ "$2" = -r ]; then case "$3" in *"echo 1"*) echo 1 ;; *logging*) if [ -e "$FAKE/log-channel" ]; then cat "$FAKE/log-channel"; else echo "single=/app/storage/logs/laravel.log debug"; fi ;; *config.php*) echo unset ;; *) exit 3 ;; esac
                    else exit 3; fi ;;
             *:curl) shift; curl_sim "$@" ;;
-            *:composer) echo "Nothing to install, update or remove" ;;
+            *:composer) # which compiled view the old workers would still draw: a file older than its source is compiled again
+                if [ "$FAKE_PROD/storage/framework/views/page.php" -nt "$FAKE_PROD/routes/console.php" ] \
+                    && [ -n "$(find "$FAKE_PROD/storage/framework/views/page.php" -newermt '+1 hour')" ]; then echo "VIEWS held" >> "$FAKE/calls.log"; fi
+                echo "Nothing to install, update or remove" ;;
             *:sh) echo "env= dotenv-lines=0" ;;
             *) echo "stub docker: exec no answer: $name $*" >&2; exit 3 ;;
         esac ;;

@@ -134,6 +134,17 @@ class Entry extends Model
     }
 
     /**
+     * The facts of the official document this post carries (a post of the «Văn bản» section), if any:
+     * number, day issued, day in force, issuer, status. Written through SaveLegalDocument.
+     *
+     * @return HasOne<LegalDocumentDetail, $this>
+     */
+    public function legalDocument(): HasOne
+    {
+        return $this->hasOne(LegalDocumentDetail::class, 'entry_id');
+    }
+
+    /**
      * The user who created the entry (the list's "Người tạo" column). A soft reference —
      * author_id is nullable (SET NULL if the user is removed), so this can be null.
      *
@@ -192,7 +203,8 @@ class Entry extends Model
 
     /**
      * Approved under an approval workflow to go live at published_at (ApproveEntryForLater): it goes live
-     * as it was approved, so nothing writes to it until «Hủy hẹn giờ» puts it back to waiting.
+     * as it was approved, so nothing writes to it until «Hủy hẹn giờ» puts it back to waiting. What a write asks
+     * is SaveEntryDraft::scheduleLock(), which covers a post scheduled without an approval too.
      */
     public function approvedForLater(): bool
     {

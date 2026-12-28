@@ -12,6 +12,7 @@ use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\OpenedCheckout;
+use App\Modules\Billing\Support\OrderSubject;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -272,6 +273,88 @@ it('holds a move to the custom plan as a set waiting on the checkout, in force a
         ->and($own)->toHaveKey('locales.extra');
 });
 
+it('refuses a move from a ready plan no longer sold to a custom plan that holds nothing more, however much dearer', function (Closure $close): void {
+    $staff = chgStaff();
+    chgRunning('plan.biz', 'monthly', "now() - interval '5 days'", "now() + interval '25 days' + interval '1 hour'");
+    // the plan holds one more language too: the one feature here that can be held more than once
+    DB::table('billing_plan_items')->insert(['plan_item_id' => chgItem('plan.biz'), 'feature_item_id' => chgItem('feature.lang'), 'qty' => 1]);
+    $close();
+    CatalogSettings::bumpVersion();
+    $held = DB::table('billing_plan_items as pi')->join('billing_items as f', 'f.id', '=', 'pi.feature_item_id')
+        ->where('pi.plan_item_id', chgItem('plan.biz'))->pluck('pi.qty', 'f.code')->map(fn ($qty): int => (int) $qty)->all();
+    $fewer = array_diff_key($held, ['feature.news' => 0]);
+    $nets = array_map(fn (array $features): int => app(QuoteSiteComposition::class)->composition($features)->totals['net'], [$held, $fewer]);
+    $move = fn (array $features) => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, $features, CHG_RETURN);
+
+    $same = chgRefusal(fn () => $move($held));
+    $less = chgRefusal(fn () => $move($fewer));
+    $cheaper = chgRefusal(fn () => $move(['feature.intro' => 1]));
+    $none = DB::table('billing_checkouts')->count();
+    $opened = $move([...$held, 'feature.lang' => 2]);
+
+    // both would cost more than the plan running
+    expect($held)->toHaveKey('feature.news')->and(min($nets))->toBeGreaterThan(299_000)
+        ->and([$same?->reason, $less?->reason])->toBe([CheckoutRefused::NOTHING_ADDED, CheckoutRefused::NOTHING_ADDED])
+        // a smaller plan that costs less waits for the next period, as from any plan
+        ->and($cheaper?->reason)->toBe(CheckoutRefused::NOT_AN_UPGRADE)
+        ->and($none)->toBe(0)
+        // more of a feature the plan holds is a change the customer may pay for
+        ->and(chgCheckout($opened))->toMatchArray(['purpose' => 'upgrade', 'status' => 'open']);
+})->with([
+    'taken off sale' => [fn () => DB::connection('pgsql_admin')->table('plans')->where('key', 'biz')->update(['is_active' => false])],
+    'sold by quote only' => [fn () => DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.biz')->update(['is_quote_only' => true])],
+]);
+
+it('refuses a dearer move to fewer features than a ready plan still sold holds', function (): void {
+    $staff = chgStaff();
+    chgRunning('plan.biz', 'monthly', "now() - interval '5 days'", "now() + interval '25 days' + interval '1 hour'");
+    $fewer = ['feature.intro' => 1, 'feature.svc' => 1, 'feature.proj' => 1];
+
+    expect(app(QuoteSiteComposition::class)->composition($fewer)->totals['net'])->toBeGreaterThan(299_000)
+        ->and(chgRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, $fewer, CHG_RETURN))?->reason)->toBe(CheckoutRefused::NOTHING_ADDED)
+        ->and(DB::table('billing_checkouts')->count())->toBe(0);
+});
+
+it('sells no change to features that do not work together, nor one feature more often than it adds anything', function (array $features, string $reason): void {
+    $staff = chgStaff();
+    chgRunning('plan.lpk', 'monthly', "now() - interval '5 days'", "now() + interval '25 days' + interval '1 hour'");
+
+    expect(chgQuoteRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, $features, CHG_RETURN))[0] ?? null)->toBe($reason)
+        ->and(DB::table('billing_checkouts')->count())->toBe(0);
+})->with([
+    'news twice' => [['feature.intro' => 1, 'feature.news' => 2], QuoteRefused::INVALID],
+    'one page, and news' => [['feature.lp' => 1, 'feature.news' => 1], QuoteRefused::NEEDS_PAGES],
+]);
+
+it('adds to a custom plan that staff gave features that do not work together, judging only what is added', function (array $held): void {
+    $staff = chgStaff();
+    $sub = chgBuyCustom($staff, $held);
+    $change = fn (array $more) => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, [...$held, ...$more], CHG_RETURN);
+
+    expect(chgQuoteRefusal(fn () => $change(['feature.news' => 3]))[0] ?? null)->toBe(QuoteRefused::INVALID)
+        ->and(chgCheckout($change(['feature.rfq' => 1]))['purpose'])->toBe('addon')
+        ->and(chgSets($sub))->toBe(['current', 'staged']);
+})->with([
+    'news twice' => [['feature.intro' => 1, 'feature.news' => 2]],
+    'one page, and news' => [['feature.lp' => 1, 'feature.news' => 1]],
+]);
+
+it('sells no other feature that needs several pages to a custom plan of one page', function (): void {
+    $staff = chgStaff();
+    chgBuyCustom($staff, ['feature.lp' => 1, 'feature.news' => 1]);
+
+    expect(chgQuoteRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, ['feature.lp' => 1, 'feature.news' => 1, 'feature.docs' => 1], CHG_RETURN))[0] ?? null)
+        ->toBe(QuoteRefused::NEEDS_PAGES);
+});
+
+it('sells no add-on of a feature the custom plan already has in full', function (): void {
+    $staff = chgStaff();
+    $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.news' => 1]);
+
+    expect(chgQuoteRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, ['feature.intro' => 1, 'feature.news' => 2], CHG_RETURN))[0] ?? null)->toBe(QuoteRefused::INVALID)
+        ->and(chgSets($sub))->toBe(['current']);
+});
+
 it('adds to a custom plan as an add-on, and refuses one that takes a feature away', function (): void {
     $staff = chgStaff();
     $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.lang' => 1]);
@@ -282,6 +365,9 @@ it('adds to a custom plan as an add-on, and refuses one that takes a feature awa
     $checkout = chgCheckout($opened);
     expect($dropped?->reason)->toBe(CheckoutRefused::NOT_AN_UPGRADE)
         ->and($checkout['purpose'])->toBe('addon')
+        // what every screen says the order buys: the feature added, not the two held already
+        ->and(array_values(OrderSubject::of([(int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('id')], 'vi')))
+        ->toBe([['title' => 'Mua thêm 1 '.DB::table('billing_item_translations')->where('item_id', chgItem('feature.news'))->where('locale', 'vi')->value('name'), 'term' => null]])
         // bought a moment ago: the whole period less the 3 days to pay and the part of a day gone by
         ->and($checkout['snapshot']['days']['left'])->toBe($checkout['snapshot']['days']['total'] - 4)
         ->and($checkout['snapshot']['to']['net_vnd'] - $checkout['snapshot']['from']['net_vnd'])->toBe(80_000)

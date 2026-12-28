@@ -23,8 +23,12 @@ use Throwable;
  * by design, behind its own permission, and never enters a tenant context.
  *
  * Built for 10,000+ customers:
- * - pages move by the last row seen (keyset on created_at, id — newest first), never by counting
- *   or skipping rows; the URL carries that row's ulid, never its id;
+ * - pages move by the last row seen, never by counting or skipping rows, in the order chosen (SORTS,
+ *   board 03 «Sắp xếp»): newest first (created_at, id; tenants_listing_order_index), the name A → Z in
+ *   the Vietnamese alphabet (name COLLATE "vi-VN-x-icu", id; tenants_name_vi_order_index), or most live
+ *   websites first, then the name, then id (live_site_count, kept by a trigger on sites;
+ *   tenants_live_site_count_order_index). The URL carries that row's ulid, never its id, and the row's
+ *   values are read again from the database;
  * - the owner's name and email come in the page's own query (a join on tenants.owner_user_id),
  *   and the live-site count as a sub-select per row of the page — no query per row;
  * - group and plan counts come from one GROUP BY over the same matches, in the page's statement.
@@ -56,9 +60,21 @@ final class CustomerDirectory
 
     public const int SEARCH_MAX = 100;
 
-    /** What a page row needs from `tenants`, and what the matches of a search carry. */
+    public const string SORT_NEW = 'new';
+
+    public const string SORT_AZ = 'az';
+
+    public const string SORT_SITES = 'sites';
+
+    /** @var list<string> the orders the list offers; the first is the default (newest first) */
+    public const array SORTS = [self::SORT_NEW, self::SORT_AZ, self::SORT_SITES];
+
+    /** A name in the Vietnamese alphabet: word for word the indexes' collation, after the column. */
+    private const string VI = ' collate "vi-VN-x-icu"';
+
+    /** What a page row needs from `tenants`, what the matches of a search carry, and every order's columns. */
     private const array PICKED = ['tenants.id', 'tenants.ulid', 'tenants.name', 'tenants.status', 'tenants.plan_id',
-        'tenants.created_at', 'tenants.owner_user_id', 'tenants.deleted_at'];
+        'tenants.created_at', 'tenants.owner_user_id', 'tenants.deleted_at', 'tenants.live_site_count'];
 
     /** How many letters or digits in a row a trigram index can look up. */
     private const int TRIGRAM = 3;
@@ -67,7 +83,8 @@ final class CustomerDirectory
     public const int MAX_PARTS = 5;
 
     /**
-     * One page of customers, newest first, with the list's counts under the same search.
+     * One page of customers in the order $sort (SORTS; anything else reads as the default), with the
+     * list's counts under the same search.
      *
      * One statement when searching: the customers matching the search are found once (a
      * MATERIALIZED CTE, with the columns a page row needs), then both counted and paged from there,
@@ -83,11 +100,14 @@ final class CustomerDirectory
      * @param  list<string>  $plans  plan keys
      * @return array{rows: Collection<int, Tenant>, older: string|null, newer: string|null, counts: array{groups: array{all: int, active: int, suspended: int}, plans: array<int, int>}, base: array{all: int, active: int, suspended: int}|null}
      */
-    public function page(string $search, string $status, array $plans, int $per, string $after, string $before): array
+    public function page(string $search, string $status, array $plans, int $per, string $after, string $before, string $sort = self::SORT_NEW): array
     {
+        $sort = in_array($sort, self::SORTS, true) ? $sort : self::SORT_NEW;
+        $keys = self::orderKeys($sort, 'tenants');
         $anchorUlid = $before !== '' ? $before : $after;
         $newer = $before !== '';
-        $anchor = $anchorUlid === '' ? null : Tenant::query()->where('ulid', $anchorUlid)->first(['id', 'created_at']);
+        // the anchor's own values, read from the database (never from the URL): where the page starts
+        $anchor = $anchorUlid === '' ? null : Tenant::query()->where('ulid', $anchorUlid)->first(['id', 'created_at', 'name', 'live_site_count']);
         if ($anchor === null) {
             $newer = false;
         }
@@ -97,28 +117,26 @@ final class CustomerDirectory
         // many customers each plan holds and keeps the ordered index read; behind a subquery it
         // guessed from sampled statistics and at times read the whole plan to sort it
         $chosen = $this->planIds($plans);
-        $direction = $newer ? 'asc' : 'desc';
+        $order = self::orderSql($keys, $newer);
         // the page's rows are picked from tenants alone, then joined to their owners: joining first
         // made the planner hash every member before sorting (about 50 ms at 50,000)
-        $picked = Tenant::query()
-            ->when($searching, fn (Builder $w) => $w->from('customer_matches', 'tenants'))
-            ->when($status !== '', fn (Builder $w) => $w->where('tenants.status', $status))
-            ->when($chosen !== null, fn (Builder $w) => $w->whereIn('tenants.plan_id', $chosen))
-            // a customer with no created_at sorts as the oldest, so it still pages (a NULL in the
-            // row comparison would make every page after it empty)
-            ->when($anchor !== null, fn (Builder $w) => $w->whereRaw(
-                "(coalesce(tenants.created_at, '-infinity'), tenants.id) ".($newer ? '>' : '<')." (coalesce(?::timestamptz, '-infinity'), ?)",
-                [$anchor?->getRawOriginal('created_at'), $anchor?->getKey()],
-            ))
-            ->select(self::PICKED)
-            ->orderByRaw("coalesce(tenants.created_at, '-infinity') {$direction}")->orderBy('tenants.id', $direction)
-            ->limit($per + 1);
+        $seeks = $anchor === null ? [null] : self::seek($keys, self::anchorValues($sort, $anchor), $newer);
+        $picked = self::picked($searching, $status, $chosen, $seeks[0], $order, $per);
+        if (count($seeks) > 1) {
+            // an order with keys running both ways («Nhiều website trước»: the count down, the name up) has
+            // no single row comparison: one branch per run of keys, each a range of the index, then the
+            // page's rows from both
+            foreach (array_slice($seeks, 1) as $seek) {
+                $picked->unionAll(self::picked($searching, $status, $chosen, $seek, $order, $per));
+            }
+            $picked = Tenant::query()->fromSub($picked, 'tenants')->orderByRaw($order)->limit($per + 1);
+        }
         $page = Tenant::query()->fromSub($picked, 'tenants')
             ->leftJoin('users', 'users.id', '=', 'tenants.owner_user_id')
             ->select(['tenants.id', 'tenants.ulid', 'tenants.name', 'tenants.status', 'tenants.plan_id', 'tenants.created_at',
-                'users.name as owner_name', 'users.email as owner_email'])
+                'tenants.live_site_count', 'users.name as owner_name', 'users.email as owner_email'])
             ->withCount('sites')
-            ->orderByRaw("coalesce(tenants.created_at, '-infinity') {$direction}")->orderBy('tenants.id', $direction);
+            ->orderByRaw($order);
 
         if ($searching) {
             $matches = $this->filtered($search)->toBase()->select(self::PICKED);
@@ -127,7 +145,7 @@ final class CustomerDirectory
                 .'select c.match_counts, p.* from (select json_agg(g) as match_counts from '
                 .'(select status, plan_id, count(*) as n from customer_matches group by status, plan_id) as g) as c '
                 .'left join lateral ('.$page->toSql().') as p on true '
-                ."order by coalesce(p.created_at, '-infinity') {$direction}, p.id {$direction}";
+                .'order by '.self::orderSql(self::orderKeys($sort, 'p'), $newer);
             $read = Tenant::fromQuery($sql, [...$matches->getBindings(), ...$page->getBindings()]);
             $first = $read->first();
             $tally = is_string($first?->getAttribute('match_counts')) ? json_decode($first->getAttribute('match_counts'), true) : [];
@@ -147,7 +165,7 @@ final class CustomerDirectory
 
         if ($anchor !== null && $rows->isEmpty()) {
             // a page link gone stale (nothing older or newer any more): the first page
-            return $this->page($search, $status, $plans, $per, '', '');
+            return $this->page($search, $status, $plans, $per, '', '', $sort);
         }
 
         $more = $rows->count() > $per;
@@ -167,6 +185,121 @@ final class CustomerDirectory
             'counts' => $counts,
             'base' => $base,
         ];
+    }
+
+    /**
+     * The page's rows of one branch, picked from tenants alone (or the search's matches), in the order,
+     * after the anchor when $seek says how.
+     *
+     * @param  list<int>|null  $chosen  the chosen plans' ids, null when none is chosen
+     * @param  array{0: literal-string, 1: list<mixed>}|null  $seek
+     * @param  literal-string  $order
+     * @return Builder<Tenant>
+     */
+    private static function picked(bool $searching, string $status, ?array $chosen, ?array $seek, string $order, int $per): Builder
+    {
+        $query = Tenant::query()
+            ->when($searching, fn (Builder $w) => $w->from('customer_matches', 'tenants'))
+            ->when($status !== '', fn (Builder $w) => $w->where('tenants.status', $status))
+            ->when($chosen !== null, fn (Builder $w) => $w->whereIn('tenants.plan_id', $chosen ?? []));
+        if ($seek !== null) {
+            $query->whereRaw($seek[0], $seek[1]);
+        }
+
+        return $query->select(self::PICKED)->orderByRaw($order)->limit($per + 1);
+    }
+
+    /**
+     * The keys of an order on the table aliased $t, each its SQL, whether it runs descending, and how its
+     * anchor value is bound. Always ending on id, so no two rows tie.
+     *
+     * @param  literal-string  $t
+     * @return list<array{0: literal-string, 1: bool, 2: literal-string}>
+     */
+    private static function orderKeys(string $sort, string $t): array
+    {
+        return match ($sort) {
+            self::SORT_AZ => [[$t.'.name'.self::VI, false, '?'], [$t.'.id', false, '?']],
+            self::SORT_SITES => [[$t.'.live_site_count', true, '?'], [$t.'.name'.self::VI, false, '?'], [$t.'.id', false, '?']],
+            // a customer with no created_at sorts as the oldest, so it still pages (a NULL in the row
+            // comparison would make every page after it empty)
+            default => [['coalesce('.$t.".created_at, '-infinity')", true, "coalesce(?::timestamptz, '-infinity')"], [$t.'.id', true, '?']],
+        };
+    }
+
+    /**
+     * The anchor's values for the order's keys, in the keys' order.
+     *
+     * @return list<mixed>
+     */
+    private static function anchorValues(string $sort, Tenant $anchor): array
+    {
+        return match ($sort) {
+            self::SORT_AZ => [$anchor->getAttribute('name'), $anchor->getKey()],
+            self::SORT_SITES => [$anchor->getAttribute('live_site_count'), $anchor->getAttribute('name'), $anchor->getKey()],
+            default => [$anchor->getRawOriginal('created_at'), $anchor->getKey()],
+        };
+    }
+
+    /**
+     * ORDER BY for the keys, read forward, or backward for the page before the anchor (every key flipped).
+     *
+     * @param  list<array{0: literal-string, 1: bool, 2: literal-string}>  $keys
+     * @return literal-string
+     */
+    private static function orderSql(array $keys, bool $backward): string
+    {
+        $parts = [];
+        foreach ($keys as $key) {
+            $parts[] = $key[0].($key[1] !== $backward ? ' desc' : ' asc');
+        }
+
+        return implode(', ', $parts);
+    }
+
+    /**
+     * The rows after the anchor in the order (before it, read backward), as one condition per run of keys
+     * going the same way: the run as a row comparison, every earlier key equal to the anchor's. One run
+     * (newest first, name A → Z) is one condition; «Nhiều website trước» (count down, then name and id up)
+     * is two, the anchor's count after its name and the lower counts, which together are exactly the rows
+     * after it, each an index range. Bindings only for the values.
+     *
+     * @param  list<array{0: literal-string, 1: bool, 2: literal-string}>  $keys
+     * @param  list<mixed>  $values
+     * @return list<array{0: literal-string, 1: list<mixed>}>
+     */
+    private static function seek(array $keys, array $values, bool $backward): array
+    {
+        $runs = [];
+        foreach ($keys as $i => $key) {
+            if ($runs === [] || $keys[$runs[array_key_last($runs)][0]][1] !== $key[1]) {
+                $runs[] = [$i];
+            } else {
+                $runs[array_key_last($runs)][] = $i;
+            }
+        }
+
+        $out = [];
+        $equal = [];
+        $equalBindings = [];
+        foreach ($runs as $run) {
+            $columns = [];
+            $bound = [];
+            $bindings = $equalBindings;
+            foreach ($run as $i) {
+                $columns[] = $keys[$i][0];
+                $bound[] = $keys[$i][2];
+                $bindings[] = $values[$i] ?? null;
+            }
+            $op = $keys[$run[0]][1] !== $backward ? '<' : '>';
+            $out[] = [implode(' and ', [...$equal, '('.implode(', ', $columns).') '.$op.' ('.implode(', ', $bound).')']), $bindings];
+            foreach ($run as $i) {
+                $equal[] = $keys[$i][0].' = '.$keys[$i][2];
+                $equalBindings[] = $values[$i] ?? null;
+            }
+        }
+
+        return $out;
     }
 
     /**

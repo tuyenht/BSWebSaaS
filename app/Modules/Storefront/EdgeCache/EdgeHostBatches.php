@@ -8,7 +8,7 @@ use App\Modules\Shared\Support\Cast;
 
 /**
  * Gathers host names into PurgeEdgeHosts jobs of 100 (the most one Cloudflare purge call takes on any plan),
- * keeping only names inside the platform's zone, each once within a job. Call flush() after the last
+ * keeping only names inside the edge's zone, each once within a job. Call flush() after the last
  * add(); the counts say what was queued.
  */
 final class EdgeHostBatches
@@ -25,7 +25,7 @@ final class EdgeHostBatches
     /** @param list<string> $hosts */
     public function add(array $hosts): void
     {
-        foreach (PurgeSiteEdgeCache::inZone($hosts) as $host) {
+        foreach (PurgeSiteEdgeCache::purgeable($hosts) as $host) {
             $host = strtolower(rtrim($host, '.'));
             if (isset($this->pending[$host])) {
                 continue;
@@ -44,7 +44,7 @@ final class EdgeHostBatches
             return;
         }
 
-        // Paced: a burst (every site after a deploy) must neither run into the zone's purge rate limit at
+        // Paced: a burst (every site after a deploy) must neither run into Cloudflare's purge rate limit at
         // once nor hold up the purges a site's own edits queue meanwhile.
         PurgeEdgeHosts::dispatch(array_map('strval', array_keys($this->pending)))
             ->delay($this->jobs * max(0, Cast::int(config('storefront.edge_cache.purge_pace_seconds'), 15)));

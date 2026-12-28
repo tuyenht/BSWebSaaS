@@ -9,10 +9,11 @@
     'action' => null,
     'actionLabel' => null,
     'sticky' => false,
+    'marked' => false,
 ])
 @php
     // A short message at the bottom of the screen (design 03 .kh-toast, 21 .tm-tst), read out
-    // politely. Success and info stay 6 seconds, then hide by themselves; with `undo` (the host's
+    // politely. Success, info and a warning (`tone="warn"`) stay 6 seconds, then hide by themselves; with `undo` (the host's
     // public method that reverses the change) it shows "Hoàn tác" and stays 10 seconds. An error
     // (`tone="error"`), or any tone with `sticky` (plain-view form only), stays until the member closes it. "Đóng" hides it at once. $dismiss is the
     // host's public method that clears the message; with `seq` (the host's message counter, which
@@ -22,21 +23,24 @@
     // region is always on the page, so a screen reader hears the text when it arrives.
     //
     // A screen that keeps its state in the browser passes `state`: an Alpine expression for its
-    // message { text, tone, undo, seq } (seq: a number new for each message). The same look and the
-    // same timing — an error stays until closed — with `dismiss` (called with the seq) and `undo`
+    // message { text, tone, undo, seq, sticky, fault } (seq: a number new for each message; fault: a warning
+    // about errors, with the error's icon and a warning's timing). The same look and the
+    // same timing — an error or a `sticky` message stays until closed — with `dismiss` (called with the seq) and `undo`
     // naming the Alpine methods. `raised` lifts it above a bar stuck to the bottom of the screen
     // (the bar's height when it sets --bulk-bar-h, else 5.5rem). Otherwise it stands 0.5rem above the
     // settings save bar while that bar shows (the bar sets --sb-h), so it never covers "Lưu".
     // `action` (state only) names the Alpine method behind one more button, shown when the message
     // carries its label as `act` ("Thử lại", "Tải lại", "Mở …"); a message with one stays 10 seconds.
     // Without `state`, `action` names the host's public method and `actionLabel` its words, shown when set.
+    // `marked` (plain-view form only) gives an error a red left edge and a red icon (design 04 .wn-toast.err).
     // While a dialog is open the toast never lies over its controls (resources/js/admin-toast-spot.js): it
     // stands above the dialog (--toast-over), beside it, above a drawer's footer, or, with no room, under the
     // dialog's own layer with its timer held (over a drawer: where it is, its timer running).
     // The pointer or the focus leaving a box while it is under a dialog does not start its timer: the
     // placement starts it once the toast is back in sight.
     $serverAct = $state === null && $action !== null && $actionLabel !== null && $actionLabel !== '';
-    $icon = ['error' => 'ri-error-warning', 'info' => 'ri-information'][$tone] ?? 'ri-check';
+    $red = $marked && $tone === 'error';
+    $icon = ['error' => 'ri-error-warning', 'info' => 'ri-information', 'warn' => 'ri-alert'][$tone] ?? 'ri-check';
     $wait = $undo || $serverAct ? 10000 : 6000;
     $call = $dismiss.'('.($seq !== null ? (int) $seq : '').')';
     $bottom = $raised ? 'bottom-[max(5.5rem,calc(var(--bulk-bar-h,0px)+0.5rem),env(safe-area-inset-bottom),var(--toast-over,0px))]' : 'bottom-[max(1rem,calc(var(--sb-h,0px)+0.5rem),env(safe-area-inset-bottom),var(--toast-over,0px))]';
@@ -49,12 +53,13 @@
      class="pointer-events-none fixed {{ $bottom }} left-1/2 z-95 w-[min(35rem,calc(100vw-1.5rem))] -translate-x-1/2">
     @if ($state !== null)
         <template x-for="s in (({{ $state }}) && ({{ $state }}).text ? [{{ $state }}] : [])" :key="s.seq">
-            <div x-data="{ timer: null, end: 0, left: 0, arm(ms) { this.end = Date.now() + ms; this.timer = setTimeout(() => {{ $dismiss }}(s.seq), ms) }, hold() { if (this.timer === null) { return } clearTimeout(this.timer); this.timer = null; this.left = Math.max(0, this.end - Date.now()) }, release() { if (this.$el.closest('[data-spot=under]')) { this.$el._spotHeld = true; return } if (this.timer === null && s.tone !== 'error') { this.arm(Math.max(this.left, 3000)) } }, init() { this.place(); if (s.tone !== 'error') { this.left = s.undo || s.act ? 10000 : 6000; this.arm(this.left); } }, destroy() { clearTimeout(this.timer); this.unplace(); }, {{ $spot }} }"
+            <div x-data="{ timer: null, end: 0, left: 0, arm(ms) { this.end = Date.now() + ms; this.timer = setTimeout(() => {{ $dismiss }}(s.seq), ms) }, hold() { if (this.timer === null) { return } clearTimeout(this.timer); this.timer = null; this.left = Math.max(0, this.end - Date.now()) }, release() { if (this.$el.closest('[data-spot=under]')) { this.$el._spotHeld = true; return } if (this.timer === null && s.tone !== 'error' && ! s.sticky) { this.arm(Math.max(this.left, 3000)) } }, init() { this.place(); if (s.tone !== 'error' && ! s.sticky) { this.left = s.undo || s.act ? 10000 : 6000; this.arm(this.left); } }, destroy() { clearTimeout(this.timer); this.unplace(); }, {{ $spot }} }"
                  x-on:mouseenter="hold()" x-on:mouseleave="release()" x-on:focusin="hold()" x-on:focusout="release()"
                  x-bind:data-tone="s.tone" class="{{ $box }}">
-                <span x-show="s.tone === 'error'"><x-bs-admin::icon name="ri-error-warning" class="size-5 shrink-0" /></span>
+                <span x-show="s.tone === 'error' || (s.tone === 'warn' && s.fault)"><x-bs-admin::icon name="ri-error-warning" class="size-5 shrink-0" /></span>
                 <span x-show="s.tone === 'info'"><x-bs-admin::icon name="ri-information" class="size-5 shrink-0" /></span>
-                <span x-show="s.tone !== 'error' && s.tone !== 'info'"><x-bs-admin::icon name="ri-check" class="size-5 shrink-0" /></span>
+                <span x-show="s.tone === 'warn' && ! s.fault"><x-bs-admin::icon name="ri-alert" class="size-5 shrink-0" /></span>
+                <span x-show="! ['error', 'info', 'warn'].includes(s.tone)"><x-bs-admin::icon name="ri-check" class="size-5 shrink-0" /></span>
                 <span class="min-w-0 flex-[1_1_13.75rem] [overflow-wrap:anywhere]" x-text="s.text"></span>
                 @if ($action)
                     <button type="button" x-show="s.act" x-on:click="{{ $action }}()" class="{{ $btn }}" x-text="s.act"></button>
@@ -74,8 +79,8 @@
                  x-data="{ init() { this.place() }, destroy() { this.unplace() }, {{ $spot }} }"
              @endif
              data-tone="{{ $tone }}"
-             class="{{ $box }}">
-            <x-bs-admin::icon :name="$icon" class="size-5 shrink-0" />
+             class="{{ $box }}{{ $red ? ' border-l-4 border-toast-danger' : '' }}">
+            <x-bs-admin::icon :name="$icon" class="size-5 shrink-0{{ $red ? ' text-toast-danger' : '' }}" />
             <span class="min-w-0 flex-[1_1_13.75rem] [overflow-wrap:anywhere]">{{ $message }}</span>
             @if ($serverAct)
                 <button type="button" wire:click="{{ $action }}" class="{{ $btn }}">{{ $actionLabel }}</button>

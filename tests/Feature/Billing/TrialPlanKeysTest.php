@@ -100,7 +100,7 @@ function tkSearchOutput(string $host): array
     $home = test()->get("http://{$host}/")->assertOk();
 
     return [
-        'meta' => str_contains((string) $home->getContent(), 'name="robots"'),
+        'meta' => preg_match('~<meta name="robots" content="([^"]*)">~', (string) $home->getContent(), $found) === 1 ? $found[1] : null,
         'header' => $home->headers->get('X-Robots-Tag'),
         'robots' => test()->get("http://{$host}/robots.txt")->assertOk()->getContent(),
         'sitemap' => test()->get("http://{$host}/sitemap.xml")->status(),
@@ -109,7 +109,7 @@ function tkSearchOutput(string $host): array
 
 function tkIndexable(string $host): array
 {
-    return ['meta' => false, 'header' => null, 'robots' => "User-agent: *\nDisallow:\nSitemap: http://{$host}/sitemap.xml", 'sitemap' => 200];
+    return ['meta' => 'max-image-preview:large', 'header' => null, 'robots' => "User-agent: *\nDisallow:\nSitemap: http://{$host}/sitemap.xml", 'sitemap' => 200];
 }
 
 function tkItem(string $code): object
@@ -183,7 +183,7 @@ it('tells a website on the trial plan its limits, and hides it from search engin
 
     expect(tkAnswers(1))->toBe(tkOnTrial())
         // the website's own «Cho Google tìm thấy website» is on, the plan says no: hidden
-        ->and(tkSearchOutput('a.test'))->toBe(['meta' => true, 'header' => null, 'robots' => "User-agent: *\nDisallow: /", 'sitemap' => 404])
+        ->and(tkSearchOutput('a.test'))->toBe(['meta' => 'noindex, nofollow', 'header' => null, 'robots' => "User-agent: *\nDisallow: /", 'sitemap' => 404])
         ->and(tkAnswers(2))->toBe(tkToday())
         ->and(tkSearchOutput('b.test'))->toBe(tkIndexable('b.test'));
 

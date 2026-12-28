@@ -223,7 +223,9 @@ it('names no primary move at a step that does not publish', function (): void {
 
         $html = Livewire::actingAs($approver)->test(ReviewInbox::class)->set('tab', 'queue')
             ->call('open', $post->ulid)->html();
-        expect($html)->toContain('data-inbox-act="to_review"')->not->toContain(INBOX_PRIMARY_MARK);
+        expect($html)->toContain('data-inbox-act="to_review"')->not->toContain(INBOX_PRIMARY_MARK)
+            // a plain move names the post it was pressed for, so a list read again meanwhile moves no other one
+            ->toMatch('/wire:click="apply\([^"]*to_review[^"]*'.$post->ulid.'[^"]*\)"/');
     });
 });
 

@@ -5,6 +5,7 @@
     'pick' => null,
     'aiLines' => [],
     'busy' => false,
+    'sourceNote' => null,
 ])
 @php
     // The language bar of an editor that writes one version per language (board 07 «Bài viết / Trang —
@@ -21,11 +22,17 @@
     // language in place instead: each language is a button calling this Livewire method with its code,
     // and nothing is left unsaved by the switch. An item may then carry its own words: `state` (its
     // state's name) and `fields` (how much of it is filled). The `note` slot replaces the line under the
-    // bar (empty: no line), the `row` slot adds to the bar's row before its count.
+    // bar (empty: no line), the `row` slot adds to the bar's row before its count. $sourceNote: the page's
+    // own sentence for that line while the source version is open (null: the bar's).
     //
     // The `actions` slot goes on the bar's right side, before the count (the content editor's «Dịch sang N
     // ngôn ngữ» and «Còn N từ AI»). A version AI made and nobody saved since is `ai` («AI vừa dịch — chưa
     // kiểm»): its line says so, and $aiLines (the report of that translation) follow it.
+    //
+    // The `fill` slot goes first in the panel's foot, before «Quản lý ngôn ngữ» (board 01 «Nút liên hệ nổi»:
+    // «Dịch N bản còn thiếu»); it needs $manage, which draws that foot.
+    //
+    // The `under` slot is a line of the page's own between the bar's row and the line under it.
     //
     // $busy: the page runs «Dịch sang N ngôn ngữ» / «Dịch bản X» (board 07): its Alpine scope holds `aiPending`,
     // the languages whose part is queued or running. Each such version (never the source) shows «Đang dịch…»
@@ -57,7 +64,7 @@
         $pend = fn (array $l): string => 'aiPending.includes('.$Js::from($l['code']).')';
         $when = fn (array $l, string $then, string $else): string => $pend($l).' ? '.$Js::from($then).' : '.$Js::from($else);
         $noteText = match ($cur['kind']) {
-            'source' => __('admin.lb.n_source', ['code' => strtoupper($cur['code'])]).($short > 0 ? ' '.__('admin.lb.n_source_missing', ['count' => $short]) : ''),
+            'source' => $sourceNote ?? __('admin.lb.n_source', ['lang' => \App\Modules\Admin\Support\LangName::short($cur['code'])]).($short > 0 ? ' '.__('admin.lb.n_source_missing', ['count' => $short]) : ''),
             'stale' => __('admin.lb.n_stale', ['lang' => $cur['label']]),
             'ai' => __('admin.lb.n_ai', ['lang' => $cur['label'], 'source' => $source['label']]),
             'empty' => $cur['source'] ? __('admin.lb.n_partial', ['lang' => $cur['label'], 'count' => $cur['total']]) : __('admin.lb.n_empty', ['lang' => $cur['label'], 'source' => $source['label']]),
@@ -164,6 +171,7 @@
                     @if ($manage !== null)
                         <x-slot:foot>
                             <div class="lb-pf">
+                                {{ $fill ?? '' }}
                                 <a href="{{ $manage }}" wire:navigate class="lb-manage">
                                     <x-bs-admin::icon name="ri-settings-3" class="{{ $glyph }}" />
                                     <span>{{ __('admin.lb.manage') }}</span>
@@ -186,6 +194,7 @@
                 <span class="sr-only">{{ __('admin.lb.prog_tip', ['done' => $full, 'total' => count($langs)]) }}</span>
             </span>
         </div>
+        {{ $under ?? '' }}
         @isset($note)
             {{ $note }}
         @else

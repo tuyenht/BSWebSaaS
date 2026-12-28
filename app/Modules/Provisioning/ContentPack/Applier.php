@@ -8,11 +8,14 @@ use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
+use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Menu;
@@ -30,7 +33,10 @@ use App\Modules\Cms\Support\BlockUsageIndex;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Forms\Models\Form;
@@ -85,6 +91,7 @@ final class Applier
         private readonly BlockMediaUsage $blockUsage,
         private readonly BlockUsageIndex $blockPlaces,
         private readonly FirstOwner $owner,
+        private readonly LegalDocumentPublication $documents,
     ) {}
 
     /** Returns how many items were written. */
@@ -100,6 +107,7 @@ final class Applier
         }
 
         $this->media = $this->mediaRows($plan, $planner);
+        $unfinished = $this->documents->unfinishedOnline();
 
         $written = 0;
         $settingsWritten = false;
@@ -128,6 +136,14 @@ final class Applier
             $written++;
         }
         $this->flushSettings();
+
+        // Every post of the website, not only the pack's: a section made, removed or given a category, or a
+        // category moved, can turn posts staff published into official documents. A publish that has not
+        // committed by now is not seen.
+        $left = $this->documents->newlyUnfinished($unfinished);
+        if ($left > 0) {
+            throw new PackRejected("Refused: posts published on the website (the Trash included) would become official documents without their type, number, issued_on or issuer: {$left} (take the posts off the website in the admin, load the pack, then fill them in and publish again; nothing was changed).");
+        }
 
         return $written;
     }
@@ -170,7 +186,7 @@ final class Applier
         }
 
         $rows = [];
-        foreach (Media::query()->whereIn('storage_key', $keys)->lock('for key share')->get(['id', 'ulid', 'storage_key', 'mime']) as $row) {
+        foreach (Media::query()->choosable()->whereIn('storage_key', $keys)->lock('for key share')->get(['id', 'ulid', 'storage_key', 'mime']) as $row) {
             $rows[$row->storage_key] = $row;
         }
 
@@ -354,8 +370,12 @@ final class Applier
         } else {
             $taxonomy = Taxonomy::query()->findOrFail($planned->recordId);
             $taxonomy->update($attributes);
+            if ($taxonomy->wasChanged('parent_id')) {
+                $this->sections->flush();   // an item before this one may have read its section under the old parent
+            }
         }
         $this->ids[$planned->item->key] = $taxonomy->id;
+        app(SectionWrites::class)->guardCategory($taxonomy);
 
         foreach (Cast::arr($desired['translations'] ?? null) as $locale => $row) {
             $row = Cast::arr($row);
@@ -525,7 +545,14 @@ final class Applier
             $parent = ['parent_id' => $parentId];
         }
 
+        $live = [];   // the languages on the website before this load
         if ($planned->recordId === null) {
+            // the plan's number of pages holds for a pack too: over it the whole load is refused and rolled back
+            // (never waiting: the load holds the page tree already)
+            $full = $isPost ? null : app(PageCap::class)->refusal(wait: false);
+            if ($full !== null) {
+                throw new EntryCapReachedException($full);
+            }
             $entry = Entry::query()->create([
                 'type' => $planned->item->kind,
                 'author_id' => $this->owner->id(),   // a pack item has no typist: the website's first owner
@@ -534,10 +561,16 @@ final class Applier
             ] + ($isPost ? $this->postCover([], $desired) : ['meta' => []]) + $parent);
         } else {
             $entry = Entry::withTrashed()->findOrFail($planned->recordId);
+            $live = $entry->trashed() ? [] : $this->liveIn($entry);   // in the trash nothing is on the website
             if ($entry->trashed()) {
+                if ($isPost) {
+                    // the plan is asked about the section the pack puts the post in, not the one it was trashed from
+                    $entry->assignCategories(array_map($this->id(...), Cast::strings($desired['categories'] ?? [])));
+                    $entry->unsetRelation('taxonomies');
+                }
                 $entry->restore();   // a forced re-create of an item staff put in the trash
             }
-            $this->recordRevisions($entry);
+            $this->recordRevisions($entry, null);
             // Past its end time («Gỡ khỏi website lúc») a reload never puts it back up: it keeps the status
             // it has (the sweep takes a still-live one down) and its dates, so no pack date crosses the end.
             $expired = $entry->expires_at !== null && $entry->expires_at <= now();
@@ -560,6 +593,8 @@ final class Applier
         if ($isPost) {
             $entry->assignCategories(array_map($this->id(...), Cast::strings($desired['categories'] ?? [])));
             $entry->unsetRelation('taxonomies');
+            // where the pack leaves the post: a section the plan does not give refuses the whole load
+            app(SectionWrites::class)->guard($entry);
         }
 
         foreach (Cast::arr($desired['translations'] ?? null) as $locale => $row) {
@@ -589,8 +624,14 @@ final class Applier
         }
 
         $entry->unsetRelation('translations');
+        // a pack carries no document's facts: it may update a live official document, never put one up without them
+        try {
+            $this->documents->guardLive($entry);
+        } catch (IncompleteLegalDocumentException $refused) {
+            throw new PackRejected("Refused: {$planned->item->key} would be on the website as an official document without: ".implode(', ', $refused->missing).' (load it as a draft and fill them in the admin).');
+        }
         $this->reconciler->reconcile($entry);
-        $this->recordRevisions($entry);
+        $this->recordRevisions($entry, $live);
     }
 
     /** The parent page's id: written earlier in this load, matched, or a live page outside the pack. */
@@ -640,11 +681,25 @@ final class Applier
         }
     }
 
-    private function recordRevisions(Entry $entry): void
+    /**
+     * Keep a version of each language: as published where this load put it on the website, else as an edit.
+     * A text equal to its newest version keeps that version as it is (RecordEntryRevision), whatever its kind.
+     *
+     * @param  list<string>|null  $live  the languages that were on the website before the load; null before it writes
+     */
+    private function recordRevisions(Entry $entry, ?array $live): void
     {
+        $up = $live === null ? [] : array_diff($this->liveIn($entry), $live);
         foreach (EntryTranslation::query()->where('entry_id', $entry->id)->get() as $translation) {
-            $this->revisions->forLocale($entry, $translation, RevisionKind::Edit, null);
+            $this->revisions->forLocale($entry, $translation, in_array($translation->locale, $up, true) ? RevisionKind::Publish : RevisionKind::Edit, null);
         }
+    }
+
+    /** @return list<string> the languages whose version of a live entry is published */
+    private function liveIn(Entry $entry): array
+    {
+        return $entry->status !== 'published' ? [] : array_values(EntryTranslation::query()->where('entry_id', $entry->id)
+            ->where('status', 'published')->pluck('locale')->map(static fn (mixed $locale): string => Cast::string($locale))->all());
     }
 
     private function publishedAt(PackItem $item, string $status): ?Carbon
@@ -666,6 +721,7 @@ final class Applier
 
     private function product(PlanItem $planned): void
     {
+        ProductsReadOnlyException::guard();
         $desired = $planned->desired;
         $status = Cast::string($desired['status'] ?? null);
 

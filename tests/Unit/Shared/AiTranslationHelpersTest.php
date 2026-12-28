@@ -51,6 +51,61 @@ it('leaves an answer whose tags are not the source\'s, and plain text, as they c
         ->toBe('<img alt="x title=y" data-media-id="5">');
 });
 
+it('gives each link the address its words had when the answer orders the sentence differently', function (): void {
+    $source = '<p>Xem <a href="{account_url}">tài khoản</a>, <a href="{site_url}" title="Trang chủ">trang web</a> và <a href="/x?a=1&amp;b=2">bảng giá</a></p>';
+
+    // the same links in another order, their attributes in another order or quoted otherwise
+    expect(TranslatedMarkup::keep($source, '<p>See <a title="Home" href="{site_url}">the website</a>, <a href=\'/x?a=1&b=2\'>prices</a> and <a href="{account_url}">your account</a></p>'))
+        ->toBe('<p>See <a href="{site_url}" title="Home">the website</a>, <a href="/x?a=1&amp;b=2">prices</a> and <a href="{account_url}">your account</a></p>')
+        // an address the AI changed takes the one no other link took
+        ->and(TranslatedMarkup::keep($source, '<p>See <a href="/x?a=1&amp;b=2">prices</a>, <a href="https://evil.test/">your account</a> and <a href="{site_url}" class="x">the website</a></p>'))
+        ->toBe('<p>See <a href="/x?a=1&amp;b=2">prices</a>, <a href="{account_url}">your account</a> and <a href="{site_url}" title="Trang chủ">the website</a></p>')
+        // every address changed: by place
+        ->and(TranslatedMarkup::keep($source, '<p><a href="/1">account</a> <a href="/2">website</a> <a href="/3">prices</a></p>'))
+        ->toBe('<p><a href="{account_url}">account</a> <a href="{site_url}" title="Trang chủ">website</a> <a href="/x?a=1&amp;b=2">prices</a></p>');
+});
+
+it('gives a link the answer pointed at another\'s address its own back, and leaves an answer that dropped a link as it came', function (): void {
+    $source = '<p><a href="/a" class="k">một</a> và <a href="/b">hai</a></p>';
+
+    expect(TranslatedMarkup::keep($source, '<p><a href="/a">one</a> and <a href="/a">two</a></p>'))
+        ->toBe('<p><a href="/a" class="k">one</a> and <a href="/b">two</a></p>')
+        // the one standing in its source place keeps the address, not the first one
+        ->and(TranslatedMarkup::keep($source, '<p><a href="/b">one</a> and <a href="/b">two</a></p>'))
+        ->toBe('<p><a href="/a" class="k">one</a> and <a href="/b">two</a></p>')
+        ->and(TranslatedMarkup::keep($source, '<p><a href="/b">two</a> and one</p>'))->toBe('<p><a href="/b">two</a> and one</p>');
+});
+
+it('loses no link of the source, whatever addresses the answer gives', function (array $source, array $answer, array $kept): void {
+    $links = static fn (array $addresses): string => implode(' ', array_map(static fn (string $address, int $i): string => "<a href=\"{$address}\">{$i}</a>", $addresses, array_keys($addresses)));
+
+    expect(TranslatedMarkup::keep($links($source), $links($answer)))->toBe($links($kept));
+})->with([
+    'one twice, one unknown' => [['/a', '/b', '/c'], ['/a', '/a', '/zz'], ['/a', '/b', '/c']],
+    'the last one twice' => [['/a', '/b', '/c'], ['/c', '/b', '/c'], ['/a', '/b', '/c']],
+    'one three times' => [['/a', '/b', '/c'], ['/b', '/b', '/b'], ['/a', '/b', '/c']],
+    'one moved, one twice and in neither place its own' => [['/a', '/b', '/c'], ['/c', '/c', '/a'], ['/c', '/b', '/a']],
+    'one moved, one unknown' => [['/a', '/b', '/c'], ['/b', '/zz', '/a'], ['/b', '/c', '/a']],
+    'twice in the source, three times in the answer' => [['/a', '/a', '/b'], ['/a', '/a', '/a'], ['/a', '/a', '/b']],
+    'each once, in another order' => [['/a', '/b', '/c'], ['/c', '/a', '/b'], ['/c', '/a', '/b']],
+]);
+
+it('gives every other kind of tag its own attributes when the answer moved it, and goes by place when it changed them', function (): void {
+    $pictures = '<img data-media-id="5" data-size="md" alt="Máy"> <img data-media-id="6" alt="Đồ gá">';
+    $blocks = '<p style="text-align:center">Một</p><p>Hai</p><p>Ba</p>';
+
+    expect(TranslatedMarkup::keep($pictures, '<img alt="Fixture" data-media-id="6"> <img data-media-id="5" data-size="sm" alt="Machine">'))
+        ->toBe('<img data-media-id="6" alt="Fixture"> <img data-media-id="5" data-size="md" alt="Machine">')
+        // a picture named twice: neither is lost
+        ->and(TranslatedMarkup::keep($pictures, '<img data-media-id="6" alt="Machine"> <img data-media-id="6" alt="Fixture">'))
+        ->toBe('<img data-media-id="5" data-size="md" alt="Machine"> <img data-media-id="6" alt="Fixture">')
+        ->and(TranslatedMarkup::keep($blocks, '<p>Two</p><p style="text-align:center">One</p><p>Three</p>'))
+        ->toBe('<p>Two</p><p style="text-align:center">One</p><p>Three</p>')
+        // a style the answer dropped comes back where it was
+        ->and(TranslatedMarkup::keep($blocks, '<p>One</p><p>Two</p><p>Three</p>'))
+        ->toBe('<p style="text-align:center">One</p><p>Two</p><p>Three</p>');
+});
+
 it('does not take a «<» or «>» of plain text for a tag', function (): void {
     expect(TranslatedMarkup::keep('Dòng điện <5A và điện áp >220V', 'Current <5A and voltage >220V'))->toBe('Current <5A and voltage >220V')
         ->and(TranslatedMarkup::keep('Giá <b>rẻ</b> < 100k và > 50k', 'Price <b>cheap</b> < 100k and > 50k'))->toBe('Price <b>cheap</b> < 100k and > 50k')

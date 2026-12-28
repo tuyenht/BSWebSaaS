@@ -497,7 +497,7 @@ it('offers no plan page when no plan opens the flow, and none once the site has 
 
     // No plan catalog at all → nothing to point at; the dialog says so instead.
     wfPage($operator)
-        ->assertViewHas('upgradeUrl', null)
+        ->assertViewHas('upgradeUrl', fn (mixed $value): bool => $value === null)
         ->assertSee(__('admin.wf.up_current_none'))
         ->assertSee(__('admin.wf.up_need_none'));
 
@@ -505,7 +505,7 @@ it('offers no plan page when no plan opens the flow, and none once the site has 
 
     $page = wfPage($operator)
         ->assertViewHas('editorialLocked', false)
-        ->assertViewHas('upgradeUrl', null);
+        ->assertViewHas('upgradeUrl', fn (mixed $value): bool => $value === null);
     expect(collect($page->viewData('templates'))->firstWhere('key', 'editorial'))->toMatchArray(['locked' => false, 'need' => null]);
 });
 

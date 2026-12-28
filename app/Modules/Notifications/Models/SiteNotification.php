@@ -28,6 +28,7 @@ class SiteNotification extends Model
 {
     use BelongsToSite;
     use HasUlidColumn;
+    use ReadsAsSentence;
 
     public const UPDATED_AT = null;
 
@@ -48,28 +49,14 @@ class SiteNotification extends Model
         });
     }
 
-    /** The sentence the reader sees, e.g. "Anh Nam giao bài «Bàn giao dây chuyền» cho bạn". */
-    public function summary(): string
+    /**
+     * A storage notice stored without its figures still reads as a sentence: the first mark, no amount.
+     *
+     * @return array<string, string>
+     */
+    protected function missingFacts(): array
     {
-        $placeholders = [];
-        foreach ($this->data as $key => $value) {
-            if (is_scalar($value)) {
-                $placeholders[$key] = (string) $value;
-            }
-        }
-
-        // A notice about a pending change to a subject (rather than the subject itself) reads its
-        // own sentence: "a change to «…»", since the subject stays as it was until approved. A
-        // kind with several sentences (a domain failing, lost, back…) names the one it reads.
-        $sentence = $this->data['sentence'] ?? null;
-        $key = 'notifications.'.$this->kind.match (true) {
-            is_string($sentence) && $sentence !== '' => '.'.$sentence,
-            ($this->data['change'] ?? false) === true => '.change',
-            default => '',
-        };
-        $line = __($key, $placeholders);
-
-        return is_string($line) ? $line : $key;
+        return $this->kind === 'system.storage_near_limit' ? ['mark' => '80', 'left' => '—', 'limit' => '—'] : [];
     }
 
     /**

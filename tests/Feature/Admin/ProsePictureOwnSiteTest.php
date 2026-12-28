@@ -19,6 +19,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Rendering\RichHtml;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use Tests\Fixtures\StorefrontCards;
 
@@ -206,6 +207,21 @@ it('lets a library address decide over the id sent with it', function (): void {
     });
 });
 
+it('takes no contact icon drawn as an SVG into a text, by its id or its address', function (string $road): void {
+    [$icon, $address] = poIn(1, function (): array {
+        $icon = StorefrontCards::media('bieu-tuong');
+        $icon->update(['mime' => 'image/svg+xml']);
+
+        return [$icon, e(app(EntryProseBody::class)->editorUrl($icon->storage_key))];
+    });
+    foreach (['data-media-id="'.$icon->id.'"', 'src="'.$address.'"'] as $named) {
+        expect(poIn(1, fn (): array => app(EntryProseBody::class)->forStorage('<p>Ảnh</p><img '.$named.' alt="">')))->toMatchArray(['foreign' => 1]);
+    }
+
+    $result = poSave($road, '<p>Ảnh</p><img data-media-id="'.$icon->id.'" alt="">', $this->member);
+    expect($result['refused'])->toBeTrue()->and($result['stored'])->toBeIn([null, '<p>Cũ</p>']);
+})->with('save roads');
+
 it('counts each picture that is not this website\'s once', function (): void {
     poIn(1, function (): void {
         $html = '<img data-media-id="'.$this->own->id.'" alt=""><img data-media-id="'.$this->foreign.'" alt="">'
@@ -266,6 +282,41 @@ it('looks the pictures up in one media query, whatever their number, and in none
         expect($one)->toBe(countQueries(fn () => Media::withTrashed()->whereIn('storage_key', ['x'])->pluck('id', 'storage_key')))
             ->and(countQueries(fn () => $prose->forStorage($sent($urls))))->toBe($one)
             ->and(countQueries(fn () => $prose->forStorage('<img data-media-id="'.$this->own->id.'" alt="">')))->toBe($one);
+    });
+});
+
+it('looks the pictures of a layout\'s texts up together, judging each text on its own', function (): void {
+    poIn(1, function (): void {
+        $prose = app(EntryProseBody::class);
+        $layout = app(LayoutForStorage::class);
+        $sent = [];
+        $stored = [];
+        foreach (range(1, 5) as $i) {
+            $picture = StorefrontCards::media("khoi-{$i}");
+            $sent["b{$i}"] = "<p>{$i}</p>".'<img src="'.e($prose->editorUrl($picture->storage_key)).'" alt="">';
+            $stored["b{$i}"] = "<p>{$i}</p>".'<img data-media-id="'.$picture->id.'" alt="" />';
+        }
+        $blocks = fn (array $htmls): array => array_merge(...array_map(poText(...), array_values($htmls)));
+
+        $one = countQueries(fn () => $layout->blocks($blocks(['b1' => $sent['b1']])));
+        expect($one)->toBeGreaterThan(0)
+            ->and(countQueries(fn () => $layout->blocks($blocks($sent))))->toBe($one)
+            ->and($layout->blocks($blocks($sent)))->toBe($blocks($stored));
+
+        // and back to the editor's form, each text its own pictures
+        $shown = $prose->allForEditor($stored);
+        expect(array_keys($shown))->toBe(array_keys($stored))
+            ->and(countQueries(fn () => $prose->allForEditor($stored)))->toBe($one);
+        foreach ($stored as $key => $html) {
+            expect($shown[$key])->toBe($prose->forEditor($html));
+        }
+
+        // another website's picture is counted in the text that names it, by address or by id, and only there
+        $judged = $prose->allForStorage([...$stored, 'theirs' => '<img data-media-id="'.$this->foreign.'" alt="">', 'none' => '<p>Chữ</p>', 'long' => str_repeat('a', EntryProseBody::MAX_SENT_BYTES + 1)]);
+        expect(array_filter(array_map(fn (array $text): int => $text['foreign'], $judged)))->toBe(['theirs' => 1])
+            ->and($judged['none']['html'])->toBe('<p>Chữ</p>');
+        expect(fn () => $layout->blocks([...$blocks($sent), ...poText('<img src="https://example.com/a.png" alt="">')]))->toThrow(ValidationException::class);
+        expect($prose->allForStorage([]))->toBe([])->and($prose->allForEditor([]))->toBe([]);
     });
 });
 

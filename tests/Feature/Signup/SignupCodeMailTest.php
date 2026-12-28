@@ -1,13 +1,17 @@
 <?php
 
+use App\Modules\Admin\Support\Mail\MailExpired;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupRefusal;
+use Illuminate\Mail\Markdown;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Notifications\ChannelManager;
 use Illuminate\Notifications\SendQueuedNotifications;
+use Illuminate\Pipeline\Pipeline;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -73,6 +77,20 @@ it('goes out through the platform outbox with the code in the subject and the bo
         ->and($signups->verify((string) $token, $code))->not->toBeInstanceOf(SignupRefusal::class);
 });
 
+it('signs with the brand, never the app\'s internal name, in both parts of the mail', function (): void {
+    app()->setLocale('vi');
+    config(['app.name' => 'TenNoiBo']);
+    $mail = (new SignupCodeNotification('An', '482913', 10))->toMail(new AnonymousNotifiable);
+    $html = (string) $mail->render();
+    $text = (string) app(Markdown::class)->renderText($mail->markdown, $mail->data());
+
+    expect($html)->not->toContain('TenNoiBo')
+        ->toContain('<title>Nền Tảng</title>')
+        ->toContain("Trân trọng,<br>\nNền Tảng")
+        ->toContain('© '.date('Y').' Nền Tảng.')
+        ->and($text)->not->toContain('TenNoiBo')->toContain('Nền Tảng');
+});
+
 it('fails, and the failure is audited, when the platform has no outbox: never sent through any other server', function (): void {
     DB::connection('pgsql_admin')->statement('truncate platform_settings, audit_logs restart identity cascade');
     $signups = app(PendingSignups::class);
@@ -96,6 +114,40 @@ it('queues the code encrypted, so it is never kept readable in the queue', funct
 
     Queue::assertPushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof SignupCodeNotification
         && $job->shouldBeEncrypted === true);
+});
+
+it('does not send a code past its minutes: audited once, and the job ends', function (): void {
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
+    Queue::fake();
+    $this->freezeSecond();
+    $signups = app(PendingSignups::class);
+    $token = $signups->start('An', 'an@example.vn', null, 'mot cau de nho', null, null, 'v1', false, '203.0.113.7');
+    $signups->sendCode((string) $token, '203.0.113.7');
+    $job = Queue::pushed(SendQueuedNotifications::class)->sole();
+    $run = fn () => (new Pipeline(app()))->send($job)->through($job->middleware)
+        ->then(fn (SendQueuedNotifications $job) => $job->handle(app(ChannelManager::class)));
+
+    $this->travel(599)->seconds();
+    $run();
+    expect($this->signupTransport->messages())->toHaveCount(1);
+
+    $this->travel(1)->seconds();
+    $run();
+    $audits = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'signup.code.send_failed')->get();
+    expect($this->signupTransport->messages())->toHaveCount(1)
+        ->and($audits)->toHaveCount(1)
+        ->and(json_decode((string) $audits[0]->meta, true))->toBe(['error' => MailExpired::class]);
+});
+
+it('still sends a code queued before its end was noted', function (): void {
+    $values = (new SignupCodeNotification('An', '482913', 10))->__serialize();
+    unset($values['validUntil']);
+    $old = (new ReflectionClass(SignupCodeNotification::class))->newInstanceWithoutConstructor();
+    $old->__unserialize($values);
+    $this->travel(11)->minutes();
+
+    expect($old->validUntil)->toBeNull()
+        ->and($old->toMail(new AnonymousNotifiable)->subject)->toContain('482913');
 });
 
 it('mails in the visitor\'s language', function (string $locale, string $subject): void {

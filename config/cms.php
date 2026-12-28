@@ -23,10 +23,14 @@ return [
     // One request per site builds the plan; the others wait up to `plan_lock_wait` seconds for it
     // (default 0: a waiter pins a pooled DB connection inside its tenant transaction), then use
     // the last plan built (kept plan_ttl x 24), or get a 503 with Retry-After when there is none.
+    // A file of `keep_from` URLs or more is kept, compressed, for `keep_seconds`: a smaller one is built
+    // on each request and always shows the newest content.
     'sitemap' => [
         'max_urls' => (int) env('CMS_SITEMAP_MAX_URLS', 50000),
         'plan_ttl' => (int) env('CMS_SITEMAP_PLAN_TTL', 3600),
         'plan_lock_wait' => (int) env('CMS_SITEMAP_PLAN_LOCK_WAIT', 0),
+        'keep_from' => (int) env('CMS_SITEMAP_KEEP_FROM', 1000),
+        'keep_seconds' => (int) env('CMS_SITEMAP_KEEP_SECONDS', 300),
     ],
 
     // Hosts a storefront map may come from — the footer's "view map" link and the contact block's
@@ -44,6 +48,15 @@ return [
     // places" stay small reads because of it.
     'blocks' => [
         'max_per_site' => (int) env('CMS_BLOCKS_MAX_PER_SITE', 200),
+    ],
+
+    // «Kiểm tra trước khi đăng» (owner 01/12): whether an error of the check refuses publishing (every
+    // road that puts content live, «Cập nhật» on a live page and the scheduler included). Off, the
+    // builder's list and its counts still show, and nothing is refused. Set here, never through .env:
+    // a reviewed release turns it on once the owner has seen what `php artisan cms:count-publish-blocked`
+    // prints on production (the owner: run the read-only count before switching it on).
+    'publish_check' => [
+        'enforce' => false,
     ],
 
 ];

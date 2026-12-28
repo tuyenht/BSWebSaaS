@@ -41,10 +41,28 @@ final class SectionProps
     public const array PRODUCT_SOURCES = ['latest', 'category', 'picked'];
 
     /** The order of the newest/category sources. Append-only. */
-    public const array PRODUCT_SORTS = ['newest', 'oldest'];
+    public const array PRODUCT_SORTS = ['newest', 'oldest', 'price_asc', 'price_desc', 'featured', 'title'];
+
+    /** What a product grid does with a product that is out of stock. Append-only. */
+    public const array PRODUCT_OUT_OF_STOCK = ['show', 'last', 'hide'];
+
+    /** The orders by the price a visitor sees: they say nothing on a website that shows no price. */
+    public const array PRICE_SORTS = ['price_asc', 'price_desc'];
 
     /** The most products a hand-picked list holds. */
     public const int PRODUCT_PICK_MAX = 24;
+
+    /** Where an article grid's posts come from: its category, or a hand-picked list. */
+    public const array ENTRY_SOURCES = ['category', 'picked'];
+
+    /** The most posts a hand-picked article grid can hold. */
+    public const int ENTRY_PICK_MAX = 12;
+
+    /** The order of an article grid's category. Append-only. */
+    public const array ENTRY_SORTS = ['newest', 'oldest', 'title'];
+
+    /** The most of its first items a list block can skip. */
+    public const int LIST_OFFSET_MAX = 20;
 
     /** A ulid as the screens print it (26 characters of Crockford base32), either case. */
     public const string ULID_PATTERN = '/^[0-9A-HJKMNP-TV-Z]{26}$/i';
@@ -57,6 +75,12 @@ final class SectionProps
 
     /** Where the about photo is cropped when the frame is shorter than the picture. Append-only. */
     public const array ABOUT_IMAGE_FOCUS = ['center', 'top', 'bottom'];
+
+    /** The shape of the about photo's frame; auto = 4:3 on a phone and as tall as the text beside it on a wide screen. */
+    public const array ABOUT_IMAGE_RATIOS = ['auto', '4:3', '16:9', '1:1'];
+
+    /** The corners of the about photo, in the order the panel offers them. */
+    public const array ABOUT_IMAGE_CORNERS = ['none', 'soft', 'round'];
 
     /** How many shortcut tiles an about block holds. */
     public const int ABOUT_LINKS_MAX_ITEMS = 4;
@@ -184,6 +208,16 @@ final class SectionProps
         $value = $props[$key] ?? null;
 
         return is_string($value) && in_array($value, $options, true) ? $value : ($default ?? $options[0]);
+    }
+
+    /**
+     * How many of its first items a list block skips.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function listOffset(array $props): int
+    {
+        return self::clampInt($props, 'offset', 0, self::LIST_OFFSET_MAX, 0);
     }
 
     /**

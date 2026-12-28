@@ -4,7 +4,8 @@
 const MAX_KEY_BYTES = 900; // R2 keys max out at 1,024 bytes; anything near that is not ours
 
 // Extension → the only Content-Type this host will ever send for it. Mirrors UploadMedia::MIME_EXT
-// (plus avif for future renditions). Anything else is 404, whatever R2 holds.
+// (plus avif for future renditions, and svg for pictures the app accepts only after its own refuse-only
+// check). Anything else is 404, whatever R2 holds.
 const TYPES = new Map([
   ['jpg', 'image/jpeg'],
   ['jpeg', 'image/jpeg'],
@@ -12,6 +13,7 @@ const TYPES = new Map([
   ['webp', 'image/webp'],
   ['gif', 'image/gif'],
   ['avif', 'image/avif'],
+  ['svg', 'image/svg+xml'],
   ['pdf', 'application/pdf'],
 ]);
 

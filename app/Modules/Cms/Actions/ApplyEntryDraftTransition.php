@@ -7,13 +7,16 @@ namespace App\Modules\Cms\Actions;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -56,6 +59,7 @@ final readonly class ApplyEntryDraftTransition
      *
      * @throws EntryNotGovernedException no workflow governs this entry (apply with ApplyEntryDraft)
      * @throws EntryDraftRejectedException not_live · change_stale · content_invalid · category_governed · slug_taken · subpage_path_taken
+     * @throws SectionReadOnlyException the post's section is outside the website's plan, and the move is not back to the starting stage
      * @throws InvalidTransitionException unknown move, wrong origin, or a missing required note
      * @throws AuthorizationException the actor lacks the move's permission, sends a change to an entry they may not edit (or moves an unsent one on without that right), the entry or the change's category lies outside their category limits, or $assignTo cannot take the change on
      */
@@ -83,6 +87,7 @@ final readonly class ApplyEntryDraftTransition
                 if ($entry->status !== 'published' || $entry->trashed()) {
                     throw new EntryDraftRejectedException('not_live');
                 }
+                app(SectionWrites::class)->guardMove($entry, $workflow, $transitionKey, ofChange: true);
 
                 $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
                 if ($change === null || ! hash_equals($change->version(), $seenVersion)) {
@@ -104,6 +109,13 @@ final readonly class ApplyEntryDraftTransition
                     $workflow, $transitionKey, $origin, $actor,
                     $entry->id, $locale, $note, $assignTo, WorkflowEngine::TARGET_CHANGE,
                 );
+                // live, or sent for review from the start: never with a template's sample text, a placeholder
+                // or a reference that leads nowhere; sent back or moved between review stages is always
+                // allowed (the move and its trail row roll back with a refusal)
+                // (only the change's languages go live: those it carries, whatever language the editor is on)
+                if ($destination->is_published || (! $destination->is_initial && ! $destination->is_terminal && $origin === $workflow->initialState()?->key)) {
+                    PublishBlockedException::guard($entry, $change, []);
+                }
 
                 if ($destination->is_published) {
                     $this->applyLive($entry, $change, $actor, $destination);

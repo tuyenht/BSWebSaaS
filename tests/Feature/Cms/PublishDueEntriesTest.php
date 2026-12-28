@@ -124,6 +124,7 @@ it('takes a due page whose address is taken off the schedule, tells its author a
     $tenancy = app(Tenancy::class);
     $ids = ['clashing' => takenAddressPage($author, $scheduler)];
     app(TeamContext::class)->forget();
+    $due = $tenancy->enter(1, fn (): string => Entry::query()->whereKey($ids['clashing'])->firstOrFail()->published_at->toImmutable()->utc()->format(DATE_ATOM));
 
     $tenancy->enter(1, function () use (&$ids): void {
         // a healthy one due in the same site, sorted after it
@@ -143,7 +144,7 @@ it('takes a due page whose address is taken off the schedule, tells its author a
     // a known case, not an error: nothing reported
     Exceptions::assertNothingReported();
 
-    $tenancy->enter(1, function () use ($ids): void {
+    $tenancy->enter(1, function () use ($ids, $due): void {
         $clashing = Entry::query()->whereKey($ids['clashing'])->firstOrFail();
         // out of the due queue: a draft again, its time cleared, never put live
         expect($clashing->status)->toBe('draft')
@@ -154,7 +155,7 @@ it('takes a due page whose address is taken off the schedule, tells its author a
             ->and(Entry::query()->whereKey($ids['healthy'])->value('status'))->toBe('published');
         // the audit trail says why the scheduler moved it
         $line = AuditLog::query()->where('action', EntryStatusAudit::ACTION)->where('auditable_id', $clashing->id)->orderByDesc('id')->firstOrFail();
-        expect($line->meta)->toMatchArray(['from' => 'scheduled', 'to' => 'draft', 'via' => 'scheduler', 'held' => 'address', 'path' => '/lien-he']);
+        expect($line->meta)->toMatchArray(['from' => 'scheduled', 'to' => 'draft', 'via' => 'scheduler', 'held' => 'address', 'path' => '/lien-he', 'slot' => $due]);
     });
     $tenancy->enter(2, function () use ($ids): void {
         expect(Entry::query()->whereKey($ids['other_site'])->value('status'))->toBe('published');
@@ -323,9 +324,8 @@ it('publishes a due entry and says so', function (): void {
 });
 
 it('stops a site at a lock conflict, leaves its batch for the next run, and still sweeps the sites after it', function (): void {
-    // A lock conflict inside the publisher's savepoint aborts the whole site transaction
-    // (Laravel rethrows it without rolling the savepoint back), so nothing more may run in it.
-    // A trigger raises the real SQLSTATE for one slug only.
+    // A lock conflict is momentary, so it is not one entry's failure: the site is given up as one
+    // and stays due. A trigger raises the real SQLSTATE for one slug only.
     $admin = DB::connection('pgsql_admin');
     $admin->unprepared(<<<'SQL'
         create or replace function test_publish_due_lock_conflict() returns trigger language plpgsql as $fn$
@@ -355,7 +355,7 @@ it('stops a site at a lock conflict, leaves its batch for the next run, and stil
 
         expect(Artisan::call('entries:publish-due'))->toBe(0);
 
-        // Reported once, and nothing ran on in the aborted transaction to fail a second time.
+        // Reported once: nothing more of that site ran after it to fail a second time.
         Exceptions::assertReported(DeadlockException::class);
         Exceptions::assertReportedCount(1);
 
@@ -425,10 +425,9 @@ it('rolls back the rows a site already published in its batch when a later row h
 });
 
 it('defers the site instead of claiming success when its audit line hits a lock conflict', function (): void {
-    // The audit trail is best-effort, but a lock conflict in its savepoint leaves the site's
-    // transaction aborted: swallowed there, the sweep counted the site as published while its
-    // COMMIT silently rolled everything back. A trigger raises the real SQLSTATE for site 1's
-    // audit lines only.
+    // The audit trail is best-effort, but a lock conflict on it is handed to the sweep: the site is
+    // rolled back and published by a later run, with its audit lines. A trigger raises the real
+    // SQLSTATE for site 1's audit lines only.
     $admin = DB::connection('pgsql_admin');
     $admin->unprepared(<<<'SQL'
         create or replace function test_publish_due_audit_conflict() returns trigger language plpgsql as $fn$

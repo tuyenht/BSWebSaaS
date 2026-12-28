@@ -207,9 +207,13 @@ final class PlatformPlanCommand extends Command
             'to' => $plan->key,
             'reason' => $reason,
             'kept_sites' => $change->keptSites === [] ? null : $change->keptSites,
+            'free_sites' => $change->freeSites === [] ? null : $change->freeSites,
         ], fn (mixed $v): bool => $v !== null));
         if ($change->keptSites !== []) {
             $this->line(count($change->keptSites).' website(s) keep the plan they pay for: '.implode(', ', $change->keptSites));
+        }
+        if ($change->freeSites !== []) {
+            $this->line(count($change->freeSites).' website(s) stay on the free plan until they are paid for: '.implode(', ', $change->freeSites));
         }
 
         return $this->done();

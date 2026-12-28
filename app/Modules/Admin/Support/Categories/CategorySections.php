@@ -62,6 +62,16 @@ final class CategorySections
     }
 
     /**
+     * Whether a content_sections row is a post section the admin lists: built on a category (its
+     * first one is among the categories it covers), not the legacy products row, not a pages section.
+     * postSections() asks the same in SQL; a caller holding the rows reads it here.
+     */
+    public static function isPostSection(string $key, mixed $taxonomyId, ?string $entryType, bool $rootCovered): bool
+    {
+        return $taxonomyId !== null && $rootCovered && $key !== self::LEGACY_PRODUCTS && $entryType !== 'page';
+    }
+
+    /**
      * Every section built on a post category, in display order, with the permission prefix its
      * content is gated by (`entries` unless the section names its own). `root` is its first
      * category (content_sections.taxonomy_id); `roots` every category it covers, the first one

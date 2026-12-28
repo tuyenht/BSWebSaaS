@@ -18,7 +18,7 @@ use Throwable;
  * site's own address only (the primary host SiteResolver serves its pages on, always https; never
  * a URL anyone typed) and makes at most six requests, each through the shared SSRF guard, held to
  * five seconds and to redirects on the same host: robots.txt, the home page as a browser, and the
- * home page as four representative AI crawlers (bodies discarded; robots.txt read up to 512 KB).
+ * home page as four representative AI crawlers (no body waited for; robots.txt read up to 512 KB).
  *
  * What it reports, each finding at one level — `info` (worth knowing, often a choice the owner
  * made), `warning` (something the site did not ask for is in the way) or `unchecked` (nothing
@@ -52,7 +52,7 @@ final readonly class AiCrawlerCheck
 
     public const int ROBOTS_MAX_BYTES = 512 * 1024;
 
-    /** Per request, in seconds, every redirect hop included. */
+    /** Per request, in seconds, every redirect hop and the body included. */
     public const float REQUEST_SECONDS = 5.0;
 
     /** What a bot refused at the door gets (Cloudflare's challenge pages included). */
@@ -287,7 +287,7 @@ final readonly class AiCrawlerCheck
         }
         $answers = [$home];
 
-        $robots = $this->fetch($base.'/robots.txt', $browser);
+        $robots = $this->fetch($base.'/robots.txt', $browser, self::ROBOTS_MAX_BYTES);
         $answers[] = $robots;
         if ($robots->status() !== 200) {
             SafeHttp::discard($robots);
@@ -404,8 +404,12 @@ final readonly class AiCrawlerCheck
         return false;
     }
 
-    /** @throws SafeHttpException */
-    private function fetch(string $url, string $agent): Response
+    /**
+     * @param  int  $maxBytes  the most of the body to take; 0 = its status and headers are enough
+     *
+     * @throws SafeHttpException
+     */
+    private function fetch(string $url, string $agent, int $maxBytes = 0): Response
     {
         return $this->http->get(
             $url,
@@ -414,6 +418,7 @@ final readonly class AiCrawlerCheck
             connectTimeout: self::REQUEST_SECONDS,
             sameHost: true,
             budget: self::REQUEST_SECONDS,
+            maxBytes: $maxBytes,
         )['response'];
     }
 

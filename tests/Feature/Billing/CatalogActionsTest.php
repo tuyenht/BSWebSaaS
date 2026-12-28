@@ -530,6 +530,51 @@ it('derives a plan\'s features from its components, the features in every plan, 
         ->and(bkRefusal(fn () => app(SaveItem::class)->update($staff, $users, ['is_included_everywhere' => true])))->toBe('in_plans');
 });
 
+it('takes a count up to the most a feature\'s limit holds and refuses a larger one, writing nothing', function (): void {
+    $staff = bkStaff();
+    $max = FeatureRegistry::LIMIT_MAX;
+    $plan = bkPlan('Gói rộng');
+    app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => $max, 'grants' => ['media.storage_mb' => $max]]);
+    expect(bkPlanOf($plan)->features()->pluck('value', 'feature_key')->all())->toMatchArray(['ai.words_monthly' => $max, 'media.storage_mb' => $max]);
+
+    $refused = function (Closure $run): array {
+        try {
+            $run();
+        } catch (CatalogChangeRejected $e) {
+            return [$e->reason, $e->details['field'] ?? null];
+        }
+
+        return [null, null];
+    };
+    $pack = fn (string $code, int $units) => app(SaveItem::class)->create($staff, ['code' => $code, 'kind' => 'ai_pack', 'book' => 'words', 'units' => $units, 'text' => ['name' => 'Gói từ']]);
+    expect($refused(fn () => app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => $max + 1])))->toBe(['invalid', 'ai_words_monthly'])
+        ->and($refused(fn () => app(SaveItem::class)->update($staff, $plan, ['ai_images_monthly' => $max + 1])))->toBe(['invalid', 'ai_images_monthly'])
+        ->and($refused(fn () => app(SaveItem::class)->update($staff, $plan, ['grants' => ['media.storage_mb' => $max + 1]])))->toBe(['invalid', 'grants'])
+        ->and($refused(fn () => $pack('ai.words.over', $max + 1)))->toBe(['invalid', 'units'])
+        ->and($refused(fn () => $pack('ai.words.most', $max)))->toBe([null, null])
+        ->and(DB::table('billing_items')->where('code', 'ai.words.over')->exists())->toBeFalse();
+
+    // the plan can still be changed
+    app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => 5000]);
+    expect(bkPlanOf($plan)->features()->pluck('value', 'feature_key')->all())->toMatchArray(['ai.words_monthly' => 5000, 'media.storage_mb' => $max]);
+});
+
+it('refuses a plan whose components add up to more than a feature\'s limit holds, keeping the plan as it was', function (): void {
+    $staff = bkStaff();
+    $half = intdiv(FeatureRegistry::LIMIT_MAX, 2) + 1;
+    $base = bkBase($staff);
+    $room = bkFeature($staff, 'feature.room', ['media.storage_mb' => $half]);
+    $plan = bkPlan('Gói cộng');
+    app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $room => 1]);
+    $stored = fn (): array => bkPlanOf($plan)->features()->pluck('value', 'feature_key')->all();
+    $before = $stored();
+    expect($before)->toMatchArray(['media.storage_mb' => $half]);
+
+    expect(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $room => 2])))->toBe('wrong_kind')
+        ->and($stored())->toBe($before)
+        ->and((int) DB::table('billing_plan_items')->where('plan_item_id', bkItemId($plan))->where('feature_item_id', bkItemId($room))->value('qty'))->toBe(1);
+});
+
 it('makes a plan built from the catalog count its AI per website, and the free trial once per customer', function (): void {
     $staff = bkStaff();
     $users = bkBase($staff, 'feature.users', ['users.max' => 2]);

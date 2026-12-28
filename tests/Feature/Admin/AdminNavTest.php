@@ -3,10 +3,12 @@
 use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\NavItem;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Dom\Element;
@@ -189,6 +191,23 @@ it('offers the review inbox only where an approval flow is actually running', fu
     });
 });
 
+it('offers «Nhật ký hoạt động» only to a member who may read the log, under its own name and icon', function (): void {
+    app()->setLocale('vi');
+    $reader = User::factory()->create();
+    $other = User::factory()->create();
+    app(Tenancy::class)->enter(1, function () use ($reader, $other): void {
+        grantRole($reader, 'log-reader', ['activity.view']);
+        grantRole($other, 'roles-keeper', ['roles.manage', 'settings.manage']);
+    });
+
+    $items = fn (User $u) => collect(app(Tenancy::class)->enter(1, fn (): array => (new AdminNav)->items($u->fresh())))->keyBy('key');
+
+    expect($items($other)->has('activity'))->toBeFalse()
+        ->and($items($reader)['activity']->label)->toBe('Nhật ký hoạt động')
+        ->and($items($reader)['activity']->icon)->toBe('ri-history')
+        ->and($items($reader)['activity']->url)->toBe(route('admin.activity.index'));
+});
+
 it('cuts the menu into the untitled top, then the content, tools and system groups in the design order', function (): void {
     app()->setLocale('vi');
     $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
@@ -204,7 +223,7 @@ it('cuts the menu into the untitled top, then the content, tools and system grou
         ->and($byKey['tools']->label)->toBe(__('admin.nav_group.tools'))
         ->and(array_map(fn (NavItem $i): string => $i->key, $byKey['tools']->items))->toBe(['media', 'contacts', 'forms', 'menus', 'blocks'])
         ->and($byKey['system']->label)->toBe(__('admin.nav_group.system'))
-        ->and(array_map(fn (NavItem $i): string => $i->key, $byKey['system']->items))->toBe(['users', 'roles', 'settings']);
+        ->and(array_map(fn (NavItem $i): string => $i->key, $byKey['system']->items))->toBe(['users', 'roles', 'activity', 'settings']);
 });
 
 it('names the menu entries with the design wording and its icons', function (): void {
@@ -428,4 +447,13 @@ it('draws the open group on the server as Alpine will, so the sidebar does not m
         ->and($nav?->hasAttribute('x-on:livewire:navigated.document'))->toBeTrue()
         ->and($nav?->getAttribute('x-on:livewire:navigating.document'))->toBe('leaving()')
         ->and($nav?->getAttribute('x-on:pagehide.window'))->toBe('leaving()');
+});
+
+it('gives every kind of content the product makes a glyph of its own, the ordinary page’s left to pages', function (): void {
+    $glyph = static fn (string $key): string => AdminNav::sectionIcon(new ContentSection(['key' => $key]));
+    $kinds = [...array_keys(PlanWrites::SECTIONS), LegalDocumentSection::KEY];
+
+    expect(array_filter($kinds, static fn (string $key): bool => $glyph($key) === $glyph('pages')))->toBe([])
+        // the icons-only menu tells these apart by the glyph alone
+        ->and(array_unique(array_map($glyph, ['pages', 'posts', 'services', 'products', 'projects', 'jobs', 'documents'])))->toHaveCount(7);
 });

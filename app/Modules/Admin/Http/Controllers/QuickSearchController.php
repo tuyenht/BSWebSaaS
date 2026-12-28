@@ -19,14 +19,15 @@ use Illuminate\Validation\ValidationException;
 /**
  * The quick results of the admin top-bar search («Kết quả nhanh»), as JSON for the drop-down: the
  * groups the signed-in member may see on this site, each with a few rows (title, a short line, the
- * admin address it opens by slug, code or ulid, the status of a content row). No numeric id, no count.
+ * admin address it opens by slug, code or ulid, the status of a content row) and, for a content group,
+ * its kind of entry (page or post). No numeric id, no count.
  *
  * GET, read only, behind the admin's signed-in tenant stack (the request's tenant transaction, RLS),
  * at most PER_MINUTE a minute per member, over every website (LIMITER, AdminServiceProvider). `q` is trimmed and
  * at most SearchQuery::MAX_LENGTH characters; fewer than two characters find nothing.
  *
- * platform() answers the console's own drop-down the same way (PlatformSearch: screens, customers and
- * websites), on the console host behind its operator stack, with the same limit per operator.
+ * platform() answers the console's own drop-down the same way (PlatformSearch: screens, customers,
+ * websites and the platform's staff), on the console host behind its operator stack, with the same limit per operator.
  */
 final class QuickSearchController
 {
@@ -90,6 +91,7 @@ final class QuickSearchController
             'groups' => array_map(static fn (SearchGroup $group): array => [
                 'key' => $group->key,
                 'label' => $group->label,
+                'type' => $group->type,
                 'hits' => array_map(static fn (SearchHit $hit): array => $hit->toArray(), $group->hits),
             ], $groups),
         ]);

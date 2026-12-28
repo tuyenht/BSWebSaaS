@@ -160,7 +160,7 @@ it('renders an empty category list when it has no posts', function (): void {
 
     $html = $this->get('http://anvinh.platform.test/tin-tuc')->assertOk()->getContent();
 
-    expect($html)->toContain('Tin tức')->toContain('Chưa có bài viết nào.');
+    expect($html)->toContain('Tin tức')->toContain('Chuyên mục này chưa có bài viết');
 });
 
 it('isolates rendered content between provisioned sites', function (): void {

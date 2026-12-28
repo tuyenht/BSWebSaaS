@@ -122,3 +122,30 @@ it('composes the path of a page that is not saved yet without a deprecation', fu
             ->and(app(PathBuilder::class)->forEntry(new Entry(['type' => 'page', 'parent_id' => $parent->id]), 'vi', 'x'))->toBe('/dich-vu/x');
     });
 });
+
+it('gives a live sub-page\'s unpublished text no address when its parent moves', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        enableNestedPages();
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        $parent = publishNestedPage($editor, 'dich-vu', 'Dịch vụ');
+        $child = publishNestedPage($editor, 'thiet-ke-web', 'Thiết kế web', $parent->id);
+        $child->translations()->create(['locale' => 'en', 'title' => 'Web design', 'slug' => 'web-design', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        app(RouteSync::class)->syncDescendants($parent->fresh(), 'en');
+        expect(SiteRoute::query()->where('entry_id', $child->id)->pluck('locale')->all())->toBe(['vi']);
+
+        // published, it follows its parent
+        $child->translations()->where('locale', 'en')->update(['status' => 'published']);
+        app(RouteSync::class)->syncDescendants($parent->fresh(), 'en');
+        expect(SiteRoute::query()->where('entry_id', $child->id)->orderBy('locale')->pluck('locale')->all())->toBe(['en', 'vi']);
+
+        // and still does once it has an address, rewritten or not
+        $child->translations()->where('locale', 'vi')->update(['status' => 'draft']);
+        $parent->translationFor('vi')->update(['slug' => 'dich-vu-moi']);
+        app(RouteSync::class)->sync($parent->fresh(), 'vi', 'dich-vu-moi');
+        app(RouteSync::class)->syncDescendants($parent->fresh(), 'vi');
+        expect(SiteRoute::query()->where('entry_id', $child->id)->where('locale', 'vi')->value('path'))->toBe('/dich-vu-moi/thiet-ke-web');
+    });
+});

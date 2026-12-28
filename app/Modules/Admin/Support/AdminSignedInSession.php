@@ -16,10 +16,10 @@ use Illuminate\Support\Facades\Auth;
 /**
  * The admin's own rules for a signed-in session, asked without signing anyone out: the password
  * check of `auth.session` (AuthenticateSession, whose hash comparison this reuses), the ended
- * sessions of TrackSignedInDevice, the support-session limits of EnforceSupportSession and the
- * website's address limit of RestrictAdminAddress (a request from an address its admin refuses is a
- * visitor's here too). Each middleware keeps acting on its own pages; this only answers whether they
- * would let the session on.
+ * sessions of TrackSignedInDevice (one signed in on another host counts as ended), the support-session
+ * limits of EnforceSupportSession and the website's address limit of RestrictAdminAddress (a request
+ * from an address its admin refuses is a visitor's here too). Each middleware keeps acting on its own
+ * pages; this only answers whether they would let the session on.
  */
 final class AdminSignedInSession extends AuthenticateSession implements SignedInSession
 {

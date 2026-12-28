@@ -28,6 +28,7 @@ use Livewire\Livewire;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableMembers();
     DB::connection('pgsql_admin')->statement('truncate invitations, invitation_roles, audit_logs, users restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -369,8 +370,8 @@ it('names each axis\'s limits on the member and invitation rows, and says when a
     $html = upsPage($owner, fn (Testable $page) => $page->html());
     expect($html)->toContain(e(__('admin.members.scope_posts', ['names' => 'Tin tức'])))
         ->toContain(e(__('admin.members.scope_products', ['names' => 'Khuôn mẫu, Đồ gá'])))
-        // an author changes no products: the saved product limit is shown as not in effect
-        ->toContain(e(__('admin.members.scope_products', ['names' => 'Đồ gá'])).' '.e(__('admin.members.scope_off')));
+        // an author changes no products: the saved product limit is shown as not in effect, on its own line
+        ->toMatch('/'.preg_quote(e(__('admin.members.scope_products', ['names' => 'Đồ gá'])), '/').'(?:(?!data-scope-line).)*?'.preg_quote(e(__('admin.members.scope_off')), '/').'/s');
 
     upsPage($owner, fn (Testable $page) => $page
         ->set('tab', 'loi-moi')

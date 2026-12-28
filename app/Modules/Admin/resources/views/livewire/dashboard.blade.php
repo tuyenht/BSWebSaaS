@@ -100,7 +100,15 @@
     $steps = $start !== null && $start['ok'] ? $start['data'] : [];
     $stepsLeft = array_values(array_filter($steps, fn (array $s): bool => ! $s['done']));
     $stepsDone = count($steps) - count($stepsLeft);
-    $startShow = $start !== null && ! $startHidden && (! $start['ok'] || $stepsLeft !== []);
+    // $startShow: decided in the component, which reads «Đưa website lên Google» only when it is off.
+
+    // Đưa website lên Google: for whoever runs the settings, once the «Bắt đầu» list is not showing
+    // (a brand-new website finds «Gắn tên miền riêng» there first); put away, «Cần giúp?» brings it back.
+    $ggOn = $google !== null && ! $startShow;
+    $ggAway = $ggOn && $google['data'] !== null && $google['data']['put_away'];
+    // With no support channel set «Cần giúp?» promises none: it stays only for its «show again» buttons.
+    $helpSet = \App\Modules\Admin\Errors\SupportChannels::any($help);
+    $helpCard = $helpSet || ($start !== null && $startHidden) || $ggAway;
     $ringC = 2 * M_PI * 26;
     $ringDash = $steps === [] ? 0 : $ringC * $stepsDone / count($steps);
 
@@ -117,10 +125,10 @@
     $tileTone = ['draft' => '', 'pending' => 'warn', 'scheduled' => 'info', 'published' => 'ok'];
     $tileIcon = ['draft' => 'ri-draft', 'pending' => 'ri-inbox-unarchive', 'scheduled' => 'ri-calendar-schedule', 'published' => 'ri-global'];
 
-    // The guide's steps: the cards this member sees (the help card always), so it never names a hidden one.
+    // The guide's steps: the cards this member sees (help only with a way to reach it), so it never names a hidden one.
     $guideSteps = array_keys(array_filter([
         'todo' => $todoItems !== [] || $todoFailed, 'start' => $startShow, 'review' => $review !== null,
-        'returned' => $wr !== null && $wr['returned'] !== [], 'mine' => $mine !== null, 'quick' => $quick !== [], 'help' => true,
+        'returned' => $wr !== null && $wr['returned'] !== [], 'mine' => $mine !== null, 'quick' => $quick !== [], 'help' => $helpSet,
     ]));
 
     // The line under the name: today's picture of the website, its name in bold.
@@ -132,6 +140,57 @@
     <x-bs-admin::screen-head :title="__('admin.dashboard')" title-id="tq-h1"
         :desc="$headDesc"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('dashboard', __('admin.dashboard'), $guideSteps, $guideWorkflows)" />
+
+    {{-- The member's sign-in opened the paused website again (SiteReopenedNotice): said on one visit, until «Đã hiểu». --}}
+    @if ($reopened)
+        <x-bs-admin::alert color="success" role="status" data-state="site-reopened" class="border border-success-base/25"><div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <x-bs-admin::icon name="ri-checkbox-circle" class="size-ic shrink-0" />
+            <span class="min-w-0 flex-[1_1_15rem]"><b>{{ __('dash.reopened') }}</b> {{ __('dash.reopened_text') }}@if ($reopenedIdleDays !== null) {{ __('dash.reopened_idle', ['days' => $reopenedIdleDays]) }}@endif</span>
+            <x-bs-admin::button variant="outline" color="neutral" wire:click="ackReopened" class="max-w-full shrink-0"><span>{{ __('admin.hint.ok') }}</span></x-bs-admin::button>
+        </div></x-bs-admin::alert>
+    @endif
+
+    {{-- The free trial near or at a limit (Support\Dashboard\TrialRoom). Every meter the member may see, each with its own state. --}}
+    @if ($room !== null)
+        @php
+            $roomWord = $room['full'] ? 'full' : 'near';
+            // Who runs the website but is offered no plan now is told only what they can do themselves.
+            $roomWay = $roomManage && ! ($roomOffer && $help['mailto'] !== '') ? '_own' : '';
+            $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.st_label')];
+            $roomBar = ['ok' => 'bg-primary', 'warn' => 'bg-warning', 'full' => 'bg-danger'];
+        @endphp
+        <section class="{{ $card }}" aria-labelledby="tq-h-tr" data-state="trial-room" data-k="{{ $roomWord }}">
+            <div class="{{ $ch }}">
+                <h2 id="tq-h-tr" class="{{ $h2 }}">{{ __('dash.tr_title_'.$roomWord) }}</h2>
+                <span class="{{ $chip }} {{ $tones[$room['full'] ? 'danger' : 'warn'] }}"><x-bs-admin::icon name="ri-error-warning" class="size-ic-sm" />{{ __('dash.tr_chip_'.$roomWord) }}</span>
+            </div>
+            <div class="flex min-w-0 flex-col items-start gap-3 p-4">
+                <p class="m-0 text-body leading-[1.55]">{{ __('dash.tr_text_'.$roomWord.$roomWay) }}</p>
+                <div class="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-x-5 gap-y-3">
+                    @foreach ($room['rows'] as $row)
+                        @php
+                            $rowValue = __('dash.tr_value', ['used' => $row['used'], 'limit' => $row['limit']]);
+                            $rowSay = $row['state'] === 'full' ? __('dash.tr_row_full') : __($row['key'] === 'storage' ? 'dash.tr_left_size' : 'dash.tr_left', ['left' => $row['left']]);
+                        @endphp
+                        <div class="flex min-w-0 flex-col gap-1.5" data-meter="{{ $row['key'] }}" data-k="{{ $row['state'] }}">
+                            <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-body">
+                                <span>{{ $roomLabels[$row['key']] }}</span><b class="font-semibold text-text-strong">{{ $rowValue }}</b>
+                            </div>
+                            <div class="h-2 overflow-hidden rounded bg-surface-hover ring-1 ring-inset ring-border" role="progressbar" aria-label="{{ $roomLabels[$row['key']] }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $row['pct'] }}" aria-valuetext="{{ $rowValue }}. {{ $rowSay }}">
+                                <span class="block h-full rounded {{ $roomBar[$row['state']] }}" style="width: {{ $row['pct'] }}%"></span>
+                            </div>
+                            <div class="{{ $ts }}">{{ $rowSay }}</div>
+                        </div>
+                    @endforeach
+                </div>
+                @if (! $roomManage)
+                    <p class="m-0 {{ $ts }}">{{ __('dash.tr_ask') }}</p>
+                @elseif ($roomOffer && $help['mailto'] !== '')
+                    <x-bs-admin::plan-lock size="md" tone="primary" icon="ri-price-tag-3" :href="$help['mailto']" />
+                @endif
+            </div>
+        </section>
+    @endif
 
     {{-- 1 · Việc cần làm hôm nay --}}
     @if ($todoItems !== [] || $todoFailed)
@@ -208,19 +267,107 @@
         </section>
     @endif
 
-    {{-- Thẻ số liệu (board 02's figure row): «Dung lượng thư viện», for whoever runs the website's
-         settings. Locked while the website has no media library; a failed read shows «Thử lại». --}}
-    @if ($storage !== null)
+    {{-- Đưa website lên Google (board 02, the shared ggView) --}}
+    @if ($ggOn && ! $ggAway)
+        @include('admin::partials.google-steps', [
+            'gg' => $google['data'], 'ggId' => 'tq-h-gg', 'ggHidMsg' => __('admin.gsteps.hidden_text_dash'),
+            'ggSeoUrl' => route('admin.settings.seo').'#google-indexing', 'ggSitemapUrl' => route('admin.settings.seo').'#sitemap', 'ggDomainUrl' => $google['domains'], 'ggRestoreHere' => false,
+        ])
+    @endif
+
+    {{-- Thẻ số liệu (board 02's figure row): «Trang», «Bài viết», «Sản phẩm», «Khách liên hệ · 7 ngày»
+         for whoever may open their lists, then «Dung lượng đã dùng» for whoever runs the website's
+         settings. A card is locked while the website lacks its module; a failed read shows «Thử lại».
+         The columns follow the number of cards, as the board's `tq-stats[data-n]` does. --}}
+    @php
+        $statCards = $stats['cards'];
+        $statN = count($statCards) + ($storage !== null ? 1 : 0);
+    @endphp
+    @if ($statN > 0)
         @php
             $stat = 'flex h-full w-full flex-col items-start gap-1.5 rounded-md p-4 text-left';
             $statHead = 'flex w-full items-start justify-between gap-2';
             $statLab = 'min-w-0 text-small font-semibold leading-[1.4] text-text-muted [overflow-wrap:anywhere]';
             $statIc = 'inline-flex size-9 shrink-0 items-center justify-center rounded-md';
             $statSub = 'text-small leading-normal text-text-muted';
-            $stRead = $storage['read'];
-            $st = $stRead !== null && $stRead['ok'] ? $stRead['data'] : null;
+            $statVal = 'text-[calc(1.5rem+var(--user-text-boost))] font-bold leading-[1.3] text-text-strong';
+            $statCols = [
+                3 => '@min-[37.5rem]/tq:grid-cols-6 @min-[37.5rem]/tq:[&>*]:col-span-2 @max-[37.4375rem]/tq:[&>:last-child]:col-span-full',
+                4 => '@min-[56.25rem]/tq:grid-cols-4',
+                5 => '@min-[37.5rem]/tq:grid-cols-6 @min-[37.5rem]/tq:[&>*]:col-span-2 @min-[37.5rem]/tq:[&>:nth-child(n+4)]:col-span-3 @min-[56.25rem]/tq:grid-cols-5 @min-[56.25rem]/tq:[&>*]:col-auto @min-[56.25rem]/tq:[&>:nth-child(n+4)]:col-auto @max-[37.4375rem]/tq:[&>:last-child]:col-span-full',
+            ];
+            $figures = $stats['read'] !== null && $stats['read']['ok'] ? $stats['read']['data'] : null;
+            $short = fn (int $n): string => \App\Modules\Admin\Support\Dashboard\StatCards::compact($n, $locale);
+            $long = fn (int $n): string => \App\Modules\Admin\Support\Dashboard\StatCards::full($n, $locale);
+            $postsName = $postSections[0] ?? __('dash.m_posts');
+            $statFace = [
+                'pages' => ['label' => __('dash.m_pages'), 'icon' => 'ri-file-text', 'url' => route('admin.entries.index', ['section' => 'pages'])],
+                'posts' => ['label' => __('dash.m_posts'), 'icon' => 'ri-article', 'url' => $postsList()],
+                'catalog' => ['label' => __('dash.m_prod'), 'icon' => 'ri-box-3', 'url' => route('admin.catalog.index'), 'lock' => 'dash.m_prod_lock_up'],
+                'contacts' => ['label' => __('dash.m_ct'), 'icon' => 'ri-mail', 'url' => route('admin.forms.index'), 'lock' => 'dash.m_ct_lock_up'],
+            ];
         @endphp
-        <div class="grid grid-cols-2 gap-4 @max-[37.4375rem]/tq:gap-3">
+        <div class="grid grid-cols-2 gap-4 @max-[37.4375rem]/tq:gap-3 {{ $statCols[$statN] ?? '' }}" data-n="{{ $statN }}">
+            @foreach ($statCards as $sc)
+                @php
+                    $k = $sc['key'];
+                    $face = $statFace[$k];
+                    $fig = null;
+                    if ($figures !== null) {
+                        $fig = match ($k) {
+                            'pages' => ['val' => $short($figures['pages']), 'sub' => __('dash.m_pages_sub', ['n' => $short($figures['pages_public'])]),
+                                'aria' => __('dash.m_pages_aria', ['total' => $long($figures['pages']), 'public' => $long($figures['pages_public'])])],
+                            'posts' => ['val' => $short($figures['posts']),
+                                'sub' => $postSections !== [] ? __('dash.m_posts_sub_in', ['n' => $short($figures['posts_public']), 'sections' => implode(', ', $postSections)]) : __('dash.m_posts_sub', ['n' => $short($figures['posts_public'])]),
+                                'aria' => __('dash.m_posts_aria', ['total' => $long($figures['posts']), 'public' => $long($figures['posts_public']), 'list' => $postsName])],
+                            'catalog' => ['val' => $short($figures['products']), 'sub' => __('dash.m_prod_sub', ['n' => $short($figures['products_public'])]),
+                                'aria' => __('dash.m_prod_aria', ['total' => $long($figures['products']), 'public' => $long($figures['products_public'])])],
+                            default => (function () use ($figures, $short, $long): array {
+                                $dl = $figures['leads'] - $figures['leads_before'];
+                                $none = $figures['leads'] === 0 && $figures['leads_before'] === 0;
+                                $dir = $dl >= 0 ? 'up' : 'down';
+
+                                return ['val' => $short($figures['leads']),
+                                    'sub' => $none ? __('dash.m_ct_none') : __('dash.m_ct_'.$dir, ['n' => $short(abs($dl))]),
+                                    'aria' => $none ? __('dash.m_ct_aria_none', ['n' => $long($figures['leads'])]) : __('dash.m_ct_aria_'.$dir, ['n' => $long($figures['leads']), 'd' => $long(abs($dl))])];
+                            })(),
+                        };
+                    }
+                @endphp
+                <div class="{{ $card }}">
+                    @if ($sc['locked'])
+                        <div class="{{ $stat }}">
+                            <span class="{{ $statHead }}">
+                                <span class="{{ $statLab }}">{{ $face['label'] }}</span>
+                                <span class="{{ $statIc }} bg-surface-hover text-text-muted" aria-hidden="true"><x-bs-admin::icon name="ri-lock" class="size-[calc(1.125rem+var(--user-text-boost))]" /></span>
+                            </span>
+                            <span class="{{ $statSub }}">{{ __($stats['upsell'] ? $face['lock'] : 'dash.st_lock_off') }}</span>
+                            @if ($stats['upsell'] && $help['mailto'] !== '')
+                                <x-bs-admin::plan-lock size="md" :href="$help['mailto']" :label="__('dash.st_upgrade')" class="shrink-0" />
+                            @endif
+                        </div>
+                    @elseif ($fig === null)
+                        <div class="flex flex-col">
+                            <span class="{{ $statLab }} px-4 pt-4">{{ $face['label'] }}</span>
+                            @include('admin::livewire.dashboard.card-error', ['card' => $k, 'label' => $face['label'], 'message' => __('dash.st_error'), 'pad' => 'px-4 pb-4 pt-0.5', 'figure' => true])
+                        </div>
+                    @else
+                        <a id="tq-m-{{ $k }}" href="{{ $face['url'] }}" wire:navigate class="{{ $stat }} transition-colors hover:bg-surface-hover" aria-label="{{ $fig['aria'] }}">
+                            <span class="{{ $statHead }}">
+                                <span class="{{ $statLab }}">{{ $face['label'] }}</span>
+                                <span class="{{ $statIc }} {{ $tones[''] }}" aria-hidden="true"><x-bs-admin::icon :name="$face['icon']" class="size-[calc(1.125rem+var(--user-text-boost))]" /></span>
+                            </span>
+                            <span class="{{ $statVal }}" aria-hidden="true">{{ $fig['val'] }}</span>
+                            <span class="{{ $statSub }}" aria-hidden="true">{{ $fig['sub'] }}</span>
+                        </a>
+                    @endif
+                </div>
+            @endforeach
+            @if ($storage !== null)
+            @php
+                $stRead = $storage['read'];
+                $st = $stRead !== null && $stRead['ok'] ? $stRead['data'] : null;
+            @endphp
             <div class="{{ $card }}">
                 @if ($storage['locked'])
                     <div class="{{ $stat }}">
@@ -236,7 +383,7 @@
                 @elseif ($st === null)
                     <div class="flex flex-col">
                         <span class="{{ $statLab }} px-4 pt-4">{{ __('dash.st_label') }}</span>
-                        @include('admin::livewire.dashboard.card-error', ['card' => 'storage', 'label' => __('dash.st_label'), 'message' => __('dash.st_error'), 'pad' => 'px-4 pb-4 pt-0.5'])
+                        @include('admin::livewire.dashboard.card-error', ['card' => 'storage', 'label' => __('dash.st_label'), 'message' => __('dash.st_error'), 'pad' => 'px-4 pb-4 pt-0.5', 'figure' => true])
                     </div>
                 @else
                     @php
@@ -269,11 +416,20 @@
                     @endif
                 @endif
             </div>
+            @endif
         </div>
     @endif
 
+    {{-- Lượt xem website, with Làm nhanh and Cần giúp? beside it from 900px, below it before (board 02's tq-mid);
+         the whole width when neither is there. --}}
+    @php $beside = $quick !== [] || $helpCard; @endphp
+    @if ($views !== null)
+    <div @class(['grid grid-cols-1 gap-4', '@min-[56.25rem]/tq:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' => $beside])>
+        @include('admin::livewire.dashboard.views-chart')
+    @endif
     {{-- Làm nhanh · Cần giúp? --}}
-    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] items-start gap-4">
+    @if ($beside)
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] {{ $views !== null ? 'content-start' : 'items-start' }} gap-4">
         @if ($quick !== [])
             <section class="{{ $card }}" aria-labelledby="tq-h-quick" data-guide="dash-quick">
                 <div class="{{ $ch }}"><h2 id="tq-h-quick" class="{{ $h2 }}">{{ __('dash.quick_title') }}</h2></div>
@@ -286,30 +442,34 @@
                 </div>
             </section>
         @endif
-        <section class="{{ $card }}" aria-labelledby="tq-h-help" data-guide="dash-help">
+        @if ($helpCard)
+        <section class="{{ $card }}" aria-labelledby="tq-h-help" @if ($helpSet) data-guide="dash-help" @endif>
             <div class="{{ $ch }}"><h2 id="tq-h-help" class="{{ $h2 }}">{{ __('dash.help_title') }}</h2></div>
             <div class="flex min-w-0 flex-col gap-2 p-4">
-                <p class="{{ $ts }}">{{ __('dash.help_text') }}</p>
-                @foreach ([['tel', 'phone', 'ri-phone', 'dash.help_call', false], ['zaloHref', 'zalo', 'ri-chat-3', 'dash.help_zalo', true], ['mailto', 'email', 'ri-mail', 'dash.help_mail', false]] as [$href, $value, $icon, $label, $blank])
-                    @if ($help[$href] !== '')
-                        <a href="{{ $help[$href] }}" @if ($blank) target="_blank" rel="noopener" @endif
-                           class="flex min-h-hit min-w-0 items-center gap-2.5 rounded-md border border-border px-3 py-2 text-text transition-colors hover:bg-surface-hover hover:text-text-strong">
-                            <x-bs-admin::icon :name="$icon" class="size-[calc(1.0625rem+var(--user-text-boost))] shrink-0 text-primary-text" />
-                            <span class="min-w-0 flex-auto">{{ __($label) }}</span>
-                            <strong class="text-right font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $help[$value] }}</strong>
-                        </a>
-                    @endif
-                @endforeach
+                @if ($helpSet)
+                    <p class="{{ $ts }}">{{ __('dash.help_text') }}</p>
+                    <x-bs-admin::support-rows :help="$help" />
+                @endif
                 @if ($start !== null && $startHidden)
                     <button type="button" wire:click="showStart" wire:loading.attr="disabled" wire:target="showStart"
                             class="min-h-hit self-start px-1 text-body font-semibold text-primary-text underline underline-offset-2">{{ __('dash.start_show') }}</button>
                 @endif
+                @if ($ggAway)
+                    <button type="button" id="tq-gg-show" wire:click="showGoogleSteps" wire:loading.attr="disabled" wire:target="showGoogleSteps"
+                            class="min-h-hit self-start px-1 text-body font-semibold text-primary-text underline underline-offset-2">{{ __('admin.gsteps.show') }}</button>
+                @endif
             </div>
         </section>
+        @endif
     </div>
+    @endif
+    @if ($views !== null)
+    </div>
+    @endif
 
-    {{-- Duyệt bài · Bài của tôi · Nội dung gần đây --}}
-    @if ($review !== null || $mine !== null || $recent !== null)
+    {{-- Duyệt bài · Bài của tôi · Nội dung gần đây · Hoạt động gần đây (no card while the log holds nothing) --}}
+    @php $activityShow = $activity !== null && $activity['data'] !== []; @endphp
+    @if ($review !== null || $mine !== null || $recent !== null || $activityShow)
         <div class="grid grid-cols-1 items-start gap-4 @min-[45rem]/tq:grid-cols-2">
             @if ($review !== null)
                 <section class="{{ $card }}" aria-labelledby="tq-h-rev" data-guide="dash-review" x-data="{ tab: 'queue', keys: ['queue', 'mine', 'sched'], go(d) { const i = (this.keys.indexOf(this.tab) + d + this.keys.length) % this.keys.length; this.tab = this.keys[i]; this.$nextTick(() => document.getElementById('tq-tab-' + this.tab)?.focus()) }, to(i) { this.tab = this.keys[i]; this.$nextTick(() => document.getElementById('tq-tab-' + this.tab)?.focus()) } }">
@@ -449,7 +609,11 @@
                                     <div class="flex min-w-0 flex-col gap-1">
                                         <div class="{{ $tt }}">{{ $row['title'] }}</div>
                                         <div class="{{ $lm }}">
-                                            <x-bs-admin::status-pill :status="$row['status']">{{ __('entries.status_'.$row['status']) }}</x-bs-admin::status-pill>
+                                            <x-bs-admin::status-pill :status="$row['instead'] === [] ? 'draft' : $row['status']">{{ match (true) {
+                                                $row['instead'] === [] => __('entries.status_not_public'),
+                                                $row['instead'] !== null => __('entries.status_published_langs', ['names' => implode(', ', array_map(\App\Modules\Admin\Support\LangName::short(...), $row['instead']))]),
+                                                default => __('entries.status_'.$row['status']),
+                                            } }}</x-bs-admin::status-pill>
                                             <span>{{ $meta([$row['section'], $row['author'], $stamp($row['updated_at'])]) }}</span>
                                         </div>
                                     </div>
@@ -470,8 +634,33 @@
                     @endif
                 </section>
             @endif
+
+            @if ($activityShow)
+                <section class="{{ $card }}" aria-labelledby="tq-h-act">
+                    <div class="{{ $ch }}"><h2 id="tq-h-act" tabindex="-1" class="{{ $h2 }}">{{ __('dash.act_title') }}</h2></div>
+                    @if (! $activity['ok'])
+                        @include('admin::livewire.dashboard.card-error', ['card' => 'activity', 'label' => __('dash.act_title')])
+                    @else
+                        <ol class="flex list-none flex-col p-4">
+                            @foreach ($activity['data'] as $row)
+                                {{-- the line runs from under one disc to the next; the last row has none --}}
+                                <li class="relative grid grid-cols-[1.75rem_minmax(0,1fr)] gap-2.5 pb-3.5 before:absolute before:bottom-0.5 before:left-[0.8125rem] before:top-7 before:border-l before:border-border before:content-[''] last:pb-0 last:before:hidden">
+                                    <x-bs-admin::avatar :name="$row['by']" quiet aria-hidden="true" />
+                                    <div class="min-w-0">
+                                        <div class="text-body leading-normal text-text [overflow-wrap:anywhere]"><b class="font-semibold text-text-strong">{{ $row['lead'] }}</b>{{ $row['what'] }}</div>
+                                        <div class="{{ $ts }}">{{ $stamp($row['at']) }}</div>
+                                    </div>
+                                </li>
+                            @endforeach
+                        </ol>
+                        <div class="{{ $foot }}">
+                            <a href="{{ route('admin.activity.index') }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.act_all') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" /></a>
+                        </div>
+                    @endif
+                </section>
+            @endif
         </div>
     @endif
 
-    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" :tone="$toastTone" dismiss="closeToast" :undo="$toastUndo ? 'showStart' : null" />
+    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" :tone="$toastTone" dismiss="closeToast" :undo="$toastUndo && $toastUndoAction !== '' ? $toastUndoAction : null" />
 </div>

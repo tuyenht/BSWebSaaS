@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Support\SiteTurns;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -15,9 +16,9 @@ use Throwable;
 /**
  * Re-count every category's items (CategoryItemCounts: the live posts and products whose main
  * category it is) and correct `taxonomies.items_count` where it drifted. Scheduled nightly, so a
- * write path that missed the counter heals within a day, and the warning it logs per drift (site,
- * category, old → new) shows which path that was. Run once after the deploy that adds the counter,
- * to fill the existing rows.
+ * write path that missed the counter heals at the site's next turn (within a day while a pass fits
+ * in one run), and the warning it logs per drift (site, category, old → new) shows which path that
+ * was. Run once after the deploy that adds the counter, to fill the existing rows.
  *
  * Site by site, inside each site's tenant context (RLS and the site scope pick the site's own
  * rows), like cms:fill-ulids, walking each site's categories by id in chunks:
@@ -33,11 +34,15 @@ use Throwable;
  *   second run reports 0.
  * - A site that fails is logged (Log::error) and skipped; the other sites are still reconciled,
  *   and the command then exits non-zero so the scheduler's failure hooks see it.
+ * - With --minutes the run stops on time and the next one goes on with the sites that were left
+ *   (SiteTurns), so a pass that does not fit in one run still reaches every site.
  */
 final class ReconcileCategoryCounts extends Command
 {
     #[\Override]
-    protected $signature = 'cms:reconcile-category-counts {--chunk=500 : Categories counted per step}';
+    protected $signature = 'cms:reconcile-category-counts
+        {--chunk=500 : Categories counted per step}
+        {--minutes= : Stop after this many minutes and go on from there the next run; default no limit}';
 
     #[\Override]
     protected $description = 'Re-count the posts and products of every category and correct the stored totals (safe to re-run)';
@@ -45,12 +50,19 @@ final class ReconcileCategoryCounts extends Command
     public function handle(Tenancy $tenancy, CategoryItemCounts $counts): int
     {
         $chunk = max(1, Cast::int($this->option('chunk'), 500));
+        $minutes = SiteTurns::minutes($this->option('minutes'));
+        if ($minutes === false) {
+            $this->error('--minutes must be a whole number of minutes, 1 or more.');
+
+            return self::INVALID;
+        }
+        $turns = new SiteTurns($tenancy, 'cms:reconcile-category-counts', $minutes);
         $sites = 0;
         $checked = 0;
         $corrected = 0;
         $failed = 0;
 
-        foreach ($tenancy->siteIds() as $siteId) {
+        foreach ($turns->walk() as $siteId) {
             $sites++;
             $after = 0;
 
@@ -69,7 +81,7 @@ final class ReconcileCategoryCounts extends Command
             }
         }
 
-        $this->info("Checked {$checked} categor(ies) on {$sites} site(s); corrected {$corrected}.");
+        $this->info("Checked {$checked} categor(ies) on {$sites} site(s); corrected {$corrected}.".$turns->note());
         if ($failed > 0) {
             $this->error("Failed on {$failed} site(s); see the log.");
 

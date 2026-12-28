@@ -117,6 +117,24 @@ it('starts from what the site shows, and opening the page writes nothing', funct
     });
 });
 
+it('shows neutral examples marked «Ví dụ:», never one customer\'s details', function (): void {
+    gsBrand();
+    $admin = gsAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $html = Livewire::actingAs($admin)->test(GeneralSettings::class)->html();
+
+        expect($html)->toContain('placeholder="Ví dụ: CÔNG TY TNHH ABC"')
+            ->toContain('placeholder="Ví dụ: 0312345678"')
+            ->toContain('placeholder="Ví dụ: Sở Tài chính TP. Hồ Chí Minh"')
+            // the placeholder stays short; why the issuer changed goes on the line under the field
+            ->toContain('Đăng ký doanh nghiệp do Sở Tài chính cấp từ 01/03/2025 (trước đó là Sở Kế hoạch và Đầu tư) — ghi đúng như trên giấy phép.')
+            ->not->toContain('placeholder="Ví dụ: Sở Kế hoạch')
+            ->not->toContain('AN VINH')
+            ->not->toContain('An Vinh');
+    });
+});
+
 it('saves and loads back each group of fields', function (array $set, array $profile, array $vi): void {
     $admin = gsAdmin();
 
@@ -262,8 +280,8 @@ it('shows the design’s message on the field when it is left', function (string
         expect(SiteProfile::query()->count())->toBe(0);
     });
 })->with([
-    'name required' => ['i18n.vi.name', '', 'Nhập tên khách sẽ thấy, ví dụ “Cơ Khí An Vinh”.'],
-    'legal name required' => ['form.legalName', '', 'Nhập đúng tên trên giấy phép kinh doanh, ví dụ “CÔNG TY TNHH CƠ KHÍ CHÍNH XÁC AN VINH”.'],
+    'name required' => ['i18n.vi.name', '', 'Nhập tên khách sẽ thấy, ví dụ “Công ty ABC”.'],
+    'legal name required' => ['form.legalName', '', 'Nhập đúng tên trên giấy phép kinh doanh, ví dụ “CÔNG TY TNHH ABC”.'],
     'tax code' => ['form.taxCode', '03123', 'Mã số thuế gồm 10 số, chi nhánh thêm “-001”. Ví dụ 0312345678.'],
     'date shape' => ['form.licenseDate', '2019-03-14', 'Ghi ngày theo ngày/tháng/năm, ví dụ 14/03/2019.'],
     'no such day' => ['form.licenseDate', '31/02/2019', 'Ghi ngày theo ngày/tháng/năm, ví dụ 14/03/2019.'],

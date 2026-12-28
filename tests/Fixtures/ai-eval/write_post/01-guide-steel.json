@@ -1,0 +1,26 @@
+{
+    "topic": "Cách chọn thép cho chi tiết máy chịu mài mòn",
+    "kind": "guide",
+    "language": "vi",
+    "length": "med",
+    "keyword": "chọn thép chịu mài mòn",
+    "further_keywords": [
+        "thép làm trục",
+        "độ cứng của thép"
+    ],
+    "brand": "Cơ khí Ví Dụ A",
+    "about": [
+        "Xưởng gia công chi tiết máy theo bản vẽ"
+    ],
+    "notes": "Xưởng nhận gia công từ 1 chi tiết mẫu. Thép thường dùng: C45, SCM440, SKD11. SKD11 sau nhiệt luyện đạt 58-60 HRC. Báo giá trong 24 giờ làm việc.",
+    "links": [
+        {
+            "title": "Hướng dẫn đọc ký hiệu thép",
+            "url": "https://example.com/ky-hieu-thep"
+        },
+        {
+            "title": "Bảng độ cứng tham khảo",
+            "url": "https://example.org/bang-do-cung"
+        }
+    ]
+}

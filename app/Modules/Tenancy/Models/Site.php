@@ -21,7 +21,7 @@ use Illuminate\Support\Carbon;
  * @property string $code the permanent code, first folder of the site's media keys (issued by the database on insert)
  * @property int $tenant_id
  * @property string $name
- * @property string $status provisioning · active · suspended (by staff) · archived · paused (a free trial left idle, reopened by its owner or an admin signing in)
+ * @property string $status provisioning · active · suspended (by staff) · archived · paused (a free trial left idle, reopened by its owner or an admin signing in, or by platform staff)
  * @property Carbon|null $last_admin_seen_at when a member last opened its admin (at most one write a day, Tenancy\Support\AdminVisits)
  * @property int|null $site_type_id
  * @property int|null $plan_id a copy of its customer's plan (tenants.plan_id), kept by ChangeCustomerPlan and ProvisionSite, or the plan the website pays for itself (SetSitePlan); never mass assigned (RefusesMassAssignedPlan); Entitlement reads a website's features from it (NULL: its customer's)

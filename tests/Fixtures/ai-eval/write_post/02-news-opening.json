@@ -1,0 +1,14 @@
+{
+    "topic": "Khai trương cửa hàng nội thất thứ ba tại Đà Nẵng",
+    "kind": "news",
+    "language": "vi",
+    "length": "short",
+    "brand": "Nội thất Ví Dụ B",
+    "notes": "Khai trương ngày 15/03/2026. Cửa hàng rộng 420 m². Giảm 10% cho đơn đặt trong tuần đầu. Giờ mở cửa 8h00 đến 21h00.",
+    "links": [
+        {
+            "title": "Thông báo khai trương",
+            "url": "https://example.com/khai-truong"
+        }
+    ]
+}

@@ -170,6 +170,19 @@ it('clears spam only once both sent and marked over 30 days ago, never in the Tr
     }
 });
 
+it('clears a held lead with the spam, 30 days after it came in or was last held again', function (): void {
+    $held = ['status' => 'spam', 'is_spam' => true, 'is_held' => true];
+    $gone = polLead(1, 'Bị giữ 31 ngày', '-31 days', $held);
+    $young = polLead(1, 'Bị giữ 29 ngày', '-29 days', $held);
+    $heldAgain = polLead(1, 'Vừa hoàn tác', '-31 days', $held, '-1 hour');
+
+    $this->artisan('leads:purge-old')->expectsOutputToContain('and 1 spam')->assertSuccessful();
+
+    expect(polLeft($gone)['lead'])->toBeFalse()
+        ->and(polLeft($young)['lead'])->toBeTrue()
+        ->and(polLeft($heldAgain)['lead'])->toBeTrue();
+});
+
 it('leaves leads in the Trash to the Trash, however old', function (): void {
     $trashed = polLead(1, 'Khách trong Thùng rác', '-30 months');
     DB::connection('pgsql_admin')->table('form_submissions')->where('id', $trashed->id)->update(['deleted_at' => now()->subDays(2)->utc()->toDateTimeString().'+00']);

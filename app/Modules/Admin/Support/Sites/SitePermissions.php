@@ -30,13 +30,19 @@ final readonly class SitePermissions
         return $this->platform->isSuperAdmin($user) || $this->platform->can($user, 'platform.sites.manage');
     }
 
+    /** Why the controls that change a website are locked for this member (the board's manageWhy), or null when they are not. */
+    public function manageLock(User $user): ?string
+    {
+        return $this->canManage($user) ? null : Cast::string(__('admin.psites.wz_locked_why', ['role' => $this->customers->groupName($user)]));
+    }
+
     public function canOpenCustomers(User $user): bool
     {
         return $this->platform->isSuperAdmin($user) || $this->platform->can($user, 'platform.tenants.view');
     }
 
     /**
-     * Signing in as one of a website's members («Đăng nhập dưới tên khách hàng»): the same check as
+     * Signing in as one of a website's members («Đăng nhập hỗ trợ»): the same check as
      * the link itself (SupportSignIn::assertStaff).
      */
     public function canImpersonate(mixed $user): bool

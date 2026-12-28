@@ -36,8 +36,8 @@ use Throwable;
  * the other websites go on, and the command then fails. Scheduled daily.
  *
  * Sites are never deleted for good on this platform (soft delete only, and no code removes one), so
- * there is no removed website whose whole prefix would need deleting; a future site-removal job
- * must take `leads/{site ulid}/` with it.
+ * there is no removed website whose whole prefix would need deleting; a future removal empties
+ * `leads/{site ulid}/` before the rows go (LeadFileStorage), as this walk no longer reaches it after.
  */
 final class ReconcileLeadFiles extends Command
 {

@@ -75,7 +75,7 @@ function assertChildBar(mixed $component): void
     $component->assertSeeHtml('class="ped-h1 m-0"')
         ->assertSeeHtml('ped-help')
         ->assertSeeHtml('class="list-mi ped-child-mi"')
-        ->assertSeeHtml('class="ped-fs"')
+        ->assertSeeHtml('class="ped-fs fs-box"')
         ->assertSee('Cỡ chữ')
         ->assertSeeHtml('role="menuitemradio"')
         ->assertSeeHtml('<span class="bs-save-state-l" x-text="text()"></span><span class="bs-save-state-s" aria-hidden="true" x-text="short()"></span>')
@@ -462,7 +462,7 @@ describe('products', function (): void {
                 ->assertSet('screen', 'trash')
                 ->assertSee('Sản phẩm này đang ở Thùng rác')
                 ->assertSee('Đã chuyển “Đồ gá hàn” vào Thùng rác.')
-                ->assertSeeHtml('wire:click="undoLast"');
+                ->assertSeeHtml('wire:click="undoLast(');
 
             expect(Product::query()->whereKey($product->id)->exists())->toBeFalse()
                 ->and(Product::onlyTrashed()->whereKey($product->id)->exists())->toBeTrue();

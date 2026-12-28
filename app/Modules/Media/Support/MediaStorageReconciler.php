@@ -24,7 +24,7 @@ final readonly class MediaStorageReconciler implements CounterReconciler
         return [MediaStorage::BYTES, MediaStorage::TRASH];
     }
 
-    public function count(int $chunk): array
+    public function count(int $chunk, int $subject = 0): array
     {
         $site = $this->current->id();
         $chunk = max(1, $chunk);
@@ -47,7 +47,7 @@ final readonly class MediaStorageReconciler implements CounterReconciler
         return [MediaStorage::BYTES => $bytes, MediaStorage::TRASH => $trash];
     }
 
-    public function recount(): array
+    public function recount(int $subject = 0): array
     {
         return [
             'SELECT coalesce(sum(size), 0) AS m0, coalesce(sum(size) FILTER (WHERE deleted_at IS NOT NULL), 0) AS m1 FROM media WHERE site_id = ?',

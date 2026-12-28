@@ -97,9 +97,7 @@ it('kicks other sessions after a real password reset completes', function (): vo
     $staleHash = $user->getAuthPassword();
 
     $token = Password::broker()->createToken($user);
-    Livewire::test(ResetPassword::class)
-        ->set('token', $token)
-        ->set('email', $user->email)
+    Livewire::withQueryParams(['token' => $token, 'email' => $user->email])->test(ResetPassword::class)
         ->set('password', 'fresh-reset-password-99')
         ->set('password_confirmation', 'fresh-reset-password-99')
         ->call('resetPassword')

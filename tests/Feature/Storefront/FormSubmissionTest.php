@@ -125,11 +125,11 @@ it('404s when the form key does not resolve in this site', function (): void {
         ->assertNotFound();
 });
 
-it('throttles repeated submissions from the same IP', function (): void {
+it('throttles repeated failed submissions from the same IP', function (): void {
     $payload = ['name' => 'Khách', 'email' => 'a@example.test', 'message' => 'Xin chào'];
 
     for ($i = 0; $i < 5; $i++) {
-        submitContact($payload)->assertSessionHasNoErrors();
+        submitContact([...$payload, 'company_website' => 'https://bot.example'])->assertSessionHasNoErrors();
     }
 
     submitContact($payload)->assertSessionHasErrors('form');

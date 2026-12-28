@@ -6,8 +6,12 @@
     the code of what was not found.
 --}}
 @component($layout, ['title' => $page['title'], 'errorFrame' => true])
-    <div class="te-body te-in">
-        @include('admin::errors.partials.view', ['page' => $page])
-    </div>
+    @if ($page['card'] !== null)
+        @include('admin::errors.partials.paused', ['page' => $page])
+    @else
+        <div class="te-body te-in">
+            @include('admin::errors.partials.view', ['page' => $page])
+        </div>
+    @endif
     <div class="sr-only" aria-live="polite" data-te-live></div>
 @endcomponent

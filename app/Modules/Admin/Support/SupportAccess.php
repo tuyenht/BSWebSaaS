@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Shared\Contracts\SupportStaffRule;
 use App\Modules\Shared\Support\EdgeCachePause;
 use Illuminate\Auth\Access\AuthorizationException;
 
@@ -14,9 +15,10 @@ use Illuminate\Auth\Access\AuthorizationException;
  * The website owner's switch "allow support staff to sign in as a member" (design.md v2.34), on by
  * default. Read and written in the current site's context. Only the website's owner (or a platform
  * operator, SiteOwner) may flip it — not every holder of settings.manage — and staff signed in for
- * support never can: they would be switching their own access back on.
+ * support never can: they would be switching their own access back on. The calls of an application a staff
+ * member connected to the website keep to it too (Shared\Contracts\SupportStaffRule).
  */
-final readonly class SupportAccess
+final readonly class SupportAccess implements SupportStaffRule
 {
     public const string GROUP = 'support_access';
 
@@ -27,6 +29,7 @@ final readonly class SupportAccess
         private SupportSession $support,
     ) {}
 
+    #[\Override]
     public function allowed(): bool
     {
         return self::enabledIn($this->settings->get(self::GROUP, self::KEY));

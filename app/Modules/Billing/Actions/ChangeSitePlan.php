@@ -9,6 +9,7 @@ use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CustomPlan;
+use App\Modules\Billing\Support\CustomPlanOffer;
 use App\Modules\Billing\Support\OpenedCheckout;
 use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Billing\Support\Proration;
@@ -61,7 +62,10 @@ use stdClass;
  * Refused: a website whose plan is not active in a paid period (plan_not_running), its last day under way
  * (period_ending: the time to pay would be over before the order opens), a change that costs no more, or
  * an add-on that drops or lowers a feature (not_an_upgrade: a smaller plan waits for the next period), an add-on that adds
- * nothing (nothing_added), an open checkout of the subscription (open_exists; one expired, by its status or
+ * nothing, or a dearer move from a ready plan to a custom one that holds no more of anything than that plan's
+ * composition (nothing_added: the same features, of a plan no longer sold, or fewer can come dearer than the
+ * plan; its AI is not compared, and a plan with no composition stored holds nothing here), features added
+ * that do not work together or are taken more often than adds anything (QuoteRefused, CustomPlanOffer::assertFits()), an open checkout of the subscription (open_exists; one expired, by its status or
  * its expiry time, is cancelled as replaced, and so is a renewal order, open or not: the next renewal pass
  * opens it again), the next period paid already (renewal_paid), and the running plan or its set in force
  * changing between the first read and its lock (plan_changed).
@@ -111,7 +115,14 @@ final readonly class ChangeSitePlan
     {
         return $this->checkouts->change($actor, $siteUlid, function (array $site) use ($actor, $features, $locale): array {
             $running = self::running($site['id']);
-            $quote = fn (): Quote => $this->plans->composition($features, $running['commitment'], $running['cycle'], $locale);
+            $holds = $running['set'] === null ? [] : self::setFeatures($running['set']);
+            // asked again under the locks, with the price
+            $quote = function () use ($features, $holds, $running, $locale): Quote {
+                $quote = $this->plans->composition($features, $running['commitment'], $running['cycle'], $locale);
+                CustomPlanOffer::read($locale)->assertFits($features, $holds);
+
+                return $quote;
+            };
             $first = $quote();
             $custom = CustomPlan::item();
             if (OpenCheckout::exactPlan($first) === null && $custom === null) {
@@ -134,9 +145,8 @@ final readonly class ChangeSitePlan
             $locked = [];
             $heldToday = null;
             if ($running['set'] !== null && OpenCheckout::exactPlan($first) === null) {
-                $held = self::setFeatures($running['set']);
-                $quoteHeld = fn (): Quote => $this->plans->sold($held, $running['commitment'], $running['cycle'], $locale);
-                array_push($codes, ...array_keys($held));
+                $quoteHeld = fn (): Quote => $this->plans->sold($holds, $running['commitment'], $running['cycle'], $locale);
+                array_push($codes, ...array_keys($holds));
                 $heldAs = $quoteHeld()->composition['priced_as'] ?? null;
                 if (is_string($heldAs)) {
                     $codes[] = $heldAs;
@@ -271,6 +281,9 @@ final readonly class ChangeSitePlan
             if ($newNet <= $held['net'] || ($targetId === $running['item'] && ! $custom)) {
                 throw new CheckoutRefused(CheckoutRefused::NOT_AN_UPGRADE);
             }
+            if ($custom && $purpose === 'upgrade' && ! self::holdsMore($quote, $running['item'])) {
+                throw new CheckoutRefused(CheckoutRefused::NOTHING_ADDED);
+            }
             $taxes = $held['taxes'];
             foreach ($custom ? $staged : $quote->lines as $line) {
                 $taxes[$line->line->taxCode->value.':'.$line->line->vatRateBp] = [$line->line->taxCode, $line->line->vatRateBp];
@@ -334,6 +347,19 @@ final readonly class ChangeSitePlan
             return ['purpose' => $purpose, 'subscription' => $subscriptionId, 'cycle' => $running['cycle'], 'replaced' => $replaced, 'set' => $set,
                 'bill' => $bill, 'expires_at' => Cast::string($period->expires_at)];
         };
+    }
+
+    /** Whether the custom plan $quote holds a feature, or more of one, that the composition of the ready plan $planItemId does not. */
+    private static function holdsMore(Quote $quote, int $planItemId): bool
+    {
+        $plan = DB::table('billing_plan_items')->where('plan_item_id', $planItemId)->pluck('qty', 'feature_item_id');
+        foreach ($quote->lines as $line) {
+            if ($line->line->quantity > Cast::int($plan[$line->itemId] ?? 0)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

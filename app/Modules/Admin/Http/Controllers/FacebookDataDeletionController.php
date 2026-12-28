@@ -11,6 +11,7 @@ use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -102,7 +103,7 @@ final readonly class FacebookDataDeletionController
         return response()->view('admin::errors.page', [
             'page' => AdminErrorPages::facebookDataDeletedPage($code),
             'chrome' => [],
-            'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
+            'brandTokens' => AdminBrandColor::cssVariables(app(PlatformBrand::class)->color()),
         ], 200, ['Cache-Control' => 'no-store, private']);
     }
 

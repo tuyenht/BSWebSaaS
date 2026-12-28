@@ -497,7 +497,7 @@ it('links to the shared blocks only for someone who may build them on a plan tha
         $test = Livewire::actingAs($user->fresh())->test(MenusIndex::class);
         $linked
             ? $test->assertViewHas('blocks', fn (?string $url): bool => $url !== null && str_contains($url, '/admin/blocks?') && str_contains($url, 'region=menu') && str_contains($url, 'return=menus'))
-            : $test->assertViewHas('blocks', null);
+            : $test->assertViewHas('blocks', fn (mixed $value): bool => $value === null);
     });
 })->with([
     'block builder on a plan with blocks' => [true, true, true],

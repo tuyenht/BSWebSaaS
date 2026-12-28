@@ -13,6 +13,7 @@ use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 
@@ -43,7 +44,7 @@ function lfsForm(int $max = 2, string $kind = 'cad', bool $required = false, str
             ['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => true, 'sort_order' => 1],
             ['key' => 'phone', 'type' => 'tel', 'label' => ['vi' => 'Điện thoại'], 'is_required' => true, 'sort_order' => 2],
             ['key' => 'drawing', 'type' => 'file', 'label' => ['vi' => 'Bản vẽ kèm theo'], 'is_required' => $required, 'sort_order' => 3,
-                'options' => ['accept' => $kind], 'validation' => ['max_files' => $max]],
+                'options' => ['accept' => $kind], 'validation' => ['max_files' => $max, ...($kind === 'cv' ? ['keep_months' => 3] : [])]],
         ]);
 
         return $form;
@@ -254,4 +255,41 @@ it('tells the visitor on the thank-you card how many files did not come through'
         ->get('http://a.test/bao-gia')->getContent();
 
     expect($html)->toContain('2 tệp chưa nhận được');
+});
+
+it('weighs a lead on the website\'s ceiling by the files it may keep: twenty sent to a field taking one add two', function (): void {
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 60]);
+    lfsForm(max: 1);
+
+    lfsSend(array_map(fn (int $i): UploadedFile => lfsStep('p'.$i.'.step'), range(1, 20)))->assertSessionHas('form_success');
+
+    expect(RateLimiter::attempts('lead-site:1'))->toBe(2)
+        ->and(collect(lfsRows())->where('status', 'stored'))->toHaveCount(1);
+});
+
+it('counts only the files actually kept: a refused one adds nothing to the website\'s ceiling', function (): void {
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 60]);
+    lfsForm(max: 2);
+
+    lfsSend([lfsStep(), lfsPdf('x.exe')])->assertSessionHas('form_success');
+
+    expect(RateLimiter::attempts('lead-site:1'))->toBe(2)
+        ->and(collect(lfsRows())->pluck('status')->all())->toBe(['stored', 'rejected']);
+});
+
+it('counts each file toward the website\'s hourly ceiling; a lead past it keeps no file and says how many did not come', function (): void {
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 3]);
+    lfsForm(max: 2);
+
+    lfsSend([lfsStep('a.step'), lfsStep('b.step')])->assertSessionHas('form_success'); // the lead and its two files: 3
+    expect(RateLimiter::attempts('lead-site:1'))->toBe(3)
+        ->and(lfsRows())->toHaveCount(2);
+
+    lfsSend([lfsStep('c.step')])->assertSessionHas('form_success')->assertSessionHas('form_files_missed', 1);
+
+    $held = app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->orderByDesc('id')->first());
+    expect($held->status)->toBe('spam')
+        ->and($held->is_spam)->toBeTrue()
+        ->and($held->is_held)->toBeTrue()
+        ->and(lfsRows())->toHaveCount(2);
 });

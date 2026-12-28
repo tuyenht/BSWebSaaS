@@ -14,6 +14,7 @@
 # one needs review).
 # Every changed path must belong to a known class (scripts/deploy/README.md); an unknown path, a server
 # file, a deleted migration, or an edited one whose exact bytes the release does not pin (MIG_EDIT_OK) stops.
+# Of the server files only config/octane.php can pass, pinned the same way (SERVER_OK).
 # Classes that need a human look (migrations, schedule,
 # dependencies, permissions, sanitizer, content packs, backup scripts) must be declared in the release file.
 # The first run records OLD, TARGET, the engine blob and the release sha256; a resume or rollback reads only
@@ -27,12 +28,15 @@ PROD_PREFIX=bsweb_prod_
 # a public page may stay at the Cloudflare edge until its site's next midnight (up to a day): every build that
 # served within this many days keeps its CSS/JS beside the new build (README "Kept build files"); a test profile may set it
 ASSET_KEEP_DAYS=2
+# how long a stop of Horizon waits for the jobs under way: above every job's own limit but that of an AI step (300 s),
+# which may be cut (the text is then marked as stopped by a fault). No job under way: it ends within a few seconds.
+HORIZON_GRACE=100
 load_profile() {
     if [ -z "${DEPLOY_PROFILE:-}" ]; then
         PROD=$PROD_PATH PREFIX=$PROD_PREFIX COMPOSE_PROJECT=bsweb-prod
         BK=/opt/bswebsaas/db-backups SECRETS=/opt/bswebsaas/secrets/db-admin.env
         DEPLOY_RUNS=/opt/bswebsaas/dev/plans/reports/deploy-runs
-        REPO=tuyenht/BSWebSaaS IMAGE=bsweb/app:prod MIN_DISK_GB=5 LOCK_RETRY_SLEEP=20
+        REPO=tuyenht/BSWebSaaS IMAGE=bsweb/app:prod MIN_DISK_GB=5 LOCK_RETRY_SLEEP=20 QUIET_FROM=8 QUIET_TO=40
     else
         # a test profile: its own prefix, its own checkout, stub commands only
         # shellcheck disable=SC1090
@@ -47,33 +51,55 @@ load_profile() {
 }
 
 # ---------------------------------------------------------------- output, stops, traps
-MODE= CUR=- MIXED= LATE= RESUME= SCHEMA= MIGRATING= TICK= LOG= SELF= STATE= TS= SCHED_DOWN=
+MODE= CUR=- MIXED= LATE= RESUME= SCHEMA= MIGRATING= TICK= LOG= SELF= STATE= TS= SCHED_DOWN= HORIZON_DOWN= PGB_BUSY=
 die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the full stop once
     if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then printf '!!!!! %s\n' "$*" >&2; exit 1; fi
     trap '' INT TERM HUP; trap - ERR
     tick_stop
     printf '\n!!!!! DỪNG (bước %s): %s\n' "$CUR" "$*" >&2
-    sched_up   # the reload stopped the scheduler: start it again, so a resume finds every container running
+    # a step stopped them: start them again, so a resume finds every container running (Horizon only after the restart
+    # of PgBouncer that schema_stop still has to do)
+    [ -n "$SCHEMA" ] || horizon_up
+    sched_up
     if [ "$MODE" = run ]; then
         printf '!!!!! Chưa làm các bước sau. Nhắn AI: "xem log %s"\n' "$LOG" >&2
         [ -z "$LATE" ] || printf '!!!!! Bản mới đã nằm trên đĩa từ bước 5 và lịch chạy nền đã dùng nó: chạy "rollback" NGAY (dòng tmux, thêm "rollback" ở cuối), rồi nhắn AI.\n' >&2
         [ -z "$MIXED" ] || printf '!!!!! Code trên đĩa đã đổi: website có thể đang lỗi trang hoặc lệch giao diện. Nhắn AI ngay; AI sẽ bảo chạy lại từ một bước hoặc "rollback".\n' >&2
         [ "$CUR" = - ] || printf '!!!!! Khi AI bảo chạy tiếp: chạy lại dòng tmux, thêm "%s" ở cuối (các bước trước đã xong).\n' "${RESUME:-$CUR}" >&2
         [ -z "$MIGRATING" ] || printf '!!!!! Dừng trong lúc migrate: đừng chạy lại ngay, lệnh migrate có thể vẫn chạy trong container. Nhắn AI trước.\n' >&2
-        if [ -n "$SCHEMA" ]; then set +e; schema_stop; fi
+        if [ -n "$SCHEMA" ]; then set +e; schema_stop; horizon_up; fi
     fi
     exit 1
 }
 sched_up() { # start the scheduler the reload stopped, once (die, or an exit that skips die); a failed start is
-    # said, never silent: nothing else would notice that scheduled work stopped until the next deploy
+    # said, never silent: nothing else would notice that scheduled work stopped until the next deploy. The stop comes
+    # first again: one cut off by Ctrl-C goes on inside Docker, and a start meanwhile would find the container still
+    # running and do nothing
     [ -n "$SCHED_DOWN" ] || return 0
     SCHED_DOWN=
+    docker stop "${PREFIX}scheduler" >/dev/null 2>&1 || true
     docker start "${PREFIX}scheduler" >/dev/null 2>&1 \
         || printf '!!!!! Lịch chạy nền (%sscheduler) đang dừng và chưa bật lại được: việc hẹn giờ không chạy. Nhắn AI ngay.\n' "$PREFIX" >&2 \
         || true   # never a failure of its own: inside the EXIT trap it would cut the log's last lines
 }
+horizon_up() { # the same for Horizon, after a restart of PgBouncer that was cut off is done over: that one goes on inside
+    # Docker too
+    [ -n "$HORIZON_DOWN" ] || return 0
+    HORIZON_DOWN=
+    if [ -n "$PGB_BUSY" ]; then
+        PGB_BUSY=
+        docker restart -t 2 "${PREFIX}pgbouncer" >/dev/null 2>&1 \
+            || printf '!!!!! KHÔNG khởi động lại được PgBouncer: chạy ngay docker restart %spgbouncer, rồi nhắn AI.\n' "$PREFIX" >&2 \
+            || true
+    fi
+    docker stop -t 10 "${PREFIX}horizon" >/dev/null 2>&1 || true
+    docker start "${PREFIX}horizon" >/dev/null 2>&1 \
+        || printf '!!!!! Việc nền (%shorizon) đang dừng và chưa bật lại được: thư và việc xếp hàng không chạy. Nhắn AI ngay.\n' "$PREFIX" >&2 \
+        || true
+}
 schema_stop() { # a stop while a flagged migration may have committed part of its change: drop the stale plans first
     local i c=
+    PGB_BUSY=   # restarted below
     if [ -n "$MIGRATING" ]; then
         printf '!!!!! Chờ container migrate dừng hẳn (tối đa 60 giây)...\n' >&2
         for i in $(seq 1 30); do [ -z "$(docker ps -q --filter "name=$COMPOSE_PROJECT-migrate-run")" ] && break; sleep 2; done
@@ -124,15 +150,40 @@ ops() { ( cd "$PROD" && docker compose --profile ops run --rm --no-deps migrate 
 pgb_drop() { # PgBouncer closes its server connections and the plans prepared on them (runbook Deploy 6).
     # -t 2: PgBouncer waits for its clients on SIGTERM and Octane workers never leave (10.3 s on prod, 04/11)
     echo "Khởi động lại PgBouncer: bỏ truy vấn đã chuẩn bị theo cấu trúc bảng cũ (khoảng 3 giây)"
+    PGB_BUSY=1
     docker restart -t 2 "${PREFIX}pgbouncer"
-    SCHEMA=
+    PGB_BUSY= SCHEMA=
+}
+horizon_down() { # stop Horizon, its workers ending the jobs they are in first
+    local s=$SECONDS
+    echo "Dừng việc nền (Horizon): chờ việc đang chạy xong, tối đa $HORIZON_GRACE giây"
+    HORIZON_DOWN=1
+    docker stop -t "$HORIZON_GRACE" "${PREFIX}horizon"
+    [ $((SECONDS - s)) -lt "$HORIZON_GRACE" ] || note "Có việc nền chạy quá $HORIZON_GRACE giây nên bị cắt giữa chừng: 10 phút nữa nhắn AI xem bảng failed_jobs"
+}
+horizon_start() { docker start "${PREFIX}horizon"; HORIZON_DOWN=; }
+horizon_again() { # horizon_again [pgb]: new Horizon workers. "pgb" restarts PgBouncer while Horizon is down: a job running
+    # then would lose its database half-way
+    horizon_down
+    if [ "${1:-}" = pgb ]; then pgb_drop; fi
+    horizon_start
+}
+quiet_second() { # The scheduler starts its commands in the first second of a minute, and most end within a few: a PgBouncer
+    # restart just then makes them fail, and one that runs once an hour or once a day has no next minute to make up for it.
+    # Asked BEFORE a flagged migration, never between it and its restart: the old code must not meet stale plans for longer.
+    # From second 40 the container's start, a 5 s lock wait and the restart of a short migration still end before the next
+    # minute; a longer one may meet it, and step 8 then shows what failed.
+    local s w=0
+    s=$((10#$(date +%S)))
+    if [ "$s" -lt "$QUIET_FROM" ]; then w=$((QUIET_FROM - s)); elif [ "$s" -gt "$QUIET_TO" ]; then w=$((60 + QUIET_FROM - s)); fi
+    [ "$w" = 0 ] || { echo "Chờ $w giây để lịch chạy nền của phút này xong rồi mới đổi bảng"; sleep "$w"; }
 }
 tick_start() { # a line a minute while migrate runs: a long CREATE INDEX CONCURRENTLY wait must not look like a hang
     ( exec 9>&-; trap - ERR INT TERM HUP; set +e; n=0   # 9 is the deploy lock: a sleeping child must not hold it
       while sleep 60 >/dev/null 2>&1; do
           n=$((n + 1))
           w=$(q "SELECT count(*) FILTER (WHERE wait_event_type = 'Lock')||' phiên chờ khóa, '||count(*) FILTER (WHERE state LIKE 'idle in transaction%')||' phiên idle in transaction' FROM pg_stat_activity" 2>&1 | tail -n 1)
-          printf '...  migrate vẫn đang chạy (%s phút; %s). Chỉ mục CONCURRENTLY đợi các giao dịch đang mở xong rồi tự đi tiếp: cứ để chạy. Quá 15 phút thì nhắn AI.\n' "$n" "$w"
+          printf '...  migrate vẫn đang chạy (%s phút; %s). Chỉ mục CONCURRENTLY đợi các giao dịch đang mở xong rồi tự đi tiếp: cứ để chạy. Quá 15 phút thì nhắn AI.%s\n' "$n" "$w" "${HORIZON_DOWN:+ Việc nền, kể cả thư có mã đăng nhập, chờ tới khi tệp này chạy xong.}"
       done ) &
     TICK=$!
 }
@@ -257,15 +308,31 @@ mig_edit_check() { # mig_edit_check <git dir> <status> <name>: 0 when MIG_EDIT_O
     have=${have%% *}
     [ "$have" = "$want" ] || { echo "MIG_EDIT_OK ghi sha256 $want, tệp ở ${TARGET:0:8} có sha256 $have"; return 1; }
 }
+# config/octane.php, read by every worker at its start: SERVER_OK[config/octane.php]="<sha256 of the file at TARGET> · <reason
+# a reload is enough>". No other file of the server class can pass: those need the container built or made again.
+server_ok() { # server_ok <git dir> <status> <path>: prints the reason and returns 0 when SERVER_OK pins the file's exact
+    # bytes at TARGET; else prints why not and returns 1. Called as an if condition, like mig_edit_check
+    local v=${SERVER_OK[$3]:-} want why have
+    [ "$3" = config/octane.php ] || { echo "SERVER_OK không nhận tệp này"; return 1; }
+    [ "$2" = M ] || { echo "trạng thái $2 (thêm, xóa hoặc đổi kiểu): SERVER_OK chỉ nhận một tệp được sửa"; return 1; }
+    [ -n "$v" ] || { echo "không có trong SERVER_OK"; return 1; }
+    [[ "$v" =~ $MIG_EDIT_RE ]] || { echo "SERVER_OK[$3] không theo dạng \"<sha256: 64 ký tự 0-9a-f> · <lý do>\""; return 1; }
+    want=${BASH_REMATCH[1]} why=${BASH_REMATCH[2]}
+    [[ "$why" =~ [^[:space:]] ]] || { echo "SERVER_OK[$3] thiếu lý do sau dấu ·"; return 1; }
+    have=$(git -C "$1" cat-file blob "$TARGET:$3" | sha256sum) || { echo "không đọc được tệp ở ${TARGET:0:8}"; return 1; }
+    have=${have%% *}
+    [ "$have" = "$want" ] || { echo "SERVER_OK ghi sha256 $want, tệp ở ${TARGET:0:8} có sha256 $have"; return 1; }
+    echo "$why"
+}
 env_names() { # env_names <git dir> <commit>: env('X') names in config/bootstrap + keys of .env.example
     { git -C "$1" grep -ohE "env\(['\"][A-Z][A-Z0-9_]*" "$2" -- config bootstrap 2>/dev/null | sed -E "s/^env\(['\"]//"
-      git -C "$1" show "$2:.env.example" 2>/dev/null | sed -nE 's/^#?[[:space:]]*([A-Z][A-Z0-9_]*)=.*/\1/p'; } | sort -u
+      git -C "$1" show "$2:.env.example" 2>/dev/null | sed -nE 's/^#?[[:space:]]*([A-Z][A-Z0-9_]*)=.*/\1/p'; } | LC_ALL=C sort -u
 }
 vite_inputs() { # vite_inputs <git dir> <commit>: the input files of vite.config.js
     git -C "$1" show "$2:vite.config.js" | grep -E 'input' | grep -oE "resources/[^'\"]+" | sort -u
 }
 sched_names() { # the jobs a schedule:list output names (artisan commands and job classes), sorted
-    { grep -oE 'artisan [a-z][a-z0-9:_-]*|App\\[A-Za-z0-9\\]+' || true; } | sed -E 's/^artisan //' | sort -u
+    { grep -oE 'artisan [a-z][a-z0-9:_-]*|App\\[A-Za-z0-9\\]+' || true; } | sed -E 's/^artisan //' | LC_ALL=C sort -u
 }
 
 # analyse <git dir>: everything the plan and step 1 decide from git alone. Sets CLASSES, ADDED_MIGS, FLAGS[],
@@ -281,9 +348,21 @@ analyse() {
     echo "Thay đổi theo nhóm ($(printf '%s\n' "$rows" | wc -l) tệp):"
     printf '%s\n' "$rows" | cut -f1 | sort | uniq -c | while read -r n c; do
         k=$(kind_of "$c"); [ "$c" != migration-edit ] || k="$k, trừ tệp sửa khớp MIG_EDIT_OK"
+        [ "$c" != server ] || k="$k, trừ config/octane.php khớp SERVER_OK"
         printf '     %-14s %5s tệp  (%s)\n' "$c" "$n" "$k"
     done
-    x=$(printf '%s\n' "$rows" | awk -F'\t' '$1=="unknown"||$1=="server"')
+    x=
+    while IFS=$'\t' read -r c s p; do
+        [ -n "$p" ] || continue
+        if [ "$c" = unknown ]; then x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p"
+        elif why=$(server_ok "$g" "$s" "$p"); then
+            echo "OK   $p sửa đúng tệp đã duyệt (SERVER_OK): $why"
+            git -C "$g" -c core.quotePath=false diff --no-ext-diff --no-color --text --no-textconv "$OLD" "$TARGET" -- "$p" | sed 's/^/       | /'
+        else x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p  ← $why"; fi
+    done <<< "$(printf '%s\n' "$rows" | awk -F'\t' '$1=="unknown"||$1=="server"')"
+    for p in "${!SERVER_OK[@]}"; do   # one that did not match stops below as server; a key for a file this release leaves alone is stale
+        awk -F'\t' -v p="$p" '$1=="server"&&$3==p{f=1} END{exit !f}' <<< "$rows" || die "SERVER_OK nêu tệp không được sửa trong bản này: $p"
+    done
     # an edited migration (prod already ran it) passes only when MIG_EDIT_OK pins its bytes at TARGET; it stays out of
     # MIGRATIONS: never staged, never run again
     EDITS=()
@@ -292,7 +371,7 @@ analyse() {
         m=${p#database/migrations/}; m=${m%.php}
         if why=$(mig_edit_check "$g" "$s" "$m"); then EDITS[$m]=1; else x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p  ← $why"; fi
     done <<< "$(printf '%s\n' "$rows" | awk -F'\t' '$1=="migration-edit"')"
-    if [ -n "$x" ]; then printf '%s\n' "$x" | sed 's/^/     DỪNG  /'; die "có tệp thuộc nhóm phải dừng (lạ, cấu hình máy chủ, hoặc migration bị sửa/xóa; một migration đã chạy trên prod mà bị sửa chỉ qua được khi MIG_EDIT_OK ghi đúng sha256 của tệp ở đích và lý do)"; fi
+    if [ -n "$x" ]; then printf '%s\n' "$x" | sed 's/^/     DỪNG  /'; die "có tệp thuộc nhóm phải dừng (lạ, cấu hình máy chủ, hoặc migration bị sửa/xóa; một migration đã chạy trên prod mà bị sửa, hoặc config/octane.php, chỉ qua được khi MIG_EDIT_OK, SERVER_OK ghi đúng sha256 của tệp ở đích và lý do)"; fi
     CLASSES=$(printf '%s\n' "$rows" | cut -f1 | sort -u | tr '\n' ' ')
     detected=$(for c in $CLASSES; do [ "$(kind_of "$c")" != declare ] || echo "$c"; done | sort -u | joinw)
     want=$(printf '%s\n' "${DECLARED[@]}" | sort -u | joinw)
@@ -331,7 +410,7 @@ analyse() {
         note "migration sửa $m (đã chạy trên prod, không chạy lại): sha256 ở ${TARGET:0:8} khớp MIG_EDIT_OK; lý do: ${BASH_REMATCH[2]}"
         git -C "$g" -c core.quotePath=false diff --no-ext-diff --no-color --text --no-textconv "$OLD" "$TARGET" -- "database/migrations/$m.php" | sed 's/^/       | /'
     done <<< "$(printf '%s\n' "${!EDITS[@]}" | LC_ALL=C sort)"
-    NEW_ENV=$(comm -13 <(env_names "$g" "$OLD") <(env_names "$g" "$TARGET") | joinw)
+    NEW_ENV=$(LC_ALL=C comm -13 <(env_names "$g" "$OLD") <(env_names "$g" "$TARGET") | joinw)
     note "khóa .env mới mà code đọc: ${NEW_ENV:-không có}"
     x=$(git -C "$g" diff --name-only "$OLD" "$TARGET" -- routes/console.php)
     if [ -n "$x" ]; then note "lịch chạy: thêm '${SCHEDULE_ADDED[*]:-}', bớt '${SCHEDULE_REMOVED[*]:-}' (bước 8 so với schedule:list thật)"; fi
@@ -418,23 +497,25 @@ stage() { # stage <name>…: exactly those files of TARGET, byte for byte, into 
     done
     expect "số tệp migration đem chạy" "$(find "$MIGDIR" -maxdepth 1 -type f -name '*.php' | wc -l)" "$#"
 }
-run_migrate() { # run_migrate <name> <restart 0|1>: one file; lock timeout → retry (3 tries, 20 s apart);
-    # a flagged file restarts PgBouncer after EVERY attempt, failed ones included (it may have committed a step)
+run_migrate() { # run_migrate <name> <restart 0|1>: one file; lock timeout or deadlock (40P01) → retry (3 tries, 20 s apart);
+    # a flagged file restarts PgBouncer after EVERY attempt, failed ones included (it may have committed a step); Horizon
+    # is down from before the first attempt until after the last restart, so its jobs meet neither
     local try rc out=$STATE/migrate-out
-    MIGRATING=1; tick_start
+    [ "$2" = 0 ] || horizon_down
     for try in 1 2 3; do
-        [ "$2" = 0 ] || SCHEMA=plans
+        if [ "$2" != 0 ]; then quiet_second; SCHEMA=plans; fi
+        MIGRATING=1; tick_start   # after the wait: in it nothing runs yet
         rc=0
         ops_mig php artisan migrate --database=pgsql_admin --force --path=/deploy-migrations --realpath 2>&1 | tee "$out" || rc=$?
-        MIGRATING=
+        MIGRATING=; tick_stop
         [ "$2" = 0 ] || pgb_drop
         [ "$rc" != 0 ] || break
-        grep -qiE 'lock timeout|55P03' "$out" || { rm -f "$out"; die "migrate $1 lỗi (không phải hết giờ chờ khóa); xem log"; }
-        [ "$try" -lt 3 ] || { rm -f "$out"; die "migrate $1 chưa lấy được khóa bảng sau 3 lần"; }
-        echo "Chưa lấy được khóa bảng (lần $try); thử lại sau $LOCK_RETRY_SLEEP giây"; sleep "$LOCK_RETRY_SLEEP"
-        MIGRATING=1
+        grep -qiE 'lock timeout|55P03|deadlock detected|40P01' "$out" || { rm -f "$out"; die "migrate $1 lỗi (không phải hết giờ chờ khóa hay kẹt khóa); xem log"; }
+        [ "$try" -lt 3 ] || { rm -f "$out"; die "migrate $1 chưa lấy được khóa bảng (hết giờ chờ hoặc kẹt khóa) sau 3 lần"; }
+        echo "Chưa lấy được khóa bảng hoặc bị kẹt khóa (lần $try); thử lại sau $LOCK_RETRY_SLEEP giây"; sleep "$LOCK_RETRY_SLEEP"
     done
-    tick_stop; rm -f "$out"
+    [ "$2" = 0 ] || horizon_start
+    rm -f "$out"
 }
 CATALOG_SQL="SELECT 'col|'||c.relname||'|'||a.attname||'|'||format_type(a.atttypid, a.atttypmod)||'|'||CASE WHEN a.attnotnull THEN 'notnull' ELSE 'null' END
     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -484,6 +565,8 @@ s0() {
     for x in app horizon scheduler pg pgbouncer valkey; do expect "container $PREFIX$x đang chạy" "$(docker inspect -f '{{.State.Running}}' "$PREFIX$x")" "true"; done
     # a run stopped halfway may have left no config cache; step 8 asks again and then insists
     if [ "$head" = "$OLD" ]; then log_channel || note "chưa có cấu hình lưu sẵn của app: bước 8 kiểm nơi ghi nhật ký"; fi
+    # kept across a resume: step 8 also counts what went wrong before the reload
+    [ -s "$STATE/log-start" ] || stat -c %s "$PROD/storage/logs/laravel.log" > "$STATE/log-start" 2>/dev/null || echo 0 > "$STATE/log-start"
     runs=$(gh run list -R "$REPO" --workflow ci.yml --commit "$TARGET" --json event,status,conclusion) || die "không đọc được CI trên GitHub (gh)"
     x=$(printf '%s' "$runs" | jq -r 'if length > 0 and all(.status == "completed" and .conclusion == "success") and any(.event == "schedule" or .event == "workflow_dispatch") then "xanh" else "chưa" end')
     expect "CI đầy đủ trên ${TARGET:0:8}" "$x" "xanh"
@@ -603,7 +686,8 @@ s4() {
         stage "$m"
         pending ops_mig --path=/deploy-migrations --realpath
         if [ -z "$PENDING" ]; then
-            echo "$m đã được ghi (lần trước dừng sau khi chạy xong)"; [ "$r" = 0 ] || pgb_drop
+            echo "$m đã được ghi (lần trước dừng sau khi chạy xong)"
+            if [ "$r" != 0 ]; then SCHEMA=plans; horizon_again pgb; fi   # a stop in the wait restarts PgBouncer itself
         else
             expect "chờ chạy" "$PENDING" "$m"
             case " $(cat "$STATE/flags-$m") " in *" concurrent "*)
@@ -634,10 +718,39 @@ s4() {
     SCHEMA=
     date +%s > "$STATE/s4-ok"
 }
-s5() { # from the merge to octane:reload in step 7 the old workers serve the new files: no slow call in between
+# The workers in service keep their classes in memory, but Blade compiles a view again as soon as its file is newer
+# than the compiled one: old workers would draw the new views, with calls and data only the new code has (an error
+# page to visitors until the reload). So the compiled views are dated ahead of the files about to land and stay in
+# use until view:clear, right before the reload. Left out: an admin view that Blaze folded a changed component into
+# is compiled again whatever its date.
+# $STATE/views-cleared: an earlier run stopped between that view:clear and the reload, while the workers in service had
+# other code than the disk, so they have compiled that other code's views since. Those are not held but dropped once
+# the files have moved (drop_mixed_views), and the mark goes with them: what is compiled next is of the files there.
+# The mark can outlive its reason: a reload by hand after such a stop, or a run killed right after its reload. The next
+# move of the files then holds nothing and drops views that were good: they are compiled again from the files there, so
+# a page may answer an error until that move's own reload, and nothing wrong is kept after it.
+hold_views() {
+    local d=$PROD/storage/framework/views
+    if [ ! -d "$d" ]; then echo "LƯU Ý: không có $d: không giữ được giao diện đã dịch sẵn cho worker cũ"; return 0; fi
+    if [ ! -e "$STATE/views-cleared" ]; then find "$d" -maxdepth 1 -type f -name '*.php' -exec touch -c -d '+1 day' {} +; fi   # -c: one dropped meanwhile never comes back empty
+}
+drop_mixed_views() { # the mark stays when the views could not be dropped; no folder (hold_views said so) = nothing to drop
+    local d=$PROD/storage/framework/views
+    [ -e "$STATE/views-cleared" ] || return 0
+    [ ! -d "$d" ] || find "$d" -maxdepth 1 -type f -name '*.php' -delete || return 1
+    rm -f "$STATE/views-cleared"
+}
+drop_mixed_warn() { echo "CẢNH BÁO: chưa xoá được giao diện dịch lẫn; tới lúc nạp lại có trang có thể báo lỗi"; }
+serving() { if [ -s "$STATE/serving" ]; then cat "$STATE/serving"; else echo "$OLD"; fi; }   # the commit of the last reload of this release; none yet: OLD
+s5() { # from the merge to octane:reload in step 7 the old workers serve beside the new files: no slow call in between
     dump_fresh; need_state s4-ok 4
+    if [ "$(git -C "$PROD" rev-parse HEAD)" != "$TARGET" ]; then
+        hold_views
+        MIXED=1
+        git -C "$PROD" merge -q --ff-only "$TARGET"
+        drop_mixed_views || drop_mixed_warn   # the files have moved: going on to the reload is the cure
+    fi
     MIXED=1
-    [ "$(git -C "$PROD" rev-parse HEAD)" = "$TARGET" ] || git -C "$PROD" merge -q --ff-only "$TARGET"
     expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$TARGET"
     composer_install
 }
@@ -727,31 +840,53 @@ log_since() { # the bytes the log gained since step 7
     [ "$size" -ge "$from" ] || from=0   # emptied or rotated since: all of it is new
     tail -c "+$((from + 1))" "$f"
 }
+log_before() { # the bytes the log gained from the release's first step to the reload of step 7; 2 when they are gone
+    local start end size
+    start=$(cat "$STATE/log-start") && end=$(cat "$STATE/log-from") && size=$(stat -c %s "$PROD/storage/logs/laravel.log") || return 1
+    [ "$size" -ge "$end" ] || return 2   # emptied since the reload: a count of nothing would read as no error
+    [ "$end" -ge "$start" ] || start=0
+    head -c "$end" "$PROD/storage/logs/laravel.log" | tail -c "+$((start + 1))"
+}
+log_errors() { # stdin: a part of the app log; prints time and level only, since a message can hold personal data
+    LC_ALL=C sed -nE 's/^(\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] (production|laravel)\.(ERROR|CRITICAL|ALERT|EMERGENCY)):.*/\1/p'
+}
 reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_PRE between optimize and octane:reload
-    local k
+    local k minute
     date -u +%FT%TZ > "$STATE/t7"
     stat -c %s "$PROD/storage/logs/laravel.log" > "$STATE/log-from" 2>/dev/null || echo 0 > "$STATE/log-from"   # never stops a rollback
     # The scheduler starts a fresh artisan process every minute, which boots from the cache files cleared and
     # rewritten below: one started in between found the route cache gone (release 33). It stays stopped until
     # the restart after octane:reload (die starts it on a stop in between). A task it was running is cut off
-    # here instead of at that restart, so no run is lost that the restart would not have cut anyway.
+    # here instead of at that restart. A run due at a minute that begins meanwhile is lost: said below, since no log
+    # line shows it. A wait for a quiet minute would keep the old workers beside the new files for longer.
+    minute=$(date +%H:%M)
     SCHED_DOWN=1
     docker stop "${PREFIX}scheduler" >/dev/null
     # No compiled view crosses the reload. The admin components compile (Blaze) into calls only the code that
     # compiled them has, and a file compiled after its source counts as fresh to either version: old workers would
     # load files the new code cached, and after a rollback the old code would load files the outgoing workers
-    # compiled. So the views are left out of optimize, dropped again right after the reload (what the outgoing
-    # workers compiled until then), and cached once the new workers serve.
-    art view:clear
+    # compiled. So the views are left out of optimize, dropped right before the reload (until then the outgoing
+    # workers draw the ones hold_views kept) and again right after it (what they compiled in between), and cached
+    # once the new workers serve.
     art optimize --except=views
-    # a fresh artisan exec here runs the new code with the new config cache while the old workers still serve:
+    # a fresh artisan exec here runs the new code with the new config cache while the old workers still serve (it must
+    # draw no view: the compiled ones are still the old code's):
     # data the new code needs from its first request; what it writes must be harmless to the old code
     if [ "${1:-}" = pre ]; then for k in "${ONEOFFS_PRE[@]}"; do oneoff "$k" pre; done; fi
+    # workers that already run the code on disk compile its own views again: no mark, and an old one has no reason left
+    if [ "$(serving)" != "$(git -C "$PROD" rev-parse HEAD)" ]; then : > "$STATE/views-cleared"; art view:clear
+    else art view:clear; rm -f "$STATE/views-cleared"; fi
     art octane:reload
+    git -C "$PROD" rev-parse HEAD > "$STATE/serving"
+    rm -f "$STATE/views-cleared"
     art view:clear
-    docker restart "${PREFIX}horizon" "${PREFIX}scheduler"
+    # the scheduler starts after PgBouncer, so a command it starts at once finds its database; with no such restart it
+    # need not wait for the jobs of the old workers
+    if restart_needed; then horizon_again pgb; fi
+    docker restart "${PREFIX}scheduler"
     SCHED_DOWN=
-    if restart_needed; then pgb_drop; fi
+    [ "$(date +%H:%M)" = "$minute" ] || note "Lịch chạy nền dừng từ $minute tới $(date +%H:%M:%S): việc hẹn vào đầu phút ở giữa không chạy (việc mỗi phút chạy lại ở phút sau; việc mỗi giờ hay mỗi ngày thì nhắn AI xem)"
+    restart_needed || horizon_again
     wait_up
     art view:clear
     art view:cache
@@ -798,12 +933,14 @@ s7() {
             || die "migration mới nhất trên prod ($x) không có tệp trong bản $TARGET"
     else expect "migration mới nhất đã chạy" "$(q "SELECT max(migration COLLATE \"C\") FROM migrations")" "$(cat "$STATE/prev-migration")"; fi
     if has_class permission; then
-        if [ -s "$STATE/rbac-ok" ]; then echo "Bỏ qua rbac:sync: đã chạy"; else art rbac:sync; date '+%F %T' > "$STATE/rbac-ok"; fi
+        # rbac-back while it runs: a sync that stops half-way has already changed rights, which a rollback syncs back
+        if [ -s "$STATE/rbac-ok" ]; then echo "Bỏ qua rbac:sync: đã chạy"
+        else date '+%F %T' > "$STATE/rbac-back"; art rbac:sync; mv -f "$STATE/rbac-back" "$STATE/rbac-ok"; fi
         # Each worker keeps the permission list it loaded first in its own memory (the package's Octane
         # reset listener is off), so a worker that started before the sync would keep the old list until it
         # retires: reload once more, now that the new code serves alone. Horizon's workers never retire either.
         art octane:reload
-        docker restart "${PREFIX}horizon"
+        horizon_again
         wait_up
     fi
     if has_class sanitizer; then
@@ -832,10 +969,10 @@ s8() {
     [ "$(has / "/build/$css")" -ge 1 ] || die "trang chủ chưa dùng CSS của bản build mới ($css)"
     echo "OK   trang chủ dùng CSS bản build mới ($css)"
     docker exec "${PREFIX}scheduler" php artisan schedule:list | sched_names > "$STATE/schedule-after"
-    added=$(comm -13 "$STATE/schedule-before" "$STATE/schedule-after" | joinw)
-    removed=$(comm -23 "$STATE/schedule-before" "$STATE/schedule-after" | joinw)
-    expect "lịch chạy thêm" "$added" "$(printf '%s\n' "${SCHEDULE_ADDED[@]}" | sort | joinw)"
-    expect "lịch chạy bớt" "$removed" "$(printf '%s\n' "${SCHEDULE_REMOVED[@]}" | sort | joinw)"
+    added=$(LC_ALL=C comm -13 "$STATE/schedule-before" "$STATE/schedule-after" | joinw)
+    removed=$(LC_ALL=C comm -23 "$STATE/schedule-before" "$STATE/schedule-after" | joinw)
+    expect "lịch chạy thêm" "$added" "$(printf '%s\n' "${SCHEDULE_ADDED[@]}" | LC_ALL=C sort | joinw)"
+    expect "lịch chạy bớt" "$removed" "$(printf '%s\n' "${SCHEDULE_REMOVED[@]}" | LC_ALL=C sort | joinw)"
     log_channel || die "app chưa có cấu hình lưu sẵn: không biết app ghi nhật ký vào đâu"
     log=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
     x=$(grep -ac 'superuser database password' <<< "$log" || true)
@@ -854,12 +991,23 @@ s8() {
         echo "Dòng lỗi $PREFIX$c in ra từ lúc nạp lại: $(grep -aciE 'error|exception|fatal' <<< "$out" || true)"
     done
     if declare -F release_smoke >/dev/null; then release_smoke; fi
-    # printed, not a stop: a visitor's bad request can log an error too. Time and level only: a message can hold
-    # personal data
+    # printed, not a stop: a visitor's bad request can log an error too
     log=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
-    x=$(LC_ALL=C sed -nE 's/^(\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] (production|laravel)\.(ERROR|CRITICAL|ALERT|EMERGENCY)):.*/\1/p' <<< "$log") || die "không lọc được nhật ký app"
+    x=$(log_errors <<< "$log") || die "không lọc được nhật ký app"
     echo "Dòng lỗi trong nhật ký app từ lúc nạp lại: $(grep -c . <<< "$x" || true)"
     tail -n 5 <<< "$x"
+    # what a restart of PgBouncer in step 4 made fail lies before the reload: said apart, or the count above hides it
+    if [ -s "$STATE/log-start" ]; then
+        x=0; log=$(log_before) || x=$?
+        case "$x" in
+            0) x=$(log_errors <<< "$log") || die "không lọc được nhật ký app"
+               echo "Dòng lỗi trong nhật ký app từ bước 0 tới lúc nạp lại: $(grep -c . <<< "$x" || true) (đếm từ lần chạy đầu của bản này, $(TZ=Asia/Ho_Chi_Minh date -r "$STATE/log-start" '+%H:%M %d/%m') giờ Việt Nam)"
+               [ "$(cat "$STATE/log-from")" -ge "$(cat "$STATE/log-start")" ] || note "nhật ký bị làm rỗng trước lúc nạp lại: số trên chỉ đếm phần còn lại"
+               tail -n 5 <<< "$x" ;;
+            2) echo "Nhật ký app đã bị làm rỗng sau lúc nạp lại: không đếm được dòng lỗi của phần trước đó" ;;
+            *) die "không đọc được phần nhật ký app trước lúc nạp lại" ;;
+        esac
+    fi
     echo "     (nội dung: $PROD/storage/logs/laravel.log, giờ UTC)"
 }
 rollback() { # CODE only: the schema stays (expand-only migrations; step 4 proved the old code runs on it)
@@ -867,8 +1015,14 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
     [ -z "$(git -C "$PROD" status --porcelain --untracked-files=no)" ] || die "cây prod có tệp sửa tay"
     need_state laravel-version 0; need_state classes 1
     head=$(git -C "$PROD" rev-parse HEAD)
+    # step 8 judges the new code, and text the old code saves meanwhile is cleaned again: neither mark outlives a
+    # rollback, not even one that stops half-way
+    rm -f "$STATE/data-ok" "$STATE/resanitize-ok"
     case "$head" in
-        "$TARGET") MIXED=1; git -C "$PROD" reset -q --hard "$OLD" ;;
+        "$TARGET") MIXED=1
+            hold_views || echo "CẢNH BÁO: chưa giữ được giao diện đã dịch sẵn; trong lúc lùi có trang có thể báo lỗi"   # never stops a rollback
+            git -C "$PROD" reset -q --hard "$OLD"
+            drop_mixed_views || drop_mixed_warn ;;
         "$OLD") echo "Code đã ở bản cũ: cài, build và nạp lại."; MIXED=1 ;;
         *) die "prod ở commit lạ $head" ;;
     esac
@@ -876,9 +1030,13 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
     build
     reload
     MIXED=
-    if has_class permission && [ -s "$STATE/rbac-ok" ]; then
-        # the sync of step 7 may have removed grants the old code still uses: sync back to the old list
-        art rbac:sync; art octane:reload; docker restart "${PREFIX}horizon"; wait_up
+    if has_class permission && { [ -s "$STATE/rbac-ok" ] || [ -s "$STATE/rbac-back" ]; }; then
+        # the sync of step 7 may have removed grants the old code still uses: sync back to the old list. The mark
+        # goes first: going forward again must sync the new list again, also when this stops half-way; its other
+        # name lets a second rollback finish the sync back
+        [ ! -s "$STATE/rbac-ok" ] || mv -f "$STATE/rbac-ok" "$STATE/rbac-back"
+        art rbac:sync; art octane:reload; horizon_again; wait_up
+        rm -f "$STATE/rbac-back"
     fi
     for p in / /admin/login; do expect "trang $p" "$(code "$p" '%{http_code}')" "200"; done
     pending; expect "migration còn chờ" "${PENDING:-không}" "không"
@@ -890,7 +1048,7 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
 load_release() { # data + one-off functions only; arrays default to empty
     DECLARED=() MIGRATIONS=() SCHEDULE_ADDED=() SCHEDULE_REMOVED=() ENV_DEFAULT_OK=() ONEOFFS=() ONEOFFS_PRE=() PAGES=(/ /admin/login)
     SCHEMA_REMOVED_OK=() BUILD_DYNAMIC=() BUILD_MARKERS=()
-    declare -gA MIG_OK=() MIG_NOTX_OK=() PGB_SKIP=() MIG_EDIT_OK=()
+    declare -gA MIG_OK=() MIG_NOTX_OK=() PGB_SKIP=() MIG_EDIT_OK=() SERVER_OK=()
     RESANITIZE=dry-run HOST= OLD= TARGET= SCHEMA_REMOVED_NONE=
     # shellcheck disable=SC1090
     . "$1"
@@ -919,13 +1077,23 @@ mode_plan() { # git only, on the dev repo; prod is never touched (docker/gh/ssh/
     echo "Các bước:"
     note "0 kiểm tra (CI đầy đủ, container, ổ đĩa, ảnh trước: ${#PAGES[@]} trang$(declare -F release_pages >/dev/null && echo ' + release_pages'), lịch chạy$(declare -F release_before >/dev/null && echo ', release_before'))"
     note "1 so thay đổi trên prod (như trên) + khóa .env mới: ${NEW_ENV:-không có}"
+    # step 1 stops on such a name, and by then this file is pinned: a corrected one would be refused
+    x=$(LC_ALL=C comm -23 <(printf '%s\n' $NEW_ENV | LC_ALL=C sort) <(printf '%s\n' "${ENV_DEFAULT_OK[@]}" | LC_ALL=C sort) | joinw)
+    [ -z "$x" ] || echo "LƯU Ý bước 1 sẽ dừng nếu .env trên prod chưa có: $x (mặc định là đúng thì ghi vào ENV_DEFAULT_OK trước khi chạy)"
     note "2 sao lưu DB"
     if [ "${#MIGRATIONS[@]}" -gt 0 ]; then
         note "3 kiểm chỉ đọc: chờ = ${#MIGRATIONS[@]} tệp mới, idle in transaction, chụp cấu trúc bảng"
-        note "4 migrate từng tệp (code cũ vẫn phục vụ; tệp không khởi động lại PgBouncer không được đổi cột), rồi so cấu trúc bảng (bớt/đổi = đúng SCHEMA_REMOVED_OK), mọi trang của bước 0 như trước trên code cũ"
+        note "4 migrate từng tệp (code cũ vẫn phục vụ; horizon dừng trong lúc chạy tệp có khởi động lại PgBouncer; tệp không khởi động lại PgBouncer không được đổi cột), rồi so cấu trúc bảng (bớt/đổi = đúng SCHEMA_REMOVED_OK), mọi trang của bước 0 như trước trên code cũ"
+        for m in "${MIGRATIONS[@]}"; do
+            [ -z "${PGB_SKIP[$m]:-}" ] || continue
+            grep -qi 'CONCURRENTLY' <<< "$(mig_scan "$dev" "$TARGET" "$m")" || continue
+            case " ${FLAGS[$m]} " in *" table "*)
+                echo "LƯU Ý $m có lệnh chỉ mục CONCURRENTLY và không có PGB_SKIP: việc nền, kể cả thư có mã đăng nhập, chờ tới khi nó chạy xong (tệp chỉ tạo chỉ mục thì ghi PGB_SKIP)" ;;
+            esac
+        done
     else note "3–4 không có migration (chỉ kiểm không còn chờ)"; fi
-    note "5 đổi code + composer install · 6 pnpm install + build ($(wc -w <<< "$VITE") input), rồi đặt lại cạnh bản mới tệp CSS/JS của mọi bản build đã phục vụ trong $ASSET_KEEP_DAYS ngày (trang lưu ở Cloudflare hay tab đang mở vẫn đủ giao diện); build lỗi thì trả lại tệp và manifest đang phục vụ rồi dừng"
-    note "7 dừng lịch chạy nền, view:clear, optimize (trừ view),${ONEOFFS_PRE[*]:+ một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): ${ONEOFFS_PRE[*]},} octane:reload, view:clear, khởi động lại horizon + scheduler$(restart_needed_plan && echo ', PgBouncer'), view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare$(case " $CLASSES " in *" permission "*) echo ', rbac:sync rồi octane:reload lần nữa' ;; esac)$(case " $CLASSES " in *" sanitizer "*) echo ", resanitize ${RESANITIZE}" ;; esac)${ONEOFFS[*]:+, một lần: ${ONEOFFS[*]}}"
+    note "5 giữ giao diện đã dịch sẵn cho worker cũ, đổi code + composer install · 6 pnpm install + build ($(wc -w <<< "$VITE") input), rồi đặt lại cạnh bản mới tệp CSS/JS của mọi bản build đã phục vụ trong $ASSET_KEEP_DAYS ngày (trang lưu ở Cloudflare hay tab đang mở vẫn đủ giao diện); build lỗi thì trả lại tệp và manifest đang phục vụ rồi dừng"
+    note "7 dừng lịch chạy nền, optimize (trừ view),${ONEOFFS_PRE[*]:+ một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): ${ONEOFFS_PRE[*]},} view:clear, octane:reload, view:clear, $(if restart_needed_plan; then echo "dừng horizon (chờ việc đang chạy xong, tối đa $HORIZON_GRACE giây), khởi động lại PgBouncer, bật horizon, khởi động lại scheduler"; else echo "khởi động lại scheduler, dừng horizon (chờ việc đang chạy xong, tối đa $HORIZON_GRACE giây) rồi bật lại"; fi), view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare$(case " $CLASSES " in *" permission "*) echo ', rbac:sync rồi octane:reload và dừng, bật horizon lần nữa' ;; esac)$(case " $CLASSES " in *" sanitizer "*) echo ", resanitize ${RESANITIZE}" ;; esac)${ONEOFFS[*]:+, một lần: ${ONEOFFS[*]}}"
     note "8 kiểm sau: trang như trước, CSS mới, lịch chạy (+${SCHEDULE_ADDED[*]:-} −${SCHEDULE_REMOVED[*]:-}), mật khẩu superuser, cached plan"
     echo "Dòng anh chạy (giữ nguyên; muốn chạy tiếp từ một bước thì thêm số bước trước dấu ;):"
     local envp=; [ "$dev" = /opt/bswebsaas/dev ] || envp="DEPLOY_DEV_REPO=$dev "
@@ -960,9 +1128,9 @@ mode_run() {
     MODE=run
     exec > >(trap '' INT TERM HUP; exec tee -a "$LOG") 2>&1
     TEE=$!
-    # an exit that skips die (an unset variable, an exit inside a release one-off) must not leave the scheduler
+    # an exit that skips die (an unset variable, an exit inside a release one-off) must not leave Horizon or the scheduler
     # stopped: a stopped container stays down even across a reboot (restart: unless-stopped)
-    trap 'sched_up; tick_stop; exec >&- 2>&-; wait "$TEE"' EXIT
+    trap 'trap "" INT TERM HUP; horizon_up; sched_up; tick_stop; exec >&- 2>&-; wait "$TEE"' EXIT
     trap 'die "lệnh ở dòng $LINENO lỗi (mã $?)"' ERR
     trap 'die "bị ngắt bằng Ctrl-C (INT)"' INT
     trap 'die "bị dừng từ bên ngoài (TERM)"' TERM

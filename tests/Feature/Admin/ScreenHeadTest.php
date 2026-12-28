@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\DB;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableMembers();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();
@@ -140,7 +141,8 @@ it('gives every screen guide its words in the four admin languages, none left as
         }
 
         expect($g['parts'][0]['steps'])->not->toBeEmpty($screen)
-            ->and($g['faq'])->not->toBeEmpty($screen)
+            // the console's overview is read only: its board lists no questions
+            ->and($g['faq'] === [])->toBe($screen === 'overview', $screen)
             ->and($g['ui']['faq'])->toBe(trans('guide.ui.faq', [], $locale));
         foreach ($words as $w) {
             expect($w)->toBeString()->not->toBe('')->not->toStartWith('guide.', $screen.' '.$w);
@@ -154,6 +156,7 @@ it('points every guide step at a mark its screen draws, counting a shared part\'
     $views = base_path('app/Modules/Admin/resources/views/');
     $own = [
         'dashboard' => ['livewire/dashboard.blade.php'],
+        'overview' => ['livewire/platform/overview.blade.php'],
         'customers' => ['livewire/platform/tenants/index.blade.php'],
         'sites' => ['livewire/platform/sites/index.blade.php'],
         'products' => ['livewire/catalog/index.blade.php'],
@@ -166,10 +169,14 @@ it('points every guide step at a mark its screen draws, counting a shared part\'
         'workflow' => ['livewire/workflow-settings.blade.php'],
         'members' => ['livewire/users/index.blade.php'],
         'audit' => ['livewire/platform/audit/index.blade.php'],
+        'activity' => ['livewire/platform/audit/index.blade.php'],
         'plans' => ['livewire/platform/plans/index.blade.php'],
         'pricing' => ['livewire/platform/pricing/index.blade.php'],
+        'payments' => ['livewire/platform/payments/index.blade.php', 'livewire/platform/payments/partials/orders.blade.php'],
+        'staff' => ['livewire/platform/staff/index.blade.php'],
         'settings.domains' => ['livewire/settings/domains.blade.php', 'livewire/settings/domains-body.blade.php'],
         'settings.redirects' => ['livewire/settings/redirects.blade.php'],
+        'settings.system-info' => ['livewire/platform/settings/general.blade.php'],
     ];
     $marks = function (string $source): array {
         preg_match_all('/data-guide="([^"]*)"/', $source, $m);
@@ -190,6 +197,9 @@ it('points every guide step at a mark its screen draws, counting a shared part\'
         $seen[$file] = true;
         $source = (string) file_get_contents($views.$file);
         $out = $marks($source);
+        // a filter that is one on/off button: the filter panel marks it with the section's own key
+        preg_match_all("/'key' => '([a-z0-9-]+)'[^\\[\\]]*'toggle' => \\[/", $source, $toggles);
+        array_push($out, ...$toggles[1]);
         preg_match_all('/<x-bs-admin::([a-z0-9.-]+)/', $source, $tags);
         foreach (array_unique($tags[1]) as $tag) {
             $path = 'components/'.str_replace('.', '/', $tag);
@@ -378,6 +388,8 @@ it('draws the shared head with «Hướng dẫn» on the console screens moved o
     'Nhật ký hệ thống' => ['/audit', 'admin.platform_audit'],
     'Gói & tính năng' => ['/plans', 'admin.platform_plans'],
     'Giá & bán hàng' => ['/pricing', 'admin.platform_pricing'],
+    'Xác nhận tiền đã về' => ['/payments', 'admin.payments.title'],
+    'Nhân sự vận hành' => ['/staff', 'staff.title'],
 ]);
 
 it('leaves no screen on the retired page header', function (): void {

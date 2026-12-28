@@ -8,9 +8,9 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\RollingCursor;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -90,7 +90,7 @@ final class RebuildProductSearchWords extends Command
                     $step(0, $recent, true);
                 }
                 if ($rolling !== null) {
-                    $this->roll($siteId, $rolling, $chunk, $step);
+                    RollingCursor::roll(self::cursorKey($siteId), $rolling, $chunk, fn (int $after, int $limit): array => $step($after, $limit, false));
                 }
             } catch (Throwable $e) {
                 $failed++;
@@ -114,39 +114,6 @@ final class RebuildProductSearchWords extends Command
         }
 
         return self::SUCCESS;
-    }
-
-    /**
-     * Check the next $count products of $siteId after the stored cursor, $chunk at a time, and move the
-     * cursor on; at the end of the products the cursor goes back to the start for the next run. It
-     * starts again from the first product in this same run only when the stored cursor was already past
-     * the last one, so a run never checks a product twice.
-     *
-     * @param  callable(int, int, bool): array{0: int, 1: int}  $step  [products read, last id read]
-     */
-    private function roll(int $siteId, int $count, int $chunk, callable $step): void
-    {
-        $key = self::cursorKey($siteId);
-        $after = Cast::int(Cache::get($key), 0);
-        $readThisRun = 0;
-        while ($count > 0) {
-            $limit = min($chunk, $count);
-            [$read, $last] = $step($after, $limit, false);
-            $count -= $read;
-            $readThisRun += $read;
-            if ($read < $limit) {
-                if ($read === 0 && $readThisRun === 0 && $after > 0) {
-                    $after = 0;   // the stored cursor was past the last product: start again now
-
-                    continue;
-                }
-                $after = 0;   // past the last product: the next run starts from the first one
-
-                break;
-            }
-            $after = $last;
-        }
-        Cache::forever($key, $after);
     }
 
     /** Where the rolling check of a site stopped: the last product id it read (0: the start). */

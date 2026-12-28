@@ -5,15 +5,17 @@ declare(strict_types=1);
 namespace App\Modules\Rbac\Console;
 
 use App\Modules\Identity\Models\User;
-use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Hash;
-use Spatie\Permission\PermissionRegistrar;
+use SensitiveParameter;
 
 /**
  * Genesis: create (or promote) the first Bảo Sơn operator as a platform super_admin.
  * The password is typed into the operator's terminal (secret prompt) — never passed
- * as an argument or pasted into a chat.
+ * as an argument or pasted into a chat. An account of a website or a customer is refused:
+ * nobody is on the platform's staff and on websites at once (PlatformStaffRoster). Someone who
+ * is a super_admin already stays one.
  */
 final class BootstrapSuperAdmin extends Command
 {
@@ -23,16 +25,17 @@ final class BootstrapSuperAdmin extends Command
     #[\Override]
     protected $description = 'Create or promote a platform super_admin operator.';
 
-    public function handle(PermissionRegistrar $registrar): int
+    public function handle(PlatformStaffRoster $roster): int
     {
         $this->call('rbac:sync');
 
         $email = $this->resolveInput('email', 'Operator email');
         $name = $this->resolveInput('name', 'Operator name', 'Operator');
+        $password = null;
 
-        $user = User::query()->firstWhere('email', $email);
-
-        if ($user === null) {
+        if (User::query()->where('email', $email)->exists()) {
+            $this->info("Operator {$email} already exists — promoting.");
+        } else {
             $secret = $this->secret('Password');
             $password = is_string($secret) ? $secret : '';
             $confirm = $this->secret('Confirm password');
@@ -41,26 +44,39 @@ final class BootstrapSuperAdmin extends Command
 
                 return self::FAILURE;
             }
-
-            $user = new User;
-            $user->forceFill([
-                'name' => $name,
-                'email' => $email,
-                'password' => Hash::make($password),
-                'email_verified_at' => now(),
-            ])->save();
-
-            $this->info("Created operator {$email}.");
-        } else {
-            $this->info("Operator {$email} already exists — promoting.");
         }
 
-        $registrar->setPermissionsTeamId(PermissionRegistry::PLATFORM_TEAM_ID);
-        $user->assignRole('super_admin');
+        // under the staff lock and the person's, like every change to the staff
+        $granted = $roster->alone(function () use ($roster, $email, $name, $password): bool {
+            $user = $password === null
+                ? User::query()->where('email', $email)->firstOrFail()
+                : User::query()->firstWhere('email', $email) ?? $this->create($name, $email, $password);
+
+            return $roster->makeAdministrator($user);
+        });
+        if (! $granted) {
+            $this->error("{$email} belongs to a website or a customer, and staff sign in on the console only: nothing changed. Use another email for the operator.");
+
+            return self::FAILURE;
+        }
 
         $this->info('Granted super_admin (platform scope).');
 
         return self::SUCCESS;
+    }
+
+    private function create(string $name, string $email, #[SensitiveParameter] string $password): User
+    {
+        $user = new User;
+        $user->forceFill([
+            'name' => $name,
+            'email' => $email,
+            'password' => Hash::make($password),
+            'email_verified_at' => now(),
+        ])->save();
+        $this->info("Created operator {$email}.");
+
+        return $user;
     }
 
     private function resolveInput(string $option, string $question, ?string $default = null): string

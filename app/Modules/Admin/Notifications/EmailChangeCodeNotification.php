@@ -37,7 +37,9 @@ final class EmailChangeCodeNotification extends Notification implements ShouldBe
         private readonly string $code,
         private readonly int $minutes,
         private readonly bool $toNewAddress,
-    ) {}
+    ) {
+        $this->validUntil(now()->addMinutes($minutes));
+    }
 
     /**
      * @return list<int>

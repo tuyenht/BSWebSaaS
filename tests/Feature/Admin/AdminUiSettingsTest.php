@@ -151,9 +151,9 @@ it('draws the board\'s two groups as picture cards, the first card naming the de
     $labels = array_map(static fn ($l): string => trim((string) $l->textContent), iterator_to_array($dom->querySelectorAll('[data-set-main] form h3[id^="aui-"]')));
 
     expect($groups)->toHaveCount(2)
-        ->and($groups[0])->toContain('Bố cục')->toContain('3 mục')
+        ->and($groups[0])->toContain('Bố cục')->toContain('4 mục')
         ->and($groups[1])->toContain('Màu & chữ')->toContain('5 mục')
-        ->and($labels)->toBe(['Độ rộng trang', 'Khi cuộn trang', 'Cỡ thanh bên', 'Chế độ màu', 'Thanh trên cùng', 'Màu thanh bên', 'Ảnh nền thanh bên', 'Cỡ chữ'])
+        ->and($labels)->toBe(['Kiểu menu', 'Độ rộng trang', 'Khi cuộn trang', 'Cỡ thanh bên', 'Chế độ màu', 'Thanh trên cùng', 'Màu thanh bên', 'Ảnh nền thanh bên', 'Cỡ chữ'])
         ->and(preg_replace('/\s+/u', ' ', trim((string) $dom->querySelector('[aria-labelledby="aui-text_size"] input[value=""]')?->closest('label')?->textContent)))->toEndWith('Theo mặc định (Vừa)')
         ->and(preg_replace('/\s+/u', ' ', trim((string) $dom->querySelector('[aria-labelledby="aui-layout_width"] input[value=""]')?->closest('label')?->textContent)))->toBe('Theo mặc định (Giãn hết màn hình)')
         // the default card and one card per size, each a radio of the same group
@@ -234,5 +234,19 @@ it('draws a section that brings its own cards, and one in the shared card, witho
 
         expect($draw('none'))->toContain('>noi-dung</div>')->not->toContain('data-set-card')
             ->and($draw('normal'))->toMatch('/class="[^"]*shadow-card[^"]* p-\\[1\\.375rem\\]"[^>]* data-set-card[^>]*>noi-dung/');
+    });
+});
+
+it('saves the website\'s menu layout and refuses a value outside the three', function (): void {
+    $owner = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        grantRole($owner, 'owner', ['settings.manage', 'entries.view']);
+
+        Livewire::actingAs($owner->fresh())->test(AdminUiSettings::class)
+            ->set('layout', 'twocolumn')->call('save')->assertHasNoErrors()
+            ->set('layout', 'diagonal')->call('save')->assertHasErrors('layout');
+
+        expect(app(SettingsRepository::class)->get('admin_theme'))->toBe(['layout' => 'twocolumn']);
     });
 });

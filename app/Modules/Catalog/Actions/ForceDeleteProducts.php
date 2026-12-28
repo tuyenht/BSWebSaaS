@@ -7,6 +7,7 @@ namespace App\Modules\Catalog\Actions;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Catalog\Actions\Concerns\AuthorizesCatalogChange;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\ProductBytes;
 use App\Modules\Catalog\Support\ProductDescriptionUsage;
 use App\Modules\Catalog\Support\ProductTrash;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +36,8 @@ final class ForceDeleteProducts
         $this->authorizeCatalog('forceDelete');
 
         return DB::transaction(function () use ($products, $scheduled): int {
+            $products = [...$products];
+            ProductBytes::purging($products); // what each takes of the storage, in one read
             $deleted = [];
             foreach ($products as $product) {
                 $this->authorizeCatalog('forceDelete', $product);

@@ -29,6 +29,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Theme\Chrome\StorefrontIcons;
 use App\Modules\Theme\Theming\MenuAreas;
@@ -121,6 +122,27 @@ final class Index extends Component
 
             return ['ok' => true];
         });
+    }
+
+    /**
+     * How many levels $menu (as saved) takes in $area, so the screen can ask before a menu goes to
+     * a place that shows fewer.
+     *
+     * @return array<string, mixed>
+     */
+    #[Renderless]
+    public function areaFit(mixed $area, mixed $menu): array
+    {
+        if (! $this->isArea($area) || ! $this->isUlid($menu)) {
+            return $this->invalid();
+        }
+        Gate::authorize('viewAny', Menu::class);
+        $found = $this->menu($menu);
+        if ($found === null) {
+            return $this->refused('item_invalid');
+        }
+
+        return ['ok' => true, 'deep' => MenuLimits::levelsIn($found->id, MenuAreas::mega($area))];
     }
 
     /**
@@ -352,6 +374,8 @@ final class Index extends Component
         return view('admin::livewire.menus.index', [
             'initial' => ['ok' => true, ...app(MenuScreen::class)->load($this->firstMenu($main))],
             'main' => $main,
+            // the website's clock: the day a badge's end date is counted on
+            'zone' => app(SiteTime::class)->zone(),
             'siteUrl' => app(PathBuilder::class)->publicUrl('/', $main),
             'edit' => [
                 'entry' => route('admin.entries.edit', ['ulid' => '__REF__']),

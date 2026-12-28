@@ -320,3 +320,10 @@ it('draws a row that is not being dragged without a deprecation', function (): v
 
     expect($html)->toContain('data-k="a"')->not->toContain('data-drop=');
 });
+
+it('keeps the lines under a name below its last line, however many lines the name takes', function (): void {
+    // the room comes from the name's own padding above its first line, never from pulling the next line up
+    expect(preg_match('~\.tree-l1 > \.tree-nm \{([^}]*)\}~', treeCss(), $rule))->toBe(1)
+        ->and($rule[1])->toContain('min-height: 0;')->toContain('padding-top: max(')
+        ->and(preg_match('~\.tree-l1[^{]*\{[^}]*margin(-bottom)?:~', treeCss()))->toBe(0);
+});

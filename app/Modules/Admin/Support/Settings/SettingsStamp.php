@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Settings;
 
-use App\Modules\Identity\Models\User;
+use App\Modules\Cms\Support\SitePersonName;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
@@ -14,9 +15,9 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * A settings section's "Cập nhật lần cuối HH:MM · <người>" line: the newest `updated_at` among the
  * section's stored rows (its site_settings keys, and the site profile for sections stored there),
- * with the display name of the account that made that save (`updated_by`). Null when nothing of the
- * section was ever saved; `by` is null when that save had no one signed in (a command) or the
- * account is gone.
+ * with who made that save (`updated_by`), as SitePersonName names them. Null when nothing of the
+ * section was ever saved; `by` is null when that save had no one signed in (a command), the
+ * account is gone, or the person is not named.
  *
  * of() takes the rows the page already loaded and adds one users lookup; forSection() loads them
  * itself (one settings query, one profile query when the section has profile fields).
@@ -47,9 +48,9 @@ final class SettingsStamp
             return null;
         }
 
-        $name = is_numeric($by) ? User::query()->whereKey((int) $by)->value('name') : null;
+        $name = is_numeric($by) ? (SitePersonName::named([(int) $by], app(CurrentSite::class)->id())[(int) $by] ?? null) : null;
 
-        return ['at' => $at, 'by' => is_string($name) && $name !== '' ? $name : null];
+        return ['at' => $at, 'by' => $name];
     }
 
     /**

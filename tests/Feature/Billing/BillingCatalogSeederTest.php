@@ -105,7 +105,7 @@ it('copies the canvas it names', function (): void {
     expect($data['canvas'])->toMatchArray(['version' => '1796994947-3ed2', 'file' => 'project/ai-quota.js', 'sha256' => '200f43de76c53eda0c48b98aeb89a6fb8ded5054c6bd4d789a47adaaeff9d461'])
         // keys the catalog grants that FeatureRegistry does not know yet: registered with the switches that use them
         ->and($grantKeys->reject(fn (string $k): bool => FeatureRegistry::has($k))->sort()->values()->all())->toBe([
-            'contact.chat', 'forms.cv', 'module.orders', 'orders.coupons', 'sections.legal_documents',
+            'contact.chat', 'forms.cv', 'module.orders', 'orders.coupons',
         ]);
 });
 
@@ -113,7 +113,7 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
     $this->seed(BillingCatalogSeeder::class);
 
     expect(bcsCounts())->toBe([
-        'billing_items' => 71, 'billing_item_grants' => 42, 'billing_plan_items' => 28, 'billing_item_prices' => 62, 'billing_item_price_tiers' => 1, 'billing_item_costs' => 29,
+        'billing_items' => 71, 'billing_item_grants' => 43, 'billing_plan_items' => 28, 'billing_item_prices' => 62, 'billing_item_price_tiers' => 1, 'billing_item_costs' => 29,
         'billing_item_translations' => 132, 'billing_item_counters' => 71, 'billing_discount_groups' => 2, 'billing_discount_rules' => 8, 'plans' => 6,
     ])
         ->and(DB::table('billing_item_prices')->where(fn ($q) => $q->where('tax_code', '<>', 'vat')->orWhere('vat_rate_bp', '<>', 1000)->orWhere('effective_from', '>', now()))->count())->toBe(0);
@@ -148,6 +148,8 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
     expect(DB::table('billing_item_grants')->where('item_id', $free->id)->pluck('value', 'feature_key')->map(fn (string $v): mixed => json_decode($v))->all())->toEqual([
         'media.storage_mb' => 300, 'users.max' => 2, 'custom_domains.max' => 0, 'trial.entries_max' => 30, 'trial.products_max' => 30,
         'trial.form_submissions_monthly' => 50, 'trial.ads_after_days' => 15, 'trial.footer_notice' => true, 'trial.readonly' => true, 'seo.indexable' => false,
+        // tracking tools and tag codes are for paid plans only, though every plan's parts include them
+        'tracking.integrations' => false,
     ]);
 
     // AI packs: monthly add-ons and 12-month top-ups, on the account

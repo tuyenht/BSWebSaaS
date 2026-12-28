@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\OAuthState;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
@@ -62,6 +63,13 @@ it('sends a configured social-login start to the provider with a PKCE-bound stat
         ->assertRedirectContains('access_type=offline');
 });
 
+it('asks Google for lasting access where a mailbox is connected or a person signs in', function (string $purpose): void {
+    $url = app(OAuthFlow::class)->authorizeUrl('google', $purpose, 'id', 'https://a.test/oauth/callback', 's');
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+    expect($query)->toHaveKey('access_type', 'offline')->toHaveKey('prompt', 'consent');
+})->with(['login', 'email', 'connect']);
+
 it('rejects an OAuth callback carrying an unknown state', function (): void {
     $location = (string) $this->get('http://a.test/oauth/callback?state=bogus&code=whatever')->headers->get('Location');
 
@@ -118,21 +126,22 @@ it('sets a browser-bound nonce cookie when starting social login', function (): 
 it('completes oauth finish when the browser nonce matches the login token', function (): void {
     $user = User::factory()->create();
     $nonce = 'the-initiating-browser-nonce';
-    Cache::put('oauth-login:tok-ok', ['uid' => $user->getKey(), 'nonce' => hash('sha256', $nonce), 'trusted' => true], 120);
+    Cache::put('oauth-login:tok-ok', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', $nonce), 'trusted' => true], 120);
 
     $this->withCookie('oauth_login_nonce', $nonce)
         ->get('http://a.test/admin/oauth/finish?token=tok-ok')
         ->assertRedirect('http://a.test/admin');
 
     $this->assertAuthenticatedAs($user->fresh());
+    expect(session('signed_in_host'))->toBe('a.test');
 });
 
 it('asks a login token that does not vouch for the mailbox for the emailed code', function (): void {
     Notification::fake();
     $user = User::factory()->create();
     $nonce = 'the-initiating-browser-nonce';
-    // e.g. a token written before this rule: no 'trusted' flag at all means no shortcut.
-    Cache::put('oauth-login:tok-plain', ['uid' => $user->getKey(), 'nonce' => hash('sha256', $nonce), 'provider' => 'facebook'], 120);
+    // no 'trusted' flag at all means no shortcut
+    Cache::put('oauth-login:tok-plain', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', $nonce), 'provider' => 'facebook'], 120);
 
     $this->withCookie('oauth_login_nonce', $nonce)
         ->get('http://a.test/admin/oauth/finish?token=tok-plain')
@@ -142,26 +151,32 @@ it('asks a login token that does not vouch for the mailbox for the emailed code'
     expect(session('2fa.user_id'))->toBe($user->getKey());
 });
 
-it('asks platform staff without the authenticator app for the emailed code even when the provider vouches for the mailbox', function (string $role): void {
+it('signs no platform staff in on a website\'s host, answering as for any failed sign-in', function (string $role, bool $withApp): void {
     Notification::fake();
-    $user = User::factory()->create();
+    $user = User::factory()->create(['two_factor_confirmed_at' => $withApp ? now() : null]);
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
     app(TeamContext::class)->forget();
     $nonce = 'the-initiating-browser-nonce';
-    Cache::put('oauth-login:tok-staff', ['uid' => $user->getKey(), 'nonce' => hash('sha256', $nonce), 'provider' => 'google', 'trusted' => true], 120);
+    Cache::put('oauth-login:tok-staff', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', $nonce), 'provider' => 'google', 'trusted' => true], 120);
 
     $this->withCookie('oauth_login_nonce', $nonce)
         ->get('http://a.test/admin/oauth/finish?token=tok-staff')
-        ->assertRedirect(route('admin.otp.challenge'));
+        ->assertRedirect(route('admin.login'))
+        ->assertSessionHasErrors(['email' => __('admin.oauth_failed')]);
 
     $this->assertGuest();
-    expect(session('2fa.user_id'))->toBe($user->getKey());
-})->with(['super_admin', 'support']);
+    expect(session('2fa.user_id'))->toBeNull();
+    Notification::assertNothingSent(); // no sign-in code mailed
+})->with([
+    'super_admin without the app' => ['super_admin', false],
+    'support without the app' => ['support', false],
+    'super_admin with the app' => ['super_admin', true],
+]);
 
 it('refuses oauth finish when the browser presents no nonce cookie', function (): void {
     $user = User::factory()->create();
-    Cache::put('oauth-login:tok-nocookie', ['uid' => $user->getKey(), 'nonce' => hash('sha256', 'real-nonce')], 120);
+    Cache::put('oauth-login:tok-nocookie', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', 'real-nonce')], 120);
 
     // A replayed token in a browser that never began the flow — no nonce cookie.
     $this->get('http://a.test/admin/oauth/finish?token=tok-nocookie')
@@ -172,7 +187,7 @@ it('refuses oauth finish when the browser presents no nonce cookie', function ()
 
 it('refuses oauth finish when the browser nonce does not match the token', function (): void {
     $user = User::factory()->create();
-    Cache::put('oauth-login:tok-wrong', ['uid' => $user->getKey(), 'nonce' => hash('sha256', 'real-nonce')], 120);
+    Cache::put('oauth-login:tok-wrong', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', 'real-nonce')], 120);
 
     $this->withCookie('oauth_login_nonce', 'a-different-nonce')
         ->get('http://a.test/admin/oauth/finish?token=tok-wrong')
@@ -257,8 +272,8 @@ it('connects the sender only if the person still manages settings when the provi
         'openidconnect.googleapis.com/*' => Http::response(['sub' => '42', 'email' => 'box@example.com']),
     ]);
 
-    $location = (string) $this->actingAs($manager)->get('http://a.test/admin/oauth/google/start?purpose=email')->headers->get('Location');
-    parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+    $start = $this->actingAs($manager)->get('http://a.test/admin/oauth/google/start?purpose=email');
+    parse_str((string) parse_url((string) $start->headers->get('Location'), PHP_URL_QUERY), $query);
 
     if (! $keepsRight) {
         app(Tenancy::class)->enter(1, fn () => $manager->roles()->detach());
@@ -266,8 +281,14 @@ it('connects the sender only if the person still manages settings when the provi
         app(TeamContext::class)->forget();
     }
 
-    $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state'])
-        ->assertRedirectContains('/admin/settings/email');
+    $back = $this->get('http://a.test/oauth/callback?code=the-code&state='.$query['state']);
+    if ($keepsRight) {
+        // nothing is stored on the callback's host: the website's own host finishes
+        expect(siteEmailConfig(1)['method'] ?? null)->toBe('smtp_password');
+        $back = $this->withCookie('oauth_login_nonce', (string) $start->getCookie('oauth_login_nonce')?->getValue())
+            ->get((string) $back->headers->get('Location'));
+    }
+    $back->assertRedirectContains('/admin/settings/email');
 
     $email = siteEmailConfig(1);
     expect($email['method'] ?? null)->toBe($keepsRight ? 'oauth2' : 'smtp_password')

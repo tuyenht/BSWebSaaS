@@ -51,7 +51,7 @@ final class StructuredData
             $graph[] = self::organization($brand, $orgId, $origin, is_array($page['branchPlaces'] ?? null) ? $page['branchPlaces'] : []);
         }
         if ($siteId !== null && $home) {
-            $graph[] = ['@type' => 'WebSite', '@id' => $siteId] + self::strip($page['websiteLd']) + ($orgId !== null ? ['publisher' => ['@id' => $orgId]] : []);
+            $graph[] = ['@type' => 'WebSite', '@id' => $siteId] + self::strip($page['websiteLd']) + ['publisher' => ['@id' => $orgId]];
         }
 
         $crumbs = self::breadcrumb($page['breadcrumb'] ?? null, $url);

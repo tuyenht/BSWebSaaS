@@ -1,10 +1,19 @@
 <?php
 
 use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\DuplicateEntry;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\EntryDraftAudit;
+use App\Modules\Cms\Support\EntryDraftFolder;
+use App\Modules\Cms\Support\PageCap;
+use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -15,10 +24,11 @@ use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
 /*
- * The free trial caps the pages and posts, and the products, a website holds (TrialRules::hasRoom()):
- * a new row decides "is there room?" under one per-site, per-cap advisory lock taken inside the
- * write's transaction, before it counts. Two writes racing for the last place therefore run one after
- * the other: the second waits for the first to finish, then counts the cap and is refused.
+ * The free trial caps the pages and posts, and the products, a website holds, and the leads a month that
+ * email its owner (TrialRules::hasRoom()): a new row decides "is there room?" under one per-site, per-cap
+ * advisory lock taken inside the write's transaction, before it counts (a lead's after its own insert).
+ * Two writes racing for the last place therefore run one after the other: the second waits for the
+ * first to finish, then counts the cap and is refused.
  *
  * PHP runs one statement at a time, so the race is staged on two real connections (as in
  * ContentBlockCapLockTest): the first write runs on pgsql_admin and stays uncommitted while the
@@ -39,13 +49,13 @@ beforeEach(function (): void {
     app()->setLocale('vi');
     Cache::flush();
 
-    // website 1 on a small trial: room for TCL_CAP pages and posts, and TCL_CAP products
+    // website 1 on a small trial: room for TCL_CAP pages and posts, TCL_CAP products and TCL_CAP lead emails a month
     $admin = DB::connection('pgsql_admin');
     $plan = (int) $admin->table('plans')->insertGetId([
         'key' => 'tcl-trial', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0,
         'created_at' => now(), 'updated_at' => now(),
     ]);
-    foreach (['trial.entries_max' => TCL_CAP, 'trial.products_max' => TCL_CAP] as $key => $value) {
+    foreach (['trial.entries_max' => TCL_CAP, 'trial.products_max' => TCL_CAP, 'trial.form_submissions_monthly' => TCL_CAP] as $key => $value) {
         $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => $key, 'value' => json_encode($value)]);
     }
     $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
@@ -181,4 +191,119 @@ it('lets exactly one of two racing first saves take the last product under the c
 
     expect(tclOnApp($save($categories[1], 'Đồ gá thứ hai')))->toBe(__('catalog.err_cap_full', ['max' => TCL_CAP]))
         ->and(tclHeld('products'))->toBe(TCL_CAP);
+});
+
+it('gives the month\'s last lead email to exactly one of two racing leads, keeping both leads', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $form = Form::query()->create(['key' => 'contact', 'name' => ['vi' => 'Liên hệ'], 'notify_emails' => ['sales@anvinh.test'], 'status' => 'active']);
+        for ($i = 1; $i < TCL_CAP; $i++) {
+            FormSubmission::query()->create(['form_id' => $form->id, 'data' => ['message' => 'x'], 'name' => "Khách {$i}", 'status' => 'new']);
+        }
+    });
+
+    // a lead stored as the contact form stores it, then asked whether it may still email the owner
+    // (SubmitForm::notify()), on whichever connection runs it; null when it is emailed
+    $lead = function (): ?string {
+        $kept = FormSubmission::query()->create([
+            'form_id' => Form::query()->value('id'), 'data' => ['message' => 'Cần báo giá'], 'name' => 'Khách mới', 'status' => 'new',
+        ]);
+
+        return app(TrialLeadMails::class)->allows($kept) ? null : 'kept without its email';
+    };
+
+    // the second lead waits for the first one's lock: it neither counts one below the cap nor takes the email
+    [$first, $whileOpen] = tclWhileFirstOpen($lead, $lead);
+    expect($first)->toBeNull()
+        ->and($whileOpen)->toBe('55P03')
+        ->and(tclHeld('form_submissions'))->toBe(TCL_CAP);
+
+    // run again once the first has committed: it counts the month's emails used up, and is kept without one
+    expect(tclOnApp($lead))->toBe('kept without its email')
+        ->and(tclHeld('form_submissions'))->toBe(TCL_CAP + 1);
+});
+
+it('lets exactly one of two racing copies take the last page the plan holds, and never makes a save under a held row wait', function (): void {
+    config(['tenancy.writes_by_plan' => true]);
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plan_features')->where('feature_key', 'trial.entries_max')->delete();
+    $admin->table('plan_features')->insert(['plan_id' => (int) $admin->table('sites')->where('id', 1)->value('plan_id'), 'feature_key' => 'site.pages_max', 'value' => json_encode(TCL_CAP)]);
+    app()->forgetScopedInstances();
+    [$source, $legal] = app(Tenancy::class)->enter(1, function (): array {
+        for ($i = 1; $i < TCL_CAP; $i++) {
+            Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        }
+        $source = Entry::query()->orderBy('id')->value('ulid');
+
+        return [$source, Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => [], 'page_kind' => PageKind::Legal])->ulid];
+    });
+    $writerId = $this->writerId;
+    $copy = function () use ($source, $writerId): ?string {
+        try {
+            app(DuplicateEntry::class)->handle(Entry::query()->where('ulid', $source)->firstOrFail(), User::query()->findOrFail($writerId));
+        } catch (AuthorizationException $e) {
+            return $e->getMessage();
+        }
+
+        return null;
+    };
+    $convert = fn (): ?string => app(PageCap::class)->refusalOfKind(Entry::query()->where('ulid', $legal)->lockForUpdate()->firstOrFail(), null);
+
+    // the second copy waits for the first one's lock; a legal text being made an ordinary page is told to try again
+    $tried = null;
+    [$first, $whileOpen] = tclWhileFirstOpen($copy, function () use ($convert, $copy, &$tried): ?string {
+        $tried = $convert();
+
+        return $copy();
+    });
+    expect($first)->toBeNull()
+        ->and($tried)->toBe(__('entries.err_pages_busy'))
+        ->and($whileOpen)->toBe('55P03')
+        ->and(tclHeld('entries'))->toBe(TCL_CAP + 1);
+
+    // once the first has committed both count the plan's number and are refused in plain words
+    $full = __('entries.err_pages_full', ['max' => TCL_CAP, 'legal' => PageCap::LEGAL_FREE]);
+    expect(tclOnApp($copy))->toBe($full)
+        ->and(tclOnApp($convert))->toBe($full)
+        ->and(tclHeld('entries'))->toBe(TCL_CAP + 1);
+});
+
+it('keeps the kind a held change picked when the page leaves the website while another page is being made', function (): void {
+    config(['tenancy.writes_by_plan' => true]);
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plan_features')->where('feature_key', 'trial.entries_max')->delete();
+    $admin->table('plan_features')->insert(['plan_id' => (int) $admin->table('sites')->where('id', 1)->value('plan_id'), 'feature_key' => 'site.pages_max', 'value' => json_encode(TCL_CAP + 10)]);
+    app()->forgetScopedInstances();
+    [$source, $legal] = app(Tenancy::class)->enter(1, function (): array {
+        $legal = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => [], 'page_kind' => PageKind::Legal, 'template_override' => PageKind::templateOf(PageKind::Legal)]);
+        $legal->translations()->create(['locale' => 'vi', 'title' => 'Điều khoản', 'slug' => 'dieu-khoan', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        EntryDraft::query()->create(['entry_id' => $legal->id, 'content' => [
+            'v' => 1,
+            'shared' => ['page_kind' => PageKind::About->value],
+            'locales' => ['vi' => ['title' => 'Giới thiệu', 'slug' => 'dieu-khoan', 'body' => ['blocks' => []]]],
+        ]]);
+
+        return [Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []])->ulid, $legal->ulid];
+    });
+    $writerId = $this->writerId;
+    $copy = function () use ($source, $writerId): ?string {
+        app(DuplicateEntry::class)->handle(Entry::query()->where('ulid', $source)->firstOrFail(), User::query()->findOrFail($writerId));
+
+        return null;
+    };
+    // the page is taken off the website, its held change with it (55P03 would mean it waited for the copy)
+    $fold = function () use ($legal): ?string {
+        app(EntryDraftFolder::class)->fold(Entry::query()->where('ulid', $legal)->firstOrFail(), null);
+
+        return null;
+    };
+
+    expect(tclWhileFirstOpen($copy, $fold))->toBe([null, null]);
+
+    app(Tenancy::class)->enter(1, function () use ($legal): void {
+        $page = Entry::query()->where('ulid', $legal)->firstOrFail();
+        expect($page->page_kind)->toBe(PageKind::About)
+            ->and($page->translationFor('vi')?->title)->toBe('Giới thiệu')
+            ->and(EntryDraft::query()->where('entry_id', $page->id)->exists())->toBeFalse()
+            ->and(AuditLog::query()->where('action', EntryDraftAudit::FOLDED)->sole()->meta)->not->toHaveKey('skipped_page_kind');
+    });
 });

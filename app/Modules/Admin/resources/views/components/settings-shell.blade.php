@@ -1,4 +1,4 @@
-@props(['active' => '', 'unsaved' => null, 'save' => 'save', 'discard' => 'resetChanges', 'hints' => [], 'head' => true, 'invalid' => 0, 'liveErrors' => false, 'firstError' => null, 'firstErrorDetail' => [], 'card' => 'normal', 'guide' => true])
+@props(['active' => '', 'unsaved' => null, 'save' => 'save', 'discard' => 'resetChanges', 'hints' => [], 'head' => true, 'invalid' => 0, 'liveErrors' => false, 'firstError' => null, 'firstErrorDetail' => [], 'card' => 'normal', 'guide' => true, 'below' => false])
 @php
     // The section's title row: its name, then an (i) button stuck to it (the same button and in-place
     // note as a field's explanation) that opens "Về mục <name>" right under the row, with the full
@@ -27,6 +27,8 @@
     // its frame and padding, so the groups run edge to edge with the page. `card` sets its inner
     // padding: 'normal' (22px), 'snug' (16px) and 'tight' (12px) for a section whose one panel
     // brings its own frame close to the edge, 'none' for a section drawn as separate cards of its own.
+    // A screen under a section (the usage log under the quotas) passes `below`: the section's row stays
+    // marked, and leads back to the section.
     // The section menu, in the design board's groups (Navigation\SettingsMenu), each item with its icon.
     $groups = \App\Modules\Admin\Navigation\SettingsMenu::groups($active);
     $items = array_merge([], ...array_column($groups, 'items'));
@@ -153,7 +155,7 @@
                                     $fullDesc = \Illuminate\Support\Facades\Lang::has('admin.set.desc.'.$item['key']) ? __('admin.set.desc.'.$item['key']) : '';
                                 @endphp
                                 <li x-show="hit($el.dataset.find)" data-find="{{ trim($item['label'].' '.$item['desc'].' '.$fullDesc) }}">
-                                    <a href="{{ route($item['route']) }}" data-set-item="{{ $item['key'] }}" @if ($on) aria-current="page" x-on:click="openCurrent($event)" @else wire:navigate @endif
+                                    <a href="{{ route($item['route']) }}" data-set-item="{{ $item['key'] }}" @if ($on && ! $below) aria-current="page" x-on:click="openCurrent($event)" @else @if ($on) aria-current="true" @endif wire:navigate @endif
                                        @class([
                                            'flex min-h-menu-row items-center gap-[11px] rounded-md px-3 py-[9px] text-[calc(0.8125rem+var(--user-text-boost))] transition-colors any-pointer-coarse:min-h-menu-row-touch',
                                            'bg-primary/10 font-semibold text-primary-text' => $on,

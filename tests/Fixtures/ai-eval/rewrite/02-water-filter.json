@@ -1,0 +1,52 @@
+{
+    "language": "vi",
+    "brand": "Nước Sạch Ví Dụ B",
+    "material": "Lắp đặt tại nhà, đổi lõi lọc theo lịch.",
+    "passages": [
+        {
+            "kind": "text",
+            "text": "Máy lọc nước giúp gia đình có nước sạch. Máy lọc nước loại bỏ cặn và mùi. Máy lọc nước cần thay lõi đúng hạn. Máy lọc nước của bạn đã đến lúc thay lõi chưa?"
+        },
+        {
+            "kind": "heading",
+            "text": "Khi nào nên thay lõi"
+        },
+        {
+            "kind": "text",
+            "text": "Lõi thô thay sau 6 tháng. Lõi than thay sau 12 tháng. Màng lọc thay sau 24 tháng. Nước chảy yếu là dấu hiệu lõi đã tắc."
+        },
+        {
+            "kind": "heading",
+            "text": "Tự thay hay gọi thợ"
+        },
+        {
+            "kind": "text",
+            "text": "Bạn có thể tự thay lõi thô. Bạn khóa van nước trước. Bạn vặn cốc lọc ra. Bạn lắp lõi mới vào."
+        }
+    ],
+    "edits": [
+        {
+            "instruction": "less_repetition",
+            "change": [
+                1
+            ],
+            "keyword": "máy lọc nước"
+        },
+        {
+            "instruction": "rhythm",
+            "change": [
+                5
+            ]
+        },
+        {
+            "instruction": "outro",
+            "change": [
+                5
+            ],
+            "words": 55
+        },
+        {
+            "instruction": "polish"
+        }
+    ]
+}

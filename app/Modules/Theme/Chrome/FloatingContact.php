@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Theme\Chrome;
 
+use App\Modules\Media\Support\SvgIconCheck;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\ContactPhone;
@@ -87,11 +88,12 @@ final class FloatingContact
 
     /**
      * A channel's own icon picture (`img`: the media library picture's ulid): the kinds and the largest
-     * file accepted. PNG and WebP only (an SVG needs a sanitizer first); square is advised, not required.
+     * file accepted. Square is advised, not required. The type alone is enough for an SVG: the only way one
+     * enters the library is the upload of this very icon, which holds it to SvgIconCheck.
      */
-    public const array ICON_MIMES = ['image/png', 'image/webp'];
+    public const array ICON_MIMES = ['image/png', 'image/webp', SvgIconCheck::MIME];
 
-    public const int ICON_MAX_BYTES = 51200;
+    public const int ICON_MAX_BYTES = SvgIconCheck::MAX_BYTES;
 
     /**
      * Channels every site keeps in its list (they can be switched off, not removed). "maps" ("Chỉ đường")
@@ -323,6 +325,28 @@ final class FloatingContact
         return strlen($digits) === 10 ? substr($digits, 0, 4).' '.substr($digits, 4, 3).' '.substr($digits, 7) : $number;
     }
 
+    /**
+     * The website's call number as its floating contact setting holds it, for a place that offers a call
+     * outside the group (the «Chat» button's panels), also while the group itself is switched off; null
+     * when the call channel is off or holds no number that passes.
+     *
+     * @param  mixed  $raw  the stored value (an array when set)
+     * @return array{href: string, text: string}|null
+     */
+    public static function callNumber(mixed $raw): ?array
+    {
+        foreach (is_array($raw) && is_array($raw['channels'] ?? null) ? $raw['channels'] : [] as $channel) {
+            if (! is_array($channel) || ($channel['key'] ?? null) !== 'phone' || ($channel['on'] ?? false) !== true) {
+                continue;
+            }
+            $number = self::clean('phone', $channel['value'] ?? null);
+
+            return $number === null ? null : ['href' => 'tel:'.$number, 'text' => self::spaced($number)];
+        }
+
+        return null;
+    }
+
     /** The stored value checked and tidied for its type, or null when it does not pass. */
     public static function clean(string $type, mixed $value): ?string
     {
@@ -451,7 +475,10 @@ final class FloatingContact
         return ! is_array($raw) || ($raw['bar_raise_call'] ?? true) !== false;
     }
 
-    /** Whether a click on a button is counted (default on; only false turns it off). */
+    /**
+     * Whether a tap on a button is sent on to the website's measuring tools (default on; only false turns
+     * it off). The website's own count of taps never depends on it.
+     */
     public static function track(mixed $raw): bool
     {
         return ! is_array($raw) || ($raw['track'] ?? true) !== false;

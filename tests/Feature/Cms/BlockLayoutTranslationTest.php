@@ -477,3 +477,24 @@ it('replaces text in blocks that exist, by their own id or by their source id, l
             ->and($same['blocks'][0]['props']['heading'])->toBe('Q&A');
     });
 });
+
+it('copies a list stored with other keys as a list, its items in their order', function (): void {
+    bltFakeTranslator();
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $body = ['blocks' => [['type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => [
+            'b' => ['q' => 'Giá bao nhiêu?', 'a' => 'Liên hệ'],
+            'a' => ['q' => 'Bao lâu?', 'a' => 'Hai tuần'],
+        ]]]]];
+        $copy = app(BlockLayoutTranslation::class);
+
+        expect(array_column($copy->segments($body), 'id'))
+            ->toBe(['b1.heading', 'b1.items.0.q', 'b1.items.0.a', 'b1.items.1.q', 'b1.items.1.a']);
+
+        $out = $copy->build($body, 'vi', 'en');
+        expect($out['body']['blocks'][0]['props']['items'])->toBe([
+            ['q' => '[en] Giá bao nhiêu?', 'a' => '[en] Liên hệ'],
+            ['q' => '[en] Bao lâu?', 'a' => '[en] Hai tuần'],
+        ])->and($out['source']['blocks'][0]['props']['items'])->toBe(array_values($body['blocks'][0]['props']['items']));
+    });
+});

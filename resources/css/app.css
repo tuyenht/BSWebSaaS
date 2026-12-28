@@ -5,6 +5,8 @@
 
 /* Admin chrome value switches (dark scheme, topbar/sidebar presets, zone overrides). */
 @import './admin-chrome.css';
+/* The «Giao diện» drawer and the four text sizes. */
+@import './admin-look.css';
 
 /* Shared record-list rows (<x-bs-admin::list>): layout by the list's own width. */
 @import './admin-list.css';
@@ -49,8 +51,11 @@
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
-/* docs/ holds design exports and handoffs full of prototype classes the app never renders. */
+/* Not pages of the app: docs/ holds design exports and handoffs full of prototype classes, tests/ and
+   .claude/ quote class names to check or explain them. What a page draws is in app/, themes/ and resources/. */
 @source not '../../docs';
+@source not '../../tests';
+@source not '../../.claude';
 
 /*
  | Admin design tokens — names follow docs/notes/design-tokens.md: tier 1 source values, tier 2
@@ -140,10 +145,15 @@
     --color-info-text: #026fa2;
     --color-warning-text: #906405;
     --color-danger-text: #bf371a;
+    --color-toast-danger: #f2836f;                 /* an error's edge and icon on a message box (its fill is --color-text-strong, dark here) */
     --color-success-soft: color-mix(in oklab, var(--color-success-base) 10%, transparent);
     --color-info-soft: color-mix(in oklab, var(--color-info-base) 10%, transparent);
     --color-warning-soft: color-mix(in oklab, var(--color-warning-base) 10%, transparent);
     --color-danger-soft: color-mix(in oklab, var(--color-danger-base) 10%, transparent);
+    /* «Cần xem lại» (board 16, «Khách liên hệ»): the count of spam not yet looked at and the «Mới vào»
+       label, a deep amber fill under white text (5.0:1) — the same in both schemes. */
+    --color-review: #b45309;
+    --color-on-review: #ffffff;
     --color-secondary: #2f69d4;                   /* fill under white text: white 5.14:1 */
     --color-secondary-text: #2f69d4;              /* text/soft/outline · 4.65 page · 4.55 soft tint (dark step in admin-chrome) */
 
@@ -178,6 +188,8 @@
     --color-topbar-user: color-mix(in oklab, var(--color-primary-text) 10%, transparent); /* user chip (initials) bg */
     --color-topbar-user-block: #f3f3f9;           /* user slab — same fill family as the search */
     --color-topbar-user-fg: var(--color-primary-text); /* user chip initial letter */
+    --color-topbar-warn: #b45309;                 /* security dot on the bar, >=3 as a graphic (board 01 .tb-secdot) · 5.0 */
+    --color-topbar-note: #3577f1;                 /* the same dot when only a passkey is left · 4.1 */
     --color-footer-fg: var(--color-text-muted);   /* secondary text on the page bg — follows the scheme's muted ink */
 
     /* ---- Shadow, layout, layers, motion ----------------------------------------------------- */
@@ -417,6 +429,14 @@
         box-shadow: inset 0 0 0 1px var(--color-primary-text);
         color: var(--color-on-primary);
         font-weight: 600;
+
+        /* forced colours drop the fill and the edge: the system's own mark says which one is chosen */
+        @media (forced-colors: active) {
+            forced-color-adjust: none;
+            background: Highlight !important;
+            color: HighlightText !important;
+            outline-color: CanvasText !important;
+        }
     }
 
     & > button:disabled {
@@ -508,6 +528,16 @@
             transition: none;
         }
     }
+}
+
+/* The admin's one native tick: every checkbox and every radio that shows its own circle wears it, so no
+   screen picks a size or a colour (18px on every board). The ink colour, not the fill: it is the one the
+   dark scheme lightens. A box beside words adds `mt-0.5`, the boards' 2px, to meet their first line. */
+@utility tick-box {
+    flex-shrink: 0;
+    width: 1.125rem;
+    height: 1.125rem;
+    accent-color: var(--color-primary-text);
 }
 
 @utility switch-row {
@@ -630,6 +660,10 @@
 [data-bs-lazy][data-bs-lazy-failed] [data-bs-lazy-wait] {
     display: none !important;
 }
+/* a text's writing area stands inside the builder, a part of its own that did start */
+[data-pb-text][data-bs-lazy-failed] > [data-bs-lazy-error] {
+    display: flex !important;
+}
 
 /* Keyboard focus — one indicator for every control in the admin shells: the focus-ring tokens
    (admin-chrome.css) as a 2px outline 2px off the element, >= 3:1 on the page, the card and, via
@@ -662,25 +696,28 @@
 
 /* Tailwind 4's preflight resets <button> to cursor:default; every enabled button in the
    admin performs an action, so restore the pointer affordance globally (disabled ones
-   keep the default cursor). Sits outside all layers so it wins over preflight. */
-button:not(:disabled) {
-    cursor: pointer;
+   keep the default cursor). In the base layer, after preflight, so that a button which names its own
+   cursor (locked, dragging, busy) keeps it. */
+@layer base {
+    button:not(:disabled) {
+        cursor: pointer;
+    }
 }
 
 /* Rich-editor video embed (VideoEmbed::html) — responsive 16:9 (or the 4:3 / 1:1 modifier)
-   without inline layout styles.
-   The storefront stylesheet must carry the same rule when P2 renders these bodies. */
-.video-embed {
+   without inline layout styles. Scoped to the editor's writing area: the storefront turns these
+   frames into its own click-to-load boxes and carries its own rules. */
+.jodit-wysiwyg .video-embed {
     position: relative;
     aspect-ratio: 16 / 9;
 }
-.video-embed--4x3 {
+.jodit-wysiwyg .video-embed--4x3 {
     aspect-ratio: 4 / 3;
 }
-.video-embed--1x1 {
+.jodit-wysiwyg .video-embed--1x1 {
     aspect-ratio: 1;
 }
-.video-embed iframe {
+.jodit-wysiwyg .video-embed iframe {
     width: 100%;
     height: 100%;
     border: 0;
@@ -697,7 +734,7 @@ button:not(:disabled) {
 /* Heading levels by weight and size: the panel title, then each group, then each choice's label. */
 .block-look > legend {
     margin-bottom: 0.25rem;
-    font-size: 1rem;
+    font-size: var(--text-lead);
     font-weight: 700;
 }
 .block-look__group {
@@ -756,6 +793,11 @@ button:not(:disabled) {
     /* The pressed state is already announced; the tick is for the eye only. */
     content: '✓ ' / '';
 }
+/* The words keep their weight on the chosen card: it is the set that is shown, not the choice. */
+.block-look__sample,
+.block-look__hint {
+    font-weight: 400;
+}
 .block-look__sample {
     display: grid;
     gap: 0.125rem;
@@ -763,14 +805,33 @@ button:not(:disabled) {
     border-radius: 0.25rem;
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
 }
-.block-look__sample > span:last-child {
-    justify-self: start;
-    padding: 0 0.375rem;
-    border-radius: 0.25rem;
+/* The main button and the outlined second one, in the set's colours. */
+.block-look__buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: auto;
+
+    & > span {
+        padding: 3px 10px;
+        border-radius: 5px;
+        font-size: var(--text-caption);
+        font-weight: 600;
+        line-height: 1.4;
+    }
+}
+/* Whether text and button can be read on the set: a glyph and words, never the colour alone. */
+.block-look__read {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    line-height: 1.3;
 }
 .block-look__hint {
     color: var(--color-text-muted);
-    font-size: 0.8125rem;
+    font-size: var(--text-small);
 }
 .block-look__warn {
     padding: 0.5rem 0.75rem;
@@ -778,7 +839,7 @@ button:not(:disabled) {
     border-radius: 0.25rem;
     background: var(--color-warning-soft);
     color: var(--color-text);
-    font-size: 0.8125rem;
+    font-size: var(--text-small);
 }
 .block-look summary {
     min-height: var(--spacing-control);
@@ -1139,6 +1200,10 @@ button:not(:disabled) {
 .ref-card[data-k='gone'] {
     border-color: color-mix(in srgb, var(--color-danger-text) 55%, var(--color-surface));
     background: color-mix(in srgb, var(--color-danger-text) 4%, var(--color-surface));
+}
+/* a shared block hidden on this page: the ground of a hidden block's row */
+.ref-card[data-block-hidden] {
+    background: var(--color-surface-hover);
 }
 .ref-card__hd {
     display: flex;
