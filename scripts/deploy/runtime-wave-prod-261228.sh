@@ -9,7 +9,7 @@
 #             OLD..TARGET^1 holds only paths the engine calls `tooling` (everything else is released by the engine first).
 #  - The app image is CANDIDATE, built and tested BEFORE the merge and taken by id. It is never rebuilt here: the Dockerfile
 #    takes PECL extensions and composer:2 unpinned, so a rebuild would not be the image that was tested.
-# Usage (the owner, or the AI with the owner's permission; a quiet hour, not 03:10-05:50, 06:55-07:15 or 09:35-10:55 VN):
+# Usage (the owner, or the AI with the owner's permission; a quiet hour; steps 0-2 refuse to begin in the hours of CLOSED below):
 #     bash <this script> check <OLD sha> [<TARGET sha>]   # read-only; without TARGET only prod and the images are checked
 #     tmux new-session -d -s wave 'bash <this script> run <OLD sha> <TARGET sha>; exec bash'      # then: tmux attach -t wave
 #     bash <this script> 2                                # resume at a step after a stop (1-3)
@@ -73,6 +73,8 @@ PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem
 P=bsweb_prod_
 HORIZON_GRACE=100   # as the engine: above every job's own limit but that of an AI step
 MAX_AGE=7200        # step 0's picture is trusted for 2 hours
+EDGE_WAIT=120       # seconds the website may take to answer after the switch
+CLOSED=(0300-0550 0645-0715 0925-1055)   # VN time: backups and daily jobs, each from 10 minutes before
 SELF=$(readlink -f "$0")
 NAME=$(basename "$SELF" .sh)
 STATE=$DEV/plans/reports/$NAME-state
@@ -97,9 +99,11 @@ TEE=$!
 export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 CI=true
 
 # ---------------------------------------------------------------- stops
-rollback_lines() {
-    local up='docker compose up -d --no-deps --pull never'
+rollback_lines() { # the commits are the ones step 0 wrote down: what was typed for this run may be another
+    local up='docker compose up -d --no-deps --pull never' OLD TARGET
+    OLD=$(cat "$STATE/old" 2>/dev/null || true) TARGET=$(cat "$STATE/target" 2>/dev/null || true)
     printf 'Lùi bằng script: bash %s rollback\n' "$SELF"
+    if [ -z "$OLD" ] || [ -z "$TARGET" ]; then printf 'Không đọc được commit cũ trong %s nên không có dòng lùi tay: nhắn AI ngay.\n' "$STATE"; return 0; fi
     printf 'Lùi tay nếu script không chạy được (theo thứ tự):\n'
     printf '  cd %s && git reset -q --hard %s && docker tag %s %s && %s app\n' "$PROD" "$OLD" "$OLD_IMAGE" "$IMAGE" "$up"
     printf '  docker stop %sscheduler; docker stop -t %s %shorizon\n' "$P" "$HORIZON_GRACE" "$P"
@@ -115,7 +119,8 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
     printf '!!!!! Chưa làm các bước sau. Nhắn AI: "xem log %s"\n' "$LOG" >&2
     if [ -n "$HALF" ] || hold_ours; then
         printf '!!!!! Prod đang đổi dở, bộ khung deploy bị chặn (%s) cho tới khi chạy xong hoặc lùi xong.\n' "$HOLD" >&2
-        rollback_lines | sed 's/^/!!!!! /' >&2
+        if [ -n "$LOCKED" ]; then rollback_lines | sed 's/^/!!!!! /' >&2
+        else printf '!!!!! Có thể một lần chạy khác đang làm việc này (tmux ls): ĐỪNG gõ lệnh lùi nào, chờ nó xong hoặc nhắn AI.\n' >&2; fi
     fi
     [ -z "$HINT" ] || printf '!!!!! %s\n' "$HINT" >&2
     case "${NEXT:-$CUR}" in
@@ -161,8 +166,16 @@ wait_for() { # wait_for <what> <wanted> <command…>: up to 30 s
 take_lock() { # held until this script ends
     [ -z "$LOCKED" ] || return 0
     exec 9> "$LOCKFILE"
-    flock -n 9 || die "một lần deploy khác đang chạy (khóa $LOCKFILE); chưa đổi gì"
+    flock -n 9 || die "một lần deploy khác đang chạy (khóa $LOCKFILE); lần gõ này chưa đổi gì"
     LOCKED=1
+}
+hours_ok() { # nothing begins into the backups and the daily jobs
+    local r now
+    now=$((10#$(TZ=Asia/Ho_Chi_Minh date +%H%M)))
+    for r in "${CLOSED[@]}"; do
+        [ "$now" -lt $((10#${r%-*})) ] || [ "$now" -ge $((10#${r#*-})) ] \
+            || die "bây giờ là giờ sao lưu và việc hằng ngày (${r/-/ tới }, giờ Việt Nam): lần gõ này chưa đổi gì. Chạy lại sau giờ đó"
+    done
 }
 hold_ours() { [ -e "$HOLD" ] && grep -q "^$HOLD_MARK " "$HOLD"; }
 hold_free() { [ ! -e "$HOLD" ] || hold_ours || die "bộ khung deploy đang bị một việc khác chặn ($HOLD): $(head -c 300 "$HOLD"). Chưa đổi gì; nhắn AI"; }
@@ -193,9 +206,8 @@ background_down() { # the scheduler, then Horizon, its workers ending the jobs t
     stop_ctr horizon "$grace"
     [ $((SECONDS - s)) -lt "$grace" ] || note "Có việc nền chạy quá $grace giây nên bị cắt giữa chừng: 10 phút nữa nhắn AI xem bảng failed_jobs"
 }
-background_up() { # after a stop in between: start again what was stopped. The stop comes first once more: one cut off by Ctrl-C goes
-    # on inside Docker, and a start meanwhile would do nothing. Without PgBouncer or Valkey every job would fail for good, so
-    # then both stay down, which is said
+background_up() { # after a stop in between: start again what was stopped. Without PgBouncer or Valkey every job would fail for good,
+    # so then both stay down, which is said
     local s down=$DOWN
     [ -n "$down" ] || return 0
     DOWN=
@@ -204,10 +216,21 @@ background_up() { # after a stop in between: start again what was stopped. The s
         return 0
     fi
     printf '!!!!! Bật lại %s (chờ việc nền đang chạy xong, tối đa %s giây)...\n' "$down" "$HORIZON_GRACE" >&2
-    for s in $down; do
-        docker stop -t "$HORIZON_GRACE" "$P$s" >/dev/null 2>&1 || true
-        docker start "$P$s" >/dev/null 2>&1 || printf '!!!!! %s đang dừng và chưa bật lại được: nhắn AI ngay.\n' "$P$s" >&2
+    for s in $down; do start_again "$P$s" || printf '!!!!! %s đang dừng và chưa bật lại được: nhắn AI ngay.\n' "$P$s" >&2; done
+}
+start_again() { # start_again <container>. The stop comes first once more: one cut off by Ctrl-C goes on inside Docker, and a start
+    # meanwhile finds the container running and does nothing. This stop can be cut off too, so the start waits until the container
+    # is down
+    local r=
+    docker stop -t "$HORIZON_GRACE" "$1" >/dev/null 2>&1 || true
+    for _ in $(seq 1 $((HORIZON_GRACE + 10))); do
+        r=$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null || true)
+        [ "$r" = true ] || break
+        sleep 1 || true
     done
+    [ "$r" != true ] || printf '!!!!! %s chưa dừng hẳn, có thể dừng sau lệnh bật dưới đây: xem docker ps, không thấy nó thì chạy docker start %s\n' "$1" "$1" >&2
+    for _ in 1 2 3; do ! docker start "$1" >/dev/null 2>&1 || return 0; sleep 1 || true; done
+    return 1
 }
 
 # ---------------------------------------------------------------- the pieces: each is left alone when it already runs that image
@@ -233,21 +256,22 @@ put_apps() { # put_apps <image id> <service…>; bsweb/app:prod names that image
     [ -z "$off" ] || up --force-recreate "${@:2}"
     for s in "${@:2}"; do expect "$s (hộp | đang chạy)" "$(ctr "$s")" "$1 true"; done
 }
-wait_edge() { # wait_edge <date +%s%N>: until the home page answers 200 through the edge
-    local n
-    for _ in $(seq 1 240); do
-        n=$(status "https://$HOST/")
-        if [ "$n" = 200 ]; then echo "OK   trang chủ trả 200 qua Caddy sau $(( ($(date +%s%N) - $1) / 1000000 )) ms kể từ lúc bắt đầu đổi"; return 0; fi
+wait_edge() { # wait_edge <date +%s%N> <since when, in words>: until the home page answers 200 through the edge. By the clock: a page
+    # that never answers takes 10 s a try
+    local n='' end=$((SECONDS + EDGE_WAIT))
+    while [ "$SECONDS" -lt "$end" ]; do
+        n=$(status "https://$HOST/" 10)
+        if [ "$n" = 200 ]; then echo "OK   trang chủ trả 200 qua Caddy sau $(( ($(date +%s%N) - $1) / 1000000 )) ms kể từ $2"; return 0; fi
         sleep 0.5
     done
-    die "trang chủ chưa trả 200 sau 2 phút (lần cuối: $n)"
+    die "trang chủ chưa trả 200 sau $EDGE_WAIT giây (lần cuối: $n)"
 }
 
 # ---------------------------------------------------------------- checks
-status() { # status <url>: the HTTP code; the added query skips the edge cache
+status() { # status <url> [seconds]: the HTTP code; the added query skips the edge cache
     local q='?'
     [[ "$1" != *\?* ]] || q='&'
-    curl -s -o /dev/null -m 15 -w '%{http_code}' "$1${q}v=$(date +%s%N)" || true
+    curl -s -o /dev/null -m "${2:-15}" -w '%{http_code}' "$1${q}v=$(date +%s%N)" || true
 }
 pages_ok() { # every page answers as in step 0
     local p want n
@@ -349,7 +373,9 @@ s0() {
         take_lock
         ! hold_ours || { NEXT=rollback; die "prod đang đổi dở: không làm lại từ đầu. Chạy tiếp bằng 2 hoặc 3, hoặc rollback"; }
         [ ! -s "$STATE/done" ] || { NEXT=rollback; die "đợt này đã XONG lúc $(cat "$STATE/done"); không làm lại"; }
+        hours_ok
         rm -f "$STATE"/s*-ok "$STATE"/t-* "$STATE/pgb-ini"
+    else note "Không chạy trong các giờ (Việt Nam, giờ phút viết liền): ${CLOSED[*]}"
     fi
     hold_free
     x=$(git -C "$PROD" rev-parse HEAD)
@@ -395,6 +421,7 @@ s1() { # prepare while the old stack serves: nothing running, the checkout or bs
     local d a f x
     begin s0-ok 0
     ! hold_ours || { NEXT=2; die "prod đang đổi dở: bước 1 chỉ chạy trước khi đổi"; }
+    hours_ok
     expect "hộp mới chạy được trên máy này" "$(rt "$CANDIDATE" frankenphp version | sed -n 1p)" "$FP_LINE_NEW"
     expect "PgBouncer mới chạy được trên máy này" "$(rt --entrypoint pgbouncer "$PGB_NEW" --version | sed -n 1p)" "PgBouncer $PGB_NEW_VER"
     x=$(rt --entrypoint valkey-server "$VK_NEW" --version)
@@ -419,6 +446,7 @@ s1() { # prepare while the old stack serves: nothing running, the checkout or bs
 s2() { # the switch
     local head x s t off=
     begin s1-ok 1
+    hold_ours || hours_ok   # half changed is worse than the hour
     head=$(git -C "$PROD" rev-parse HEAD)
     [ "$head" = "$OLD" ] || { hold_ours && [ "$head" = "$TARGET" ]; } || die "prod ở commit lạ $head"
     tree_ok
@@ -445,7 +473,7 @@ s2() { # the switch
         DOWN=
     fi
     HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
-    wait_edge "$t"
+    wait_edge "$t" "lúc bắt đầu đổi"
     date -u '+%F %T' > "$STATE/t-up"
 }
 s3() { # smoke
@@ -468,7 +496,10 @@ s3() { # smoke
     for x in app horizon scheduler; do   # a recreate re-reads .env: still no app process holds the superuser password
         expect "$x: mật khẩu superuser trong env/.env" "$(docker exec "$P$x" sh -c 'echo "env=${DB_ADMIN_PASSWORD:+SET} dotenv-lines=$(grep -c "^DB_ADMIN_PASSWORD=." /app/.env)"' || true)" "env= dotenv-lines=0"
     done
-    expect "PostgreSQL và Caddy: cùng container, không khởi động lại" "$(started)" "$(cat "$STATE/started")"
+    x=$(started)
+    expect "PostgreSQL và Caddy: cùng container như trước" "$(cut -d' ' -f1,2 <<<"$x")" "$(cut -d' ' -f1,2 "$STATE/started")"
+    if [ "$x" = "$(cat "$STATE/started")" ]; then echo "OK   PostgreSQL và Caddy không khởi động lại"
+    else echo "LƯU Ý PostgreSQL hoặc Caddy đã khởi động lại từ bước 0; đợt này không làm việc đó (máy vừa khởi động lại?). Nhắn AI xem"; fi
     for x in app horizon scheduler pgbouncer valkey; do expect "$x tự khởi động lại từ khi tạo (lần)" "$(docker inspect -f '{{.RestartCount}}' "$P$x")" "0"; done
     # printed, not a stop, as in the engine: a visitor's bad request can log an error too
     t=$(cat "$STATE/t-up")
@@ -488,6 +519,7 @@ rollback() { # each piece that is not on its old image, the website first
     take_lock
     need target 0
     OLD=$(cat "$STATE/old") TARGET=$(cat "$STATE/target")
+    hold_free
     head=$(git -C "$PROD" rev-parse HEAD)
     if after_target "$head"; then IMGONLY=1
     else [ "$head" = "$OLD" ] || [ "$head" = "$TARGET" ] || die "prod ở commit lạ $head. Chưa lùi gì; nhắn AI"; tree_ok; fi
@@ -510,7 +542,7 @@ rollback() { # each piece that is not on its old image, the website first
         put_apps "$OLD_IMAGE" horizon scheduler
         DOWN=
     fi
-    wait_edge "$t"
+    wait_edge "$t" "lúc bắt đầu lùi (tính cả lúc chờ việc nền dừng, website có thể đã chạy lại sớm hơn)"
     [ -z "$gitbad" ] || die "app, horizon, scheduler đã chạy hộp cũ; cây code trong prod chưa về ${OLD:0:8} (lỗi của git ở trên; đĩa đầy hoặc khóa git còn đó, ĐỪNG tự xóa khóa) nên PgBouncer và Valkey chưa lùi"
     apps_ok "$OLD_IMAGE" "$FP_LINE_OLD"
     if [ -n "$IMGONLY" ]; then echo "LƯU Ý prod đã ở ${head:0:8}, sau đích: chỉ lùi hộp app; code, PgBouncer và Valkey giữ nguyên"
