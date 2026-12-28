@@ -59,7 +59,8 @@ function llmsSite(int $posts = 3, int $products = 2, string $name = 'Xưởng M�
         }
         $catalog = StorefrontCards::category($mark.'Sản phẩm', 'san-pham');
         StorefrontCards::catalog($catalog);
-        StorefrontCards::category($mark.'Đồ gá', 'do-ga', $catalog);
+        StorefrontCards::category($mark.'Đồ gá', 'do-ga', $catalog)->translations()->update(['description' => 'Đồ gá theo bản vẽ.']);
+        StorefrontCards::category($mark.'Dự án', 'du-an'); // nothing to read yet
         foreach (range(1, $products) as $n) {
             StorefrontCards::product("{$mark}Hàng {$n}", "hang-{$n}", $catalog, null, $at->addDays($n));
         }
@@ -89,7 +90,7 @@ it('names the website, tells how to read a page, and lists its pages, categories
         ->toContain("\n## Bài viết mới\n\n- [Tin 3](".LLMS_HOST."/tin-tuc/tin-3)\n- [Tin 2]")
         ->toContain("\n## Sản phẩm mới\n\n- [Hàng 2](".LLMS_HOST."/hang-2)\n- [Hàng 1]")
         ->toContain("\n## Sơ đồ website\n\n- [sitemap.xml](".LLMS_HOST.'/sitemap.xml)')
-        ->not->toContain('/the/cnc')
+        ->not->toContain('/the/cnc')->not->toContain('/du-an')
         ->and($response->headers->get('Content-Type'))->toBe('text/plain; charset=utf-8')
         ->and($response->headers->get('X-Content-Type-Options'))->toBe('nosniff')
         ->and($response->headers->get('Content-Language'))->toBe('vi')
@@ -138,7 +139,7 @@ it('lists one website only', function (): void {
         ->and(llmsGet(host: 'http://khac.platform.test')->getContent())->toContain('Của khác Tin 1')->not->toContain('mau.platform.test');
 });
 
-it('asks the database at most eight questions of its own, however much the website holds, and lists twenty of the newest', function (): void {
+it('asks the database at most eleven questions of its own, however much the website holds, and lists twenty of the newest', function (): void {
     $siteId = llmsSite(posts: 24, products: 23);
     app(Tenancy::class)->enter($siteId, fn () => SiteProfile::query()->updateOrCreate(['site_id' => $siteId], ['brand_name' => 'Xưởng Mẫu']));
     $count = function (string $path): int {
@@ -155,7 +156,7 @@ it('asks the database at most eight questions of its own, however much the websi
     $text = (string) llmsGet()->getContent();
 
     // finding the website and its state (two) comes before any address of it
-    expect($count('/llms.txt') - 2)->toBeLessThanOrEqual(8)
+    expect($count('/llms.txt') - 2)->toBeLessThanOrEqual(11)
         ->and(substr_count($text, '/tin-tuc/tin-'))->toBe(20)->and($text)->toContain('/tin-24)')->not->toContain('/tin-4)')
         ->and(substr_count($text, '/hang-'))->toBe(20);
 });

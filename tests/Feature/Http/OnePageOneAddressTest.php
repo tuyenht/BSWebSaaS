@@ -69,7 +69,8 @@ it('leads an old website’s address behind the file to the page that replaced i
     });
 
     $first = opaOpen('http://a.test'.$opened)->assertStatus(301);
-    opaOpen('http://a.test'.$first->headers->get('Location'))->assertStatus(301)->assertHeader('Location', 'http://a.test/gioi-thieu');
+    // what the old address asked goes along (RawQuery::carriedTo)
+    opaOpen('http://a.test'.$first->headers->get('Location'))->assertStatus(301)->assertHeader('Location', 'http://a.test/gioi-thieu'.strstr($opened, '?'));
 })->with([
     'a path' => ['/index.php/bai-cu', '/bai-cu', '/index.php/bai-cu'],
     'the whole address' => ['https://www.a.test/index.php/tin/bai-cu.html?Itemid=5', '/tin/bai-cu.html', '/index.php/tin/bai-cu.html?Itemid=5'],
@@ -135,6 +136,7 @@ it('takes the same name as an old address of another language, where a visitor m
     app(Tenancy::class)->enter(2, function (): void {
         $book = app(RedirectBook::class);
         expect($book->problems(null, 'en', '/en/index.php', '/about', []))->toBe([])
+            ->and($book->problems(null, 'en', '/index.php', '/about', []))->toBe([])
             ->and($book->save(null, 'en', '/en/index.php', '/about', 301, [])?->from_path)->toBe('/index.php');
     });
 

@@ -16,12 +16,13 @@ Sources with quotes and URLs: `docs/notes/seo-geo-sources.md` (read 2026-11-11).
 
 ## 1. Crawling and indexing
 - HTML is complete on the server (Blade SSR). Links are real `<a href>`; nothing important appears only after JS.
-- Real status codes: missing = 404 (or 410 when removed for good), moved = 301 to the new URL, never a 200 "not found" page.
-- Every indexable page has a self `canonical`. Paged lists canonicalise to themselves.
+- Real status codes: missing = 404 (or 410 when removed for good), moved = 301 to the new URL with the visitor's query kept (`RawQuery::carriedTo`: advert and newsletter links keep their source), never a 200 "not found" page.
+- Every indexable page has a self `canonical`. Paged lists canonicalise to themselves; a page number past the last item is a 404, only the first page of an empty list opens.
 - One page, one address. A server opens every page again behind the PHP file it starts (`/index.php/x`, `/frankenphp-worker.php/x`): `OmitEntryFile` sends those to `/x`. A test of it sets `SCRIPT_NAME` and `SCRIPT_FILENAME`; a plain `$this->get('/index.php/x')` never sees the fault.
 - Google stopped using rel=prev/next in 2019; keep them only as harmless link hints — crawlable `<a href>` links to every page plus a self canonical are what count.
 - `sitemap.xml` lists only pages that answer 200, are canonical and are indexable. Never list noindex pages (thank-you, search results, cart, checkout, account, admin). The one exception: on a name of the website other than its primary (above all the address it moved away from; the primary's `www` twin redirects whole), `sitemap.xml` lists that name's own addresses, each a 301, and `robots.txt` stays readable beside it, so search engines come back to them and move the result.
-- `lastmod` is the time of the last significant change, so Google and Bing keep trusting it. Never write a fake "now". A list page's lastmod is its newest member's change.
+- A category with nothing to read in a language (no public item its list shows, products sold out and hidden for a while still counting as items, no description, no blocks of its own) is `noindex,follow` and left out of `sitemap.xml` and `/llms.txt` until its first item is published; one rule for the three, `CategoryContent`.
+- `lastmod` is the time of the last significant change, so Google and Bing keep trusting it. Never write a fake "now". A list page carries no `lastmod`: its list changes with every post that joins or leaves it, which no column records, and no date is better than a wrong one.
 - Add `<image:image><image:loc>` for each page's main images. Leave out `changefreq` and `priority`: both engines ignore them. The Google sitemap ping is gone.
 - `robots.txt` names the sitemap.
 - HTML answers carry `ETag` or `Last-Modified` and honour `If-None-Match` / `If-Modified-Since` with 304. Googlebot supports both, and it cuts crawl cost.
@@ -117,7 +118,8 @@ These rules apply to pack writers, demo content and the admin's writing hints.
     - sitemap hygiene: over 50,000 URLs or 50 MB per file, URLs on another host (fail); duplicate URLs and lastmod in the future (warn);
     - hreflang (HTML links): self link equal to the canonical, return links between fetched pages, valid language codes, alternates answering 200;
     - `robots.txt` (5xx fails: Google treats it as disallow-all) and soft 404 (an unknown path must answer 404 or 410);
-    - no page opens behind the server's PHP file (`/index.php/…`, `/frankenphp-worker.php/…`, encoded too).
+    - no page opens behind the server's PHP file (`/index.php/…`, `/frankenphp-worker.php/…`, encoded too);
+    - a list ends: `?page=50` of a list (the first 20) never answers 200 with nothing on it.
   - Warnings (advice, never an exit code): identical lastmod on 10+ URLs (looks fake), several hreflang languages without `x-default`, `robots.txt` without a sitemap line, HTML over 2 MB (a reported Googlebot limit, not in our sources note), missing og:title / og:image / og:url, first content image lazy-loaded, title over 60 characters (Google sets no limit).
   - It also prints coverage numbers: lastmod, sitemap images, ETag, images without size.
   - It sends one request at a time. The pure checks have tests: `node --test tests/js/seo-audit.test.mjs`.

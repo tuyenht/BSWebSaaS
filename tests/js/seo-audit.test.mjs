@@ -2,7 +2,7 @@
 // `node --test tests/js/seo-audit.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { entryFilePaths, staysBehindFile, firstImageLazy, hreflangIssues, mixedContent, pageFacts, placeholderHits, sitemapIssues, validHreflang } from '../../scripts/storefront/seo-audit.mjs';
+import { codedAddress, entryFilePaths, fewLinksTo, linkedPages, listedItems, losesQuery, mainWords, staysBehindFile, firstImageLazy, hreflangIssues, mixedContent, pageFacts, placeholderHits, sitemapIssues, validHreflang } from '../../scripts/storefront/seo-audit.mjs';
 
 const page = (url, alternates, canonical = url) => ({ url, canonical, alternates: alternates.map(([lang, href]) => ({ lang, href })) });
 const A = 'https://x.test/';
@@ -128,5 +128,47 @@ test('an address behind the server\'s file may lead to the page or be missing, n
     }
     for (const [status, location] of [[200, null], [500, null], [503, null], [301, '/index%2Ephp/do-ga'], [301, '/index.php'], [301, '/%69ndex.php/giam-50%'], [302, 'https://x.test/frankenphp-worker.php/do-ga'], [301, null]]) {
         assert.equal(staysBehindFile(status, location, at), true, `${status} ${location}`);
+    }
+});
+
+test('a list page names its members; one with none counts 0, any other page is no list', () => {
+    const page = (graph) => `<head><script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': graph })}</script></head>`;
+    const items = [{ '@type': 'ListItem', position: 1, name: 'A', url: 'https://x.test/a' }, { '@type': 'ListItem', position: 2, name: 'B', url: 'https://x.test/b' }];
+    const crumbs = { '@type': 'BreadcrumbList', itemListElement: items };
+
+    assert.equal(listedItems(page([crumbs, { '@type': 'CollectionPage', mainEntity: { '@type': 'ItemList', itemListElement: items } }])), 2);
+    assert.equal(listedItems(page([crumbs, { '@type': 'CollectionPage' }])), 0);
+    assert.equal(listedItems(page([crumbs, { '@type': 'WebPage' }])), null);
+    assert.equal(listedItems('<script type="application/ld+json">{broken</script>'), null);
+    assert.equal(listedItems('<p>no data</p>'), null);
+});
+
+test('the words of a page are the ones in its main part', () => {
+    assert.equal(mainWords('<body><header>Trang chủ</header><main><h1>Đồ gá &amp; khuôn</h1><p>Chưa có bài viết.</p><script>var a = 1;</script></main><footer>Liên hệ</footer></body>'), 7);
+    assert.equal(mainWords('<body><p>no main</p></body>'), 0);
+});
+
+test('a page few others link to is named', () => {
+    const links = linkedPages('<a href="/tin?x=1#a">Tin</a><a href="https://x.test/tin">Tin</a><a href="https://y.test/khac">Khác</a><a href="/">Trang chủ</a><a href="mailto:a@x.test">Thư</a><a href="//">hỏng</a>', A);
+    assert.deepEqual(links, ['/tin']);
+    const pages = ['', 'a', 'b', 'c', 'tin'].map((path) => ({ url: A + path, links: path === 'tin' ? [] : links }));
+    pages[1].links = ['/tin', '/b'];
+    assert.deepEqual(fewLinksTo(pages), ['/', '/a', '/b', '/c']);
+    assert.deepEqual(fewLinksTo(pages, 1), ['/', '/a', '/c']);
+});
+
+test('the redirect is tried on a page of the default language, never on another language\'s home', () => {
+    const pages = [{ url: '/', lang: 'vi' }, { url: '/en', lang: 'en' }, { url: '/en/news', lang: 'en' }, { url: '/tin', lang: 'vi' }];
+    assert.equal(codedAddress(pages), '/vi/tin?utm_source=seo-audit');
+    assert.equal(codedAddress(pages.slice(0, 3)), '');
+});
+
+test('a redirect keeps the query of the address, or it is named', () => {
+    const at = 'https://x.test/vi/tin?utm_source=zalo';
+    for (const [status, location] of [[301, '/tin?utm_source=zalo'], [301, 'https://y.test/tin'], [200, null], [404, null], [301, null]]) {
+        assert.equal(losesQuery(status, location, at, 'utm_source'), false, `${status} ${location}`);
+    }
+    for (const location of ['/tin', 'https://x.test/tin?page=2']) {
+        assert.equal(losesQuery(301, location, at, 'utm_source'), true, location);
     }
 });

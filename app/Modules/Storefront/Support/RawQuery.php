@@ -28,6 +28,32 @@ final class RawQuery
     }
 
     /**
+     * $target, an address of this website, with what the visitor's own address asked behind it, letter for letter:
+     * a link in an advert or a newsletter still says where the visitor came from after a redirect. What $target asks
+     * itself stands, and so does its anchor; the keys of $except are left behind.
+     *
+     * @param  list<string>  $except
+     */
+    public static function carriedTo(Request $request, string $target, array $except = []): string
+    {
+        [$address, $anchor] = [...explode('#', $target, 2), ''];
+        $own = explode('?', $address, 2)[1] ?? '';
+        $taken = [...$except, ...array_map(self::key(...), $own === '' ? [] : explode('&', $own))];
+        $kept = array_filter(self::pairs($request), static fn (string $pair): bool => $pair !== '' && ! in_array(self::key($pair), $taken, true));
+        if ($kept === []) {
+            return $target;
+        }
+
+        return rtrim($address, '?&').($own === '' ? '?' : '&').implode('&', $kept).($anchor === '' ? '' : '#'.$anchor);
+    }
+
+    /** The name a pair is read under: `a%5B%5D=1` and `a[0]=2` are both `a`. */
+    private static function key(string $pair): string
+    {
+        return explode('[', urldecode(explode('=', $pair, 2)[0]), 2)[0];
+    }
+
+    /**
      * Whether the address names keys of $known only, each spelled plainly and at most once.
      *
      * @param  list<string>  $known

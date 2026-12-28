@@ -42,7 +42,8 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
  *  - an entry that is a form's thank-you page (noindex, see ThankYouPages) is left out;
  *  - an entry route: the entry is published (soft-deletes respected) AND its translation in the
  *    route's language is published;
- *  - a category route: the category has a translation in the route's language; a tag route also needs
+ *  - a category route: the category has a translation in the route's language, and something to read in it
+ *    (CategoryContent; its page is noindex until then); a tag route also needs
  *    two posts published in that language (the tag page is noindex until then);
  *  - a product route: the product is published (soft-deletes respected) and has a translation in
  *    the route's language. Cms's SiteRoute stays Catalog-agnostic (no product relation), so the
@@ -271,6 +272,9 @@ final readonly class SitemapRoutes
             ->select(['taxonomies.id', 'taxonomies.position'])->selectRaw('nlevel(taxonomies.path) as level, null::timestamptz as expires_at')->toBase();
 
         $named = $this->named($locale)->whereColumn('routes.taxonomy_id', 'candidates.id')
+            // one with nothing to read is noindex, as in the sitemap
+            ->join('taxonomies', fn (JoinClause $join) => $join->on('taxonomies.site_id', '=', 'routes.site_id')->on('taxonomies.id', '=', 'routes.taxonomy_id'))
+            ->whereRaw(...app(CategoryContent::class)->sql('words', $this->locales->default()))
             ->join('taxonomy_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'routes.site_id')->on('words.taxonomy_id', '=', 'routes.taxonomy_id')->where('words.locale', $locale))
             ->selectRaw('words.name as title');
 
@@ -577,10 +581,11 @@ final readonly class SitemapRoutes
         // A website whose plan leaves the «Văn bản» section out answers 404 on its pages: none is listed.
         $section = app(LegalDocumentSection::class);
         [$openPost, $openBindings] = $section->openEntry('e.id');
+        [$filled, $filledBindings] = app(CategoryContent::class)->sql('taxonomy_translations', $this->locales->default());
 
         return SiteRoute::query()
             ->whereIn('locale', $this->locales->public())
-            ->where(function (Builder $query) use ($thankYou, $hidden, $shown, $shownBindings, $products, $section, $openPost, $openBindings): void {
+            ->where(function (Builder $query) use ($thankYou, $hidden, $shown, $shownBindings, $products, $section, $openPost, $openBindings, $filled, $filledBindings): void {
                 $query->whereHas('entry', fn (Builder $entry) => $entry
                     ->where('status', 'published')
                     ->whereNotIn('entries.ulid', $thankYou)
@@ -593,7 +598,8 @@ final readonly class SitemapRoutes
                         ->tap(static fn (Builder $visible) => $hidden->exceptCategories($visible))
                         ->whereRaw(...$section->openCategory('taxonomies.id'))
                         ->whereHas('translations', fn (Builder $translation) => $translation
-                            ->whereColumn('taxonomy_translations.locale', 'routes.locale'))
+                            ->whereColumn('taxonomy_translations.locale', 'routes.locale')
+                            ->where(fn (Builder $kind) => $kind->whereRaw('taxonomies.vocabulary = ?', [Taxonomy::TAG])->orWhereRaw($filled, $filledBindings)))
                         // a tag page is listed once it holds two posts published in the route's language
                         // (it is noindex until then): at most two pivot rows read per tag, with no COUNT
                         ->where(fn (Builder $kind) => $kind->where('taxonomies.vocabulary', '!=', Taxonomy::TAG)

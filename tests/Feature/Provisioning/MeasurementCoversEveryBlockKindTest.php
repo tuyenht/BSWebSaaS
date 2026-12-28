@@ -11,6 +11,8 @@ use Tests\Fixtures\StorefrontCards;
  * seed gains a page (or a slot) that draws it.
  */
 
+beforeEach(fn () => StorefrontCards::reset());
+
 /** @return list<string> */
 function measuredBlockKinds(): array
 {

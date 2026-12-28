@@ -53,12 +53,39 @@ final class ProductsInLanguage
             return;
         }
 
-        $versions = $this->named($locale)->select('product_id')->toBase();
+        $this->firstRead($products, $this->named($locale));
+        $products->whereExists($this->address($locale));
+    }
+
+    /**
+     * Narrows the list of a category's page to the products with words in this language, a name and an address or not:
+     * what the category's kept totals count (CategoryPublicCounts), so the two never disagree on an empty list.
+     *
+     * @param  Builder<Product>  $products
+     */
+    public function worded(Builder $products, string $locale): void
+    {
+        $words = ProductTranslation::query()->where('product_translations.locale', $locale);
+        if ($this->few($locale)) {
+            $this->firstRead($products, $words);
+
+            return;
+        }
+
+        $products->whereExists($words->selectRaw('1')->whereColumn('product_translations.product_id', 'products.id')->toBase());
+    }
+
+    /**
+     * @param  Builder<Product>  $products
+     * @param  Builder<ProductTranslation>  $versions
+     */
+    private function firstRead(Builder $products, Builder $versions): void
+    {
+        $ids = $versions->select('product_id')->toBase();
         /** @var literal-string $sql fixed text with placeholders: the query builder binds every value */
-        $sql = $versions->toSql();
+        $sql = $ids->toSql();
         // an array, not a subquery: read first whatever the planner believes (PostsInLanguage)
-        $products->whereRaw("products.id = any (array({$sql}))", $versions->getBindings())
-            ->whereExists($this->address($locale));
+        $products->whereRaw("products.id = any (array({$sql}))", $ids->getBindings());
     }
 
     /**

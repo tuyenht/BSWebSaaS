@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -8,7 +9,7 @@ use Tests\Fixtures\StorefrontCards;
 /*
  * Category list paging: no COUNT, a stable newest-first order (id breaks ties), numbered pages up
  * to 50, then a forward-only keyset tail by the last row's public ulid (noindex, with a way back
- * to page 1). A page number outside 1–50 or a bad, unknown or other-site anchor is a 404; every
+ * to page 1). A page number outside 1–50 or past the last row, or a bad, unknown or other-site anchor is a 404; every
  * page canonicals to itself.
  */
 
@@ -118,4 +119,42 @@ it('canonicals each numbered page to itself', function (): void {
         ->toContain('<link rel="canonical" href="http://mau.platform.test/tin-tuc?page=3">')
         ->toContain('rel="prev" href="http://mau.platform.test/tin-tuc?page=2"')
         ->not->toContain('rel="next"');
+});
+
+it('ends every kind of list with a missing page, and keeps the first page of an empty one', function (): void {
+    $siteId = pagedNews(13);
+    $empty = StorefrontCards::site('Xưởng Mới', 'moi.platform.test');
+    app(Tenancy::class)->enter($siteId, function (): void {
+        $plain = StorefrontCards::category('Tuyển dụng', 'tuyen-dung'); // the default layout: a list of titles
+        StorefrontCards::post($plain, 'Thợ phay', 'tho-phay');
+        StorefrontCards::category('Dự án', 'du-an', null, 'grid-news');
+        $catalog = StorefrontCards::category('Sản phẩm', 'san-pham', null, 'grid-products', vocabulary: 'product_cat');
+        StorefrontCards::catalog($catalog);
+        $jigs = StorefrontCards::category('Đồ gá', 'do-ga', $catalog, vocabulary: 'product_cat');
+        foreach (range(1, 13) as $n) {
+            StorefrontCards::product("Khuôn {$n}", "khuon-{$n}", $n === 1 ? $jigs : $catalog);
+        }
+    });
+
+    // the last page with something on it, and the number after it
+    foreach (['/tin-tuc' => 2, '/tuyen-dung' => 1, '/san-pham' => 2, '/do-ga' => 1, '/du-an' => 1] as $list => $last) {
+        test()->get("http://mau.platform.test{$list}?page={$last}")->assertOk()->{$list === '/du-an' ? 'assertSee' : 'assertDontSee'}('noindex', false);
+        foreach ([$last + 1, 50] as $past) {
+            test()->get("http://mau.platform.test{$list}?page={$past}")->assertNotFound()->assertSee('</html>', false);
+            test()->get("http://mau.platform.test{$list}?page={$past}&format=markdown")->assertNotFound();
+        }
+    }
+
+    // a website just made: its news list is open and empty, in each of its languages
+    app(Tenancy::class)->enter($empty, function () use ($empty): void {
+        DB::table('site_locales')->insert(['site_id' => $empty, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $news = StorefrontCards::news();
+        $news->translations()->create(['locale' => 'en', 'name' => 'News', 'slug' => 'news']);
+        SiteRoute::query()->create(['locale' => 'en', 'path' => '/news', 'taxonomy_id' => $news->id]);
+    });
+    foreach (['/tin-tuc', '/en/news'] as $list) {
+        test()->get("http://moi.platform.test{$list}")->assertOk();
+        test()->get("http://moi.platform.test{$list}?page=1")->assertOk();
+        test()->get("http://moi.platform.test{$list}?page=2")->assertNotFound();
+    }
 });
