@@ -46,16 +46,17 @@ final class OrderText
     }
 
     /**
-     * Whether an order takes nothing after its hour: its time to pay ends where the last days of a first plan, kept for
-     * staff to confirm, begin. Its due date is then told with the hour wherever it is told.
+     * Whether money sent late on the day an order is due may not count: the late days are over before that day is, as
+     * where the last days of a first plan, kept for staff to confirm, begin during it, or an order for a plan change has
+     * none. Its due date is then told with the hour wherever it is told.
      */
     public static function endsAtHour(CarbonImmutable $expiresAt, ?CarbonImmutable $lateUntil): bool
     {
-        return $lateUntil !== null && $lateUntil->lessThanOrEqualTo($expiresAt);
+        return $lateUntil !== null && $lateUntil->lessThan($expiresAt->setTimezone(SiteTime::DEFAULT_ZONE)->endOfDay());
     }
 
     /**
-     * When an order still to be paid is due, with the hour when it takes nothing after it.
+     * When an order still to be paid is due, with the hour when its late days end before that day does.
      *
      * @param  array{expires_at: CarbonImmutable, late_until: CarbonImmutable|null, ...}  $order
      */

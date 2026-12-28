@@ -65,6 +65,8 @@ final class PaymentBand
             FirstPaymentState::Received => self::received($order, $told['mark']),
             FirstPaymentState::BackOnTrial => self::band('over', 'warning', 'ri-information', [
                 [self::t('over'), true], [' '.self::t('over_text', ['code' => $order['code']]), false],
+                // a new order is spoken of only while customers may place one
+                [CheckoutSwitch::enabled() ? ' '.self::t('over_again') : '', false],
             ], $order['code'], false, $told['mark']),
             default => null,
         };
@@ -84,7 +86,7 @@ final class PaymentBand
         }
         $parts[] = [self::t('stop'), false];
 
-        // a plan ordered again as late as it may be takes nothing after its hour: no «nothing more to do»
+        // money that comes in late on the last day may not count: no «nothing more to do»
         $last = OrderText::endsAtHour($order['expires_at'], $order['late_until']);
         if ($state === FirstPaymentState::DueToday) {
             $time = ['time' => self::hour($order['expires_at'])];

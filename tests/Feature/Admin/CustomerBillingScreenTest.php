@@ -53,7 +53,6 @@ beforeEach(function (): void {
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
-    DB::table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
 });
 
 afterEach(function (): void {
@@ -275,6 +274,7 @@ it('has the state of an order in the place of the transfer once it no longer wai
 ]);
 
 it('tells until when a late transfer for a first plan still counts, without the account', function (): void {
+    cbsSwitchOn();
     TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
     $owner = cbsOwner();
     $due = CarbonImmutable::now('Asia/Ho_Chi_Minh')->addDays(7)->utc();
@@ -299,6 +299,7 @@ it('tells until when a late transfer for a first plan still counts, without the 
 });
 
 it('tells the hour late money ends where the last days of a first plan begin during that day, then that it is checked', function (): void {
+    cbsSwitchOn();
     TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
     $owner = cbsOwner();
     $plan = cbsPlan();
@@ -326,14 +327,22 @@ it('tells the hour late money ends where the last days of a first plan begin dur
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
 });
 
-it('tells the hour a last order is due wherever its due day is told, and no new order while customers may place none', function (): void {
+it('tells the hour a last order is due wherever its due day is told, and no new order while customers may place none', function (int $hours): void {
+    cbsSwitchOn();
     TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
     $owner = cbsOwner();
     $plan = cbsPlan();
-    $given = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $plan)->value('created_at'))->addDays(25);
+    // at noon: an hour before is the same day
+    $made = CarbonImmutable::now('Asia/Ho_Chi_Minh')->subDay()->setTime(12, 0)->utc();
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($plan, $made): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('subscriptions')->where('id', $plan)->update(['created_at' => $made]);
+    });
+    $given = $made->addDays(25);
     // ordered again two days before its plan stops taking money
-    $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan, 'expires_at' => $given->addDays(5)], plan: true);
-    $at = OrderText::time($given).' ngày '.OrderText::day($given);
+    $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan, 'expires_at' => $given->addHours($hours)], plan: true);
+    $due = $hours > 0 ? $given : $given->addHours($hours);
+    $at = OrderText::time($due).' ngày '.OrderText::day($due);
 
     Carbon::setTestNow($given->subDays(2));
     expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="waiting"')->toContain('hạn trả '.$at);
@@ -343,7 +352,7 @@ it('tells the hour a last order is due wherever its due day is told, and no new 
     DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
     Carbon::setTestNow($given->addSecond());
     expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="checking"')->toContain('sẽ báo cho bạn.')->not->toContain('đặt được đơn mới');
-});
+})->with(['its plan stops first' => 120, 'its plan stops later that day' => -1]);
 
 it('shows no account for a first plan\'s order once its plan runs already', function (): void {
     TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();

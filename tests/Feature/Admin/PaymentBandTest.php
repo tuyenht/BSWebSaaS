@@ -231,6 +231,17 @@ it('gives the hour, from the first day, of an order that takes nothing after it'
     expect(pbandBand($owner))->toBeNull();
 });
 
+it('gives the hour too where late money stops counting later on the due day', function (): void {
+    pbandOrder(['created_at' => '2027-03-19 09:00:00+07', 'expires_at' => '2027-03-26 09:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
+    $owner = blockLibraryUser(1, 'owner');
+    $this->travelTo(CarbonImmutable::parse('2027-03-20 09:00:00+07'));
+    expect(pbandBand($owner)[1])->toEndWith('dữ liệu giữ nguyên. Chuyển khoản trước 09:00 ngày 26/03/2027 để giữ đơn.');
+    $this->travelTo(CarbonImmutable::parse('2027-03-26 08:00:00+07'));
+    expect(pbandBand($owner)[1])->toEndWith('Chuyển khoản trước 09:00 để giữ đơn.');
+    $this->travelTo(CarbonImmutable::parse('2027-03-26 10:00:00+07'));
+    expect(pbandBand($owner)[1])->toContain('đến 15:00 ngày 26/03/2027');
+});
+
 it('says nothing of the free plan to a website on another one, nor what to write while there is no account', function (): void {
     pbandOrder(['created_at' => '2027-03-03 15:00:00+07', 'expires_at' => '2027-03-10 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
@@ -334,6 +345,10 @@ it('says that an order ran out while the website is on the free plan, unless its
     $code = pbandOrder(['status' => 'cancelled', 'created_at' => now()->subDays(20), 'expires_at' => now()->subDays(13)], ['status' => 'expired']);
     $owner = blockLibraryUser(1, 'owner');
     expect(pbandBand($owner))->toBe(['over', "Website đang dùng gói Dùng thử vì đơn {$code} hết hạn mà chưa nhận được tiền. Dữ liệu giữ nguyên. Muốn dùng gói trả phí, hãy chọn lại gói.", 'Đã hiểu']);
+    // nobody is sent to choose a plan while customers may order none
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+    expect(pbandBand($owner)[1])->toContain('Dữ liệu giữ nguyên.')->not->toContain('chọn lại gói');
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'true']);
 
     DB::connection('pgsql_admin')->transaction(function ($admin): void {
         $admin->statement('set local session_replication_role = replica');
@@ -504,7 +519,7 @@ it('shows no band and keeps the page when the read fails', function (): void {
     Exceptions::assertReported(QueryException::class);
 });
 
-it('adds one query to a page with nothing to say, and two when it says something', function (): void {
+it('adds one query to a page with nothing to say, and at most three when it says something', function (): void {
     $owner = blockLibraryUser(1, 'owner');
     $admin = blockLibraryUser(1, 'admin');
     $count = fn (User $user): int => app(Tenancy::class)->enter(1, function () use ($user): int {
@@ -522,6 +537,9 @@ it('adds one query to a page with nothing to say, and two when it says something
     });
     expect([$count($owner), $count($admin)])->toBe([1, 1]);
 
+    // late: whether customers may place a new order
+    pbandOrder(['created_at' => now()->subDays(8), 'expires_at' => now()->subDay()], ['created_at' => now()->subDays(8)]);
+    expect($count($owner))->toBe(3);
     pbandOrder();
     expect([$count($owner), $count($admin)])->toBe([2, 2]);
     pbandOrder(...pbandPaid());
