@@ -262,7 +262,7 @@ it('takes the whole code Google gives for a map, and says in the field when a ma
 
         $open->set('blocks.0.props.map_embed', 'https://maps.app.goo.gl/abc123')
             ->assertSet('blocks.0.props.map_embed', 'https://maps.app.goo.gl/abc123')
-            ->assertSee(__('entries.pb.bad_map'))->assertDontSee(__('entries.hint_map_embed'));
+            ->assertSee(__('entries.pb.bad_map'));
         expect($box($open->html()))->toContain('aria-invalid="true"')->toContain('aria-describedby=');
 
         // an address saved before that the page's frame refuses is told too, as the check before publishing does

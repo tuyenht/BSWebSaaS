@@ -12875,6 +12875,7 @@
     "entries.pb.tab_content": "内容",
     "entries.pb.all_items": "すべての項目",
     "entries.pb.pic_alt": "画像の説明（alt）は、ページの言語に合わせてライブラリから自動で入ります。",
+    "entries.pb.frame_alt": "画像の説明（alt）は、ページの言語に合わせてライブラリから自動で入ります。",
     "entries.pb.bad_phone": "電話番号が正しくないようです。数字だけで入力してください（例：0901 234 567）。",
     "entries.pb.bad_email": "メールアドレスが正しくないようです。例：name@company.com",
     "entries.pb.bad_map": "この地図はサイトに表示できません。Google マップで場所を選び、「共有」→「地図を埋め込む」→「HTML をコピー」を押して、ここに貼り付けてください。",

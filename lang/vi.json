@@ -12875,6 +12875,7 @@
     "entries.pb.tab_content": "Nội dung",
     "entries.pb.all_items": "Tất cả mục",
     "entries.pb.pic_alt": "Mô tả ảnh (alt) lấy tự động từ thư viện ảnh, theo ngôn ngữ của trang.",
+    "entries.pb.frame_alt": "Alt ảnh lấy tự động từ thư viện media (theo ngôn ngữ).",
     "entries.pb.bad_phone": "Số điện thoại này có vẻ chưa đúng. Chỉ gõ số, ví dụ 0901 234 567.",
     "entries.pb.bad_email": "Email này có vẻ chưa đúng. Ví dụ đúng: ten@congty.vn.",
     "entries.pb.bad_map": "Website chưa hiện được bản đồ này. Trên Google Maps, chọn địa điểm, bấm «Chia sẻ» → «Nhúng bản đồ» → «Sao chép HTML», rồi dán vào đây.",

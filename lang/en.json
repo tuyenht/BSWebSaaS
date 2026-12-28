@@ -12875,6 +12875,7 @@
     "entries.pb.tab_content": "Content",
     "entries.pb.all_items": "All items",
     "entries.pb.pic_alt": "The picture’s description (alt) comes from the library by itself, in the page’s language.",
+    "entries.pb.frame_alt": "The picture’s description (alt) comes from the library by itself, in the page’s language.",
     "entries.pb.bad_phone": "This phone number does not look right. Type digits only, for example 0901 234 567.",
     "entries.pb.bad_email": "This email address does not look right. A correct one: name@company.com.",
     "entries.pb.bad_map": "The website cannot show this map. In Google Maps, choose the place, press “Share” → “Embed a map” → “Copy HTML”, then paste it here.",
