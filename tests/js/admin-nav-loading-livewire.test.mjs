@@ -59,7 +59,8 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
         };
         const [answered, failed] = [end(resolve), end(reject)];
         call.fail = () => failed(new TypeError('Failed to fetch'));
-        call.answer = (status = 200) => answered({ status, url: new URL(uri, 'https://a.test').href, headers: new Headers(), text: async () => html(uri) });
+        // like the server: Livewire swaps in only what is said to be a page of HTML
+        call.answer = (status = 200) => answered({ status, url: new URL(uri, 'https://a.test').href, headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }), text: async () => html(uri) });
         calls.push(call);
     });
     const ours = () => {
