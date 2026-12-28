@@ -25,9 +25,10 @@
 #     Symfony 8.2.x and what they need. laravel/framework, octane and horizon stay.
 #   - Browser packages (#2509, pnpm-lock.yaml; patch versions, the bundler under Vite, rolldown, 1.5.1 → 1.6.0): sweetalert2 (the
 #     questions and short messages of the admin), the words of Uppy (uploads), altcha, and Vite with its Laravel plugin, which build the files.
-#   - Money, only for orders and changes of plan, which nobody can start while ordering is off: no screen and no command opens an
-#     order or changes a plan, for staff either (an order for a first plan stored earlier would follow #2506 at once). A custom plan asked for as a move up holds
-#     more than the plan running, and what it adds works together (#2504); a first plan's orders take money for at most 25 of its 28
+#   - Money, only while ordering is on: no screen and no command reaches the changed code before that (the page of a further website
+#     opens no order, the paid change of a plan has no caller yet); staff's own change of a customer's plan goes another way, as
+#     before. An order for a first plan stored earlier would follow #2506 at once. A custom plan asked for as a move up holds more
+#     than the plan running, and what it adds works together (#2504); a first plan's orders take money for at most 25 of its 28
 #     days, and the last three are for staff to confirm (#2506); a new order is taken only while 24 hours are left to pay it, and
 #     the page tells the day one can be placed again (#2512). No price changes.
 #
@@ -330,7 +331,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     !! Ai đang mở sẵn trang quản trị từ trước lúc nạp lại thì tải lại trang đó (lưu trước nếu đang viết dở). Chưa tải lại thì vài nút có thể không chạy."
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
-    echo "       2. ai đang có khóa truy cập (passkey): đăng nhập một lần bằng khóa đó, vào được như mọi khi"
+    echo "       2. ai đang có khóa truy cập (passkey): đăng nhập một lần bằng khóa đó, vào được như mọi khi. Trên một tài khoản dùng để thử: thêm một khóa mới, đăng xuất, đăng nhập bằng khóa đó, rồi xoá khóa vừa thêm"
     echo "       3. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại"
     echo "       4. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       5. trên website dùng để thử, tải một ảnh lên thư viện: thanh tiến độ chạy, ảnh hiện trong thư viện"
