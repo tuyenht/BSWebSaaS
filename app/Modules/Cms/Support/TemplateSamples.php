@@ -21,7 +21,8 @@ use RuntimeException;
  *     `price|<plan>|<price>` (a pricing plan).
  *   - `placeholders`: a `[…]` slot to fill in («[Mã số doanh nghiệp]»).
  *   - the templates' own texts of 8 characters or more (the pack is written in Vietnamese): one of them in
- *     another language's version is text nobody translated.
+ *     another language's version is text nobody translated. A setting's value («floating», a place's name)
+ *     is never one: it is the same in every language.
  *
  * The files are read once per worker and platform name, and only the latest name's copy is kept; nothing here
  * depends on the site (the brand is the platform's), so it is safe under Octane. A text that names the brand
@@ -157,14 +158,15 @@ final class TemplateSamples
 
     /**
      * Every text a template writes, as the builder's check reads them (board 27 `tplViCount`): 8 characters
-     * or more, with a letter, not a link, an image or an icon.
+     * or more, with a letter, not a link, an image or an icon. No Vietnamese word is that long, so a value
+     * with no space is no sentence (a block's variant, a place's name, a picture's key, an email).
      *
      * @param  array<string, true>  $into
      */
     private static function texts(mixed $value, string $key, string $brand, array &$into): void
     {
         if (is_string($value)) {
-            if (mb_strlen($value) >= 8 && preg_match('/\p{L}/u', $value) === 1 && preg_match('/(url|image|icon|href)$/i', $key) !== 1
+            if (mb_strlen($value) >= 8 && str_contains($value, ' ') && preg_match('/\p{L}/u', $value) === 1 && preg_match('/(url|image|icon|href)$/i', $key) !== 1
                 && preg_match('#^[/\#]|^https?:#', $value) !== 1) {
                 $text = str_replace(self::BRAND, $brand, $value);
                 $into[$text] = true;
