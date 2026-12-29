@@ -31,6 +31,7 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Models\SiteNotification;
@@ -179,6 +180,48 @@ it('only reminds about Vietnamese left in another language\'s version, and a pla
         app(PublishEntry::class)->handle($post->fresh(), 'vi', $member);
         expect($post->fresh()->status)->toBe('published');
     });
+});
+
+it('never takes the setting of a block in another language for a template\'s text left in Vietnamese', function (): void {
+    $siteId = StorefrontCards::site();
+    $post = pubCheckPost($siteId, [pubCheckCta('Xưởng cơ khí chính xác')], more: ['en' => [
+        ['type' => 'stats', 'props' => ['variant' => 'floating', 'items' => [['kind' => 'number', 'label' => 'Factory floor space', 'value' => 7300, 'suffix' => 'm²']]]],
+        ['type' => 'features', 'props' => ['variant' => 'icon-head', 'heading' => 'Development direction', 'items' => [['icon' => 'eye', 'title' => 'Vision', 'text' => 'A precise workshop.']]]],
+        ['type' => 'features', 'props' => ['variant' => 'top-rule', 'heading' => 'Core values', 'items' => [['icon' => 'check', 'title' => 'Trust', 'text' => 'Trust comes first.']]]],
+        ['type' => 'about', 'props' => ['variant' => 'showcase', 'heading' => 'Factories and equipment', 'paragraphs' => ['Three factories in Hà Nội.']]],
+        ['type' => 'about', 'props' => ['anchor_id' => 'chung-chi', 'heading' => 'Quality commitment', 'paragraphs' => ['Certified to ISO 9001:2015.']]],
+        pubCheckCta('Visit our factory', ['extra_style' => ['pattern-cross']]),
+        // a template's own text, word for word: still said, once
+        pubCheckCta('Visit our factory', ['variant' => 'rounded', 'text' => 'Dịch vụ của chúng tôi']),
+    ]]);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post): void {
+        $items = collect(app(PublishChecklist::class)->check(PublishChecklist::bodiesOf($post->fresh())))
+            ->where('locale', 'en')->filter(fn (array $item): bool => str_contains($item['text'], 'tiếng Việt'));
+
+        expect($items->pluck('index')->all())->toBe([6])
+            ->and($items->first()['text'])->toContain('(1 đoạn chữ của mẫu chưa dịch)');
+    });
+});
+
+it('knows no choice of a block setting as a text of a template', function (): void {
+    $components = app(ComponentRegistry::class);
+    $choices = [];
+    $collect = function (array $schema) use (&$collect, &$choices): void {
+        foreach ($schema as $spec) {
+            if (is_array($spec)) {
+                $choices = [...$choices, ...array_filter(is_array($spec['options'] ?? null) ? $spec['options'] : [], is_string(...))];
+                $collect(is_array($spec['of'] ?? null) ? $spec['of'] : []);
+            }
+        }
+    };
+    foreach ($components->types() as $type) {
+        $choices[] = $type;
+        $collect($components->schemaFor($type));
+    }
+
+    expect($choices)->toContain('floating', 'icon-head', 'top-rule', 'showcase', 'page_header')
+        ->and(array_values(array_unique(array_filter($choices, app(TemplateSamples::class)->isTemplateText(...)))))->toBe([]);
 });
 
 it('never refuses for the items to look at: a picture with no description, a button with nowhere to go, a dead link, two heroes', function (): void {
