@@ -43,6 +43,15 @@ describe('the title band', function (): void {
             ->and($photoOn)->toContain('<section class="page-band">')->not->toContain('--pattern');
     });
 
+    it('keeps its words white over a photo in every colour set, and in the set\'s colour on its ground', function (): void {
+        $css = StorefrontCss::all();
+
+        expect($css)->toContain(".page-band:has(> .page-band__bg) {\n    --sch-head: #fff;\n    --sch-body: #fff;\n}")
+            ->toMatch('#\.page-band \{[^}]*\n    color: var\(--sch-body, \#fff\);#');
+        // the breadcrumb takes the band's colour, the level under the pointer too
+        expect($css)->toMatch('#\.page-band \.sf-crumbs--dark :is\(\.sf-crumbs__current, \.sf-crumbs__link:hover, \.sf-crumbs__link:focus-visible\) \{\s*color: inherit;#');
+    });
+
     it('draws the gold tick above the title only when asked, hidden from screen readers', function (): void {
         $html = headsBand(['mark' => 'check', 'pattern' => 'on']);
 

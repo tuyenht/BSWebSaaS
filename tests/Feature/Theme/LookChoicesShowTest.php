@@ -177,7 +177,8 @@ function lookShowTakesSet(string $html, string $section): bool
     $paints = false;
     foreach (lookShowApplying($html) as $rule) {
         $named = array_filter($own, static fn (string $class): bool => lookShowNames($rule['selector'], $class));
-        if ($named !== [] && str_contains($rule['body'], 'var(--sch-')) {
+        // painted with a role, not only handed on in a variable of its own
+        if ($named !== [] && preg_match('~(?:^|;)\s*(?!--)[a-z-]+\s*:[^;]*var\(--s(?:ch|f-plain)-~', $rule['body']) === 1) {
             return true;
         }
         $subject = (string) preg_replace('~^.*[\s>+\~](?![^(]*\))~', '', $rule['selector']);
@@ -477,6 +478,8 @@ it('shows the visitor every choice «Trình bày» offers', function (string $ty
         }
     }
 
-    expect($unexpected)->toBe([], "{$type} has choices that do not reach the visitor")
-        ->and(array_keys(array_diff_key($known, $found)))->toBe([], "{$type} lists choices as dead that do reach the visitor");
+    expect($unexpected)->toBe([], "{$type} has choices that do not reach the visitor: give the class a rule in the block's stylesheet, or list it in LOOK_SHOW_UNSTYLED (needs no rule) or the choice in LOOK_SHOW_DEAD (changes nothing), with the reason")
+        ->and(array_keys(array_diff_key($known, $found)))->toBe([], "{$type} lists choices as dead that do reach the visitor")
+        // the panel's sentence about the widths is not said where «Tràn viền» does nothing
+        ->and(isset($known['width=full']) && LookRows::widerOnly($type))->toBeFalse();
 })->with('look choice block types');

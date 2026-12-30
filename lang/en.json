@@ -5385,6 +5385,7 @@
     "entries.look_scheme_note": "Text and buttons in each set are worked out to be easy to read. If a set says “Hard to read”, choose another one. Change the brand colour in the site settings.",
     "entries.look_scheme_clash": "The block next to this one also uses \":scheme\". Two strong bands of the same set side by side look like one — switch one of them to Light or Soft.",
     "entries.look_image_on_note": "This block has a background photo: text and buttons are white so they stay easy to read.",
+    "entries.look_photo_on_note": "This block has a photo: its words stay white so they are easy to read, so another colour set looks the same.",
     "entries.look_image": "Background photo",
     "entries.look_image_add": "Add a background photo",
     "entries.look_image_hint": "Optional. With a photo the text turns white and a dark layer just strong enough to read it is added.",

@@ -82,8 +82,10 @@ it('keeps only listed choices and paints the band when a colour set is picked', 
 });
 
 it('marks the set a block paints today, older backgrounds and hero bands included', function (): void {
-    // A hero or cta with no band set paints the dark colour (storefront.css), so that is the one marked.
+    // These paint a dark band of their own while no set is chosen, so that is the one marked.
     expect(StyleProps::schemeOf([], 'hero'))->toBe('dark')
+        ->and(StyleProps::schemeOf([], 'hero_slider'))->toBe('dark')
+        ->and(StyleProps::schemeOf([], 'page_header'))->toBe('dark')
         ->and(StyleProps::schemeOf([], 'cta'))->toBe('dark')
         ->and(StyleProps::schemeOf([], 'richtext'))->toBe('light')
         ->and(StyleProps::schemeOf(['bg' => 'tint'], 'features'))->toBe('soft')
@@ -192,6 +194,30 @@ it('adds a block with no look props and saves a chosen look through the page val
 
         $props = Entry::query()->where('type', 'page')->firstOrFail()->translationFor('vi')->body['blocks'][0]['props'];
         expect($props)->toMatchArray(['scheme' => 'brand', 'bg' => 'scheme', 'motion' => 'fade', 'anchor_id' => 'gioi-thieu']);
+    });
+});
+
+it('says that a set looks the same on a block whose own photos lie behind its words', function (): void {
+    $slides = ['slides' => [['heading' => 'Một'], ['heading' => 'Hai']]];
+    lookEditor([
+        ['type' => 'page_header', 'props' => ['title' => 'Một']],
+        ['type' => 'hero_slider', 'props' => $slides],
+        ['type' => 'page_header', 'props' => ['title' => 'Hai']],
+        ['type' => 'hero_slider', 'props' => $slides],
+        ['type' => 'hero_slider', 'props' => ['slides' => []]],
+    ], function (Testable $test): void {
+        $photo = Media::query()->create([
+            'collection' => 'library', 'slug' => 'anh-nen', 'hash' => str_repeat('c', 64),
+            'storage_key' => 'a/library/z-cccccccccccc.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
+        ])->id;
+        // the last three keep words on the block's own ground: no photo, one slide without, no slide
+        foreach (['0.props.image_url', '1.props.slides.0.image_url', '1.props.slides.1.image_url', '3.props.slides.0.image_url'] as $at) {
+            $test->set('blocks.'.$at, $photo);
+        }
+        $panels = explode('wire:key="look-', $test->html());
+        $says = array_map(static fn (string $panel): bool => str_contains($panel, 'block-look__hint">'.__('entries.look_photo_on_note')), array_slice($panels, 1));
+
+        expect($says)->toBe([true, true, false, false, false]);
     });
 });
 

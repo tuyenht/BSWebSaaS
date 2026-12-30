@@ -534,6 +534,11 @@ it('says under «Độ rộng nội dung» why the widths look alike in the desk
         expect($note)->not->toBe('entries.look_width_note')
             ->and(bptTab($c, 'look'))->toContain('x-show="device === \'desktop\'">'.$note)
             ->and(substr_count($c->html(), $note))->toBe(1)
+            // the number in the sentence is the width of that preview
+            ->and($note)->toContain('1080px')
+            ->and(file_get_contents(resource_path('js/admin-builder.js')))->toContain('WIDTHS = { desktop: 1080,')
+            // not where «Tràn viền» changes nothing
+            ->and(bptTab(bptOpen([['type' => 'cta', 'props' => ['heading' => 'Một']]]), 'look'))->not->toContain($note)
             // the form under a block's row has no preview, so no note
             ->and(bptOpen([['type' => 'about', 'props' => ['heading' => 'Hai']]], open: false)->html())->not->toContain($note);
     });

@@ -356,6 +356,8 @@
     --sf-plain-ground: var(--page, color-mix(in srgb, var(--color-surface) 97%, var(--color-dark)));
 }
 
+/* the slider's own ground too: «Khoảng cách» leaves room above and below the slide */
+[class*="sf-s--sch-"] .sf-slider:has(.sf-slide--plain.is-active),
 [class*="sf-s--sch-"] .sf-slide--plain {
     background: var(--sf-plain-ground);
 }
@@ -384,6 +386,7 @@
 
 [class*="sf-s--sch-"] .sf-slide--plain .sf-slide__cta:focus-visible {
     outline-color: var(--sch-head);
+    outline-offset: 2px; /* the button's fill may be the ring's colour: the ground shows between them */
     box-shadow: 0 0 0 4px var(--sf-plain-ground);
 }
 

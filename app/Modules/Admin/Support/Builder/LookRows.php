@@ -47,11 +47,37 @@ final class LookRows
         'about' => ['image_ratio', 'image_corner'],
     ];
 
+    /** Kinds that «Tràn viền» does not make wider, or whose words keep a narrower column than «Chuẩn» gives. */
+    private const array OWN_WIDTH = ['hero_slider', 'cta', 'consult', 'recent_posts', 'category_list', 'file_card', 'form', 'richtext_html'];
+
     /** The settings of a row that scrolls. */
     private const array SCROLLING = ['autoplay', 'arrows', 'advance', 'loop'];
 
     /** The order the panel shows the `display` group in. */
     private const array DISPLAY = ['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop', 'view_all'];
+
+    /** Whether «Chuẩn» and «Tràn viền» differ for this kind only on a page wider than the desktop preview. */
+    public static function widerOnly(string $type): bool
+    {
+        return ! in_array($type, self::OWN_WIDTH, true);
+    }
+
+    /**
+     * Whether every colour set looks the same on this block now: its own photos lie behind all of its words.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function photoBehind(string $type, array $props): bool
+    {
+        $has = static fn (mixed $of): bool => is_array($of) && ! in_array($of['image_url'] ?? null, [null, ''], true);
+        $slides = is_array($props['slides'] ?? null) ? $props['slides'] : [];
+
+        return match ($type) {
+            'page_header' => $has($props),
+            'hero_slider' => $slides !== [] && array_all($slides, $has),
+            default => false,
+        };
+    }
 
     /**
      * Whether this prop is on «Trình bày»: a choice made through Editor::setBlockChoice.
