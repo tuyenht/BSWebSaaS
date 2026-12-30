@@ -391,8 +391,10 @@ it('takes a member who came in by the emailed code straight to the account page,
     Notification::fake();
     $member = wagMember();
     if ($asks) {
-        wagStore();
+        wagStore(['enabled' => true, 'since' => now()->utc()->format('Y-m-d\TH:i:s\Z')]);
     }
+    // a time left in the browser's session by an earlier sign-in, before the switch: the new one replaces it
+    session([SignedInDevices::SIGNED_IN_AT => now()->subDay()->getTimestamp()]);
     stageSecondStep($member, 'a.test');
     app(Tenancy::class)->enter(1, fn () => app(EmailOtp::class)->send($member));
     $note = Notification::sent($member, EmailOtpNotification::class)->last();
