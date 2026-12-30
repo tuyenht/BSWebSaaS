@@ -26,7 +26,7 @@
     $pbSay['pick'] = __('entries.pb.pick');
     $pbSay['float_over'] = __('entries.pb.float_over');
     // typing on the page itself: the words of an emptied text and which fields are plain words
-    foreach (['ie_title', 'ie_sub', 'ie_desc', 'ie_cta', 'ie_cta2', 'ie_para', 'ie_label', 'ie_all', 'ie_any', 'ie_kept', 'ie_lost', 'ie_off', 'ie_link', 'ie_done_tip', 'tx_tools', 'fig_num', 'fig_price', 'ph_num', 'ph_price', 'bad_phone', 'bad_email'] as $pbKey) {
+    foreach (['ie_title', 'ie_sub', 'ie_desc', 'ie_cta', 'ie_cta2', 'ie_para', 'ie_label', 'ie_all', 'ie_any', 'ie_kept', 'ie_lost', 'ie_off', 'ie_link', 'ie_done_tip', 'tx_tools', 'fig_num', 'fig_price', 'fig_whole', 'fig_unit', 'ph_num', 'ph_price', 'bad_phone', 'bad_email'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
     $pbSay['ie_done'] = __('entries.filter_done');

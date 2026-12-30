@@ -32,6 +32,7 @@ use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Theming\ReadableColor;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -1059,11 +1060,13 @@ trait EditsBlockList
         $schema = $registry->get($type)->schema();
         $props = $this->defaultsFromSchema($schema);
         if ($type === 'hero_slider') {
-            // two slides to write over, each with a button (board 27)
+            // two slides to write over, each with a button (board 27), in the language of the page
+            $locale = Cast::string(data_get($this, 'locale'));
+            $say = static fn (string $key, array $with = []): string => Cast::string(__($key, $with, Lang::hasForLocale($key, $locale) ? $locale : null));
             $blank = (array) $this->blankFromOf($schema['slides']['of'] ?? null);
             $props['slides'] = array_map(static fn (int $n): array => array_replace($blank, [
-                'heading' => Cast::string(__('entries.pb.new_slide', ['n' => $n])),
-                'cta_label' => Cast::string(__('storefront.pricing_contact')),
+                'heading' => $say('entries.pb.new_slide', ['n' => $n]),
+                'cta_label' => $say('storefront.pricing_contact'),
                 'cta_url' => '/lien-he',
             ]), [1, 2]);
         }

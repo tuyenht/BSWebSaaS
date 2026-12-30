@@ -118,15 +118,16 @@ it('stores a figure and a price as whole numbers and a contact line as it was ty
     });
 });
 
-it('refuses a number past the block’s limits', function (string $path, int $value): void {
-    app(Tenancy::class)->enter(1, function () use ($path, $value): void {
+it('refuses a number past the block’s limits', function (int $block, string $field, int $value): void {
+    app(Tenancy::class)->enter(1, function () use ($block, $field, $value): void {
         $c = pageFigureEditor(pageFigureBlocks());
-        $c->set($path, $value)->call('save');
+        $was = pageFigureStored();
+        $c->set("blocks.{$block}.props.{$field}", $value)->call('save');
 
         expect($c->errors()->isNotEmpty())->toBeTrue()
-            ->and(pageFigureStored()[0]['items'][1]['value'])->toBe(25);
+            ->and(data_get(pageFigureStored(), "{$block}.{$field}"))->toBe(data_get($was, "{$block}.{$field}"));
     });
-})->with([['blocks.0.props.items.1.value', -1], ['blocks.2.props.plans.1.price', 1_000_000_000_000]]);
+})->with([[0, 'items.1.value', -1], [2, 'plans.1.price', 1_000_000_000_000]]);
 
 it('starts a slider with two slides that save, and a new feature with an icon to press', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
@@ -140,5 +141,13 @@ it('starts a slider with two slides that save, and a new feature with an icon to
             ->and(array_column($slides, 'cta_label'))->toBe(['Liên hệ', 'Liên hệ'])
             ->and(array_column($slides, 'cta_url'))->toBe(['/lien-he', '/lien-he'])
             ->and(array_filter(array_column($slides, 'image_url')))->toBe([]);
+    });
+});
+
+it('starts a slider in the language of the page, whatever the member reads', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = pageFigureEditor([['type' => 'features', 'props' => ['items' => []]]]);
+        app()->setLocale('en');
+        $c->call('addBlock', 'hero_slider')->assertSet('blocks.1.props.slides.0.heading', 'Thông điệp ảnh 1')->assertSet('blocks.1.props.slides.1.cta_label', 'Liên hệ');
     });
 });

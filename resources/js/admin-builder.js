@@ -25,6 +25,7 @@ import { mainParts } from './admin-builder-main.js';
 import { frame, panelParts } from './admin-builder-panel.js';
 import { addParts, addShape } from './admin-builder-add.js';
 import { typeParts, typeShape } from './admin-builder-type.js';
+import { guardLeave } from './admin-leave.js';
 
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
 export const CODES = [403, 404, 413, 419, 422, 429, 500, 503]; // BuilderFrameError::CODES
@@ -741,8 +742,10 @@ export function builder(cfg) {
             LOOK_EVENTS.forEach((type) => window.addEventListener(type, this._looks, { passive: true }));
             window.addEventListener('pointerdown', this._item);
             window.addEventListener('popstate', this._pop);
-            this._iconShut = (e) => this.iconShut(e.detail?.i, e.detail?.path);
+            this._iconShut = (e) => this.iconShut(e.detail?.i, e.detail?.path, e.detail?.done === true);
             window.addEventListener('bs-icon-shut', this._iconShut);
+            // a figure being typed on the page is in no field yet, so the editor's own question does not know of it
+            this._stay = guardLeave({ dirty: () => !!this.typing?.kind && this.typing.said !== this.typing.was });
             window.addEventListener('bs-builder-open', this._open);
             window.addEventListener('bs-ins-done', this._placed);
             window.addEventListener('bs-ref-placed', this._placed);
@@ -824,6 +827,7 @@ export function builder(cfg) {
             this.barOff?.();
             clearTimeout(this.barWait);
             window.removeEventListener('bs-icon-shut', this._iconShut);
+            this._stay?.();
             window.removeEventListener('popstate', this._pop);
             window.removeEventListener('bs-builder-open', this._open);
             window.removeEventListener('bs-ins-done', this._placed);

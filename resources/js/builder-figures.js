@@ -35,7 +35,7 @@ function lead(s) {
 export function numberOf(text) {
     const m = lead(plain(text));
 
-    return m && { value: m[0], suffix: Array.from(m[1]).slice(0, UNIT).join('').trim() };
+    return m && { value: m[0], suffix: m[1] };
 }
 
 /** «3.500.000 đ» → 3500000, nothing → 0 (the page then says «Liên hệ»); null for anything else. */
@@ -46,10 +46,19 @@ export function priceOf(text) {
     return s === '' ? 0 : m && m[1] === '' ? m[0] : null;
 }
 
+// a contact line as the page prints it: one stored as a link is read as sections/contact reads it
 const bare = (kind, v) => {
     const s = String(v ?? '').trim();
-
-    return kind === 'phone' ? s.replace(/^tel:/i, '').trim() : s.replace(/^mailto:/i, '').split('?')[0].trim();
+    const link = kind === 'phone' ? /^tel:/i : /^mailto:/i;
+    if (!link.test(s)) {
+        return s;
+    }
+    const to = s.replace(link, '').split(kind === 'phone' ? /$/ : '?')[0];
+    try {
+        return decodeURIComponent(to).trim();
+    } catch {
+        return to.trim();
+    }
 };
 const boxOf = (props, path) => path.split('.').slice(0, -1).reduce((o, k) => o?.[k], props);
 const lastOf = (path) => path.split('.').pop();
@@ -93,30 +102,38 @@ export function shows(kind, props, path, text) {
     return bare(kind, now) === text;
 }
 
-/** What `text` typed there writes: [[path, value], …], none when it says what is stored; null when it cannot be kept. */
+// why a number is not one: it begins as one does (a fraction, below 0, too many digits), or with something else
+const noNumber = (kind, text) => (/^[-−]?\p{Nd}/u.test(plain(text)) && lead(plain(text)) === null ? 'fig_whole' : SAYS[kind].bad);
+
+/** What `text` typed there writes: [[path, value], …], none when it says what is stored; when it cannot be kept, the key of `say` that says why. */
 export function writesOf(kind, props, path, text) {
     const box = boxOf(props, path);
     const now = box?.[lastOf(path)];
     if (kind === 'num') {
         const m = numberOf(text);
-        if (m === null || (m.value === Number(now) && m.suffix === unitOf(box.suffix))) {
-            return m && [];
+        if (m === null) {
+            return noNumber(kind, text);
+        }
+        // a longer unit stored before is left alone while the page's part of it is
+        const unit = m.suffix !== unitOf(box.suffix);
+        if (unit && Array.from(m.suffix).length > UNIT) {
+            return 'fig_unit';
         }
 
-        return [[path, m.value], [path.replace(/value$/, 'suffix'), m.suffix]];
+        return [...(m.value === Number(now) ? [] : [[path, m.value]]), ...(unit ? [[path.replace(/value$/, 'suffix'), m.suffix]] : [])];
     }
     if (kind === 'price') {
         const n = priceOf(text);
 
-        return n === null ? null : n === (Number(now) || 0) ? [] : [[path, n]];
+        return n === null ? noNumber(kind, text) : n === (Number(now) || 0) ? [] : [[path, n]];
     }
     const typed = plain(text);
     if (!reachable(kind, typed)) {
-        return null;
+        return SAYS[kind].bad;
     }
     const to = bare(kind, typed);
-    // an address keeps the subject it was given
-    const more = kind === 'email' && to !== '' ? /\?.*$/s.exec(String(now ?? ''))?.[0] ?? '' : '';
+    // an address stored as a link with a subject stays one: the page prints any other address whole
+    const more = kind === 'email' && to !== '' ? /^\s*mailto:[^?]*(\?.*)$/is.exec(String(now ?? ''))?.[1] ?? '' : '';
 
-    return to === bare(kind, now) ? [] : [[path, to + more]];
+    return to === bare(kind, now) ? [] : [[path, more === '' ? to : `mailto:${to.replace(/%/g, '%25')}${more}`]];
 }

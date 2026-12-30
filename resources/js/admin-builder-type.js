@@ -191,6 +191,14 @@ function holder(props, path) {
     return [keys.reduce((box, k) => box?.[k], props), key];
 }
 
+// the item a figure stands in and its place, or the field itself: what must still be there when its typing ends
+const placeOf = (props, path) => {
+    const list = path.includes('.') ? props?.[path.split('.')[0]] : null;
+    const [box, key] = holder(props, path);
+
+    return JSON.stringify(list ? [list.length, box] : box?.[key]);
+};
+
 // everything a block says but one field: two that differ are not the same block with other words typed there
 export function restOf(props, path) {
     const copy = JSON.parse(JSON.stringify(props ?? {}));
@@ -329,9 +337,9 @@ export function typeParts({ mark }) {
             }
             if (kind) {
                 const props = this.typeProps(d.i).props;
-                this.typing = { ask: d.ask, i: d.i, id, path, kind, as: JSON.stringify(props), button: null, was: d.text, said: d.text, next: null, dirty: this.dirty, late: false, held: null, go: null, timer: null };
+                this.typing = { ask: d.ask, i: d.i, id, path, kind, as: placeOf(props, path), button: null, was: d.text, said: d.text, next: null, dirty: this.dirty, late: false, held: null, go: null, timer: null };
                 // in place of the page's own words for no price the first letter stands alone
-                this.tell('edit', { ask: d.ask, value: d.text, multi: false, max: SAYS[kind].max, name: nameOf(el), ph: this.say(SAYS[kind].ph), all: kind === 'price' && !(Number(holder(props, path)[0]?.price) > 0) });
+                this.tell('edit', { ask: d.ask, value: d.text, multi: false, max: SAYS[kind].max, name: nameOf(el), ph: this.say(SAYS[kind].ph), tip: kind === 'price' ? this.say(SAYS.price.bad) : '', all: kind === 'price' && !(Number(holder(props, path)[0]?.price) > 0) });
                 const at = /^([a-z_]+)\.(\d+)/.exec(path);
                 if (at) {
                     mark.item(panel, d.i, at[1], Number(at[2]), still);
@@ -503,8 +511,11 @@ export function typeParts({ mark }) {
         },
 
         // the icon dialog opened from the page closed: the focus on that item's icon (`path`), or the block's button, unless the member
-        // has put it elsewhere
-        iconShut(i, path) {
+        // has put it elsewhere. An icon that was chosen (`done`) draws the page again: the next one has the focus there too
+        iconShut(i, path, done) {
+            if (done && path) {
+                this.refocus = { i, ins: false, path };
+            }
             this.$nextTick(() => requestAnimationFrame(() => {
                 const a = document.activeElement;
                 // (the dialog fading away may still hold the focus: that is nobody's too)
@@ -622,12 +633,13 @@ export function typeParts({ mark }) {
             this.typing = null;
             this.dirty = t.dirty;
             const props = this.typeProps(t.i)?.props;
-            const same = (this.ids[t.i] ?? null) === t.id && JSON.stringify(props) === t.as;
-            const writes = text === t.was ? [] : same ? writesOf(t.kind, props, t.path, text) : null;
-            if (writes === null) {
-                this.typeUnkept(t, same ? SAYS[t.kind].bad : 'ie_lost');
+            const same = (this.ids[t.i] ?? null) === t.id && placeOf(props, t.path) === t.as;
+            const writes = text === t.was ? [] : same ? writesOf(t.kind, props, t.path, text) : 'ie_lost';
+            const kept = Array.isArray(writes) && writes.length > 0;
+            if (typeof writes === 'string') {
+                this.typeUnkept(t, writes);
             }
-            if (writes?.length) {
+            if (kept) {
                 this.unkept.delete(fieldKey(t));
                 const f = this.shown ? this.frames[this.shown] : null;
                 if (f) {
@@ -643,10 +655,11 @@ export function typeParts({ mark }) {
             if (t.held) {
                 this.message(t.held);
             }
-            if (t.late || text !== t.was) {
+            // what is written asks for the page once it has landed (changed): one drawn before that would drop the next click
+            if (!kept && (t.late || text !== t.was)) {
                 this.load();
             }
-            if (writes?.length) {
+            if (kept) {
                 this.flush().then(() => this.unsentFor && this.addLost(this.unsentFor));
             }
             t.go?.();

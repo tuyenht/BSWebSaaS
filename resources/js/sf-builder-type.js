@@ -494,6 +494,7 @@ export function typing({ layer, send, press, field }) {
             'data-pbx-ph': d.ph.slice(0, 200), spellcheck: 'false',
             // a figure's box is hidden from a screen reader (its copy is read): not while it is typed in
             ...(w.fig ? { 'aria-hidden': 'false' } : {}),
+            ...(typeof d.tip === 'string' && d.tip !== '' ? { title: d.tip.slice(0, 200) } : {}),
             style: `${el.getAttribute('style') ?? ''};--pbx-i:${layer.style.getPropertyValue('--pbx-i') || 1}`, class: `${el.getAttribute('class') ?? ''} ${line}`.trim(),
         })];
         if (el.contentEditable !== 'plaintext-only') {

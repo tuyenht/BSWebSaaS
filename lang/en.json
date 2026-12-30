@@ -12603,6 +12603,8 @@
     "entries.pb.add_avatar": "Click to add a portrait",
     "entries.pb.fig_num": "Type the number first, for example 15+ or 98%",
     "entries.pb.fig_price": "Type the price in digits; 0 or empty = “Contact us”",
+    "entries.pb.fig_whole": "Type a whole number from 0 to 999,999,999,999",
+    "entries.pb.fig_unit": "The unit after the number can have at most 8 characters",
     "entries.pb.ph_num": "Number",
     "entries.pb.ph_price": "Price",
     "entries.pb.new_slide": "Message of photo :n",

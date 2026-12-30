@@ -781,7 +781,7 @@ function editor(t, { bound = {} } = {}) {
     const marked = [];
     const told = [];
     const win = { postMessage: (m) => told.push(m) };
-    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST', ie_off: 'OFF' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] }, figures: { cta: { 'items.*.value': 'num', phone: 'phone' } } });
+    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST', ie_off: 'OFF' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] }, figures: { cta: { 'items.*.value': 'num', phone: 'phone', email: 'email', price: 'price' } } });
     const field = (path) => w.document.querySelector(`[wire\\:model="blocks.0.props.${path}"]`);
     const props = { heading: 'Cũ', text: 'Một\nHai', cta_url: '/a', items: [{ title: 'Xem' }, { title: 'Xem' }], locked: 'Khoá' };
     const server = { v: 0 };
@@ -1776,10 +1776,10 @@ test('a figure and its unit are one text box, read out while it is typed in, and
 const figure = async (e, path, text) => {
     e.b.typeProps(0).props.items[0].value = 25;
     e.b.typeProps(0).props.items[0].suffix = '+';
-    e.b.typeProps(0).props.phone = 'tel:0901234567';
+    Object.assign(e.b.typeProps(0).props, { phone: 'tel:0901234567', email: 'a@b.vn', price: 500000 });
     const label = e.w?.document ?? document;
     if (!label.querySelector('[data-fig]')) {
-        for (const p of ['items.0.value', 'phone']) {
+        for (const p of ['items.0.value', 'phone', 'email', 'price']) {
             const input = label.createElement('input');
             input.setAttribute('wire:model', `blocks.0.props.${p}`);
             input.dataset.fig = '';
@@ -1842,4 +1842,47 @@ test('a figure of another block as it is now, of a year, or not offered opens no
     e.b.typeProps(0).props.items[0].value = 40; // «Hoàn tác» meanwhile
     e.b.typeSay({ type: 'done', ask: 900, text: '30+', back: false });
     assert.deepEqual([e.b.$wire.$set_, e.b.toast.text], [[], 'LOST']);
+});
+
+test('another part of the block changed while a figure is typed: the figure is kept', async (t) => {
+    const e = editor(t);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeProps(0).props.heading = 'Mới';
+    e.b.typeSay({ type: 'done', ask: 900, text: '30+', back: false });
+    await wait(5);
+    assert.deepEqual(e.b.$wire.$set_, [['blocks.0.props.items.0.value', 30]]);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeProps(0).props.items.pop(); // an item taken away: it may be this one
+    e.b.typeSay({ type: 'done', ask: 900, text: '31+', back: false });
+    assert.equal(e.b.toast.text, 'LOST');
+});
+
+test('a price and an address go the same way, and the page is asked for once they have landed', async (t) => {
+    const e = editor(t);
+    let loads = 0;
+    const load = e.b.load;
+    e.b.load = function () {
+        loads++;
+
+        return load.call(this);
+    };
+    assert.equal((await figure(e, 'price', '500.000 ₫')).kind, 'price');
+    assert.equal(e.told.at(-1).type === 'edit' && typeof e.told.at(-1).tip, 'string');
+    e.b.typeSay({ type: 'done', ask: 900, text: '4.200.000', back: false });
+    assert.equal(loads, 0, 'not before the figure is sent: the next click would meet another page');
+    await wait(60);
+    assert.ok(loads > 0);
+    await figure(e, 'email', 'a@b.vn');
+    e.b.typeSay({ type: 'done', ask: 900, text: 'c@d.vn', back: false });
+    await wait(5);
+    assert.deepEqual(e.b.$wire.$set_, [['blocks.0.props.price', 4200000], ['blocks.0.props.email', 'c@d.vn']]);
+});
+
+test('an icon chosen from the page: the page drawn next has the focus on it, a dialog only closed does not ask for that', async (t) => {
+    const e = editor(t);
+    e.b.iconShut(0, 'items.0.icon', false);
+    await wait(40);
+    assert.deepEqual([e.told.filter((m) => m.type === 'focus').at(-1), e.b.refocus], [{ ...e.told.filter((m) => m.type === 'focus').at(-1), i: 0, ins: false, path: 'items.0.icon' }, null]);
+    e.b.iconShut(0, 'items.0.icon', true);
+    assert.deepEqual(e.b.refocus, { i: 0, ins: false, path: 'items.0.icon' });
 });
