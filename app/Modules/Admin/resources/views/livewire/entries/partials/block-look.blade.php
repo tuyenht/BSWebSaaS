@@ -200,9 +200,9 @@
                     $on = ($props[$prop] ?? 'none') === 'soft';
                     $noted = $on && $prop === 'corner' && ! \App\Modules\Admin\Support\Builder\LookRows::edgeChosen($props);
                 @endphp
-                <x-bs-admin::switch row wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $on ? 'none' : 'soft' }}')" :checked="$on" :aria-describedby="$noted ? 'look-corner-note-'.$i : null">{{ __('entries.look_'.$prop) }}</x-bs-admin::switch>
+                <x-bs-admin::switch row wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $on ? 'none' : 'soft' }}')" :checked="$on" :aria-describedby="$noted ? ($idp ?? '').'look-corner-note-'.$i : null">{{ __('entries.look_'.$prop) }}</x-bs-admin::switch>
                 @if ($noted)
-                    <p class="block-look__hint" id="look-corner-note-{{ $i }}">{{ __('entries.look_corner_note') }}</p>
+                    <p class="block-look__hint" id="{{ $idp ?? '' }}look-corner-note-{{ $i }}">{{ __('entries.look_corner_note') }}</p>
                 @endif
             @endforeach
         </div>

@@ -386,15 +386,16 @@ it('says what a colour set is like in words under its name in a shared block\'s 
 });
 
 it('says when soft corners show best, until the block is given a colour or a shadow', function (): void {
-    lookEditor([['type' => 'richtext', 'props' => ['heading' => 'Một']]], function (Testable $test): void {
+    lookEditor([['type' => 'richtext', 'props' => ['heading' => 'Một']], ['type' => 'richtext', 'props' => ['heading' => 'Hai']]], function (Testable $test): void {
         $note = __('entries.look_corner_note');
-        $test->assertDontSee($note)
-            ->call('setLook', 0, 'corner', 'soft')->assertSee($note)
+        $test->assertDontSee($note)->assertDontSeeHtml('look-corner-note')
             // read out with the switch it belongs to
-            ->assertSeeHtml('aria-describedby="look-corner-note-0"')->assertSeeHtml('id="look-corner-note-0"')
-            ->call('setLook', 0, 'shadow', 'soft')->assertDontSee($note)
-            ->call('setLook', 0, 'shadow', 'none')->assertSee($note)
-            ->call('setLook', 0, 'scheme', 'soft')->assertDontSee($note);
+            ->call('setLook', 1, 'corner', 'soft')->assertSee($note)
+            ->assertSeeHtml('aria-describedby="pb-look-corner-note-1"')->assertSeeHtml('id="pb-look-corner-note-1"')
+            ->assertDontSeeHtml('look-corner-note-0')
+            ->call('setLook', 1, 'shadow', 'soft')->assertDontSee($note)->assertDontSeeHtml('look-corner-note')
+            ->call('setLook', 1, 'shadow', 'none')->assertSee($note)
+            ->call('setLook', 1, 'scheme', 'soft')->assertDontSee($note);
     });
 });
 

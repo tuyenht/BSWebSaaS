@@ -588,6 +588,7 @@ it('knows whether a member gave the block an edge that shows its corners', funct
     'a photo' => [['bg' => 'image', 'bg_image' => 5], true],
     'a photo band without its photo' => [['bg' => 'image', 'bg_image' => null], false],
     'a shadow' => [['shadow' => 'soft'], true],
+    'a ground from an older layout' => [['bg' => 'dark'], false],
 ]);
 
 it('leaves out a choice that would do nothing, and keeps one the block already holds', function (string $type, string $prop, string $value, array $props, bool $idle): void {
