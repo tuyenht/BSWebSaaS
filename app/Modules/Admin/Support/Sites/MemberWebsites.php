@@ -45,14 +45,13 @@ final class MemberWebsites
      */
     public static function frame(User $user, int $current, string $host): array
     {
-        $passkeys = PasskeyService::heldAt($user, $host)->toBase()->selectRaw('1');
+        $passkeys = PasskeyService::heldAt($user, $host)->toBase()->selectRaw('1')->limit(1);
         $button = self::of($user)->where('s.id', $current)
             ->whereExists(self::of($user)->where('s.id', '<>', $current)
                 ->whereExists(self::address()->selectRaw('1'))->selectRaw('1'))
             ->select(['s.name', 's.ulid'])->selectSub(self::address()->select('d.hostname')->limit(1), 'host');
         $row = DB::query()->fromRaw('(select 1) as reader')->leftJoinLateral($button, 'site')
-            ->selectRaw('exists ('.$passkeys->toSql().') as passkey', $passkeys->getBindings())
-            ->addSelect(['site.name', 'site.ulid', 'site.host'])->first();
+            ->select(['site.name', 'site.ulid', 'site.host'])->selectSub($passkeys, 'passkey')->first();
 
         return [
             'passkey' => (bool) $row?->passkey,
