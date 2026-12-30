@@ -158,6 +158,20 @@ it('is turned off by an owner without the app', function (): void {
     expect(rasOn())->toBeFalse();
 });
 
+it('counts the other members only, not the owner, when an owner without the app moves the saved switch off and on again', function (): void {
+    rasStore();
+    $owner = rasMember(app: false);
+    rasPage($owner, fn (Testable $page) => $page->call('toggleAuthenticator')->call('toggleAuthenticator')
+        ->assertSet('askAuthenticator', false)->assertSet('authenticatorOn', true)->assertViewHas('changes', 0));
+
+    rasMember(app: false, role: 'editor');
+    rasPage($owner, fn (Testable $page) => $page->call('toggleAuthenticator')->call('toggleAuthenticator')
+        ->assertSet('askAuthenticator', true)->assertSet('authenticatorMissing', 1)
+        ->assertSeeHtml('aria-describedby="adv-app-ask-d"')->assertSeeHtml('id="adv-app-ask-d"')
+        ->call('requireAuthenticator')->assertSet('authenticatorOn', true)->assertViewHas('changes', 0));
+    expect(rasOn())->toBeTrue()->and(rasAudit())->toBe([]);
+});
+
 it('saves nothing and says why when the owner’s app was turned off after the switch was moved', function (): void {
     $owner = rasMember(app: true);
 

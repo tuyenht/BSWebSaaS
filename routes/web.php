@@ -514,7 +514,7 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    idle is let through site.active:paused to ResumePausedSite, which opens it for its owner or an admin
 //    and refuses everyone else; RecordAdminVisit notes a member's visit (at most once a day).
 //    While the website asks its members for the authenticator app, one without it reaches only the account
-//    page and what it uses (RequireWebsiteAuthenticator, also on /livewire/update). ─────
+//    page, what it uses and the list of their own websites (RequireWebsiteAuthenticator, also on /livewire/update). ─────
 Route::prefix(config('admin.prefix', 'admin'))
     ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, RecordAdminVisit::class, SetLocale::class, TrackSignedInDevice::class, RequireWebsiteAuthenticator::class])
     ->group(function (): void {

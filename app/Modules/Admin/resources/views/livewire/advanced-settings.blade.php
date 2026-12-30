@@ -404,9 +404,9 @@
 
     {{-- «Bắt buộc thành viên bật xác thực 2 lớp?»: asked before the switch goes on while other members have no app. --}}
     <div>
-        <x-bs-admin::modal model="askAuthenticator" alert :close-label="__('admin.close')">
+        <x-bs-admin::modal model="askAuthenticator" alert describedby="adv-app-ask-d" :close-label="__('admin.close')">
             <x-slot:heading><span class="inline-flex items-start gap-3"><x-bs-admin::icon name="ri-shield-keyhole" class="mt-0.5 size-[calc(1.375rem+var(--user-text-boost))] shrink-0 text-warning-text" /><span>{{ __('admin.adv.app.ask_title') }}</span></span></x-slot:heading>
-            <p class="m-0" data-adv-app-ask>{{ trans_choice('admin.adv.app.ask_text', $authenticatorMissing, ['count' => $authenticatorMissing]) }}</p>
+            <p class="m-0" id="adv-app-ask-d" data-adv-app-ask>{{ trans_choice('admin.adv.app.ask_text', $authenticatorMissing, ['count' => $authenticatorMissing]) }}</p>
             <x-slot:footer>
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
                 <x-bs-admin::button color="primary" wire:click="requireAuthenticator" data-adv-app-ask-ok wire:loading.attr="aria-busy" wire:target="requireAuthenticator">{{ __('admin.adv.app.ask_ok') }}</x-bs-admin::button>
@@ -421,9 +421,9 @@
 
     {{-- «Bật mã nhúng thêm cho website?»: asked before the first save that turns code on, never after. --}}
     <div x-data="{ ack: false }" wire:key="adv-ask-{{ $askSeq }}">
-        <x-bs-admin::modal model="askCode" alert :close-label="__('admin.adv.cd.ask_close_aria')">
+        <x-bs-admin::modal model="askCode" alert describedby="adv-code-ask-d" :close-label="__('admin.adv.cd.ask_close_aria')">
             <x-slot:heading><span class="inline-flex items-start gap-3"><x-bs-admin::icon name="ri-alert" class="mt-0.5 size-[calc(1.375rem+var(--user-text-boost))] shrink-0 text-warning-text" /><span>{{ __('admin.adv.cd.ask_title') }}</span></span></x-slot:heading>
-            <p class="m-0" data-adv-ask-lead>{{ __('admin.adv.cd.ask_lead') }}</p>
+            <p class="m-0" id="adv-code-ask-d" data-adv-ask-lead>{{ __('admin.adv.cd.ask_lead') }}</p>
             <ul class="m-0 flex list-disc flex-col gap-1.5 ps-[1.125rem]">
                 <li>{{ __('admin.adv.cd.ask_slow') }}</li>
                 <li>{{ __('admin.adv.cd.ask_safe') }}</li>

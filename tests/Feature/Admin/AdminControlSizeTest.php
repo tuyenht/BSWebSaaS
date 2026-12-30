@@ -252,7 +252,7 @@ it('draws every on/off switch of the admin with the one shared switch', function
     // my account 2 (one per notification kind and channel, in a loop; high contrast), the website look 2 (Có tìm kiếm, the notice bar),
     // the product editor 1 (one per label, in a loop: Nổi bật, Bán chạy), the forms list 2 (one per
     // form in a loop, and its twin on the phone card's button row, board «Biểu mẫu»), the form editor 1 (Đang bật), the site languages page 2 (Bật and Khách thấy,
-    // one per language row in a loop), Bảo mật & Nâng cao 4 (maintenance, the admin address limit, extra embed code, support sign-in),
+    // one per language row in a loop), Bảo mật & Nâng cao 5 (maintenance, the admin address limit, extra embed code, members' authenticator app, support sign-in),
     // quick sign-in 1 (one per provider, in a loop), signing in with a passkey 1 (its card), «Mẫu thư» 3 (one per template row in a loop;
     // the editor's switch, and its locked one for a «Bắt buộc» mail), «Giá & bán hàng» 4 (Sắp có, one per feature
     // row in a loop; Gợi ý chọn and Đang bán of the plan being built; Đang bán, one per add-on row in a loop),
