@@ -15834,6 +15834,7 @@
     "sections.documents.entries.add_post": "Add document",
     "sections.documents.entries.search_placeholder": "Search documents by name",
     "sections.documents.entries.search_hint_post": "Search documents by name",
+    "sections.documents.entries.desc_post": "All documents on the website: search, filter, change the status and edit right in the row.",
     "sections.documents.entries.mdesc_post": "Find, filter and quickly edit documents right in the row.",
     "sections.documents.entries.state_empty_title_post": "No documents yet",
     "sections.documents.entries.state_empty_create_post": "Add your first document: a name, a group and one PDF or image file.",

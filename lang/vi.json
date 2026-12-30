@@ -15834,6 +15834,7 @@
     "sections.documents.entries.add_post": "Thêm tài liệu",
     "sections.documents.entries.search_placeholder": "Tìm tài liệu theo tên",
     "sections.documents.entries.search_hint_post": "Tìm tài liệu theo tên",
+    "sections.documents.entries.desc_post": "Mọi tài liệu của website: tìm, lọc, đổi trạng thái và sửa ngay tại dòng.",
     "sections.documents.entries.mdesc_post": "Tìm, lọc và sửa nhanh tài liệu tại dòng.",
     "sections.documents.entries.state_empty_title_post": "Chưa có tài liệu nào",
     "sections.documents.entries.state_empty_create_post": "Thêm tài liệu đầu tiên: tên, nhóm và một tệp PDF hoặc ảnh.",

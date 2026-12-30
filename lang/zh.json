@@ -15834,6 +15834,7 @@
     "sections.documents.entries.add_post": "添加资料",
     "sections.documents.entries.search_placeholder": "按名称搜索资料",
     "sections.documents.entries.search_hint_post": "按名称搜索资料",
+    "sections.documents.entries.desc_post": "网站上的所有资料：搜索、筛选、更改状态并直接在行内编辑。",
     "sections.documents.entries.mdesc_post": "在行内搜索、筛选并快速编辑资料。",
     "sections.documents.entries.state_empty_title_post": "还没有资料",
     "sections.documents.entries.state_empty_create_post": "添加第一份资料：名称、分组和一个 PDF 或图片文件。",

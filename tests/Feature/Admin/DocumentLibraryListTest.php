@@ -137,6 +137,7 @@ it('words the list as the library\'s', function (): void {
 
         dllList($user)
             ->assertSee('Thêm tài liệu')->assertSee('Tìm tài liệu theo tên')->assertSee('Tên tài liệu')->assertSee('Nhóm')
+            ->assertSee('Mọi tài liệu của website:')
             ->assertDontSee('Thêm bài viết')->assertDontSee('Chuyên mục:');
     });
 });
@@ -266,7 +267,7 @@ it('says what became of a document in the section\'s own words', function (): vo
 
 it('has the messages of the list in its own words in every language', function (string $locale): void {
     app()->setLocale($locale);
-    foreach (['workflow_governed', 'row_stale', 'err_duplicate_refused', 'bulk_skipped', 'bulk_skipped_trash', 'bulk_restored', 'bulk_published', 'bulk_sent', 'bulk_unpublished', 'bulk_drafted', 'bulk_duplicated', 'bulk_trashed', 'bulk_destroyed', 'bulk_too_many', 'bulk_governed', 'bulk_path_taken', 'bulk_expired', 'bulk_blocked', 'bulk_failed', 'bulk_conflict'] as $key) {
+    foreach (['desc_post', 'workflow_governed', 'row_stale', 'err_duplicate_refused', 'bulk_skipped', 'bulk_skipped_trash', 'bulk_restored', 'bulk_published', 'bulk_sent', 'bulk_unpublished', 'bulk_drafted', 'bulk_duplicated', 'bulk_trashed', 'bulk_destroyed', 'bulk_too_many', 'bulk_governed', 'bulk_path_taken', 'bulk_expired', 'bulk_blocked', 'bulk_failed', 'bulk_conflict'] as $key) {
         expect(Lang::has('sections.documents.entries.'.$key, $locale, false))->toBeTrue($key)
             ->and(SectionWords::text(DocumentLibrary::KEY, 'entries.'.$key))->not->toContain('văn bản');
     }

@@ -15834,6 +15834,7 @@
     "sections.documents.entries.add_post": "資料を追加",
     "sections.documents.entries.search_placeholder": "資料名で検索",
     "sections.documents.entries.search_hint_post": "資料名で検索",
+    "sections.documents.entries.desc_post": "ウェブサイトのすべての資料：検索・絞り込み・状態の変更・行内での編集ができます。",
     "sections.documents.entries.mdesc_post": "資料を行内で検索・絞り込み・すばやく編集できます。",
     "sections.documents.entries.state_empty_title_post": "資料はまだありません",
     "sections.documents.entries.state_empty_create_post": "最初の資料を追加しましょう。名前、グループ、PDFまたは画像ファイル1点を設定します。",
