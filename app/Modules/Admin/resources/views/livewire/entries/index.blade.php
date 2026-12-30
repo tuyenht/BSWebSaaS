@@ -9,6 +9,8 @@
     // a section with words of its own («Loại văn bản» for «Chuyên mục») reads them, every other the general ones
     $words = static fn (string $key, array $replace = []): string => \App\Modules\Admin\Support\SectionWords::text($sectionKey, $key, $replace);
     $noun = $words('entries.noun_'.$type);
+    // the document library names what a search did not find
+    $missed = $library !== null && $tab !== 'trash' && trim($search) !== '' ? \Illuminate\Support\Str::limit(trim($search), 100) : null;
     // A locked item's click: its reason in a toast with the lock mark, kept until the member closes it.
     $lockMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />');
     $lockToast = fn (string $why): Js => Js::from(['text' => $why, 'icon' => $lockMark, 'stay' => true, 'close' => __('admin.close')]);
@@ -361,7 +363,7 @@
                         :active="$filterCount" :active-narrow="$filterCountNarrow" :results="__('entries.show_n', ['n' => $fmt($matchCount), 'unit' => $noun])" clear="clearAllFilters" />
                     <x-bs-admin::sort-menu data-guide="sort" :options="$sortOptions" :active="$sortOn" :lit="! $sortIsDefault" set="setSort" />
                     <x-bs-admin::cols-menu data-guide="cols" class="hidden @min-[56.25rem]/lt:block" id="entries-cols" :options="$colOptions" :selected="$cols"
-                        :locked="[__('entries.title_label'), __('entries.col_status'), __('admin.actions')]">
+                        :locked="[$library === null ? __('entries.title_label') : $words('entries.title_label'), __('entries.col_status'), __('admin.actions')]">
                         @if ($xLabels !== [])
                             <x-slot:extra>
                                 <p class="m-0 px-2 pb-1 pt-1 text-caption font-semibold text-text-muted">{{ __('entries.xbtn_group') }}</p>
@@ -435,7 +437,7 @@
             @endif
             <template x-ref="tick"><x-bs-admin::icon name="ri-check" class="list-box-i" /></template>
             <div x-ref="rows" data-fold-wait x-on:focusin="$el.rowAt = $event.target.closest('[data-rk]')?.dataset.rk" x-on:pointerdown.window="$event.target.closest('[data-rk]') || ($el.rowAt = null)" class="min-w-0 @max-[56.25rem]/lt:order-3 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
-            <x-bs-admin::list :label="__('entries.list_label', ['label' => $sectionLabel])" :kind="$isPost ? 'posts' : null" :data-page-tree="$treeMode ? '1' : null"
+            <x-bs-admin::list :label="__('entries.list_label', ['label' => $sectionLabel])" :kind="$isPost ? 'posts' : null" :data-cols="$library === null ? null : 'documents'" :data-page-tree="$treeMode ? '1' : null"
                 busy="tab,setTab,search,sortKey,sortDir,sortBy,setSort,resetSort,page,gotoPage,turnPage,perPage,setPerPage,cursor,catF,langF,creatorF,templateF,transF,yearF,issuerF,validityF,when,from,to,clearWhen,toggleFilterValue,resetFilterGroup,clearAllFilters,$refresh"
                 x-bind:data-hide="[mode === 'cols' && ! show('creator') ? 'au' : '', mode === 'cols' && ! show('cat') ? 'cat' : '', {{ $governed ? 'true' : 'false' }} && vStep ? '' : 'step'].join(' ').trim()" x-bind:data-fold="fold" x-bind:data-acts="acts">
 
@@ -454,7 +456,7 @@
                     @if ($isPost && $governed)
                         <x-bs-admin::list.cell head col="step">{{ __('entries.col_step') }}</x-bs-admin::list.cell>
                     @endif
-                    <x-bs-admin::list.cell head col="st" :sort="$ariaSort('status')">
+                    @includeWhen($library !== null, 'admin::livewire.entries.partials.library-file', ['part' => 'head'])<x-bs-admin::list.cell head col="st" :sort="$ariaSort('status')">
                         <x-bs-admin::list.sort :active="$sortOn === 'status'" :dir="$sortWay" wire:click="sortBy('status')">{{ __('entries.col_status') }}</x-bs-admin::list.sort>
                     </x-bs-admin::list.cell>
                     <x-bs-admin::list.cell head col="au" :sort="$ariaSort('creator')">
@@ -672,7 +674,7 @@
                                     @if (isset($rowStep[$entry->ulid]))
                                         <span class="list-m" data-for="step" x-show="vStep">{{ $rowStep[$entry->ulid]['text'] }}</span>
                                     @endif
-                                    <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$title" show="vLangs"
+                                    @includeWhen($library !== null, 'admin::livewire.entries.partials.library-file', ['part' => 'meta'])<x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$title" show="vLangs"
                                         :has="$entry->translations->pluck('locale')->all()"
                                         :unpublished="$instead === null || ! $may['defaultText'] ? [] : [$locale]"
                                         :href="$quickEdit ? fn (string $lc): string => route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $lc]) : null"
@@ -713,7 +715,7 @@
                             </x-bs-admin::list.cell>
                         @endif
 
-                        <x-bs-admin::list.cell col="st">
+                        @includeWhen($library !== null, 'admin::livewire.entries.partials.library-file', ['part' => 'cell'])<x-bs-admin::list.cell col="st">
                             <div class="list-stw" data-guide="row-status">
                                 @if ($lock !== null && ($governed && array_key_exists($entry->ulid, $rowMoves) ? $rowMoves[$entry->ulid] !== [] : $may['publish'] || $may['send']))
                                     {{-- somebody else has it open: the pill says why it offers no move --}}
@@ -1010,13 +1012,13 @@
                     {{-- No row on this view: the Trash is empty, nothing matches the search or filters («Bỏ lọc», which
                          also goes back to «Tất cả»), or the status group has nothing --}}
                     <x-bs-admin::list.row>
-                        <x-bs-admin::list.cell col="full" aria-colspan="{{ ($isPost ? 6 : 5) + ($isPost && $governed ? 1 : 0) }}">
-                            <x-bs-admin::list.state icon="ri-search-eye" :kind="$narrowing ? 'nomatch' : 'none'" data-guide="list-none">
-                                {{ $tab === 'trash' ? __('entries.state_trash_empty') : $words($narrowing ? 'entries.state_no_match_'.$type : 'entries.state_group_empty_'.$type) }}
+                        <x-bs-admin::list.cell col="full" aria-colspan="{{ ($isPost ? 6 : 5) + ($isPost && $governed ? 1 : 0) + ($library === null ? 0 : 1) }}">
+                            <x-bs-admin::list.state icon="ri-search-eye" :kind="$narrowing ? 'nomatch' : 'none'" data-guide="list-none" :title="$narrowing && $missed !== null ? $words('entries.state_no_match_title', ['q' => $missed]) : null">
+                                {{ $tab === 'trash' ? __('entries.state_trash_empty') : $words($narrowing ? ($missed === null ? 'entries.state_no_match_'.$type : 'entries.state_no_match_search') : 'entries.state_group_empty_'.$type) }}
                                 @if ($narrowing)
                                     <x-slot:action>
                                         <x-bs-admin::button variant="outline" color="neutral" wire:click="clearAllFilters">
-                                            <x-bs-admin::icon name="ri-filter-off" class="size-4" /> {{ __('admin.list.clear_filters') }}
+                                            <x-bs-admin::icon name="ri-filter-off" class="size-4" /> {{ $words('admin.list.clear_filters') }}
                                         </x-bs-admin::button>
                                     </x-slot:action>
                                 @endif

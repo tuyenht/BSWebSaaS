@@ -61,6 +61,7 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryBytes;
 use App\Modules\Cms\Support\EntryCap;
@@ -70,6 +71,7 @@ use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageCap;
@@ -81,6 +83,7 @@ use App\Modules\Cms\Support\TranslationStatus;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
+use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Rbac\Support\RoleLabel;
@@ -3476,6 +3479,30 @@ final class Index extends Component
         ];
     }
 
+    /**
+     * The one file of each row of the document library's list, by the row's ulid, read in one query;
+     * a post without a file has no entry there. Null on every other list, which reads no file.
+     *
+     * @param  list<Entry>  $rows  the page's rows
+     * @return array{files: array<string, array{label: string, pdf: bool}>}|null
+     */
+    private function libraryView(array $rows): ?array
+    {
+        if ($this->entryType !== 'post' || ! DocumentLibrary::is($this->section)) {
+            return null;
+        }
+        $files = app(LegalDocumentFiles::class)->of(array_map(static fn (Entry $entry): int => $entry->id, $rows));
+        $shown = [];
+        foreach ($rows as $entry) {
+            $file = $files[$entry->id][0] ?? null;
+            if ($file !== null) {
+                $shown[$entry->ulid] = ['label' => Media::typeAndSize($file['mime'], $file['size']), 'pdf' => $file['mime'] === 'application/pdf'];
+            }
+        }
+
+        return ['files' => $shown];
+    }
+
     /** "2026-10-08" as the date field sends it, a real day; anything else is dropped. */
     private static function dateOr(string $value): string
     {
@@ -4014,6 +4041,7 @@ final class Index extends Component
             'counts' => $counts,
             'facets' => $read['facets'],
             'documents' => $documents,
+            'library' => $this->libraryView(array_values(array_map(static fn (array $item): Entry => $item['entry'], $rows->items()))),
             'activeChips' => [...$catChips, ...($documents['chips'] ?? []), ...$this->activeChips($read['facets'])],
             'catOptions' => $catOptions,
             'rowCategory' => $rowCategory,
