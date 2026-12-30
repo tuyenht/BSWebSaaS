@@ -24,15 +24,16 @@ const owner = (el) => {
 
 const words = (v) => String(v ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, '');
 const grouped = (v) => (/^-?\d{1,3}([.,]\d{3})+$/.test(v) ? v.replace(/[.,]/g, '') : v); // 90.000 and 90000
-const slug = (v) => String(v ?? '').normalize('NFD').toLowerCase().replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// several plain words joined by hyphens: an anchor, a product code. A text with a symbol (@shop) is never one of these
+const joined = (v) => (/^[\p{L}\p{N}]+([\s-]+[\p{L}\p{N}]+)+$/u.test(v) ? v.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/[\s-]+/g, '-') : null);
 
-// The ways the server tidies a text: case, spaces, thousands separators, or a web address made of it. A sign, a
+// The ways the server tidies a text: case, spaces, thousands separators, or its words joined by hyphens. A sign, a
 // decimal mark, an accent or a symbol that differs is another text: 1.5 and 15 may stand in two rows of one list.
 function tidied(value, text) {
     if (value === undefined) {
         return false; // the row is gone
     }
-    return grouped(words(value)) === grouped(words(text)) || (/[a-z]/.test(value ?? '') && slug(text) === value);
+    return grouped(words(value)) === grouped(words(text)) || String(value).toLowerCase() === joined(text.trim().normalize('NFC'));
 }
 
 // true when every key typed goes into the model: no .blur, .change… ahead of .live (a .lazy without .live
