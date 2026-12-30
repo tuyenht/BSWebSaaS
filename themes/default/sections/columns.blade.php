@@ -66,7 +66,8 @@
 @foreach ($sfParts as $part)
 @switch($part['kind'])
 @case('heading')
-<{{ $part['level'] }} class="sf-cols__heading sf-cols__heading--{{ $part['level'] }}">{{ $part['text'] }}</{{ $part['level'] }}>
+@php($sfLevel = $part['level'])
+<{{ $sfLevel }} class="sf-cols__heading sf-cols__heading--{{ $sfLevel }}">{{ $part['text'] }}</{{ $sfLevel }}>
 @break
 @case('text')
 <p class="sf-cols__text">{{ \App\Modules\Theme\Components\SectionText::marked($part['text']) }}</p>

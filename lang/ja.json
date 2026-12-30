@@ -12775,6 +12775,7 @@
     "entries.ins.ready": "既製ブロック — サンプル内容入り、文字を直せばすぐ使えます",
     "entries.ins.failed": "ブロックを挿入できませんでした。接続を確認してもう一度お試しください。",
     "entries.prop.a": "回答",
+    "entries.prop.alt": "画像の説明",
     "entries.prop.address": "住所",
     "entries.prop.address_label": "「住所」行の名前",
     "entries.prop.autoplay": "自動再生（秒）",

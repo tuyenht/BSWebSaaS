@@ -69,7 +69,7 @@ describe('validation', function (): void {
 
         $errors = staticBlockErrors($type, [$key => repeatItem($item, $max + 1)]);
         expect($errors)->toHaveCount(1)
-            ->and($errors[0])->toContain((string) $max)->toContain($type)->not->toContain('entries.');
+            ->and($errors[0])->toContain((string) $max)->toContain(__('entries.block.'.$type))->not->toContain('entries.');
     })->with([
         'quick_links' => ['quick_links', 'items', ['icon' => 'link', 'label' => 'A', 'url' => '/a'], 12],
         'gallery' => ['gallery', 'images', ['image' => null, 'caption' => 'A'], 12],

@@ -21,7 +21,9 @@ final class ItemFields
     public static function of(array $list, array $item): array
     {
         $fields = is_array($list['of'] ?? null) ? $list['of'] : [];
-        [$field, $kinds] = is_array($list['uses'] ?? null) ? $list['uses'] : [null, null];
+        $uses = is_array($list['uses'] ?? null) ? $list['uses'] : [];
+        $field = $uses[0] ?? null;
+        $kinds = $uses[1] ?? null;
         if (! is_string($field) || ! is_array($kinds)) {
             return $fields;
         }
@@ -38,5 +40,32 @@ final class ItemFields
             static fn (int|string $name): bool => in_array($name, $own, true) || ! in_array($name, $ofKinds, true),
             ARRAY_FILTER_USE_KEY,
         );
+    }
+
+    /**
+     * The props of a block without the values its items do not use, for a reader that walks the values
+     * without the schema.
+     *
+     * @param  array<array-key, mixed>  $schema  the block's own
+     * @param  array<array-key, mixed>  $props
+     * @return array<array-key, mixed>
+     */
+    public static function used(array $schema, array $props): array
+    {
+        foreach ($schema as $key => $spec) {
+            if (! is_array($spec) || ! isset($spec['uses']) || ! is_array($spec['of'] ?? null) || ! is_array($props[$key] ?? null)) {
+                continue;
+            }
+            $props[$key] = array_map(static function (mixed $item) use ($spec): mixed {
+                if (! is_array($item)) {
+                    return $item;
+                }
+                $unused = array_keys(array_diff_key($spec['of'], self::of($spec, $item)));
+
+                return array_diff_key($item, array_flip([...$unused, ...array_map(static fn (int|string $name): string => $name.ButtonLink::SUFFIX, $unused)]));
+            }, $props[$key]);
+        }
+
+        return $props;
     }
 }
