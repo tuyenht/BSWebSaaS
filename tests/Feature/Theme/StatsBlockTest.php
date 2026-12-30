@@ -49,12 +49,12 @@ describe('validation', function (): void {
 
     it('refuses a number that is negative, fractional, too big or not a number', function (mixed $value): void {
         $errors = statsErrors(['items' => [['value' => $value, 'label' => 'A']]]);
-        expect($errors)->toHaveCount(1)->and($errors[0])->toContain('stats')->not->toContain('entries.');
+        expect($errors)->toHaveCount(1)->and($errors[0])->toContain(__('entries.block.stats'))->not->toContain('entries.');
     })->with([-1, 1.5, '12.5', '-3', 'abc', 1_000_000_000_000]);
 
     it('refuses more than eight items, in plain words', function (): void {
         $errors = statsErrors(['items' => array_fill(0, 9, ['value' => 1, 'label' => 'A'])]);
-        expect($errors)->toHaveCount(1)->and($errors[0])->toContain('8')->toContain('stats')->not->toContain('entries.');
+        expect($errors)->toHaveCount(1)->and($errors[0])->toContain('8')->toContain(__('entries.block.stats'))->not->toContain('entries.');
     });
 
     it('has its error messages in every language file', function (): void {

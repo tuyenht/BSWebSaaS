@@ -420,6 +420,39 @@ it('asks for words of a picture in a column only where a visitor needs them, and
     });
 });
 
+it('says nothing about what a part of a column keeps and does not draw', function (array $kept, array $drawn, string $words): void {
+    config(['cms.publish_check.enforce' => true]);
+    $siteId = StorefrontCards::site();
+    $texts = fn (array $part): array => app(Tenancy::class)->enter($siteId, fn (): array => array_column(app(PublishChecklist::class)->check([
+        'vi' => [pubCheckCta('Xưởng An Phú')],
+        'en' => [['type' => 'columns', 'props' => ['items' => [$part]]]],
+    ]), 'text'));
+
+    expect(implode("\n", $texts($drawn)))->toContain($words)
+        ->and(implode("\n", $texts($kept)))->not->toContain($words);
+})->with([
+    'a placeholder in the label of an older kind' => [
+        ['kind' => 'heading', 'text' => 'Our workshop', 'label' => PUBCHECK_SLOT],
+        ['kind' => 'button', 'text' => 'Our workshop', 'label' => PUBCHECK_SLOT, 'url' => '/'],
+        PUBCHECK_SLOT,
+    ],
+    'a dead address of an older kind' => [
+        ['kind' => 'heading', 'text' => 'Our workshop', 'label' => 'Go', 'url' => '/da-xoa'],
+        ['kind' => 'button', 'text' => 'Our workshop', 'label' => 'Go', 'url' => '/da-xoa'],
+        '/da-xoa',
+    ],
+    'words of an older kind in the first language' => [
+        ['kind' => 'heading', 'text' => 'Our own workshop', 'title' => 'Xưởng cơ khí chính xác của chúng tôi ở Hải Phòng'],
+        ['kind' => 'icon_box', 'text' => 'Our own workshop', 'title' => 'Xưởng cơ khí chính xác của chúng tôi ở Hải Phòng'],
+        'tiếng Việt',
+    ],
+    'the link of a picture part without a picture' => [
+        ['kind' => 'image', 'url_do' => ['k' => 'anchor', 'anchor' => 'da-xoa']],
+        ['kind' => 'image', 'image' => 1, 'url_do' => ['k' => 'anchor', 'anchor' => 'da-xoa']],
+        'da-xoa',
+    ],
+]);
+
 it('reminds about a button leading to a place no block of the page has, in each language on its own', function (): void {
     $siteId = StorefrontCards::site();
     $shared = app(Tenancy::class)->enter($siteId, function (): ContentBlock {

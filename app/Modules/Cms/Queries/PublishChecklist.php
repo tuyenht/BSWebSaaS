@@ -195,10 +195,10 @@ final readonly class PublishChecklist
             $lost = $warn ? $this->lostLinks($locale, $blocks, $host) : [];
             foreach ($blocks as $index => $block) {
                 $type = is_string($block['type'] ?? null) ? $block['type'] : '';
-                $props = is_array($block['props'] ?? null) ? $block['props'] : [];
                 if (! $this->components->has($type)) {
                     continue;
                 }
+                $props = $this->drawn($type, $block);
                 $name = self::blockName($type);
                 $this->content($out, $locale, $index, $name, $props, $warn);
                 $this->links($out, $locale, $index, $name, $type, $props, $refs, $warn);
@@ -215,6 +215,35 @@ final readonly class PublishChecklist
         }
 
         return $out;
+    }
+
+    /**
+     * The props of a block as every check reads them: without what an item of its lists keeps and does not
+     * draw. An item that draws a picture and nothing else draws nothing, its link neither, while no picture is chosen.
+     *
+     * @param  array<array-key, mixed>  $block
+     * @return array<array-key, mixed>
+     */
+    private function drawn(string $type, array $block): array
+    {
+        $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+        if (! $this->components->has($type)) {
+            return $props;
+        }
+        $schema = $this->components->schemaFor($type);
+        $props = ItemFields::used($schema, $props);
+        foreach ($schema as $key => $spec) {
+            if (isset($spec['uses']) && is_array($props[$key] ?? null)) {
+                // an empty item, so the others keep their number
+                $props[$key] = array_map(static function (mixed $item) use ($spec): mixed {
+                    $fields = is_array($item) ? ItemFields::of($spec, $item) : [];
+
+                    return isset($fields['image'], $fields['alt']) && ($item['image'] ?? null) === null ? [] : $item;
+                }, $props[$key]);
+            }
+        }
+
+        return $props;
     }
 
     /**
@@ -532,7 +561,7 @@ final readonly class PublishChecklist
         foreach ($bodies as $locale => $blocks) {
             foreach ($blocks as $block) {
                 $type = Cast::string($block['type'] ?? '');
-                $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+                $props = $this->drawn($type, $block);
                 if ($type === 'form') {
                     $forms[self::formKey($props)] = true;
                 } elseif ($type === 'entry_grid' && ! EntryGridComponent::picked($props)) {
@@ -679,8 +708,8 @@ final readonly class PublishChecklist
         $links = [];
         foreach ($blocks as $index => $block) {
             $type = is_string($block['type'] ?? null) ? $block['type'] : '';
-            $props = is_array($block['props'] ?? null) ? $block['props'] : [];
             if ($this->components->has($type)) {
+                $props = $this->drawn($type, $block);
                 // a slider's older band buttons are drawn on the slides that have none of their own
                 $links[$index] = $this->anchorLinks($this->components->schemaFor($type), $type === SlideButtons::TYPE ? SlideButtons::move($props) : $props);
             }

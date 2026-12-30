@@ -6,6 +6,7 @@ use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\ItemFields;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Rendering\BlockRenderer;
 use Illuminate\Support\Facades\Validator;
@@ -189,6 +190,17 @@ it('says which limit a block passes, by the name the builder shows', function ()
         ->and(columnsErrors(['items' => [...$parts(12, '1'), ...$parts(12, '2'), ...$parts(12, '3'), ...$parts(13, '4')]]))
         ->toBe([__('entries.err_block_list_max', ['type' => __('entries.block.columns'), 'max' => 48])])
         ->and(__('entries.block.columns'))->not->toBe('entries.block.columns');
+});
+
+it('reads a part of an unknown kind as text, and a list whose kinds are not told as before', function (): void {
+    $list = app(ComponentRegistry::class)->schemaFor('columns')['items'];
+
+    foreach ([[], ['kind' => 'video'], ['kind' => 7], ['kind' => null]] as $part) {
+        expect(array_keys(ItemFields::of($list, $part)))->toBe(['kind', 'col', 'text']);
+    }
+    foreach ([[], ['kind'], ['kind' => []]] as $uses) {
+        expect(ItemFields::of(['uses' => $uses] + $list, ['kind' => 'text']))->toBe($list['of']);
+    }
 });
 
 it('knows the fields of every kind of part', function (): void {

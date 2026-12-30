@@ -79,7 +79,7 @@ describe('saving', function (): void {
     it('refuses an unsafe or malformed value', function (array $do): void {
         $errors = buttonErrors(['button_label' => 'Liên hệ', 'button_url_do' => $do]);
 
-        expect($errors)->toHaveCount(1)->and($errors[0])->toContain('cta')->not->toContain('entries.');
+        expect($errors)->toHaveCount(1)->and($errors[0])->toContain(__('entries.block.cta'))->not->toContain('entries.');
     })->with([
         'javascript:' => [['k' => 'url', 'url' => 'javascript:alert(1)']],
         'data:' => [['k' => 'url', 'url' => 'data:text/html,<b>x</b>']],

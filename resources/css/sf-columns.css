@@ -118,7 +118,8 @@
     border-radius: var(--rb, 0.625rem);
 }
 
-:is(.sf-cols__button, .sf-cols__picture):focus-visible {
+.sf-cols__button:focus-visible,
+.sf-cols__picture:focus-visible {
     outline: 3px solid var(--sch-head, var(--color-primary-text));
     outline-offset: 2px;
 }
