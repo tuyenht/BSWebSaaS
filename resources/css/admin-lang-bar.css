@@ -218,6 +218,12 @@
         gap: 0.5rem;
     }
 
+    /* the locked «Dịch» carries a sentence under it: on a narrow bar it wraps instead of running past the card */
+    .lb-act:has([data-ai-locked]) {
+        flex-shrink: 1;
+        min-width: 0;
+    }
+
     .lb-ai-q {
         display: inline-flex;
         align-items: center;
