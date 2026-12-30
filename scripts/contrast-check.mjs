@@ -441,7 +441,8 @@ const ROWS = [
 // ── Storefront --primary-text ───────────────────────────────────────────────────────────────
 // Mirrors App\Modules\Theme\Theming\ReadableColor::onAll() as ThemeResolver::cssVariables() calls
 // it: the brand seed darkened (hue kept) until it reads on the card surface AND the page background.
-// Sample brands only (no tenant data): the default seed, a light amber, a very light yellow.
+// Sample brands only (no tenant data): the default seed, a light amber, a very light yellow, and the
+// common middle and dark tones.
 const themeResolver = read('app/Modules/Theme/Theming/ThemeResolver.php');
 // A seed is written in place, or named by one of the class's own constants (`self::DEFAULT_PRIMARY`).
 const defaultSeed = (key) => {
@@ -453,6 +454,8 @@ const SEEDS = [
     { name: 'mặc định (ThemeResolver::DEFAULTS)', primary: defaultSeed('primary'), surface: defaultSeed('surface'), ink: defaultSeed('ink'), body: defaultSeed('body') ?? '#333333' },
     { name: 'thương hiệu amber mẫu', primary: '#f59e0b', surface: '#ffffff', ink: '#0f172a', body: '#334155' },
     { name: 'thương hiệu vàng sáng mẫu', primary: '#facc15', surface: '#ffffff', ink: '#111111', body: '#333333' },
+    ...[['xanh lá', '#16a34a'], ['cam', '#ea580c'], ['hồng', '#ec4899'], ['xanh trời', '#0ea5e9'], ['đỏ', '#dc2626']]
+        .map(([tone, primary]) => ({ name: `thương hiệu ${tone} mẫu`, primary, surface: '#ffffff', ink: '#111111', body: '#333333' })),
 ];
 
 function readableOn(color, backgrounds, minimum = 4.5) {
@@ -474,12 +477,66 @@ const storefrontPrimaryText = (seed) => readableOn(seed.primary, [seed.surface, 
 // Mirrors ThemeResolver's --color-primary-on-dark (old --primary-on-ink): the brand lightened (hue
 // kept) until it reads on the dark ink.
 const storefrontPrimaryOnInk = (seed) => readableOn(seed.primary, [seed.ink]);
-// Mirrors ThemeResolver::textOnFill(): --color-on-primary is white or the ink, whichever reads better
-// on the brand fill (a tie keeps the ink).
-const storefrontOnPrimary = (seed) => {
-    const fill = parseColor(seed.primary, {});
-    return ratio(rgba(255, 255, 255), fill) > ratio(parseColor(seed.ink, {}), fill) ? WHITE : seed.ink;
-};
+// Mirrors ThemeResolver::brandFill(). White reading 3:1 on the brand → white, on the brand deepened in
+// OKLCH (hue and chroma kept) until white reads 4.5:1 (ReadableColor::underWhite). Else the brand as
+// chosen, with a deep same-hue shade (ReadableColor::darkShade), or the ink when no shade reaches it.
+const whiteRatio = (color) => ratio(rgba(255, 255, 255), parseColor(color, {}));
+
+// ReadableColor::fromOklch(): the chroma lowered until the colour fits in sRGB.
+function fromOklch(lightness, chroma, angle) {
+    for (let c = chroma; c >= 0; c -= 0.005) {
+        const [a, b] = [c * Math.cos(angle), c * Math.sin(angle)];
+        const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+        const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+        const q = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+        const linearRgb = [
+            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * q,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * q,
+            -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * q,
+        ];
+        if (Math.min(...linearRgb) >= -1e-4 && Math.max(...linearRgb) <= 1.0001) {
+            return hex(rgba(...linearRgb.map((v) => Math.round(gamma(Math.max(0, Math.min(1, v)))))));
+        }
+    }
+    const grey = Math.round(gamma(lightness ** 3));
+    return hex(rgba(grey, grey, grey));
+}
+
+function underWhite(fill) {
+    if (whiteRatio(fill) >= 4.5) return fill;
+    const [L, A, B] = rgbToOklab(parseColor(fill, {}));
+    for (let lightness = L - 0.005; lightness > 0; lightness -= 0.005) {
+        const deeper = fromOklch(lightness, Math.hypot(A, B), Math.atan2(B, A));
+        if (whiteRatio(deeper) >= 4.5) return deeper;
+    }
+    return '#000000';
+}
+
+function darkShade(fill) {
+    const { r, g, b } = parseColor(fill, {});
+    const [max, min] = [Math.max(r, g, b) / 255, Math.min(r, g, b) / 255];
+    const delta = max - min;
+    let hue = 0;
+    if (delta > 0) {
+        const top = Math.max(r, g, b);
+        const sector = top === r ? ((g - b) / 255 / delta) % 6 : top === g ? (b - r) / 255 / delta + 2 : (r - g) / 255 / delta + 4;
+        hue = (sector * 60 + 360) % 360;
+    }
+    let saturation = delta === 0 ? 0 : delta / (1 - Math.abs(max + min - 1));
+    saturation = saturation < 0.1 ? saturation : Math.max(saturation, 0.9);
+    for (let tone = 0.14; tone >= 0; tone -= 0.01) {
+        const chroma = (1 - Math.abs(2 * tone - 1)) * saturation;
+        const x = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
+        const channels = [[chroma, x, 0], [x, chroma, 0], [0, chroma, x], [0, x, chroma], [x, 0, chroma], [chroma, 0, x]][Math.floor(hue / 60) % 6];
+        const shade = hex(rgba(...channels.map((v) => Math.round((v + tone - chroma / 2) * 255))));
+        if (ratio(parseColor(shade, {}), parseColor(fill, {})) >= 4.5) return shade;
+    }
+    return null;
+}
+
+const storefrontBrandFill = (seed) => (whiteRatio(seed.primary) >= 3
+    ? { fill: underWhite(seed.primary), text: '#ffffff' }
+    : { fill: seed.primary, text: darkShade(seed.primary) ?? seed.ink });
 
 // ── Report ──────────────────────────────────────────────────────────────────────────────────────
 // Truncated to 2 decimals before comparing, as axe-core does: 4.4988 is a fail, not a rounded 4.50.
@@ -573,14 +630,14 @@ lines.push('', hcFailed.length === 0
     ? `Mọi cặp của bảng đầu cũng đạt khi bật tương phản cao, cho cả ${BRANDS.length} màu thương hiệu, sáng và tối.`
     : `Cặp chưa đạt khi bật tương phản cao: ${hcFailed.join(' · ')}`);
 
-lines.push('', `**Storefront — chữ màu thương hiệu** (\`--color-primary-text\` cho chữ trên nền sáng: thẻ = \`--color-surface\`, nền trang = \`color-mix(in srgb, --surface ${pageShare * 100}%, --ink)\`; \`--color-primary-on-dark\` cho chữ trên nền tối \`--ink\`: footer, menu con, CTA phụ; \`--color-on-primary\` cho chữ trên nền \`--color-primary\`. Tên cũ \`--primary-text\` · \`--primary-on-ink\` mang đúng giá trị đó.)`, '');
-lines.push('| Bộ màu | `--color-primary` | `--color-primary-text` | trên `--color-surface` | trên nền trang | `--color-primary-on-dark` | trên `--ink` | `--color-on-primary` | trên `--color-primary` |', '|---|---|---|---|---|---|---|---|---|');
+lines.push('', `**Storefront — chữ màu thương hiệu** (\`--color-primary-text\` cho chữ trên nền sáng: thẻ = \`--color-surface\`, nền trang = \`color-mix(in srgb, --surface ${pageShare * 100}%, --ink)\`; \`--color-primary-on-dark\` cho chữ trên nền tối \`--ink\`: footer, menu con, CTA phụ; \`--color-on-primary\` cho chữ trên nền \`--color-primary\`, là màu thương hiệu đã chọn, được làm đậm khi chữ trắng đạt 3:1 mà chưa đạt 4,5:1. Tên cũ \`--primary-text\` · \`--primary-on-ink\` mang đúng giá trị đó.)`, '');
+lines.push('| Bộ màu | `--primary` (đã chọn) | `--color-primary-text` | trên `--color-surface` | trên nền trang | `--color-primary-on-dark` | trên `--ink` | `--color-on-primary` | trên `--color-primary` (nền được tô) |', '|---|---|---|---|---|---|---|---|---|');
 for (const seed of SEEDS) {
     const text = storefrontPrimaryText(seed);
     const onInk = storefrontPrimaryOnInk(seed);
-    const onPrimary = storefrontOnPrimary(seed);
+    const { fill, text: onPrimary } = storefrontBrandFill(seed);
     const measureOn = (fg, background) => ({ value: ratio(parseColor(fg, {}), parseColor(background, {})), fg, bg: background });
-    const results = [measureOn(text, seed.surface), measureOn(text, storefrontPage(seed)), measureOn(onInk, seed.ink), measureOn(onPrimary, seed.primary)];
+    const results = [measureOn(text, seed.surface), measureOn(text, storefrontPage(seed)), measureOn(onInk, seed.ink), measureOn(onPrimary, fill)];
     if (results.some((result) => !passes(result, 4.5))) failures++;
     lines.push(`| ${seed.name} | \`${seed.primary}\` | \`${text}\` | ${cell(results[0], 4.5)} | ${cell(results[1], 4.5)} | \`${onInk}\` | ${cell(results[2], 4.5)} | \`${onPrimary}\` | ${cell(results[3], 4.5)} |`);
 }

@@ -182,7 +182,7 @@
     padding: 0.125rem 0.5rem;
     border-radius: var(--pv-ctl);
     background: var(--pv-line);
-    color: var(--pv-text);
+    color: var(--pv-chip);
     font-size: calc(0.75rem + var(--user-text-boost));
     font-weight: 600;
 }

@@ -345,6 +345,11 @@
     font-weight: 700;
 }
 
+/* A quote's initial is small text on the tint: 22% of the page ink keeps it at 4.5:1 for any brand colour. */
+.sf-quote__avatar--initial {
+    color: color-mix(in srgb, var(--color-primary-text) 78%, var(--color-text));
+}
+
 .sf-quote__who {
     display: flex;
     flex-direction: column;

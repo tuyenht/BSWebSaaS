@@ -212,7 +212,7 @@ it('paints the preview and the ten steps with the storefront\'s colours for the 
     brandColourOnPage($admin, function ($page) use ($color, $expected): void {
         $page->set('brand', $color);
         foreach ([
-            'brand' => $color, 'on-brand' => $expected['color-on-primary'], 'text' => $expected['primary-text'],
+            'brand' => $expected['color-primary'], 'on-brand' => $expected['color-on-primary'], 'text' => $expected['primary-text'],
             'on-ink' => $expected['primary-on-ink'], 'tint' => $expected['brand-50'], 'line' => $expected['brand-100'],
             'ink' => '#0f172a', 'foot' => $expected['sch-dark-body'],
             'surface' => '#fdfcf8', 'body' => '#374151', 'page' => '#eef2f7',
@@ -222,6 +222,9 @@ it('paints the preview and the ten steps with the storefront\'s colours for the 
         foreach ([50, 100, 200, 300, 400, 500, 600, 700, 800, 900] as $step) {
             $page->assertSeeHtml('background: '.$expected["brand-{$step}"].';')->assertSee("Bậc {$step}: ".$expected["brand-{$step}"]);
         }
+        // The chip is brand text on the pale step: its own colour, fitted on what it sits on.
+        preg_match('/--pv-chip: (#[0-9a-f]{6});/', $page->html(), $chip);
+        expect(ReadableColor::ratio($chip[1] ?? '', $expected['brand-100']))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
         $page->assertSee($color.' · màu bạn chọn')->assertSeeHtml('<span class="look-pv-logo">Xưởng Mẫu</span>');
     });
 })->with(['very light' => '#fefce8', 'very dark' => '#0b1020', 'middle' => '#3b82f6']);

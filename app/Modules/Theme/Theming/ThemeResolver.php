@@ -35,8 +35,14 @@ final readonly class ThemeResolver
     /** Every spacing step is a multiple of this many px, whatever the density. */
     public const int SPACE_GRID = 4;
 
+    /** White text goes on a brand fill from this contrast on the chosen colour; the fill is deepened under it to 4.5:1. */
+    private const float WHITE_TEXT_FROM = 3.0;
+
     /** WCAG 2.2 non-text contrast: a button fill against the band it sits on. */
     private const float FILL_CONTRAST = 3.0;
+
+    /** White with a trace of black: what a white button turns into on hover when its text leaves room. */
+    private const string FAINT_WHITE = '#f7f7f7';
 
     /** Body text on the dark set: the surface colour, this share of it, the rest the ink. */
     private const float ON_DARK_SHARE = 0.78;
@@ -120,7 +126,10 @@ final readonly class ThemeResolver
      * What the storefront prints into :root — the seeds plus the roles CSS cannot derive by itself
      * (docs/notes/section-style-system.md §1). `primary-text` is the brand color made readable
      * (WCAG AA) on `surface`, on the page background AND on the tinted band, for brand-colored TEXT on light surfaces;
-     * fills and borders keep `primary` exactly as the site chose it. The page background is the
+     * `primary`, the brand palette and brand-colored text stay derived from the colour the site chose.
+     * `color-primary` is the colour brand fills (and the accents beside them) are PAINTED with: the
+     * chosen one, or, where white reads 3:1 but not 4.5:1 on it, that colour deepened until it does
+     * (brandFill()). Whatever is drawn under `color-on-primary` uses `color-primary`. The page background is the
      * site's `page` token when it sets one, else the surface/ink mix storefront.css paints by
      * default. Always derived, never read from settings; a seed that is not a hex color (a name,
      * rgb()) cannot be measured, so the role falls back to the ink color. `brand-50` … `brand-900` are the brand palette (BrandPalette).
@@ -129,8 +138,8 @@ final readonly class ThemeResolver
      * storefront.css still reads, with the same values: `color-primary`, `color-primary-text`,
      * `color-primary-on-dark`, `color-surface`, `color-text`, `color-text-strong`, `color-dark`,
      * `font-body`, `color-brand-*`, the scales (`space-*`, `radius-*`, `shadow-*`, `gradient-*`, `motion-*`), plus
-     * `color-on-primary` — white on the brand fill when it reads 4.5:1, otherwise a deep same-hue
-     * shade that does (the ink when none can be derived), and `color-primary-hover` — the fill a hovered brand button
+     * `color-on-primary` — white on the brand fill when white reads 3:1 on the chosen colour, otherwise
+     * a deep same-hue shade that reads 4.5:1 (the ink when none can be derived), and `color-primary-hover` — the fill a hovered brand button
      * takes, moved away from that text so it reads at least as well. A new
      * name never points back at an old one, so a fallback is the color itself, not `var(--ink)`.
      * The corner roles `rc`, `rb` and `rl` (CORNERS) are printed only for a site that chose square or
@@ -192,9 +201,8 @@ final readonly class ThemeResolver
         $pair = self::FONT_PAIRS[$variables['fonts'] ?? ''] ?? null;
         unset($variables['fonts'], $variables['font-heading']);
 
-        $variables['color-primary'] = $variables['primary'];
-        $variables['color-on-primary'] = $this->textOnBrand($variables['primary'], $variables['ink']);
-        $variables['color-primary-hover'] = $this->hoverFill($variables['primary'], $variables['color-on-primary']);
+        [$variables['color-primary'], $variables['color-on-primary']] = $this->brandFill($variables['primary'], $variables['ink']);
+        $variables['color-primary-hover'] = $this->hoverFill($variables['color-primary'], $variables['color-on-primary']);
         $variables['color-primary-text'] = $primaryText ?? $variables['ink'];
         $variables['color-primary-on-dark'] = $primaryOnDark ?? $variables['surface'];
         $variables['color-surface'] = $variables['surface'];
@@ -318,10 +326,10 @@ final readonly class ThemeResolver
      * The colour sets a section can pick (StyleProps::SCHEMES; "Bộ màu" in the editor), as roles
      * `sch-{set}-{role}`: bg, head, body, link, pri-bg / pri-fg / pri-hover (the main button), sec-fg (the
      * outlined button). Text is fitted to 4.5:1 on its background (ReadableColor), so any brand
-     * reads well. The main button on `soft` keeps the exact brand colour whenever white or the ink reaches
-     * 4.5:1 on it (a labelled button needs no 3:1 against the band, WCAG 1.4.3); on `dark` its fill is
-     * still held to 3:1 against the band. A fill no text reaches 4.5:1 on (a mid-tone brand on the brand
-     * set or a button) is shifted until it does. `light` is the page itself and uses the roles
+     * reads well. Brand fills (the brand set's band, the main buttons) follow the page button's rule
+     * (fillWithText): white from 3:1 up, the fill deepened under it. The main button on `soft` needs no
+     * 3:1 against the band (a labelled button, WCAG 1.4.3); on `dark` its fill is still held to 3:1
+     * against the band. `light` is the page itself and uses the roles
      * above, so it prints nothing. A seed that is not hex cannot be measured and is used as it is.
      *
      * @param  array<string, string>  $variables
@@ -353,7 +361,8 @@ final readonly class ThemeResolver
                 'body' => $onBrand,
                 'link' => $onBrand,
                 'pri-bg' => $brandButton,
-                'pri-fg' => $brandButton === $white ? $fit($brand, $white) : $this->textOnFill($ink, $ink),
+                // A deepened band reads barely 4.5:1 on white: its button's text is fitted on the hover tint, so the hover still shows.
+                'pri-fg' => $brandButton === $white ? $fit($brand, $brand === $primary ? $white : self::FAINT_WHITE) : $this->textOnFill($ink, $ink),
             ],
             'dark' => [
                 'bg' => $ink,
@@ -380,8 +389,33 @@ final readonly class ThemeResolver
     }
 
     /**
-     * A fill and the text on it (textOnFill) at 4.5:1: when neither white nor the ink reaches it,
-     * the fill is moved away from the text (darker under white, lighter under the ink), hue kept.
+     * The fill and the text of a brand button on the page: white on the brand colour, deepened when
+     * it has to be (whiteOnBrand); where white reads under 3:1, the chosen colour with a dark text.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function brandFill(string $primary, string $ink): array
+    {
+        return $this->whiteOnBrand($primary) ?? [$primary, $this->textOnBrand($primary, $ink)];
+    }
+
+    /**
+     * White on $fill when it reads 3:1 there: the fill, deepened in its own hue until white reads
+     * 4.5:1, and white. Null when white reads less, or the fill is not hex.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function whiteOnBrand(string $fill): ?array
+    {
+        return (ReadableColor::ratio('#ffffff', $fill) ?? 0.0) >= self::WHITE_TEXT_FROM
+            ? [ReadableColor::underWhite($fill), '#ffffff']
+            : null;
+    }
+
+    /**
+     * A fill and the text on it at 4.5:1. White on the brand, as on the page button (whiteOnBrand);
+     * else the text textOnFill picks, and when it does not reach 4.5:1 the fill is moved away from it
+     * (darker under white, lighter under the ink), hue kept.
      * A button fill also keeps 3:1 on its $band: when moving it one way loses that, the other text
      * (and so the other way) is used.
      *
@@ -389,6 +423,11 @@ final readonly class ThemeResolver
      */
     private function fillWithText(string $fill, string $ink, ?string $band = null): array
     {
+        $white = $this->whiteOnBrand($fill);
+        if ($white !== null && ($band === null || (ReadableColor::ratio($white[0], $band) ?? self::FILL_CONTRAST) >= self::FILL_CONTRAST)) {
+            return $white;
+        }
+
         $text = $this->textOnFill($fill, $ink);
         $first = [ReadableColor::on($fill, $text) ?? $fill, $text];
         if ($band === null || (ReadableColor::ratio($first[0], $band) ?? self::FILL_CONTRAST) >= self::FILL_CONTRAST) {
@@ -402,16 +441,12 @@ final readonly class ThemeResolver
     }
 
     /**
-     * Text on the brand fill as the site chose it (the fill is never moved): white when it reads
-     * 4.5:1, otherwise a deep same-hue shade that does (an amber fill gets a deep brown), and
-     * the ink (moved toward black when needed) only when no shade can be measured or reaches it.
+     * Text on a brand fill too light for white (under 3:1): a deep same-hue shade that reads 4.5:1
+     * on the colour as chosen (an amber fill gets a deep brown), and the ink (moved toward black when
+     * needed) only when no shade can be measured or reaches it.
      */
     private function textOnBrand(string $fill, string $ink): string
     {
-        if ((ReadableColor::ratio('#ffffff', $fill) ?? 0.0) >= ReadableColor::AA_NORMAL_TEXT) {
-            return '#ffffff';
-        }
-
         $shade = ReadableColor::darkShade($fill);
         if ($shade !== null) {
             return $shade;
