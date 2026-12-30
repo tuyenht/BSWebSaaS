@@ -72,7 +72,7 @@ final class WebsiteAppearanceSettings extends Component
     public const array SLOTS = ['logo', 'logo_dark', 'favicon'];
 
     /** The code shown in the empty code box. */
-    public const string EXAMPLE_COLOR = '#2050a0';
+    public const string EXAMPLE_COLOR = '#1a7f5a';
 
     /** The phone menu's tone and accent when the header setting does not say. */
     private const string DEFAULT_TONE = 'light';

@@ -93,7 +93,7 @@ it('refuses every action to a member who loses settings.manage while the page is
 
 it('draws the three images of the design in order, and nothing of the parts not built yet', function (): void {
     $this->actingAs(lookAdmin())->get('http://a.test/admin/settings/appearance')->assertOk()
-        ->assertSeeInOrder(['Giao diện website', 'Logo và biểu tượng trên thẻ trình duyệt của website.', 'Chưa có thay đổi nào được lưu ở mục này', 'Khôi phục mặc định', 'Logo &amp; ảnh nhận diện',
+        ->assertSeeInOrder(['Giao diện website', 'Logo, biểu tượng trên thẻ trình duyệt và màu của website.', 'Chưa có thay đổi nào được lưu ở mục này', 'Khôi phục mặc định', 'Logo &amp; ảnh nhận diện',
             'Logo', 'PNG nền trong suốt, cao tối thiểu 80px. Ảnh ngang, vuông hay dọc đều được — tự canh theo tỷ lệ gốc.',
             'Logo nền tối', 'Dùng ở chân trang nền tối. Bỏ trống thì dùng logo thường.',
             'Biểu tượng trang (favicon)', 'Ảnh vuông 512×512 — hiện trên thẻ trình duyệt và khi khách lưu website ra màn hình điện thoại.',

@@ -108,7 +108,7 @@ it('says what is wrong with a code, keeps the last good colour and writes nothin
     brandColourOnPage(brandColourAdmin(), function ($page) use ($typed): void {
         $page->set('brand', '#0a7d33')->set('brand', $typed)
             ->assertHasErrors('brand')->assertSet('shownBrand', '#0a7d33')->assertSeeHtml('data-unsaved-count="1"')
-            ->assertSee('Nhập mã màu gồm dấu # và 6 ký tự, ví dụ #2050a0.')
+            ->assertSee('Nhập mã màu gồm dấu # và 6 ký tự, ví dụ #1a7f5a.')
             ->call('save')->assertHasErrors('brand')->assertDispatched('look-first-error')->assertOk();
     });
 
