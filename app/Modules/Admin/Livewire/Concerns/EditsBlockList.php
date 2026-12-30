@@ -32,6 +32,7 @@ use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Theming\ReadableColor;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -677,7 +678,12 @@ trait EditsBlockList
         if ($list['max'] !== null && count($items) >= $list['max']) {
             return;
         }
-        $items[] = $list['blank'];
+        $blank = $list['blank'];
+        if ($key === 'items' && is_array($blank) && ($this->blocks[$index]['type'] ?? null) === 'features') {
+            // a tick, which can be changed on the page (board 27)
+            $blank['icon'] = 'check';
+        }
+        $items[] = $blank;
         $this->putItems($index, $key, $items);
     }
 
@@ -1048,8 +1054,24 @@ trait EditsBlockList
     private function defaultProps(string $type): array
     {
         $registry = app(ComponentRegistry::class);
+        if (! $registry->has($type)) {
+            return [];
+        }
+        $schema = $registry->get($type)->schema();
+        $props = $this->defaultsFromSchema($schema);
+        if ($type === 'hero_slider') {
+            // two slides to write over, each with a button (board 27), in the language of the page
+            $locale = Cast::string(data_get($this, 'locale'));
+            $in = static fn (string $key): ?string => Lang::hasForLocale($key, $locale) ? $locale : null;
+            $blank = (array) $this->blankFromOf($schema['slides']['of'] ?? null);
+            $props['slides'] = array_map(static fn (int $n): array => array_replace($blank, [
+                'heading' => Cast::string(__('entries.pb.new_slide', ['n' => $n], $in('entries.pb.new_slide'))),
+                'cta_label' => Cast::string(__('storefront.pricing_contact', [], $in('storefront.pricing_contact'))),
+                'cta_url' => '/lien-he',
+            ]), [1, 2]);
+        }
 
-        return $registry->has($type) ? $this->defaultsFromSchema($registry->get($type)->schema()) : [];
+        return $props;
     }
 
     /**

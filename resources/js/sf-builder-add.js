@@ -77,7 +77,9 @@ export function adding({ layer, send, field, inv }) {
 
             return about && { at, made: true };
         }
-        const at = itemOf(prop === 'members' ? `members.${n}.name` : `items.${n}.quote`)?.querySelector('.sf-member__photo--initial, .sf-quote__avatar--initial');
+        const at = path.endsWith('.icon')
+            ? (itemOf(`items.${n}.title`) ?? itemOf(`items.${n}.label`))?.querySelector('.sf-fcard__icon, .sf-feature__icon, .sf-hcard__icon, .sf-card__icon, .sf-qlinks__icon')
+            : itemOf(prop === 'members' ? `members.${n}.name` : `items.${n}.quote`)?.querySelector('[class*="sf-member__photo"], [class*="sf-quote__avatar"]');
 
         return at ? { at } : null;
     };

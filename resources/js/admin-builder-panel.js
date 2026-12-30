@@ -40,6 +40,8 @@ export function panelParts() {
 
                 init() {
                     const field = this.$el.querySelector('input');
+                    // sent while the focus was in it, the box holds the saved form until it is left
+                    field.addEventListener?.('blur', () => this.shown());
                     this.$watch(() => this.$wire.$get(path), (v) => (field === globalThis.document.activeElement ? this.typed(v) : this.told(v)));
                 },
 
