@@ -305,6 +305,26 @@ it('steps over the posts of a section the website may not show, and never names 
     dlpGet('/tai-lieu?q=ban+ve&sau='.$first)->assertOk()->assertSee('Bản vẽ cũ')->assertDontSee('rel="next"', false);
 })->with(['one the plan leaves out' => ['news'], 'the official documents, switched off' => [LegalDocumentSection::KEY]]);
 
+it('asks about closed official documents inside the walk only where the website has some', function (bool $closed): void {
+    app()->when(LibraryReader::class)->needs('$examine')->give(1);
+    $siteId = dlpSite();
+    app(Tenancy::class)->enter($siteId, function (): void {
+        ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => StorefrontCards::category('Văn bản', 'van-ban')->id, 'permission_prefix' => 'entries', 'sort_order' => 3]);
+        dlpDocument('Bản vẽ', 'ban-ve');
+    });
+    dlpPlan($siteId, ! $closed, LegalDocumentSection::FEATURE);
+    config(['tenancy.writes_by_plan' => false]);
+
+    DB::enableQueryLog();
+    dlpGet('/tai-lieu?q=ban+ve')->assertOk()->assertSee('Bản vẽ');
+    $walks = array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_contains($sql, 'order by entries.published_at DESC NULLS LAST, entries.id DESC limit 1') || str_contains($sql, 'limit 2 offset 0'));
+    DB::disableQueryLog();
+    expect($walks)->toHaveCount(2);
+    foreach ($walks as $sql) {
+        expect(str_contains($sql, 'entry_taxonomies filed'))->toBe($closed, $sql);
+    }
+})->with(['none closed' => [false], 'some closed' => [true]]);
+
 it('goes on among documents without a date, and never after a post taken back to draft', function (): void {
     app()->when(LibraryReader::class)->needs('$examine')->give(1);
     [, $second, $draft] = app(Tenancy::class)->enter(dlpSite(), function (): array {

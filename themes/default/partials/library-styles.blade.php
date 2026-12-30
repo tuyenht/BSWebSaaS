@@ -8,7 +8,7 @@
 .sf-lib__chip{display:inline-flex;align-items:center;min-height:2.75rem;max-width:100%;padding:.25rem .75rem;border:1px solid #848e9e;border-radius:.5rem;background:#fff;color:#334155;line-height:1.35;text-decoration:none;overflow-wrap:anywhere}
 .sf-lib__chip:hover{text-decoration:underline}
 .sf-lib__chip[aria-current]{border-color:var(--sf-link);color:var(--sf-link);font-weight:600}
-.sf-lib__name{display:block;color:var(--sf-strong);font-size:1rem;font-weight:700;line-height:1.4;text-decoration:none}
+.sf-lib__name{display:block;color:var(--sf-strong);font-size:1rem;font-weight:700;line-height:1.5;text-decoration:none}
 .sf-lib__name[href]:hover{text-decoration:underline}
 @media (pointer:coarse){.sf-lib__name{display:flex;align-items:center;min-height:2.75rem}}
 @media (max-width:1023.98px){
