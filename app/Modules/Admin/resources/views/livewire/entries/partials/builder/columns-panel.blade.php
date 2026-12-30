@@ -30,7 +30,7 @@
     <div class="flex min-w-0 flex-col gap-3" x-show="{{ $cpAt }} < 0">
         <fieldset class="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
             <legend class="mb-1.5 p-0 text-body font-medium text-text">{{ __('entries.pb.col_count') }}</legend>
-            <div class="flex flex-wrap gap-1 rounded-md bg-surface-muted p-1">
+            <div class="flex flex-wrap gap-1 rounded-md bg-surface-muted p-1" data-pb-cols="{{ $i }}">
                 @foreach (\App\Modules\Theme\Components\SectionProps::COLUMNS_COUNTS as $cpN)
                     <label class="flex min-h-11 min-w-11 flex-1 cursor-pointer items-center justify-center rounded px-2 text-body text-text-muted has-checked:bg-surface has-checked:font-semibold has-checked:text-primary-text has-checked:shadow-sm has-disabled:cursor-default has-disabled:opacity-40 has-focus-visible:outline-2 has-focus-visible:outline-primary-text">
                         <input type="radio" class="sr-only" name="{{ $cpId }}" value="{{ $cpN }}" @checked((int) $cpN === $cpCols) @disabled(isset($cpBlocked[$cpN]))
@@ -106,12 +106,13 @@
                     'left' => ['ri-arrow-left', $cpCol === 1 || $cpLeftFull, $cpLeftFull],
                     'right' => ['ri-arrow-right', $cpCol === $cpCols || $cpRightFull, $cpRightFull],
                 ];
-                // [field, control, label, choices]
+                // [field, control, label, choices]. A picture whose link was set as a button's action (a stored
+                // layout may hold one) keeps that control: the action counts before the plain address
                 $cpFields = match ($cpKind) {
                     'heading' => [['text', 'text', 'col_f_heading', []], ['level', 'seg', 'col_f_level', \App\Modules\Theme\Components\SectionProps::COLUMNS_LEVELS]],
                     'text' => [['text', 'textarea', 'col_f_text', []]],
                     'button' => [['label', 'text', 'col_f_button', []], ['url', 'url', '', []], ['style', 'seg', 'col_f_style', \App\Modules\Theme\Components\SectionProps::COLUMNS_STYLES]],
-                    'image' => [['image', 'image', '', []], ['alt', 'text', 'col_f_alt', []], ['url', 'text', 'col_f_picture_link', []]],
+                    'image' => [['image', 'image', '', []], ['alt', 'text', 'col_f_alt', []], ['url', is_array($cpItem['url_do'] ?? null) ? 'url' : 'text', 'col_f_picture_link', []]],
                     'icon_box' => [['icon', 'icon', '', []], ['title', 'text', 'col_f_box_title', []], ['text', 'textarea', 'col_f_box_text', []]],
                     'spacer' => [['size', 'seg', 'col_f_size', \App\Modules\Theme\Components\SectionProps::COLUMNS_SIZES]],
                     default => [],
@@ -129,7 +130,7 @@
                             <span class="text-body font-medium text-text" id="{{ $cpPart }}-{{ $cpField }}">{{ __('entries.pb.'.$cpLabel) }}</span>
                             <div class="seg seg-soft">
                                 @foreach ($cpChoices as $cpChoice)
-                                    <button type="button" class="min-h-11" wire:click="$set('{{ $cpModel }}.{{ $cpField }}', '{{ $cpChoice }}')" aria-pressed="{{ $cpNow === $cpChoice ? 'true' : 'false' }}">{{ __('entries.opt_'.$cpField.'_'.$cpChoice) }}</button>
+                                    <button type="button" class="min-h-11" x-on:click="colPick({{ $i }}, {{ $cpN }}, '{{ $cpField }}', '{{ $cpChoice }}')" aria-pressed="{{ $cpNow === $cpChoice ? 'true' : 'false' }}">{{ __('entries.opt_'.$cpField.'_'.$cpChoice) }}</button>
                                 @endforeach
                             </div>
                         </div>

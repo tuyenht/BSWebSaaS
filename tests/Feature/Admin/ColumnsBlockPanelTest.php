@@ -168,8 +168,27 @@ it('moves nothing past an end, into a full column or for a part it does not have
     'right of the last column' => [2, 'right'],
     'into a full column' => [0, 'right'],
     'a part that is not there' => [14, 'up'],
-    'no such way' => [1, 'top'],
 ]);
+
+it('moves nothing a way it does not know', function (): void {
+    cbpRun([cbpBlock([...cbpParts(1, 2), ...cbpParts(2, 1)])], function (Testable $c): void {
+        $before = $c->get('blocks');
+        $c->call('moveColumnPart', 0, 1, 'top')->assertReturned(null);
+
+        expect($c->get('blocks'))->toBe($before);
+    });
+});
+
+it('draws a picture’s link as the action it was set as, else as an address', function (): void {
+    $picture = ['kind' => 'image', 'col' => '1', 'alt' => ''];
+    cbpRun([cbpBlock([$picture + ['url' => '/a'], $picture + ['url' => null, 'url_do' => ['k' => 'phone', 'phone' => '0915668383']]])], function (Testable $c): void {
+        $html = $c->html();
+
+        expect($html)->toMatch('~<input [^>]*="blocks\.0\.props\.items\.0\.url"~')
+            ->not->toContain('="blocks.0.props.items.1.url"')
+            ->and($html)->toContain('btn-act__cur');
+    });
+});
 
 it('gives the parts of dropped columns to the new last one, after its own, and says so', function (): void {
     $items = [...cbpParts(3, 1), ...cbpParts(1, 1), ...cbpParts(4, 1), ...cbpParts(2, 1)];

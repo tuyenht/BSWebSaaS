@@ -502,7 +502,7 @@ function columns(t, places, cols = 2) {
     const inCol = (col) => props.items.map((x, n) => (x.col === String(col) ? n : -1)).filter((n) => n >= 0);
     const draw = () => {
         const columnsNow = Array.from({ length: Number(props.cols) }, (_, k) => k + 1);
-        w.document.getElementById('pb-right').innerHTML = columnsNow.map((c) => `<section data-pb-col="0.${c}">${inCol(c).map((n) => `<button data-pb-colpart="0.${n}"></button>`).join('')}<button data-pb-coladd="0.${c}"></button></section>`).join('')
+        w.document.getElementById('pb-right').innerHTML = `<div data-pb-cols="0">${[2, 3, 4].map((n) => `<input type="radio" name="n" value="${n}"${String(n) === props.cols ? ' checked' : ''}>`).join('')}</div>` + columnsNow.map((c) => `<section data-pb-col="0.${c}">${inCol(c).map((n) => `<button data-pb-colpart="0.${n}"></button>`).join('')}<button data-pb-coladd="0.${c}"></button></section>`).join('')
             + props.items.map((x, n) => {
                 const at = inCol(x.col);
                 const off = { up: at[0] === n, down: at.at(-1) === n, left: x.col === '1', right: x.col === props.cols };
@@ -541,6 +541,12 @@ function columns(t, places, cols = 2) {
         }),
         removeItem: answer('drop', (list, n) => { props.items.splice(n, 1); }),
         setColumnCount: answer('cols', (cols) => { props.cols = cols; }),
+        $set: async (path, value) => {
+            calls.push(`set ${path} ${value}`);
+            await beat(10);
+            const [n, field] = path.split('.').slice(-2);
+            props.items[n][field] = value;
+        },
     };
     draw();
     const at = () => {
@@ -550,7 +556,7 @@ function columns(t, places, cols = 2) {
         return [el?.closest('[data-pb-item]')?.dataset.pbItem ?? null, name ? `${name} ${value}`.trim() : el?.tagName];
     };
 
-    return { p, calls, at, words: () => props.items.map((x) => x.col + x.text).join(' ') };
+    return { p, calls, at, radios: () => [...w.document.querySelectorAll('[data-pb-cols] input')], words: () => props.items.map((x) => x.col + x.text).join(' ') };
 }
 
 test('a part is opened with the focus on the way back, which gives it back to the part', async (t) => {
@@ -603,4 +609,29 @@ test('another number of columns waits for the presses before it and drops the on
     const { p, calls } = columns(t, [[1, 'a'], [2, 'b'], [1, 'c']]);
     await Promise.all([p.colAdd(0, 1, 'text'), p.colsSet(0, '3'), p.colDrop(0, 0)]);
     assert.deepEqual([calls, p.itemAt(0, 'items')], [['add text 1', 'cols 3'], -1]);
+});
+
+test('of several numbers of columns pressed quickly the last one counts, and a list of another block keeps its presses', async (t) => {
+    const { p, calls, radios } = columns(t, [[1, 'a']]);
+    await Promise.all([p.colsSet(0, '3'), p.colsSet(0, '4')]);
+    assert.deepEqual([calls, radios().map((el) => el.checked)], [['cols 4'], [false, false, true]]);
+    // the first one is on its way already
+    const first = p.colsSet(0, '3');
+    await beat(5);
+    await Promise.all([first, p.colsSet(0, '2'), p.colDrop(0, 0), p.itemDrop(1, 'slides', 0)]);
+    assert.deepEqual(calls, ['cols 4', 'cols 3', 'cols 2', 'drop slides 0']);
+});
+
+test('a number of columns that did not arrive leaves the block’s own number marked', async (t) => {
+    const { p, radios } = columns(t, [[1, 'a']]);
+    p.$wire.setColumnCount = async () => { throw new Error('lost'); };
+    radios()[1].checked = true;
+    await p.colsSet(0, '3');
+    assert.deepEqual(radios().map((el) => el.checked), [true, false, false]);
+});
+
+test('a size chosen while a part moves is written to that part', async (t) => {
+    const { p, calls } = columns(t, [[1, 'a'], [1, 'b']]);
+    await Promise.all([p.colMove(0, 1, 'up'), p.colPick(0, 1, 'level', 'h2')]);
+    assert.deepEqual([calls, p.$wire.blocks[0].props.items.map((x) => x.level)], [['move 1 up', 'set blocks.0.props.items.0.level h2'], ['h2', undefined]]);
 });

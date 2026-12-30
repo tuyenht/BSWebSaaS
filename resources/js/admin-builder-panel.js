@@ -304,22 +304,49 @@ export function panelParts() {
             this.colOpen = this.colOpen?.i === i && this.colOpen?.col === col ? null : { i, col };
         },
 
-        // another number of columns: the places of the parts may change, so none stays chosen and no press
-        // made after it, on what is still drawn, is sent
-        colsSet(i, cols) {
+        // another number of columns: the places of the parts may change, so none stays chosen and no press on
+        // a part or a column of this block made after it, on what is still drawn, is sent. Of several numbers
+        // pressed one after another only the last is sent: one on the way may be smaller and move parts
+        async colsSet(i, cols) {
             this.colOpen = null;
             this.item = null;
+            const job = { i, list: 'items', cols };
+            const newer = () => waiting.some((other) => other !== job && other.cols && other.i === job.i && !other.gone);
+            try {
+                await this.itemTurn(job, async () => {
+                    if (newer()) {
+                        return;
+                    }
+                    await this.colAsk(job, 'setColumnCount', cols);
+                    if (this.item?.i === job.i) {
+                        this.item = null;
+                    }
+                    waiting.forEach((other) => {
+                        other.gone ||= other.i === job.i && other.list === 'items' && !other.cols;
+                    });
+                });
+            } finally {
+                // the browser marked the number pressed: refused, lost or taken back, the block's own is marked again
+                await this.$nextTick();
+                if (!newer()) {
+                    const now = String(this.$wire?.blocks?.[job.i]?.props?.cols ?? '2');
+                    globalThis.document?.querySelectorAll(`#pb-right [data-pb-cols="${job.i}"] input`).forEach((el) => {
+                        el.checked = el.value === now;
+                    });
+                }
+            }
+        },
 
-            return this.itemTurn({ i, list: 'items' }, async (job) => {
-                await this.colAsk(job, 'setColumnCount', cols);
-                this.item = null;
-                this.itemsForget();
-            });
+        // a size, a style or a level of a part: it waits its turn, so it is written to the same part after a move
+        colPick(i, n, field, value) {
+            return this.itemTurn({ i, list: 'items', n }, (job) => this.colAsk(job, 'pick', field, value));
         },
 
         async colAsk(job, method, ...args) {
             try {
-                return await this.$wire[method](job.i, ...args);
+                return method === 'pick'
+                    ? await this.$wire.$set(`blocks.${job.i}.props.items.${job.n}.${args[0]}`, args[1])
+                    : await this.$wire[method](job.i, ...args);
             } catch {
                 await new Promise((done) => setTimeout(done, 30));
 
