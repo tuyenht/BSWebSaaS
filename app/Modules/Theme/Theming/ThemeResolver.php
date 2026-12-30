@@ -53,6 +53,20 @@ final readonly class ThemeResolver
     /** Density seed values and the factor each applies to SPACE_STEPS. */
     public const array DENSITY = ['airy' => 1.2, 'normal' => 1.0, 'compact' => 0.85];
 
+    /** The corners of a site that has chosen none ("Bo nhẹ"): no role is printed for it. */
+    public const string DEFAULT_CORNERS = 'soft';
+
+    /**
+     * The corner roles each other choice (the `corners` token) prints into :root: `rc` controls (buttons,
+     * chips, tags, pagination links), `rb` boxes (cards, panels, form fields, dialogs, images of up to
+     * 14px) and `rl` large boxes (more than 14px). The stylesheets read `var(--role, <today's value>)`,
+     * so a role that is not printed leaves the corner as it is: all three for the default, `rl` for round.
+     */
+    public const array CORNERS = [
+        'square' => ['rc' => '0px', 'rb' => '0px', 'rl' => '0px'],
+        'round' => ['rc' => '999px', 'rb' => '14px'],
+    ];
+
     /** @var array<string, string> */
     private const array DEFAULTS = [
         // #3b82f6, not the more obvious #0a66c2: storefront.css puts `ink` as TEXT on
@@ -110,6 +124,8 @@ final readonly class ThemeResolver
      * shade that does (the ink when none can be derived), and `color-primary-hover` — the fill a hovered brand button
      * takes, moved away from that text so it reads at least as well. A new
      * name never points back at an old one, so a fallback is the color itself, not `var(--ink)`.
+     * The corner roles `rc`, `rb` and `rl` (CORNERS) are printed only for a site that chose square or
+     * round corners.
      *
      * @return array<string, string>
      */
@@ -159,6 +175,9 @@ final readonly class ThemeResolver
         $variables['primary-on-ink'] = $primaryOnDark ?? 'var(--surface)';
         // `motion` is a switch, not a value the stylesheet can use (motionOff()).
         unset($variables['motion']);
+        // `corners` names a choice; the corner roles come from it alone, never from a stored key.
+        $corners = self::CORNERS[$variables['corners'] ?? ''] ?? [];
+        unset($variables['corners'], $variables['rc'], $variables['rb'], $variables['rl']);
 
         $variables['color-primary'] = $variables['primary'];
         $variables['color-on-primary'] = $this->textOnBrand($variables['primary'], $variables['ink']);
@@ -189,7 +208,7 @@ final readonly class ThemeResolver
         }
 
         // The heading decoration's own variables (colour, mask picture) come from its setting, never from a token.
-        return array_merge($variables, $this->scales($variables['density'] ?? 'normal'), $this->schemes($variables), $this->headingDecor->variables());
+        return array_merge($variables, $corners, $this->scales($variables['density'] ?? 'normal'), $this->schemes($variables), $this->headingDecor->variables());
     }
 
     /**

@@ -39,7 +39,8 @@ use Livewire\Component;
  * typed code, checked when the field is left; saved through SetBrandColor only when it was changed).
  *
  * The card "Bố cục & chuyển động" sets the density ("Mật độ": Thoáng, Vừa, Gọn; the preview's spacing
- * follows the draft) and switches the storefront's motion ("Hiệu ứng chuyển động"): two seeds of
+ * follows the draft), the corners ("Kiểu bo góc": Vuông, Bo nhẹ, Bo tròn; the preview's corners follow
+ * the draft) and switches the storefront's motion ("Hiệu ứng chuyển động"): three seeds of
  * `theme.tokens`, saved through SetDensityMotion, each only when it was changed. A stored value outside
  * the choices shows as the default and stays as stored until that field is changed.
  *
@@ -130,6 +131,13 @@ final class WebsiteAppearanceSettings extends Component
 
     /** "Hiệu ứng chuyển động" in the draft: the storefront's motion is on. Untyped, as above. */
     public mixed $motion = true;
+
+    /** The corners in the draft: square, soft or round. Untyped, as above. */
+    public mixed $corners = ThemeResolver::DEFAULT_CORNERS;
+
+    /** The corners as loaded or last saved. */
+    #[Locked]
+    public string $savedCorners = ThemeResolver::DEFAULT_CORNERS;
 
     /** The density as loaded or last saved. */
     #[Locked]
@@ -222,6 +230,12 @@ final class WebsiteAppearanceSettings extends Component
         $this->undo = null;
     }
 
+    public function updatedCorners(): void
+    {
+        $this->resetErrorBag('corners');
+        $this->undo = null;
+    }
+
     public function updatedTone(): void
     {
         $this->resetErrorBag('tone');
@@ -288,8 +302,13 @@ final class WebsiteAppearanceSettings extends Component
         }
 
         $densityChosen = is_string($this->density) && array_key_exists($this->density, ThemeResolver::DENSITY);
-        if (! $densityChosen || ! is_bool($this->motion)) {
-            $this->addError($densityChosen ? 'motion' : 'density', __('admin.look.err_choice'));
+        $cornersChosen = self::isCorners($this->corners);
+        if (! $densityChosen || ! $cornersChosen || ! is_bool($this->motion)) {
+            $this->addError(match (false) {
+                $densityChosen => 'density',
+                $cornersChosen => 'corners',
+                default => 'motion',
+            }, __('admin.look.err_choice'));
             $this->notify(__('admin.gs.toast_invalid', ['count' => 1]), 'error');
             $this->dispatch('look-first-error');
 
@@ -297,6 +316,7 @@ final class WebsiteAppearanceSettings extends Component
         }
         $density = $this->density !== $this->savedDensity ? $this->density : null;
         $motion = $this->motion !== $this->savedMotion ? $this->motion : null;
+        $corners = $this->corners !== $this->savedCorners ? $this->corners : null;
 
         $color = null;
         if ($this->brandChanged()) {
@@ -323,14 +343,14 @@ final class WebsiteAppearanceSettings extends Component
         try {
             // One step: a key the library refuses (another site's, in the trash, not a picture) writes
             // no slot at all.
-            // The colour, the density, the motion switch and the phone menu's keys go in the same transaction: either everything is saved or nothing.
-            DB::transaction(function () use ($picks, $color, $density, $motion): void {
+            // The colour, the density, the corners, the motion switch and the phone menu's keys go in the same transaction: either everything is saved or nothing.
+            DB::transaction(function () use ($picks, $color, $density, $motion, $corners): void {
                 app(SetBrandImages::class)->handle($picks);
                 if ($color !== null) {
                     app(SetBrandColor::class)->handle($color);
                 }
-                if ($density !== null || $motion !== null) {
-                    app(SetDensityMotion::class)->handle($density, $motion);
+                if ($density !== null || $motion !== null || $corners !== null) {
+                    app(SetDensityMotion::class)->handle($density, $motion, $corners);
                 }
                 $tone = $this->tone !== $this->savedMenu['tone'] ? $this->tone : null;
                 $accent = $this->accent !== $this->savedMenu['accent'] ? $this->accent : null;
@@ -416,8 +436,9 @@ final class WebsiteAppearanceSettings extends Component
             'changes' => $this->changeCount(),
             'canPick' => Gate::allows('media.view'),
             'preview' => $this->preview(),
-            // What the preview shows of the draft's density and motion switch.
+            // What the preview shows of the draft's density, corners and motion switch.
             'shownDensity' => is_string($this->density) && array_key_exists($this->density, ThemeResolver::DENSITY) ? $this->density : $this->savedDensity,
+            'shownCorners' => self::isCorners($this->corners) ? $this->corners : $this->savedCorners,
             'shownMotion' => is_bool($this->motion) ? $this->motion : $this->savedMotion,
             'stamp' => $this->stampText(),
         ]);
@@ -453,7 +474,7 @@ final class WebsiteAppearanceSettings extends Component
     /**
      * The saved images by their media keys (only a live picture of the site counts).
      *
-     * @return array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string, density: string, motion: bool}
+     * @return array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string, density: string, motion: bool, corners: string}
      */
     private function load(): array
     {
@@ -504,10 +525,11 @@ final class WebsiteAppearanceSettings extends Component
             'brand' => $tokens['primary'],
             'density' => array_key_exists($density, ThemeResolver::DENSITY) ? $density : self::DEFAULT_DENSITY,
             'motion' => ($tokens['motion'] ?? null) !== 'off',
+            'corners' => self::isCorners($tokens['corners'] ?? null) ? $tokens['corners'] : ThemeResolver::DEFAULT_CORNERS,
         ];
     }
 
-    /** @param  array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string, density: string, motion: bool}  $loaded */
+    /** @param  array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string, density: string, motion: bool, corners: string}  $loaded */
     private function apply(array $loaded): void
     {
         $this->images = $loaded['images'];
@@ -525,6 +547,8 @@ final class WebsiteAppearanceSettings extends Component
         $this->savedDensity = $loaded['density'];
         $this->motion = $loaded['motion'];
         $this->savedMotion = $loaded['motion'];
+        $this->corners = $loaded['corners'];
+        $this->savedCorners = $loaded['corners'];
         $this->pickerFor = '';
         $this->undo = null;
     }
@@ -553,12 +577,13 @@ final class WebsiteAppearanceSettings extends Component
         return $draft;
     }
 
-    /** How many fields differ from what is saved (the brand colour, density, motion, the image slots and the header card's keys). */
+    /** How many fields differ from what is saved (the brand colour, density, corners, motion, the image slots and the header card's keys). */
     private function changeCount(): int
     {
         $menu = $this->hasMenu ? (int) ($this->tone !== $this->savedMenu['tone']) + (int) ($this->accent !== $this->savedMenu['accent'])
             + (int) ($this->search !== $this->savedMenu['search']) : 0;
-        $other = $menu + (int) $this->brandChanged() + (int) ($this->density !== $this->savedDensity) + (int) ($this->motion !== $this->savedMotion);
+        $other = $menu + (int) $this->brandChanged() + (int) ($this->density !== $this->savedDensity) + (int) ($this->motion !== $this->savedMotion)
+            + (int) ($this->corners !== $this->savedCorners);
         $draft = $this->draft();
         if ($draft === null) {
             return count(self::SLOTS) + $other;
@@ -569,6 +594,16 @@ final class WebsiteAppearanceSettings extends Component
         }
 
         return $n;
+    }
+
+    /**
+     * The value names a corners choice.
+     *
+     * @phpstan-assert-if-true string $value
+     */
+    private static function isCorners(mixed $value): bool
+    {
+        return is_string($value) && ($value === ThemeResolver::DEFAULT_CORNERS || array_key_exists($value, ThemeResolver::CORNERS));
     }
 
     /** Tone and accent are one of the allowed values (a tampered request is refused, not saved). */
