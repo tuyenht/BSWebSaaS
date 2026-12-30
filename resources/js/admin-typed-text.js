@@ -1,7 +1,8 @@
 // Text typed while the server answers stays in the field. Alpine's x-model (and so wire:model) writes the
 // component's value into its field whenever that value changes, the field being typed in included. A text
 // field or textarea typed in after a message of its component went out keeps its text when that message's
-// answer is drawn; the server's tidied value comes with a later answer.
+// answer is drawn, also when the field was left again meanwhile: leaving sends the newer text, and the answer
+// to that brings the server's tidied value.
 
 const TYPES = /^(text(area)?|search|email|url|tel|password|number)$/;
 const LEFT = /\.(blur|change|lazy|enter)\b/; // the text reaches the component only then
@@ -38,9 +39,9 @@ function wrap(el) {
     }
     const keep = (value) => {
         const message = answering.get(owner(el));
-        if (message && el === document.activeElement && (composing.has(el) || typed.get(el)?.has(message))
-            && String(value ?? '') !== el.value) {
-            if (eachKey(el)) {
+        const here = el === document.activeElement;
+        if (message && ((here && composing.has(el)) || typed.get(el)?.has(message)) && String(value ?? '') !== el.value) {
+            if (eachKey(el) || !here) { // in a field sent when it is left, half-typed text waits for that
                 el._x_model.set(el.value);
             }
             return;
@@ -66,12 +67,6 @@ function onInput(event) {
 document.addEventListener('input', onInput, true);
 document.addEventListener('compositionstart', (e) => composing.add(e.target), true);
 document.addEventListener('compositionend', (e) => composing.delete(e.target), true);
-document.addEventListener('focusout', (e) => {
-    // the window losing the focus leaves the field the active one: not left
-    if (e.target !== document.activeElement) {
-        typed.delete(e.target);
-    }
-}, true);
 
 let hooked = false;
 function hook() {

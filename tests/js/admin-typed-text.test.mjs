@@ -95,21 +95,33 @@ test('nothing typed after the send: the tidied value is shown, and a cleared for
     assert.equal(f.el.value, '');
 });
 
-test('a field that was left gets the tidied value; the window losing the focus is not leaving', () => {
-    const f = field();
-    f.type('a');
+test('left again before the answer: the newer text stays, and the model holds it for every kind of field', () => {
+    for (const attr of ['wire:model.live.blur', 'wire:model.blur.live.blur']) {
+        const f = field(attr);
+        f.type('ab');
+        const m = message();
+        m.send();
+        f.type('abc');
+        f.el.blur();
+        m.draw(() => f.answer('AB'));
+        assert.equal(f.el.value, 'abc', attr);
+        assert.equal(f.model, 'abc', attr);
+        const n = message(); // what leaving sent
+        n.send();
+        n.draw(() => f.answer('ABC'));
+        assert.equal(f.el.value, 'ABC', attr);
+    }
+});
+
+test('left without typing on: the tidied value is shown', () => {
+    const f = field('wire:model.live.blur');
+    f.type('ab');
+    f.el.blur();
     const m = message();
     m.send();
-    f.type('ab');
-    f.el.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })); // still the active element
-    m.draw(() => f.answer('A'));
-    assert.equal(f.el.value, 'ab');
-    const n = message();
-    n.send();
-    f.type('abc');
-    f.el.blur();
     f.el.focus();
-    n.draw(() => f.answer('AB'));
+    f.el.blur();
+    m.draw(() => f.answer('AB'));
     assert.equal(f.el.value, 'AB');
 });
 
