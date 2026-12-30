@@ -40,7 +40,7 @@ final readonly class AiProviderCall
         return app(AiKeySource::class)->mayCall(self::providerOf($task));
     }
 
-    /** Whether the last call of the job $task was not made because there was no key for it. */
+    /** Whether no call of the job $task was made in this request or job, because there was no key for it. */
     public static function refused(string $task): bool
     {
         return app(AiKeySource::class)->refused(self::providerOf($task));
@@ -88,7 +88,7 @@ final readonly class AiProviderCall
             // an HTTP error quotes the start of the answer, where a key may be cut in two, so it never is
             for ($at = $e; $at !== null; $at = $at->getPrevious()) {
                 $failure = $at instanceof RequestException || str_contains($at->getMessage(), $key->secret->reveal())
-                    ? new RuntimeException('The AI provider failed ('.$e::class.').', (int) $e->getCode())
+                    ? new RuntimeException('The AI provider failed ('.$e::class.', code '.$e->getCode().').', (int) $e->getCode())
                     : $failure;
             }
             $failure ??= $e;

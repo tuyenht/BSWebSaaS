@@ -54,7 +54,7 @@ final class StoredAiKeys implements AiKeySource
     /** @var array<string, string>|null driver → SERVER, STORED or OFF; a driver that is not entered is left out */
     private ?array $states = null;
 
-    /** @var array<string, bool> provider → whether keyFor() last found no key for a call */
+    /** @var array<string, bool> provider → whether keyFor() was asked and has let no call through yet */
     private array $refused = [];
 
     /** This request changed the providers: what it reads may still be rolled back, so it is not shared. */
@@ -73,7 +73,7 @@ final class StoredAiKeys implements AiKeySource
 
     public function keyFor(string $provider): ?AiStoredKey
     {
-        $this->refused[$provider] = true;
+        $this->refused[$provider] ??= true;
         $key = $this->find($provider);
         $this->refused[$provider] = false;
 
