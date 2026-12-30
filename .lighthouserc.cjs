@@ -44,7 +44,9 @@ module.exports = {
       // production's Caddy does, `encode zstd gzip`, so the page weighs what a visitor downloads)
       // and Caddy in front of it, and checked that it answers over HTTP/2.
       settings: {
-        onlyCategories: ['performance', 'accessibility', 'best-practices', 'seo'],
+        // agentic-browsing (llms.txt, the tree an AI agent reads, layout shift, WebMCP) is an experiment of Lighthouse:
+        // printed with the other numbers, never asserted below.
+        onlyCategories: ['performance', 'accessibility', 'best-practices', 'seo', 'agentic-browsing'],
         // --ignore-certificate-errors: Caddy's `tls internal` certificate is accepted by this
         // Chrome only; nothing is added to the runner's trust store.
         chromeFlags: '--headless=new --no-sandbox --disable-gpu --ignore-certificate-errors',
