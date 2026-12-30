@@ -215,11 +215,14 @@ trait EditsAiProviders
         $this->pvTest = '';
     }
 
-    /** «Xoá» a key, in the draft; one just added is deleted at once, as nothing uses it. */
+    /**
+     * «Xoá» a key, in the draft; one just added is deleted at once, as nothing uses it. The last one in use
+     * stays, except the only key of a provider the server configuration's key still serves.
+     */
     public function dropKey(string $ulid): void
     {
         $user = $this->mayEditProviders();
-        if ($this->isLastInUse($ulid)) {
+        if ($this->isLastInUse($ulid) && ! ($this->pvServerKey && count($this->pvKeys) === 1)) {
             return;
         }
         $this->editor()->discard($user, array_values(array_intersect($this->addedKeys(), [$ulid])));

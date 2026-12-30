@@ -28,7 +28,11 @@
         @if ($pvKeys !== [])
             <ul class="m-0 flex list-none flex-col gap-1.5 p-0">
                 @foreach ($pvKeys as $key)
-                    @php $keep = $key['on'] && $lastOn; @endphp
+                    @php
+                        $keep = $key['on'] && $lastOn;
+                        // the server configuration's key still serves until «Lưu»: the one key just added may go
+                        $stays = $keep && ! ($pvServerKey && count($pvKeys) === 1);
+                    @endphp
                     <li wire:key="ai-key-{{ $key['ulid'] }}" class="flex flex-wrap items-center gap-2 rounded border border-border px-3 py-2">
                         <x-bs-admin::icon name="ri-key-2" class="size-[1.15em] shrink-0 text-text-muted" />
                         <div class="min-w-0 flex-[1_1_11rem]">
@@ -39,14 +43,14 @@
                         <div class="flex gap-1.5">
                             <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$keep" :aria-describedby="$keep ? 'ai-p-keep' : null" wire:click="switchKey('{{ $key['ulid'] }}', {{ $key['on'] ? 'false' : 'true' }})"
                                 :aria-label="__($key['on'] ? 'admin.aic.pv_key_turn_off_aria' : 'admin.aic.pv_key_turn_on_aria', ['name' => $key['label']])">{{ __($key['on'] ? 'admin.aic.pv_key_turn_off' : 'admin.aic.pv_turn_on') }}</x-bs-admin::button>
-                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$keep" :aria-describedby="$keep ? 'ai-p-keep' : null" wire:click="dropKey('{{ $key['ulid'] }}')" x-on:click="$nextTick(() => document.getElementById('ai-p-kl')?.focus())"
+                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$stays" :aria-describedby="$stays ? 'ai-p-keep' : null" wire:click="dropKey('{{ $key['ulid'] }}')" x-on:click="$nextTick(() => document.getElementById('ai-p-kl')?.focus())"
                                 :aria-label="__('admin.aic.pv_key_delete_aria', ['name' => $key['label']])">{{ __('admin.aic.pv_key_delete') }}</x-bs-admin::button>
                         </div>
                     </li>
                 @endforeach
             </ul>
             @if ($lastOn)
-                <p id="ai-p-keep" class="{{ $hint }}">{{ __('admin.aic.pv_last_key_hint') }}</p>
+                <p id="ai-p-keep" class="{{ $hint }}">{{ $pvServerKey ? __('admin.aic.pv_server_key', ['name' => $pvSeen['name'] ?? '']) : __('admin.aic.pv_last_key_hint') }}</p>
             @elseif (count(array_filter($pvKeys, fn (array $key): bool => $key['on'])) > 1)
                 <p class="{{ $hint }}">{{ __('admin.aic.pv_key_order') }}</p>
             @endif
@@ -86,14 +90,14 @@
             </label>
         @endforeach
         @php $missing = __($runs ? 'admin.aic.pv_data_running' : 'admin.aic.pv_data_paused', ['name' => $pvSeen['name'] ?? '']); @endphp
-        <div x-show="! ($wire.pvNoTrain && $wire.pvDpa)" x-cloak><x-bs-admin::alert color="warning" icon="ri-shield-keyhole" role="note">{{ $missing }}</x-bs-admin::alert></div>
+        <div x-show="! ($wire.pvNoTrain && $wire.pvDpa)" x-cloak aria-hidden="true"><x-bs-admin::alert color="warning" icon="ri-shield-keyhole" role="note">{{ $missing }}</x-bs-admin::alert></div>
         <x-bs-admin::sr-live x-text="$wire.pvNoTrain && $wire.pvDpa ? '' : {{ Js::from($missing) }}" />
     </fieldset>
 
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <x-bs-admin::button variant="outline" color="secondary" x-on:click="withKey('testDraft')" wire:loading.attr="aria-busy" wire:target="testDraft"><x-bs-admin::icon name="ri-plug" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_test_draft') }}</x-bs-admin::button>
         <span class="{{ $hint }} min-w-0 flex-[1_1_15rem]" aria-hidden="true">{{ $pvTest }}</span>
-        <x-bs-admin::sr-live>{{ $pvTest }}</x-bs-admin::sr-live>
+        <x-bs-admin::sr-live><span wire:loading.remove wire:target="testDraft">{{ $pvTest }}</span></x-bs-admin::sr-live>
     </div>
     @error('pvSave')
         <x-bs-admin::alert color="danger" role="alert">{{ $message }}</x-bs-admin::alert>

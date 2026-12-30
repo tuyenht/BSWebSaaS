@@ -268,11 +268,27 @@ it('deletes the keys of a dialog that was never saved, and writes down that they
 });
 
 it('says why the last key in use stays, and which key calls use while several are on', function (): void {
-    apeKey($this->claude, APE_FIRST);
-    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertDontSee(__('admin.aic.pv_key_order'))
-        ->assertSeeHtmlInOrder(['aria-describedby="ai-p-keep"', '<p id="ai-p-keep"', 'Thêm khoá mới rồi mới tắt hoặc xoá được khoá này.'])
+    $kept = apeKey($this->claude, APE_FIRST);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertDontSee(__('admin.aic.pv_key_order'))
+        ->assertSeeHtmlInOrder(['<p id="ai-p-keep"', 'Thêm khoá mới rồi mới tắt hoặc xoá được khoá này.']);
+    foreach (['switchKey', 'dropKey'] as $method) {
+        preg_match('~<button[^>]*'.$method.'\([^>]*>~', $screen->html(), $button);
+        expect($button[0] ?? '')->toContain('aria-describedby="ai-p-keep"')->toMatch('~\sdisabled(?=[\s=>])~');
+    }
+    $screen->call('dropKey', $kept->ulid)->assertCount('pvKeys', 1)
         ->call('addKey', 'Mới', APE_SECOND)->assertReturned(true)->assertSee(__('admin.aic.pv_key_order'))->assertDontSeeHtml('id="ai-p-keep"')
         ->call('addKey', 'Mới', APE_FIRST)->assertReturned(false);
+});
+
+it('lets the first key go again while the key of the server configuration still serves', function (): void {
+    $serves = __('admin.aic.pv_server_key', ['name' => 'Anthropic']);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Gõ sai', APE_FIRST)->assertReturned(true)
+        ->assertSee($serves)->assertDontSee(__('admin.aic.pv_last_key_hint'));
+    $wrong = AiProviderKey::query()->sole();
+    $screen->call('switchKey', $wrong->ulid, false)->assertSet('pvKeys.0.on', true)
+        ->call('dropKey', $wrong->ulid)->assertSet('pvKeys', [])->assertSee($serves)
+        ->call('saveProvider')->assertHasNoErrors();
+    expect(AiProviderKey::query()->count())->toBe(0);
 });
 
 it('names a single job when only one runs on the provider', function (): void {
