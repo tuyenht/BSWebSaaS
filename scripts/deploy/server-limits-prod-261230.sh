@@ -78,14 +78,14 @@ rollback_lines() { # the commit is the one step 0 wrote down: what was typed for
     old=$(cat "$STATE/old" 2>/dev/null || true) target=$(cat "$STATE/target" 2>/dev/null || true)
     rollback_script
     if [ -z "$old" ] || [ -z "$target" ]; then printf 'Không đọc được commit cũ trong %s nên không có dòng lùi tay: nhắn AI ngay.\n' "$STATE"; return 0; fi
-    at="cd $PROD && [ \"\$(git rev-parse HEAD)\" = $old ]"
-    printf 'Lùi tay chỉ khi script không chạy được, gõ lần lượt (prod đã lên bản mới hơn thì các dòng này không làm gì):\n'
+    at="cd $PROD && git rev-parse HEAD | grep -qxE '$old|$target'"   # target too: Valkey must come back even when git cannot write
+    printf 'Lùi tay chỉ khi script không chạy được, gõ lần lượt (prod đã lên bản mới hơn thì các dòng này không đổi gì đang chạy):\n'
     printf '  %s=caddy | xargs -r docker rm\n' "$left"   # as leftover() below
-    printf "  cd %s && git rev-parse HEAD | grep -qxE '%s|%s' && git reset -q --hard %s && %s -t 5 --force-recreate caddy\n" "$PROD" "$old" "$target" "$old" "$up"
+    printf '  %s && git reset -q --hard %s && %s -t 5 --force-recreate caddy\n' "$at" "$old" "$up"
     printf '  %s && { docker stop %sscheduler; docker stop -t %s %shorizon; }\n' "$at" "$P" "$HORIZON_GRACE" "$P"
     printf '  %s=valkey | xargs -r docker rm\n' "$left"
     printf '  %s && %s -t 60 --force-recreate valkey && docker start %shorizon %sscheduler\n' "$at" "$up" "$P" "$P"
-    printf "  grep -qs '^%s ' %s && rm -f %s\n" "$HOLD_MARK" "$HOLD" "$HOLD"
+    printf '  cd %s && [ "$(git rev-parse HEAD)" = %s ] && grep -qs "^%s " %s && rm -f %s\n' "$PROD" "$old" "$HOLD_MARK" "$HOLD" "$HOLD"
 }
 die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the full stop once
     if [ "$BASH_SUBSHELL" -gt 0 ]; then printf '!!!!! %s\n' "$*" >&2; exit 1; fi
@@ -117,6 +117,7 @@ need() { [ -s "$STATE/$1" ] || { NEXT=$2; die "thiếu $STATE/$1 (bước $2 ch�
 compose() { ( cd "$PROD" && docker compose "$@" ); }   # project bsweb-prod (COMPOSE_FILE comes from prod's .env)
 up() { compose up -d --no-deps --pull never "$@"; }
 site_may_be_down() { HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"; }
+site_look_first() { HINT="Nếu website đang lỗi trang (mở thử https://$HOST/): lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"; }
 leftover() { # leftover <service>: true when a cut-off recreate of it left a container that was made and never started, which is removed.
     # Found by compose's own labels; without -f, so Docker refuses one that runs
     local ids
@@ -285,7 +286,7 @@ wait_edge() { # wait_edge <date +%s%N> <since when, in words>: until a page of e
         done
         echo "OK   $p trả 200 sau $(( ($(date +%s%N) - $1) / 1000000 )) ms kể từ $2"
     done
-    HINT="Website đã trả lời lại sau lần đổi này: chưa cần lùi ngay, nhắn AI xem trước"   # in place of the order to go back at once
+    site_look_first   # it answered just now: no order to go back at once any more
 }
 
 # ---------------------------------------------------------------- checks
@@ -482,7 +483,7 @@ s3() { # smoke
     local x t p want
     begin s2-ok 2
     HALF=1
-    HINT="Nếu website đang lỗi trang (mở thử https://$HOST/): lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
+    site_look_first
     expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$TARGET"
     put_valkey "$VK_CTR_NEW" "$VK_MAX_NEW noeviction"   # both change nothing any more: they look again
     put_gate "$GF_NEW"
