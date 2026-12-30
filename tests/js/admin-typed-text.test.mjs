@@ -37,10 +37,11 @@ function field(attr = 'wire:model', { tag = 'input', type, comp = 'c1' } = {}) {
     f.type = (text, init = {}) => {
         el.focus();
         el.value = text;
-        if (!/\.blur\.live/.test(attr)) f.model = text;
         el.dispatchEvent(new window.InputEvent('input', { bubbles: true, ...init }));
+        if (!/\.blur\.live/.test(attr)) f.model = text; // Alpine's own listener comes after the document's
     };
-    /** What an answer does: the model takes the server's value, then the effect writes the field. */
+    if (/\.blur\.live/.test(attr)) el.addEventListener('blur', () => (f.model = el.value));
+    /** A value set in the page, outside an answer. */
     f.answer = (v) => { f.model = v; el._x_forceModelUpdate(v); };
     return f;
 }
@@ -52,20 +53,28 @@ function message(comp = 'c1') {
     return {
         send: () => cb.send?.(),
         finish: () => cb.finish?.(),
-        draw(...writes) { cb.success?.(); writes.forEach((w) => w()); cb.finish?.(); },
+        /** The server's value reaches the model, then the field is written from the model. */
+        draw(f, value) {
+            let sync;
+            cb.success?.({ onSync: (fn) => (sync = fn) });
+            f.model = value;
+            sync?.();
+            f.el._x_forceModelUpdate(f.model);
+            cb.finish?.();
+        },
     };
 }
 
 test('typed on before the answer: the text stays, and the model holds it again', () => {
     for (const attr of ['wire:model', 'wire:model.live.blur', 'wire:model.live.debounce.300ms', 'x-model', 'wire:model.lazy.live']) {
         const f = field(attr);
-        f.type('12');
+        f.type('ab');
         const m = message();
         m.send();
-        f.type('123');
-        m.draw(() => f.answer('12.0'));
-        assert.equal(f.el.value, '123', attr);
-        assert.equal(f.model, attr === 'wire:model.lazy.live' ? '12.0' : '123', attr);
+        f.type('abc');
+        m.draw(f, 'AB');
+        assert.equal(f.el.value, 'abc', attr);
+        assert.equal(f.model, attr === 'wire:model.lazy.live' ? 'AB' : 'abc', attr);
     }
 });
 
@@ -73,10 +82,11 @@ test('a field sent when it is left keeps the text, and half-typed text is not pu
     for (const attr of ['wire:model.blur.live.blur', 'wire:model.change', 'x-model.lazy']) {
         const f = field(attr);
         f.type('ab');
+        f.el.blur();
         const m = message();
         m.send();
         f.type('abc');
-        m.draw(() => f.answer('AB'));
+        m.draw(f, 'AB');
         assert.equal(f.el.value, 'abc', attr);
         assert.equal(f.sets, 0, attr);
     }
@@ -87,11 +97,11 @@ test('nothing typed after the send: the tidied value is shown, and a cleared for
     f.type(' ab ');
     const m = message();
     m.send();
-    m.draw(() => f.answer('ab'));
+    m.draw(f, 'ab');
     assert.equal(f.el.value, 'ab');
     const n = message();
     n.send();
-    n.draw(() => f.answer(''));
+    n.draw(f, '');
     assert.equal(f.el.value, '');
 });
 
@@ -99,16 +109,17 @@ test('left again before the answer: the newer text stays, and the model holds it
     for (const attr of ['wire:model.live.blur', 'wire:model.blur.live.blur']) {
         const f = field(attr);
         f.type('ab');
+        f.el.blur();
         const m = message();
         m.send();
         f.type('abc');
         f.el.blur();
-        m.draw(() => f.answer('AB'));
+        m.draw(f, 'AB');
         assert.equal(f.el.value, 'abc', attr);
         assert.equal(f.model, 'abc', attr);
         const n = message(); // what leaving sent
         n.send();
-        n.draw(() => f.answer('ABC'));
+        n.draw(f, 'ABC');
         assert.equal(f.el.value, 'ABC', attr);
     }
 });
@@ -121,7 +132,7 @@ test('left without typing on: the tidied value is shown', () => {
     m.send();
     f.el.focus();
     f.el.blur();
-    m.draw(() => f.answer('AB'));
+    m.draw(f, 'AB');
     assert.equal(f.el.value, 'AB');
 });
 
@@ -129,12 +140,13 @@ test('two messages out: only an answer sent before the typing is held back', () 
     const f = field();
     const one = message();
     const two = message();
+    f.type('a');
     one.send();
     f.type('ab');
     two.send();
-    one.draw(() => f.answer('A'));
+    one.draw(f, 'A');
     assert.equal(f.el.value, 'ab');
-    two.draw(() => f.answer('AB'));
+    two.draw(f, 'AB');
     assert.equal(f.el.value, 'AB');
 });
 
@@ -149,7 +161,7 @@ test('a cancelled or failed message holds nothing back afterwards', () => {
     f.type('abc'); // no message out: not marked
     const n = message();
     n.send();
-    n.draw(() => f.answer('ABC'));
+    n.draw(f, 'ABC');
     assert.equal(f.el.value, 'ABC');
 });
 
@@ -163,7 +175,7 @@ test('a value set outside an answer, and another component\'s answer, are writte
     f.type('ab');
     const other = message('c2');
     other.send();
-    other.draw(() => f.answer('x'));
+    other.draw(f, 'x');
     assert.equal(f.el.value, 'x');
 });
 
@@ -178,18 +190,18 @@ test('x-mask: its own writer still works, also when it goes round the rule later
     let m = message();
     m.send();
     f.type('12');
-    m.draw(() => f.answer('1'));
+    m.draw(f, '1');
     assert.deepEqual([f.el.value, f.model], ['12', '12']);
     mask(); // the mask binds again, outside the rule
     f.type('123');
     m = message();
     m.send();
     f.type('1234');
-    m.draw(() => f.answer('123'));
+    m.draw(f, '123');
     assert.deepEqual([f.el.value, f.model], ['1234', '1234']);
     m = message();
     m.send();
-    m.draw(() => f.answer('1234'));
+    m.draw(f, '1234');
     assert.equal(f.el.value, '((1234))');
 });
 
@@ -200,13 +212,13 @@ test('during a composition nothing is written, and composing text counts as type
     f.type('tie', { isComposing: true });
     const m = message();
     m.send();
-    m.draw(() => f.answer('Tie'));
+    m.draw(f, 'Tie');
     assert.equal(f.el.value, 'tie');
     f.el.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true }));
     const n = message();
     n.send();
     f.type('tiê', { isComposing: true });
-    n.draw(() => f.answer('Tie'));
+    n.draw(f, 'Tie');
     assert.equal(f.el.value, 'tiê');
 });
 
@@ -226,4 +238,47 @@ test('selects, checkboxes, readonly fields and a CustomEvent are left alone', ()
         assert.equal(f.el._x_forceModelUpdate, write);
         m.finish();
     }
+});
+
+test('another row\'s value, a cleared field and a row that is gone take the server\'s value', () => {
+    for (const attr of ['wire:model', 'wire:model.live.blur', 'wire:model.blur.live.blur']) {
+        for (const [value, shown] of [['70000', '70000'], ['', ''], [undefined, '']]) {
+            const f = field(attr);
+            f.type('80000');
+            f.model = '80000';
+            const m = message();
+            m.send();
+            f.type('79000');
+            f.el.blur();
+            f.sets = 0;
+            m.draw(f, value);
+            assert.deepEqual([f.el.value, f.model, f.sets], [shown, value, 0], `${attr} ${value}`);
+        }
+    }
+});
+
+test('a tidied value is known through case, accents, spaces and separators', () => {
+    for (const [sent, typedOn, value] of [['Đồ gỗ', 'Đồ gỗ Đức', 'do-go'], ['90000', '900000', '90.000'], [' ab ', ' ab c', 'ab']]) {
+        const f = field();
+        f.type(sent);
+        const m = message();
+        m.send();
+        f.type(typedOn);
+        m.draw(f, value);
+        assert.deepEqual([f.el.value, f.model], [typedOn, typedOn]);
+    }
+});
+
+test('a composition left open puts nothing into the model again, so no request follows another', () => {
+    const f = field('wire:model.live.debounce.500ms');
+    f.el.focus();
+    f.el.dispatchEvent(new window.CompositionEvent('compositionstart', { bubbles: true }));
+    f.type('Shop', { isComposing: true });
+    for (let i = 0; i < 3; i++) {
+        const m = message();
+        m.send();
+        m.draw(f, 'shop');
+    }
+    assert.deepEqual([f.el.value, f.sets], ['Shop', 0]);
+    f.el.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true }));
 });

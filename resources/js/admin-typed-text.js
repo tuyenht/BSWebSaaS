@@ -2,14 +2,15 @@
 // component's value into its field whenever that value changes, the field being typed in included. A text
 // field or textarea typed in after a message of its component went out keeps its text when that message's
 // answer is drawn, also when the field was left again meanwhile: leaving sends the newer text, and the answer
-// to that brings the server's tidied value.
+// to that brings the server's tidied value. Only a tidied copy of what was sent is held back: another value
+// means the field now shows another row or was cleared, and the server's value is written.
 
 const TYPES = /^(text(area)?|search|email|url|tel|password|number)$/;
 const LEFT = /\.(blur|change|lazy|enter)\b/; // the text reaches the component only then
 
 const out = new Map(); // component id → its messages on their way
 const answering = new Map(); // component id → the message whose answer is being drawn
-const typed = new WeakMap(); // field → the messages it was typed on for
+const typed = new Map(); // message on its way → the fields typed in since, each with the text that was sent
 const wrapped = new WeakMap(); // field → the writer put round its own
 const composing = new WeakSet();
 
@@ -20,6 +21,9 @@ const owner = (el) => {
         }
     }
 };
+
+const plain = (v) => String(v ?? '').normalize('NFD').toLowerCase().replace(/đ/g, 'd').replace(/[^\p{L}\p{N}]/gu, '');
+const tidied = (value, text) => value !== undefined && plain(value) === plain(text);
 
 // true when every key typed goes into the model: no .blur, .change… ahead of .live (a .lazy without .live
 // still fills the model at each key)
@@ -39,14 +43,13 @@ function wrap(el) {
     }
     const keep = (value) => {
         const message = answering.get(owner(el));
-        const here = el === document.activeElement;
-        if (message && ((here && composing.has(el)) || typed.get(el)?.has(message)) && String(value ?? '') !== el.value) {
-            if (eachKey(el) || !here) { // in a field sent when it is left, half-typed text waits for that
-                el._x_model.set(el.value);
-            }
-            return;
+        const sent = typed.get(message)?.get(el);
+        const held = sent !== undefined
+            ? tidied(value, sent) || String(value ?? '') === el.value // put back already
+            : message && composing.has(el) && el === document.activeElement && tidied(value, el.value);
+        if (!held) {
+            write(value);
         }
-        write(value);
     };
     wrapped.set(el, keep);
     el._x_forceModelUpdate = keep;
@@ -58,10 +61,25 @@ function onInput(event) {
         return;
     }
     wrap(el);
-    const sent = out.get(owner(el));
-    if (sent) {
-        typed.set(el, new Set(sent));
+    for (const message of out.get(owner(el)) ?? []) {
+        const fields = typed.get(message) ?? new Map();
+        if (!fields.has(el)) {
+            fields.set(el, String(el._x_model.get() ?? '')); // this runs before the key reaches the model
+        }
+        typed.set(message, fields);
     }
+}
+
+// The answer is in the component and nothing is drawn yet: the newer text goes back into the model here, so
+// that whatever else shows it (a counter) is drawn from it too.
+function putBack(message) {
+    typed.get(message)?.forEach((sent, el) => {
+        const value = el._x_model?.get();
+        // in a field sent when it is left, half-typed text waits for that
+        if (tidied(value, sent) && String(value ?? '') !== el.value && (eachKey(el) || el !== document.activeElement)) {
+            el._x_model.set(el.value);
+        }
+    });
 }
 
 document.addEventListener('input', onInput, true);
@@ -77,10 +95,17 @@ function hook() {
     window.Livewire.interceptMessage(({ message, onSend, onSuccess, onFinish }) => {
         const id = message.component.id;
         onSend(() => out.set(id, (out.get(id) ?? new Set()).add(message)));
-        onSuccess(() => answering.set(id, message));
+        onSuccess(({ onSync }) => {
+            answering.set(id, message);
+            onSync(() => putBack(message));
+        });
         // after the answer is drawn, and also when the message is cancelled or fails
         onFinish(() => {
+            typed.delete(message);
             out.get(id)?.delete(message);
+            if (!out.get(id)?.size) {
+                out.delete(id);
+            }
             if (answering.get(id) === message) {
                 answering.delete(id);
             }
