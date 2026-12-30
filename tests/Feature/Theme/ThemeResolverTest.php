@@ -14,7 +14,7 @@ it('returns the six safe defaults when a site has no theme setting', function ()
         expect(app(ThemeResolver::class)->tokens())->toBe([
             'primary' => '#3b82f6',
             'surface' => '#ffffff',
-            'font' => 'system-ui, sans-serif',
+            'font' => 'Inter, Inter-Fallback, system-ui, sans-serif',
             'ink' => '#111111',
             'body' => '#333333',
         ]);
@@ -69,7 +69,7 @@ it('falls back to safe defaults with no site context at all', function (): void 
     expect(app(ThemeResolver::class)->tokens())->toBe([
         'primary' => '#3b82f6',
         'surface' => '#ffffff',
-        'font' => 'system-ui, sans-serif',
+        'font' => 'Inter, Inter-Fallback, system-ui, sans-serif',
         'ink' => '#111111',
         'body' => '#333333',
     ]);
@@ -244,11 +244,11 @@ it('prints exactly the same variables as before for a site with no settings', fu
     $variables = app(Tenancy::class)->enter(1, fn (): array => app(ThemeResolver::class)->cssVariables());
 
     $expected = [
-        'primary' => '#3b82f6', 'surface' => '#ffffff', 'font' => 'system-ui, sans-serif',
+        'primary' => '#3b82f6', 'surface' => '#ffffff', 'font' => 'Inter, Inter-Fallback, system-ui, sans-serif',
         'ink' => '#111111', 'body' => '#333333', 'primary-text' => '#2f68c5', 'primary-on-ink' => '#5895f7',
         'color-primary' => '#3b82f6', 'color-on-primary' => '#031c44', 'color-primary-hover' => '#5895f7', 'color-primary-text' => '#2f68c5',
         'color-primary-on-dark' => '#5895f7', 'color-surface' => '#ffffff', 'color-text' => '#333333', 'color-text-secondary' => '#5c5c5c',
-        'color-text-strong' => '#111111', 'color-dark' => '#111111', 'font-body' => 'system-ui, sans-serif',
+        'color-text-strong' => '#111111', 'color-dark' => '#111111', 'font-body' => 'Inter, Inter-Fallback, system-ui, sans-serif',
     ];
     $palette = ['50' => '#f0f6ff', '100' => '#deebff', '200' => '#c4dbff', '300' => '#9cc2ff', '400' => '#659fff',
         '500' => '#3b82f6', '600' => '#226adb', '700' => '#1b5abd', '800' => '#12499e', '900' => '#103e86'];
