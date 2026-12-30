@@ -1062,11 +1062,11 @@ trait EditsBlockList
         if ($type === 'hero_slider') {
             // two slides to write over, each with a button (board 27), in the language of the page
             $locale = Cast::string(data_get($this, 'locale'));
-            $say = static fn (string $key, array $with = []): string => Cast::string(__($key, $with, Lang::hasForLocale($key, $locale) ? $locale : null));
+            $in = static fn (string $key): ?string => Lang::hasForLocale($key, $locale) ? $locale : null;
             $blank = (array) $this->blankFromOf($schema['slides']['of'] ?? null);
             $props['slides'] = array_map(static fn (int $n): array => array_replace($blank, [
-                'heading' => $say('entries.pb.new_slide', ['n' => $n]),
-                'cta_label' => $say('storefront.pricing_contact'),
+                'heading' => Cast::string(__('entries.pb.new_slide', ['n' => $n], $in('entries.pb.new_slide'))),
+                'cta_label' => Cast::string(__('storefront.pricing_contact', [], $in('storefront.pricing_contact'))),
                 'cta_url' => '/lien-he',
             ]), [1, 2]);
         }

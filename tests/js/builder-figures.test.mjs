@@ -63,6 +63,7 @@ test('a unit longer than the page prints is not cut in silence, and one stored b
     const long = { items: [{ value: 25, suffix: 'khách hàng' }] };
     assert.ok(shows('num', long, 'items.0.value', '25khách hà'));
     assert.deepEqual(writesOf('num', long, 'items.0.value', '30 khách hà'), [['items.0.value', 30]]);
+    assert.deepEqual(writesOf('num', long, 'items.0.value', '30 khách hàng'), [['items.0.value', 30]], 'typed again whole');
     assert.equal(writesOf('num', long, 'items.0.value', '30 khách hàng quen'), 'fig_unit');
     assert.equal(writesOf('num', { items: [{ value: 25, suffix: '+' }] }, 'items.0.value', '500 khách hàng'), 'fig_unit');
 });
@@ -71,5 +72,11 @@ test('a contact line stored as a link is read as the page prints it', () => {
     assert.ok(shows('phone', { phone: 'tel:0912%20345%20678' }, 'phone', '0912 345 678'));
     assert.ok(shows('email', { email: 'mailto:a%2Bb@c.vn?subject=Hi' }, 'email', 'a+b@c.vn'));
     assert.ok(shows('phone', { phone: 'tel:09%' }, 'phone', '09%'), 'what cannot be read so stays');
-    assert.ok(shows('email', { email: 'a@b.vn?x' }, 'email', 'a@b.vn?x'), 'no link: printed whole');
+    const asks = { email: 'a@b.vn?subject=Hi' };
+    assert.ok(shows('email', asks, 'email', 'a@b.vn'), 'what it asks for is not printed, link or not');
+    assert.deepEqual(writesOf('email', asks, 'email', 'a@b.vn'), []);
+    assert.deepEqual(writesOf('email', asks, 'email', 'c@d.vn'), [['email', 'c@d.vn?subject=Hi']]);
+    assert.deepEqual(writesOf('email', asks, 'email', ''), [['email', '']]);
+    assert.deepEqual(writesOf('email', { email: 'a@b.vn' }, 'email', 'c@d.vn?subject=Hi'), [['email', 'c@d.vn?subject=Hi']]);
+    assert.deepEqual(writesOf('email', { email: 'mailto:a@b.vn' }, 'email', 'c@d.vn'), [['email', 'c@d.vn']]);
 });

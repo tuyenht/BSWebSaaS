@@ -565,6 +565,19 @@ export function typeParts({ mark }) {
             }
         },
 
+        // the next page that came while `t` was typed takes its place, unless something was written (`wrote`): it was
+        // drawn before that and the save asks for another, while a change of page now would drop the next click
+        typeHand(t, wrote) {
+            if (t.held && !wrote) {
+                this.message(t.held);
+            } else if (t.held) {
+                this.loading = null;
+                this.state = 'ready';
+                this.slow = false;
+                this.lastPrint = null;
+            }
+        },
+
         // the typing ends with `text` (null: as last typed), or with the words from before (`back`): the field
         // is sent once, then the page is drawn again
         typeEnd(text, back = false) {
@@ -616,9 +629,7 @@ export function typeParts({ mark }) {
             if (t.redraw) {
                 this.lastPrint = null;
             }
-            if (t.held) {
-                this.message(t.held);
-            }
+            this.typeHand(t, !!el && out !== t.was);
             if (t.late) {
                 this.load();
             }
@@ -652,9 +663,7 @@ export function typeParts({ mark }) {
             if (text !== t.was) {
                 this.lastPrint = null; // drawn as the page writes it, whatever was typed
             }
-            if (t.held) {
-                this.message(t.held);
-            }
+            this.typeHand(t, kept);
             // what is written asks for the page once it has landed (changed): one drawn before that would drop the next click
             if (!kept && (t.late || text !== t.was)) {
                 this.load();

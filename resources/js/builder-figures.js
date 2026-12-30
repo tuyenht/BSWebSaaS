@@ -46,14 +46,17 @@ export function priceOf(text) {
     return s === '' ? 0 : m && m[1] === '' ? m[0] : null;
 }
 
-// a contact line as the page prints it: one stored as a link is read as sections/contact reads it
+// what an address asks for after it («?subject=…»): in the link only, never printed
+const asks = (kind, v) => (kind === 'email' ? /\?.*$/s.exec(String(v ?? '').trim())?.[0] ?? '' : '');
+
+// a contact line as sections/contact prints it: without `tel:` or `mailto:`, and an address without what it asks for
 const bare = (kind, v) => {
     const s = String(v ?? '').trim();
     const link = kind === 'phone' ? /^tel:/i : /^mailto:/i;
+    const to = s.slice(0, s.length - asks(kind, s).length).replace(link, '');
     if (!link.test(s)) {
-        return s;
+        return to.trim();
     }
-    const to = s.replace(link, '').split(kind === 'phone' ? /$/ : '?')[0];
     try {
         return decodeURIComponent(to).trim();
     } catch {
@@ -114,8 +117,8 @@ export function writesOf(kind, props, path, text) {
         if (m === null) {
             return noNumber(kind, text);
         }
-        // a longer unit stored before is left alone while the page's part of it is
-        const unit = m.suffix !== unitOf(box.suffix);
+        // a longer unit stored before is left alone: the page's part of it as it was, or typed again whole
+        const unit = m.suffix !== unitOf(box.suffix) && m.suffix !== plain(box.suffix);
         if (unit && Array.from(m.suffix).length > UNIT) {
             return 'fig_unit';
         }
@@ -132,8 +135,11 @@ export function writesOf(kind, props, path, text) {
         return SAYS[kind].bad;
     }
     const to = bare(kind, typed);
-    // an address stored as a link with a subject stays one: the page prints any other address whole
-    const more = kind === 'email' && to !== '' ? /^\s*mailto:[^?]*(\?.*)$/is.exec(String(now ?? ''))?.[1] ?? '' : '';
+    // what the address asks for stays with it, in the spelling it is stored in, unless other words are typed for it
+    const more = to === '' ? '' : asks(kind, typed) || asks(kind, now);
+    if (to === bare(kind, now) && more === (to === '' ? '' : asks(kind, now))) {
+        return [];
+    }
 
-    return to === bare(kind, now) ? [] : [[path, more === '' ? to : `mailto:${to.replace(/%/g, '%25')}${more}`]];
+    return [[path, more !== '' && /^\s*mailto:/i.test(String(now ?? '')) ? `mailto:${to.replace(/%/g, '%25')}${more}` : to + more]];
 }

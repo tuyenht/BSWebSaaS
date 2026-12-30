@@ -1866,8 +1866,9 @@ test('a price and an address go the same way, and the page is asked for once the
 
         return load.call(this);
     };
+    e.b.say = (key) => key;
     assert.equal((await figure(e, 'price', '500.000 ₫')).kind, 'price');
-    assert.equal(e.told.at(-1).type === 'edit' && typeof e.told.at(-1).tip, 'string');
+    assert.deepEqual([e.told.at(-1).type, e.told.at(-1).tip], ['edit', 'fig_price'], 'how to write a price');
     e.b.typeSay({ type: 'done', ask: 900, text: '4.200.000', back: false });
     assert.equal(loads, 0, 'not before the figure is sent: the next click would meet another page');
     await wait(60);
@@ -1885,4 +1886,53 @@ test('an icon chosen from the page: the page drawn next has the focus on it, a d
     assert.deepEqual([e.told.filter((m) => m.type === 'focus').at(-1), e.b.refocus], [{ ...e.told.filter((m) => m.type === 'focus').at(-1), i: 0, ins: false, path: 'items.0.icon' }, null]);
     e.b.iconShut(0, 'items.0.icon', true);
     assert.deepEqual(e.b.refocus, { i: 0, ins: false, path: 'items.0.icon' });
+});
+
+// the next page, ready while words are typed on the one on screen
+const nextPage = (e) => {
+    const nonce = 'c'.repeat(32);
+    const told = [];
+    const win = { postMessage: (m) => told.push(m) };
+    e.b.frames.b = { win, nonce, rev: e.b.rev, print: null };
+    e.b.loading = 'b';
+    e.b.$refs.frame_b ??= e.w.document.createElement('iframe');
+    e.b.message({ origin: ORIGIN, source: win, data: { type: 'ready', n: 2, height: 10, nonce } });
+
+    return told;
+};
+
+test('three fields typed in one after another: the page of the first does not come in between and drop the click on the third', async (t) => {
+    for (const [text, path, typed] of [['500.000 ₫', 'price', '600.000'], ['Cũ', 'heading', 'Mới']]) {
+        const e = editor(t);
+        await figure(e, 'items.0.value', '25+');
+        e.b.typeSay({ type: 'done', ask: 900, text: '25+', back: true });
+        await e.click(text, { path, ask: 901 });
+        nextPage(e);
+        assert.ok(e.b.typing?.held, path);
+        e.from({ type: 'done', ask: 901, text: typed, back: false });
+        e.from({ ...ASK, i: 0, ask: 902, text: '0901234567', path: 'phone' });
+        await wait(60);
+        assert.deepEqual([e.b.shown, e.b.loading, e.b.typing?.ask], ['a', null, 902], path);
+    }
+});
+
+test('nothing written: the page that waited takes its place', async (t) => {
+    const e = editor(t);
+    await figure(e, 'price', '500.000 ₫');
+    e.b.hello = () => {};
+    nextPage(e);
+    e.b.typeSay({ type: 'done', ask: 900, text: '500.000 ₫', back: false });
+    assert.equal(e.b.shown, 'b');
+});
+
+test('the focus kept for an icon is not given to a block that was left meanwhile', async (t) => {
+    const e = editor(t);
+    e.w.document.body.append(e.b.$refs.frame_a);
+    e.b.iconShut(0, 'items.0.icon', true);
+    await wait(40);
+    e.b.sel = 1;
+    e.b.$refs.frame_a.focus();
+    const told = nextPage(e);
+    await wait(40);
+    assert.deepEqual([told.filter((m) => m.type === 'focus' && m.i === 0), e.b.refocus], [[], null]);
 });

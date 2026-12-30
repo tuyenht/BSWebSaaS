@@ -744,8 +744,9 @@ export function builder(cfg) {
             window.addEventListener('popstate', this._pop);
             this._iconShut = (e) => this.iconShut(e.detail?.i, e.detail?.path, e.detail?.done === true);
             window.addEventListener('bs-icon-shut', this._iconShut);
-            // a figure being typed on the page is in no field yet, so the editor's own question does not know of it
-            this._stay = guardLeave({ dirty: () => !!this.typing?.kind && this.typing.said !== this.typing.was });
+            // a figure typed on the page is in no field, so the editor's own question does not know of it: not while it
+            // is typed, nor when it could not be sent
+            this._stay = guardLeave({ dirty: () => (!!this.typing?.kind && this.typing.said !== this.typing.was) || (!!this.unsentFor && this.dirty) });
             window.addEventListener('bs-builder-open', this._open);
             window.addEventListener('bs-ins-done', this._placed);
             window.addEventListener('bs-ref-placed', this._placed);
@@ -1465,7 +1466,8 @@ export function builder(cfg) {
                 }
                 this.lookBack();
                 // a focus set when a block went in or was removed goes on only if nothing took it since
-                const kept = this.refocus !== null && this.focusFree() ? this.refocus : null;
+                // (nor on an item of a block that is not the chosen one any more)
+                const kept = this.refocus !== null && (!this.refocus.path || this.refocus.i === this.sel) && this.focusFree() ? this.refocus : null;
                 this.refocus = null;
                 const back = kept ?? (inPage && this.sel !== null ? { i: this.sel, ins: false } : null);
                 // «Liên kết tới…» or «Biểu tượng» on its way takes the focus where it leads: the page, which hears this
