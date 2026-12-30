@@ -1,0 +1,270 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Models\Ai\AiProvider;
+use App\Modules\Admin\Models\Ai\AiProviderKey;
+use App\Modules\Admin\Support\Ai\AiKeyUnreadable;
+use App\Modules\Admin\Support\Ai\AiKeyVault;
+use App\Modules\Admin\Support\Ai\StoredAiKeys;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiKeyUnavailable;
+use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\AnthropicTextTranslator;
+use App\Modules\Shared\Contracts\AiKeySource;
+use Illuminate\Http\Client\Factory;
+use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Http;
+use Laravel\Ai\AiManager;
+use Laravel\Ai\Events\PromptingAgent;
+
+/*
+ * Where the key of an AI call comes from: the console's stored keys, or the server configuration while none
+ * is stored. No provider is ever called: every request is faked.
+ */
+
+const AKS_SERVER = 'test-server-key-0000';
+
+beforeEach(function (): void {
+    aksWipe();
+    config(['ai.providers.anthropic.key' => AKS_SERVER, 'bs-ai.translate.provider' => 'anthropic', 'bs-ai.translate.repair' => false]);
+    aksAnswers();
+});
+
+afterEach(function (): void {
+    aksWipe();
+});
+
+function aksWipe(): void
+{
+    DB::connection('pgsql_admin')->statement('truncate ai_providers, platform_settings restart identity cascade');
+}
+
+function aksAnswers(): void
+{
+    Http::fake(['*' => Http::response([
+        'id' => 'msg_test', 'type' => 'message', 'role' => 'assistant', 'model' => 'claude-haiku-4-5', 'stop_reason' => 'end_turn',
+        'content' => [['type' => 'text', 'text' => json_encode(['translations' => ['Contact us']])]],
+        'usage' => ['input_tokens' => 10, 'output_tokens' => 5],
+    ])]);
+}
+
+/** @param  array<string, mixed>  $with */
+function aksProvider(array $with = []): AiProvider
+{
+    return AiProvider::query()->create([
+        'name' => 'Anthropic '.fake()->unique()->numerify('####'), 'vendor' => 'anthropic', 'driver' => 'anthropic',
+        'org_ref' => fake()->unique()->numerify('org-######'), 'data_region' => 'us', 'status' => 'active', ...$with,
+    ]);
+}
+
+/** @param  array<string, mixed>  $with  columns set after the key was stored */
+function aksKey(AiProvider $provider, string $secret, string $purpose = 'any', array $with = []): AiProviderKey
+{
+    $key = app(AiKeyVault::class)->store($provider, 'Key '.substr($secret, -4), $secret, $purpose);
+    if ($with !== []) {
+        AiProviderKey::query()->whereKey($key->id)->update($with);
+    }
+    app(StoredAiKeys::class)->changed();
+
+    return $key;
+}
+
+/** Translates one text the way every job calls; the keys the provider was sent. */
+function aksCall(): ?string
+{
+    return (new AnthropicTextTranslator)->translate(['Liên hệ'], 'vi', 'en')[0];
+}
+
+/** @return list<string> */
+function aksSent(): array
+{
+    return Http::recorded()->map(fn (array $pair): string => $pair[0]->header('x-api-key')[0] ?? '')->values()->all();
+}
+
+/** Everything the SDK's manager still holds, as text. */
+function aksKeptBySdk(): string
+{
+    $manager = app(AiManager::class);
+    $kept = [];
+    foreach (['instances', 'onDemandProviders'] as $property) {
+        $kept[] = print_r(new ReflectionProperty($manager, $property)->getValue($manager), true);
+    }
+
+    return implode("\n", $kept);
+}
+
+it('calls with the server configuration while the provider is not entered', function (): void {
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()->and(aksCall())->toBe('Contact us')
+        ->and(aksSent())->toBe([AKS_SERVER]);
+
+    config(['ai.providers.anthropic.key' => '']);
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse();
+});
+
+it('makes no call to a provider that is paused or retired, whatever the server configuration holds', function (string $status): void {
+    $provider = aksProvider(['status' => $status]);
+    aksKey($provider, 'test-key-stored-1234');
+
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(aksCall())->toBeNull();
+    Http::assertNothingSent();
+})->with(['paused', 'retired']);
+
+it('calls with the server configuration while an active provider has no key put in use', function (): void {
+    $provider = aksProvider();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()->and(aksCall())->toBe('Contact us');
+
+    // a key that waits for its dialog to be saved changes nothing, and cannot be read
+    $waiting = app(AiKeyVault::class)->storePending($provider, 'New', 'test-key-waiting-9999');
+    app(StoredAiKeys::class)->changed();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()->and(aksCall())->toBe('Contact us')
+        ->and(aksSent())->toBe([AKS_SERVER, AKS_SERVER])
+        ->and(fn () => app(AiKeyVault::class)->secret($waiting))->toThrow(AiKeyUnreadable::class);
+
+    app(AiKeyVault::class)->release($waiting);
+    app(StoredAiKeys::class)->changed();
+    aksCall();
+    expect(aksSent()[2])->toBe('test-key-waiting-9999');
+});
+
+it('sends a stored key, the oldest made for people\'s requests or for anything, one for batches only when alone', function (): void {
+    config(['ai.providers.anthropic.key' => '']);
+    $provider = aksProvider();
+    aksKey($provider, 'test-key-batch-1111', 'batch');
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue();
+    aksCall();
+    $first = aksKey($provider, 'test-key-people-2222', 'interactive');
+    aksKey($provider, 'test-key-any-3333');
+    aksCall();
+    AiProviderKey::query()->whereKey($first->id)->update(['status' => 'off']);
+    aksCall();
+
+    expect(aksSent())->toBe(['test-key-batch-1111', 'test-key-people-2222', 'test-key-any-3333']);
+});
+
+it('makes no call when none of the stored keys can be used', function (array $why): void {
+    aksKey(aksProvider(), 'test-key-stored-1234', 'any', $why);
+
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(aksCall())->toBeNull();
+    Http::assertNothingSent();
+})->with([
+    'turned off' => [['status' => 'off']],
+    'withdrawn' => [['revoked_at' => '2030-01-01 00:00:00+00']],
+    'expired' => [['expires_at' => '2020-01-01 00:00:00+00']],
+]);
+
+it('reports a stored key it cannot read, without it, and never uses the server configuration instead', function (): void {
+    aksKey(aksProvider(), 'test-key-stored-1234');
+    config(['admin.encryption_key' => 'base64:'.base64_encode(random_bytes(32))]);
+    Exceptions::fake();
+
+    expect(fn () => app(AiKeySource::class)->keyFor('anthropic'))->toThrow(AiKeyUnavailable::class)
+        ->and(aksCall())->toBeNull();
+    Exceptions::assertReported(fn (AiKeyUnreadable $e): bool => ! str_contains($e->getMessage(), 'test-key'));
+    Http::assertNothingSent();
+});
+
+it('sends a stored key to the provider\'s own address, not to the server configuration\'s', function (): void {
+    config(['ai.providers.anthropic.url' => 'https://relay.example.test/v1']);
+    aksKey(aksProvider(), 'test-key-stored-1234');
+    aksCall();
+
+    Http::assertSent(fn (Request $request): bool => $request->url() === 'https://api.anthropic.com/v1/messages');
+});
+
+it('uses a new key from the next call of the same process and keeps none after a call, a failed one included', function (): void {
+    $provider = aksProvider();
+    $old = aksKey($provider, 'test-key-old-1111');
+    $held = [];
+    Event::listen(PromptingAgent::class, function (PromptingAgent $event) use (&$held): void {
+        $held[] = WeakReference::create($event->prompt->provider);
+    });
+    aksCall();
+    app(AiKeyVault::class)->replace($old, 'test-key-new-2222');
+    aksCall();
+    expect(aksSent())->toBe(['test-key-old-1111', 'test-key-new-2222'])
+        ->and(aksKeptBySdk())->not->toContain('test-key');
+
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $e) use (&$logged): void {
+        $logged[] = $e->message.json_encode($e->context);
+    });
+    Http::swap(new Factory);
+    Http::fake(['*' => Http::response(['type' => 'error', 'error' => ['type' => 'authentication_error', 'message' => 'bad key test-key-new-2222']], 401)]);
+    expect(aksCall())->toBeNull();
+    gc_collect_cycles();
+
+    expect(aksKeptBySdk())->not->toContain('test-key')
+        ->and(implode("\n", $logged))->toContain('AI translation failed')->not->toContain('test-key')
+        ->and(count($held))->toBeGreaterThan(2)
+        ->and(array_filter($held, fn (WeakReference $at): bool => $at->get() !== null))->toBe([])
+        ->and(config('ai.providers.anthropic.key'))->toBe(AKS_SERVER);
+});
+
+it('keeps the prompt cache on with a stored key', function (): void {
+    aksKey(aksProvider(), 'test-key-stored-1234');
+    $file = sys_get_temp_dir().'/aks-'.bin2hex(random_bytes(6)).'.md';
+    file_put_contents($file, "Write short sentences.\nKeep names as they are.");
+    $this->artisan('ai:writing-guide', ['file' => $file])->assertSuccessful();
+    unlink($file);
+    aksCall();
+
+    Http::assertSent(fn (Request $request): bool => $request->header('x-api-key') === ['test-key-stored-1234']
+        && ($request->data()['system'][0]['cache_control'] ?? null) === ['type' => 'ephemeral']);
+});
+
+it('answers whether AI is on from one cached state that holds no key, dropped only after the commit', function (): void {
+    $provider = aksProvider();
+    aksKey($provider, 'test-key-stored-1234');
+    app()->forgetScopedInstances();
+    $reads = 0;
+    DB::listen(function ($query) use (&$reads): void {
+        $reads += str_contains($query->sql, 'ai_provider') ? 1 : 0;
+    });
+    $on = fn (): bool => AiGateway::enabled(AiTask::Translate);
+    expect($on())->toBeTrue()->and($on())->toBeTrue()->and($reads)->toBe(1);
+    app()->forgetScopedInstances();
+    expect($on())->toBeTrue()->and($reads)->toBe(1)
+        ->and(json_encode(Cache::get('ai-provider-states:v1')))->toBe('{"anthropic":"stored"}');
+
+    // a change that is rolled back leaves the shared answer as it was, also when it was asked in between
+    DB::beginTransaction();
+    AiProvider::query()->whereKey($provider->id)->update(['status' => 'paused']);
+    app(StoredAiKeys::class)->changed();
+    expect($on())->toBeFalse();
+    DB::rollBack();
+    app()->forgetScopedInstances();
+    expect($on())->toBeTrue();
+
+    DB::transaction(function () use ($provider): void {
+        AiProvider::query()->whereKey($provider->id)->update(['status' => 'paused']);
+        app(StoredAiKeys::class)->changed();
+    });
+    app()->forgetScopedInstances();
+    expect($on())->toBeFalse();
+});
+
+it('gives way to the same key added again, and refuses one already in use', function (): void {
+    $provider = aksProvider();
+    $vault = app(AiKeyVault::class);
+    $left = $vault->storePending($provider, 'Left behind', 'test-key-twice-5555');
+    $again = $vault->storePending($provider, 'Again', 'test-key-twice-5555');
+    expect(AiProviderKey::query()->pluck('ulid')->all())->toBe([$again->ulid])->not->toContain($left->ulid);
+
+    $vault->release($again);
+    expect(fn () => $vault->storePending($provider, 'Third', 'test-key-twice-5555'))->toThrow(AiKeyUnreadable::class)
+        ->and(AiProviderKey::query()->sole()->status)->toBe('active');
+});
+
+it('never puts back a key that was withdrawn later in its life', function (): void {
+    $key = aksKey(aksProvider(), 'test-key-stored-1234', 'any', ['status' => 'off', 'revoked_at' => '2030-01-01 00:00:00+00']);
+    app(AiKeyVault::class)->release($key);
+
+    expect($key->refresh()->revoked_at)->not->toBeNull()
+        ->and(fn () => app(AiKeyVault::class)->secret($key))->toThrow(AiKeyUnreadable::class);
+});

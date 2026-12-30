@@ -38,9 +38,9 @@ use Throwable;
  * are on, how many parts of one website and of the whole platform may call at once, the units a
  * running part holds against the website's book, the pause after repeated failures, and the call
  * itself. P0 wraps the translation path that already exists and the suggestion of a Google title and
- * description: the provider and model still come from `.env` (config/bs-ai.php,
- * `Shared\Contracts\TextTranslator`, `Shared\Contracts\SeoSuggester`); P1 moves them to the console's tables
- * behind this same class.
+ * description: the provider and model still come from the server configuration (config/bs-ai.php,
+ * `Shared\Contracts\TextTranslator`, `Shared\Contracts\SeoSuggester`); the key from AiKeySource, for each
+ * call (AiProviderCall).
  *
  * The caller (a module, e.g. Admin's EntryAiTranslation) names the website for the slots: Shared
  * depends on no module, so the website's id comes in as a number. The book behind the holds is
@@ -128,7 +128,7 @@ final readonly class AiGateway
 
     /**
      * Whether the job can run on this system (P0: translation and the Google title and description, while
-     * their provider has a key; writing a post, editing a text, checking one and learning a manner of writing, while each is switched on as well).
+     * their provider may be called; writing a post, editing a text, checking one and learning a manner of writing, while each is switched on as well).
      */
     public static function enabled(AiTask $task): bool
     {

@@ -6,7 +6,9 @@ namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Models\Ai\AiProvider;
 use App\Modules\Admin\Models\Ai\AiProviderKey;
+use App\Modules\Shared\Ai\AiKeySecret;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -19,6 +21,10 @@ use Illuminate\Support\Str;
  * ai_key_secret(ulid). The ciphertext is bound to the provider's endpoint at the time (AiKeyCipher):
  * a key is only ever read back for the endpoint it was stored for. A refused write is rethrown without
  * its query (whose bindings hold the ciphertext). Holds no state.
+ *
+ * A key added on the console waits until its dialog is saved: `off` and withdrawn from the moment it was
+ * made (`revoked_at` = `created_at`), so the database gives its ciphertext to no call. release() puts it in
+ * use; a key withdrawn later in its life is never put back.
  */
 final readonly class AiKeyVault
 {
@@ -46,6 +52,55 @@ final readonly class AiKeyVault
         $this->write(fn () => DB::table('ai_provider_keys')->insert($row));
 
         return AiProviderKey::query()->where('ulid', $ulid)->firstOrFail();
+    }
+
+    /**
+     * Stores a key that waits to be put in use (release()). The same key left waiting by an earlier dialog
+     * gives way to this one; a key in the provider's list is refused, as ever.
+     */
+    public function storePending(AiProvider $provider, string $label, #[\SensitiveParameter] string $secret): AiProviderKey
+    {
+        $fingerprint = self::fingerprint(trim($secret));
+
+        return DB::transaction(function () use ($provider, $label, $secret, $fingerprint): AiProviderKey {
+            self::pending(AiProviderKey::query()->where('fingerprint', $fingerprint))->delete();
+            $key = $this->store($provider, $label, $secret);
+            AiProviderKey::query()->whereKey($key->id)->update(['status' => 'off', 'revoked_at' => DB::raw('created_at')]);
+
+            return $key->refresh();
+        });
+    }
+
+    /** Puts a key in use: one that waited, or one that was turned off. */
+    public function release(AiProviderKey $key): void
+    {
+        AiProviderKey::query()->whereKey($key->id)->update([
+            'status' => 'active',
+            'revoked_at' => DB::raw("CASE WHEN status = 'off' AND revoked_at = created_at THEN NULL ELSE revoked_at END"),
+        ]);
+    }
+
+    /**
+     * The keys of $query that wait to be put in use.
+     *
+     * @param  Builder<AiProviderKey>  $query
+     * @return Builder<AiProviderKey>
+     */
+    public static function pending(Builder $query): Builder
+    {
+        return $query->where('status', 'off')->whereColumn('revoked_at', 'created_at');
+    }
+
+    /**
+     * The keys of $query that were put in use once, whatever became of them.
+     *
+     * @param  Builder<AiProviderKey>  $query
+     * @return Builder<AiProviderKey>
+     */
+    public static function stored(Builder $query): Builder
+    {
+        return $query->where(static fn (Builder $q): Builder => $q->where('status', '<>', 'off')
+            ->orWhereNull('revoked_at')->orWhereColumn('revoked_at', '<>', 'created_at'));
     }
 
     /** Replaces the key of $key (rotation): the row keeps its ulid, label and purpose. */
