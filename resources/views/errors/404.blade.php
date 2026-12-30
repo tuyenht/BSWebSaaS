@@ -35,8 +35,12 @@
 </html>
 @else
 @php($noticeLang = \App\Modules\Storefront\Http\Controllers\StorefrontController::notFoundLocale(request()) ?? \App\Modules\Storefront\Support\ErrorPageBrand::locale(request()))
+{{--
+    Always without motion: a website may have its motion switched off, and this page answers before any
+    of the site's settings are read, so it never fades in or glides, whatever the site chose.
+--}}
 <!doctype html>
-<html lang="{{ $noticeLang }}">
+<html lang="{{ $noticeLang }}" data-motion="off">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">

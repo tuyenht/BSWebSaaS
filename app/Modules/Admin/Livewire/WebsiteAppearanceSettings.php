@@ -215,19 +215,22 @@ final class WebsiteAppearanceSettings extends Component
         $this->undo = null;
     }
 
-    /** A choice made after "Khôi phục mặc định" takes the offer away: "Hoàn tác" reloads the draft. */
+    /** A choice made after "Khôi phục mặc định" takes the offer away: "Hoàn tác" reloads the draft. The field's old error goes too. */
     public function updatedDensity(): void
     {
+        $this->resetErrorBag('density');
         $this->undo = null;
     }
 
     public function updatedTone(): void
     {
+        $this->resetErrorBag('tone');
         $this->undo = null;
     }
 
     public function updatedAccent(): void
     {
+        $this->resetErrorBag('accent');
         $this->undo = null;
     }
 

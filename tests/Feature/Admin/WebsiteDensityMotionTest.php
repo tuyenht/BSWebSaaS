@@ -210,6 +210,22 @@ it('refuses a tampered value with a message and writes nothing', function (strin
     'a list as motion' => ['motion', [false]],
 ]);
 
+it('takes a refused choice\'s message away as soon as another choice is made', function (string $field, string $chosen): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(
+        ['group_name' => 'storefront', 'key' => 'header'],
+        ['value' => ['drawer_tone' => 'light', 'drawer_accent' => 'neutral']],
+    ));
+
+    densityMotionOnPage(densityMotionAdmin(), function ($page) use ($field, $chosen): void {
+        $page->set($field, 'huge')->call('save')->assertHasErrors($field)->assertSee('Lựa chọn này không có trong danh sách.')
+            ->set($field, $chosen)->assertHasNoErrors()->assertDontSee('Lựa chọn này không có trong danh sách.');
+    });
+})->with([
+    'the density' => ['density', 'compact'],
+    'the menu tone' => ['tone', 'dark'],
+    'the menu accent' => ['accent', 'brand'],
+]);
+
 it('does not write an untouched value over a newer one saved from another tab', function (): void {
     densityMotionStore(['density' => 'airy']);
 

@@ -16,7 +16,8 @@ use Illuminate\Support\Facades\DB;
  * (`/gioi-thieu.html`) is a visitor's old link: it gets the site's own 404 page, in the site's
  * header and footer and in its language, still a 404 and with no more queries than any other
  * missing page. A scanner's path (`/wp-login.php`) keeps the plain 404, read before any of the
- * site's data, now in the language resolved for the address instead of always Vietnamese.
+ * site's data, now in the language resolved for the address instead of always Vietnamese, and always
+ * without motion, as it cannot know whether the site has its motion switched off.
  */
 
 beforeEach(function (): void {
@@ -104,7 +105,8 @@ it('keeps the plain 404 for a scanner’s path, read before any setting, in the 
     $sql = implode("\n", $queries);
 
     expect($html)->toContain('class="error-page"')->not->toContain('sf-404')
-        ->toContain('<html lang="'.$lang.'">')
+        // no setting is read, so the page stands still whether or not the site has its motion on
+        ->toContain('<html lang="'.$lang.'" data-motion="off">')
         ->toContain(__('storefront.not_found.title', [], $lang).' — Xưởng Trang Cũ')
         ->toContain(__('storefront.not_found.message', [], $lang))
         ->toContain(__('storefront.rights', ['year' => now()->year, 'name' => 'Xưởng Trang Cũ'], $lang))
@@ -124,6 +126,6 @@ it('keeps the plain 404 of a Vietnamese site in Vietnamese', function (): void {
 
     $html = (string) $this->get(OPN_HOST.'/wp-login.php')->assertNotFound()->getContent();
 
-    expect($html)->toContain('<html lang="vi">')->toContain('Không tìm thấy trang — Xưởng Trang Cũ')
+    expect($html)->toContain('<html lang="vi" data-motion="off">')->toContain('Không tìm thấy trang — Xưởng Trang Cũ')
         ->toContain('Trang bạn tìm có thể đã đổi địa chỉ hoặc không còn.');
 });
