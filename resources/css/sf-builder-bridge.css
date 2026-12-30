@@ -569,6 +569,7 @@ html :is(.site-header, .sf-header--sticky) {
     font-size: calc((13px + var(--pbx-b, 0px)) * var(--pbx-i, 1));
     font-weight: 600;
     text-align: center;
+    text-wrap: balance;
     white-space: normal;
 
     &:hover {
