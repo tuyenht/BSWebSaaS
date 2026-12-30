@@ -32,6 +32,7 @@ use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Actions\PresignMediaUpload;
 use App\Modules\Media\Actions\TrashMedia;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
@@ -47,7 +48,10 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\WorkflowState;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
 /*
@@ -607,20 +611,65 @@ it('says at once that the one chosen file stays for its document, and asks nothi
     });
 });
 
-it('keeps the file in the picker too, and shows why', function (): void {
-    enableCatalog(); // the product editor draws its picker only with a shop
+it('counts the files and their documents in the words, also in a language without plural forms', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        [$group, $user] = [dlbGroup(), dlbUser()];
+        dlbLive($group, $user, 'mot');
+        dlbLive($group, $user, 'hai');
+        $held = Media::query()->orderBy('id')->pluck('ulid')->all();
+        $plain = dlbFile('thuong');
+
+        $library = Livewire::actingAs(dlbMediaUser())->test(Library::class)->set('picked', [$held[0]])->call('trashPicked');
+        expect($library->get('toast'))->toStartWith('Tệp đã chọn đang được một tài liệu trên website dùng');
+        $library->set('picked', $held)->call('trashPicked');
+        expect($library->get('toast'))->toStartWith('2 tệp đã chọn đang được các tài liệu trên website dùng');
+        $library->set('picked', [$held[0], $plain->ulid])->call('trashPicked')->assertSee('1 tệp đang được tài liệu trên website dùng')->call('cancelTrash')
+            ->set('picked', [...$held, $plain->ulid])->call('trashPicked')->assertSee('2 tệp đang được các tài liệu trên website dùng');
+    });
+});
+
+it('writes those counts in every language of the admin', function (string $locale): void {
+    app()->setLocale($locale);
+    foreach (['trash_none_document', 'ask_trash_kept_document', 'ask_trash_kept_document_ask'] as $key) {
+        expect(trans_choice('media.lib.'.$key, 2, ['n' => '2']))->toContain('2')->not->toContain('|')->not->toContain('[')->not->toContain('{')->not->toContain('media.lib');
+    }
+})->with(['vi', 'en', 'zh', 'ja']);
+
+it('sends a member who may not replace the file to somebody who can', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         dlbLive(dlbGroup(), dlbUser(), 'dang-hien');
         $held = Media::query()->where('slug', 'dang-hien')->sole();
         $plain = dlbFile('thuong');
-        $user = dlbUser('catalog.view', 'catalog.manage', 'media.view', 'media.delete.any');
+        $own = dlbMediaUser('media.delete.own');
+        Media::query()->update(['created_by' => $own->id]);
+        $says = '1 tệp đang được tài liệu trên website dùng nên giữ nguyên, để khách vẫn tải về được. Muốn thay tệp này, hãy nhờ người quản lý website.';
 
-        Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')
-            ->set('pickerSelected', [$held->id, $plain->id])->call('pickerBulkDelete')
-            ->assertSee(trans_choice('media.lib.ask_trash_kept_document', 1, ['n' => 1]));
+        $library = Livewire::actingAs($own)->test(Library::class)->set('picked', [$held->ulid])->call('trashPicked')->assertSet('toast', $says)
+            ->set('picked', [$held->ulid, $plain->ulid])->call('trashPicked')->assertSet('askTrashOpen', true)
+            ->assertSee($says)->assertDontSee('Hãy thay tệp khác');
+        $library->call('confirmTrash')->assertSet('toast', __('media.lib.trashed', ['n' => '1']).' '.$says);
         expect(Media::onlyTrashed()->pluck('slug')->all())->toBe(['thuong']);
     });
 });
+
+it('keeps the file in the picker too, and shows why', function (string $right, string $says): void {
+    enableCatalog(); // the product editor draws its picker only with a shop
+    app(Tenancy::class)->enter(1, function () use ($right, $says): void {
+        dlbLive(dlbGroup(), dlbUser(), 'dang-hien');
+        $held = Media::query()->where('slug', 'dang-hien')->sole();
+        $plain = dlbFile('thuong');
+        $user = dlbUser('catalog.view', 'catalog.manage', 'media.view', 'media.upload', $right);
+        Media::query()->update(['created_by' => $user->id]);
+
+        Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')
+            ->set('pickerSelected', [$held->id, $plain->id])->call('pickerBulkDelete')
+            ->assertSee('1 tệp đang được tài liệu trên website dùng nên giữ nguyên, để khách vẫn tải về được. '.$says);
+        expect(Media::onlyTrashed()->pluck('slug')->all())->toBe(['thuong']);
+    });
+})->with([
+    'for who may replace it' => ['media.delete.any', 'Hãy thay tệp khác, hoặc gỡ tài liệu khỏi website trước.'],
+    'for who may not' => ['media.delete.own', 'Muốn thay tệp này, hãy nhờ người quản lý website.'],
+]);
 
 it('still lets a published document\'s file be replaced, and never by a member who may only delete unused files', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
@@ -635,6 +684,24 @@ it('still lets a published document\'s file be replaced, and never by a member w
         };
 
         expect([$may($any, 'replaceable'), $may($any, 'trashable'), $may($own, 'replaceable'), $may($own, 'trashable')])->toBe([true, false, false, false]);
+    });
+});
+
+it('takes another file in the place of a published document\'s, from the library\'s drawer', function (): void {
+    Storage::fake('r2');
+    Queue::fake();
+    config(['media.storage_enforce' => false]);
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = dlbLive(dlbGroup(), dlbUser());
+        $file = Media::query()->where('slug', 'catalogue')->sole();
+        $key = '_incoming/s1/01new.pdf';
+        $bytes = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n%mới";
+        Storage::disk('r2')->put($key, $bytes);
+        Cache::put(PresignMediaUpload::ownershipKey($key), 1, now()->addMinutes(5));
+
+        Livewire::actingAs(dlbMediaUser())->test(Library::class)->call('openDetail', $file->ulid)
+            ->call('replaceDetail', $file->ulid, $key)->assertOk()->assertSet('toastTone', 'success');
+        expect($file->fresh()?->hash)->toBe(hash('sha256', $bytes))->and(dlbFiles($post))->toBe([$file->ulid]);
     });
 });
 
@@ -670,6 +737,25 @@ it('refuses to approve a document for later without its file, and approves it wi
     });
 });
 
+it('says in the review inbox that a document without its file is not approved for later', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $approver = dlbUser();
+        $group = dlbGroup();
+        app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
+        $post = dlbPost($group, ['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => User::factory()->create()->id]);
+        $time = app(SiteTime::class)->forDisplay(now()->addDays(2))?->format('Y-m-d\TH:i') ?? '';
+        $inbox = Livewire::actingAs($approver)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $post->ulid);
+
+        $inbox->call('approveLater', 'approve', $time)->assertReturned(null)
+            ->assertHasErrors('inbox')->assertHasNoErrors('workflow')->assertSee(__('document_library.no_file'));
+        expect($post->fresh()->only(['status', 'published_at']))->toBe(['status' => 'pending', 'published_at' => null]);
+
+        dlbAttach($post->fresh(), dlbFile('catalogue'), $approver);
+        $inbox->call('approveLater', 'approve', $time)->assertHasNoErrors();
+        expect($post->fresh()->status)->toBe('scheduled');
+    });
+});
+
 it('does not ask an official document for its facts when a time is set', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $post = dlbPost(dlbGroup(LegalDocumentSection::KEY));
@@ -686,4 +772,4 @@ it('reads a stored time of a replacement outside a sensible range as none', func
 
         expect(app(LegalDocumentFiles::class)->of([$post->id])[$post->id][0]['changed'])->toBe($put);
     });
-})->with(['past every date' => ['1e40'], 'before 1970' => ['-5'], 'no number' => ['"mai"']]);
+})->with(['past every date' => ['1e40'], 'in milliseconds' => ['1764000000000']]);

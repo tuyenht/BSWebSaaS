@@ -953,7 +953,7 @@ final class Library extends Component
         $rows = app(TrashMedia::class)->trash($going);
         // some stayed: how many of them a published document needs (one published since the question too)
         $documents = $rows->count() < count($this->targets()) ? $this->documentFilesOfTargets() : 0;
-        $kept = $documents === 0 ? '' : trans_choice('media.lib.ask_trash_kept_document', $documents, ['n' => self::num($documents)]);
+        $kept = $documents === 0 ? '' : MediaDeleteRights::documentsKept($documents, self::num($documents));
         $places = (int) array_sum(array_intersect_key($counts, $rows->keyBy('id')->all()));
         // the open file went to the Trash: its drawer goes with it, and the chosen files stay chosen
         if ($this->single) {
@@ -1013,7 +1013,7 @@ final class Library extends Component
                 $this->single = false;
                 $this->say(implode(' ', array_filter([
                     $brand > 0 ? Cast::string(__('media.lib.trash_none_brand')) : '',
-                    $documents > 0 ? trans_choice('media.lib.trash_none_document', $documents, ['n' => self::num($documents)]) : '',
+                    $documents > 0 ? MediaDeleteRights::documentsOnly($documents, self::num($documents)) : '',
                 ])), 'error');
 
                 return;

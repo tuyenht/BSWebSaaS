@@ -506,7 +506,9 @@ describe('the files', function (): void {
                 ->and(ldeStored($entry)[0])->toBe('15/QĐ');
 
             // a draft that saved by itself still offers the file back, in its place
-            $editor->call('dropLegalFile', $c->ulid)->call('autosave')->assertHasNoErrors()->assertSeeHtml('id="entry-legal-undo"');
+            $editor->call('dropLegalFile', $c->ulid)->assertSee('Đã bỏ tệp «tep-c.pdf» (chưa bỏ hẳn cho tới khi lưu).')
+                ->call('autosave')->assertHasNoErrors()->assertSeeHtml('id="entry-legal-undo"')
+                ->assertSee('Đã bỏ tệp «tep-c.pdf». Muốn đưa tệp trở lại, hãy bấm «Hoàn tác».')->assertDontSee('chưa bỏ hẳn cho tới khi lưu');
             expect(ldeFilesOf($entry))->toBe([$a->ulid, $d->ulid]);
             $editor->call('undoLegalFile')->call('autosave')->assertHasNoErrors();
             expect(ldeFilesOf($entry))->toBe([$c->ulid, $a->ulid, $d->ulid]);
@@ -514,6 +516,19 @@ describe('the files', function (): void {
             $editor->call('dropLegalFile', $c->ulid)->call('save')->assertHasNoErrors();
             expect(ldeFilesOf($entry))->toBe([$a->ulid, $d->ulid])
                 ->and(Media::query()->whereKey($c->id)->exists())->toBeTrue();   // it stays in the library
+        });
+    });
+
+    it('offers no file back once the live document is updated without it', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeLive($user);
+            ldeAttach($entry, [$main = ldeFile('tep-chinh'), $annex = ldeFile('phu-luc')], $user);
+
+            $editor = ldeOpen($user, $entry)->call('dropLegalFile', $annex->ulid)->assertSee('Đã bỏ tệp «phu-luc.pdf» (chưa bỏ hẳn cho tới khi lưu).');
+            expect(ldeFilesOf($entry))->toBe([$main->ulid, $annex->ulid]);
+            $editor->call('publish')->assertHasNoErrors()->assertSet('legalUndo', null)->assertDontSee('chưa bỏ hẳn cho tới khi lưu');
+            expect(ldeFilesOf($entry))->toBe([$main->ulid])->and($entry->fresh()->status)->toBe('published');
         });
     });
 

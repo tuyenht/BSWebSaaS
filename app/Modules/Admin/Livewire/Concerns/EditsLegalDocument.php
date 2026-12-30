@@ -91,7 +91,8 @@ trait EditsLegalDocument
     public array $legalLoaded = [];
 
     /**
-     * The file just taken off, for «Hoàn tác»: its name, and the files as they were before.
+     * The file just taken off, for «Hoàn tác»: its name, and the files as they were before. The offer outlives
+     * a save by itself, and ends with one the member presses.
      *
      * @var array{name: string, files?: list<string>}|null
      */
@@ -272,7 +273,7 @@ trait EditsLegalDocument
         $this->legalFocus('entry-legal-undo');
     }
 
-    /** «Hoàn tác»: the files as they were before «Bỏ». Every other change of the files ends the offer. */
+    /** «Hoàn tác»: the files as they were before «Bỏ». Every other change of the files ends the offer, and so does a save the member presses. */
     public function undoLegalFile(): void
     {
         $this->authorizeEditing();
@@ -286,6 +287,18 @@ trait EditsLegalDocument
         }
         $this->legalFiles = $undo['files'];
         $this->legalFocus($this->legalFilesSpot());
+    }
+
+    /** What the offer of «Hoàn tác» says: whether the file is only off this form, or off the stored document too (a draft that saved by itself). Null without an offer. */
+    private function legalDropped(): ?string
+    {
+        if ($this->legalUndo === null) {
+            return null;
+        }
+        $stored = $this->loadedLegal()['files'];
+        $waits = array_intersect(array_diff($this->legalUndo['files'] ?? $stored, $this->legalFiles), $stored) !== [];
+
+        return Cast::string(__($waits ? 'legal_documents.ed.dropped' : 'legal_documents.ed.dropped_saved', ['name' => $this->legalUndo['name']]));
     }
 
     /** Where the focus goes after a change of the files or a refusal about them: the button that adds one (the library's, that picks its file), or the card's name while that button is locked or not drawn. */
@@ -580,7 +593,11 @@ trait EditsLegalDocument
      */
     private function noFileWords(): string
     {
-        $key = $this->status === EntryStatus::Published->value ? 'document_library.ed_live_no_file' : 'document_library.ed_no_file';
+        $key = match ($this->status) {
+            EntryStatus::Published->value => 'document_library.ed_live_no_file',
+            EntryStatus::Scheduled->value => 'document_library.ed_sched_no_file',   // no draft: the time it has stands
+            default => 'document_library.ed_no_file',
+        };
 
         return Cast::string($this->sharedLocked()
             ? __($key.'_lang', ['lang' => LangBar::name(app(SiteLocale::class)->default())])
@@ -843,8 +860,11 @@ trait EditsLegalDocument
         } finally {
             $this->legalFound = null;
         }
-        if ($entry !== null && ! $quiet && ! $this->legalAsked()) {
-            $this->legalNewer = null;   // the member saved with the version they took: what they typed before is let go
+        if ($entry !== null && ! $quiet) {
+            $this->legalUndo = null;   // the member saved the files as they stand
+            if (! $this->legalAsked()) {
+                $this->legalNewer = null;   // the member saved with the version they took: what they typed before is let go
+            }
         }
 
         return $entry;
@@ -940,7 +960,6 @@ trait EditsLegalDocument
             app(LegalDocumentFiles::class)->sync($entry, $files, $this->user());
         }
         // as stored: an issuer already known here keeps its spelling
-        // (the offer to take a removed file back stays: the save, by itself or not, is no other change of the files)
         $this->takeLegal($this->storedLegal($entry));
         $this->legalClash = null;
         $this->legalTried = false;
@@ -1012,7 +1031,7 @@ trait EditsLegalDocument
      * What the two cards draw, or null when they are not. $locked: the schedule locks the post for this member
      * (its band says why); $held: this member's edits go into a pending change.
      *
-     * @return array{types: list<array{ulid: string, label: string}>, type: string, typeRead: bool, read: bool, why: string|null, today: string, missing: list<string>, missingText: string, newer: array{taken: bool, rows: list<array{label: string, mine: string, theirs: string}>}|null, effHint: string, validityHint: string, warn: string|null, files: list<array{ulid: string, name: string, kind: string, size: string}>, mayPick: bool}|null
+     * @return array{types: list<array{ulid: string, label: string}>, type: string, typeRead: bool, read: bool, why: string|null, today: string, missing: list<string>, missingText: string, newer: array{taken: bool, rows: list<array{label: string, mine: string, theirs: string}>}|null, effHint: string, validityHint: string, warn: string|null, files: list<array{ulid: string, name: string, kind: string, size: string}>, dropped: string|null, mayPick: bool}|null
      */
     private function legalCard(bool $locked, bool $held): ?array
     {
@@ -1047,6 +1066,7 @@ trait EditsLegalDocument
                 ? Cast::string(__('legal_documents.ed.warn', ['state' => Cast::string(__('legal_documents.validity.'.$state->value))]))
                 : null,
             'files' => $this->legalFileRows(),
+            'dropped' => $this->legalDropped(),
             'mayPick' => Gate::allows('media.view'),
         ];
     }
@@ -1054,7 +1074,7 @@ trait EditsLegalDocument
     /**
      * What «Tệp tài liệu» draws for a post of the document library, or null; $locked and $held as in legalCard().
      *
-     * @return array{read: bool, why: string|null, source: array{href: string, label: string, ask: array<string, string>}|null, newer: array{taken: bool, rows: list<array{label: string, mine: string, theirs: string}>}|null, files: list<array{ulid: string, name: string, kind: string, size: string}>, mayPick: bool}|null
+     * @return array{read: bool, why: string|null, source: array{href: string, label: string, ask: array<string, string>}|null, newer: array{taken: bool, rows: list<array{label: string, mine: string, theirs: string}>}|null, files: list<array{ulid: string, name: string, kind: string, size: string}>, dropped: string|null, mayPick: bool}|null
      */
     private function libraryCard(bool $locked, bool $held): ?array
     {
@@ -1072,6 +1092,7 @@ trait EditsLegalDocument
             ],
             'source' => $this->legalSourceLink(),
             'files' => array_slice($this->legalFileRows(), 0, 1),
+            'dropped' => $this->legalDropped(),
             'mayPick' => Gate::allows('media.view'),
         ];
     }

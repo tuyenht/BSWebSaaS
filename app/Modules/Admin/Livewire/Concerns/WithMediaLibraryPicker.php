@@ -744,7 +744,7 @@ trait WithMediaLibraryPicker
         $this->pickerSelected = [];
         $kept = array_filter([
             $brand > 0 ? __('media.lib.ask_trash_kept_brand', ['n' => $brand]) : '',
-            $documents > 0 ? trans_choice('media.lib.ask_trash_kept_document', $documents, ['n' => $documents]) : '',
+            $documents > 0 ? MediaDeleteRights::documentsKept($documents, (string) $documents) : '',
         ]);
         if ($kept !== []) {
             // its own key: «media-status» lights the detail panel's «Đã lưu» tick, which this is not

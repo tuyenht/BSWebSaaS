@@ -697,7 +697,7 @@
                 <x-bs-admin::confirm-line icon="ri-image">{{ __('media.lib.ask_trash_kept_brand', ['n' => $num($trashKeptBrand)]) }}</x-bs-admin::confirm-line>
             @endif
             @if ($trashKeptDocument > 0)
-                <x-bs-admin::confirm-line icon="ri-file-text">{{ trans_choice('media.lib.ask_trash_kept_document', $trashKeptDocument, ['n' => $num($trashKeptDocument)]) }}</x-bs-admin::confirm-line>
+                <x-bs-admin::confirm-line icon="ri-file-text">{{ \App\Modules\Admin\Support\MediaDeleteRights::documentsKept($trashKeptDocument, $num($trashKeptDocument)) }}</x-bs-admin::confirm-line>
             @endif
             @if ($keptOtherN > 0)
                 <x-bs-admin::confirm-line icon="ri-user-3">{{ __('media.lib.ask_trash_kept', ['n' => $num($keptOtherN)]) }}</x-bs-admin::confirm-line>

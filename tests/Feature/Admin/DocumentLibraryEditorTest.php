@@ -4,6 +4,8 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Cms\Actions\MoveEntryToSection;
 use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Cms\Actions\TransitionEntryStatus;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\DocumentLibrary;
@@ -14,6 +16,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
@@ -103,6 +106,24 @@ function dleLiveBare(Taxonomy $category): Entry
     return $post->fresh();
 }
 
+/** A document waiting for its time, its file gone to the Trash meanwhile. */
+function dleScheduledBare(User $user): Entry
+{
+    $post = dlePost(dleSection());
+    $file = dleFile('hen-gio');
+    app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
+    app(TransitionEntryStatus::class)->handle($post->fresh(), EntryStatus::Scheduled, $user, now()->addDays(2));
+    $file->delete();
+
+    return $post->fresh();
+}
+
+/** «Hẹn giờ đăng» as the field holds it, that many days from now. */
+function dleTime(int $days): string
+{
+    return app(SiteTime::class)->forDisplay(now()->addDays($days))?->format('Y-m-d\TH:i') ?? '';
+}
+
 function dleFocus(mixed $editor): string
 {
     return (string) json_encode($editor->effects['xjs'] ?? [], JSON_UNESCAPED_SLASHES);
@@ -158,7 +179,10 @@ it('still offers a removed file back after the draft saved by itself, and saves 
         $post = dlePost(dleSection());
         $file = dleFile('catalogue');
         app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
-        $editor = dleOpen($user, $post)->call('dropLegalFile', $file->ulid)->call('autosave')->assertHasNoErrors()->assertSee('Hoàn tác');
+        $waits = 'Đã bỏ tệp «catalogue.pdf» (chưa bỏ hẳn cho tới khi lưu).';
+        $stored = 'Đã bỏ tệp «catalogue.pdf». Muốn đưa tệp trở lại, hãy bấm «Hoàn tác».';
+        $editor = dleOpen($user, $post)->call('dropLegalFile', $file->ulid)->assertSee($waits)->assertDontSee($stored)
+            ->call('autosave')->assertHasNoErrors()->assertSee($stored)->assertDontSee($waits);
         expect(dleFiles($post))->toBe([]);
 
         $editor->call('undoLegalFile')->assertSet('legalFiles', [$file->ulid])->assertSet('legalUndo', null)->call('autosave')->assertHasNoErrors();
@@ -166,6 +190,18 @@ it('still offers a removed file back after the draft saved by itself, and saves 
 
         // another choice of the file ends the offer
         dlePick($editor->call('dropLegalFile', $file->ulid)->call('autosave'), dleFile('khac'))->assertSet('legalUndo', null);
+    });
+});
+
+it('ends the offer with a save the member presses, also when the draft had saved the removal by itself', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dlePost(dleSection());
+        $file = dleFile('catalogue');
+        app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
+        dleOpen($user, $post)->call('dropLegalFile', $file->ulid)->call('autosave')->assertSeeHtml('id="entry-legal-undo"')
+            ->call('save')->assertHasNoErrors()->assertSet('legalUndo', null)->assertDontSeeHtml('id="entry-legal-undo"');
+        expect(dleFiles($post))->toBe([]);
     });
 });
 
@@ -198,7 +234,8 @@ it('does not save a live document whose file was taken off', function (): void {
         $file = dleFile('catalogue');
         app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
         app(PublishEntry::class)->handle($post->fresh(), 'vi', $user);
-        dleOpen($user, $post)->set('title', 'Tên khác')->call('dropLegalFile', $file->ulid)->call('save')->assertHasErrors('legalFiles');
+        dleOpen($user, $post)->set('title', 'Tên khác')->call('dropLegalFile', $file->ulid)->call('save')->assertHasErrors('legalFiles')
+            ->assertSee('Đã bỏ tệp «catalogue.pdf» (chưa bỏ hẳn cho tới khi lưu).');   // nothing was stored: the offer stands
         expect(dleFiles($post))->toBe([$file->ulid])->and($post->fresh()->translationFor('vi')?->title)->toBe('Catalogue');
     });
 });
@@ -282,6 +319,53 @@ it('does not schedule a document without a file', function (): void {
         dleOpen(dleUser(), $post)->set('statusTo', 'scheduled')->call('save')
             ->assertHasErrors('legalFiles')->assertSee('Chưa đăng được: tài liệu chưa có tệp.');
         expect($post->fresh()->status)->toBe('draft');
+    });
+});
+
+it('says under the time that a colleague took the file off since, and leaves the draft as it is', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dlePost(dleSection());
+        app(LegalDocumentFiles::class)->attachOne($post, dleFile('catalogue')->ulid, $user);
+        $editor = dleOpen($user, $post);
+        app(LegalDocumentFiles::class)->attachOne($post->fresh(), null, $user);
+
+        $editor->set('statusTo', 'scheduled')->set('scheduleAt', dleTime(3))->call('save')
+            ->assertHasErrors('scheduleAt')->assertHasNoErrors('workflow')->assertSee('Chưa đăng được: tài liệu chưa có tệp.');
+        expect($editor->errors()->first('scheduleAt'))->toBe(__('document_library.ed_no_file'))
+            ->and($post->fresh()->only(['status', 'published_at']))->toBe(['status' => 'draft', 'published_at' => null]);
+    });
+});
+
+it('keeps the time of a scheduled document whose file is gone, and says so', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dleScheduledBare($user);
+        $says = 'Chưa đăng và chưa đổi được giờ đăng vì tài liệu chưa có tệp. Giờ đã hẹn vẫn giữ nguyên, nhưng đến giờ đó tài liệu chỉ lên website khi đã có tệp. Hãy chọn tệp rồi thử lại.';
+
+        $editor = dleOpen($user, $post)->set('scheduleAt', dleTime(5))->call('save')
+            ->assertHasErrors('scheduleAt')->assertHasNoErrors('workflow')->assertSee($says)->assertDontSee('bản nháp vẫn được giữ');
+        expect($editor->errors()->first('scheduleAt'))->toBe($says);
+
+        $editor = dleOpen($user, $post)->call('publish')->assertHasErrors('legalFiles');
+        expect($editor->errors()->first('legalFiles'))->toBe($says)
+            ->and($post->fresh()->status)->toBe('scheduled')
+            ->and($post->fresh()->published_at?->equalTo($post->published_at))->toBeTrue();
+    });
+});
+
+it('names the version that chooses the file of a scheduled document, in another language', function (): void {
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    app(Tenancy::class)->enter(1, function (): void {
+        app(SiteLocale::class)->forget();
+        $user = dleUser();
+        $post = dleScheduledBare($user);
+        $post->translations()->create(['locale' => 'en', 'title' => 'Catalogue EN', 'slug' => 'tl-en', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $source = LangBar::name('vi');
+
+        Livewire::actingAs($user)->test(Editor::class, ['ulid' => $post->ulid, 'locale' => 'en'])->call('publish')->assertHasErrors('legalFiles')
+            ->assertSee("Giờ đã hẹn vẫn giữ nguyên, nhưng đến giờ đó tài liệu chỉ lên website khi đã có tệp. Tệp được chọn ở bản {$source}, ngôn ngữ mặc định của website.");
+        expect($post->fresh()->status)->toBe('scheduled');
     });
 });
 

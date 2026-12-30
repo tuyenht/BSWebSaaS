@@ -78,6 +78,27 @@ final readonly class MediaDeleteRights
     }
 
     /**
+     * Why $n chosen files stay for published documents ($shown: the number as the screen writes it), and what to
+     * do: replace them, for who may («Thay tệp» asks for the upload right too); else whom to ask.
+     */
+    public static function documentsKept(int $n, string $shown): string
+    {
+        return trans_choice(self::replacesUsed() ? 'media.lib.ask_trash_kept_document' : 'media.lib.ask_trash_kept_document_ask', $n, ['n' => $shown]);
+    }
+
+    /** documentsKept() where nothing else was chosen. */
+    public static function documentsOnly(int $n, string $shown): string
+    {
+        return self::replacesUsed() ? trans_choice('media.lib.trash_none_document', $n, ['n' => $shown]) : self::documentsKept($n, $shown);
+    }
+
+    /** Whether this person may put another file in the place of one in use. */
+    private static function replacesUsed(): bool
+    {
+        return self::any() && Gate::allows('media.upload');
+    }
+
+    /**
      * Narrows a query of trashed files to those this person sees in the Trash.
      *
      * @param  Builder<Media>  $query
