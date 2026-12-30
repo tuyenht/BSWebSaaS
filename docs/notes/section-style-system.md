@@ -39,7 +39,7 @@
 | Nhóm | Token | Ghi chú |
 |---|---|---|
 | Màu | `--brand-50..900` (palette generator từ **1 màu brand** — §E7 đã đặc tả) + vai trò `--color-surface / surface-tint / dark / on-dark / text / text-muted / accent` | Chữ trên nền tối/ảnh **tự đổi theo class nền** (CSS đi kèm `sec--bg-dark/image`) — KHÔNG có prop chọn màu chữ |
-| Chữ | `--font-heading` + `--font-body` (nâng từ 1 `--font` hiện tại) + scale modular h1–h4/body/small | Font chọn từ danh sách Việt-subset — KHÔNG upload font tự do |
+| Chữ | `--font-heading` + `--font-body` (nâng từ 1 `--font` hiện tại) + scale modular h1–h4/body/small | Font chọn từ danh sách Việt-subset — KHÔNG upload font tự do. `--font-body` mặc định Inter; `--font-heading` chỉ in khi website chọn cặp `bvp`/`lora` (token `fonts`): họ chữ tiêu đề rồi đến chuỗi chữ thân; `storefront.css` gán nó cho h1–h6, tên website dạng chữ và các tiêu đề không phải thẻ h, không in thì giữ nguyên |
 | Khoảng cách | thang `--space-s/m/l/xl` × hệ số mật độ `--space-unit` (compact 0.85 · normal 1 · airy 1.2), mỗi giá trị làm tròn về bội số 4px (AI quyết thay owner 03/11/2026 theo quy tắc 31/10, owner lật được: giữ mật độ, làm tròn về 4) | 1 cài đặt site đổi "độ thở" mọi section |
 | Bo & bóng | `--radius-soft/round` · `--shadow-soft/medium` · `--rc/rb/rl` | `rc` nút/chip/thẻ nhãn/phân trang · `rb` hộp đến 14px · `rl` hộp lớn hơn; chỉ in khi website chọn Vuông/Bo tròn (`corners`; Bo tròn không in `rl`). CSS đọc `var(--vai, <giá trị Bo nhẹ>)`; nút có chữ dài hay xuống dòng bọc `min(…, 1.75rem)` (không thành hình quả trứng), nút tự xuống dòng dùng `rb` |
 | Gradient | `--gradient-1..3` sinh từ brand (brand→đậm · brand→accent, tạm thời brand→sáng cho tới khi có vai trò `--color-accent` · dark→brand) | |
