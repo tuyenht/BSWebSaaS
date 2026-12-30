@@ -381,6 +381,9 @@ it('closes the box of days on a press outside it, and tells it what to say witho
         ->assertSee('x-on:focusin="away = false"', false)->assertSee('data-close="'.e(__('admin.close')).'"', false)
         ->assertSee('data-both="'.e(__('dash.ch_err_both')).'"', false)->assertSee('data-order="'.e(__('dash.ch_err_order')).'"', false)
         ->assertSee('data-lost="'.e(__('admin.nav_loading.failed_text')).'"', false)->assertSeeHtmlInOrder(['data-lost-icon="', '&lt;svg', 'data-close="']));
+    // the icon stays inside its attribute: the box keeps its own attributes and nothing of it is printed as text
+    dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => expect($page->html())
+        ->toMatch('~data-lost-icon="[^"<>]*&lt;svg[^"<>]*" data-close="~')->not->toContain('Blade::render'));
 });
 
 it('does not claim that counting began with the oldest day still kept', function (): void {
