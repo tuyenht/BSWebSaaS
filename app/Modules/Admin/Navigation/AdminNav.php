@@ -361,8 +361,8 @@ final class AdminNav
         // AND this site must actually run an approval flow. Workflows are off by default, so
         // without the second test every site would carry a menu entry that can only ever be
         // empty — and the owner of a one-person site would be sent to an inbox for work that
-        // cannot exist. Nor on the account page of a member who has to turn the authenticator app on first:
-        // that page tells nothing of the website's work.
+        // cannot exist. Nor on the pages a member gets who has to turn the authenticator app on first:
+        // they tell nothing of the website's work.
         $held = $request->attributes->has(RequireWebsiteAuthenticator::HELD);
         $queue = ! $held && ($can('entries.review') || $can('entries.approve')) ? $this->reviewQueue($user) : null;
         if ($queue !== null) {

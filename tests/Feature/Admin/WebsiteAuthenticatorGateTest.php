@@ -4,6 +4,7 @@ use App\Modules\Admin\Errors\OwnAuthenticatorNeeded;
 use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Livewire\AcceptInvitation;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
 use App\Modules\Admin\Support\OAuthRoundTrip;
@@ -17,6 +18,8 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
@@ -192,6 +195,7 @@ it('answers the value just written to the request that wrote it, and keeps none 
                 expect($switch()->on())->toBeFalse();
             }
             $switch()->set($owner, true);
+            app(AdminAddressLimit::class)->addresses();   // reads the same settings, and hands this one over
             expect($switch()->on())->toBeTrue()->and($switch()->asks(now()->subHour()->getTimestamp()))->toBeFalse();
             if ($fails !== null) {
                 throw $fails;
@@ -231,6 +235,24 @@ it('refuses a member without the app every route of the signed-in admin that is 
 
     $this->actingAs($member)->call('HEAD', 'http://a.test/admin/content')->assertRedirect(WAG_ACCOUNT);
     $this->actingAs($member)->getJson('http://a.test/admin/content')->assertForbidden();
+});
+
+it('tells a refused member nothing of the waiting work on an error page either', function (): void {
+    $member = wagMember();
+    app(Tenancy::class)->enter(1, function (): void {
+        ContentSection::query()->firstOrCreate(['key' => 'posts'], ['label' => 'Tin tức', 'entry_type' => 'post']);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+    });
+    cache()->flush();
+    $inbox = '/admin/content/review"';
+    $unknown = fn (): string => (string) $this->actingAs($member)->get('http://a.test/admin/apple-touch-icon.png')->assertNotFound()->getContent();
+    expect($unknown())->toContain($inbox);
+
+    wagStore();
+    $post = collect(wagRoutes())->first(fn (Route $route): bool => $route->methods() === ['POST'] && ! in_array($route->getName(), RequireWebsiteAuthenticator::OPEN_ROUTES, true));
+    $page = (string) $this->actingAs($member)->post(wagAddress($post))->assertForbidden()->getContent();
+    expect($unknown())->toContain('sidebar-label')->not->toContain($inbox)
+        ->and($page)->toContain('sidebar-label')->not->toContain($inbox);
 });
 
 it('keeps an exact list of what is open, and of what a website’s admin answers outside the gate', function (): void {

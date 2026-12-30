@@ -79,12 +79,9 @@ final class MemberAuthenticatorSwitch
         if (! $this->current->hasId()) {
             return ['on' => false, 'since' => null];
         }
-        if (isset($this->uncommitted[$this->current->id()])) {
-            return self::read($this->site->get(self::GROUP, self::KEY));
-        }
 
         try {
-            $cached = $this->cache->get(self::CACHE_KEY.$this->current->id());
+            $cached = isset($this->uncommitted[$this->current->id()]) ? null : $this->cache->get(self::CACHE_KEY.$this->current->id());
             if (is_array($cached) && is_bool($cached['on'] ?? null) && array_key_exists('since', $cached)) {
                 return ['on' => $cached['on'], 'since' => is_int($cached['since']) ? $cached['since'] : null];
             }
@@ -98,6 +95,7 @@ final class MemberAuthenticatorSwitch
     /**
      * Keeps the answer of the stored $value for a website and returns it. AdminAddressLimit, which reads the
      * same settings group first on every admin request, hands its row over here, so the two cost one query.
+     * A value this request wrote and has not committed is returned and not kept.
      *
      * @param  array<mixed>|null  $value
      * @return array{on: bool, since: int|null}
@@ -105,6 +103,9 @@ final class MemberAuthenticatorSwitch
     public static function keep(Cache $cache, int $siteId, ?array $value): array
     {
         $state = self::read($value);
+        if (isset(app(self::class)->uncommitted[$siteId])) {
+            return $state;
+        }
         try {
             $cache->put(self::CACHE_KEY.$siteId, $state, self::TTL);
         } catch (Throwable $e) {

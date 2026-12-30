@@ -49,7 +49,10 @@ final readonly class RequireWebsiteAuthenticator
         'admin.hint.dismiss',
     ];
 
-    /** Set on a request that is let through without the app: the page's frame then draws nothing that would be refused. */
+    /**
+     * Set on a request of a person without the app, let through or refused: the frame of the page it gets, the account
+     * page or an error page, then draws nothing that would be refused and tells nothing of the website's work.
+     */
     public const string HELD = 'bs.authenticator_needed';
 
     public function __construct(
@@ -66,9 +69,8 @@ final readonly class RequireWebsiteAuthenticator
         if (! $this->holds($request)) {
             return $next($request);
         }
+        $request->attributes->set(self::HELD, true);
         if ($this->open($request)) {
-            $request->attributes->set(self::HELD, true);
-
             return $next($request);
         }
         if (($request->isMethod('GET') || $request->isMethod('HEAD'))
