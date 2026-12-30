@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Navigation;
 
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\ContentBlock;
@@ -360,8 +361,10 @@ final class AdminNav
         // AND this site must actually run an approval flow. Workflows are off by default, so
         // without the second test every site would carry a menu entry that can only ever be
         // empty — and the owner of a one-person site would be sent to an inbox for work that
-        // cannot exist.
-        $queue = ($can('entries.review') || $can('entries.approve')) ? $this->reviewQueue($user) : null;
+        // cannot exist. Nor on the account page of a member who has to turn the authenticator app on first:
+        // that page tells nothing of the website's work.
+        $held = $request->attributes->has(RequireWebsiteAuthenticator::HELD);
+        $queue = ! $held && ($can('entries.review') || $can('entries.approve')) ? $this->reviewQueue($user) : null;
         if ($queue !== null) {
             $items[] = new NavItem(
                 key: 'review-inbox',

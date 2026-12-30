@@ -28,9 +28,10 @@ use Throwable;
  * Asked on every admin request of a member without the app, so the answer is kept in the shared cache
  * per website, as AdminAddressLimit keeps its own (never in the worker). A write drops that copy once
  * committed (AdminServiceProvider); the short TTL is the backstop for a read that raced the write. If
- * the cache is down, or holds something else, the database answers.
+ * the cache is down, or holds something else, the database answers; so it does for the rest of a request
+ * that wrote the switch, until that write is committed, and nothing uncommitted is kept.
  */
-final readonly class MemberAuthenticatorSwitch
+final class MemberAuthenticatorSwitch
 {
     public const string GROUP = AdminAddressLimit::GROUP;
 
@@ -44,11 +45,14 @@ final readonly class MemberAuthenticatorSwitch
 
     private const int TTL = 60;
 
+    /** @var array<int, true> the websites whose switch this request wrote and has not committed */
+    private array $uncommitted = [];
+
     public function __construct(
-        private SettingsRepository $site,
-        private CurrentSite $current,
-        private SupportSession $support,
-        private Cache $cache,
+        private readonly SettingsRepository $site,
+        private readonly CurrentSite $current,
+        private readonly SupportSession $support,
+        private readonly Cache $cache,
     ) {}
 
     /** The current website's switch; off where there is no website. */
@@ -75,6 +79,9 @@ final readonly class MemberAuthenticatorSwitch
         if (! $this->current->hasId()) {
             return ['on' => false, 'since' => null];
         }
+        if (isset($this->uncommitted[$this->current->id()])) {
+            return self::read($this->site->get(self::GROUP, self::KEY));
+        }
 
         try {
             $cached = $this->cache->get(self::CACHE_KEY.$this->current->id());
@@ -97,8 +104,7 @@ final readonly class MemberAuthenticatorSwitch
      */
     public static function keep(Cache $cache, int $siteId, ?array $value): array
     {
-        $on = self::enabledIn($value);
-        $state = ['on' => $on, 'since' => $on ? self::sinceIn($value) : null];
+        $state = self::read($value);
         try {
             $cache->put(self::CACHE_KEY.$siteId, $state, self::TTL);
         } catch (Throwable $e) {
@@ -155,14 +161,28 @@ final readonly class MemberAuthenticatorSwitch
             return;
         }
 
-        $key = self::CACHE_KEY.$setting->site_id;
-        DB::afterCommit(static function () use ($key): void {
+        $siteId = $setting->site_id;
+        $switch = app(self::class);
+        $switch->uncommitted[$siteId] = true;
+        DB::afterCommit(static function () use ($switch, $siteId): void {
+            unset($switch->uncommitted[$siteId]);
             try {
-                app(Cache::class)->forget($key);
+                $switch->cache->forget(self::CACHE_KEY.$siteId);
             } catch (Throwable $e) {
                 report($e);
             }
         });
+    }
+
+    /**
+     * @param  array<mixed>|null  $value
+     * @return array{on: bool, since: int|null}
+     */
+    private static function read(?array $value): array
+    {
+        $on = self::enabledIn($value);
+
+        return ['on' => $on, 'since' => $on ? self::sinceIn($value) : null];
     }
 
     /** @param  array<mixed>|null  $value */

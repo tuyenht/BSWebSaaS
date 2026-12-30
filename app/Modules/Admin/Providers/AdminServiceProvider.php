@@ -236,6 +236,7 @@ final class AdminServiceProvider extends ServiceProvider
 
         // Per request (Octane-safe): where the website's admin may be opened from, read once.
         $this->app->scoped(AdminAddressLimit::class);
+        $this->app->scoped(MemberAuthenticatorSwitch::class);
         // Mcp asks the same rule for the applications connected to a website, through Shared.
         $this->app->bind(AdminAddressRule::class, RestrictAdminAddress::class);
         $this->app->bind(SupportStaffRule::class, SupportAccess::class);

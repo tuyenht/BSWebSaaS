@@ -180,6 +180,36 @@ it('lets only the owner or a super admin of the platform turn it, on record once
     ]);
 });
 
+it('answers the value just written to the request that wrote it, and keeps none that was not saved', function (bool $keptBefore): void {
+    $owner = wagMember(app: true);
+    $switch = fn (): MemberAuthenticatorSwitch => app(MemberAuthenticatorSwitch::class);
+    $on = fn (): bool => app(Tenancy::class)->enter(1, fn (): bool => $switch()->on());
+    $write = function (?Throwable $fails = null) use ($owner, $switch, $keptBefore): void {
+        app()->forgetScopedInstances();
+        cache()->flush();
+        app(Tenancy::class)->enter(1, function () use ($owner, $switch, $keptBefore, $fails): void {
+            if ($keptBefore) {
+                expect($switch()->on())->toBeFalse();
+            }
+            $switch()->set($owner, true);
+            expect($switch()->on())->toBeTrue()->and($switch()->asks(now()->subHour()->getTimestamp()))->toBeFalse();
+            if ($fails !== null) {
+                throw $fails;
+            }
+        });
+    };
+
+    expect(fn () => $write(new RuntimeException('not saved')))->toThrow(RuntimeException::class, 'not saved');
+    expect($on())->toBeFalse();
+    app()->forgetScopedInstances();   // the next request
+    expect($on())->toBeFalse();
+
+    $write();
+    expect($on())->toBeTrue();
+    app()->forgetScopedInstances();
+    expect($on())->toBeTrue();
+})->with(['an answer was kept before' => [true], 'none was' => [false]]);
+
 // ── the gate ──────────────────────────────────────────────────────────────────────────
 
 it('refuses a member without the app every route of the signed-in admin that is not the account page or its own', function (): void {
