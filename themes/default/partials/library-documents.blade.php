@@ -34,10 +34,17 @@
         </nav>
 @endif
 @if ($sfLib['rows'] === [])
+{{-- a search looks at a bounded number of posts for one page: an empty page is not yet the answer for all of them --}}
+@php($sfNone = match (true) {
+    $sfLib['none'] => ['empty_title', 'empty_text'],
+    ! empty($pagination['nextUrl']) => ['none_here', 'none_here_hint'],
+    $sfLib['first'] !== null => ['none_older', 'none_hint'],
+    default => ['none_for', 'none_hint'],
+})
         <div class="sf-legal__empty">
             @include('theme::partials.sf-icon', ['name' => $sfLib['none'] ? 'folder-open' : 'search', 'size' => 32, 'stroke' => 1.6])
-            <h2 class="sf-legal__empty-t">{{ $sfLib['none'] ? __('storefront.library.empty_title') : __('storefront.library.none_for', ['q' => $sfLib['text']]) }}</h2>
-            <p>{{ __($sfLib['none'] ? 'storefront.library.empty_text' : 'storefront.library.none_hint') }}</p>
+            <h2 class="sf-legal__empty-t">{{ __('storefront.library.'.$sfNone[0], ['q' => $sfLib['text']]) }}</h2>
+            <p>{{ __('storefront.library.'.$sfNone[1]) }}</p>
         </div>
 @else
         <ul class="sf-legal__annex-l">

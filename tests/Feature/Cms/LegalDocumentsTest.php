@@ -709,8 +709,8 @@ it('writes a document\'s whole ordered file list: add, reorder, remove, and noth
 
         ldAttach($post, [$main, $annex], $editor);
         expect(app(LegalDocumentFiles::class)->of([$post->id])[$post->id])->toBe([
-            ['ulid' => $main->ulid, 'name' => 'chinh.pdf', 'mime' => 'application/pdf', 'size' => 1024, 'key' => $main->storage_key, 'hash' => $main->hash, 'attached' => ldAttachedAt($main), 'width' => $main->width, 'height' => $main->height, 'alt' => []],
-            ['ulid' => $annex->ulid, 'name' => 'phu-luc.pdf', 'mime' => 'image/png', 'size' => 1024, 'key' => $annex->storage_key, 'hash' => $annex->hash, 'attached' => ldAttachedAt($annex), 'width' => $annex->width, 'height' => $annex->height, 'alt' => []],
+            ['ulid' => $main->ulid, 'name' => 'chinh.pdf', 'mime' => 'application/pdf', 'size' => 1024, 'key' => $main->storage_key, 'hash' => $main->hash, 'changed' => ldAttachedAt($main), 'width' => $main->width, 'height' => $main->height, 'alt' => []],
+            ['ulid' => $annex->ulid, 'name' => 'phu-luc.pdf', 'mime' => 'image/png', 'size' => 1024, 'key' => $annex->storage_key, 'hash' => $annex->hash, 'changed' => ldAttachedAt($annex), 'width' => $annex->width, 'height' => $annex->height, 'alt' => []],
         ])->and(Mediable::query()->where('collection', LegalDocumentFiles::COLLECTION)->pluck('site_id')->all())->toBe([1, 1]);
 
         ldAttach($post, [$annex, $scan, $main], $editor);   // the annex made the main file, one added

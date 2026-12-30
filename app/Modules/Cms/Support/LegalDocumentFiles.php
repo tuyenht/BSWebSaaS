@@ -13,6 +13,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
+use App\Modules\Media\Support\MediaKey;
 use App\Modules\Shared\Support\Cast;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -155,10 +156,11 @@ final readonly class LegalDocumentFiles
     /**
      * The files of each of these posts, the main one first, in one query whatever their number. A post
      * without files has no key. The ids are the caller's own (a page of documents); no file carries one.
-     * `hash`: the fingerprint of the file's content; `attached`: when it was put on the post (Unix time).
+     * `hash`: the fingerprint of the file's content; `changed`: when it was put on the post,
+     * or its content was last replaced in the media library, whichever is later (Unix time).
      *
      * @param  list<int>  $entryIds
-     * @return array<int, list<array{ulid: string, name: string, mime: string, size: int, key: string, hash: string, attached: int, width: int|null, height: int|null, alt: array<string, string>}>>
+     * @return array<int, list<array{ulid: string, name: string, mime: string, size: int, key: string, hash: string, changed: int, width: int|null, height: int|null, alt: array<string, string>}>>
      */
     public function of(array $entryIds): array
     {
@@ -175,7 +177,7 @@ final readonly class LegalDocumentFiles
             ->orderBy('mediables.mediable_id')
             ->orderBy('mediables.sort_order')
             ->orderBy('mediables.id')
-            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'media.hash', 'media.width', 'media.height', 'media.alt', 'mediables.mediable_id', DB::raw('extract(epoch from mediables.created_at)::bigint as attached')]);
+            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'media.hash', 'media.width', 'media.height', 'media.alt', 'mediables.mediable_id', DB::raw("greatest(extract(epoch from mediables.created_at), case when jsonb_typeof(media.meta #> '{".MediaKey::PREVIOUS_KEYS.",-1,at}') = 'number' then (media.meta #>> '{".MediaKey::PREVIOUS_KEYS.",-1,at}')::numeric end)::bigint as changed")]);
 
         $files = [];
         foreach ($rows as $media) {
@@ -186,7 +188,7 @@ final readonly class LegalDocumentFiles
                 'size' => $media->size,
                 'key' => $media->storage_key,
                 'hash' => $media->hash,
-                'attached' => Cast::int($media->getAttribute('attached') ?? 0),
+                'changed' => Cast::int($media->getAttribute('changed') ?? 0),
                 'width' => $media->width,
                 'height' => $media->height,
                 'alt' => array_filter($media->alt ?? [], is_string(...)),

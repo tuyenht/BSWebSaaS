@@ -8,6 +8,7 @@ use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
+use App\Modules\Media\Support\MediaKey;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\Library\LibraryReader;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -225,7 +226,7 @@ it('lists the documents of the section and of a group, each with its file, and t
 it('says that there is no document yet, and keeps the empty list out of search', function (): void {
     dlpSite();
 
-    dlpGet('/tai-lieu')->assertOk()->assertSee('Chưa có tài liệu')->assertSee('Tài liệu sẽ hiện ở đây khi công ty đăng lên.')
+    dlpGet('/tai-lieu')->assertOk()->assertSee('Chưa có tài liệu')->assertSee('Tài liệu sẽ hiện ở đây khi được đăng.')
         ->assertDontSee('name="q"', false)->assertSee('noindex,follow', false);
 });
 
@@ -277,9 +278,11 @@ it('looks for words in a bounded number of the newest posts at a time, and goes 
     $next = fn (string $ulid): string => 'rel="next" href="http://mau.platform.test/tai-lieu?q=ban+ve&amp;sau='.$ulid.'"';
 
     dlpGet('/tai-lieu?q=ban+ve')->assertOk()->assertSee('Bản vẽ mới')->assertDontSee('Bản vẽ cũ')->assertSee($next($second), false);
-    dlpGet('/tai-lieu?q=ban+ve&sau='.$second)->assertOk()->assertSee('Không thấy «ban ve»')->assertSee('Trang sau')->assertSee($next($fourth), false);
+    dlpGet('/tai-lieu?q=ban+ve&sau='.$second)->assertOk()->assertSee('Chưa thấy «ban ve» ở trang này')->assertSee('Bấm «Trang sau» để tìm tiếp trong các tài liệu cũ hơn.')->assertDontSee('Thử từ khác')->assertSee($next($fourth), false);
     dlpGet('/tai-lieu?q=ban+ve&sau='.$fourth)->assertOk()->assertSee('Bản vẽ cũ')->assertDontSee('Bản vẽ mới')->assertDontSee('rel="next"', false);
     dlpGet('/tai-lieu?q=ban+ve&sau='.strtoupper((string) Str::ulid()))->assertNotFound();
+    // the words of the first page's only match, looked for among what is left after the first two
+    dlpGet('/tai-lieu?q=moi&sau='.$fourth)->assertOk()->assertSee('Không thấy «moi» ở các tài liệu cũ hơn')->assertSee('Thử từ khác')->assertDontSee('rel="next"', false);
     // the plain list is always whole
     dlpGet('/tai-lieu')->assertOk()->assertSeeInOrder(['Bản vẽ mới', 'Bảng giá', 'Chứng nhận', 'Bản vẽ cũ', 'Bảng màu'])->assertDontSee('rel="next"', false);
 });
@@ -431,6 +434,20 @@ it('says the day the file was put on when that is later than the words', functio
 
     dlpGet('/tai-lieu')->assertSee('<time datetime="2026-11-20">', false);
     dlpGet('/catalogue/bang-gia')->assertSee('<time datetime="2026-11-20">', false);
+});
+
+it('says the day the file was replaced in the media library, and not that of another change of its row', function (): void {
+    app(Tenancy::class)->enter(dlpSite(), function (): void {
+        $file = Media::query()->where('ulid', dlpFile(dlpDocument('Bảng giá', 'bang-gia')))->sole();
+        $file->update(['alt' => ['vi' => 'Bìa bảng giá']]);
+        $renamed = Media::query()->where('ulid', dlpFile(dlpDocument('Bảng màu', 'bang-mau', day: '2026-10-02')))->sole();
+        $renamed->update(['original_filename' => 'mau-moi.pdf']);
+        $at = static fn (string $day): int => (int) CarbonImmutable::parse($day.' 08:00:00', 'UTC')->getTimestamp();
+        $file->update(['meta' => [MediaKey::PREVIOUS_KEYS => [['key' => 'cu-1', 'at' => $at('2026-11-02')], ['key' => 'cu-2', 'at' => $at('2026-11-24')]]]]);
+    });
+
+    dlpGet('/tai-lieu')->assertSee('<time datetime="2026-11-24">', false)->assertSee('<time datetime="2026-10-02">', false);
+    dlpGet('/catalogue/bang-gia')->assertSee('<time datetime="2026-11-24">', false);
 });
 
 it('reads a list of twelve documents with the queries of a list of two', function (): void {

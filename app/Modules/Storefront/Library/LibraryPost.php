@@ -30,7 +30,7 @@ final readonly class LibraryPost
             return null;
         }
         $files = $this->files->of($entry->id, $path, $locale, $translation->title, $preview);
-        $attached = $files['file']['attached'] ?? 0;
+        $changed = $files['file']['changed'] ?? 0;
 
         return [
             'heading' => $translation->title,
@@ -41,7 +41,7 @@ final readonly class LibraryPost
                 // one file a document: another left on the post is none of its page
                 'filesLd' => array_slice($files['filesLd'], 0, 1),
                 'same' => $this->reader->sameGroup($locale, $category->id, $entry->id, self::SAME_GROUP),
-                ...$this->reader->updated($entry, $translation, is_int($attached) ? $attached : 0, $locale),
+                ...$this->reader->updated($entry, $translation, is_int($changed) ? $changed : 0, $locale),
             ],
         ];
     }

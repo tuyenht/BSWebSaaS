@@ -118,14 +118,14 @@ final readonly class LibraryReader
     }
 
     /**
-     * The day a document last changed: its words, or the file put on it.
+     * The day a document last changed: its words, or its file (put on it, or replaced).
      *
      * @return array{updated: string, updatedAt: string}
      */
-    public function updated(Entry $entry, EntryTranslation $words, int $attached, string $locale): array
+    public function updated(Entry $entry, EntryTranslation $words, int $file, string $locale): array
     {
         $changed = $words->contentDate($entry->published_at)?->getTimestamp() ?? 0;
-        $last = max($changed, $attached);
+        $last = max($changed, $file);
         $day = $last > 0 ? $this->time->forDisplay(CarbonImmutable::createFromTimestampUTC($last)) : null;
 
         return ['updated' => $day === null ? '' : SiteTime::formatDay($day, $this->time->dateFormat(), $locale), 'updatedAt' => $day?->format('Y-m-d') ?? ''];
@@ -213,7 +213,7 @@ final readonly class LibraryReader
                 'url' => $path === null ? null : $this->paths->publicUrl($path, $locale),
                 'pdf' => $file === null || $file['mime'] === 'application/pdf',
                 'about' => $file === null ? '' : Media::typeAndSize($file['mime'], $file['size']),
-                ...$this->updated($entry, $words, $file['attached'] ?? 0, $locale),
+                ...$this->updated($entry, $words, $file['changed'] ?? 0, $locale),
                 'download' => $file === null || $path === null ? null : $this->paths->documentFileUrl($file['ulid'], $path, $locale).'?'.Address::MODE.'='.Address::DOWNLOAD,
             ];
         }
