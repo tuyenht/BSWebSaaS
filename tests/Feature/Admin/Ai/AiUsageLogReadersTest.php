@@ -242,7 +242,8 @@ it('takes the readers back and gives them again', function (): void {
     aulMigrate(AUL_FUNCTIONS, 'down');
     try {
         expect((int) DB::connection('pgsql_admin')->scalar("select count(*) from pg_proc where proname like 'ai\\_usage\\_log\\_%'"))->toBe(0)
-            ->and((int) DB::connection('pgsql_admin')->scalar("select count(*) from pg_policy where polrelid = 'public.ai_usage_events'::regclass"))->toBe(1);
+            ->and(DB::connection('pgsql_admin')->table('pg_policies')->where('tablename', 'ai_usage_events')->orderBy('policyname')->pluck('policyname')->all())
+            ->toBe(['ai_usage_events_platform_write', 'ai_usage_events_site_isolation']);
     } finally {
         aulMigrate(AUL_FUNCTIONS, 'up');
     }

@@ -1,0 +1,234 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Livewire\Platform\Pricing\Index;
+use App\Modules\Admin\Support\Ai\Console\AiCallFilter;
+use App\Modules\Admin\Support\Ai\Console\AiCallLog;
+use App\Modules\Admin\Support\Pricing\PlanTextsAiRun;
+use App\Modules\Billing\Actions\SaveItem;
+use App\Modules\Billing\Actions\SaveItemText;
+use App\Modules\Billing\Actions\SavePlanComposition;
+use App\Modules\Billing\Exceptions\CatalogChangeRejected;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\AiUsageMeter;
+use App\Modules\Shared\Ai\TranslationContext;
+use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Tenancy\Actions\SavePlan;
+use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
+
+/*
+ * «Tên theo ngôn ngữ» on «Giá & bán hàng»: the AI fills the empty cells only, as «AI dịch · chờ duyệt»; a
+ * person approves them. The call is the platform's own: metered, charged to no customer.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    resetAiLedger();
+    DB::connection('pgsql_admin')->table('tenants')->update(['plan_id' => null]);
+    deleteAllPlans();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    app()->setLocale('vi');
+    Cache::flush();
+    config(['ai.providers.anthropic.key' => 'test-key']);
+});
+
+afterEach(function (): void {
+    deleteAllPlans();
+    resetAiLedger();
+});
+
+function pnaStaff(string $role = 'billing'): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh();
+}
+
+/** A plan the page can save (made of one website base, with a price) with a whole source text; its item code. */
+function pnaPlan(User $staff, string $name = 'Cơ bản'): string
+{
+    $admin = DB::connection('pgsql_admin');
+    $inForce = fn (string $table, string $code, array $row): bool => $admin->table($table)
+        ->insert($row + ['item_id' => DB::table('billing_items')->where('code', $code)->value('id'), 'effective_from' => now()->subHour()]);
+    if (! DB::table('billing_items')->where('code', 'feature.pna')->exists()) {
+        app(SaveItem::class)->create($staff, ['code' => 'feature.pna', 'kind' => 'feature', 'text' => ['name' => 'Trang tin tức']]);
+        $admin->table('billing_items')->where('code', 'feature.pna')->update(['composition_role' => 'base']);
+        $inForce('billing_item_costs', 'feature.pna', ['cost_vnd' => 20000]);
+        $inForce('billing_item_prices', 'feature.pna', ['price_vnd' => 50000]);
+        app(SaveItem::class)->update($staff, 'feature.pna', ['is_sold' => true]);
+    }
+    $code = 'plan.'.app(SavePlan::class)->handle(null, $name, false)->key;
+    app(SavePlanComposition::class)->handle($staff, $code, ['feature.pna' => 1]);
+    $inForce('billing_item_prices', $code, ['price_vnd' => 39000, 'yearly_months' => 10]);
+    app(SaveItemText::class)->handle($staff, $code, 'vi', ['name' => $name, 'fit' => 'Cửa hàng nhỏ', 'benefits' => ['Một', 'Hai', 'Ba']]);
+
+    return $code;
+}
+
+/** @param  Closure(string, string): ?string  $answer  text, language → its translation */
+function pnaFake(Closure $answer): object
+{
+    $fake = new class($answer) implements TextTranslator
+    {
+        /** @var list<string> the languages asked for */
+        public array $asked = [];
+
+        public function __construct(private Closure $answer) {}
+
+        public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null, ?AiUsageMeter $meter = null): array
+        {
+            $this->asked[] = $to;
+            $meter?->add(1000, 500);
+
+            return array_map(fn (string $text): ?string => ($this->answer)($text, $to), $texts);
+        }
+    };
+    app()->instance(TextTranslator::class, $fake);
+
+    return $fake;
+}
+
+/** @return array<string, mixed>|null */
+function pnaStored(string $code, string $locale): ?array
+{
+    $row = DB::table('billing_item_translations as t')->join('billing_items as i', 'i.id', '=', 't.item_id')
+        ->where('i.code', $code)->where('t.locale', $locale)->first(['t.name', 't.fit', 't.status', 't.approved_by']);
+
+    return $row === null ? null : (array) $row;
+}
+
+function pnaCalls(): int
+{
+    return DB::connection('pgsql_admin')->table('ai_usage_events')->count();
+}
+
+it('fills the open cell, stores it unapproved with «Lưu», and goes live only once a person approves', function (): void {
+    $staff = pnaStaff();
+    $code = pnaPlan($staff);
+    pnaFake(fn (string $text, string $to): string => "{$to} {$text}");
+    $key = Index::k($code);
+
+    $page = Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')->call('pickCell', $code, 'en')
+        ->assertSee(__('admin.pricing_tr_ai_one'))
+        ->call('translateCell')
+        ->assertSet("tr.en.{$key}.name", 'en Cơ bản')->assertSet("tr.en.{$key}.ben", "en Một\nen Hai\nen Ba")
+        ->assertSee(__('admin.pricing_tr_ai'))->assertDontSee(__('admin.pricing_tr_ai_one'));
+    expect(pnaStored($code, 'en'))->toBeNull();
+
+    $page->call('save')->assertSet('toast', __('admin.pricing_toast_saved'));
+    expect(pnaStored($code, 'en'))->toBe(['name' => 'en Cơ bản', 'fit' => 'en Cửa hàng nhỏ', 'status' => 'ai_draft', 'approved_by' => null]);
+
+    $page->call('approveCell')->call('save');
+    expect(pnaStored($code, 'en'))->toMatchArray(['status' => 'approved', 'approved_by' => $staff->id])
+        ->and(pnaCalls())->toBe(1);
+});
+
+it('fills every empty cell, a language per call, and leaves what a person wrote or typed', function (): void {
+    $staff = pnaStaff();
+    [$one, $two] = [pnaPlan($staff), pnaPlan($staff, 'Nâng cao')];
+    app(SaveItemText::class)->handle($staff, $one, 'en', ['name' => 'Basic', 'benefits' => ['One', 'Two', 'Three']]);
+    $fake = pnaFake(fn (string $text, string $to): string => "{$to} {$text}");
+
+    $page = Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')
+        ->assertSee(__('admin.pricing_tr_ai_all', ['n' => 5]))
+        ->set('tr.ja.'.Index::k($one).'.name', 'ベーシック')
+        ->call('translateMissing')->call('translateNext')->call('translateNext')
+        ->assertSet('toast', __('admin.pricing_tr_ai_done', ['n' => 4]))
+        ->assertSet('tr.en.'.Index::k($one).'.name', 'Basic')
+        ->assertSet('tr.ja.'.Index::k($one).'.name', 'ベーシック')
+        ->assertSet('tr.ja.'.Index::k($two).'.name', 'ja Nâng cao')
+        ->assertSee(__('admin.pricing_tr_ai_none'));
+    expect($fake->asked)->toBe(['en', 'ja', 'zh'])->and(pnaCalls())->toBe(3);
+
+    // nothing is left to ask for: pressing again calls and costs nothing
+    $page->call('translateMissing')->call('translateNext')->call('translateCell');
+    expect(pnaCalls())->toBe(3)->and(pnaStored($one, 'en'))->toMatchArray(['name' => 'Basic', 'status' => 'approved']);
+});
+
+it('never lets an AI draft take the place of a stored text', function (): void {
+    $staff = pnaStaff();
+    $code = pnaPlan($staff);
+    pnaFake(fn (string $text): string => "AI {$text}");
+    $page = Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')->call('pickCell', $code, 'en')->call('translateCell');
+
+    app(SaveItemText::class)->handle($staff, $code, 'en', ['name' => 'By a person', 'benefits' => ['One', 'Two', 'Three']]);
+    $page->call('save')->assertSet('toast', __('admin.pricing_err_conflict', ['list' => 'Cơ bản']));
+
+    expect(pnaStored($code, 'en'))->toMatchArray(['name' => 'By a person', 'status' => 'approved'])
+        ->and(fn () => app(SaveItemText::class)->draft($staff, $code, 'en', ['name' => 'AI', 'fit' => '', 'benefits' => []]))
+        ->toThrow(CatalogChangeRejected::class);
+});
+
+it('changes no name when the AI fails, answers in part or answers with markup, and still records the cost', function (Closure $answer): void {
+    $staff = pnaStaff();
+    $code = pnaPlan($staff);
+    pnaFake($answer);
+
+    Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')->call('pickCell', $code, 'en')->call('translateCell')
+        ->assertSet('tr.en.'.Index::k($code).'.name', '')
+        ->assertSet('toast', __('entries.ai.err_failed'))
+        ->call('save');
+
+    $event = DB::connection('pgsql_admin')->table('ai_usage_events')->sole(['site_id', 'status', 'cost_micro_usd', 'input_tokens', 'user_id']);
+    expect(pnaStored($code, 'en'))->toBeNull()
+        ->and((array) $event)->toBe(['site_id' => null, 'status' => 'failed', 'cost_micro_usd' => AiGateway::costMicroUsd(AiTask::Translate, 1000, 500), 'input_tokens' => 1000, 'user_id' => $staff->id])
+        ->and($event->cost_micro_usd)->toBeGreaterThan(0);
+})->with([
+    'an error' => [fn () => fn (string $text): string => throw new RuntimeException('down')],
+    'a line missing' => [fn () => fn (string $text): ?string => $text === 'Hai' ? null : $text],
+    'markup' => [fn () => fn (string $text): string => "<b>{$text}</b>"],
+]);
+
+it('keeps the buttons off without the provider\'s key, and makes no call', function (): void {
+    $staff = pnaStaff();
+    $code = pnaPlan($staff);
+    $fake = pnaFake(fn (string $text): string => $text);
+    config(['ai.providers.anthropic.key' => null]);
+
+    $html = Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')->call('pickCell', $code, 'en')->html();
+    preg_match_all('/<button[^>]*wire:click="translate(?:Missing|Cell)"[^>]*>/s', $html, $buttons);
+    expect($buttons[0])->toHaveCount(2)->each->toMatch('/\sdisabled(?:[\s=>])/');
+
+    Livewire::actingAs($staff)->test(Index::class)->call('pickCell', $code, 'en')->call('translateCell')->call('translateMissing');
+    expect($fake->asked)->toBe([])->and(pnaCalls())->toBe(0);
+});
+
+it('asks the AI for billing staff only', function (): void {
+    $code = pnaPlan(pnaStaff());
+    $fake = pnaFake(fn (string $text): string => $text);
+    $support = pnaStaff('support');
+
+    expect(fn () => app(PlanTextsAiRun::class)->run($support, ['p' => ['name' => 'Cơ bản', 'fit' => '', 'benefits' => []]], 'en'))->toThrow(AuthorizationException::class)
+        ->and(fn () => app(SaveItemText::class)->draft($support, $code, 'en', ['name' => 'AI', 'fit' => '', 'benefits' => []]))->toThrow(AuthorizationException::class);
+    foreach (['translateCell', 'translateMissing', 'translateNext'] as $method) {
+        Livewire::actingAs($support)->test(Index::class)->call($method)->assertForbidden();
+    }
+    expect($fake->asked)->toBe([])->and(pnaCalls())->toBe(0);
+});
+
+it('lists the call in the platform\'s AI log with its cost', function (): void {
+    $staff = pnaStaff();
+    $code = pnaPlan($staff);
+    pnaFake(fn (string $text): string => $text);
+    Livewire::actingAs($staff)->test(Index::class)->call('pickCell', $code, 'en')->call('translateCell');
+
+    $calls = app(AiCallLog::class)->chunk($staff, AiCallFilter::from('', ''), CarbonImmutable::now()->subHour(), CarbonImmutable::now()->addMinute(), null, 10);
+    expect($calls)->toHaveCount(1)
+        ->and($calls[0]->site)->toBe('—')
+        ->and($calls[0]->units)->toBe(0)
+        ->and($calls[0]->cost)->toBe(AiGateway::costMicroUsd(AiTask::Translate, 1000, 500));
+});
