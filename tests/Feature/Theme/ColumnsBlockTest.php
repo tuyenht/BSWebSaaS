@@ -82,7 +82,7 @@ it('draws each kind of part', function (): void {
         ['kind' => 'heading', 'text' => 'Mặc định'],
         ['kind' => 'text', 'text' => "**Đậm** thường\nDòng hai"],
         ['kind' => 'button', 'label' => 'Gọi', 'url_do' => ['k' => 'tel', 'phone' => '0915668383']],
-        ['kind' => 'button', 'label' => 'Xem', 'url' => 'https://example.test/x', 'style' => 'outline'],
+        ['kind' => 'button', 'label' => 'Xem', 'url_do' => ['k' => 'url', 'url' => 'https://example.test/x'], 'style' => 'outline'],
         ['kind' => 'image', 'col' => '2', 'image' => 'https://files.test/a.webp'],
         ['kind' => 'icon_box', 'col' => '2', 'icon' => 'shield', 'title' => 'Bảo hành', 'text' => 'Một năm'],
         ['kind' => 'divider', 'col' => '2'],
@@ -214,7 +214,7 @@ describe('on a page', function (): void {
 
                 return $media->id;
             };
-            $ulid = StorefrontCards::page('/lien-he', 'Liên hệ', [])->ulid;
+            $ulid = StorefrontCards::page('/bao-gia', 'Báo giá', [])->ulid;
             $block = fn (array $ids): array => ['type' => 'columns', 'props' => ['items' => [
                 ...array_map(static fn (int $id): array => ['kind' => 'image', 'image' => $id], $ids),
                 ['kind' => 'button', 'col' => '2', 'label' => 'Xem', 'url_do' => ['k' => 'page', 'page' => $ulid]],
@@ -224,6 +224,7 @@ describe('on a page', function (): void {
 
             app()->setLocale('vi');
             $html = '';
+            app(BlockRenderer::class)->render(['blocks' => $one]); // what the first page of a process reads once
             $few = countQueries(function () use ($one): void {
                 app(BlockRenderer::class)->render(['blocks' => $one]);
             });
@@ -233,7 +234,7 @@ describe('on a page', function (): void {
 
             expect($all)->toBe($few)
                 ->and(substr_count($html, 'class="sf-cols__image"'))->toBe(7)
-                ->and($html)->toContain('alt="Ảnh nhieu-1"', 'srcset=', 'href="/lien-he">Xem</a>');
+                ->and($html)->toContain('alt="Ảnh nhieu-1"', 'srcset=', 'href="/bao-gia">Xem</a>');
         });
     });
 });
