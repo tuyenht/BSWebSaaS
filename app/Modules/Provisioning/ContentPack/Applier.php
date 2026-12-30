@@ -96,9 +96,11 @@ final class Applier
     ) {}
 
     /**
-     * A load that writes a category, a section or a post may turn posts into documents of the library: their posts
-     * and files are locked here, together with the files the plan names. Called with the dry run's plan, before the
-     * plan is read again: that read locks every category, and a save holds its post first, then its categories.
+     * A load that writes a category, a section or a post may turn posts into documents of the library: the published
+     * posts with a stored document and their files are locked here, and with them (when there is such a post) the
+     * files the plan names. Called with the dry run's plan, before the plan is read again: that read locks every
+     * category, and a save holds its post first, then its categories. Called once more after that read, for a post
+     * whose publishing was under way the first time: the read waited for it, so it is on the website now.
      */
     public function hold(Plan $plan, Planner $planner): void
     {

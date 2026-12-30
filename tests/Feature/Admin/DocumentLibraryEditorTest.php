@@ -397,20 +397,23 @@ it('names the version that chooses the file of a scheduled document, in another 
     });
 });
 
-it('leaves the answer to the plan when it no longer gives the library, before a missing file is told', function (): void {
+it('leaves the answer to the plan when a scheduled post is filed under a library it does not give, before a missing file is told', function (): void {
     deleteAllPlans();
     $plan = (int) DB::connection('pgsql_admin')->table('plans')->insertGetId(['key' => 'dle-khong-tai-lieu', 'name' => 'Gói', 'is_active' => true, 'is_free' => false, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'sections.services', 'value' => 'true']);
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
+    config(['tenancy.writes_by_plan' => true]);
     app(Tenancy::class)->enter(1, function (): void {
-        config(['tenancy.writes_by_plan' => false]);
         $user = dleUser();
-        $post = dleScheduledBare($user);
-        $editor = dleOpen($user, $post)->set('scheduleAt', dleTime(5));
-        config(['tenancy.writes_by_plan' => true]);
+        $library = dleSection();
+        $post = dlePost(dleSection('services'));
+        app(TransitionEntryStatus::class)->handle($post->fresh(), EntryStatus::Scheduled, $user, now()->addDays(2));
+        $at = $post->fresh()->published_at;
 
-        $editor->call('save')->assertDontSee('tài liệu chưa có tệp nên chưa đổi được giờ đăng')
+        dleOpen($user, $post->fresh())->set('categoryId', $library->id)->set('scheduleAt', dleTime(5))->call('save')
+            ->assertDontSee('tài liệu chưa có tệp nên chưa đổi được giờ đăng')
             ->assertSee(__('entries.err_plan_section_read_only', ['section' => 'Mục '.DocumentLibrary::KEY]));
-        expect($post->fresh()->published_at?->equalTo($post->published_at))->toBeTrue();
+        expect($post->fresh()->published_at?->equalTo($at))->toBeTrue();
     });
 })->after(fn () => deleteAllPlans());
 
@@ -420,8 +423,10 @@ it('saves the words of a scheduled document that has no time stored', function (
         $post = dleScheduledBare($user);
         Entry::query()->whereKey($post->id)->update(['published_at' => null]);
 
-        dleOpen($user, $post->fresh())->set('title', 'Tên mới')->call('save');
-        expect($post->translations()->value('title'))->toBe('Tên mới');
+        $editor = dleOpen($user, $post->fresh())->set('title', 'Tên mới')->call('save')->assertHasErrors('scheduleAt');
+        expect($editor->errors()->first('scheduleAt'))->toBe(__('document_library.no_file'))
+            ->and($post->translations()->value('title'))->toBe('Tên mới')
+            ->and($post->fresh()->published_at)->toBeNull();
     });
 });
 

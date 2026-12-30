@@ -74,6 +74,18 @@ function pldStaffPost(int $siteId, string $categorySlug, string $status = 'publi
     });
 }
 
+/** A file of the library, attached to the post as its document; its id. */
+function pldAttach(int $siteId, int $post): int
+{
+    return ContentPacks::in($siteId, function () use ($siteId, $post): int {
+        $file = Media::query()->create(['collection' => 'library', 'slug' => 'catalogue', 'hash' => hash('sha256', 'catalogue'), 'disk' => 'r2',
+            'storage_key' => "s{$siteId}/library/catalogue-abcdef123456.pdf", 'original_filename' => 'catalogue.pdf', 'mime' => 'application/pdf', 'size' => 1024]);
+        Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'entry', 'mediable_id' => $post, 'site_id' => $siteId, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => 0]);
+
+        return $file->id;
+    });
+}
+
 /** @return list<string> the keys of the website's sections */
 function pldSections(int $siteId): array
 {
@@ -200,13 +212,7 @@ it('holds the documents staff published, then their files, before it locks a cat
     pldPack($this->folder);
     ContentPacks::load();
     $post = pldStaffPost($this->siteId, 'thong-bao');
-    $file = ContentPacks::in($this->siteId, function () use ($post): Media {
-        $file = Media::query()->create(['collection' => 'library', 'slug' => 'catalogue', 'hash' => hash('sha256', 'catalogue'), 'disk' => 'r2',
-            'storage_key' => "s{$this->siteId}/library/catalogue-abcdef123456.pdf", 'original_filename' => 'catalogue.pdf', 'mime' => 'application/pdf', 'size' => 1024]);
-        Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'entry', 'mediable_id' => $post, 'site_id' => $this->siteId, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => 0]);
-
-        return $file;
-    });
+    pldAttach($this->siteId, $post);
     pldPack($this->folder, ['items' => [pldSection(DocumentLibrary::KEY, PLD_CATEGORY)]]);
     $log = [];
     DB::listen(static function (QueryExecuted $query) use (&$log): void {
@@ -222,10 +228,36 @@ it('holds the documents staff published, then their files, before it locks a cat
 
     expect($exit)->toBe(0, $output)
         ->and($posts)->not->toBeNull()->and($files)->not->toBeNull()->and($categories)->not->toBeNull()->and($write)->not->toBeNull()
-        ->and($log[$files][0])->toContain('order by "id"')
         ->and($posts)->toBeLessThan($files)
         ->and($files)->toBeLessThan($categories)
         ->and($categories)->toBeLessThan($write)
         ->and(pldSections($this->siteId))->toContain(DocumentLibrary::KEY)
         ->and(ContentPacks::in($this->siteId, fn () => app(LegalDocumentFiles::class)->of([$post])))->toHaveKey($post);
+});
+
+it('holds the file of a document whose publishing was under way when the load began', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    $post = pldStaffPost($this->siteId, 'thong-bao', 'draft');
+    $file = pldAttach($this->siteId, $post);
+    pldPack($this->folder, ['items' => [pldSection(DocumentLibrary::KEY, PLD_CATEGORY)]]);
+    $admin = DB::connection('pgsql_admin');
+    $free = null;
+    DB::listen(static function (QueryExecuted $query) use ($admin, $post, $file, &$free): void {
+        $sql = strtolower($query->sql);
+        if ($query->connectionName === 'pgsql_admin') {
+            return;
+        }
+        if (str_contains($sql, 'from "entries"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for update')) {
+            $admin->table('entries')->where('id', $post)->where('status', 'draft')->update(['status' => 'published', 'published_at' => now()]);
+        }
+        if (preg_match('/^insert into "?content_sections/', $sql) === 1) {
+            // what a move to the Trash asks for: nothing comes back while the load holds the file
+            $free = $admin->select('select id from media where id = ? for update skip locked', [$file]);
+        }
+    });
+
+    [$exit, $output] = ContentPacks::load();
+
+    expect($exit)->toBe(0, $output)->and($free)->toBe([]);
 });

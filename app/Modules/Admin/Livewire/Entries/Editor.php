@@ -6505,7 +6505,8 @@ final class Editor extends Component
         } catch (HomePageLockedException|ExpiredContentException|PublishBlockedException $refused) {
             $why = $refused->getMessage();
         } catch (IncompleteLegalDocumentException) {
-            $why = $this->noFileWords();   // a library document without its file: the time it has stands
+            // a library document without its file: the time it has stands, when it has one
+            $why = $this->scheduleLoaded === '' ? Cast::string(__('document_library.no_file')) : $this->noFileWords();
         } catch (AuthorizationException $refused) {
             $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
         }

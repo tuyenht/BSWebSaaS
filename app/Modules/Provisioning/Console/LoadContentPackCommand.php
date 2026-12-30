@@ -157,6 +157,7 @@ final class LoadContentPackCommand extends Command
                 if (! hash_equals($plan->fingerprint, $expected)) {
                     throw new PackRejected('Refused: plan changed, run the dry run again.');
                 }
+                app(Applier::class)->hold($plan, $planner);
                 // What a removal deletes beyond its plan line (saved list views, its permalink) is read
                 // again here, under the transaction, against the backup taken before it opened.
                 $backup->assertRemovalsUnchanged($plan, $snapshot);
