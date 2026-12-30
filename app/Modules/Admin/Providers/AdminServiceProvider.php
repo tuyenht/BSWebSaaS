@@ -138,6 +138,7 @@ use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
+use App\Modules\Admin\Support\Sites\MemberWebsites;
 use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Admin\Theme\AdminBrandColor;
@@ -150,6 +151,7 @@ use App\Modules\Billing\Events\PromotionSubmitted;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Import\Support\ImportedPublicationDate;
 use App\Modules\Notifications\Contracts\NoticeWording;
 use App\Modules\Rbac\Events\PlatformStaffJoined;
@@ -523,6 +525,10 @@ final class AdminServiceProvider extends ServiceProvider
         // The dynamic menu (content_sections ∩ permissions) for every admin layout render.
         View::composer('admin::layouts.app', function (ViewContract $view): void {
             $view->with('navSections', app(AdminNav::class)->sections(Auth::user()));
+            // The website switcher's button: null, and nothing is drawn, for who has one website or acts in a support session.
+            $user = Auth::user();
+            $view->with('siteSwitch', $user instanceof User && ! app(SupportSession::class)->active()
+                ? MemberWebsites::button($user, app(CurrentSite::class)->id(), request()->getHost()) : null);
         });
 
         // Operator console nav (platform plane) — data-driven by platform permissions.

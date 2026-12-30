@@ -124,6 +124,11 @@
             </div>
             <p class="nav-column-title" x-text="names[group] ?? ''">{{ $groupNames[$chosenGroup] ?? '' }}</p>
         </div>
+        {{-- The website switcher (design board 01): the whole button, or its mark alone on a menu of icons (admin-site-switcher.css). --}}
+        @if ($siteSwitch !== null)
+            @include('admin::partials.site-switch-button', ['look' => 'full', 'place' => 'site-switch-full shrink-0 px-3 pt-2.5 pb-1.5'])
+            @include('admin::partials.site-switch-button', ['look' => 'tile', 'place' => 'site-switch-rail shrink-0 justify-center pt-2.5 pb-1'])
+        @endif
         <span class="nav-tip rounded bg-gray-900 px-2 py-1 text-caption text-white shadow-card" x-show="tip !== ''" x-cloak x-text="tip" :style="{ top: tipTop + 'px', left: tipLeft + 'px' }" aria-hidden="true"></span>
 
         {{-- Nav: Velzon grouped visual on the dynamic, RBAC/tenant-scoped $navItems --}}
@@ -301,6 +306,12 @@
                 <x-bs-admin::brand-logo context="topbar" />
             </a>
 
+            {{-- The website switcher in the top bar: its mark from 768px to the drawer's end and, with the menu as a row, up to 1280px; with the website's name from there. --}}
+            @if ($siteSwitch !== null)
+                @include('admin::partials.site-switch-button', ['look' => 'tile', 'place' => 'site-switch-top shrink-0'])
+                @include('admin::partials.site-switch-button', ['look' => 'compact', 'place' => 'site-switch-top-named shrink-0'])
+            @endif
+
             {{-- Search (board 01): the shared field, drop-down and phone search, with the website's addresses and words. --}}
             @include('admin::partials.topbar-search', [
                 'quickUrl' => route('admin.search.quick'),
@@ -345,6 +356,9 @@
         @include('admin::partials.admin-footer')
     </div>
 </div>
+@if ($siteSwitch !== null)
+    @include('admin::partials.site-switch-panel')
+@endif
 @include('admin::partials.customizer')
 @livewireScripts
 </body>
