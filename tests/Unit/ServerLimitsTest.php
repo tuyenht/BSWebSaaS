@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Media\Actions\UploadMedia;
 use Symfony\Component\Yaml\Yaml;
 
@@ -76,6 +77,14 @@ it('limits the size of a request on both app hosts', function (string $host): vo
     expect(explode("\n", gatewayBlock($host)))->toContain('import body_limits');
 })->with(['website.baoson.net', ':443']);
 
+it('closes a refused request over HTTP/3 and leaves every other answer alone', function (string $host): void {
+    $block = gatewayBlock($host);
+
+    expect($block)->toContain("\nhandle_errors 413 {\n@h3 protocol http/3\nabort @h3\n}\n")
+        ->and(substr_count($block, 'handle_errors'))->toBe(1)
+        ->and(substr_count($block, 'abort'))->toBe(1);
+})->with(['website.baoson.net', ':443']);
+
 it('puts every request under exactly one ceiling', function (): void {
     $limits = gatewayBlock('(body_limits)');
 
@@ -90,8 +99,15 @@ it('lets a website form with files a little over what PHP takes through to the a
     $php = array_values(preg_grep('/^post_max_size\s*=/', limitLines('docker/frankenphp/conf.d/app.ini')) ?: []);
 
     expect($php)->toHaveCount(1)
-        ->and(gatewayCeilings()['@form_files'])->toBe(96 * 1024 * 1024)
+        ->and(gatewayCeilings()['@form_files'])->toBe(128 * 1024 * 1024)
         ->toBeGreaterThan(binaryBytes(trim(explode('=', $php[0])[1])));
+});
+
+it('lets one file field through to the app with all its files at their largest, and room for the form around them', function (): void {
+    preg_match("/env\('FORMS_FILE_MAX_MB', (\d+)\)/", (string) file_get_contents(dirname(__DIR__, 2).'/config/forms.php'), $largest);
+
+    expect($largest)->toHaveCount(2)
+        ->and(gatewayCeilings()['@form_files'])->toBeGreaterThan((FormFieldTypes::MAX_FILES * (int) $largest[1] + 1) * 1024 * 1024);
 });
 
 it('keeps a website form without files small', function (): void {

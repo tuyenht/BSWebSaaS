@@ -16,6 +16,8 @@
 #    which the app answers errors; the script prints them. Horizon and the scheduler are down around it: a job that loses its
 #    queue half-way is mostly tried once. The image and the volume stay the same, so the data is read back from its log.
 #  - Caddy is recreated, not reloaded: the file is mounted by itself, so the running container still sees the old one.
+#  - A recreate that was cut off leaves a container that was made and never started; compose, finding it at the next try, may start
+#    nothing and report no error. So what such a cut left is removed before each recreate: it never ran and holds no data.
 # A stop in between starts Horizon and the scheduler again when Valkey answers, and says so when it does not.
 # From just before the checkout moves until XONG or a finished rollback a hold file stops the deploy engine.
 # No other container restarts. No secret is printed and no dotenv file is read by this script (compose reads its own).
@@ -25,7 +27,7 @@ CF=docker-compose.prod.yml
 GF=docker/caddy/Caddyfile
 ME=scripts/deploy/server-limits-prod-261230.sh
 CF_NEW=bbee7d18057cdab12ae877c2517fad12beb239e0   # blob of the tested compose file
-GF_NEW=13ab02b4537b346a0de39e68d7c4b739372f6096   # blob of the tested Caddyfile
+GF_NEW=f2bb178b163e8012ddeb01d11f93ab8d26df8fe6   # blob of the tested Caddyfile
 # running | memory | memory with swap | command, as Docker keeps them
 VK_CTR_OLD='true 0 0 ["valkey-server","--save","60","1","--appendonly","yes"]'
 VK_CTR_NEW='true 1610612736 1610612736 ["valkey-server","--save","60","1","--appendonly","yes","--maxmemory","512mb","--maxmemory-policy","noeviction"]'
@@ -45,6 +47,7 @@ EDGE=("https://$HOST/admin/login" https://website.baoson.net/login)   # never ca
 PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /vi/lien-he /en /sitemap.xml /robots.txt '/tim-kiem?q=jig' '/tim-kiem/goi-y?q=jig' /khong-co-trang-nay /admin /admin/login /admin/forgot-password /admin/session/state '/admin/locale?set=vi')
 P=bsweb_prod_
 CADDY=bsweb-prod-caddy-1
+PROJECT=bsweb-prod   # compose's name for the prod stack, a label on each of its containers
 HORIZON_GRACE=100   # as the engine: above every job's own limit but that of an AI step
 MAX_AGE=7200        # step 0's picture is trusted for 2 hours
 EDGE_WAIT=90        # seconds the website may take to answer after a switch
@@ -69,12 +72,15 @@ export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 CI=true
 # ---------------------------------------------------------------- stops
 rollback_lines() { # the commit is the one step 0 wrote down: what was typed for this run may be another
     local up='docker compose up -d --no-deps --pull never' old
+    local left="docker ps -aq --filter label=com.docker.compose.project=$PROJECT --filter status=created --filter label=com.docker.compose.service"
     old=$(cat "$STATE/old" 2>/dev/null || true)
     printf 'Lùi bằng script: bash %s rollback\n' "$SELF"
     if [ -z "$old" ]; then printf 'Không đọc được commit cũ trong %s nên không có dòng lùi tay: nhắn AI ngay.\n' "$STATE"; return 0; fi
     printf 'Lùi tay chỉ khi script không chạy được, gõ lần lượt:\n'
+    printf '  %s=caddy | xargs -r docker rm\n' "$left"   # as leftover() below
     printf '  cd %s && git reset -q --hard %s && %s -t 5 --force-recreate caddy\n' "$PROD" "$old" "$up"
     printf '  docker stop %sscheduler; docker stop -t %s %shorizon\n' "$P" "$HORIZON_GRACE" "$P"
+    printf '  %s=valkey | xargs -r docker rm\n' "$left"
     printf '  %s -t 60 valkey && docker start %shorizon %sscheduler\n' "$up" "$P" "$P"
     printf '  rm -f %s\n' "$HOLD"
 }
@@ -107,6 +113,18 @@ need() { [ -s "$STATE/$1" ] || { NEXT=$2; die "thiếu $STATE/$1 (bước $2 ch�
 # ---------------------------------------------------------------- prod access
 compose() { ( cd "$PROD" && docker compose "$@" ); }   # project bsweb-prod (COMPOSE_FILE comes from prod's .env)
 up() { compose up -d --no-deps --pull never "$@"; }
+site_may_be_down() { HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"; }
+leftover() { # leftover <service>: true when a cut-off recreate of it left a container that was made and never started, which is removed.
+    # Found by compose's own labels; without -f, so Docker refuses one that runs
+    local ids
+    ids=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" --filter status=created) \
+        || die "docker ps lỗi: không biết lần dựng lại $1 trước đó có bị cắt ngang không"
+    [ -n "$ids" ] || return 1
+    site_may_be_down
+    # shellcheck disable=SC2086  # one id per word
+    docker rm $ids || die "không xóa được container chưa chạy lần nào còn lại của $1 (ở trên)"
+    echo "OK   lần dựng lại $1 trước đó bị cắt ngang: đã xóa container chưa chạy lần nào của nó (ở trên)"
+}
 inside() { timeout -k 2 "$1" docker exec "${@:2}"; }   # inside <seconds> <docker exec arguments>: one that hangs must not hold up a stop
 running() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null || true)" = true ]; }
 vk() { inside 5 "${P}valkey" valkey-cli "$@" | tr -d '\r'; }
@@ -218,15 +236,17 @@ keys_ok() { # what put_valkey counted before the swap, also in a run cut off bef
     else die "số khóa Valkey từ $k còn $n: có thể mất dữ liệu. Nhắn AI"; fi
 }
 put_valkey() { # put_valkey <container state wanted> <what must be in force>
-    local k='' q='' n t end
-    if [ "$(vk_ctr)" != "$1" ]; then
+    local k='' q='' n t end again=()
+    # after a cut the old container may still answer and be on its way out: only a new one is sure to stay
+    if leftover valkey; then again=(--force-recreate); fi
+    if [ "${#again[@]}" -gt 0 ] || [ "$(vk_ctr)" != "$1" ]; then
         background_down
         if valkey_answers; then k=$(dbsize) q=$(queued); fi
         if [ -n "$k" ] && [ "$k" != 0 ]; then printf '%s\n' "$k" > "$STATE/keys" || true; fi
         [ -s "$STATE/keys" ] || echo "LƯU Ý không đếm được số khóa của Valkey trước khi đổi: lần này không so được dữ liệu trước và sau"
-        HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
+        site_may_be_down
         t=$(date +%s%N)
-        up -t 60 valkey
+        up -t 60 "${again[@]}" valkey
         end=$((SECONDS + BACK_WAIT))
         until valkey_answers; do [ "$SECONDS" -lt "$end" ] || die "Valkey không trả lời sau $BACK_WAIT giây"; sleep 0.2; done
         echo "OK   Valkey trả lời lại sau $(( ($(date +%s%N) - t) / 1000000 )) ms kể từ lúc gọi lệnh dựng lại"
@@ -244,8 +264,8 @@ put_valkey() { # put_valkey <container state wanted> <what must be in force>
 }
 put_gate() { # put_gate <blob of the Caddyfile>, which the prod checkout holds already
     local t
-    if [ "$(gate_file)" != "$1" ]; then
-        HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
+    if leftover caddy || [ "$(gate_file)" != "$1" ]; then   # after a cut the old one may still answer, as above
+        site_may_be_down
         t=$(date +%s%N)
         up -t 5 --force-recreate caddy   # 5 s: until the last open request ends no new visitor gets in
         [ "$CUR" = rollback ] || wait_edge "$t" "lúc đổi Caddy"
@@ -389,6 +409,7 @@ s0() {
     for s in "${P}valkey valkey" "${P}horizon horizon" "${P}scheduler scheduler" "$CADDY caddy"; do
         expect "compose ở $PROD điều khiển đúng ${s% *}" "$(compose ps -q "${s#* }")" "$(docker inspect -f '{{.Id}}' "${s% *}")"
         running "${s% *}" || die "${s% *} không chạy"
+        expect "nhãn compose của ${s% *}" "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' "${s% *}")" "$PROJECT ${s#* }"
     done
     # a recreate takes what the name in compose means now: it must be the image that runs
     for s in "${P}valkey valkey" "$CADDY caddy"; do
