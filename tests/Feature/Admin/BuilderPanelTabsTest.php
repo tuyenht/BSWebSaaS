@@ -173,7 +173,8 @@ it('offers only the list settings that work with the present choice', function (
         ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card', 'button2_label' => 'Gọi'])))->toBe(['button2_tone'])
         // the pattern is drawn on a plain title band only
         ->and(bptProps(LookRows::choices('page_header', $schema('page_header'), [])))->toBe(['overlay', 'pattern', 'mark'])
-        ->and(bptProps(LookRows::choices('page_header', $schema('page_header'), ['image_url' => 5])))->toBe(['overlay', 'mark']);
+        ->and(bptProps(LookRows::choices('page_header', $schema('page_header'), ['image_url' => 5])))->toBe(['overlay', 'mark'])
+        ->and(bptProps(LookRows::choices('page_header', $schema('page_header'), ['image_url' => 5, 'pattern' => 'on'])))->toBe(['overlay', 'pattern', 'mark']);
 });
 
 it('shows the choice in force: what the page draws on a block saved before the list settings, one card a move without `advance`', function (): void {

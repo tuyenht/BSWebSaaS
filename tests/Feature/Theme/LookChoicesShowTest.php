@@ -152,36 +152,71 @@ function lookShowTakesSet(string $html, string $section): bool
     return ! $paints;
 }
 
+/** How strongly a selector binds: its classes, attributes and states first, then its tags. */
+function lookShowWeight(string $selector): int
+{
+    $selector = (string) preg_replace('~:where\((?:[^()]|\([^()]*\))*\)|::[a-z-]+~', '', $selector);
+    while (preg_match('~:(?:is|not)\(([^()]*)\)~', $selector, $group) === 1) {
+        // the strongest of the options counts
+        $options = explode(',', $group[1]);
+        usort($options, static fn (string $a, string $b): int => lookShowWeight($b) <=> lookShowWeight($a));
+        $selector = str_replace($group[0], ' '.$options[0].' ', $selector);
+    }
+
+    return 100 * (int) preg_match_all('~\.[A-Za-z_-]|\[|:[a-z]~', $selector) + (int) preg_match_all('~(?<![\w.:#\[="\'-])[a-z][a-z0-9]*~', $selector);
+}
+
+/** The rule that wins on an element, of those whose body matches: the strongest, then the last loaded. */
+function lookShowWinner(array $rules, DOMElement $element, string $body): ?array
+{
+    $own = static fn (DOMElement $of): array => preg_split('~\s+~', $of->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $around = [];
+    for ($outer = $element; $outer instanceof DOMElement; $outer = $outer->parentNode) {
+        $around = [...$around, ...$own($outer)];
+    }
+    $winner = null;
+    foreach ($rules as $rule) {
+        if (preg_match($body, $rule['body']) !== 1) {
+            continue;
+        }
+        $last = (string) preg_replace('~^.*[\s>+\~](?![^(]*\))~', '', $rule['selector']);
+        if (lookShowMatches($last, $own($element)) && lookShowMatches($rule['selector'], $around)
+            && (preg_match('~^([a-z][a-z0-9]*)~', $last, $tag) !== 1 || $tag[1] === $element->tagName)
+            && lookShowWeight($rule['selector']) >= ($winner['weight'] ?? 0)) {
+            $winner = $rule + ['weight' => lookShowWeight($rule['selector'])];
+        }
+    }
+
+    return $winner;
+}
+
 /**
- * Whether some words of the block follow what a look class of its wrapper sets: going up from the words, a
- * rule of that class (or the wrapper) comes before an element whose own rule sets the same property.
+ * Whether some words of the block follow the alignment, or the width, that a look class of its wrapper sets:
+ * going up from the words, no element comes first that aligns them itself, or that holds them in a narrower
+ * column of its own in the middle. (An element whose winning rule is the look's own follows it.)
  */
 function lookShowWordsFollow(string $html, string $property, string $look): bool
 {
-    $setting = array_filter(lookShowApplying($html), static fn (array $rule): bool => (! str_contains($rule['selector'], 'sf-s--') || lookShowNames($rule['selector'], $look))
-        && preg_match('~(?:^|;)\s*'.$property.'\s*:(?!\s*inherit)~', $rule['body']) === 1);
-    usort($setting, static fn (array $a, array $b): int => lookShowNames($b['selector'], $look) <=> lookShowNames($a['selector'], $look));
+    $rules = lookShowApplying($html);
+    $sets = '~(?:^|;)\s*'.$property.'\s*:(?!\s*inherit)~';
     $page = new DOMDocument;
     @$page->loadHTML('<?xml encoding="UTF-8"><body>'.$html.'</body>');
-    $own = static fn (DOMElement $element): array => preg_split('~\s+~', $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-    foreach ((new DOMXPath($page))->query('//text()[normalize-space() and not(ancestor::script or ancestor::style or ancestor::template or ancestor::noscript)]') ?: [] as $words) {
+    foreach ((new DOMXPath($page))->query('//text()[normalize-space() and not(ancestor::script or ancestor::style or ancestor::template or ancestor::noscript or ancestor::button)]') ?: [] as $words) {
         $follows = true;
-        for ($element = $words->parentNode; $element instanceof DOMElement && ! in_array('sf-s', $own($element), true) && $element->tagName !== 'body'; $element = $element->parentNode) {
-            if ($element->tagName === 'button' || in_array('sr-only', $own($element), true)) {
-                $follows = false;
+        for ($element = $words->parentNode; $element instanceof DOMElement && $element->tagName !== 'body'; $element = $element->parentNode) {
+            $classes = ' '.$element->getAttribute('class').' ';
+            if (str_contains($classes, ' sf-s ')) {
                 break;
             }
-            $around = [];
-            for ($outer = $element; $outer instanceof DOMElement; $outer = $outer->parentNode) {
-                $around = [...$around, ...$own($outer)];
+            $rule = lookShowWinner($rules, $element, $sets);
+            if ($rule !== null && lookShowNames($rule['selector'], $look)) {
+                break;
             }
-            foreach ($setting as $rule) {
-                $last = (string) preg_replace('~^.*[\s>+\~](?![^(]*\))~', '', $rule['selector']);
-                if (lookShowMatches($last, [...$own($element), ...lookShowScripted()]) && lookShowMatches($rule['selector'], $around)
-                    && (preg_match('~^([a-z][a-z0-9]*)~', $last, $tag) !== 1 || $tag[1] === $element->tagName)) {
-                    $follows = lookShowNames($rule['selector'], $look);
-                    break 2;
-                }
+            $free = $rule === null || ($property === 'max-width' && (preg_match('~max-width\s*:\s*none~', $rule['body']) === 1
+                || preg_match('~margin[a-z-]*\s*:[^;]*\bauto\b~', lookShowWinner($rules, $element, '~(?:^|;)\s*margin(?:-inline|-left)?\s*:~')['body'] ?? '') !== 1));
+            if (str_contains($classes, ' sr-only ') || ! $free) {
+                $follows = false;
+                break;
             }
         }
         if ($follows) {
@@ -502,6 +537,23 @@ it('says the widths differ on a wider screen only for a block that really grows 
     'questions shown open fill the column' => ['faq', ['style' => 'open'], true],
     'the standard player keeps its width' => ['video', [], false],
     'the wide player fills the column' => ['video', ['player_width' => 'wide'], true],
+    'a heading at the left stands at the edge' => ['faq', ['heading' => 'Hỏi đáp', 'heading_align' => 'left'], true],
+    'an alignment without a heading' => ['faq', ['heading_align' => 'left'], false],
+]);
+
+it('widens a player and a list of questions once something in them leaves their own column', function (string $type, array $with): void {
+    $registry = app(ComponentRegistry::class);
+    app()->setLocale('vi');
+    $props = ['caption' => '', ...$with] + lookShowSample($registry->get($type)->schema());
+
+    expect(LookRows::idle($type, 'width', 'full', $props))->toBeFalse()
+        ->and(lookShowFault($type, 'width=full', $props, ['width' => 'full'] + $props, null))->toBeNull();
+})->with([
+    'questions shown open' => ['faq', ['style' => 'open']],
+    'questions under a heading at the left' => ['faq', ['heading_align' => 'left']],
+    'the wide player' => ['video', ['player_width' => 'wide']],
+    'a player under a heading at the left' => ['video', ['heading_align' => 'left']],
+    'a player over a line' => ['video', ['caption' => 'Nguồn: kênh của công ty']],
 ]);
 
 it('leaves out a choice that would do nothing, and keeps one the block already holds', function (string $type, string $prop, string $value, array $props, bool $idle): void {
@@ -530,11 +582,12 @@ it('leaves out a choice that would do nothing, and keeps one the block already h
     'questions that fold keep their column' => ['faq', 'width', 'full', [], true],
     'questions that fold, in a narrower one' => ['faq', 'width', 'narrow', [], false],
     'questions shown open' => ['faq', 'width', 'full', ['style' => 'open'], false],
-    'questions with their heading at the left' => ['faq', 'width', 'full', ['heading_align' => 'left'], false],
+    'questions with their heading at the left' => ['faq', 'width', 'full', ['heading' => 'Hỏi đáp', 'heading_align' => 'left'], false],
+    'questions with an alignment but no heading' => ['faq', 'width', 'full', ['heading_align' => 'left'], true],
     'the standard player' => ['video', 'width', 'full', [], true],
     'the wide player' => ['video', 'width', 'full', ['player_width' => 'wide'], false],
     'the standard player with a line under it' => ['video', 'width', 'full', ['caption' => 'Nguồn: kênh của công ty'], false],
-    'a player with its heading at the left' => ['video', 'width', 'full', ['heading_align' => 'left'], false],
+    'a player with its heading at the left' => ['video', 'width', 'full', ['heading' => 'Phim', 'heading_align' => 'left'], false],
     'words the block aligns itself' => ['page_header', 'align', '', [], true],
     'the same, an alignment it already holds' => ['page_header', 'align', '', ['align' => 'center'], false],
     'points with an icon above, each centred' => ['features', 'align', 'center', ['variant' => 'icon-cards'], true],

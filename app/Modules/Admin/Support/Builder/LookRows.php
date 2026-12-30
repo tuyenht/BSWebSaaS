@@ -65,20 +65,38 @@ final class LookRows
     public static function widerOnly(string $type, array $props): bool
     {
         return match ($type) {
-            // The standard player and the list that folds keep their own width.
-            'video' => ($props['player_width'] ?? null) === 'wide',
-            'faq' => ($props['style'] ?? null) === 'open',
+            'video', 'faq' => ! self::ownColumn($type, $props),
             default => ! in_array($type, self::OWN_WIDTH, true),
+        };
+    }
+
+    /**
+     * Whether a player or a list of questions keeps all it shows in a column of its own, in the middle: the
+     * standard player and the questions that fold do. A heading at the left stands at the edge of the block's
+     * width, and a long line under the player fills it.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function ownColumn(string $type, array $props): bool
+    {
+        if (($props['heading_align'] ?? null) === 'left' && SectionProps::text($props, 'heading') !== '') {
+            return false;
+        }
+
+        return match ($type) {
+            'video' => ($props['player_width'] ?? null) !== 'wide' && SectionProps::text($props, 'caption') === '',
+            'faq' => ($props['style'] ?? null) !== 'open',
+            default => false,
         };
     }
 
     /**
      * Whether a choice of the look every block shares does nothing on this block, so the panel does not offer
      * it: the boxes of a side column fill their column and paint a ground of their own, the plain call to
-     * action has no column to widen, the image slider is edge to edge, questions that fold and the standard
-     * player keep a column of their own (a heading at the left or a line under the player still moves), and some kinds and layouts align
-     * all of their words themselves. One the block already holds stays offered beside the default, so it can
-     * be taken back. $value '' asks about the whole row.
+     * action has no column to widen, the image slider is edge to edge, a player and questions may keep a column
+     * of their own (ownColumn), and some kinds and layouts align all of their words themselves. One the block
+     * already holds stays offered beside the default, so it can be taken back. $value '' asks about the whole
+     * row.
      *
      * @param  array<array-key, mixed>  $props
      */
@@ -92,9 +110,7 @@ final class LookRows
                     || (SectionProps::choice($props, 'side', SectionProps::CTA_SIDES) === 'stats'
                         && SectionProps::statEntries($props, 'side_items', SectionProps::CTA_SIDE_MAX_ITEMS) !== []),
                 'hero_slider' => $value !== 'full',
-                'faq' => $value !== 'full' || ($props['style'] ?? null) === 'open' || ($props['heading_align'] ?? null) === 'left',
-                'video' => $value !== 'full' || ($props['player_width'] ?? null) === 'wide' || ($props['heading_align'] ?? null) === 'left'
-                    || SectionProps::text($props, 'caption') !== '',
+                'faq', 'video' => $value !== 'full' || ! self::ownColumn($type, $props),
                 default => true,
             },
             'align' => match ($type) {
@@ -304,8 +320,8 @@ final class LookRows
             // the second button's colour: only the card layout draws it, and only with a second button
             $idle = $prop === 'button2_tone'
                 && (($props['variant'] ?? null) !== 'card' || trim(Cast::string($props['button2_label'] ?? '')) === '');
-            // the thin lines are drawn on a plain band, never over a photo
-            $idle = $idle || ($prop === 'pattern' && self::photoBehind($type, $props));
+            // the thin lines are drawn on a plain band, never over a photo; once on, they can be turned off
+            $idle = $idle || ($prop === 'pattern' && ($props['pattern'] ?? null) !== 'on' && self::photoBehind($type, $props));
             if (is_array($spec) && (! $idle || self::unlisted($prop, $spec, $props))) {
                 $rows[] = self::row($prop, $spec, $props);
             }
