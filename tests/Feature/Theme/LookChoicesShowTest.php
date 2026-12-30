@@ -562,7 +562,7 @@ it('keeps the widest column away from a player and questions that stay in their 
     $props = [...lookShowSample(app(ComponentRegistry::class)->get($type)->schema()), ...$with];
 
     expect(LookRows::idle($type, 'width', 'full', $props))->toBeTrue()
-        ->and(lookShowFault($type, 'width=full', $props, ['width' => 'full'] + $props, null))->not->toBeNull();
+        ->and(lookShowFault($type, 'width=full', $props, ['width' => 'full'] + $props, null))->toBe('all words of the block keep a column of their own');
 })->with([
     'questions that fold, under a heading in the middle' => ['faq', ['style' => 'accordion', 'heading_align' => 'center']],
     'the standard player with no line under it' => ['video', ['player_width' => 'standard', 'heading_align' => 'center', 'caption' => '']],
@@ -577,21 +577,17 @@ it('knows a rule that names only tags from one that reaches every element', func
     expect($find('p'))->not->toBeNull()->and($find('span'))->toBeNull();
 });
 
-it('knows whether soft corners are seen on a block now', function (string $type, array $props, bool $seen): void {
-    expect(LookRows::cornersShow($type, $props))->toBe($seen);
+it('knows whether a member gave the block an edge that shows its corners', function (array $props, bool $edge): void {
+    expect(LookRows::edgeChosen($props))->toBe($edge);
 })->with([
-    'words on the bare page' => ['richtext', [], false],
-    'the page\'s own colour' => ['richtext', ['bg' => 'scheme', 'scheme' => 'light'], false],
-    'a colour set' => ['richtext', ['bg' => 'scheme', 'scheme' => 'soft'], true],
-    'a photo' => ['richtext', ['bg' => 'image', 'bg_image' => 5], true],
-    'a photo band without its photo' => ['richtext', ['bg' => 'image', 'bg_image' => null], false],
-    'a shadow' => ['richtext', ['shadow' => 'soft'], true],
-    'a band with a ground of its own' => ['hero', [], true],
-    'a box of the side column' => ['consult', [], true],
-    'the plain call to action' => ['cta', [], true],
-    'the card call to action' => ['cta', ['variant' => 'card'], false],
-    'the call to action beside its numbers' => ['cta', ['side' => 'stats', 'side_items' => [['value' => '15', 'label' => 'năm']]], false],
-    'the same without a number yet' => ['cta', ['side' => 'stats', 'side_items' => []], true],
+    'nothing chosen' => [[], false],
+    'the page\'s own colour' => [['bg' => 'scheme', 'scheme' => 'light'], false],
+    'a colour set' => [['bg' => 'scheme', 'scheme' => 'soft'], true],
+    'a set no longer listed, drawn as the page\'s own' => [['bg' => 'scheme', 'scheme' => 'gone'], false],
+    'a set kept while the ground is off' => [['scheme' => 'dark'], false],
+    'a photo' => [['bg' => 'image', 'bg_image' => 5], true],
+    'a photo band without its photo' => [['bg' => 'image', 'bg_image' => null], false],
+    'a shadow' => [['shadow' => 'soft'], true],
 ]);
 
 it('leaves out a choice that would do nothing, and keeps one the block already holds', function (string $type, string $prop, string $value, array $props, bool $idle): void {

@@ -107,7 +107,8 @@ final class LookRows
             'width' => match ($type) {
                 'consult', 'recent_posts', 'category_list', 'file_card' => false,
                 'cta' => SectionProps::choice($props, 'variant', SectionProps::CTA_VARIANTS) !== 'default'
-                    || self::besideNumbers($props),
+                    || (SectionProps::choice($props, 'side', SectionProps::CTA_SIDES) === 'stats'
+                        && SectionProps::statEntries($props, 'side_items', SectionProps::CTA_SIDE_MAX_ITEMS) !== []),
                 'hero_slider' => $value !== 'full',
                 'faq', 'video' => $value !== 'full' || ! self::ownColumn($type, $props),
                 default => true,
@@ -141,34 +142,20 @@ final class LookRows
     }
 
     /**
-     * Whether soft corners are seen on this block now: it paints a ground of its own up to its edges, or it was
-     * given a colour other than the page's, a photo or a shadow. On bare ground there is no edge to round.
+     * Whether a member gave this block an edge that shows its corners: a colour set other than the page's own,
+     * a photo or a shadow. A ground the block's kind or an older layout paints is not looked at, so the panel's
+     * line about corners has to be true on those blocks too.
      *
      * @param  array<array-key, mixed>  $props
      */
-    public static function cornersShow(string $type, array $props): bool
+    public static function edgeChosen(array $props): bool
     {
-        $bg = $props['bg'] ?? null;
-
-        return ($props['shadow'] ?? null) === 'soft'
-            || ($bg === 'image' && ! in_array($props['bg_image'] ?? null, [null, ''], true))
-            || ($bg === 'scheme' && ($props['scheme'] ?? 'light') !== 'light')
-            || match ($type) {
-                'hero', 'hero_slider', 'page_header', 'consult', 'recent_posts' => true,
-                'cta' => SectionProps::choice($props, 'variant', SectionProps::CTA_VARIANTS) !== 'card' && ! self::besideNumbers($props),
+        return SectionProps::choice($props, 'shadow', StyleProps::SHADOW) === 'soft'
+            || match (SectionProps::choice($props, 'bg', StyleProps::BG)) {
+                'image' => ! in_array($props['bg_image'] ?? null, [null, ''], true),
+                'scheme' => SectionProps::choice($props, 'scheme', StyleProps::SCHEMES) !== 'light',
                 default => false,
             };
-    }
-
-    /**
-     * Whether a call to action is drawn beside its column of numbers: chosen, and with a number to show.
-     *
-     * @param  array<array-key, mixed>  $props
-     */
-    private static function besideNumbers(array $props): bool
-    {
-        return SectionProps::choice($props, 'side', SectionProps::CTA_SIDES) === 'stats'
-            && SectionProps::statEntries($props, 'side_items', SectionProps::CTA_SIDE_MAX_ITEMS) !== [];
     }
 
     /**

@@ -5420,7 +5420,7 @@
     "entries.look_heading_decor_none": "No decoration",
     "entries.look_split": "Set space above and below separately",
     "entries.look_corner": "Soft corners",
-    "entries.look_corner_note": "Soft corners only show once the block has a background colour other than white, a background photo or a shadow.",
+    "entries.look_corner_note": "Soft corners show best once the block has a background colour other than white, a background photo or a shadow.",
     "entries.look_shadow": "Light shadow",
     "entries.look_advanced": "Advanced",
     "entries.look_hide_on": "Show on",

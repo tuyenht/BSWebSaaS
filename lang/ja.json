@@ -5420,7 +5420,7 @@
     "entries.look_heading_decor_none": "装飾なし",
     "entries.look_split": "上下の余白を別々に設定",
     "entries.look_corner": "角を丸く",
-    "entries.look_corner_note": "角の丸みは、ブロックに白以外の背景色、背景写真、または影があるときだけ見えます。",
+    "entries.look_corner_note": "角の丸みは、ブロックに白以外の背景色、背景写真、または影があるときに最もよく見えます。",
     "entries.look_shadow": "薄い影",
     "entries.look_advanced": "詳細",
     "entries.look_hide_on": "表示する端末",

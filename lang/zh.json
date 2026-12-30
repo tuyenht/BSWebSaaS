@@ -5420,7 +5420,7 @@
     "entries.look_heading_decor_none": "无装饰",
     "entries.look_split": "分别设置上下间距",
     "entries.look_corner": "柔和圆角",
-    "entries.look_corner_note": "只有区块使用非白色背景、背景图片或阴影时，才能看到圆角。",
+    "entries.look_corner_note": "当区块使用非白色背景、背景图片或阴影时，圆角最明显。",
     "entries.look_shadow": "轻微阴影",
     "entries.look_advanced": "高级",
     "entries.look_hide_on": "显示于",
