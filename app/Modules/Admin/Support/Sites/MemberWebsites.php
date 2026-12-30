@@ -20,8 +20,8 @@ use stdClass;
  *
  * `sites`, `domains`, `roles` and `model_has_roles` are platform-wide (no row security), so every query here is
  * bound to the person's own role rows, and nothing is read of a website they hold no role on: not its name, not
- * that there is one. The customer the websites belong to plays no part. Platform staff hold their roles at no
- * website, so theirs is an empty list.
+ * that there is one. The customer the websites belong to plays no part. Platform staff hold their platform roles at
+ * no website: they see only the websites they are a member of as well.
  *
  * An active website is open to every member. One paused as idle is reopened by the sign-in of its owner or an
  * admin and refuses anyone else (ResumePausedSite), so it is listed for those two only, save on that website
@@ -104,11 +104,15 @@ final class MemberWebsites
                             ->whereIn('r.name', ResumePausedSite::ROLES)->select('m.site_id')))));
     }
 
-    /** The person's own role rows, a role in the trash left out. */
+    /**
+     * The person's own role rows, a role in the trash left out. A role counts where it is the website's own or belongs
+     * to no website, as when an admin page asks for the member's roles.
+     */
     private static function roles(User $user): Builder
     {
         return DB::table('model_has_roles as m')->join('roles as r', 'r.id', '=', 'm.role_id')
             ->whereNull('r.deleted_at')
+            ->where(static fn (Builder $own): Builder => $own->whereNull('r.site_id')->orWhereColumn('r.site_id', 'm.site_id'))
             ->where('m.model_type', $user->getMorphClass())
             ->where('m.model_id', $user->getKey());
     }
