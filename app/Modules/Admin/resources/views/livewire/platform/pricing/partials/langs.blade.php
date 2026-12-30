@@ -26,7 +26,7 @@
 <section class="{{ $card }}" aria-labelledby="gb-tr-h">
     <div class="flex flex-wrap items-start gap-3 border-b border-border px-4 py-3">
         <div class="flex min-w-0 flex-1 flex-col gap-1">
-            <h2 id="gb-tr-h" class="{{ $h2 }}">{{ __('admin.pricing_tr_title') }}</h2>
+            <h2 id="gb-tr-h" tabindex="-1" class="{{ $h2 }}">{{ __('admin.pricing_tr_title') }}</h2>
             <p class="{{ $sub }}">{{ __('admin.pricing_tr_sub', ['lang' => $defL]) }}</p>
         </div>
         @if ($canEdit)
@@ -50,7 +50,7 @@
                     @foreach (PricingBoard::LOCALES as $l)
                         @php [$ck, $ci, $cl] = $status($code, $l); @endphp
                         <td>
-                            <x-bs-admin::button size="sm" variant="ghost" color="primary" :aria-pressed="Index::k($code) === $trPlan && $l === $trLoc ? 'true' : 'false'" wire:click="pickCell({{ \Illuminate\Support\Js::from($code) }}, {{ \Illuminate\Support\Js::from($l) }})"
+                            <x-bs-admin::button id="gb-tr-cell-{{ Index::k($code) }}-{{ $l }}" size="sm" variant="ghost" color="primary" :aria-pressed="Index::k($code) === $trPlan && $l === $trLoc ? 'true' : 'false'" wire:click="pickCell({{ \Illuminate\Support\Js::from($code) }}, {{ \Illuminate\Support\Js::from($l) }})"
                                 :aria-label="__('admin.pricing_tr_cell_aria', ['plan' => PricingBoard::name($p), 'lang' => $locLabel($l), 'status' => $cl])">
                                 <x-bs-admin::badge soft :color="$tone[$ck]"><x-bs-admin::icon :name="$ci" class="size-3.5" />{{ $cl }}</x-bs-admin::badge>
                             </x-bs-admin::button>

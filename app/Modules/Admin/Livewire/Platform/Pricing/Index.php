@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Plans\PlanAccess;
 use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Admin\Support\PlatformPlans;
+use App\Modules\Admin\Support\PricePage;
 use App\Modules\Admin\Support\Pricing\MoneyInput;
 use App\Modules\Admin\Support\Pricing\PlanTextsAiRun;
 use App\Modules\Admin\Support\Pricing\PricingBoard;
@@ -434,6 +435,7 @@ final class Index extends Component
         unset($this->packs['new']);
         $this->pkSel = Cast::string(array_key_first($this->packs), '');
         $this->say(Cast::string(__('admin.pricing_toast_dropped')));
+        $this->focusOn($this->pkSel === '' ? 'gb-panel' : 'gb-pk-h', keep: false);
     }
 
     /** A feature's checkbox in «Dựng gói»: in the plan once, or out. */
@@ -457,6 +459,9 @@ final class Index extends Component
         $this->operator();
         if ($this->pkSel !== '' && isset($this->packs[$this->pkSel]) && in_array($flag, ['rec', 'sold'], true)) {
             $this->packs[$this->pkSel][$flag] = ! $this->packs[$this->pkSel][$flag];
+            if ($flag === 'sold' && ! $this->packs[$this->pkSel][$flag]) {
+                $this->focusOn('gb-pk-h'); // a plan that cannot be sold locks the switch once it is off
+            }
         }
     }
 
@@ -507,6 +512,7 @@ final class Index extends Component
             return;
         }
         $this->tr[$this->trLoc][$this->trPlan]['approve'] = true;
+        $this->focusOn("gb-tr-cell-{$this->trPlan}-{$this->trLoc}", keep: false);
     }
 
     /** «Dịch ô này bằng AI»: the open cell, while it is empty. */
@@ -540,6 +546,7 @@ final class Index extends Component
         $this->aiQueue = [];
         $this->tried = false;
         $this->load();
+        $this->focusOn($this->savedPlace());
     }
 
     /** «Lưu»: every change of the page, all of it or none. */
@@ -552,6 +559,7 @@ final class Index extends Component
         if (array_filter($parts) === []) {
             return;
         }
+        $this->focusOn($this->savedPlace()); // refused: the button keeps it; saved: the bar is gone
         $board = $this->board();
         $errors = $this->batchErrors($board);
         if ($errors !== []) {
@@ -643,7 +651,7 @@ final class Index extends Component
         if (isset($this->packs[$keep])) {
             $this->pkSel = $keep;
         }
-        $this->say(Cast::string(__('admin.pricing_toast_saved')));
+        $this->say(Cast::string(__(PricePage::enabled() ? 'admin.pricing_toast_saved_public' : 'admin.pricing_toast_saved')));
     }
 
     // ------------------------------------------------------------------ «Lịch đổi giá»
@@ -670,6 +678,7 @@ final class Index extends Component
         $item = $this->board()[$code] ?? null;
         abort_if($item === null || $item['kind'] !== 'plan', 404);
 
+        $history = "gb-pr-hist-{$code}";
         try {
             $this->writing = $code;
             $done = DB::transaction(function () use ($actor, $code, $price, $from): bool {
@@ -683,14 +692,17 @@ final class Index extends Component
             });
         } catch (CatalogChangeRejected $e) {
             $this->say($this->refusal($e, $this->board()), 'error');
+            $this->focusOn($history);
 
             return;
         } catch (QueryException|DeadlockException $e) {
             $this->say(self::busy($e), 'error');
+            $this->focusOn($history);
 
             return;
         }
         $this->memo = null;
+        $this->focusOn($history, keep: ! $done);
         if (! $done) {
             $this->say(Cast::string(__('admin.pricing_err_conflict', ['list' => PricingBoard::name($item)])), 'error');
 
@@ -755,6 +767,7 @@ final class Index extends Component
         }
         if ($calc['errs'] !== [] || $calc['price'] === null) {
             $this->dlgTried = true;
+            $this->focusOn('gb-d-p');
 
             return;
         }
@@ -778,11 +791,13 @@ final class Index extends Component
         } catch (CatalogChangeRejected $e) {
             $this->dlgTried = true;
             $this->dlgFail = $this->refusal($e, $this->board());
+            $this->focusOn('gb-d-p');
 
             return;
         } catch (QueryException|DeadlockException $e) {
             $this->dlgTried = true;
             $this->dlgFail = self::busy($e);
+            $this->focusOn('gb-d-p');
 
             return;
         }
@@ -791,6 +806,7 @@ final class Index extends Component
             $this->dlgTried = true;
             $item = $this->board()[$this->dlgCode] ?? null;
             $this->dlgFail = Cast::string(__('admin.pricing_err_conflict', ['list' => $item === null ? $name : PricingBoard::name($item)]));
+            $this->focusOn('gb-d-p');
 
             return;
         }
@@ -1537,6 +1553,21 @@ final class Index extends Component
     }
 
     /**
+     * Where the focus goes once a press is answered, when the browser dropped it with a control that was turned
+     * off or taken off the page: back to that control while it is still usable and $keep, else to $id.
+     */
+    private function focusOn(string $id, bool $keep = true): void
+    {
+        $this->dispatch('gb-focus', id: $id, keep: $keep);
+    }
+
+    /** What stands for the save bar once «Lưu» or «Bỏ thay đổi» has taken it away. */
+    private function savedPlace(): string
+    {
+        return $this->tab === 'langs' && $this->trPlan !== '' ? "gb-tr-cell-{$this->trPlan}-{$this->trLoc}" : 'gb-panel';
+    }
+
+    /**
      * The names of the rows changed here that someone else saved since this page read them: for each
      * field changed on the page, the catalog must still hold what the page read. A feature's price
      * and its tiers are one price row: with either changed here, neither may have changed there.
@@ -1811,9 +1842,12 @@ final class Index extends Component
         if ($queue === []) {
             return;
         }
+        // «Dịch ô này» lands on the field it fills, «Dịch … ô còn trống» on the table's heading
+        $filled = $tell ? 'gb-tr-h' : 'gb-tr-n';
         $limit = self::aiCallsKey($actor);
         if (RateLimiter::hit($limit, 3600) > self::AI_CALLS_AN_HOUR) {
             $this->say(Cast::string(__('admin.domains_https_err_ratelimit', ['minutes' => (int) ceil(max(1, RateLimiter::availableIn($limit)) / 60)])), 'error');
+            $this->focusOn($filled);
 
             return;
         }
@@ -1834,6 +1868,7 @@ final class Index extends Component
                 'paused' => 'admin.voice.err_paused',
                 default => 'entries.ai.err_failed',
             })), 'error');
+            $this->focusOn($filled);
 
             return;
         }
@@ -1844,7 +1879,11 @@ final class Index extends Component
         $this->aiQueue = array_values(array_filter($queue, fn (array $cell): bool => $cell[0] !== $locale || ! isset($sources[$cell[1]])));
         if ($this->aiQueue !== []) {
             $this->js('$wire.translateNext()');
-        } elseif ($tell) {
+
+            return;
+        }
+        $this->focusOn($filled, keep: false);
+        if ($tell) {
             $this->say(Cast::string(__('admin.pricing_tr_ai_done', ['n' => $this->aiDone])));
         }
     }

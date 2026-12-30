@@ -141,6 +141,50 @@ it('fills the open cell, stores it unapproved with «Lưu», and goes live only 
         ->and(pnaCalls())->toBe(1);
 });
 
+it('says where the focus goes after each press that takes its control away', function (): void {
+    $staff = pnaStaff();
+    $code = pnaPlan($staff);
+    pnaFake(fn (string $text, string $to): string => "{$to} {$text}");
+    $key = Index::k($code);
+    $cell = "gb-tr-cell-{$key}-en";
+
+    $page = Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')->call('pickCell', $code, 'en')
+        ->assertSeeHtml('id="'.$cell.'"')
+        ->call('translateCell')->assertDispatched('gb-focus', id: 'gb-tr-n', keep: false)
+        ->call('approveCell')->assertDispatched('gb-focus', id: $cell, keep: false)
+        ->call('save')->assertDispatched('gb-focus', id: $cell, keep: true)
+        ->call('translateMissing')->assertNotDispatched('gb-focus')
+        ->call('translateNext')->assertDispatched('gb-focus', id: 'gb-tr-h', keep: false);
+
+    $page->call('resetChanges')->assertDispatched('gb-focus', id: $cell, keep: true)
+        ->call('setTab', 'packs')->call('newPack')->call('dropDraft')->assertDispatched('gb-focus', id: 'gb-pk-h', keep: false)
+        ->call('togglePackFlag', 'sold')->call('togglePackFlag', 'sold')->assertDispatched('gb-focus', id: 'gb-pk-h', keep: true)
+        ->call('resetChanges')->assertDispatched('gb-focus', id: 'gb-panel', keep: true);
+});
+
+it('gives the focus back to the AI button when the AI fails', function (): void {
+    $staff = pnaStaff();
+    $code = pnaPlan($staff);
+    pnaFake(fn (string $text): string => throw new RuntimeException('down'));
+
+    Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')->call('pickCell', $code, 'en')
+        ->call('translateCell')->assertDispatched('gb-focus', id: 'gb-tr-n', keep: true)
+        ->call('translateMissing')->assertDispatched('gb-focus', id: 'gb-tr-h', keep: true);
+});
+
+it('says the public price list follows a save only while that page is open', function (): void {
+    $staff = pnaStaff();
+    $code = pnaPlan($staff);
+
+    foreach ([true => 'admin.pricing_toast_saved_public', false => 'admin.pricing_toast_saved'] as $open => $words) {
+        config(['billing.price_page.enabled' => (bool) $open]);
+        Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')->call('pickCell', $code, 'en')
+            ->set('tr.en.'.Index::k($code).'.name', 'Basic '.$open)
+            ->set('tr.en.'.Index::k($code).'.ben', "One\nTwo\nThree")
+            ->call('save')->assertSet('toast', __($words));
+    }
+});
+
 it('fills every empty cell, a language per call, and leaves what a person wrote or typed', function (): void {
     $staff = pnaStaff();
     [$one, $two] = [pnaPlan($staff), pnaPlan($staff, 'Nâng cao')];

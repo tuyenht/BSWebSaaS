@@ -13230,6 +13230,7 @@
     "admin.pricing_block_feats": "Not saved: the price or price tiers of :n features are not right (Feature prices tab).",
     "admin.pricing_block_packs": "Not saved: :n plans need fixing (Build plans tab).",
     "admin.pricing_toast_saved": "Saved. New orders and invoices use the new prices.",
+    "admin.pricing_toast_saved_public": "Saved. The public price list updates within a few minutes; new orders and invoices use the new prices.",
     "admin.pricing_toast_plan_now": "The price of plan :name changed from today. New orders and invoices use this price.",
     "admin.pricing_toast_plan_sched": "The price change of plan :name is scheduled from :date.",
     "admin.pricing_toast_cancelled": "The price change of plan :name was cancelled.",
