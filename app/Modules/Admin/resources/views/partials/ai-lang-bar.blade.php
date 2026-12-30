@@ -15,6 +15,9 @@
     $planWay = $planOn ? \App\Modules\Admin\Support\UpgradeInvitation::way() : null;
     // that message for who may take a plan: it names the button only where one is drawn
     $planToast = fn (string $names, string $none): string => __(($planWay['href'] ?? '') !== '' ? $names : $none, ['button' => $planWay['label'] ?? '']);
+    // the lock's mark in that message: drawn here, since an icon tag written inside the button's own attribute is
+    // compiled as part of the tag and breaks the button
+    $lockMark = ($aiBar['locked'] ?? false) ? \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="'.($lockUnder ? 'ri-lock' : 'ri-lock-2').'" class="size-4" />') : '';
     // why «Dịch sang N ngôn ngữ» is off (Concerns\TranslatesWithAi), or null while it may run
     $aiWhy = $aiBar['why'] ?? null;
     // the button that runs (not drawn for a member who may not edit, nor while the plan locks it)
@@ -159,7 +162,7 @@
         <x-slot:actions>
             <x-bs-admin::button variant="outline" color="secondary" size="sm" class="whitespace-nowrap" data-ai-locked
                                 aria-label="{{ __('catalog.ai.lock_aria') }}" title="{{ __('catalog.ai.lock_aria') }}" aria-describedby="lb-ai-lock" aria-disabled="true"
-                                x-on:click="$dispatch('bs-toast', { text: {{ Js::from($planOn ? $planToast('form_builder.ai.lock_toast', 'form_builder.ai.lock_note') : __('form_builder.ai.lock_toast_ask')) }}, icon: {{ Js::from(\Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />')) }}, stay: true, close: {{ Js::from(__('admin.close')) }} })">
+                                x-on:click="$dispatch('bs-toast', { text: {{ Js::from($planOn ? $planToast('form_builder.ai.lock_toast', 'form_builder.ai.lock_note') : __('form_builder.ai.lock_toast_ask')) }}, icon: {{ Js::from($lockMark) }}, stay: true, close: {{ Js::from(__('admin.close')) }} })">
                 <x-bs-admin::icon name="ri-lock" :class="$glyph" />{{ __('catalog.ai.short') }}
             </x-bs-admin::button>
         </x-slot:actions>
@@ -171,7 +174,7 @@
             <span class="inline-flex min-w-0 max-w-full flex-col items-end gap-1 has-[a]:mb-2">
                 <x-bs-admin::button variant="soft" color="primary" size="sm" class="whitespace-nowrap" data-ai-locked
                                     aria-label="{{ __('catalog.ai.lock_aria') }}" title="{{ $aiWhy }}" aria-describedby="lb-ai-lk" aria-disabled="true"
-                                    x-on:click="$dispatch('bs-toast', { text: {{ Js::from($planOn ? $planToast('catalog.ai.lock_toast', 'catalog.ai.locked') : __('catalog.ai.lock_toast_ask')) }}, icon: {{ Js::from(\Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock-2" class="size-4" />')) }}, stay: true, close: {{ Js::from(__('admin.close')) }} })">
+                                    x-on:click="$dispatch('bs-toast', { text: {{ Js::from($planOn ? $planToast('catalog.ai.lock_toast', 'catalog.ai.locked') : __('catalog.ai.lock_toast_ask')) }}, icon: {{ Js::from($lockMark) }}, stay: true, close: {{ Js::from(__('admin.close')) }} })">
                     <x-bs-admin::icon name="ri-lock-2" :class="$glyph" />{{ __('catalog.ai.short') }}
                 </x-bs-admin::button>
                 <span class="flex flex-col items-end text-end text-caption leading-normal text-text-muted [overflow-wrap:anywhere]" id="lb-ai-lk">

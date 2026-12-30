@@ -16,6 +16,7 @@ use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Cache\RateLimiter as Limiter;
 use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -817,6 +818,9 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
         expect(faiOpen($admin, $form)->html())->toContain('data-plan-lock-ask', e(__('admin.pu.ask_billing')))
             ->not->toContain('data-ai-lock-plan')->not->toContain('Xem gói nâng cấp')
             ->toContain(trim((string) Js::from(__('form_builder.ai.lock_toast_ask')), "'"));
+        // pressed, the locked «Dịch» shows its message: the button's script is whole, the mark inside it
+        expect(faiOpen($member, $form)->html())->toContain('icon: '.Js::from(Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />')))
+            ->not->toContain('Blade::render');
         // the payments without the settings: the support desk, in the button and in the message alike
         expect(faiOpen($owner, $form)->html())->toContain('data-ai-lock-plan', 'Liên hệ hỗ trợ', (string) Js::from('Gói hiện tại chưa có tính năng Dịch — bấm "Liên hệ hỗ trợ" ở ngay cạnh.'))
             ->not->toContain('data-plan-lock-ask')->not->toContain('Xem gói nâng cấp');
