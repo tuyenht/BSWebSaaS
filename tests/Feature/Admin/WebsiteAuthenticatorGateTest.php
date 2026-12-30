@@ -252,7 +252,9 @@ it('tells a refused member nothing of the waiting work on an error page either',
     $post = collect(wagRoutes())->first(fn (Route $route): bool => $route->methods() === ['POST'] && ! in_array($route->getName(), RequireWebsiteAuthenticator::OPEN_ROUTES, true));
     $page = (string) $this->actingAs($member)->post(wagAddress($post))->assertForbidden()->getContent();
     expect($unknown())->toContain('sidebar-label')->not->toContain($inbox)
-        ->and($page)->toContain('sidebar-label')->not->toContain($inbox);
+        ->and($page)->toContain('sidebar-label')->not->toContain($inbox)
+        // nor the bell, which no error page of a website draws
+        ->and($unknown())->not->toContain('data-bs-lazy="bsBell"')->and($page)->not->toContain('data-bs-lazy="bsBell"');
 });
 
 it('keeps an exact list of what is open, and of what a website’s admin answers outside the gate', function (): void {

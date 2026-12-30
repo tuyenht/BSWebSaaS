@@ -80,7 +80,7 @@
      member of a website that asks for the app first (RequireWebsiteAuthenticator). --}}
 @if (\App\Modules\Admin\Support\AdminPlane::isPlatform() ? ! ($consoleSearch ?? false) : ! auth()->user() instanceof \App\Modules\Identity\Models\User)
 @include('admin::partials.bell-frame', ['still' => true, 'platform' => true])
-@elseif (request()->attributes->has(\App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator::HELD))
+@elseif (empty($errorFrame) && request()->attributes->has(\App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator::HELD))
 @include('admin::partials.bell-frame', ['still' => true, 'platform' => false])
 @elseif (empty($errorFrame))
 @if (\App\Modules\Admin\Support\AdminPlane::isPlatform())
