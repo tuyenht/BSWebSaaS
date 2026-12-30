@@ -37,7 +37,7 @@
 {{-- gb-focus: a press the server answered took its control away, or turned it off for the wait, and the
      browser dropped the focus on the page; the focus someone has moved since stays (bsFocusBack) --}}
 <div class="flex flex-col gap-4" x-data
-     x-on:gb-focus.window="const none = document.createElement('i'); const was = window.bsOpener?.(none); window.bsFocusBack?.(none, () => ($event.detail.keep && was?.isConnected && was !== document.body && ! was.disabled ? was : document.getElementById($event.detail.id)))">
+     x-on:gb-focus.window="if (document.activeElement?.disabled) document.activeElement.blur(); const none = document.createElement('i'); const was = window.bsOpener?.(none); window.bsFocusBack?.(none, () => ($event.detail.keep && was?.isConnected && was !== document.body && ! was.disabled ? was : document.getElementById($event.detail.id)))">
     @if (! $canView)
         <x-bs-admin::state-card state="noperm" icon="ri-lock" :title="__('admin.pricing_noperm_title')">
             <p>{{ __('admin.pricing_noperm_text', ['role' => $group]) }}</p>

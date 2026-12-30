@@ -61,3 +61,21 @@ test('focus moved elsewhere meanwhile stays', async () => {
     p.document.getElementById('other').focus();
     assert.equal(await p.answer({ id: 'to', keep: false }), 'other');
 });
+
+test('a control turned off that still holds the focus gives it up to the place named', async () => {
+    const p = page();
+    const blur = p.press.blur.bind(p.press);
+    // a browser drops the focus of a turned-off button on blur(); jsdom ignores blur() there
+    p.press.blur = () => {
+        p.press.disabled = false;
+        blur();
+        p.press.disabled = true;
+    };
+    p.press.disabled = true;
+    assert.equal(await p.answer({ id: 'to', keep: true }), 'to');
+});
+
+test('a press answered in the browser alone names where the focus goes', () => {
+    const feats = readFileSync(new URL('../../app/Modules/Admin/resources/views/livewire/platform/pricing/partials/feats.blade.php', import.meta.url), 'utf8');
+    for (const source of [view, feats]) assert.match(source, /x-on:click="[^"]*focus\(/);
+});
