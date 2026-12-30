@@ -569,7 +569,7 @@ final class AdminServiceProvider extends ServiceProvider
 
             // The account menu's security reminder (one indexed passkey lookup, already read for a website's
             // admin; the rest is on the user row).
-            $hasPasskey = $view->getData()['hasPasskey'] ?? null;
+            $hasPasskey = $view->name() === 'admin::layouts.app' ? ($view->getData()['hasPasskey'] ?? null) : null;
             $view->with('securityReminder', $user ? app(SecurityReminder::class)->forShell($user, is_bool($hasPasskey) ? $hasPasskey : null) : null);
         });
 

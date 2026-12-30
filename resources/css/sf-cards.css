@@ -885,13 +885,15 @@
     .sf-card__icon,
     .sf-card__arrow,
     .sf-card__hover,
-    .sf-view-all__link {
+    .sf-view-all__link,
+    .entry-grid__card {
         transition: none;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
 
+    .entry-grid__card:hover,
     .sf-card:hover,
     .sf-card:hover .sf-card__img,
     .sf-card:hover .sf-card__icon,

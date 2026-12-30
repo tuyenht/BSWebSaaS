@@ -13,7 +13,7 @@
     $sfFirstPhoto = $sfLead ? null : array_key_first(array_filter($sfCaps, fn (array $c): bool => ! empty($c['image'])));
 @endphp
 <!doctype html>
-<html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
+<html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}{!! empty($motionOff) ? '' : ' data-motion="off"' !!}>
 <head>
 @include('theme::partials.head')
 @include('theme::partials.tracking', ['trackingSlot' => 'head'])

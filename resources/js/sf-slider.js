@@ -11,7 +11,14 @@
 // still drawing.
 import { groupDot, loopDot, loopHome, railDot, railPages, railTarget, swipe, wrap } from './sf-slider-math.js';
 
-const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+const device = window.matchMedia('(prefers-reduced-motion: reduce)');
+// Less motion: the device asks for it, or the website has its motion switched off.
+const reduce = {
+    get matches() {
+        return document.documentElement.dataset.motion === 'off' || device.matches;
+    },
+    addEventListener: (type, fn) => device.addEventListener?.(type, fn),
+};
 // Something covers the page (the search panel, storefront.js, which says so with sf:cover): nothing rotates.
 const covered = () => document.documentElement.classList.contains('sf-search-open');
 const HOLD = 10000;

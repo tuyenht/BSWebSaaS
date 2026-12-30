@@ -30,7 +30,7 @@
 ])
 @php($noticeActions = $notice['actions'] ?? (empty($notice['action']) ? [] : [$notice['action']]))
 <!doctype html>
-<html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
+<html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}{!! empty($motionOff) ? '' : ' data-motion="off"' !!}>
 <head>
 @include('theme::partials.head')
 </head>
