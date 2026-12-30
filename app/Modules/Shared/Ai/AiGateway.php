@@ -552,9 +552,15 @@ final readonly class AiGateway
         }
     }
 
-    /** One more call of this website reached the AI and wrote nothing (a cache error is only reported). */
+    /**
+     * One more call of this website reached the AI and wrote nothing (a cache error is only reported). Not
+     * counted when there was no key to call with: that is the platform's matter, and ends with a new key.
+     */
     public function failed(AiTask $task, int $siteId): void
     {
+        if (AiProviderCall::refused($task->value)) {
+            return;
+        }
         try {
             RateLimiter::hit(self::failureKey($task, $siteId), self::FAILURE_WINDOW);
         } catch (Throwable $e) {

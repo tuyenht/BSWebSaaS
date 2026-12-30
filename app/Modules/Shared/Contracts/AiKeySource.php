@@ -23,4 +23,10 @@ interface AiKeySource
      * @throws AiKeyUnavailable no call may be made to $provider
      */
     public function keyFor(string $provider): ?AiStoredKey;
+
+    /**
+     * Whether keyFor() last answered this request or job with AiKeyUnavailable: no call was made, so its
+     * failure says nothing of the AI and does not count toward a website's pause (AiGateway::failed()).
+     */
+    public function refused(string $provider): bool;
 }
