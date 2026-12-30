@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Concerns;
 
+use App\Modules\Admin\Support\Entries\DocumentFileLabel;
 use App\Modules\Admin\Support\Entries\PostCategoryChoices;
+use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Actions\SaveLegalDocument;
@@ -89,9 +91,9 @@ trait EditsLegalDocument
     public array $legalLoaded = [];
 
     /**
-     * The file just taken off, for «Hoàn tác»: its ulid, its name and its place.
+     * The file just taken off, for «Hoàn tác»: its name, and the files as they were before.
      *
-     * @var array{ulid: string, name: string, at: int}|null
+     * @var array{name: string, files: list<string>}|null
      */
     #[Locked]
     public ?array $legalUndo = null;
@@ -253,21 +255,24 @@ trait EditsLegalDocument
         $this->legalFocus($this->legalFilesSpot());
     }
 
-    /** «Bỏ»: the file leaves the document (stored so with the next save; it stays in the library). */
+    /**
+     * «Bỏ»: the file leaves the document (stored so with the next save; it stays in the library). A post of the
+     * document library has no other file then: annexes from its time in «Văn bản», which its card does not
+     * show, do not take the place of the one taken off.
+     */
     public function dropLegalFile(string $ulid): void
     {
         $this->authorizeEditing();
-        $at = array_search($ulid, $this->legalFiles, true);
-        if ($this->legalFilesHeld() || ! is_int($at)) {
+        if ($this->legalFilesHeld() || ! in_array($ulid, $this->legalFiles, true)) {
             return;
         }
-        $this->legalUndo = ['ulid' => $ulid, 'name' => $this->legalFileRow($ulid)?->downloadName() ?? '', 'at' => $at];
-        $this->legalFiles = array_values(array_diff($this->legalFiles, [$ulid]));
+        $this->legalUndo = ['name' => $this->legalFileRow($ulid)?->downloadName() ?? '', 'files' => $this->legalFiles];
+        $this->legalFiles = $this->libraryShown() ? [] : array_values(array_diff($this->legalFiles, [$ulid]));
         $this->resetErrorBag('legalFiles');
         $this->legalFocus('entry-legal-undo');
     }
 
-    /** «Hoàn tác»: the file taken off goes back to its place. */
+    /** «Hoàn tác»: the files as they were before «Bỏ». Every other change of the files ends the offer. */
     public function undoLegalFile(): void
     {
         $this->authorizeEditing();
@@ -276,18 +281,20 @@ trait EditsLegalDocument
             return;
         }
         $this->legalUndo = null;
-        if (! in_array($undo['ulid'], $this->legalFiles, true)) {
-            $files = $this->legalFiles;
-            array_splice($files, min($undo['at'], count($files)), 0, [$undo['ulid']]);
-            $this->legalFiles = $files;
-        }
+        $this->legalFiles = $undo['files'];
         $this->legalFocus($this->legalFilesSpot());
     }
 
-    /** Where the focus goes after a change of the files: the button that adds one (the library's, that picks its file), or the card's name while that button is locked or not drawn. */
+    /** Where the focus goes after a change of the files or a refusal about them: the button that adds one (the library's, that picks its file), or the card's name while that button is locked or not drawn. */
     private function legalFilesSpot(): string
     {
-        return (! $this->libraryShown() && count($this->legalFiles) >= LegalDocumentFiles::MAX_FILES) || ! Gate::allows('media.view') ? 'entry-legal-files-h' : 'entry-legal-add';
+        return $this->legalFilesRead() || (! $this->libraryShown() && count($this->legalFiles) >= LegalDocumentFiles::MAX_FILES) || ! Gate::allows('media.view') ? 'entry-legal-files-h' : 'entry-legal-add';
+    }
+
+    /** Whether the files are only read here, as legalCard() and libraryCard() draw them: no button that changes them stands. */
+    private function legalFilesRead(): bool
+    {
+        return $this->legalWhy() !== null || $this->editsHeldBack() || $this->scheduleLocked();
     }
 
     /** Whether the open picker was opened for a file of the document. */
@@ -564,10 +571,39 @@ trait EditsLegalDocument
         return $this->libraryShown() ? 'entry-legal-files-h' : 'entry-legal-h';
     }
 
-    /** Why the library's post may not be on the website as the form stands: the sentence for its card, by what the member asked. */
+    /**
+     * Why the library's post may not be on the website as the form stands: the sentence for its card, by what the
+     * member asked. In another language, where the file is only read, it names the version that chooses it.
+     */
     private function noFileWords(): string
     {
-        return Cast::string(__($this->status === EntryStatus::Published->value ? 'document_library.ed_live_no_file' : 'document_library.ed_no_file'));
+        $key = $this->status === EntryStatus::Published->value ? 'document_library.ed_live_no_file' : 'document_library.ed_no_file';
+
+        return Cast::string($this->sharedLocked()
+            ? __($key.'_lang', ['lang' => Locales::label(app(SiteLocale::class)->default())])
+            : __($key));
+    }
+
+    /**
+     * The way from another language to the version where the file is chosen, with the words the unsaved-changes
+     * dialog says for it: the default language's own link in the language bar. Null in that version.
+     *
+     * @return array{href: string, label: string, ask: array<string, string>}|null
+     */
+    private function legalSourceLink(): ?array
+    {
+        $source = null;
+        $current = null;
+        foreach ($this->langBar as $version) {
+            $source = $version['source'] ? $version : $source;
+            $current = $version['current'] ? $version : $current;
+        }
+
+        return ! $this->sharedLocked() || $source === null || $current === null ? null : [
+            'href' => $source['href'],
+            'label' => Cast::string(__('document_library.open_source', ['lang' => Locales::label($source['code'])])),
+            'ask' => LangBar::switchWords($current['label'], $source['label']),
+        ];
     }
 
     /**
@@ -1011,7 +1047,7 @@ trait EditsLegalDocument
     /**
      * What «Tệp tài liệu» draws for a post of the document library, or null; $locked and $held as in legalCard().
      *
-     * @return array{read: bool, why: string|null, newer: array{taken: bool, rows: list<array{label: string, mine: string, theirs: string}>}|null, files: list<array{ulid: string, name: string, kind: string, size: string}>, mayPick: bool}|null
+     * @return array{read: bool, why: string|null, source: array{href: string, label: string, ask: array<string, string>}|null, newer: array{taken: bool, rows: list<array{label: string, mine: string, theirs: string}>}|null, files: list<array{ulid: string, name: string, kind: string, size: string}>, mayPick: bool}|null
      */
     private function libraryCard(bool $locked, bool $held): ?array
     {
@@ -1027,6 +1063,7 @@ trait EditsLegalDocument
                 'taken' => ! $this->legalAsked(),
                 'rows' => $this->legalRows($this->legalNewer['mine'] ?? $this->typedLegal(), $this->legalNewer['theirs']),
             ],
+            'source' => $this->legalSourceLink(),
             'files' => array_slice($this->legalFileRows(), 0, 1),
             'mayPick' => Gate::allows('media.view'),
         ];
@@ -1097,9 +1134,7 @@ trait EditsLegalDocument
             $rows[] = [
                 'ulid' => $ulid,
                 'name' => $media?->downloadName() ?? Cast::string(__('legal_documents.ed.file_gone')),
-                'kind' => match ($media?->mime) {
-                    'application/pdf' => 'PDF', 'image/jpeg' => 'JPG', 'image/png' => 'PNG', 'image/webp' => 'WebP', default => '',
-                },
+                'kind' => DocumentFileLabel::kind($media?->mime),
                 'size' => $media !== null ? Bytes::size($media->size) : '',
             ];
         }

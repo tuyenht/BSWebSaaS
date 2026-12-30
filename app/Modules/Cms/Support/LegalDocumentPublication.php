@@ -33,10 +33,11 @@ use Illuminate\Support\Facades\DB;
  *    the rule about the result, so no road has to predict what it does to the posts it moves.
  *
  * What holds at all times: a post of the section stored as published is complete, in the Trash too. A
- * post keeps its status there and a restore puts it straight back on the website, asking nothing, so
+ * post keeps its status there and a restore puts it straight back on the website, so
  * guardLive() and the two counts take the posts in the Trash like the others. A library file is the
  * exception: its own move to the Trash is not refused while a published post uses it (as for the files of
- * an official document), so a restore of such a post asks again (guardRestore()).
+ * an official document), so a restore asks lacksFileOnline() and brings such a post back as a draft
+ * (TransitionEntryStatus::restore()).
  *
  * A post belongs to the section through its main category (SectionResolver). One with no main category
  * is a document when it carries a document's facts: its type is what is missing. So a document re-filed
@@ -86,17 +87,10 @@ final readonly class LegalDocumentPublication
         }
     }
 
-    /**
-     * Refuse to bring a post of the document library back from the Trash straight onto the website while its
-     * file is gone. Any other post is not refused.
-     *
-     * @throws IncompleteLegalDocumentException
-     */
-    public function guardRestore(Entry $entry): void
+    /** Whether $entry is a post of the document library stored as published while its file is gone. */
+    public function lacksFileOnline(Entry $entry): bool
     {
-        if ($entry->status === 'published' && $this->missing($entry) === [self::FILE]) {
-            throw IncompleteLegalDocumentException::for([self::FILE]);
-        }
+        return $entry->status === 'published' && $this->missing($entry) === [self::FILE];
     }
 
     /**

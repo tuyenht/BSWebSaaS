@@ -5,6 +5,7 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Provisioning\ContentPack\Applier;
 use App\Modules\Provisioning\ContentPack\PackReader;
@@ -170,4 +171,23 @@ it('refuses to move a category with a live post without facts under the section'
     ContentPacks::in($this->siteId, fn () => Entry::query()->findOrFail($post)->update(['status' => 'draft']));
     $apply();
     expect($parent())->not->toBeNull();
+});
+
+it('refuses to make the document library on a category that holds a live post without a file', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    $post = pldStaffPost($this->siteId, 'thong-bao');
+    $before = pldSections($this->siteId);
+    pldPack($this->folder, ['items' => [pldSection(DocumentLibrary::KEY, PLD_CATEGORY)]]);
+
+    [$exit, $output] = ContentPacks::load();
+
+    expect($exit)->not->toBe(0)
+        ->and($output)->toContain('documents of the library without a file: 1 (')->toContain('nothing was changed')
+        ->and(pldSections($this->siteId))->toBe($before);
+
+    // with only a draft there the section is made
+    ContentPacks::in($this->siteId, fn () => Entry::query()->findOrFail($post)->update(['status' => 'draft']));
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output)->and(pldSections($this->siteId))->toContain(DocumentLibrary::KEY);
 });

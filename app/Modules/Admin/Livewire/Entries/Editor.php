@@ -3743,10 +3743,7 @@ final class Editor extends Component
         // the saved row, read once for the workflow panel and the schedule band (a governed entry only)
         $row = $workflow !== null && $this->ulid !== null ? $this->resolveOrFail($this->ulid) : null;
         // the same row for the pending change's band and buttons; none once it went to the Trash in another tab.
-        // A member who may publish a post no workflow governs, with no change open when the form was read,
-        // writes live: nothing to read (a change opened since in another tab refuses the save as stale).
-        $heldBack = $workflow !== null || ! $this->mayPublish || $this->changeSeen !== null;
-        $liveRow = $this->ulid !== null && $this->status === 'published' && $heldBack ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
+        $liveRow = $this->editsHeldBack() ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
         // a scheduled entry locked for this member (approved for later: for everyone) stays so until its schedule
         // is cancelled: the band says why, and neither the bar, the leave dialog nor the builder offers a save
         $scheduled = $this->ulid !== null && $this->status === EntryStatus::Scheduled->value
@@ -5241,6 +5238,26 @@ final class Editor extends Component
     private function docNoun(): string
     {
         return Cast::string(__($this->type === 'page' ? 'entries.ed.doc_page' : 'entries.ed.doc_post'));
+    }
+
+    /**
+     * Whether what is edited here of a live post goes into a pending change. A member who may publish a post no
+     * workflow governs, with no change open when the form was read, writes live (a change opened since in
+     * another tab refuses the save as stale).
+     */
+    private function editsHeldBack(): bool
+    {
+        return $this->ulid !== null && $this->status === EntryStatus::Published->value
+            && ($this->governingWorkflow() !== null || ! $this->mayPublish || $this->changeSeen !== null);
+    }
+
+    /** Whether the schedule locks this post for this member (approved for later: for everyone). */
+    private function scheduleLocked(): bool
+    {
+        $scheduled = $this->ulid !== null && $this->status === EntryStatus::Scheduled->value
+            ? Entry::query()->where('ulid', $this->ulid)->first() : null;
+
+        return $scheduled !== null && app(SaveEntryDraft::class)->scheduleLock($scheduled, $this->user()) !== null;
     }
 
     /** One value for every language (cover, look, shown day): set in the website's default language only. */

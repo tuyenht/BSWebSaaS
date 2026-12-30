@@ -1,17 +1,21 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\LegalDocumentFiles;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -82,6 +86,19 @@ function dleOpen(User $user, Entry $entry): mixed
 function dlePick(mixed $editor, Media $file): mixed
 {
     return $editor->call('openLegalPicker')->call('pickImage', $file->id);
+}
+
+/** A document on the website, then its file moved to the Trash. */
+function dleLiveBare(Taxonomy $category): Entry
+{
+    $user = dleUser();
+    $post = dlePost($category);
+    $file = dleFile('da-mat');
+    app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
+    app(PublishEntry::class)->handle($post->fresh(), 'vi', $user);
+    $file->delete();
+
+    return $post->fresh();
 }
 
 function dleFocus(mixed $editor): string
@@ -198,5 +215,95 @@ it('reads no document file for a post of another section', function (): void {
         $asked = array_filter(DB::getQueryLog(), static fn (array $q): bool => in_array(LegalDocumentFiles::COLLECTION, $q['bindings'], true));
         DB::disableQueryLog();
         expect($asked)->toBe([]);
+    });
+});
+
+it('leads to the name of the card where the file is only read in another language, and says which version chooses it', function (): void {
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    app(Tenancy::class)->enter(1, function (): void {
+        app(SiteLocale::class)->forget();
+        $post = dlePost(dleSection());
+        $post->translations()->create(['locale' => 'en', 'title' => 'Catalogue EN', 'slug' => 'tl-en', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $source = Locales::label('vi');
+
+        $editor = Livewire::actingAs(dleUser())->test(Editor::class, ['ulid' => $post->ulid, 'locale' => 'en'])
+            ->assertDontSeeHtml('data-legal-source')
+            ->call('publish')->assertHasErrors('legalFiles')
+            ->assertSee("Tệp được chọn ở bản {$source}, ngôn ngữ mặc định của website")
+            ->assertSeeHtml('id="entry-legal-files-h" tabindex="-1"')
+            ->assertSeeHtml('data-legal-source')->assertSee('Mở bản '.$source)
+            ->assertSeeHtml('href="'.route('admin.entries.edit', ['ulid' => $post->ulid]).'"');
+        expect(dleFocus($editor))->toContain('entry-legal-files-h')->not->toContain('entry-legal-add')
+            ->and($post->fresh()->status)->toBe('draft');
+    });
+});
+
+it('leads to the name of the card while the edits of a live document wait for approval', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = dleLiveBare(dleSection());
+        $editor = dleOpen(dleUser('entries.publish'), $post)->call('publish')->assertHasErrors('legalFiles')->assertDontSeeHtml('data-legal-source');
+        expect(dleFocus($editor))->toContain('entry-legal-files-h')->not->toContain('entry-legal-add');
+
+        $own = dleOpen(dleUser(), $post)->call('publish')->assertHasErrors('legalFiles');
+        expect(dleFocus($own))->toContain('entry-legal-add');
+    });
+});
+
+it('does not schedule a document without a file', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = dlePost(dleSection());
+        dleOpen(dleUser(), $post)->set('statusTo', 'scheduled')->call('save')
+            ->assertHasErrors('legalFiles')->assertSee('Chưa đăng được: tài liệu chưa có tệp.');
+        expect($post->fresh()->status)->toBe('draft');
+    });
+});
+
+it('goes to review without a file, and past the review only with one', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = User::factory()->create();
+        grantRole($user, 'dle-reviewer', ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'entries.submit', 'entries.review', 'entries.approve', 'media.view', 'media.upload']);
+        $post = dlePost(dleSection());
+        app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
+
+        $editor = dleOpen($user->fresh(), $post)->call('applyTransition', 'submit')->assertHasNoErrors();
+        expect($post->fresh()->workflow_state)->toBe('pending');
+        $editor->call('applyTransition', 'approve')->assertHasErrors('legalFiles');
+        expect($post->fresh()->workflow_state)->toBe('pending')->and(dleFocus($editor))->toContain('entry-legal-add');
+
+        dlePick($editor, dleFile('catalogue'))->call('applyTransition', 'approve')->assertHasNoErrors();
+        expect($post->fresh()->status)->toBe('published');
+    });
+});
+
+it('does not take a live post without a file into the library through the form', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $news = dleSection('posts');
+        $library = dleSection();
+        $post = dlePost($news);
+        app(PublishEntry::class)->handle($post, 'vi', $user);
+
+        dleOpen($user, $post->fresh())->set('categoryId', $library->id)->call('save')
+            ->assertHasErrors('legalFiles')->assertSee('tài liệu đang hiện trên website nên phải có tệp');
+        expect($post->fresh()->primaryCategory()?->id)->toBe($news->id);
+    });
+});
+
+it('leaves no hidden annex behind when the file is taken off, and puts back exactly what was there', function (): void {
+    DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $library = dleSection();
+        $post = dlePost(dleSection(LegalDocumentSection::KEY));
+        $all = [dleFile('chinh')->ulid, dleFile('phu-luc-1')->ulid, dleFile('phu-luc-2')->ulid];
+        app(LegalDocumentFiles::class)->sync($post, $all, $user);
+
+        $editor = dleOpen($user, $post->fresh())->assertSet('legalFiles', $all)->set('categoryId', $library->id)
+            ->assertSee('chinh.pdf')->assertDontSee('phu-luc-1.pdf')
+            ->call('dropLegalFile', $all[0])->assertSet('legalFiles', [])->assertDontSee('phu-luc-1.pdf')
+            ->call('undoLegalFile')->assertSet('legalFiles', $all);
+
+        $editor->call('dropLegalFile', $all[0])->call('save')->assertHasNoErrors();
+        expect(dleFiles($post))->toBe([]);
     });
 });

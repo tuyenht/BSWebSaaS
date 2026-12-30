@@ -53,7 +53,13 @@
             @endforeach
         </ul>
     @endif
-    @error('legalFiles') <x-bs-admin::field-error id="entry-legal-files-e">{{ $message }}</x-bs-admin::field-error> @enderror
+    @error('legalFiles') <x-bs-admin::field-error id="entry-legal-files-e">{{ $message }}</x-bs-admin::field-error>
+        @if ($one && $docCard['source'] !== null)
+            <div>
+                <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$docCard['source']['href']" :attributes="new \Illuminate\View\ComponentAttributeBag($docCard['source']['ask'])" data-legal-source>{{ $docCard['source']['label'] }}</x-bs-admin::button>
+            </div>
+        @endif
+    @enderror
     @if ($legalUndo !== null && ! $docCard['read'])
         <x-bs-admin::alert color="info" icon="ri-delete-bin" role="status">
             <div class="flex flex-wrap items-center gap-2">

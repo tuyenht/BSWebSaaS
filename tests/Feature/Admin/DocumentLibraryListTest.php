@@ -1,6 +1,8 @@
 <?php
 
+use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index as EntriesIndex;
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\DocumentLibrary;
@@ -14,6 +16,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Lang;
 use Livewire\Livewire;
 
 /*
@@ -235,3 +238,36 @@ it('refuses the row\'s publish for a post without a file, in the list\'s message
         expect($post->fresh()->status)->toBe('draft');
     });
 });
+
+it('writes the kind and size as the editor\'s card does, in the admin\'s language', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        app()->setLocale('en');
+        $user = dllUser();
+        $post = dllPost(dllSection(), 'Colour chart');
+        dllAttach($user, $post, 'bang-mau', 'image/webp', 2_411_725);
+
+        dllList($user)->assertSee('WebP · 2.3 MB');
+        Livewire::actingAs($user)->test(Editor::class, ['ulid' => $post->ulid])->assertSee('WebP · 2.3 MB');
+    });
+});
+
+it('says what became of a document in the section\'s own words', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dllUser();
+        $post = dllPost(dllSection(), 'Có tệp');
+        dllAttach($user, $post, 'catalogue');
+
+        dllList($user)->set('selected', [$post->ulid])->call('bulkPublish')
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => $params['text'] === 'Đã đăng 1 tài liệu.')
+            ->call('restore', $post->ulid)
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => $params['text'] === 'Tài liệu này vừa được người khác thay đổi — danh sách đã được tải lại.');
+    });
+});
+
+it('has the messages of the list in its own words in every language', function (string $locale): void {
+    app()->setLocale($locale);
+    foreach (['workflow_governed', 'row_stale', 'err_duplicate_refused', 'bulk_skipped', 'bulk_skipped_trash', 'bulk_restored', 'bulk_published', 'bulk_sent', 'bulk_unpublished', 'bulk_drafted', 'bulk_duplicated', 'bulk_trashed', 'bulk_destroyed', 'bulk_too_many', 'bulk_governed', 'bulk_path_taken', 'bulk_expired', 'bulk_blocked', 'bulk_failed', 'bulk_conflict'] as $key) {
+        expect(Lang::has('sections.documents.entries.'.$key, $locale, false))->toBeTrue($key)
+            ->and(SectionWords::text(DocumentLibrary::KEY, 'entries.'.$key))->not->toContain('văn bản');
+    }
+})->with(['vi', 'en', 'ja', 'zh']);
