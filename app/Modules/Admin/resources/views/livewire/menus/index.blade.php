@@ -280,8 +280,10 @@
                                         </div>
                                     </template>
                                     <span class="flex items-start gap-1.5 text-caption leading-normal" :class="m.use.length ? 'text-success-text' : 'text-warning-text'">
-                                        <span class="mt-0.5 shrink-0"><x-bs-admin::icon name="ri-checkbox-circle" class="size-3.5" /></span>
-                                        <span x-text="m.use.length ? @js($u('used_in')).replace(':where', m.use.join(' · ')) : @js($u('unused'))"></span>
+                                        <span class="mt-0.5 shrink-0" x-show="m.use.length"><x-bs-admin::icon name="ri-checkbox-circle" class="size-3.5" /></span>
+                                        <span class="mt-0.5 shrink-0" x-show="! m.use.length"><x-bs-admin::icon name="ri-error-warning" class="size-3.5" /></span>
+                                        {{-- the warning ink falls under 4.5:1 on the chosen row's tint: there the icon alone keeps it --}}
+                                        <span :class="m.on && ! m.use.length && 'text-text'" x-text="m.use.length ? @js($u('used_in')).replace(':where', m.use.join(' · ')) : @js($u('unused'))"></span>
                                     </span>
                                 </div>
                             </template>
