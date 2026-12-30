@@ -97,7 +97,8 @@ function dleLiveBare(Taxonomy $category): Entry
     $file = dleFile('da-mat');
     app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
     app(PublishEntry::class)->handle($post->fresh(), 'vi', $user);
-    $file->delete();
+    // no road of the admin puts it there any more: written straight into the table
+    DB::table('media')->where('id', $file->id)->update(['deleted_at' => now()]);
 
     return $post->fresh();
 }

@@ -614,9 +614,10 @@ it('keeps the file in the picker too, and shows why', function (): void {
         $plain = dlbFile('thuong');
         $user = dlbUser('catalog.view', 'catalog.manage', 'media.view', 'media.delete.any');
 
-        Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')
-            ->set('pickerSelected', [$held->id, $plain->id])->call('pickerBulkDelete')
-            ->assertSee(trans_choice('media.lib.ask_trash_kept_document', 1, ['n' => 1]));
+        // as the browser sends it from inside the picker, which draws on its own
+        $page = Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')->set('pickerSelected', [$held->id, $plain->id])
+            ->update(calls: [['method' => 'pickerBulkDelete', 'params' => [], 'path' => '', 'metadata' => ['island' => ['name' => 'mediaPicker', 'mode' => 'morph']]]]);
+        expect(implode('', (array) ($page->effects['islandFragments'] ?? [])))->toContain(trans_choice('media.lib.ask_trash_kept_document', 1, ['n' => 1]));
         expect(Media::onlyTrashed()->pluck('slug')->all())->toBe(['thuong']);
     });
 });
