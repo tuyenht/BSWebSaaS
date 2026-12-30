@@ -5408,6 +5408,7 @@
     "entries.look_width_narrow": "狭い",
     "entries.look_width_contained": "標準",
     "entries.look_width_full": "全幅",
+    "entries.look_width_note": "ここのパソコン用プレビューは幅1080pxで実際のページより狭いため、「標準」と「全幅」はほぼ同じに見えます。違いはより広い画面で分かります。",
     "entries.look_align": "文字揃え",
     "entries.look_align_left": "左",
     "entries.look_align_center": "中央",

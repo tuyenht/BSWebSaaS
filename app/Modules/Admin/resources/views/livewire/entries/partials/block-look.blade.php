@@ -144,6 +144,10 @@
                         <button type="button" wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $value }}')" aria-pressed="{{ ($props[$prop] ?? $values[$prop === 'width' ? 1 : 0]) === $value ? 'true' : 'false' }}">{{ __('entries.look_'.$prop.'_'.$value) }}</button>
                     @endforeach
                 </div>
+                @if ($inPanel && $prop === 'width')
+                    {{-- the desktop preview is narrower than a wide page, where the widths differ --}}
+                    <p class="block-look__hint" x-show="device === 'desktop'">{{ __('entries.look_width_note') }}</p>
+                @endif
             </div>
         @endforeach
         @foreach ($kindRows as $row)

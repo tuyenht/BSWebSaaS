@@ -525,3 +525,16 @@ it('draws the picture\'s box in a shared block\'s form too', function (): void {
             ->assertSet('blocks.0.props.image_ratio', '4:3');
     });
 });
+
+it('says under «Độ rộng nội dung» why the widths look alike in the desktop preview', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = bptOpen([['type' => 'about', 'props' => ['heading' => 'Một']]]);
+        $note = __('entries.look_width_note');
+
+        expect($note)->not->toBe('entries.look_width_note')
+            ->and(bptTab($c, 'look'))->toContain('x-show="device === \'desktop\'">'.$note)
+            ->and(substr_count($c->html(), $note))->toBe(1)
+            // the form under a block's row has no preview, so no note
+            ->and(bptOpen([['type' => 'about', 'props' => ['heading' => 'Hai']]], open: false)->html())->not->toContain($note);
+    });
+});

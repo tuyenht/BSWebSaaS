@@ -5408,6 +5408,7 @@
     "entries.look_width_narrow": "Hẹp",
     "entries.look_width_contained": "Chuẩn",
     "entries.look_width_full": "Tràn viền",
+    "entries.look_width_note": "Khung xem máy tính ở đây rộng 1080px, hẹp hơn khung trang thật, nên «Chuẩn» và «Tràn viền» trông gần giống nhau; trên màn rộng hơn khác biệt mới rõ.",
     "entries.look_align": "Căn chữ",
     "entries.look_align_left": "Trái",
     "entries.look_align_center": "Giữa",

@@ -10,7 +10,8 @@
     button: the rotation pauses while a mouse is over the band or focus is inside it (see sf-slider.js).
     `autoplay` is in seconds (0 = off, else 5–15); `overlay` darkens the photo 55–80% (default 60):
     white text over a white photo still reads 4.76:1 at 55%. Each slide has its own two buttons (a
-    blank label = none); the band has none (SlideButtons).
+    blank label = none); the band has none (SlideButtons). A slide with no photo (`sf-slide--plain`)
+    takes the colour set the block chose; a photo slide looks the same in every set.
     In the page builder's preview (BuilderPreview) nothing rotates, so the slide being edited stays,
     and each slide names its place in the block's list (data-pb-slide), for the builder's own arrows,
     dots and «Ảnh n/N» (sf-builder-bridge.js). There each empty slide up to the fifth
@@ -79,7 +80,7 @@
             $sfCta1Label = $sfSlide['buttons']['cta']['label'];
             $sfCta2Label = $sfSlide['buttons']['cta2']['label'];
         @endphp
-        <div class="sf-slide{{ $sfIndex === 0 ? ' is-active' : '' }}"@if ($sfBuilder) data-pb-slide="{{ (int) $sfSlide['at'] }}"@endif role="group" aria-roledescription="slide" aria-label="{{ __('storefront.slide_of', ['n' => $sfIndex + 1, 'total' => $sfCount]) }}">
+        <div class="sf-slide{{ $sfSlide['image'] === null ? ' sf-slide--plain' : '' }}{{ $sfIndex === 0 ? ' is-active' : '' }}"@if ($sfBuilder) data-pb-slide="{{ (int) $sfSlide['at'] }}"@endif role="group" aria-roledescription="slide" aria-label="{{ __('storefront.slide_of', ['n' => $sfIndex + 1, 'total' => $sfCount]) }}">
 @if ($sfSlide['image'] !== null)
             <div class="sf-slide__media"@if ($sfIndex > 0) hidden @endif>
                 @include('theme::partials.sf-img', ['src' => $sfSlide['image'], 'srcset' => $sfSlide['srcset'], 'sizes' => '100vw', 'w' => 1600, 'h' => 900, 'priority' => $sfIndex === 0 && ! empty($props['_high']) ? 'high' : 'lazy', 'class' => 'sf-slide__img'])

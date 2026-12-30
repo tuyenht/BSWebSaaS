@@ -5408,6 +5408,7 @@
     "entries.look_width_narrow": "窄",
     "entries.look_width_contained": "标准",
     "entries.look_width_full": "通栏",
+    "entries.look_width_note": "此处的电脑预览宽 1080px，比实际页面窄，因此「标准」和「通栏」看起来几乎相同；在更宽的屏幕上差别才明显。",
     "entries.look_align": "文字对齐",
     "entries.look_align_left": "左",
     "entries.look_align_center": "居中",

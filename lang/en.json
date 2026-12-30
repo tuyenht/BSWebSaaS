@@ -5408,6 +5408,7 @@
     "entries.look_width_narrow": "Narrow",
     "entries.look_width_contained": "Standard",
     "entries.look_width_full": "Full width",
+    "entries.look_width_note": "The desktop preview here is 1080px wide, narrower than the real page, so «Standard» and «Full width» look almost the same; the difference shows on a wider screen.",
     "entries.look_align": "Text alignment",
     "entries.look_align_left": "Left",
     "entries.look_align_center": "Centre",
