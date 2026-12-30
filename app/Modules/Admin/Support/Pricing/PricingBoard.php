@@ -40,22 +40,6 @@ final readonly class PricingBoard
     public const int HISTORY_MAX = 20;
 
     /**
-     * Whether each feature included in every plan already runs, as the board states it (ai-quota.js, `live`).
-     * The catalog cannot tell: it includes the data export in every plan and does not mark it as coming.
-     * The change that ships a feature sets its line here. «AI kèm gói» has no state on the board.
-     */
-    private const array RUNS = [
-        'feature.float' => true,
-        'feature.form' => true,
-        'feature.track' => true,
-        'feature.seo' => true,
-        'feature.search' => true,
-        'feature.mail' => true,
-        'feature.secure' => true,
-        'feature.export' => false,
-    ];
-
-    /**
      * What one unit of a feature sold by the unit is, as the board states it (ai-quota.js, `unit`): the last
      * part of its text key (admin.pricing_unit_*). The catalog holds no unit for a feature. The change that adds
      * a feature sold by the unit sets its line here; one that has tiers and no line is counted in «đơn vị».
@@ -74,12 +58,6 @@ final readonly class PricingBoard
     private const int AI_MARKUP_DEN = 2;
 
     public function __construct(private PlatformAccess $platform) {}
-
-    /** Whether a feature included in every plan runs; null when nothing says so, and the page then shows no state. */
-    public static function runs(string $code): ?bool
-    {
-        return self::RUNS[$code] ?? null;
-    }
 
     /**
      * The word for one unit of a feature sold by the unit; null for an item with no price tiers to set here
