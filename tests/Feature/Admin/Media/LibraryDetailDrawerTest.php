@@ -701,6 +701,23 @@ it('keeps the drawer open and says why when the open file became a brand image s
     });
 });
 
+it('keeps the chosen files chosen when none of them may go any more since the question', function (): void {
+    $user = drwUser(['media.view', 'media.upload', 'media.delete.any']);
+    $file = drwFile('bieu-trung.png');
+
+    app(Tenancy::class)->enter(1, function () use ($user, $file): void {
+        drwUse($file);
+        $page = Livewire::actingAs($user)->test(Library::class)->call('togglePick', $file->ulid)
+            ->call('trashPicked')->assertSet('askTrashOpen', true);
+        SiteProfile::query()->firstOrNew()->fill(['logo_media_id' => $file->id])->save();
+
+        $page->call('confirmTrash')
+            ->assertSet('toast', __('media.lib.trash_none_brand'))
+            ->assertSet('picked', [$file->ulid]);
+        expect(Media::query()->whereKey($file->id)->exists())->toBeTrue();
+    });
+});
+
 it('keeps the drawer open and says why when the open file is not, or no longer, this member\'s to delete', function (): void {
     $author = drwRole('author');
     $theirs = drwFile('cua-chi-mai.png', ['created_by' => drwRole('editor', 'Chị Mai')->id]);

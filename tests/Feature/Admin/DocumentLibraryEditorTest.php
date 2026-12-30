@@ -389,6 +389,39 @@ it('names the version that chooses the file of a scheduled document, in another 
         Livewire::actingAs($user)->test(Editor::class, ['ulid' => $post->ulid, 'locale' => 'en'])->call('publish')->assertHasErrors('legalFiles')
             ->assertSee("Giờ đã hẹn vẫn giữ nguyên, nhưng đến giờ đó tài liệu chỉ lên website khi đã có tệp. Tệp được chọn ở bản {$source}, ngôn ngữ mặc định của website.");
         expect($post->fresh()->status)->toBe('scheduled');
+
+        // another time is asked for in that language too
+        $editor = Livewire::actingAs($user)->test(Editor::class, ['ulid' => $post->ulid, 'locale' => 'en'])->set('scheduleAt', dleTime(5))->call('save')->assertHasErrors('scheduleAt');
+        expect($editor->errors()->first('scheduleAt'))->toBe(__('document_library.ed_time_no_file_lang', ['lang' => $source]))
+            ->and($post->fresh()->published_at?->equalTo($post->published_at))->toBeTrue();
+    });
+});
+
+it('leaves the answer to the plan when it no longer gives the library, before a missing file is told', function (): void {
+    deleteAllPlans();
+    $plan = (int) DB::connection('pgsql_admin')->table('plans')->insertGetId(['key' => 'dle-khong-tai-lieu', 'name' => 'Gói', 'is_active' => true, 'is_free' => false, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
+    app(Tenancy::class)->enter(1, function (): void {
+        config(['tenancy.writes_by_plan' => false]);
+        $user = dleUser();
+        $post = dleScheduledBare($user);
+        $editor = dleOpen($user, $post)->set('scheduleAt', dleTime(5));
+        config(['tenancy.writes_by_plan' => true]);
+
+        $editor->call('save')->assertDontSee('tài liệu chưa có tệp nên chưa đổi được giờ đăng')
+            ->assertSee(__('entries.err_plan_section_read_only', ['section' => 'Mục '.DocumentLibrary::KEY]));
+        expect($post->fresh()->published_at?->equalTo($post->published_at))->toBeTrue();
+    });
+})->after(fn () => deleteAllPlans());
+
+it('saves the words of a scheduled document that has no time stored', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dleScheduledBare($user);
+        Entry::query()->whereKey($post->id)->update(['published_at' => null]);
+
+        dleOpen($user, $post->fresh())->set('title', 'Tên mới')->call('save');
+        expect($post->translations()->value('title'))->toBe('Tên mới');
     });
 });
 

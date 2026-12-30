@@ -6463,7 +6463,7 @@ final class Editor extends Component
      */
     private function refuseTimeWithoutFile(): bool
     {
-        if ($this->scheduleAt === $this->scheduleLoaded || ! $this->libraryShown()
+        if ($this->scheduleLoaded === '' || $this->scheduleAt === $this->scheduleLoaded || ! $this->libraryShown() // no stored time to keep: moveSchedule() answers
             || app(SectionWrites::class)->closed(DocumentLibrary::KEY) || $this->legalMissing() === []) { // closed by the plan: the save says so
             return false;
         }

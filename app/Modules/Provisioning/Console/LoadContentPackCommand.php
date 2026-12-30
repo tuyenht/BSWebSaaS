@@ -144,13 +144,14 @@ final class LoadContentPackCommand extends Command
         }
 
         try {
-            $written = $tenancy->enter($siteId, function () use ($planner, $pack, $site, $host, $forced, $expected, $siteId, $backupFile, $backup, $snapshot): int {
+            $written = $tenancy->enter($siteId, function () use ($planner, $pack, $site, $host, $forced, $expected, $siteId, $backupFile, $backup, $snapshot, $plan): int {
                 TaxonomyTree::lock($siteId);
                 // The page tree's lock before plan() row-locks pages: a move in the admin takes it before its row
                 // locks too, so the two wait for each other instead of deadlocking.
                 PageRules::lock($siteId);
                 // Same order as every settings and profile save, so a staff save cannot deadlock with it.
                 SiteWriteLock::take();
+                app(Applier::class)->hold($plan, $planner);
                 // Re-planned with the rows it rests on locked, so nothing changes under the write.
                 $plan = $planner->plan($pack, $site->ulid, $site->name, $host, $forced, lock: true);
                 if (! hash_equals($plan->fingerprint, $expected)) {

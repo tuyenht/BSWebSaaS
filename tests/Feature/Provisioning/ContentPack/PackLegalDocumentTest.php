@@ -196,7 +196,7 @@ it('refuses to make the document library on a category that holds a live post wi
     expect($exit)->toBe(0, $output)->and(pldSections($this->siteId))->toContain(DocumentLibrary::KEY);
 });
 
-it('holds the files of the documents staff published before it writes a category or a section', function (): void {
+it('holds the documents staff published, then their files, before it locks a category and writes the section', function (): void {
     pldPack($this->folder);
     ContentPacks::load();
     $post = pldStaffPost($this->siteId, 'thong-bao');
@@ -217,12 +217,15 @@ it('holds the files of the documents staff published before it writes a category
     $first = static fn (Closure $is): ?int => array_key_first(array_filter($log, static fn (array $query): bool => $is($query[0])));
     $posts = $first(static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for update'));
     $files = $first(static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for key share'));
+    $categories = $first(static fn (string $sql): bool => str_contains($sql, 'from "taxonomies"') && str_ends_with($sql, 'for no key update'));
     $write = $first(static fn (string $sql): bool => preg_match('/^(insert into|update) "?(content_sections|taxonomies)/', $sql) === 1);
 
     expect($exit)->toBe(0, $output)
-        ->and($posts)->not->toBeNull()->and($files)->not->toBeNull()->and($write)->not->toBeNull()
+        ->and($posts)->not->toBeNull()->and($files)->not->toBeNull()->and($categories)->not->toBeNull()->and($write)->not->toBeNull()
+        ->and($log[$files][0])->toContain('order by "id"')
         ->and($posts)->toBeLessThan($files)
-        ->and($files)->toBeLessThan($write)
+        ->and($files)->toBeLessThan($categories)
+        ->and($categories)->toBeLessThan($write)
         ->and(pldSections($this->siteId))->toContain(DocumentLibrary::KEY)
-        ->and($file->exists)->toBeTrue();
+        ->and(ContentPacks::in($this->siteId, fn () => app(LegalDocumentFiles::class)->of([$post])))->toHaveKey($post);
 });

@@ -151,11 +151,16 @@ final readonly class LegalDocumentFiles
         return $posts !== [] && self::holdFiles(self::rowsOf(...$posts));
     }
 
-    /** @param  Builder<Mediable>  $rows  the document rows of the posts whose files are held, as holdAll() says */
-    private static function holdFiles(Builder $rows): bool
+    /**
+     * @param  Builder<Mediable>  $rows  the document rows of the posts whose files are held, as holdAll() says
+     * @param  list<string>  $also  storage keys of other files held in the same read, so all of them are locked in one order
+     */
+    private static function holdFiles(Builder $rows, array $also = []): bool
     {
         $rows->select('media_id');
-        $live = Media::query()->whereIn('id', clone $rows)->orderBy('id')->lock('for key share')->pluck('id');
+        $live = Media::query()->where(static fn (Builder $files) => $files->whereIn('id', clone $rows)
+            ->when($also !== [], static fn (Builder $files) => $files->orWhereIn('storage_key', $also)))
+            ->orderBy('id')->lock('for key share')->pluck('id');
         if ($live->isEmpty()) {
             return false;
         }
@@ -172,13 +177,14 @@ final readonly class LegalDocumentFiles
      * post first, then its categories.
      *
      * @param  list<int>|null  $categories  only the posts filed first under one of these; null: every one
+     * @param  list<string>  $also  storage keys of other files the change goes on to hold: locked together with these, in one order
      */
-    public static function holdPublished(?array $categories = null): void
+    public static function holdPublished(?array $categories = null, array $also = []): void
     {
         self::holdPosts(Entry::query()->withTrashed()->where('type', 'post')->where('status', 'published')
             ->whereIn('id', self::rows()->select('mediable_id'))
             ->when($categories !== null, static fn (Builder $posts) => $posts
-                ->whereIn('id', self::filed($categories ?? [])->where('position', 0))));
+                ->whereIn('id', self::filed($categories ?? [])->where('position', 0))), $also);
     }
 
     /**
@@ -193,12 +199,15 @@ final readonly class LegalDocumentFiles
         self::holdPosts(Entry::query()->withTrashed()->whereIn('id', self::filed($categories)));
     }
 
-    /** @param  Builder<Entry>  $entries */
-    private static function holdPosts(Builder $entries): void
+    /**
+     * @param  Builder<Entry>  $entries
+     * @param  list<string>  $also  as holdFiles() says; none is held here when there is no post
+     */
+    private static function holdPosts(Builder $entries, array $also = []): void
     {
         $posts = $entries->orderBy('id')->lockForUpdate()->pluck('id')->all();
         if ($posts !== []) {
-            self::holdFiles(self::rows()->whereIntegerInRaw('mediable_id', $posts));
+            self::holdFiles(self::rows()->whereIntegerInRaw('mediable_id', $posts), $also);
         }
     }
 
