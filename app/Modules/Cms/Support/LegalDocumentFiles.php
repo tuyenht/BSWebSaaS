@@ -132,12 +132,13 @@ final readonly class LegalDocumentFiles
 
     /**
      * holdAny() for several posts at once: whether one of them has such a file. A run over many posts calls it
-     * for all of them before the first, so that their files are locked in the order of the ids, as a move to
-     * the Trash locks them, and not post by post.
+     * for each lot of posts it locks, before the first of them, so that their files are locked in the order of
+     * the ids, as a move to the Trash locks them, and not post by post.
      *
-     * Their files in the Trash are held too, though they do not count: one taken back out meanwhile could be
-     * sent there again. For those nothing is waited for: a delete for good holds such a file while it waits
-     * for the post that has it as its cover.
+     * Their files in the Trash are held too, though they do not count: one taken back out later could be sent
+     * there again. For those nothing is waited for, and one that somebody holds at that moment (it is being
+     * taken back out, or deleted for good) is passed over: a delete for good may itself wait for the post that
+     * has the file as its cover.
      *
      * @param  list<Entry>  $entries
      */
@@ -156,6 +157,22 @@ final readonly class LegalDocumentFiles
             ->orderBy('id')->lock('for key share skip locked')->pluck('id');
 
         return true;
+    }
+
+    /**
+     * holdAll() for a run in one transaction that locks its posts one by one: those of them with a stored
+     * document are locked first, in the order of their ids, then their files. One post alone needs neither.
+     *
+     * @param  list<Entry>  $entries
+     */
+    public static function holdRun(array $entries): void
+    {
+        if (count($entries) < 2) {
+            return;
+        }
+        $ids = array_map(static fn (Entry $entry): int => $entry->id, $entries);
+        self::holdAll(array_values(Entry::query()->whereIn('id', self::rowsOf(...$ids)->select('mediable_id'))
+            ->orderBy('id')->lockForUpdate()->get(['id', 'type'])->all()));
     }
 
     /**

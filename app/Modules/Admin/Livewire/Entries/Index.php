@@ -920,6 +920,9 @@ final class Index extends Component
 
                 return true;
             },
+            beforeChunk: function (array $rows): void {
+                LegalDocumentFiles::holdAll($rows);
+            },
             skipHeld: true,
         ), 'entries.bulk_moved', 'entries.bulk_skipped', replace: $replace);
     }

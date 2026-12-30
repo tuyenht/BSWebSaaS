@@ -668,32 +668,58 @@ it('holds the document\'s files in the Trash too while it is put on the website,
 });
 
 it('locks the files of a whole run before its first document, in the order a move to the Trash takes them', function (string $run): void {
-    app(Tenancy::class)->enter(1, function () use ($run): void {
+    $log = [];
+    $files = static function (array $log): array {
+        return array_values(array_filter($log, static fn (array $query): bool => str_contains($query['query'], 'from "media"') && str_ends_with($query['query'], 'for key share')));
+    };
+    $ids = app(Tenancy::class)->enter(1, function () use ($run, &$log): array {
         $user = dlbUser();
         $group = dlbGroup();
-        [$late, $early] = [dlbFile('tep-truoc'), dlbFile('tep-sau')]; // the first document has the later file
-        dlbAttach($first = dlbPost($group), $early, $user);
-        dlbAttach($second = dlbPost($group), $late, $user);
-        $list = Livewire::actingAs($user)->test(Index::class, ['section' => DocumentLibrary::KEY]);
+        [$lower, $higher] = [dlbFile('tep-mot'), dlbFile('tep-hai')];
+        dlbAttach($first = dlbPost($group), $higher, $user); // the first document has the later file
+        dlbAttach($second = dlbPost($group), $lower, $user);
+        $both = [$first->ulid, $second->ulid];
+        $posts = Entry::query()->whereKey([$first->id, $second->id]);
+        $list = null;
         if ($run === 'bulkRestore') {
             foreach ([$first, $second] as $post) {
                 app(PublishEntry::class)->handle($post->fresh(), 'vi', $user);
                 $post->fresh()->delete();
             }
-            $list = dlbTrash($user);
+            $list = dlbTrash($user)->set('selected', $both);
+        } elseif ($run === 'due') {
+            $posts->update(['status' => 'scheduled', 'published_at' => now()->subMinute()]);
+        } else {
+            if ($run !== 'bulkPublish') {
+                app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
+                $posts->update(['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => User::factory()->create()->id]);
+            }
+            $list = $run === 'approvePicked'
+                ? Livewire::actingAs($user)->test(ReviewInbox::class)->set('tab', 'queue')->call('togglePick', $first->ulid)->call('togglePick', $second->ulid)
+                : Livewire::actingAs($user)->test(Index::class, ['section' => DocumentLibrary::KEY])->set('selected', $both);
         }
+        if ($list !== null) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $list->call($run, ...($run === 'bulkTransition' ? ['approve'] : []));
+            DB::disableQueryLog();
+            $log = DB::getQueryLog();
+        }
+
+        return [$first->id, $second->id];
+    });
+    if ($run === 'due') {
         DB::flushQueryLog();
         DB::enableQueryLog();
-        $list->set('selected', [$first->ulid, $second->ulid])->call($run);
+        $this->artisan('entries:publish-due')->assertSuccessful();
         DB::disableQueryLog();
         $log = DB::getQueryLog();
-        $locks = array_values(array_filter($log, static fn (array $query): bool => str_contains($query['query'], 'from "media"') && str_ends_with($query['query'], 'for key share')));
+    }
 
-        expect($locks[0]['bindings'] ?? [])->toContain($first->id, $second->id)
-            ->and($locks[0]['query'])->toContain('order by "id" asc')
-            ->and(Entry::query()->whereKey([$first->id, $second->id])->pluck('status')->all())->toBe(['published', 'published']);
-    });
-})->with(['bulkPublish', 'bulkRestore']);
+    expect($files($log)[0]['bindings'] ?? [])->toContain(...$ids)
+        ->and($files($log)[0]['query'])->toContain('order by "id" asc')
+        ->and(app(Tenancy::class)->enter(1, static fn (): array => Entry::query()->whereKey($ids)->pluck('status')->all()))->toBe(['published', 'published']);
+})->with(['bulkPublish', 'bulkRestore', 'bulkTransition', 'approvePicked', 'due']);
 
 it('says in the question which files stay for a published document, and moves the others', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
