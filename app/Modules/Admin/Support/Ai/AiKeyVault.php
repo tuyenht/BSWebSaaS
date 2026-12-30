@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Ai;
 use App\Modules\Admin\Models\Ai\AiProvider;
 use App\Modules\Admin\Models\Ai\AiProviderKey;
 use App\Modules\Shared\Ai\AiKeySecret;
+use App\Modules\Shared\Ai\AiStoredKey;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
@@ -25,6 +26,8 @@ use Illuminate\Support\Str;
  * A key added on the console waits until its dialog is saved: `off` and withdrawn from the moment it was
  * made (`revoked_at` = `created_at`), so the database gives its ciphertext to no call. release() puts it in
  * use; a key withdrawn later in its life is never put back.
+ *
+ * Whoever writes a key or a provider tells StoredAiKeys::changed() afterwards, in the same transaction.
  */
 final readonly class AiKeyVault
 {
@@ -71,13 +74,13 @@ final readonly class AiKeyVault
         });
     }
 
-    /** Puts a key in use: one that waited, or one that was turned off. */
-    public function release(AiProviderKey $key): void
+    /** Puts a key in use: one that waited, or one that was turned off. False: it is gone, or was withdrawn. */
+    public function release(AiProviderKey $key): bool
     {
-        AiProviderKey::query()->whereKey($key->id)->update([
-            'status' => 'active',
-            'revoked_at' => DB::raw("CASE WHEN status = 'off' AND revoked_at = created_at THEN NULL ELSE revoked_at END"),
-        ]);
+        return AiProviderKey::query()->whereKey($key->id)
+            ->where(static fn (Builder $q): Builder => $q->whereNull('revoked_at')
+                ->orWhere(static fn (Builder $waits): Builder => self::pending($waits)))
+            ->update(['status' => 'active', 'revoked_at' => null]) > 0;
     }
 
     /**
@@ -119,6 +122,12 @@ final readonly class AiKeyVault
     /** The decrypted key of $key; AiKeyUnreadable when revoked, undecryptable or bound to another row. */
     public function secret(AiProviderKey $key): AiKeySecret
     {
+        return $this->forCall($key)->secret;
+    }
+
+    /** secret() with the address it was read for, so a key never goes to another one than it was stored for. */
+    public function forCall(AiProviderKey $key): AiStoredKey
+    {
         $row = DB::selectOne('select secret_encrypted, cipher_version from public.ai_key_secret(?)', [$key->ulid]);
         if ($row === null) {
             throw new AiKeyUnreadable("AI key {$key->ulid} is revoked or gone.");
@@ -127,7 +136,10 @@ final readonly class AiKeyVault
 
         $provider = $this->provider($key);
 
-        return $this->cipher->decrypt($key->ulid, $provider['ulid'], $provider['base_url'], Cast::string($row['secret_encrypted'] ?? null), Cast::int($row['cipher_version'] ?? null));
+        return new AiStoredKey(
+            $this->cipher->decrypt($key->ulid, $provider['ulid'], $provider['base_url'], Cast::string($row['secret_encrypted'] ?? null), Cast::int($row['cipher_version'] ?? null)),
+            $provider['base_url'],
+        );
     }
 
     /** HMAC-SHA256 of the key under the password pepper (never stored with the key). */

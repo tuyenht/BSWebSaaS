@@ -19,4 +19,9 @@ final readonly class ConfiguredAiKeys implements AiKeySource
     {
         return null;
     }
+
+    public function refused(string $provider): bool
+    {
+        return false;
+    }
 }

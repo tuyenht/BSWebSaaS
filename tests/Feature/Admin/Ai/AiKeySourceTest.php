@@ -169,6 +169,68 @@ it('reports a stored key it cannot read, without it, and never uses the server c
     Http::assertNothingSent();
 });
 
+it('does not count a call that had no key toward the pause of the website', function (): void {
+    aksKey(aksProvider(), 'test-key-stored-1234');
+    $gateway = app(AiGateway::class);
+    $gateway->clearPause(AiTask::Translate, 77);
+    $key = config('admin.encryption_key');
+    config(['admin.encryption_key' => 'base64:'.base64_encode(random_bytes(32))]);
+    Exceptions::fake();
+    for ($try = 1; $try <= 5; $try++) {
+        expect(aksCall())->toBeNull();
+        $gateway->failed(AiTask::Translate, 77);
+    }
+    expect($gateway->pausedFor(AiTask::Translate, 77))->toBe(0);
+
+    // the same five after calls that were made
+    config(['admin.encryption_key' => $key]);
+    Http::swap(new Factory);
+    Http::fake(['*' => Http::response(['type' => 'error', 'error' => ['type' => 'api_error', 'message' => 'down']], 400)]);
+    for ($try = 1; $try <= 5; $try++) {
+        expect(aksCall())->toBeNull();
+        $gateway->failed(AiTask::Translate, 77);
+    }
+    $paused = $gateway->pausedFor(AiTask::Translate, 77);
+    $gateway->clearPause(AiTask::Translate, 77);
+    expect($paused)->toBeGreaterThan(0);
+});
+
+it('takes the keys of several entered organisations of one provider together', function (): void {
+    $paused = aksProvider(['status' => 'paused']);
+    $second = aksProvider();
+    app(StoredAiKeys::class)->changed();
+    // one of them is paused: the server configuration no longer speaks for the provider
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(aksCall())->toBeNull();
+
+    aksKey($paused, 'test-key-paused-1111');
+    aksKey($second, 'test-key-second-2222');
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()->and(aksCall())->toBe('Contact us')
+        ->and(aksSent())->toBe(['test-key-second-2222']);
+});
+
+it('answers from the tables while the cache is down', function (): void {
+    aksKey(aksProvider(['status' => 'paused']), 'test-key-stored-1234');
+    app()->forgetScopedInstances();
+    Exceptions::fake();
+    Cache::shouldReceive('get')->andThrow(new RuntimeException('cache down'));
+    Cache::shouldReceive('put')->andThrow(new RuntimeException('cache down'));
+
+    expect(app(AiKeySource::class)->mayCall('anthropic'))->toBeFalse();
+    Exceptions::assertReported(RuntimeException::class);
+});
+
+it('logs no part of a key that an error answer repeats and the client cuts', function (int $before): void {
+    aksKey(aksProvider(), 'test-key-cut-in-two-by-the-client-1234');
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $e) use (&$logged): void {
+        $logged[] = $e->message.json_encode($e->context);
+    });
+    Http::swap(new Factory);
+    Http::fake(['*' => Http::response(str_repeat('x', $before).'test-key-cut-in-two-by-the-client-1234', 401)]);
+    expect(aksCall())->toBeNull()
+        ->and(implode("\n", $logged))->toContain('AI translation failed')->not->toContain('test-key');
+})->with([100, 105, 110]);
+
 it('sends a stored key to the provider\'s own address, not to the server configuration\'s', function (): void {
     config(['ai.providers.anthropic.url' => 'https://relay.example.test/v1']);
     aksKey(aksProvider(), 'test-key-stored-1234');
@@ -245,6 +307,8 @@ it('answers whether AI is on from one cached state that holds no key, dropped on
     DB::transaction(function () use ($provider): void {
         AiProvider::query()->whereKey($provider->id)->update(['status' => 'paused']);
         app(StoredAiKeys::class)->changed();
+        // others go on reading what is committed
+        expect(Cache::get('ai-provider-states:v1'))->toBe(['anthropic' => 'stored']);
     });
     app()->forgetScopedInstances();
     expect($on())->toBeFalse();
@@ -257,15 +321,17 @@ it('gives way to the same key added again, and refuses one already in use', func
     $again = $vault->storePending($provider, 'Again', 'test-key-twice-5555');
     expect(AiProviderKey::query()->pluck('ulid')->all())->toBe([$again->ulid])->not->toContain($left->ulid);
 
-    $vault->release($again);
+    // the dialog whose key gave way learns that nothing was put in use
+    expect($vault->release($left))->toBeFalse()->and($vault->release($again))->toBeTrue();
     expect(fn () => $vault->storePending($provider, 'Third', 'test-key-twice-5555'))->toThrow(AiKeyUnreadable::class)
         ->and(AiProviderKey::query()->sole()->status)->toBe('active');
 });
 
 it('never puts back a key that was withdrawn later in its life', function (): void {
     $key = aksKey(aksProvider(), 'test-key-stored-1234', 'any', ['status' => 'off', 'revoked_at' => '2030-01-01 00:00:00+00']);
-    app(AiKeyVault::class)->release($key);
 
-    expect($key->refresh()->revoked_at)->not->toBeNull()
+    expect(app(AiKeyVault::class)->release($key))->toBeFalse()
+        ->and($key->refresh()->only(['status']))->toBe(['status' => 'off'])
+        ->and($key->revoked_at)->not->toBeNull()
         ->and(fn () => app(AiKeyVault::class)->secret($key))->toThrow(AiKeyUnreadable::class);
 });

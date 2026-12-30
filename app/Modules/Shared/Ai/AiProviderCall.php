@@ -6,6 +6,7 @@ namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Contracts\AiKeySource;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Str;
 use Laravel\Ai\AiManager;
 use Laravel\Ai\Contracts\Agent;
@@ -30,10 +31,25 @@ use UnexpectedValueException;
  */
 final readonly class AiProviderCall
 {
+    /** The drivers a stored key can be used with. */
+    private const array DRIVERS = ['anthropic', 'openai', 'gemini'];
+
     /** Whether the provider of the job $task (`bs-ai.<task>.provider`) may be called. */
     public static function possible(string $task): bool
     {
         return app(AiKeySource::class)->mayCall(self::providerOf($task));
+    }
+
+    /** Whether the last call of the job $task was not made because there was no key for it. */
+    public static function refused(string $task): bool
+    {
+        return app(AiKeySource::class)->refused(self::providerOf($task));
+    }
+
+    /** Whether calls to the provider $name can be made with a stored key. */
+    public static function takesStoredKey(string $name): bool
+    {
+        return in_array(self::driverOf($name), self::DRIVERS, true);
     }
 
     public static function send(Agent&HasStructuredOutput $agent, string $prompt, string $task, string $model, int $timeout): StructuredAgentResponse
@@ -52,6 +68,11 @@ final readonly class AiProviderCall
         return Cast::string(config("bs-ai.{$task}.provider"), 'anthropic');
     }
 
+    private static function driverOf(string $name): string
+    {
+        return Cast::string(config("ai.providers.{$name}.driver"), $name);
+    }
+
     private static function withStoredKey(Agent&HasStructuredOutput $agent, string $prompt, string $name, string $model, int $timeout, AiStoredKey $key): object
     {
         $manager = app(AiManager::class);
@@ -63,9 +84,10 @@ final readonly class AiProviderCall
         try {
             return $provider->prompt(new AgentPrompt($agent, $prompt, [], $provider, $model, $timeout, invocationId: (string) Str::uuid7()));
         } catch (Throwable $e) {
-            // an answer that repeats the key is not passed on: neither its message nor the exception that holds it
+            // an answer that repeats the key is not passed on, neither its message nor the exception that holds it;
+            // an HTTP error quotes the start of the answer, where a key may be cut in two, so it never is
             for ($at = $e; $at !== null; $at = $at->getPrevious()) {
-                $failure = str_contains($at->getMessage(), $key->secret->reveal())
+                $failure = $at instanceof RequestException || str_contains($at->getMessage(), $key->secret->reveal())
                     ? new RuntimeException('The AI provider failed ('.$e::class.').', (int) $e->getCode())
                     : $failure;
             }
@@ -80,7 +102,7 @@ final readonly class AiProviderCall
         $settings = Cast::arr(config("ai.providers.{$name}"));
         // the key goes to the address it was stored for, never to the server configuration's
         unset($settings['url']);
-        $driver = Cast::string($settings['driver'] ?? null, $name);
+        $driver = self::driverOf($name);
         $config = [...$settings, 'driver' => $driver, 'name' => $name, 'key' => $key->secret->reveal(), ...($key->baseUrl === null ? [] : ['url' => $key->baseUrl])];
 
         // the create…Driver() methods make an object and keep nothing
