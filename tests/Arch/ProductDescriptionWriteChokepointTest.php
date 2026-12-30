@@ -33,22 +33,24 @@ function productDescriptionBypasses(string $source): array
 it('writes a product description only through the model and its cleaning cast', function (): void {
     $violations = [];
     $scanned = 0;
-    foreach ([app_path('Modules/Catalog'), app_path('Modules/Provisioning'), app_path('Modules/Admin'), app_path('Modules/Mcp'), app_path('Modules/Storefront'), database_path('migrations')] as $root) {
+    foreach ([app_path(), database_path('seeders'), database_path('migrations')] as $root) {
         foreach (File::allFiles($root) as $file) {
-            // another table's description, reached through a relation of the same name, is not this column
-            if (! str_ends_with($file->getPathname(), '.php') || ! str_contains($source = File::get($file->getPathname()), 'roduct')) {
+            if (! str_ends_with($file->getPathname(), '.php')) {
                 continue;
             }
             $scanned++;
+            $source = File::get($file->getPathname());
             // the description of a category (taxonomy_translations): plain text, another table
-            $source = str_replace('$all->translations()->where(\'locale\', $locale)->update([\'description\'', '$all->words([\'description\'', $source);
+            if ($file->getFilename() === 'SeedMeasurementSite.php') {
+                $source = str_replace('$all->translations()->where(\'locale\', $locale)->update([\'description\'', '$all->words([\'description\'', $source);
+            }
             foreach (productDescriptionBypasses($source) as $hit) {
                 $violations[] = str_replace(base_path().'/', '', $file->getPathname()).": {$hit}";
             }
         }
     }
 
-    expect($scanned)->toBeGreaterThan(100)->and($violations)->toBe([]);
+    expect($scanned)->toBeGreaterThan(500)->and($violations)->toBe([]);
 });
 
 it('catches each banned way of writing a description', function (string $source): void {
@@ -59,6 +61,14 @@ it('catches each banned way of writing a description', function (string $source)
     'raw SQL' => "DB::update('UPDATE product_translations SET description = ? WHERE id = ?', [\$html, \$id]);",
     'model bulk update' => "ProductTranslation::query()->where('product_id', \$id)->update(['description' => \$html]);",
     'relation bulk update' => "\$product->translations()->update(['description' => \$html]);",
+    'DB::table insert of a spread row' => "DB::table('product_translations')->insert([...\$row]);",
+    'DB::table insert of a row put together' => "DB::table('product_translations')->insert([\$row + ['locale' => 'vi']]);",
+    'DB::table insert of a literal and a row' => "DB::table('product_translations')->insert(['locale' => 'vi'] + \$row);",
+    'DB::table insert of mapped rows' => "DB::table('product_translations')->insert(array_map(\$row, \$rows));",
+    'DB::table update of a spread' => "DB::table('product_translations')->where('id', 1)->update([...\$words]);",
+    'DB::table updateOrInsert of kept values' => "DB::table('product_translations')->updateOrInsert(['id' => 1], \$words);",
+    'model bulk update of a spread' => 'ProductTranslation::query()->whereKey(1)->update([...$words]);',
+    'model bulk update of a literal and a row' => "ProductTranslation::query()->whereKey(1)->update(['name' => 'a'] + \$words);",
     'raw attributes' => "\$translation->setRawAttributes(['description' => \$html] + \$translation->getAttributes());",
 ]);
 

@@ -41,7 +41,7 @@ final readonly class CleanDescription implements CastsAttributes
             throw new InvalidArgumentException('A product description is text.');
         }
         // the value already stored is not cleaned again: a save that sets it back leaves the row as it was
-        if ($value === ($attributes[$key] ?? null)) {
+        if ($model->exists && $value === $model->getRawOriginal($key)) {
             return $value;
         }
 

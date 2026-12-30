@@ -72,13 +72,15 @@ final class ModelWriteBypasses
         $computedTable = '~\b(?:update|insert\s+into|merge\s+into|copy)\s+(?:only\s+)?(?!(?:public\.)?"?[a-z_])~i';
         // …that writes a body: names the column, or computes the column too
         $bodyColumn = '~\b(?:'.$spec->columns.')\b|\bset\s+(?!"?[a-z_])~i';
+        // values not written out: a variable, a call, a spread, or an array added to another
+        $hiddenValues = '~->(?:insert\w*|upsert|update|updateOrInsert)\((?:\[*(?:\$|\.\.\.|\\\\?[a-z_])|.*(?:[\[,]\.\.\.|\]\+|\+\[|\],\$))~is';
         $namesTheTables = preg_match('~\b(?:'.$spec->models.')\b|'.$tables.'~', $source) === 1;
         $namesTheOwners = $spec->deleteOwners !== null && preg_match($spec->deleteOwners, $source) === 1;
 
         /** @var array<string, true> $builders variables holding a builder of the two tables, in the current function */
         $builders = [];
         $violations = [];
-        $check = function (string $code, string $strings, int $line) use (&$violations, &$builders, $spec, $tables, $columns, $anchor, $onTable, $bulkInsert, $bulkWrite, $instanceUpdate, $builderEnd, $rawCall, $computedTable, $bodyColumn, $namesTheTables, $namesTheOwners): void {
+        $check = function (string $code, string $strings, int $line) use (&$violations, &$builders, $spec, $tables, $columns, $anchor, $onTable, $bulkInsert, $bulkWrite, $instanceUpdate, $builderEnd, $rawCall, $computedTable, $bodyColumn, $hiddenValues, $namesTheTables, $namesTheOwners): void {
             if ($code === '') {
                 return;
             }
@@ -91,7 +93,7 @@ final class ModelWriteBypasses
                 // the column names of the update: a non-literal one may be the body (a string argument is
                 // SQL handed to a connection, which the raw SQL rules read)
                 $computedKey = $call[1] === '['
-                    ? preg_match_all('~(?:\[|,)((?:\'[^\']*\'|"[^"]*"|[^,\[\]\'"=])+)=>~', '['.$call[2], $keys) > 0
+                    ? preg_match('~[\[,]\.\.\.|\]\+|\+\[~', '['.$call[2]) === 1 || preg_match_all('~(?:\[|,)((?:\'[^\']*\'|"[^"]*"|[^,\[\]\'"=])+)=>~', '['.$call[2], $keys) > 0
                         && array_filter($keys[1], fn (string $key): bool => preg_match('~^([\'"]).*\1$~', $key) !== 1) !== []
                     : ! in_array($call[1], ['\'', '"', '<'], true);
             }
@@ -99,7 +101,7 @@ final class ModelWriteBypasses
             $moves = $spec->moveKeys !== null && $bulkUpdate
                 && array_filter($keys[1], fn (string $key): bool => preg_match('~^([\'"])(?:'.$spec->moveKeys.')\1$~', $key) === 1) !== [];
             // with columnAware, a write counts when it names the columns or does not write its values out
-            $namesColumns = ! $spec->columnAware || preg_match('~'.$columns.'~', $code) === 1 || preg_match('~->(?:insert\w*|upsert|update|updateOrInsert)\(\s*\$~', $code) === 1;
+            $namesColumns = ! $spec->columnAware || preg_match('~'.$columns.'~', $code) === 1 || preg_match($hiddenValues, $code) === 1;
             $rules = [
                 'raw SQL write' => preg_match('~\b(?:update|insert\s+into|merge\s+into|copy)\s+(?:only\s+)?(?:public\.)?"?'.$tables.'\b~i', $strings) === 1
                     && (! $spec->columnAware || preg_match($bodyColumn, $strings) === 1),
