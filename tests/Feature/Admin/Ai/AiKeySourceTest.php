@@ -325,6 +325,8 @@ it('passes on no request that holds the key when the provider cannot be reached'
     }
     expect($sent)->toContain('test-key-unreached-1234')
         ->and($held)->toBe([])
+        ->and($thrown)->toBeInstanceOf(RuntimeException::class)
+        ->and($thrown?->getPrevious())->toBeNull()
         ->and($thrown?->getMessage())->toContain('ProviderConnectionException')->not->toContain('test-key')
         ->and(implode("\n", $logged))->toContain('AI provider call failed')->toContain('ProviderConnectionException')->not->toContain('test-key');
 });
