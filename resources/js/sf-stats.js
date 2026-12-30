@@ -59,6 +59,9 @@ const start = () => {
 };
 
 // A browser without the `scripting` media feature never hid the number, so it keeps the final one.
-if ('IntersectionObserver' in window && matchMedia('(scripting: enabled) and (prefers-reduced-motion: no-preference)').matches) {
+// In the page builder's preview each number stands still: it is typed in there, and drawn again after every change.
+if (document.querySelector('meta[name="bs-pb"]')) {
+    document.querySelectorAll('[data-count]').forEach((el) => el.classList.add('is-counting'));
+} else if ('IntersectionObserver' in window && matchMedia('(scripting: enabled) and (prefers-reduced-motion: no-preference)').matches) {
     start();
 }

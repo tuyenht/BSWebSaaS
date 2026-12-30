@@ -91,6 +91,9 @@ use Throwable;
  */
 final readonly class AiGateway
 {
+    /** The number the platform's own calls go under, in place of a website's id (those start at 1). */
+    public const int PLATFORM = 0;
+
     /** Cache drivers whose locks every worker shares (an array store is one worker's own: tests only). */
     private const array LOCK_DRIVERS = ['redis', 'memcached', 'dynamodb'];
 
@@ -560,7 +563,7 @@ final readonly class AiGateway
     }
 
     /**
-     * An operator lifts the website's pause at once (`ai:unpause`): its count starts again from 0. A
+     * An operator lifts the pause of a website, or of the platform's own calls (PLATFORM), at once (`ai:unpause`): its count starts again from 0. A
      * cache error is thrown to the operator, never hidden.
      */
     public function clearPause(AiTask $task, int $siteId): void
