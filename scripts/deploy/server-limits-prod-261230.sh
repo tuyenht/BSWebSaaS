@@ -79,7 +79,7 @@ rollback_lines() { # the commit is the one step 0 wrote down: what was typed for
     rollback_script
     if [ -z "$old" ] || [ -z "$target" ]; then printf 'Không đọc được commit cũ trong %s nên không có dòng lùi tay: nhắn AI ngay.\n' "$STATE"; return 0; fi
     at="cd $PROD && git rev-parse HEAD | grep -qxE '$old|$target'"   # target too: the containers must come back even when git cannot write
-    printf 'Lùi tay chỉ khi script không chạy được, gõ lần lượt (prod đã lên bản mới hơn thì các dòng này không đổi gì đang chạy). Dòng nào báo lỗi thì vẫn gõ tiếp, trừ dòng cuối, rồi nhắn AI:\n'
+    printf 'Lùi tay chỉ khi script không chạy được, gõ lần lượt (prod đã lên bản mới hơn thì các dòng này không đổi gì đang chạy). Có dòng nào báo lỗi thì gõ tiếp các dòng sau nhưng KHÔNG gõ dòng cuối (dòng gỡ chặn), rồi nhắn AI:\n'
     printf '  %s=caddy | xargs -r docker rm\n' "$left"   # as leftover() below
     printf '  %s && { git reset -q --hard %s && %s -t 5 --force-recreate caddy || %s caddy; }\n' "$at" "$old" "$up" "$up"
     printf '  %s && { docker stop %sscheduler; docker stop -t %s %shorizon; }\n' "$at" "$P" "$HORIZON_GRACE" "$P"
@@ -356,7 +356,7 @@ target_ok() { # everything about OLD..TARGET that git and GitHub can say
     git -C "$DEV" merge-base --is-ancestor "$TARGET" origin/main || die "đích ${TARGET:0:8} không nằm trên origin/main"
     git -C "$DEV" merge-base --is-ancestor "$OLD" "$TARGET" || die "commit prod ${OLD:0:8} không nằm trên đường tới đích ${TARGET:0:8}"
     expect "$CF | $GF của đích là bản đã thử" "$(git -C "$DEV" rev-parse "$TARGET:$CF" "$TARGET:$GF" | tr '\n' ' ')" "$CF_NEW $GF_NEW "
-    expect "bộ khung dùng để phân loại tệp là bản trong đích" "$(git -C "$DEV" hash-object --no-filters scripts/deploy/deploy.sh)" "$(git -C "$DEV" rev-parse "$TARGET:scripts/deploy/deploy.sh")"
+    expect "bộ khung dùng để phân loại tệp là bản trong đích (khác thì đưa thư mục dev về đúng bản của đích)" "$(git -C "$DEV" hash-object --no-filters scripts/deploy/deploy.sh)" "$(git -C "$DEV" rev-parse "$TARGET:scripts/deploy/deploy.sh")"
     expect "script đang chạy là bản trong đích" "$(git -C "$DEV" hash-object --no-filters "$SELF")" "$(git -C "$DEV" rev-parse "$TARGET:$ME")"
     x=$(bash "$DEV/scripts/deploy/deploy.sh" classify "$DEV" "$OLD" "$TARGET") || die "bộ khung không phân loại được các tệp từ prod tới đích"
     x=$(awk -F'\t' 'NF && $1 != "tooling"' <<<"$x")
