@@ -46,7 +46,7 @@
                 @endforeach
             </ul>
             @if ($lastOn)
-                <span id="ai-p-keep" class="sr-only">{{ __('admin.aic.pv_key_needed') }}</span>
+                <p id="ai-p-keep" class="{{ $hint }}">{{ __('admin.aic.pv_last_key_hint') }}</p>
             @elseif (count(array_filter($pvKeys, fn (array $key): bool => $key['on'])) > 1)
                 <p class="{{ $hint }}">{{ __('admin.aic.pv_key_order') }}</p>
             @endif

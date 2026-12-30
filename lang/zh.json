@@ -15384,6 +15384,7 @@
     "admin.aic.pv_key_add": "添加密钥",
     "admin.aic.pv_key_hint": "密钥保存时立即加密。请勿将密钥粘贴到邮件、聊天或笔记中。",
     "admin.aic.pv_key_needed": "至少需要一个使用中的密钥，系统才能调用此供应商。",
+    "admin.aic.pv_last_key_hint": "至少需要一个使用中的密钥，系统才能调用此供应商。请先添加新密钥，再停用或删除此密钥。",
     "admin.aic.pv_key_order": "系统使用启用中的最早一个密钥进行调用。要切换到新密钥，请停用旧密钥并保存。",
     "admin.aic.pv_key_twice": "此密钥已保存，不会重复添加。请粘贴其他密钥。",
     "admin.aic.pv_server_key": "此页面尚未保存任何密钥。:name 正使用服务器配置中的密钥调用，因此 AI 仍在运行。您添加并保存的第一个密钥将取代它。",

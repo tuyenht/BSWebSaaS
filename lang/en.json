@@ -15384,6 +15384,7 @@
     "admin.aic.pv_key_add": "Add key",
     "admin.aic.pv_key_hint": "The key is encrypted as soon as it is saved. Never paste a key into an email, chat or note.",
     "admin.aic.pv_key_needed": "At least one key must be in use for the system to call this provider.",
+    "admin.aic.pv_last_key_hint": "At least one key must be in use for the system to call this provider. Add a new key before you turn off or delete this one.",
     "admin.aic.pv_key_order": "Calls use the oldest key that is on. Turn the old key off and save to move to the new one.",
     "admin.aic.pv_key_twice": "This key is already saved, so it is not added again. Paste another key.",
     "admin.aic.pv_server_key": "No key has been saved on this screen. :name is called with the key set in the server configuration, so AI still runs. The first key you add and save replaces it.",

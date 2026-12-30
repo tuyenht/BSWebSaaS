@@ -267,10 +267,11 @@ it('deletes the keys of a dialog that was never saved, and writes down that they
     expect(AiProviderKey::query()->pluck('ulid')->all())->toBe([$kept->ulid])->and(array_column(apeAudit(), 'change'))->toBe(['stored', 'deleted']);
 });
 
-it('says which key calls use while several are on', function (): void {
+it('says why the last key in use stays, and which key calls use while several are on', function (): void {
     apeKey($this->claude, APE_FIRST);
     apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertDontSee(__('admin.aic.pv_key_order'))
-        ->call('addKey', 'Mới', APE_SECOND)->assertReturned(true)->assertSee(__('admin.aic.pv_key_order'))
+        ->assertSeeHtmlInOrder(['aria-describedby="ai-p-keep"', '<p id="ai-p-keep"', 'Thêm khoá mới rồi mới tắt hoặc xoá được khoá này.'])
+        ->call('addKey', 'Mới', APE_SECOND)->assertReturned(true)->assertSee(__('admin.aic.pv_key_order'))->assertDontSeeHtml('id="ai-p-keep"')
         ->call('addKey', 'Mới', APE_FIRST)->assertReturned(false);
 });
 

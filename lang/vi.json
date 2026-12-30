@@ -15384,6 +15384,7 @@
     "admin.aic.pv_key_add": "Thêm khoá",
     "admin.aic.pv_key_hint": "Khoá được mã hoá ngay khi lưu. Không dán khoá vào email, chat hay ghi chú.",
     "admin.aic.pv_key_needed": "Cần ít nhất một khoá đang dùng để hệ thống gọi được nhà cung cấp này.",
+    "admin.aic.pv_last_key_hint": "Cần ít nhất một khoá đang dùng để hệ thống gọi được nhà cung cấp này. Thêm khoá mới rồi mới tắt hoặc xoá được khoá này.",
     "admin.aic.pv_key_order": "Hệ thống gọi bằng khoá đang dùng cũ nhất. Tắt khoá cũ rồi Lưu để chuyển sang khoá mới.",
     "admin.aic.pv_key_twice": "Khoá này đã được lưu rồi, nên không thêm lần nữa. Dán một khoá khác.",
     "admin.aic.pv_server_key": "Chưa lưu khoá nào trên màn này. :name đang gọi bằng khoá đặt trong cấu hình máy chủ, nên AI vẫn chạy. Khoá đầu tiên bạn thêm và Lưu sẽ thay khoá đó.",
