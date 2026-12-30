@@ -1,6 +1,6 @@
 {{-- «Sửa nhà cung cấp», the question before a pause stops AI, and what a change answered. The key typed here
      stays in the browser until «Thêm khoá» sends it once; the field is emptied as it leaves. «Lưu» and «Kiểm tra
-     kết nối» send a key still in the field first, or wait for the one on its way, and stop when it is refused. --}}
+     kết nối» send a key still in the field first, after the one on its way, and stop when one is refused. --}}
 @php
     $lab = 'text-body font-medium text-text-strong';
     $hint = 'm-0 text-small text-text-muted [overflow-wrap:anywhere]';
@@ -9,8 +9,8 @@
     $writes = 'saveProvider,editProvider,addKey,switchKey,dropKey,testDraft,dropDraft';
 @endphp
 <div x-data="{ label: '', secret: '', busy: false, sending: null,
-        add() { if (this.sending) { return this.sending; } const key = this.secret; if (key.trim() === '') { return Promise.resolve(true); } this.secret = '';
-            return this.sending = $wire.addKey(this.label, key).then((ok) => { if (ok) { this.label = ''; } return ok; }, (e) => { this.secret = key; throw e; }).finally(() => { this.sending = null; }); },
+        add() { if (this.sending) { return this.sending.then((ok) => ok ? this.add() : ok); } const key = this.secret, label = this.label; if (key.trim() === '') { return Promise.resolve(true); } this.secret = '';
+            return this.sending = $wire.addKey(label, key).then((ok) => { if (ok && this.label === label) { this.label = ''; } return ok; }, (e) => { this.secret ||= key; throw e; }).finally(() => { this.sending = null; }); },
         toKey() { this.$nextTick(() => document.getElementById('ai-p-key')?.focus()); },
         async withKey(method) { if (this.busy) { return; } this.busy = true; try { if (await this.add()) { await $wire[method](); } else { this.toKey(); } } finally { this.busy = false; } } }"
      x-effect="if (! $wire.pvOpen) { label = ''; secret = ''; }">
