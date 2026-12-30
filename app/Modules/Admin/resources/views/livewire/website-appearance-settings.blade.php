@@ -3,7 +3,7 @@
     use Illuminate\Support\Js;
 
     // "Giao diện website" (design: settings section `appearance`): first the preview of the website in
-    // the draft brand colour, then the cards, in the frame "Thông tin chung" and
+    // the draft brand colour and density, then the cards, in the frame "Thông tin chung" and
     // "Google & mạng xã hội" use: the row that says when the section was last saved (with
     // "Khôi phục mặc định"; on phones the row shows only once something was saved and the button
     // moves into the "⋮" of the title row), one card per group and the page's own save bar. Each
@@ -13,16 +13,17 @@
     $glyph = 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
     $label = 'text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong';
     $errorCount = count($errors->keys());
-    $groups = ['color' => ['brand_color'], 'brand' => [...WebsiteAppearanceSettings::SLOTS, 'share']];
+    $groups = ['color' => ['brand_color'], 'layout' => ['density', 'motion'], 'brand' => [...WebsiteAppearanceSettings::SLOTS, 'share']];
     // "Có tìm kiếm" and the phone menu's tone and accent: only for a site that has a header setting.
     if ($hasMenu) {
         $groups['menu'] = ['search', 'tone', 'accent'];
     }
     // The error keys each card answers for: its badge counts its own errors, the banner counts the page's.
-    $errorKeys = ['color' => '/\Abrand\z/', 'brand' => '/\Aimages(\.|\z)/', 'menu' => '/\A(tone|accent)\z/'];
+    $errorKeys = ['color' => '/\Abrand\z/', 'layout' => '/\A(density|motion)\z/', 'brand' => '/\Aimages(\.|\z)/', 'menu' => '/\A(tone|accent)\z/'];
     $infoBox = 'rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]';
     // Each choice: its options in the design's order (value → swatch, when it has one).
     $choices = [
+        'density' => ['airy' => null, 'normal' => null, 'compact' => null],
         'tone' => ['auto' => null, 'light' => null, 'dark' => null],
         'accent' => ['neutral' => 'var(--color-text-muted)', 'brand' => $shownBrand],
     ];
@@ -36,7 +37,7 @@
 
     <div class="@container/look flex flex-col gap-4" data-set-form
          x-data="{ open: 'color', info: null }"
-         x-on:look-first-error.window="open = {{ Js::from($errors->has('brand') ? 'color' : ($errors->has('tone') || $errors->has('accent') ? 'menu' : 'brand')) }}; $nextTick(() => $el.querySelector('[data-ferr-focus]')?.focus())">
+         x-on:look-first-error.window="open = {{ Js::from($errors->has('brand') ? 'color' : ($errors->has('density') || $errors->has('motion') ? 'layout' : ($errors->has('tone') || $errors->has('accent') ? 'menu' : 'brand'))) }}; $nextTick(() => $el.querySelector('[data-ferr-focus]')?.focus())">
 
         <x-bs-admin::settings-stamp :stamp="$stamp" />
 
@@ -45,7 +46,7 @@
         @endif
 
         {{-- The preview is a picture of the website: each frame is read as its label only and holds nothing to focus. --}}
-        <div class="flex flex-col gap-2.5" data-look-preview style="@foreach ($preview['colors'] as $role => $color)--pv-{{ $role }}: {{ $color }}; @endforeach">
+        <div class="flex flex-col gap-2.5" data-look-preview data-density="{{ $shownDensity }}" style="@foreach ($preview['colors'] as $role => $color)--pv-{{ $role }}: {{ $color }}; @endforeach">
             <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-[calc(0.8125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.look.pv.title') }}</h2>
                 <span class="text-caption text-text-muted">{{ __('admin.look.pv.note') }}</span>
@@ -100,6 +101,7 @@
                     </figure>
                 @endforeach
             </div>
+            <p class="text-caption text-text-muted" data-look-motion>{{ __($shownMotion ? 'admin.look.pv.motion_on' : 'admin.look.pv.motion_off') }}</p>
         </div>
 
         <div class="flex flex-col gap-3">
@@ -182,33 +184,42 @@
                                 @continue
                             @endif
 
-                            @if ($key === 'search')
-                                {{-- "Có tìm kiếm" (design: toggle field): the switch flips the draft; its explanation opens under "Chi tiết". --}}
+                            @if (in_array($key, ['search', 'motion'], true))
+                                {{-- "Có tìm kiếm" and "Hiệu ứng chuyển động" (design: toggle field): the switch flips the draft; its explanation opens under "Chi tiết". --}}
                                 @php
                                     $infoId = $fid.'-info';
+                                    $bad = $errors->has($key);
                                 @endphp
-                                <div class="col-span-full flex items-start justify-between gap-4" wire:key="look-f-search" data-look-search>
+                                <div class="col-span-full flex items-start justify-between gap-4" wire:key="look-f-{{ $key }}" data-look-{{ $key }}>
                                     <div class="flex min-w-0 flex-col gap-1">
-                                        <span id="{{ $fid }}-l" class="text-[calc(0.84375rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('admin.look.f.search') }}</span>
+                                        <span id="{{ $fid }}-l" class="text-[calc(0.84375rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('admin.look.f.'.$key) }}</span>
                                         <button type="button" class="hit-area-row inline-flex items-center gap-1 self-start text-caption text-text-muted hover:text-primary-text"
                                                 x-on:click="info = info === '{{ $infoId }}' ? null : '{{ $infoId }}'" x-bind:aria-expanded="info === '{{ $infoId }}' ? 'true' : 'false'"
-                                                aria-controls="{{ $infoId }}" aria-label="{{ __('admin.gs.detail_aria', ['label' => __('admin.look.f.search')]) }}">
+                                                aria-controls="{{ $infoId }}" aria-label="{{ __('admin.gs.detail_aria', ['label' => __('admin.look.f.'.$key)]) }}">
                                             <x-bs-admin::icon name="ri-information" class="size-ic-sm" />{{ __('admin.gs.detail') }}
                                         </button>
-                                        <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ __('admin.look.hint.search') }}</div>
+                                        <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ __('admin.look.hint.'.$key) }}</div>
+                                        @error($key)
+                                            <span id="{{ $errId }}" data-ferr class="inline-flex items-start gap-[5px] text-caption text-danger-text">
+                                                <x-bs-admin::icon name="ri-error-warning" class="mt-px size-[min(1.5rem,calc(0.8125rem+var(--user-text-boost)))] shrink-0" /><span class="min-w-0">{{ $message }}</span>
+                                            </span>
+                                        @enderror
                                     </div>
-                                    <x-bs-admin::switch :checked="$search" aria-labelledby="{{ $fid }}-l" wire:click="toggleSearch" />
+                                    <x-bs-admin::switch :checked="$key === 'search' ? $search : $shownMotion" aria-labelledby="{{ $fid }}-l" wire:click="{{ $key === 'search' ? 'toggleSearch' : 'toggleMotion' }}" :data-ferr-focus="$bad" :aria-describedby="$bad ? $errId : null" />
                                 </div>
                                 @continue
                             @endif
 
-                            @if (in_array($key, ['tone', 'accent'], true))
-                                {{-- One choice of the phone menu: radio cards (design: choice field), the draft is kept on the server. --}}
+                            @if (in_array($key, ['density', 'tone', 'accent'], true))
+                                {{-- One choice (the density, or one of the phone menu): radio cards (design: choice field), the draft is kept on the server. --}}
                                 @php
-                                    $current = $key === 'tone' ? $tone : $accent;
+                                    $current = match ($key) { 'density' => $density, 'tone' => $tone, default => $accent };
+                                    // The design gives the density's choice no line under it.
+                                    $hinted = $key !== 'density';
                                     $bad = $errors->has($key);
+                                    $described = trim(($bad ? $errId.' ' : '').($hinted ? $fid.'-hint' : ''));
                                 @endphp
-                                <div role="radiogroup" aria-labelledby="{{ $fid }}-l" aria-describedby="{{ trim(($bad ? $errId.' ' : '').$fid.'-hint') }}" class="flex min-w-0 flex-col gap-2" wire:key="look-f-{{ $key }}" data-look-choice="{{ $key }}">
+                                <div role="radiogroup" aria-labelledby="{{ $fid }}-l" @if ($described !== '') aria-describedby="{{ $described }}" @endif class="flex min-w-0 flex-col gap-2" wire:key="look-f-{{ $key }}" data-look-choice="{{ $key }}">
                                     <span id="{{ $fid }}-l" class="{{ $label }}">{{ __('admin.look.f.'.$key) }}</span>
                                     <div class="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,10.5rem),1fr))]">
                                         @foreach ($choices[$key] as $value => $swatch)
@@ -237,7 +248,9 @@
                                             </label>
                                         @endforeach
                                     </div>
-                                    <span id="{{ $fid }}-hint" class="text-caption leading-normal text-text-muted">{{ __('admin.look.hint.'.$key) }}</span>
+                                    @if ($hinted)
+                                        <span id="{{ $fid }}-hint" class="text-caption leading-normal text-text-muted">{{ __('admin.look.hint.'.$key) }}</span>
+                                    @endif
                                     @error($key)
                                         <span id="{{ $errId }}" data-ferr class="inline-flex items-start gap-[5px] text-caption text-danger-text">
                                             <x-bs-admin::icon name="ri-error-warning" class="mt-px size-[min(1.5rem,calc(0.8125rem+var(--user-text-boost)))] shrink-0" /><span class="min-w-0">{{ $message }}</span>

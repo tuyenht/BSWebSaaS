@@ -4,7 +4,8 @@
 // link into a real button (Enter and Space press it) and, on the press, puts the player in the box
 // (with autoplay, so one press plays) and moves focus to it, so a keyboard user stays in place.
 // A video the editor set to play on its own (data-autoplay, its muted player) is put in the box once
-// half of it scrolls into view, without taking focus; with reduced motion it waits for the press.
+// half of it scrolls into view, without taking focus; with reduced motion, or the website's motion switched off,
+// it waits for the press.
 const PLAYER = /^https:\/\/(?:www\.youtube-nocookie\.com\/embed\/|player\.vimeo\.com\/video\/)/;
 
 const play = (box, src, focus) => {
@@ -24,7 +25,7 @@ const play = (box, src, focus) => {
     }
 };
 
-const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+const still = document.documentElement.dataset.motion === 'off' || (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
 const seen = !still && 'IntersectionObserver' in window
     ? new window.IntersectionObserver((entries) => {
         for (const entry of entries) {

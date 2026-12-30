@@ -338,6 +338,9 @@ final readonly class PageRenderer
         if (! $this->seo->indexable()) {
             $head['robots'] = SiteSeo::HIDDEN;
         }
+        if ($this->theme->motionOff()) {
+            $head['motionOff'] = true;
+        }
 
         return $head;
     }
