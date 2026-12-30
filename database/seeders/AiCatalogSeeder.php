@@ -26,13 +26,15 @@ use Illuminate\Support\Facades\DB;
  *    effective_from) is skipped entirely — the console's price wins.
  *
  * Money is integer micro-USD (D5): per million tokens for text, per image for image models. Prices
- * as listed by each vendor and checked on LISTED_FROM; cache read/write prices are not seeded (0).
+ * as listed by each vendor and checked on LISTED_FROM; cache read/write prices are not seeded (0: the
+ * ledger takes them from config bs-ai.prices while the input price there is the same).
  *
  * Schema limits (no column for them, so the cheapest/most common rate is stored and the rest is
  * written in the model's notes):
  *  - claude-haiku-5-5 has a long-context tier (prompts > 100k tokens cost 0.50 / 2.50 USD per 1M):
- *    the ≤ 100k rate is stored. No cost calculator reads these rows yet; when one is written it must
- *    price a prompt over 100k tokens at the higher tier.
+ *    the ≤ 100k rate is stored. The AI ledger prices every call by these rows, so a job whose prompt may
+ *    pass 100k tokens must not run on this model before the tier can be stored; the limits of what each job
+ *    sends (config bs-ai: max_words, limits) keep today's far below it.
  *  - gpt-image-2 prices by quality (1024²: low ≈ 0.006, medium ≈ 0.053, high ≈ 0.211 USD): medium is
  *    stored.
  */

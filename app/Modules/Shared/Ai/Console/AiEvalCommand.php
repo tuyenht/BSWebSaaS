@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai\Console;
 
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiProviderCall;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AnthropicPostWriter;
 use App\Modules\Shared\Ai\AnthropicTextEditor;
@@ -23,7 +24,7 @@ use Throwable;
  * `php artisan ai:eval translate [--model=…]* [--fixtures=dir]`: runs a job's fixed samples
  * (tests/Fixtures/ai-eval/<job>/*.json, e.g. An Vinh's pages vi → en/ja/zh) through each model and
  * prints, per model and language, the quality score (TranslationScore, 0–100), the cost from the
- * tokens used (config bs-ai.eval.prices, USD) and the time the call took. It is how a model earns the
+ * tokens used (AiGateway::modelCostMicroUsd, USD) and the time the call took. It is how a model earns the
  * place of a job's main model (docs/notes/ai-platform.md §2.4): quality first, then cost.
  *
  * Calls the provider for real (one call per model and language, through AiGateway::probe: no website,
@@ -106,7 +107,7 @@ final class AiEvalCommand extends Command
                     $errors = [];
                     for ($run = 0; $run < $repeat; $run++) {
                         $result = $ai->probe($set['texts'], $set['from'], $to, $model, $set['context']);
-                        $cost += self::cost($model, $result['input'], $result['output']);
+                        $cost += self::cost($model, $result);
                         $ms += $result['ms'];
                         // what the user gets: the first answers, or the repaired ones when the repair succeeds
                         $final = $result['answers'];
@@ -117,7 +118,7 @@ final class AiEvalCommand extends Command
                                 $lint = AnthropicTextTranslator::repair($set['texts'], $result['answers'], $set['from'], $to, $model, $timeout, $set['context'], $repair);
                                 $first += $lint['blocks_first'];
                                 $after += $lint['blocks_after'];
-                                $cost += self::cost($model, $lint['input'], $lint['output']);
+                                $cost += self::cost($model, $lint);
                                 $final = $lint['answers'];
                             } catch (Throwable $e) {
                                 $errors[$e::class] = $e::class;
@@ -280,15 +281,14 @@ final class AiEvalCommand extends Command
         return array_values(array_unique(array_filter(array_map(trim(...), $named), static fn (string $m): bool => $m !== '')));
     }
 
-    /** USD for the tokens of one call at the model's price (micro-USD per million tokens), 0 when unknown. */
-    private static function cost(string $model, int $input, int $output): float
+    /**
+     * USD for the tokens of one translate call, priced as the ledger prices it; for the printed table only.
+     *
+     * @param  array{input: int, output: int, cache_read: int, cache_write: int, ...}  $of
+     */
+    private static function cost(string $model, array $of): float
     {
-        $price = config('bs-ai.eval.prices.'.$model);
-        if (! is_array($price)) {
-            return 0.0;
-        }
-
-        return ($input * Cast::int($price['input'] ?? 0) + $output * Cast::int($price['output'] ?? 0)) / 1_000_000 / 1_000_000;
+        return AiGateway::modelCostMicroUsd($model, $of['input'], $of['output'], $of['cache_read'], $of['cache_write'], AiProviderCall::providerOf(AiTask::Translate->value)) / 1_000_000;
     }
 
     /**

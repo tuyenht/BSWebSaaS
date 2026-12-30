@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai\Console;
 
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiProviderCall;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\AnthropicTextEditor;
 use App\Modules\Shared\Ai\Editing\EditedPassage;
@@ -48,7 +50,7 @@ final class RewriteEval
 
         return [...$run,
             'calls' => $meter->calls(), 'input' => $meter->inputTokens(), 'output' => $meter->outputTokens(),
-            'micro_usd' => AiGateway::modelCostMicroUsd($model, $meter->inputTokens(), $meter->outputTokens(), $meter->cacheReadTokens(), $meter->cacheWriteTokens()),
+            'micro_usd' => AiGateway::modelCostMicroUsd($model, $meter->inputTokens(), $meter->outputTokens(), $meter->cacheReadTokens(), $meter->cacheWriteTokens(), AiProviderCall::providerOf(AiTask::Rewrite->value)),
         ];
     }
 
