@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Context;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Domains\DomainInService;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Site;
 use Closure;
@@ -215,9 +216,7 @@ final readonly class SiteDirectory
             ->where('site_id', $siteId)
             ->where('is_primary', true)
             ->where('is_redirect', false)
-            ->where(fn (EloquentBuilder $query) => $query->where('kind', 'subdomain')
-                ->orWhere(fn (EloquentBuilder $own) => $own->where('kind', 'custom')->where('ssl_status', 'active')
-                    ->whereNotNull('verified_at')->whereNull('failing_since')))
+            ->tap(static fn (EloquentBuilder $query): Builder => DomainInService::reachable($query->getQuery()))
             ->whereIn('site_id', Site::query()->select('id')->whereKey($siteId)->where('status', 'active'))
             ->first(['hostname', 'kind']);
 

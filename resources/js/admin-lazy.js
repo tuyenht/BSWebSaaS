@@ -8,7 +8,8 @@
 // Until the part starts nothing inside the root runs, so its waiting and failed states work without
 // Alpine: the loader marks the root `data-bs-lazy-failed` when the download is lost, and the shared
 // CSS (app.css) then hides the root's [data-bs-lazy-wait] block and shows its
-// [data-bs-lazy-error] block. A [data-bs-lazy-retry] button inside the error block tries again; when
+// [data-bs-lazy-error] block. A [data-bs-lazy-retry] button inside the error block tries again, for every
+// failed root of the same module on the page (parts that work together, such as a button and its panel); when
 // the browser keeps the failed download (it may answer a second import() of the same file with
 // the same failure), the second try reloads the page — unless the root is marked
 // `data-bs-lazy-keep` (a part that holds what the member typed, as the settings save bar does):
@@ -20,8 +21,14 @@
 // then lost its display:none and showed for good, with nothing left to hide it (an empty "Chuyển
 // đến…" dialog over the Trình đơn screen, its error card beside the data). So once a part has
 // started, each redraw drops x-ignore from the incoming root too (keepStarted below).
+// Names of one module share its function here: that is how a retry knows them for parts of the same file.
 const builder = () => import('./admin-builder.js');
-const PARTS = {
+const siteSwitcher = () => import('./admin-site-switcher.js');
+const searchPage = () => import('./admin-search-page.js');
+const mediaDrawer = () => import('./admin-media-drawer.js');
+const passkey = () => import('./admin-passkey.js');
+const viewsChart = () => import('./admin-views-chart.js');
+export const PARTS = {
     bsCategories: () => import('./admin-categories.js'),
     bsMenus: () => import('./admin-menus.js'),
     bsEditorSave: () => import('./admin-editor.js'),
@@ -31,11 +38,13 @@ const PARTS = {
     bsLangBar: () => import('./admin-lang-bar.js'),
     bsSaveBar: () => import('./admin-save-bar.js'),
     bsBell: () => import('./admin-bell.js'),
+    bsSiteButton: siteSwitcher,
+    bsSiteSwitcher: siteSwitcher,
     bsNotifications: () => import('./admin-notifications.js'),
-    bsSearchPage: () => import('./admin-search-page.js'),
-    bsSearchWait: () => import('./admin-search-page.js'),
-    bsMediaDrawer: () => import('./admin-media-drawer.js'),
-    bsMediaReplace: () => import('./admin-media-drawer.js'),
+    bsSearchPage: searchPage,
+    bsSearchWait: searchPage,
+    bsMediaDrawer: mediaDrawer,
+    bsMediaReplace: mediaDrawer,
     bsMediaFolders: () => import('./admin-media-folders.js'),
     bsSocialKeys: () => import('./admin-social.js'),
     bsEmailSig: () => import('./admin-email-signature.js'),
@@ -45,14 +54,14 @@ const PARTS = {
     bsTplPick: builder,
     bsInsPick: builder,
     bsTextArea: () => import('./admin-text-area.js'),
-    bsPasskey: () => import('./admin-passkey.js'),
-    bsPasskeyStep: () => import('./admin-passkey.js'),
+    bsPasskey: passkey,
+    bsPasskeyStep: passkey,
     bsPasskeyFirst: () => import('./admin-passkey-first.js'),
     bsConsentLeave: () => import('./admin-consent-notice.js'),
     bsNewPlan: () => import('./admin-new-plan.js'),
     bsPrintSheet: () => import('./admin-print-sheet.js'),
-    bsViewsChart: () => import('./admin-views-chart.js'),
-    bsViewsDays: () => import('./admin-views-chart.js'),
+    bsViewsChart: viewsChart,
+    bsViewsDays: viewsChart,
 };
 
 export function makeLazy({ parts, alpine, reload }) {
@@ -101,13 +110,16 @@ export function makeLazy({ parts, alpine, reload }) {
                 toEl.removeAttribute('x-ignore');
             }
         },
-        // A click anywhere: "Thử lại" inside a failed root starts it again.
+        // A click anywhere: "Thử lại" inside a failed root starts it again, with every other failed root of its
+        // module. Only the one pressed may reload the page.
         click(e) {
             const btn = e.target && e.target.closest ? e.target.closest('[data-bs-lazy-retry]') : null;
             const el = btn ? btn.closest('[data-bs-lazy][data-bs-lazy-failed]') : null;
-            if (el) {
-                start(el, true);
+            if (!el) {
+                return;
             }
+            const failed = [...el.ownerDocument.querySelectorAll('[data-bs-lazy][data-bs-lazy-failed]')];
+            failed.filter((root) => parts[root.dataset.bsLazy] === parts[el.dataset.bsLazy]).forEach((root) => start(root, root === el));
         },
     };
 }

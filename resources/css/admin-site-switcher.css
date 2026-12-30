@@ -1,0 +1,108 @@
+/*
+ | The website switcher of the admin frame (design board 01): its buttons (partials/site-switch-button), which one
+ | shows for the menu's layout and the width. The panel's rules download with its part (admin-site-switcher-panel.css).
+ | Colours are shared tokens.
+ */
+@layer components {
+    /* A website's mark: its letters, white on one of six fills. The one place that says which colours there are
+       (MemberWebsites::TONES counts them). The last three are deeper shades, so white stays readable on them too. */
+    .site-mark {
+        --site-mark: var(--color-primary);
+        display: inline-flex;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        border-radius: 7px;
+        background: var(--site-mark);
+        color: var(--color-on-primary);
+        font-weight: 700;
+    }
+    .site-mark[data-tone='2'] { --site-mark: color-mix(in srgb, var(--color-success) 86%, black); }
+    .site-mark[data-tone='3'] { --site-mark: var(--color-secondary); }
+    .site-mark[data-tone='4'] { --site-mark: color-mix(in srgb, var(--color-danger) 62%, black); }
+    .site-mark[data-tone='5'] { --site-mark: color-mix(in srgb, var(--color-info) 78%, black); }
+    .site-mark[data-tone='6'] { --site-mark: color-mix(in srgb, var(--color-primary) 45%, black); }
+
+    .site-switch { cursor: pointer; }
+    .site-switch-tile {
+        width: 44px;
+        height: 44px;
+        border-radius: 8px;
+        font-size: calc(0.8125rem + var(--user-text-boost));
+    }
+
+    .site-switch-block {
+        --site-switch-bg: color-mix(in srgb, var(--color-sidebar-fg-active) 6%, transparent);
+        --site-switch-hover: color-mix(in srgb, var(--color-sidebar-fg-active) 12%, transparent);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        min-height: 52px;
+        padding: 8px 10px;
+        border: 1px solid var(--color-border-input);
+        border-radius: 6px;
+        background: var(--site-switch-bg);
+        color: var(--color-sidebar-fg);
+        text-align: start;
+    }
+    .site-switch-block:is(:hover, :active) { background: var(--site-switch-hover); }
+    .site-switch-name { color: var(--color-sidebar-fg-active); overflow-wrap: break-word; }
+    .site-switch-domain { overflow-wrap: anywhere; }
+    :root[data-sidebar='light'] .site-switch-block {
+        --site-switch-bg: var(--color-surface);
+        --site-switch-hover: color-mix(in srgb, var(--color-primary) 5%, var(--color-surface));
+    }
+
+    .site-switch-named {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        max-width: 200px;
+        min-height: 44px;
+        padding: 4px 10px 4px 6px;
+        border: 1px solid color-mix(in srgb, var(--color-topbar-fg-strong) 16%, transparent);
+        border-radius: 8px;
+        color: var(--color-topbar-fg-strong);
+    }
+}
+
+/* Which button shows. Below 1024px the menu is a drawer that carries the whole button, and from 768px the top bar has
+   the mark as well. From 1024px each layout has its own place. */
+.site-switch-rail,
+.site-switch-top,
+.site-switch-top-named { display: none; }
+@media (min-width: 48rem) and (max-width: 63.99875rem) {
+    .site-switch-top { display: block; }
+}
+@media (min-width: 64rem) {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):not([data-layout='horizontal'], [data-layout='twocolumn']) .site-switch-full { display: none; }
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):not([data-layout='horizontal'], [data-layout='twocolumn']) .site-switch-rail { display: flex; }
+
+    :root[data-layout='horizontal'] .site-switch-top { display: block; }
+
+    /* Two columns: the mark on the rail; while the second column shows, the whole button under its title instead, one
+       line for the name and one for the address so that the list below knows where it starts. */
+    :root[data-layout='twocolumn'] .site-switch-full {
+        display: none;
+        position: absolute;
+        inset: calc(var(--topbar-height) + var(--nav-column-title-h)) auto auto 77px;
+        z-index: 1;
+        width: 234px;
+        height: var(--site-switch-h);
+    }
+    :root[data-layout='twocolumn'] .site-switch-rail { display: flex; width: 76px; }
+    :root[data-layout='twocolumn'] .site-switch-full :is(.site-switch-name, .site-switch-domain) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    :root[data-layout='twocolumn'] .admin-sidebar:has(> .site-switch-full) { --site-switch-h: calc(4.5rem + var(--user-text-boost) * 3); }
+    :root[data-layout='twocolumn'] .admin-sidebar:has(> .site-switch-full) nav > ul > li[data-chosen] > div > ul {
+        inset-block-start: calc(var(--topbar-height) + var(--nav-column-title-h) + var(--site-switch-h));
+    }
+    :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] > .site-switch-full { display: block; }
+    :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] > .site-switch-rail { display: none; }
+}
+@media (min-width: 80rem) {
+    :root[data-layout='horizontal'] .site-switch-top { display: none; }
+    :root[data-layout='horizontal'] .site-switch-top-named { display: block; }
+    :root[data-layout='twocolumn']:not([data-sidebar-size='sm'], [data-sidebar-fold]) .admin-sidebar[data-column] > .site-switch-full { display: block; }
+    :root[data-layout='twocolumn']:not([data-sidebar-size='sm'], [data-sidebar-fold]) .admin-sidebar[data-column] > .site-switch-rail { display: none; }
+}

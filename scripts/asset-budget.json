@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 72564
+      "css": 75318
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -105,7 +105,7 @@
       "css": 3079
     },
     "resources/js/app.js": {
-      "js": 40019,
+      "js": 41495,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -227,7 +227,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 51850,
+      "js": 52400,
       "css": 0
     },
     "resources/js/admin-new-plan.js": {
@@ -315,8 +315,12 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 50677,
+      "js": 51300,
       "css": 0
+    },
+    "resources/js/admin-site-switcher.js": {
+      "js": 1450,
+      "css": 435
     },
     "resources/js/admin-bell.js": {
       "js": 952,
