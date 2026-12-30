@@ -1610,7 +1610,7 @@
      "fit": "Doanh nghiệp lớn cần tự giữ máy chủ và mã nguồn.",
      "benefits": [
       "Tách mã nguồn và dữ liệu để chạy trên máy chủ riêng",
-      "Chỉ cần lấy dữ liệu ra? Tự xuất Excel và ảnh miễn phí ở mọi gói, không cần dịch vụ này"
+      "Chỉ cần lấy dữ liệu ra? Không cần dịch vụ này: tự xuất Excel và ảnh sẽ miễn phí ở mọi gói (sắp có)"
      ]
     },
     "en": {
@@ -1618,7 +1618,7 @@
      "fit": "For large organisations that must hold their own server and code.",
      "benefits": [
       "Code and data separated to run on your own server",
-      "Just need your data? Export Excel and photos yourself for free on any plan"
+      "Just need your data? No need for this service: exporting Excel and photos yourself will be free on any plan (coming soon)"
      ]
     }
    }
