@@ -9,6 +9,7 @@ use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
 /**
  * A change outside the website's own content changed what its public pages show or where they
  * answer: its primary domain or running spelling, a domain removed, its customer's plan, its status.
+ * Also a press of «Làm mới website ngay», where nothing changed and the pages are only to be fetched anew.
  * Tenancy only announces it — the storefront drops its edge-cached pages. `$alsoHosts` names hosts
  * the website no longer has (a removed domain), whose cached pages must go too.
  *

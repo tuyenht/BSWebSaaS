@@ -44,9 +44,10 @@ final class SettingsSections
         ],
         // "Giao diện website": the logo, its dark twin and the favicon (the share image belongs to "seo"), and
         // "Có tìm kiếm" with the phone menu's tone and accent, three keys of the header setting (the rest of the
-        // header is other screens'). Without the `search` key the site search is on, its default.
+        // header is other screens'). Without the `search` key the site search is on, its default. The notice bar
+        // is switched off (without `on` it is off); its texts are what the customer wrote and stay.
         'appearance' => [
-            'keys' => [['storefront', 'header', ['search', 'drawer_tone', 'drawer_accent']]],
+            'keys' => [['storefront', 'header', ['search', 'drawer_tone', 'drawer_accent']], ['storefront', 'notice', ['on']]],
             'profile' => ['logo_media_id' => null, 'logo_dark_media_id' => null, 'favicon_media_id' => null],
             'brand_keys' => ['logo', 'favicon'],
         ],

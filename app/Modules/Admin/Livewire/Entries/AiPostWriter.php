@@ -216,7 +216,7 @@ class AiPostWriter extends Component
         $this->seedTopic();
     }
 
-    /** «Nhờ Chủ website nâng gói»: AskToUpgrade says who may ask, how often, and whether anybody was told. */
+    /** «Nhờ người quản lý thanh toán nâng gói»: AskToUpgrade says who may ask, how often, and whether anybody was told. */
     public function askForPlan(): void
     {
         if (! $this->shown || $this->asks || $this->refusal !== 'plan' || $this->told) {

@@ -6,6 +6,7 @@ namespace App\Modules\Theme\Chrome;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MenuPath;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\BusinessHours;
@@ -13,11 +14,13 @@ use Illuminate\Container\Container;
 use Illuminate\Support\HtmlString;
 
 /**
- * The storefront header and footer settings (`storefront.header`, `storefront.footer`) turned
- * into the plain shape the theme prints: each text picked in the page's language (falling back
- * to the site's default language), trimmed and capped, every link validated (SafeLink), unknown
- * keys dropped. Views never read the raw JSON. A setting that is absent stays null, and the theme
- * then renders the classic header or footer unchanged. Pure: no query, no request state.
+ * The storefront header, footer and notice bar settings (`storefront.header`, `storefront.footer`,
+ * `storefront.notice`) turned into the plain shape the theme prints: each text picked in the page's
+ * language and trimmed, every link validated (SafeLink), unknown keys dropped. A header or footer
+ * text is capped here and falls back to the site's default language; the notice bar's is not capped
+ * here (one that is too long is refused when it is saved) and never falls back. Views never read the
+ * raw JSON. A setting that is absent stays null, and the theme then renders the classic header or
+ * footer unchanged, and no notice bar. Pure: no query, no request state.
  */
 final class StorefrontChrome
 {
@@ -145,6 +148,22 @@ final class StorefrontChrome
             // "Có tìm kiếm": the site search (header button, the 404 page's box, /tim-kiem) is on unless switched off.
             'search' => self::searchOn($raw),
         ];
+    }
+
+    /**
+     * The notice bar's text for a page in `$locale` (the `storefront.notice` setting): null while the bar is
+     * off or that language has no text. Another language's text is never shown in its place.
+     *
+     * @param  mixed  $raw  the stored `storefront.notice` value
+     */
+    public static function notice(mixed $raw, string $locale): ?string
+    {
+        if (! is_array($raw) || ($raw['on'] ?? null) !== true) {
+            return null;
+        }
+        $text = PlainText::singleLine(Cast::string(Cast::arr($raw['texts'] ?? null)[$locale] ?? null));
+
+        return PlainText::hasVisible($text) ? $text : null;
     }
 
     /**

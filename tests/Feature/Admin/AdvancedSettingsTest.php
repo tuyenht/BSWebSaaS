@@ -192,7 +192,7 @@ it('shows another holder of settings.manage the page «Chỉ xem», with no save
             ->assertSet('readOnly', true)
             ->assertSee('Chỉ xem')
             ->assertSee('Chỉ Chủ website đổi được mục này.')
-            ->assertSee('nên chỉ xem được. Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
+            ->assertSee('nên chỉ xem được. Chỉ Chủ website làm mới được website và đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
             ->assertSeeHtml('disabled aria-disabled="true"')
             ->assertDontSeeHtml('data-set-savebar')
             ->assertDontSee('Ví dụ: Chúng tôi đang cập nhật');

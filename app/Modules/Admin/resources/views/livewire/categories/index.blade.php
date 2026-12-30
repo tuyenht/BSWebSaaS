@@ -75,6 +75,8 @@
             ->merge(['inTrash' => $u($products ? 'in_trash_products' : 'in_trash_posts'), 'heldItems' => $u($products ? 'held_products' : 'held_posts')])->all();
         // «Dịch» in the drawer (partials/ai-form-fill, resources/js/admin-ai-fill.js); support staff see it off
         $aiOn = $ai !== null && $ai['on'] && ! $ai['locked'];
+        // where the lock beside it leads who may take a plan; with an empty address no button is drawn, so the message names none
+        $aiWay = $ai !== null && $ai['locked'] && $ai['offer'] ? \App\Modules\Admin\Support\UpgradeInvitation::way() : null;
         $aiJs = $ai === null ? null : [
             'main' => 'name', 'on' => $ai['on'] && ! $support, 'locked' => $ai['locked'], 'left' => $ai['left'], 'lots' => $ai['lots'], 'per' => 3,
             'limitWhy' => $words('reason_outside_category_limits'),
@@ -93,7 +95,11 @@
                 'short' => __('admin.ai_form.short'),
                 'tip' => __('admin.ai_form.tip'),
                 'done' => __('admin.ai_form.done'),
-                'locked' => __($ai['offer'] ? 'media.drw.ai_lock_toast' : 'form_builder.ai.lock_toast_ask'),
+                'locked' => match (true) {
+                    $aiWay === null => __('form_builder.ai.lock_toast_ask'),
+                    $aiWay['href'] === '' => __('form_builder.ai.lock_note'),
+                    default => __('media.drw.ai_lock_toast', ['button' => $aiWay['label']]),
+                },
                 'close' => __('admin.close'),
             ],
         ];
@@ -217,7 +223,7 @@
                         <span class="flex-1 @max-[37.49rem]:hidden"></span>
                         <x-bs-admin::dropdown align="end" class="not-any-pointer-fine:hidden">
                             <x-slot:trigger>
-                                <x-bs-admin::button size="sm" variant="ghost" color="primary"><x-bs-admin::icon name="ri-question" class="size-4" /> <span class="@max-[56.24rem]:sr-only">{{ __('admin.tree.keys') }}</span></x-bs-admin::button>
+                                <x-bs-admin::button size="sm" variant="ghost" color="primary" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'"><x-bs-admin::icon name="ri-question" class="size-4" /> <span class="@max-[56.24rem]:sr-only">{{ __('admin.tree.keys') }}</span></x-bs-admin::button>
                             </x-slot:trigger>
                             <div class="w-[min(22rem,calc(100vw-2rem))] px-3 py-2"><x-bs-admin::tree.keys open /></div>
                         </x-bs-admin::dropdown>

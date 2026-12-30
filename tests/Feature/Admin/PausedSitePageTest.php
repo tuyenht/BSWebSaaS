@@ -176,6 +176,8 @@ it('tells the customer\'s owner that another unpaid website of theirs takes the 
     $card = pzCard($html, 'paused-trial');
     expect($card)->toContain(e(__('errors.paused.title')), pzIdle('Bạn đang có website khác chưa trả phí, mà mỗi người chỉ được 1 website dùng thử cùng lúc.'), e(__('errors.paused.plan')))
         ->toContain('data-plan-lock-cta', 'href="mailto:help@example.test"', 'href="tel:0900000111"', e(__('errors.paused.call', ['phone' => '0900 000 111'])))
+        // no screen of a paused website opens, the plans' own included: the button asks the support desk and says so
+        ->toContain(e(__('admin.pu.contact')))->not->toContain(e(__('admin.plan_lock.cta')))->not->toContain('#pu-plans')
         ->not->toContain('data-te-action')
         ->and(pzMain($card))->toBe(1)
         ->and(substr_count($card, '<h1'))->toBe(1)

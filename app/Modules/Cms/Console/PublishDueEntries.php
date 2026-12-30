@@ -11,6 +11,7 @@ use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\DueSites;
 use App\Modules\Tenancy\Context\SitesFailed;
@@ -133,6 +134,7 @@ class PublishDueEntries extends Command
             ->where('published_at', '<=', now())
             ->orderBy('id')
             ->get();
+        LegalDocumentFiles::holdRun(array_values($due->all()));
 
         foreach ($due as $entry) {
             try {

@@ -1148,12 +1148,12 @@ final class Inbox extends Component
      * Board 16's trial strip: on the free trial, which caps the month's lead emails (50), «Sắp hết» from 90% of
      * the cap (45 of 50) and «Đã hết» once the next lead would go without its email; null below that, off the
      * trial and on every plan without a cap. $month is TrialLeadMails::noticeFrom(), counted as the lead email
-     * itself counts. The website's owner gets «Xem gói nâng cấp» as the page's locked card offers it: only with
-     * the platform's upgrade invitation on ($upsell) and a support address to write to, else no button (and not
-     * the line asking the owner, which is for the other members). Any other member gets that line.
+     * itself counts. While the platform invites upgrades ($upsell), who handles the website's payments gets «Xem gói
+     * nâng cấp» as the page's locked card offers it (UpgradeInvitation::mayTake(), and way() for where it leads: no
+     * way, no button), and any other member a line saying whom to ask. With the invitation off, neither.
      *
      * @param  array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null  $month
-     * @return array{out: bool, used: int, cap: int, left: int, month: int, monthName: string, next: string, owner: bool, upgrade: string}|null
+     * @return array{out: bool, used: int, cap: int, left: int, month: int, monthName: string, next: string, ask: bool, upgrade: bool}|null
      */
     private function trialMail(?array $month, bool $upsell): ?array
     {
@@ -1167,8 +1167,7 @@ final class Inbox extends Component
         }
         $named = $month['from']->locale(app()->getLocale());
         $until = $month['until']->locale(app()->getLocale());
-        $owner = $this->actingUser()->hasRole('owner');
-        $mail = $this->supportMail();
+        $offer = $upsell && UpgradeInvitation::mayTake();
 
         return [
             'out' => $out,
@@ -1180,8 +1179,8 @@ final class Inbox extends Component
             // day and month only, in the reader's language's own order (leads.trial_date_format): the day is always
             // the first of next month, so the year adds nothing
             'next' => $until instanceof CarbonImmutable ? $until->isoFormat(__('leads.trial_date_format')) : $month['until']->format('d/m'),
-            'owner' => $owner,
-            'upgrade' => $owner && $upsell && $mail !== '' ? 'mailto:'.$mail : '',
+            'ask' => $upsell && ! $offer,
+            'upgrade' => $offer && UpgradeInvitation::way()['href'] !== '',
         ];
     }
 

@@ -6,6 +6,7 @@ namespace App\Modules\Media\Actions;
 
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Shared\Contracts\PublishedFiles;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\BrandMediaIds;
 use Illuminate\Database\Eloquent\Collection;
@@ -25,12 +26,18 @@ use Illuminate\Database\Eloquent\Collection;
  * caller chose: once the rows are locked, one more look at the profile, in a statement of its own,
  * leaves them out. A brand save waiting on one of these rows (it locks the image it names) has
  * committed by then, so that look sees it; one coming after waits for this move and then finds the
- * file in the Trash, and refuses it. The rows that go are marked as looked at, so MediaObserver's
- * last check asks nothing more for them.
+ * file in the Trash, and refuses it.
+ *
+ * The same holds for the file of a published library document (PublishedFiles), with a second such look:
+ * the publish holds the file's row FOR KEY SHARE until it commits, so of the two steps the later one sees
+ * the earlier. Neither look locks a row, so a publish (the post first, then its file) never waits for one
+ * this move holds while the move waits for the post.
+ *
+ * The rows that go are marked as looked at, so MediaObserver's last check asks nothing more for them.
  */
 final readonly class TrashMedia
 {
-    public function __construct(private MediaStorage $storage) {}
+    public function __construct(private MediaStorage $storage, private PublishedFiles $published) {}
 
     /**
      * @param  Collection<int, Media>  $rows
@@ -72,12 +79,13 @@ final readonly class TrashMedia
 
         $state = Media::withTrashed()->whereKey($rows->modelKeys())->orderBy('id')->lockForUpdate()
             ->toBase()->get(['id', 'size', 'deleted_at'])->keyBy('id');
-        // to the Trash: never a brand image (one look for the whole batch, after the locks)
-        $brand = $trashed ? [] : array_flip(BrandMediaIds::among(array_values(array_map(Cast::int(...), $state->keys()->all()))));
+        // to the Trash: never a brand image nor a published document's file (one look each for the whole batch, after the locks)
+        $ids = $trashed ? [] : array_values(array_map(Cast::int(...), $state->keys()->all()));
+        $stays = array_flip([...BrandMediaIds::among($ids), ...$this->published->among($ids)]);
         $bytes = 0;
-        $kept = $rows->filter(function (Media $media) use ($state, $trashed, $brand, &$bytes): bool {
+        $kept = $rows->filter(function (Media $media) use ($state, $trashed, $stays, &$bytes): bool {
             $row = $state->get($media->id);
-            if ($row === null || ($row->deleted_at !== null) !== $trashed || isset($brand[$media->id])) {
+            if ($row === null || ($row->deleted_at !== null) !== $trashed || isset($stays[$media->id])) {
                 return false;
             }
             if (! $trashed) {

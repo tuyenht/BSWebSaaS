@@ -465,10 +465,11 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
     paitOn();
     paitFake();
     $member = paitMember();
-    $owner = paitMember(['catalog.view', 'catalog.manage', 'billing.manage']);
+    $owner = paitMember(['catalog.view', 'catalog.manage', 'billing.manage', 'settings.manage']);
+    $payer = paitMember(['catalog.view', 'catalog.manage', 'billing.manage']);
     $admin = paitMember(['catalog.view', 'catalog.manage', 'settings.manage']);
 
-    app(Tenancy::class)->enter(1, function () use ($member, $owner, $admin): void {
+    app(Tenancy::class)->enter(1, function () use ($member, $owner, $payer, $admin): void {
         paitLanguages('en');
         aiWordsPlan(0);
         $product = paitProduct();
@@ -491,9 +492,29 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
             ->and($html)->toContain((string) Js::from('Gói hiện tại chưa có trợ lý AI — nhờ người quản lý thanh toán của website nâng gói.'));
         expect(paitOpen($admin, $product)->html())->toContain('data-plan-lock-ask', e(__('admin.plan_lock.ask')))
             ->not->toContain('data-ai-plan')->not->toContain('data-ai-lock-plan')->not->toContain('Xem gói nâng cấp');
+        // pressed, the locked «Dịch» shows its message: the button's script is whole, the mark inside it
+        expect(paitOpen($member, $product)->html())->toMatch('~x-on:click="\\$dispatch\\(\'bs-toast\', \\{ text: \'[^"\']*\', icon: \'[^"\']*u003Csvg[^"\']*\', stay: true, close: \'[^"\']*\' \\}\\)"~');
         $ownerHtml = paitOpen($owner, $product)->html();
         expect($ownerHtml)->toContain('data-ai-plan')->toContain('data-ai-lock-plan')->not->toContain('data-plan-lock-ask')
-            ->toContain((string) Js::from(__('catalog.ai.lock_toast')));
+            ->toContain((string) Js::from('Gói hiện tại chưa có trợ lý AI — bấm "Xem gói nâng cấp" ở ngay cạnh.'))
+            // the band's button and the line under «Dịch», both to the plans
+            ->toMatch('~<a href="[^"]+/admin/settings/plan-usage#pu-plans"[^>]*data-ai-lock-plan~')
+            ->toMatch('~<a [^>]*href="[^"]+/admin/settings/plan-usage#pu-plans"[^>]*data-ai-plan>Xem gói nâng cấp</a>~');
+        // the plans' screen is closed to them: both lead to the support mailbox, and every word says so
+        config(['support.mailbox' => 'hotro@example.test']);
+        $payerHtml = paitOpen($payer, $product)->html();
+        expect($payerHtml)->toContain('data-ai-plan')->toContain('data-ai-lock-plan')
+            ->toContain((string) Js::from('Gói hiện tại chưa có trợ lý AI — bấm "Liên hệ hỗ trợ" ở ngay cạnh.'))
+            ->not->toContain('Xem gói nâng cấp')->not->toContain('#pu-plans')
+            ->toMatch('~<a href="mailto:hotro@example\.test"[^>]*data-ai-lock-plan~')
+            ->toMatch('~<a [^>]*href="mailto:hotro@example\.test"[^>]*data-ai-plan>Liên hệ hỗ trợ</a>~');
+        // no way to reach the support desk: no button is drawn, and the message points at none
+        config(['support.mailbox' => '', 'mail.from.address' => '']);
+        foreach ([$owner, $payer] as $who) {
+            expect(paitOpen($who, $product)->html())->toContain('data-ai-locked', (string) Js::from(__('catalog.ai.locked')))
+                ->not->toContain('data-ai-plan')->not->toContain('data-ai-lock-plan')->not->toContain('data-plan-lock-ask')
+                ->not->toContain(trim((string) Js::from('ở ngay cạnh'), "'"));
+        }
 
         $c->call('aiTranslate', 'en');
         expect(paitReturned($c)['ok'])->toBeFalse()

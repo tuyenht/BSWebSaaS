@@ -920,6 +920,9 @@ final class Index extends Component
 
                 return true;
             },
+            beforeChunk: function (array $rows): void {
+                LegalDocumentFiles::holdAll($rows);
+            },
             skipHeld: true,
         ), 'entries.bulk_moved', 'entries.bulk_skipped', replace: $replace);
     }
@@ -970,8 +973,9 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the item, the action refuses it
 
             return null;
-        } catch (ExpiredContentException|PublishBlockedException $refused) {
-            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+        } catch (IncompleteLegalDocumentException|ExpiredContentException|PublishBlockedException $refused) {
+            // a library document without its file; past its end time (the end time is moved or cleared first), or its
+            // content still holds an error of «Kiểm tra trước khi đăng»
             $this->refuse($refused->getMessage());
 
             return null;
@@ -1976,6 +1980,9 @@ final class Index extends Component
             'entries.bulk_skipped',
             fn (Entry $entry): bool => $this->whyNotPublish($entry, $user, $locale) === null,
             fn (Entry $entry): bool => $publish->attempt($entry, $locale, $user)['moved'],
+            beforeChunk: function (array $rows): void {
+                LegalDocumentFiles::holdAll($rows);
+            },
             skipHeld: true,
         ), $doneKey, 'entries.bulk_skipped');
     }
@@ -2142,6 +2149,7 @@ final class Index extends Component
             capped: $ulids === null,
             beforeChunk: function (array $rows) use ($user, &$moved): void {
                 $moved += $this->movedByRestore($rows, $user, lock: true);
+                LegalDocumentFiles::holdAll($rows);
             },
             first: $this->lockPageTree(...),
             waits: fn (array $rows): array => app(ScheduledSubPages::class)->trashedAbove($rows, $user),

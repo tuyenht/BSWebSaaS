@@ -869,6 +869,24 @@ main:has(.hero, .sf-slider) .page__title {
     }
 }
 
+/* The notice bar above the header (theme::partials.header): the brand fill and its fitted text colour.
+   It is not sticky: it scrolls away with the page. */
+.sf-notice {
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+    font-size: 0.875em;
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+}
+
+.sf-notice p {
+    margin: 0;
+    padding-block: 0.5em;
+    text-wrap: balance;
+    overflow-wrap: break-word;
+}
+
 /* Header: the top bar scrolls away, the main bar stays (sticky by the top bar's height). */
 .sf-header {
     --sf-topbar-h: 0px;

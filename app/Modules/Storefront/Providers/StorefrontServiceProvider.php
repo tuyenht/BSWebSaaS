@@ -26,6 +26,7 @@ use App\Modules\Storefront\IndexNow\IndexNowNotices;
 use App\Modules\Storefront\Legal\LegalDocumentFrame;
 use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Storefront\Search\SiteSearch;
+use App\Modules\Storefront\Support\CategoryContent;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
@@ -70,6 +71,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(EdgeCachePause::class);
         // Holds the scoped product-list lookup, so it lives per request too.
         $this->app->scoped(DrawerProducts::class);
+        // The document sections' categories, read once per request.
+        $this->app->scoped(CategoryContent::class);
         // Per request: whether this response printed the site's embed code (its CSP follows it).
         $this->app->scoped(SiteEmbedCode::class);
         // Per request: whether this response printed the website's Google tags (its CSP follows them).
@@ -115,7 +118,8 @@ final class StorefrontServiceProvider extends ServiceProvider
             }
         });
 
-        // Changes made outside a tenant context that still change public pages (domains, plans).
+        // Changes outside the website's own content that still change its public pages (domains, plans,
+        // status), and the owner's press of «Làm mới website ngay».
         Event::listen(PublicSiteChanged::class, [PurgeOnPublicChange::class, 'site']);
         Event::listen(PlanGrantsChanged::class, [PurgeOnPublicChange::class, 'plan']);
         Event::listen(DomainNeedsAttention::class, [PurgeOnPublicChange::class, 'domain']);
