@@ -372,6 +372,7 @@ it('takes the "Hoàn tác" offer away when a choice is made after "Khôi phục 
     });
 })->with([
     'the density' => ['set', ['density', 'compact'], 'density', 'compact'],
+    'the corners' => ['set', ['corners', 'round'], 'corners', 'round'],
     'the motion switch' => ['call', ['toggleMotion'], 'motion', false],
     'the search switch' => ['call', ['toggleSearch'], 'search', false],
     'the menu tone' => ['set', ['tone', 'dark'], 'tone', 'dark'],

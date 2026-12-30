@@ -150,7 +150,7 @@
     max-width: 64rem;
     padding-inline: 0;
     overflow: hidden;
-    border-radius: 1rem;
+    border-radius: var(--rl, 1rem);
     background: var(--color-surface);
     box-shadow: 0 10px 30px rgb(0 0 0 / 0.12);
     color: var(--color-text);
@@ -223,7 +223,7 @@
 .cta__stats .sf-stat {
     justify-content: center;
     padding: 0.75rem;
-    border-radius: 0.5rem;
+    border-radius: var(--rb, 0.5rem);
     background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
 }
 

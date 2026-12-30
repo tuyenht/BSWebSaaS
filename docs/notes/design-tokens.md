@@ -115,7 +115,7 @@ Cách khai báo:
 | Tên | Giá trị |
 |---|---|
 | Khoảng cách | Dùng đơn vị có sẵn của Tailwind (`--spacing` = 0.25rem = 4px; `p-2` = 8px…), KHÔNG định nghĩa lại. Mọi khoảng cách trang quản trị là bội số 4. Website khách: `--space-s/m/l/xl` × `--space-unit` của ADR-04 (§9). |
-| Bo góc | Dùng thang có sẵn của Tailwind: `rounded-sm` 4 · `rounded-md` 6 · `rounded-lg` 8 · `rounded-xl` 12 · `rounded-full`. Website khách: `--radius-soft/round` (ADR-04). |
+| Bo góc | Dùng thang có sẵn của Tailwind: `rounded-sm` 4 · `rounded-md` 6 · `rounded-lg` 8 · `rounded-xl` 12 · `rounded-full`. Website khách: `--radius-soft/round` (ADR-04); góc theo «Kiểu bo góc» đọc `var(--rc/rb/rl, <giá trị Bo nhẹ>)` (`ThemeResolver::CORNERS`). |
 | Bóng | `--shadow-card` (giữ tên đang có) cho thẻ trang quản trị. Menu thả, hộp thoại dùng `shadow-md` / `shadow-lg` có sẵn của Tailwind. Website khách: `--shadow-soft/medium` (ADR-04). |
 | Chuyển động | `--duration-fast` 150ms · `--duration-base` 200ms · `--ease-standard` `cubic-bezier(.2,0,0,1)`; giảm chuyển động thì về 0. Website khách: `--motion-duration` (ADR-04, §9). |
 | Lớp chồng | `--z-sticky` 10 · `--z-dropdown` 20 · `--z-overlay` 30 · `--z-modal` 40 · `--z-toast` 50 |

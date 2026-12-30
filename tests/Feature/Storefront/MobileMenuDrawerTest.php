@@ -221,7 +221,7 @@ it('marks the current page in the drawer with aria-current, a neutral pill and a
 
     // the pill is a layer behind the row, 8px in from each side, in the drawer's own neutral; the bar is 4x20 at 12px
     $css = (string) StorefrontCss::all();
-    expect($css)->toContain(".sf-nav--mob :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__sublink)::after {\n    content: \"\";\n    position: absolute;\n    inset: 2px 8px;\n    z-index: -1;\n    border-radius: 10px;")
+    expect($css)->toContain(".sf-nav--mob :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__sublink)::after {\n    content: \"\";\n    position: absolute;\n    inset: 2px 8px;\n    z-index: -1;\n    border-radius: var(--rb, 10px);")
         ->toContain(".sf-nav--mob :is(.sf-nav__link:not(.sf-nav__link--cta), .sf-nav__sublink)[aria-current=\"page\"]::after {\n    background: var(--sf-dw-pill);")
         // logical sides, so a right-to-left page mirrors the bar
         ->toContain("    inset-inline-start: 12px;\n    width: 4px;\n    height: 20px;\n    margin-top: -10px;\n    border-radius: 2px;\n    background: var(--sf-dw-accent, var(--sf-dw-strong));")   // the accent is the site's own choice, neutral otherwise
