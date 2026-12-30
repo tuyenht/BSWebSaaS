@@ -12,6 +12,9 @@ use App\Modules\Theme\Theming\ReadableColor;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Foundation\Vite;
+use Illuminate\Support\HtmlString;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 
 /*
@@ -291,10 +294,25 @@ it('draws the code box and the pin of the chosen step as the other fields and th
     });
 });
 
-it('links the preview\'s styles on this page only', function (): void {
-    $view = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/website-appearance-settings.blade.php'));
+it('links the preview\'s styles in the head of this page only', function (): void {
+    $admin = brandColourAdmin();
+    // Name each Vite entry a page asks for (the suite's stub draws nothing).
+    $this->swap(Vite::class, new class extends Vite
+    {
+        public function __invoke($entrypoints, $buildDirectory = null): HtmlString
+        {
+            return new HtmlString('<link data-entry="'.implode(' ', (array) $entrypoints).'">');
+        }
+    });
 
-    expect($view)->toMatch("~@assets\\s+@vite\\('resources/css/admin-website-look\\.css'\\)\\s+@endassets~")
-        ->and((string) file_get_contents(resource_path('css/app.css')).file_get_contents(resource_path('css/admin-look.css')))->not->toContain('look-pv')
+    // Each request starts clean, as Octane starts each one (Livewire puts an @assets block in a head once).
+    Livewire::flushState();
+    $page = (string) $this->actingAs($admin)->get('http://a.test/admin/settings/appearance')->assertOk()->getContent();
+    Livewire::flushState();
+    $other = (string) $this->actingAs($admin)->get('http://a.test/admin/settings/general')->assertOk()->getContent();
+
+    expect(Str::before($page, '</head>'))->toContain('<link data-entry="resources/css/admin-website-look.css">')
+        ->and($other)->not->toContain('admin-website-look.css')
+        ->and((string) file_get_contents(resource_path('css/admin-look.css')))->not->toContain('look-pv')
         ->and((string) file_get_contents(base_path('vite.config.js')))->toContain("'resources/css/admin-website-look.css'");
 });
