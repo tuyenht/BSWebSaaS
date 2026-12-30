@@ -160,19 +160,19 @@ final readonly class LegalDocumentFiles
     }
 
     /**
-     * holdAll() for a run in one transaction that locks its posts one by one: those of them with a stored
-     * document are locked first, in the order of their ids, then their files. One post alone needs neither.
+     * holdAll() for a run in one transaction that locks its posts one by one: all of them are locked first, in
+     * the order of their ids, as the lists lock theirs, then their files. A run without a stored document needs
+     * neither, nor does one post alone. Pages are left out: a move of theirs locks the page tree first.
      *
      * @param  list<Entry>  $entries
      */
     public static function holdRun(array $entries): void
     {
-        if (count($entries) < 2) {
+        $ids = array_values(array_map(static fn (Entry $entry): int => $entry->id, array_filter($entries, static fn (Entry $entry): bool => $entry->type === 'post')));
+        if (count($ids) < 2 || ! self::rowsOf(...$ids)->exists()) {
             return;
         }
-        $ids = array_map(static fn (Entry $entry): int => $entry->id, $entries);
-        self::holdAll(array_values(Entry::query()->whereIn('id', self::rowsOf(...$ids)->select('mediable_id'))
-            ->orderBy('id')->lockForUpdate()->get(['id', 'type'])->all()));
+        self::holdAll(array_values(Entry::query()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id', 'type'])->all()));
     }
 
     /**

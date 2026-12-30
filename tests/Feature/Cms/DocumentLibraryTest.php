@@ -721,6 +721,43 @@ it('locks the files of a whole run before its first document, in the order a mov
         ->and(app(Tenancy::class)->enter(1, static fn (): array => Entry::query()->whereKey($ids)->pluck('status')->all()))->toBe(['published', 'published']);
 })->with(['bulkPublish', 'bulkRestore', 'bulkTransition', 'approvePicked', 'due']);
 
+it('locks every post of an approval or a due run in the order of the ids, one without a file too', function (string $run): void {
+    [$ids, $log] = app(Tenancy::class)->enter(1, function () use ($run): array {
+        $user = dlbUser();
+        $group = dlbGroup();
+        $bare = dlbPost($group);
+        dlbAttach($full = dlbPost($group), dlbFile('catalogue'), $user);
+        $ids = [$bare->id, $full->id];
+        $posts = Entry::query()->whereKey($ids);
+        if ($run === 'due') {
+            $posts->update(['status' => 'scheduled', 'published_at' => now()->subMinute()]);
+
+            return [$ids, []];
+        }
+        app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
+        $posts->update(['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => User::factory()->create()->id]);
+        $inbox = Livewire::actingAs($user)->test(ReviewInbox::class)->set('tab', 'queue')->call('togglePick', $full->ulid)->call('togglePick', $bare->ulid);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $inbox->call('approvePicked');
+        DB::disableQueryLog();
+
+        return [$ids, DB::getQueryLog()];
+    });
+    if ($run === 'due') {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->artisan('entries:publish-due')->assertSuccessful();
+        DB::disableQueryLog();
+        $log = DB::getQueryLog();
+    }
+    $locks = array_values(array_filter($log, static fn (array $query): bool => str_contains($query['query'], 'from "entries"') && str_ends_with($query['query'], 'for update')));
+
+    expect($locks[0]['bindings'] ?? [])->toContain(...$ids)
+        ->and($locks[0]['query'])->toContain('order by "id" asc')
+        ->and(app(Tenancy::class)->enter(1, static fn (): string => Entry::query()->findOrFail($ids[1])->status))->toBe('published');
+})->with(['approvePicked', 'due']);
+
 it('says in the question which files stay for a published document, and moves the others', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         dlbLive(dlbGroup(), dlbUser(), 'dang-hien');
