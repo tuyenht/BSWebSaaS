@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Models;
 
+use App\Modules\Catalog\Casts\CleanDescription;
 use App\Modules\Catalog\Support\ProductDescriptionUsage;
 use App\Modules\Media\Support\MediaAddresses;
 use App\Modules\Shared\Support\Cast;
@@ -39,6 +40,13 @@ final class ProductTranslationDraft extends Model
 
     #[\Override]
     protected $guarded = ['id', 'site_id'];
+
+    /** @return array<string, string> */
+    #[\Override]
+    protected function casts(): array
+    {
+        return ['description' => CleanDescription::class];
+    }
 
     /**
      * A draft's description counts toward the library's "in use" rows like the visible version's
