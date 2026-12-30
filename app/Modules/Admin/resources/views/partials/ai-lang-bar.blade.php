@@ -107,8 +107,10 @@
              every plan lock leads today), else whom to ask --}}
         <div id="spe-ai-lock" role="note" class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-muted px-3 py-2 text-small leading-normal text-text" data-ai-lock-band>
             <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph.' text-text-muted'" />
-            <span class="min-w-0 flex-[1_1_200px]">{{ __('catalog.ai.lock_banner') }}</span>
-            <x-bs-admin::plan-lock icon="ri-vip-crown" :offer="$planOn" :ask="__('admin.pu.ask_billing')" data-ai-lock-plan />
+            <span class="min-w-0 flex-[1_1_200px]">{{ __('catalog.ai.lock_banner') }}@if (! $planOn) <span data-plan-lock-ask>{{ __('admin.plan_lock.ask') }}</span>@endif</span>
+            @if ($planOn)
+                <x-bs-admin::plan-lock icon="ri-vip-crown" :offer="true" data-ai-lock-plan />
+            @endif
         </div>
     @endif
     @if ($aiRuns && ($aiBar['ask']['panel'] ?? false))
@@ -145,7 +147,7 @@
 <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" :focus="$focus" :ai-lines="$aiMarks[$locale]['lines'] ?? []" :busy="$aiRuns" :source-note="$sourceLine">
     @if ($aiOut !== null)
         <x-slot:under>
-            <x-bs-admin::ai-words-out id="lb-ai-out" wire:key="lb-ai-out" :may="$aiOut['may']" :url="$aiOut['url']" />
+            <x-bs-admin::ai-words-out id="lb-ai-out" wire:key="lb-ai-out" :may="$aiOut['may']" :url="$aiOut['url']" :text="$aiWhy" />
         </x-slot:under>
     @endif
     @if (($aiBar['locked'] ?? false) && $lockUnder)

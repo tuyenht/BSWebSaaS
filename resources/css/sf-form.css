@@ -506,6 +506,11 @@
     background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
 }
 
+/* Small brand words on that tint: 22% of the heading ink keeps them at 4.5:1. */
+.lead-form__pick--over :is(.lead-form__drop strong, .lead-form__swap) {
+    color: color-mix(in srgb, var(--color-primary-text) 78%, var(--color-text-strong));
+}
+
 .lead-form__pick--on:hover .lead-form__swap {
     text-decoration: underline;
     text-underline-offset: 2px;

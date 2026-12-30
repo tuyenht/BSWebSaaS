@@ -264,14 +264,14 @@ final class AdminErrorPages
      * desk. That nobody opened its admin for so many days is said only when its pause on record says so.
      * «Xem gói nâng cấp» as on the trial card: only while the platform invites upgrades, to the customer's
      * owner or a member who may take one (UpgradeInvitation::mayTake()), and with a mailbox to ask; any other
-     * admin reads whom to ask.
+     * admin reads what a paid plan does and, in place of the button, whom to ask.
      * With no invitation the line names the support desk, never a plan nobody offers.
      *
      * @return array<string, mixed>
      */
     private function sitePaused(PausedRefusal $refusal): array
     {
-        $card = ['next' => '', 'upgrade' => null, 'call' => self::supportLink()];
+        $card = ['next' => '', 'upgrade' => null, 'ask' => null, 'call' => self::supportLink()];
         if ($refusal === PausedRefusal::NotReopened) {
             return self::page('paused-failed', __('errors.paused.failed_title'), __('errors.paused.failed'), [
                 'icon' => 'ri-error-warning', 'inShell' => true,
@@ -300,15 +300,11 @@ final class AdminErrorPages
         $mailto = SupportChannels::all()['mailto'];
         $invited = self::invitedToUpgrade($refusal !== PausedRefusal::Admin);
         $upgrade = $mailto !== '' && $invited === true ? $mailto : null;
-        $next = match (true) {
-            $upgrade !== null => 'errors.paused.plan',
-            $invited === false => 'errors.paused.plan_ask_billing',
-            default => 'errors.paused.plan_ask',
-        };
+        $ask = $invited === false ? __('errors.paused.plan_ask_billing') : null;
 
         return self::page('paused-trial', __('errors.paused.title'), $line, [
             'icon' => 'ri-zzz', 'inShell' => true,
-            'card' => ['next' => __($next), 'upgrade' => $upgrade] + $card,
+            'card' => ['next' => __($upgrade !== null || $ask !== null ? 'errors.paused.plan' : 'errors.paused.plan_ask'), 'upgrade' => $upgrade, 'ask' => $ask] + $card,
         ]);
     }
 

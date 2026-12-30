@@ -932,7 +932,7 @@ trait EditsBlockList
         $variables = app(ThemeResolver::class)->cssVariables();
         $colours = ['light' => [
             'bg' => $variables['surface'], 'head' => $variables['ink'], 'body' => $variables['body'],
-            'button' => $variables['primary'], 'button_text' => $variables['color-on-primary'],
+            'button' => $variables['color-primary'], 'button_text' => $variables['color-on-primary'],
             // storefront.css .sf-s--sch-light: the page's strong text colour
             'secondary' => $variables['color-text-strong'],
         ]];

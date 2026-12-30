@@ -17,6 +17,9 @@ final class ReadableColor
     /** WCAG 2 AA minimum for normal-size text. */
     public const float AA_NORMAL_TEXT = 4.5;
 
+    /** One step of underWhite(): this much OKLCH lightness. */
+    public const float DEEPEN_STEP = 0.005;
+
     /** Attempts on the way to black/white: each moves 1/20 (5%) further. */
     private const int STEPS = 20;
 
@@ -43,6 +46,28 @@ final class ReadableColor
         $darker = min(self::luminance($first), self::luminance($second));
 
         return ($lighter + 0.05) / ($darker + 0.05);
+    }
+
+    /**
+     * A fill deepened in OKLCH (hue and chroma kept, lightness lowered one DEEPEN_STEP at a time) just
+     * until white text reads $minimum on it; each step is tested on the #rrggbb that is painted. A fill
+     * white already reads on, or anything that is not hex, is returned as it is.
+     */
+    public static function underWhite(string $fill, float $minimum = self::AA_NORMAL_TEXT): string
+    {
+        $lch = self::oklch($fill);
+        if ($lch === null || self::ratio('#ffffff', $fill) >= $minimum) {
+            return $fill;
+        }
+
+        for ($lightness = $lch[0] - self::DEEPEN_STEP; $lightness > 0; $lightness -= self::DEEPEN_STEP) {
+            $deeper = self::fromOklch($lightness, $lch[1], $lch[2]);
+            if (self::ratio('#ffffff', $deeper) >= $minimum) {
+                return $deeper;
+            }
+        }
+
+        return '#000000';
     }
 
     /**

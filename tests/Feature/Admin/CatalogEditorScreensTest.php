@@ -112,8 +112,9 @@ describe('the cards in place of the form', function (): void {
                         ->and(str_contains($html, e(__('admin.plan_lock.cta'))))->toBe($invites && $mayTake)
                         ->and(str_contains($html, 'data-plan-lock-cta'))->toBe($invites && $mayTake)
                         ->and(str_contains($html, e(__('catalog.plan_support'))))->toBe(! $invites);
-                    // whoever may not take a plan reads who can
-                    expect(str_contains($html, e(__('errors.lock.ask', ['groups' => 'site-boss']))))->toBe($invites && ! $mayTake);
+                    // whoever may not take a plan reads whom to ask: the list names the roles, the editor the board's sentence
+                    expect(str_contains($html, e(__('errors.lock.ask', ['groups' => 'site-boss']))))->toBe($invites && ! $mayTake && $screen === Index::class)
+                        ->and(str_contains(html_entity_decode(strip_tags($html)), __('errors.lock.benefit_catalog').' Nhờ người quản lý thanh toán của website nâng gói.'))->toBe($invites && ! $mayTake && $screen === Editor::class);
                 }
             }
         });

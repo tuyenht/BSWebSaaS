@@ -312,7 +312,7 @@ final class ThemeServiceProvider extends ServiceProvider
     ];
 
     /** Types that render and validate but stay out of the builder's add list until their editor field exists. */
-    private const array UNLISTED = ['richtext_html'];
+    private const array UNLISTED = ['richtext_html', 'columns'];
 
     /** Types only a block slot may hold (a page body is refused them): they draw data of the page they sit on. */
     private const array SLOT_ONLY = ['recent_posts', 'category_list', 'consult', 'file_card'];

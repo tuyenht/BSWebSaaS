@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Theme\Theming;
 
 /**
- * The phone menu's colours (the drawer of theme::partials.header-bar), derived per site from its surface, ink
- * and brand seeds. Every role is a neutral mix of the site's own ink and surface; the brand stays on the
+ * The phone menu's colours (the drawer of theme::partials.header-bar), derived per site from its surface and ink
+ * seeds and its painted brand fill (`color-primary`). Every role is a neutral mix of the site's own ink and surface; the brand stays on the
  * call-to-action row only. CSS can mix colours but cannot search until a contrast is met, so the roles
  * are computed here (ReadableColor's readable search) and printed on the drawer as --sf-dw-* variables.
  *

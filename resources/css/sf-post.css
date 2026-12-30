@@ -689,7 +689,7 @@
 }
 
 .slot-consult__button:hover {
-    background: color-mix(in srgb, var(--color-primary) 88%, white);
+    background: var(--color-primary-hover, var(--color-primary));
 }
 
 .slot-consult__call {
