@@ -151,6 +151,23 @@ it('takes the file off, puts it back, and saves a draft without one', function (
     });
 });
 
+it('still offers a removed file back after the draft saved by itself, and saves it again', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dlePost(dleSection());
+        $file = dleFile('catalogue');
+        app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
+        $editor = dleOpen($user, $post)->call('dropLegalFile', $file->ulid)->call('autosave')->assertHasNoErrors()->assertSee('Hoàn tác');
+        expect(dleFiles($post))->toBe([]);
+
+        $editor->call('undoLegalFile')->assertSet('legalFiles', [$file->ulid])->assertSet('legalUndo', null)->call('autosave')->assertHasNoErrors();
+        expect(dleFiles($post))->toBe([$file->ulid]);
+
+        // another choice of the file ends the offer
+        dlePick($editor->call('dropLegalFile', $file->ulid)->call('autosave'), dleFile('khac'))->assertSet('legalUndo', null);
+    });
+});
+
 it('refuses a file of another kind or too large, the one there kept', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $user = dleUser();

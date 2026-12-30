@@ -60,6 +60,9 @@ final readonly class LegalDocumentFiles
     /** The largest file a document takes. */
     public const int MAX_BYTES = 10 * 1024 * 1024;
 
+    /** The latest time of a replacement taken as real: the start of the year 2100 (Unix time). */
+    private const string LATEST = '4102444800';
+
     /** @var list<string> */
     public const array MIMES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 
@@ -117,10 +120,15 @@ final readonly class LegalDocumentFiles
         });
     }
 
-    /** Whether the post has a file visitors can be given now: one in the Trash is none. */
-    public static function any(Entry $entry): bool
+    /**
+     * Whether the post has a file visitors can be given now: one in the Trash is none. For a write that
+     * holds the post's row lock: the files are read FOR KEY SHARE, as accepted() reads them, so a move to
+     * the Trash under way is waited for, and one that comes later sees what this write decided.
+     */
+    public static function holdAny(Entry $entry): bool
     {
-        return self::rowsOf($entry)->whereIn('media_id', Media::query()->select('id'))->exists();
+        return Media::query()->whereIn('id', self::rowsOf($entry)->select('media_id'))
+            ->orderBy('id')->lock('for key share')->pluck('id')->all() !== [];
     }
 
     /**
@@ -177,7 +185,7 @@ final readonly class LegalDocumentFiles
             ->orderBy('mediables.mediable_id')
             ->orderBy('mediables.sort_order')
             ->orderBy('mediables.id')
-            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'media.hash', 'media.width', 'media.height', 'media.alt', 'mediables.mediable_id', DB::raw("greatest(extract(epoch from mediables.created_at), case when jsonb_typeof(media.meta #> '{".MediaKey::PREVIOUS_KEYS.",-1,at}') = 'number' then (media.meta #>> '{".MediaKey::PREVIOUS_KEYS.",-1,at}')::numeric end)::bigint as changed")]);
+            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'media.hash', 'media.width', 'media.height', 'media.alt', 'mediables.mediable_id', DB::raw(self::changedSql().' as changed')]);
 
         $files = [];
         foreach ($rows as $media) {
@@ -272,6 +280,22 @@ final readonly class LegalDocumentFiles
                 $row->save();
             }
         }
+    }
+
+    /**
+     * SQL: when a file was put on its post, or its content last replaced in the media library, whichever is
+     * later (Unix time), over the tables `mediables` and `media`. A stored time of a replacement that is no
+     * number, or none between 1970 and LATEST, counts as none.
+     *
+     * @return literal-string
+     */
+    public static function changedSql(): string
+    {
+        $at = "media.meta #>> '{".MediaKey::PREVIOUS_KEYS.",-1,at}'";
+
+        // one CASE inside the other: the number is read only once it is known to be one
+        return "greatest(extract(epoch from mediables.created_at), case when jsonb_typeof(media.meta #> '{".MediaKey::PREVIOUS_KEYS.",-1,at}') = 'number'
+            then case when ({$at})::numeric between 0 and ".self::LATEST." then ({$at})::numeric end end)::bigint";
     }
 
     /** @return Builder<Mediable> the post's stored document rows */

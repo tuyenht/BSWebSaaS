@@ -60,6 +60,7 @@ use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
@@ -6480,6 +6481,8 @@ final class Editor extends Component
             $why = Cast::string(__('entries.workflow_governed'));
         } catch (HomePageLockedException|ExpiredContentException|PublishBlockedException $refused) {
             $why = $refused->getMessage();
+        } catch (IncompleteLegalDocumentException) {
+            $why = $this->noFileWords();   // a library document without its file: as «Đăng» says it
         } catch (AuthorizationException $refused) {
             $why = SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status');
         }
@@ -6683,6 +6686,8 @@ final class Editor extends Component
             $why = Cast::string(__('entries.workflow_governed'));
         } catch (HomePageLockedException|ExpiredContentException|PublishBlockedException $refused) {
             $why = $refused->getMessage();
+        } catch (IncompleteLegalDocumentException) {
+            $why = $this->noFileWords();   // a time for a library document without its file: as «Đăng» says it
         } catch (EntryDraftRejectedException $refused) {
             $why = $refused->userMessage();   // a schedule while a pending change is open
         } catch (AuthorizationException $refused) {

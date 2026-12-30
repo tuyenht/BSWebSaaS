@@ -3,6 +3,7 @@
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Media\Models\Media;
+use App\Modules\Shared\Contracts\PublishedFiles;
 use App\Modules\Tenancy\Context\BrandMediaIds;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
@@ -20,14 +21,15 @@ use Illuminate\Support\Facades\Gate;
  *
  * Whichever half: the website's brand images (logo, logo on a dark background, favicon, share image)
  * never go to the Trash; they are only replaced (BrandMediaIds; TrashMedia and PurgeMedia hold the
- * same rule whatever a caller chose).
+ * same rule whatever a caller chose). Nor does the file of a published library document
+ * (PublishedFiles; TrashMedia holds that rule too): it is replaced, or its document taken off first.
  *
  * Every rule is a query constraint, so a list, a count and a write all use the same one: the
  * page never decides which rows a write touches. Deleting for good stays with media.purge.
  */
 final readonly class MediaDeleteRights
 {
-    public function __construct(private MediaUsageLocator $usage) {}
+    public function __construct(private MediaUsageLocator $usage, private PublishedFiles $published) {}
 
     /** Holds either half: sees the Trash and its actions. */
     public static function some(): bool
@@ -47,6 +49,21 @@ final readonly class MediaDeleteRights
      * @return Builder<Media>
      */
     public function trashable(Builder $query): Builder
+    {
+        $query = $this->replaceable($query);
+
+        // with «own» such a file is in use: replaceable() left it out already
+        return self::any() ? $this->published->exclude($query) : $query;
+    }
+
+    /**
+     * Narrows a query of live files to those this person may put another file in the place of («Thay tệp»):
+     * as for the Trash, and a published document's file too, which keeps its place on the website.
+     *
+     * @param  Builder<Media>  $query
+     * @return Builder<Media>
+     */
+    public function replaceable(Builder $query): Builder
     {
         if (self::any()) {
             return BrandMediaIds::exclude($query);

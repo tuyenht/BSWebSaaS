@@ -25,6 +25,8 @@ use Illuminate\Support\Facades\DB;
  *
  *  - guard(), before a post goes live: PublishEntry, PublishScheduledEntry and
  *    ApplyEntryWorkflowTransition (so an approval for later too, when its time comes);
+ *  - guardTime(), before a time to go live is set (the library's file alone): TransitionEntryStatus and
+ *    ApproveEntryForLater;
  *  - guardLive(), after a change to a published post: its facts (SaveLegalDocument), the library's file
  *    (LegalDocumentFiles::attachOne), its categories
  *    (EntryCategoryWriter) and a content pack's load;
@@ -35,9 +37,12 @@ use Illuminate\Support\Facades\DB;
  * What holds at all times: a post of the section stored as published is complete, in the Trash too. A
  * post keeps its status there and a restore puts it straight back on the website, so
  * guardLive() and the two counts take the posts in the Trash like the others. A library file is the
- * exception: its own move to the Trash is not refused while a published post uses it (as for the files of
- * an official document), so a restore asks lacksFileOnline() and brings such a post back as a draft
- * (TransitionEntryStatus::restore()).
+ * exception: it stays out of the media Trash while its published post is on the website
+ * (PublishedLibraryFiles), but may go once that post is in the Trash itself, so a restore asks
+ * lacksFileOnline() and brings such a post back as a draft (TransitionEntryStatus::restore()).
+ *
+ * The library's file is read under a shared lock (LegalDocumentFiles::holdAny), so guard(), guardLive(),
+ * guardTime(), lacksFileOnline() and missing() are for a write in a transaction, never for a page being drawn.
  *
  * A post belongs to the section through its main category (SectionResolver). One with no main category
  * is a document when it carries a document's facts: its type is what is missing. So a document re-filed
@@ -87,6 +92,19 @@ final readonly class LegalDocumentPublication
         }
     }
 
+    /**
+     * Refuse a publishing time for a post of the document library without its file, as guard() refuses the
+     * publish itself. An official document is not asked here: what it lacks is named when it goes live.
+     *
+     * @throws IncompleteLegalDocumentException
+     */
+    public function guardTime(Entry $entry): void
+    {
+        if ($this->missing($entry) === [self::FILE]) {
+            throw IncompleteLegalDocumentException::for([self::FILE]);
+        }
+    }
+
     /** Whether $entry is a post of the document library stored as published while its file is gone. */
     public function lacksFileOnline(Entry $entry): bool
     {
@@ -108,7 +126,7 @@ final readonly class LegalDocumentPublication
         if ($type instanceof Taxonomy) {
             $section = $this->sections->forCategory($type)['key'] ?? null;
             if (DocumentLibrary::is($section)) {
-                return LegalDocumentFiles::any($entry) ? [] : [self::FILE];
+                return LegalDocumentFiles::holdAny($entry) ? [] : [self::FILE];
             }
             if ($section !== LegalDocumentSection::KEY) {
                 return [];

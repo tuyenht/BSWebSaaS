@@ -970,8 +970,9 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the item, the action refuses it
 
             return null;
-        } catch (ExpiredContentException|PublishBlockedException $refused) {
-            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+        } catch (IncompleteLegalDocumentException|ExpiredContentException|PublishBlockedException $refused) {
+            // a library document without its file; past its end time (the end time is moved or cleared first), or its
+            // content still holds an error of «Kiểm tra trước khi đăng»
             $this->refuse($refused->getMessage());
 
             return null;

@@ -748,7 +748,7 @@ final class ReviewInbox extends Component
             $this->addError('inbox', __('admin.inbox.err_stale'));
 
             return null;
-        } catch (PublishBlockedException $blocked) {
+        } catch (IncompleteLegalDocumentException|PublishBlockedException $blocked) {
             $this->addError('inbox', $blocked->getMessage());
 
             return null;

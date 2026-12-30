@@ -686,15 +686,18 @@
             : trans_choice($files === 1 ? 'media.lib.ask_trash_places_one' : 'media.lib.ask_trash_places_many', $trashPlaces, ['places' => $num($trashPlaces)]);
     @endphp
     @if ($canDelete && $trashKept > 0)
-        {{-- some chosen files stay (with «own»: someone else's, or in use; with either half: a brand image); the rest go --}}
+        {{-- some chosen files stay (with «own»: someone else's, or in use; with either half: a brand image or a published document's file); the rest go --}}
         @php
             $goN = $trashGo;
-            $keptOtherN = $trashKept - $trashKeptBrand;
+            $keptOtherN = $trashKept - $trashKeptBrand - $trashKeptDocument;
         @endphp
         <x-bs-admin::confirm-dialog model="askTrashOpen" :title="$canDeleteAny ? __('media.lib.ask_trash_title', ['n' => $num($goN)]) : __('media.lib.ask_trash_mine_title', ['n' => $num($goN)])" icon="ri-error-warning"
             :ok="__('media.lib.ask_trash_mine_ok', ['n' => $num($goN)])" confirm="confirmTrash" cancel="cancelTrash">
             @if ($trashKeptBrand > 0)
                 <x-bs-admin::confirm-line icon="ri-image">{{ __('media.lib.ask_trash_kept_brand', ['n' => $num($trashKeptBrand)]) }}</x-bs-admin::confirm-line>
+            @endif
+            @if ($trashKeptDocument > 0)
+                <x-bs-admin::confirm-line icon="ri-file-text">{{ trans_choice('media.lib.ask_trash_kept_document', $trashKeptDocument, ['n' => $num($trashKeptDocument)]) }}</x-bs-admin::confirm-line>
             @endif
             @if ($keptOtherN > 0)
                 <x-bs-admin::confirm-line icon="ri-user-3">{{ __('media.lib.ask_trash_kept', ['n' => $num($keptOtherN)]) }}</x-bs-admin::confirm-line>

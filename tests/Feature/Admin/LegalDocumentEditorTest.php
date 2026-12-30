@@ -505,6 +505,12 @@ describe('the files', function (): void {
             expect(ldeFilesOf($entry))->toBe([$c->ulid, $a->ulid, $d->ulid])
                 ->and(ldeStored($entry)[0])->toBe('15/QĐ');
 
+            // a draft that saved by itself still offers the file back, in its place
+            $editor->call('dropLegalFile', $c->ulid)->call('autosave')->assertHasNoErrors()->assertSeeHtml('id="entry-legal-undo"');
+            expect(ldeFilesOf($entry))->toBe([$a->ulid, $d->ulid]);
+            $editor->call('undoLegalFile')->call('autosave')->assertHasNoErrors();
+            expect(ldeFilesOf($entry))->toBe([$c->ulid, $a->ulid, $d->ulid]);
+
             $editor->call('dropLegalFile', $c->ulid)->call('save')->assertHasNoErrors();
             expect(ldeFilesOf($entry))->toBe([$a->ulid, $d->ulid])
                 ->and(Media::query()->whereKey($c->id)->exists())->toBeTrue();   // it stays in the library

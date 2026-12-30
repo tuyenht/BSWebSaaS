@@ -940,8 +940,8 @@ trait EditsLegalDocument
             app(LegalDocumentFiles::class)->sync($entry, $files, $this->user());
         }
         // as stored: an issuer already known here keeps its spelling
+        // (the offer to take a removed file back stays: the save, by itself or not, is no other change of the files)
         $this->takeLegal($this->storedLegal($entry));
-        $this->legalUndo = null;
         $this->legalClash = null;
         $this->legalTried = false;
         if (! $quiet || $this->legalAsked()) {

@@ -85,8 +85,9 @@ final class Media extends Model
 
     /**
      * Set by TrashMedia and PurgeMedia on a row their own look (taken under its row lock) found not to
-     * be a brand image, so MediaObserver's last check does not ask again for each file. Never stored;
-     * the observer uses it once (BrandMediaIds).
+     * be a brand image (nor, on its way to the Trash, a published document's file), so MediaObserver's
+     * last check does not ask again for each file. Never stored; the observer uses it once (BrandMediaIds,
+     * PublishedFiles).
      */
     private bool $brandImageCleared = false;
 

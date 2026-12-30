@@ -1,8 +1,11 @@
 <?php
 
+use App\Modules\Admin\Livewire\Catalog\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Admin\Livewire\Media\Library;
+use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -14,6 +17,7 @@ use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\MoveTaxonomy;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Enums\CategoryItemsOnDelete;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\LegalDocumentRejectedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
@@ -26,12 +30,18 @@ use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Actions\TrashMedia;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
+use App\Modules\Media\Support\MediaKey;
+use App\Modules\Media\Support\PublishedFileNotDeletable;
 use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Contracts\PublishedFiles;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
@@ -290,7 +300,10 @@ it('refuses an approval without a file, and at its time gives up a post approved
         $post = dlbPost($group, ['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => $author->id]);
         expect(dlbRefused(fn () => app(ApplyEntryWorkflowTransition::class)->handle($post, 'vi', $approver, 'approve')))->toBeTrue()
             ->and($post->fresh()->status)->toBe('pending');
-        app(ApproveEntryForLater::class)->approve($post, 'vi', $approver, 'approve', now()->addHour());
+        // approved with its file, which goes while the post waits for its time
+        dlbAttach($post->fresh(), $file = dlbFile('catalogue'), $approver);
+        app(ApproveEntryForLater::class)->approve($post->fresh(), 'vi', $approver, 'approve', now()->addHour());
+        $file->delete();
 
         return $post->id;
     });
@@ -333,7 +346,7 @@ it('says beside a change of a live document to another group that it waits for i
         app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
         app(SaveEntryDraft::class)->handle($post->fresh(), $author, 'vi', ['title' => 'Tên mới'], ['primary_category_id' => $other->id]);
         app(ApplyEntryDraftTransition::class)->handle($post->fresh(), 'vi', $author, 'submit', EntryDraft::query()->where('entry_id', $post->id)->firstOrFail()->version());
-        Media::query()->where('slug', 'catalogue')->firstOrFail()->delete();
+        Media::query()->where('slug', 'catalogue')->toBase()->update(['deleted_at' => now()]);   // as a file that went before it was held back
 
         Livewire::actingAs($approver)->test(ReviewChanges::class)
             ->call('openChange', $post->ulid, 'approve', 'approve')->call('confirmChange')
@@ -461,3 +474,215 @@ it('brings a document with its file, and a post of another section, back live as
             ->and(Entry::query()->findOrFail($news->id)->status)->toBe('published');
     });
 });
+
+/** @param  list<Media>  $files */
+function dlbSend(array $files): array
+{
+    $gone = app(TrashMedia::class)->trash(Media::query()->whereKey(array_column($files, 'id'))->orderBy('id')->get());
+
+    return $gone->pluck('slug')->all();
+}
+
+function dlbMediaUser(string $right = 'media.delete.any'): User
+{
+    return dlbUser('media.view', 'media.upload', $right);
+}
+
+it('keeps the file of a published document out of the Trash, and lets every other document\'s file go', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $group = dlbGroup();
+        $live = dlbLive($group, $user, 'dang-hien');
+        dlbAttach(dlbPost($group), $draft = dlbFile('ban-nhap'), $user);
+        dlbAttach($later = dlbPost($group), $scheduled = dlbFile('hen-gio'), $user);
+        app(TransitionEntryStatus::class)->handle($later->fresh(), EntryStatus::Scheduled, $user, now()->addDay());
+        dlbLive($group, $user, 'da-xoa')->delete();
+        $trashed = Media::query()->where('slug', 'da-xoa')->sole();
+        $official = dlbPost(dlbGroup(LegalDocumentSection::KEY), ['status' => 'published']);
+        Mediable::query()->create(['media_id' => ($paper = dlbFile('van-ban'))->id, 'mediable_type' => 'entry', 'mediable_id' => $official->id, 'site_id' => 1, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => 0]);
+        $held = Media::query()->where('slug', 'dang-hien')->sole();
+
+        expect(dlbSend([$held, $draft, $scheduled, $trashed, $paper]))->toEqualCanonicalizing(['ban-nhap', 'hen-gio', 'da-xoa', 'van-ban'])
+            ->and($held->fresh()?->trashed())->toBeFalse()
+            ->and(dlbFiles($live))->toBe([$held->ulid]);
+
+        // off the website, it is a file like any other
+        app(TransitionEntryStatus::class)->handle($live->fresh(), EntryStatus::Draft, $user);
+        expect(dlbSend([$held]))->toBe(['dang-hien']);
+    });
+});
+
+it('refuses a direct delete of a published document\'s file, to the Trash or for good', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        dlbLive(dlbGroup(), dlbUser());
+        $file = Media::query()->where('slug', 'catalogue')->sole();
+
+        expect(fn () => $file->delete())->toThrow(PublishedFileNotDeletable::class)
+            ->and(fn () => $file->fresh()?->forceDelete())->toThrow(PublishedFileNotDeletable::class)
+            ->and($file->fresh()?->trashed())->toBeFalse();
+        dlbFile('khac')->delete();
+        expect(Media::onlyTrashed()->pluck('slug')->all())->toBe(['khac']);
+    });
+});
+
+it('looks once for a whole batch, whatever its number of files', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        dlbLive(dlbGroup(), dlbUser());
+        $looks = static function (int $from, int $to): int {
+            $files = array_map(static fn (int $n): Media => dlbFile('tep-'.$n), range($from, $to));
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            dlbSend($files);
+            DB::disableQueryLog();
+
+            return count(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_contains($sql, 'from "mediables" as "mb"')));
+        };
+
+        expect($looks(1, 2))->toBe(1)->and($looks(3, 22))->toBe(1);
+    });
+});
+
+it('never counts another website\'s document', function (): void {
+    $theirs = app(Tenancy::class)->enter(2, function (): int {
+        dlbLive(dlbGroup(), dlbUser(), 'cua-ho');
+
+        return Media::query()->where('slug', 'cua-ho')->sole()->id;
+    });
+    app(Tenancy::class)->enter(1, function () use ($theirs): void {
+        dlbLive(dlbGroup(), dlbUser(), 'cua-minh');
+        $ours = Media::query()->where('slug', 'cua-minh')->sole()->id;
+
+        expect(app(PublishedFiles::class)->among([$ours, $theirs]))->toBe([$ours])
+            ->and(app(PublishedFiles::class)->only(Media::query())->pluck('id')->all())->toBe([$ours])
+            ->and(app(PublishedFiles::class)->exclude(Media::query())->exists())->toBeFalse();
+    });
+});
+
+it('holds the document\'s file while it is put on the website or restored, so a move to the Trash at that moment waits', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup());
+        dlbAttach($post, dlbFile('catalogue'), $user);
+        $locks = static function (Closure $step): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $step();
+            DB::disableQueryLog();
+
+            return count(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_ends_with($sql, 'for key share')));
+        };
+
+        expect($locks(fn () => app(PublishEntry::class)->handle($post->fresh(), 'vi', $user)))->toBeGreaterThan(0);
+        $post->fresh()->delete();
+        expect($locks(fn () => app(TransitionEntryStatus::class)->restore(Entry::onlyTrashed()->findOrFail($post->id), $user)))->toBeGreaterThan(0)
+            ->and($post->fresh()->status)->toBe('published');
+    });
+});
+
+it('says in the question which files stay for a published document, and moves the others', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        dlbLive(dlbGroup(), dlbUser(), 'dang-hien');
+        $held = Media::query()->where('slug', 'dang-hien')->sole();
+        $plain = dlbFile('thuong');
+        $words = trans_choice('media.lib.ask_trash_kept_document', 1, ['n' => '1']);
+
+        Livewire::actingAs(dlbMediaUser())->test(Library::class)->set('picked', [$held->ulid, $plain->ulid])
+            ->call('trashPicked')->assertSet('askTrashOpen', true)
+            ->assertSet('trashGo', 1)->assertSet('trashKept', 1)->assertSet('trashKeptBrand', 0)->assertSet('trashKeptDocument', 1)
+            ->assertSee($words)
+            ->call('confirmTrash')->assertSet('toast', __('media.lib.trashed', ['n' => '1']).' '.$words);
+        expect($held->fresh()?->trashed())->toBeFalse()->and(Media::onlyTrashed()->pluck('slug')->all())->toBe(['thuong']);
+    });
+});
+
+it('says at once that the one chosen file stays for its document, and asks nothing', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        dlbLive(dlbGroup(), dlbUser());
+        $held = Media::query()->where('slug', 'catalogue')->sole();
+
+        Livewire::actingAs(dlbMediaUser())->test(Library::class)->set('picked', [$held->ulid])
+            ->call('trashPicked')->assertSet('askTrashOpen', false)->assertSet('toastTone', 'error')
+            ->assertSet('toast', trans_choice('media.lib.trash_none_document', 1, ['n' => '1']));
+        expect($held->fresh()?->trashed())->toBeFalse();
+    });
+});
+
+it('keeps the file in the picker too, and shows why', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        dlbLive(dlbGroup(), dlbUser(), 'dang-hien');
+        $held = Media::query()->where('slug', 'dang-hien')->sole();
+        $plain = dlbFile('thuong');
+        $user = dlbUser('catalog.view', 'catalog.manage', 'media.view', 'media.delete.any');
+
+        Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')
+            ->set('pickerSelected', [$held->id, $plain->id])->call('pickerBulkDelete')
+            ->assertSee(trans_choice('media.lib.ask_trash_kept_document', 1, ['n' => 1]));
+        expect(Media::onlyTrashed()->pluck('slug')->all())->toBe(['thuong']);
+    });
+});
+
+it('still lets a published document\'s file be replaced, and never by a member who may only delete unused files', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        dlbLive(dlbGroup(), dlbUser());
+        $any = dlbMediaUser();
+        $own = dlbMediaUser('media.delete.own');
+        Media::query()->where('slug', 'catalogue')->update(['created_by' => $own->id]);
+        $may = static function (User $user, string $what): bool {
+            auth()->setUser($user);
+
+            return app(MediaDeleteRights::class)->{$what}(Media::query()->where('slug', 'catalogue'))->exists();
+        };
+
+        expect([$may($any, 'replaceable'), $may($any, 'trashable'), $may($own, 'replaceable'), $may($own, 'trashable')])->toBe([true, false, false, false]);
+    });
+});
+
+it('refuses a time for a document without its file, says so as for publishing now, and takes one with it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup());
+        $time = app(SiteTime::class)->forDisplay(now()->addDays(2))?->format('Y-m-d\TH:i') ?? '';
+        $list = Livewire::actingAs($user)->test(Index::class, ['section' => DocumentLibrary::KEY]);
+
+        expect(fn () => app(TransitionEntryStatus::class)->handle($post->fresh(), EntryStatus::Scheduled, $user, now()->addDay()))->toThrow(IncompleteLegalDocumentException::class);
+        $list->call('scheduleEntry', $post->ulid, $time)->assertDispatched('bs-toast', text: __('document_library.no_file'));
+        expect($post->fresh()->only(['status', 'published_at']))->toBe(['status' => 'draft', 'published_at' => null]);
+
+        dlbAttach($post->fresh(), dlbFile('catalogue'), $user);
+        $list->call('scheduleEntry', $post->ulid, $time);
+        expect($post->fresh()->status)->toBe('scheduled');
+    });
+});
+
+it('refuses to approve a document for later without its file, and approves it with one', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $group = dlbGroup();
+        app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
+        $post = dlbPost($group, ['status' => 'pending', 'workflow_state' => 'pending']);
+        $approve = static fn () => app(ApproveEntryForLater::class)->approve($post->fresh(), 'vi', $user, 'approve', now()->addHour());
+
+        expect($approve)->toThrow(IncompleteLegalDocumentException::class)->and($post->fresh()->status)->toBe('pending');
+        dlbAttach($post->fresh(), dlbFile('catalogue'), $user);
+        $approve();
+        expect($post->fresh()->status)->toBe('scheduled');
+    });
+});
+
+it('does not ask an official document for its facts when a time is set', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = dlbPost(dlbGroup(LegalDocumentSection::KEY));
+        app(TransitionEntryStatus::class)->handle($post, EntryStatus::Scheduled, dlbUser(), now()->addDay());
+        expect($post->fresh()->status)->toBe('scheduled');
+    });
+});
+
+it('reads a stored time of a replacement outside a sensible range as none', function (string $at): void {
+    app(Tenancy::class)->enter(1, function () use ($at): void {
+        $post = dlbLive(dlbGroup(), dlbUser());
+        $put = app(LegalDocumentFiles::class)->of([$post->id])[$post->id][0]['changed'];
+        DB::update("update media set meta = jsonb_build_object(?::text, jsonb_build_array(jsonb_build_object('at', ?::jsonb))) where slug = 'catalogue'", [MediaKey::PREVIOUS_KEYS, $at]);
+
+        expect(app(LegalDocumentFiles::class)->of([$post->id])[$post->id][0]['changed'])->toBe($put);
+    });
+})->with(['past every date' => ['1e40'], 'before 1970' => ['-5'], 'no number' => ['"mai"']]);

@@ -6,6 +6,7 @@ use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
@@ -81,6 +82,7 @@ final readonly class TransitionEntryStatus
      * @throws SchedulePastException a publish time that is missing or not after now
      * @throws HomePageLockedException any move of the live Home page (it would leave the website, «/» with it)
      * @throws WorkflowGovernedException scheduling content an active workflow governs
+     * @throws IncompleteLegalDocumentException scheduling a post of the document library without its file
      * @throws EntryDraftRejectedException change_open: scheduling a live entry that has a pending change
      * @throws ModelNotFoundException the entry left the list meanwhile (sent to the Trash or purged)
      */
@@ -235,6 +237,7 @@ final readonly class TransitionEntryStatus
                 throw new EntryDraftRejectedException('change_open');
             }
             // judged when the time is set, and again when it comes (PublishScheduledEntry)
+            $this->documents->guardTime($entry);
             PublishBlockedException::guard($entry);
 
             $from = $entry->status;
