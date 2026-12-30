@@ -69,6 +69,9 @@ final readonly class ApproveEntryForLater
     /** The audit mark of an official document taken out of the due queue because its facts are not complete. */
     public const string HELD_DOCUMENT = 'document';
 
+    /** A document of the library had no file when its time came. */
+    public const string HELD_FILE = 'file';
+
     /** The audit mark of a post taken out of the due queue because its content fails «Kiểm tra trước khi đăng». */
     public const string HELD_BLOCKED = 'blocked';
 
@@ -381,7 +384,7 @@ final readonly class ApproveEntryForLater
 
     /**
      * entries:publish-due after a due post was refused because it is an official document that lacks
-     * something it needs on the website (LegalDocumentPublication; the refused publication rolled back,
+     * something it needs on the website, or a document of the library without its file (LegalDocumentPublication; the refused publication rolled back,
      * so the row is still scheduled). It leaves the due queue the way holdTakenAddress() takes a post out
      * of it, so it is told once, not every minute: its author and whoever scheduled it.
      *
@@ -389,6 +392,10 @@ final readonly class ApproveEntryForLater
      */
     public function holdIncompleteDocument(Entry $entry, IncompleteLegalDocumentException $refused): bool
     {
+        if ($refused->lacksFile()) {
+            return $this->leaveQueue($entry, 'failed_file', ['held' => self::HELD_FILE], static fn (string $locale): array => []);
+        }
+
         return $this->leaveQueue($entry, 'failed_document', ['held' => self::HELD_DOCUMENT, 'missing' => $refused->missing],
             static fn (string $locale): array => ['missing' => $refused->missing]);
     }

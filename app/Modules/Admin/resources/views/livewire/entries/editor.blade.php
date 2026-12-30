@@ -544,6 +544,10 @@
                 </section>
 
                 <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
+                {{-- A post of the document library: its one file, above the group it is filed under. --}}
+                @if ($libraryCard !== null)
+                    @include('admin::livewire.entries.partials.document-files', ['docCard' => $libraryCard, 'one' => true])
+                @endif
                 {{-- A post filed under the «Văn bản» section draws neither «Chuyên mục» nor «Ảnh đại diện» (board 07): its
                      «Loại văn bản» is the main category; the other categories and a cover chosen before stay as stored. --}}
                 @if ($categoryCard !== null && $legalCard === null)

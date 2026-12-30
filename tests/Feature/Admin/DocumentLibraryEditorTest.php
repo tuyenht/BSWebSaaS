@@ -1,0 +1,202 @@
+<?php
+
+use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\DocumentLibrary;
+use App\Modules\Cms\Support\LegalDocumentFiles;
+use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Support\Facades\DB;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Livewire;
+
+/*
+ * «Tệp tài liệu» in the post editor: the one file of a post of the document library, saved with the post and
+ * asked for before it goes on the website. Posts of other sections have no such card.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    $this->withoutMiddleware(PreventRequestForgery::class);
+});
+
+function dleUser(string ...$without): User
+{
+    $user = User::factory()->create();
+    grantRole($user, 'dle-'.substr(md5(implode(',', $without)), 0, 8), array_values(array_diff(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'media.view', 'media.upload'], $without)));
+
+    return $user->fresh();
+}
+
+function dleSection(string $key = DocumentLibrary::KEY): Taxonomy
+{
+    $root = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+    $root->translations()->create(['locale' => 'vi', 'name' => 'Mục '.$key, 'slug' => $key]);
+    ContentSection::query()->create(['key' => $key, 'label' => 'Mục '.$key, 'entry_type' => 'post', 'taxonomy_id' => $root->id, 'permission_prefix' => 'entries', 'sort_order' => 2]);
+
+    return $root->fresh();
+}
+
+function dlePost(Taxonomy $category): Entry
+{
+    $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => 'Catalogue', 'slug' => 'tl-'.$entry->id, 'status' => 'draft',
+        'body' => ['blocks' => [['type' => 'richtext_html', 'props' => ['html' => '<p>Nội dung.</p>']]]]]);
+    $entry->assignCategories([$category->id]);
+
+    return $entry->fresh();
+}
+
+function dleFile(string $slug, string $mime = 'application/pdf', int $size = 2048): Media
+{
+    $site = app(CurrentSite::class)->id();
+
+    return Media::query()->create([
+        'collection' => 'library', 'slug' => $slug, 'hash' => hash('sha256', $site.$slug), 'disk' => 'r2',
+        'storage_key' => "s{$site}/library/{$slug}-abcdef123456.bin", 'original_filename' => "{$slug}.pdf", 'mime' => $mime, 'size' => $size,
+    ]);
+}
+
+/** @return list<string> */
+function dleFiles(Entry $entry): array
+{
+    return array_column(app(LegalDocumentFiles::class)->of([$entry->id])[$entry->id] ?? [], 'ulid');
+}
+
+function dleOpen(User $user, Entry $entry): mixed
+{
+    return Livewire::actingAs($user)->test(Editor::class, ['ulid' => $entry->ulid]);
+}
+
+function dlePick(mixed $editor, Media $file): mixed
+{
+    return $editor->call('openLegalPicker')->call('pickImage', $file->id);
+}
+
+function dleFocus(mixed $editor): string
+{
+    return (string) json_encode($editor->effects['xjs'] ?? [], JSON_UNESCAPED_SLASHES);
+}
+
+it('draws the card for a post of the library only, beside the cards every post has', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        dleOpen($user, dlePost(dleSection()))
+            ->assertSee('Tệp tài liệu')->assertSee('Chưa có tệp. Khách chưa tải được tài liệu này.')->assertSee('Tải tệp tài liệu lên')
+            ->assertSee('Nhóm tài liệu')->assertSee(__('entries.ed.card_cover'))->assertDontSee('data-legal-facts', false);
+        dleOpen($user, dlePost(dleSection('posts')))->assertDontSee('data-legal-files', false);
+    });
+});
+
+it('saves the picked file with the post, the second in the place of the first', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = dlePost(dleSection());
+        [$first, $second] = [dleFile('mot'), dleFile('hai')];
+        $editor = dlePick(dleOpen(dleUser(), $post), $first)->assertSee('mot.pdf')->assertSee('Thay tệp');
+        expect(dleFiles($post))->toBe([]);
+        $editor->call('save')->assertHasNoErrors();
+        expect(dleFiles($post))->toBe([$first->ulid]);
+
+        dlePick($editor, $second)->assertSet('legalFiles', [$second->ulid])->call('save')->assertHasNoErrors();
+        expect(dleFiles($post))->toBe([$second->ulid]);
+    });
+});
+
+it('takes the file off, puts it back, and saves a draft without one', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dlePost(dleSection());
+        $file = dleFile('catalogue');
+        app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
+        $editor = dleOpen($user, $post)->call('dropLegalFile', $file->ulid)->assertSee('Đã bỏ tệp «catalogue.pdf»')->assertSee('Hoàn tác');
+        $editor->call('undoLegalFile')->assertSet('legalFiles', [$file->ulid])->call('dropLegalFile', $file->ulid)->call('save')->assertHasNoErrors();
+        expect(dleFiles($post))->toBe([]);
+    });
+});
+
+it('refuses a file of another kind or too large, the one there kept', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dlePost(dleSection());
+        $file = dleFile('catalogue');
+        app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
+        $editor = dlePick(dleOpen($user, $post), dleFile('bang-gia', 'application/vnd.ms-excel'))->assertSee('không phải PDF hay ảnh nên chưa nhận')->assertSet('legalFiles', [$file->ulid]);
+        dlePick($editor, dleFile('ban-in', size: LegalDocumentFiles::MAX_BYTES + 1))->assertSee('quá 10 MB. Nén tệp rồi tải lại.')->assertDontSee('phụ lục')->assertSet('legalFiles', [$file->ulid]);
+    });
+});
+
+it('does not publish without a file, says so in the card and leads to its button', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = dlePost(dleSection());
+        $editor = dleOpen(dleUser(), $post)->call('publish')
+            ->assertSee('Chưa đăng được: tài liệu chưa có tệp. Hãy chọn tệp rồi đăng lại; bản nháp vẫn được giữ.');
+        expect($post->fresh()->status)->toBe('draft')->and(dleFocus($editor))->toContain('entry-legal-add');
+        dlePick($editor, dleFile('catalogue'))->call('publish')->assertHasNoErrors();
+        expect($post->fresh()->status)->toBe('published');
+    });
+});
+
+it('does not save a live document whose file was taken off', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dlePost(dleSection());
+        $file = dleFile('catalogue');
+        app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
+        app(PublishEntry::class)->handle($post->fresh(), 'vi', $user);
+        dleOpen($user, $post)->set('title', 'Tên khác')->call('dropLegalFile', $file->ulid)->call('save')->assertHasErrors('legalFiles');
+        expect(dleFiles($post))->toBe([$file->ulid])->and($post->fresh()->translationFor('vi')?->title)->toBe('Catalogue');
+    });
+});
+
+it('asks when a colleague changed the file since, and never writes over it unseen', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dlePost(dleSection());
+        [$mine, $theirs] = [dleFile('cua-toi'), dleFile('cua-ho')];
+        $editor = dlePick(dleOpen($user, $post), $mine);
+        app(LegalDocumentFiles::class)->attachOne($post->fresh(), $theirs->ulid, $user);
+        $editor->call('save')->assertHasErrors('workflow')->assertSee('Người khác vừa thay tệp của tài liệu này');
+        expect(dleFiles($post))->toBe([$theirs->ulid]);
+        $editor->call('keepMyLegal')->call('save')->assertHasNoErrors();
+        expect(dleFiles($post))->toBe([$mine->ulid]);
+    });
+});
+
+it('takes no file from a crafted request', function (): void {
+    $foreign = app(Tenancy::class)->enter(2, fn (): int => dleFile('nguoi-khac')->id);
+    app(Tenancy::class)->enter(1, function () use ($foreign): void {
+        $user = dleUser();
+        $news = dlePost(dleSection('posts'));
+        $post = dlePost(dleSection());
+        $file = dleFile('cua-minh');
+        rescue(fn () => dleOpen($user, $post)->call('openLegalPicker')->call('pickImage', $foreign)->call('save'), report: false);
+        rescue(fn () => dlePick(dleOpen($user, $news), $file)->call('save'), report: false);
+        expect([...dleFiles($post), ...dleFiles($news)])->toBe([]);
+        expect(fn () => dleOpen($user, $post)->set('legalFiles', [$file->ulid]))->toThrow(CannotUpdateLockedPropertyException::class);
+        dleOpen(dleUser('media.view'), $post)->call('openLegalPicker')->assertForbidden();
+    });
+});
+
+it('reads no document file for a post of another section', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $news = dlePost(dleSection('posts'));
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        dleOpen($user, $news);
+        $asked = array_filter(DB::getQueryLog(), static fn (array $q): bool => in_array(LegalDocumentFiles::COLLECTION, $q['bindings'], true));
+        DB::disableQueryLog();
+        expect($asked)->toBe([]);
+    });
+});

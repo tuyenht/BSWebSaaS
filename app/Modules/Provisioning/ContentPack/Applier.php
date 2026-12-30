@@ -142,6 +142,9 @@ final class Applier
         // committed by now is not seen.
         $left = $this->documents->newlyUnfinished($unfinished);
         if ($left > 0) {
+            if ($this->documents->onlyFilesLack($unfinished)) {
+                throw new PackRejected("Refused: posts published on the website (the Trash included) would become documents of the library without a file: {$left} (take the posts off the website in the admin, load the pack, then choose their files and publish again; nothing was changed).");
+            }
             throw new PackRejected("Refused: posts published on the website (the Trash included) would become official documents without their type, number, issued_on or issuer: {$left} (take the posts off the website in the admin, load the pack, then fill them in and publish again; nothing was changed).");
         }
 
@@ -624,10 +627,13 @@ final class Applier
         }
 
         $entry->unsetRelation('translations');
-        // a pack carries no document's facts: it may update a live official document, never put one up without them
+        // a pack carries no document's facts and no library document's file: it may update a live one, never put one up without them
         try {
             $this->documents->guardLive($entry);
         } catch (IncompleteLegalDocumentException $refused) {
+            if ($refused->lacksFile()) {
+                throw new PackRejected("Refused: {$planned->item->key} would be on the website as a document of the library without its file (load it as a draft, choose its file in the admin, then publish it).");
+            }
             throw new PackRejected("Refused: {$planned->item->key} would be on the website as an official document without: ".implode(', ', $refused->missing).' (load it as a draft and fill them in the admin).');
         }
         $this->reconciler->reconcile($entry);

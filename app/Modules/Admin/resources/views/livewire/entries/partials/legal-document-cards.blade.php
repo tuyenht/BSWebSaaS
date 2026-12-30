@@ -12,10 +12,7 @@
     $numberError = $legalClash === null ? $errors->first('legalNumber') : '';
     $readOnly = $legalCard['read'];
     $fieldNote = $legalCard['why'] !== null ? 'entry-legal-ro' : '';
-    $noFiles = $legalCard['files'] === [];
     $typeError = $errors->first('categoryId') ?: ($errors->first('categoryIds') ?: $errors->first('categoryIds.*'));
-    $filesError = $errors->has('legalFiles') ? 'entry-legal-files-e' : '';
-    $full = count($legalCard['files']) >= \App\Modules\Cms\Support\LegalDocumentFiles::MAX_FILES;
 @endphp
 <section class="{{ $card }} flex flex-col gap-3 px-5 py-4" aria-labelledby="entry-legal-h" data-legal-facts>
     <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -25,35 +22,7 @@
     @if ($legalCard['why'] !== null)
         <p id="entry-legal-ro" class="{{ $hint }}">{{ $legalCard['why'] }}</p>
     @endif
-    @if ($legalCard['newer'] !== null && ! $readOnly)
-        {{-- Somebody else changed the facts or files meanwhile (Editor::$legalNewer): both versions side by side, in the
-             words and with the choices of the text's own question. Taken, the typed one stays in sight with its way back. --}}
-        @php $taken = $legalCard['newer']['taken']; @endphp
-        <x-bs-admin::alert :color="$taken ? 'info' : 'warning'" icon="ri-user-shared" :role="$taken ? 'status' : 'alert'" id="entry-legal-newer" wire:key="legal-newer-{{ $taken ? 'taken' : 'ask' }}">
-            <div class="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]">
-                <span>{{ __($taken ? 'legal_documents.ed.newer_taken' : 'legal_documents.ed.newer') }}</span>
-                @if ($legalCard['newer']['rows'] !== [])
-                    <ul class="m-0 flex list-none flex-col gap-1.5 p-0">
-                        @foreach ($legalCard['newer']['rows'] as $row)
-                            <li class="flex flex-col">
-                                <b class="font-semibold text-text-strong">{{ $row['label'] }}</b>
-                                <span class="text-text-strong">{{ __('entries.ed.stale_mine', ['value' => $row['mine']]) }}</span>
-                                <span class="text-text-strong">{{ __('entries.ed.stale_theirs', ['value' => $row['theirs']]) }}</span>
-                            </li>
-                        @endforeach
-                    </ul>
-                @endif
-                <div class="flex flex-wrap gap-2">
-                    @if ($taken)
-                        <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="keepMyLegal">{{ __('legal_documents.ed.undo') }}</x-bs-admin::button>
-                    @else
-                        <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="takeNewerLegal">{{ __('entries.ed.stale_take') }}</x-bs-admin::button>
-                        <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="keepMyLegal">{{ __('entries.ed.stale_keep') }}</x-bs-admin::button>
-                    @endif
-                </div>
-            </div>
-        </x-bs-admin::alert>
-    @endif
+    @include('admin::livewire.entries.partials.document-newer', ['docCard' => $legalCard])
 
     <div class="grid grid-cols-1 gap-x-4 gap-y-3.5 @2xl:grid-cols-2">
         <div class="{{ $box }}">
@@ -142,54 +111,4 @@
     @endif
 </section>
 
-<section class="{{ $card }} flex flex-col gap-3 px-5 py-4" aria-labelledby="entry-legal-files-h" data-legal-files data-picker-home>
-    <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 id="entry-legal-files-h" tabindex="-1" @if ($filesError !== '') aria-describedby="{{ $filesError }}" @endif class="{{ $cardTitle }}">{{ __('legal_documents.ed.files') }}</h2>
-        <span class="{{ $hint }}">{{ __('legal_documents.ed.files_note') }}</span>
-    </div>
-    @if ($noFiles)
-        <p class="m-0 flex items-start gap-2 rounded-md border border-dashed border-border-input px-3 py-2.5 text-small text-text-muted">
-            <x-bs-admin::icon name="ri-upload-2" :class="$glyph" /><span>{{ __('legal_documents.ed.files_none') }}</span>
-        </p>
-    @else
-        <ul class="m-0 flex list-none flex-col gap-2 p-0">
-            @foreach ($legalCard['files'] as $i => $file)
-                <li wire:key="legal-file-{{ $file['ulid'] }}" class="flex flex-wrap items-center gap-3 rounded-md border border-border px-3 py-2.5" data-legal-file>
-                    <x-bs-admin::icon :name="$file['kind'] === 'PDF' || $file['kind'] === '' ? 'ri-file-pdf-2' : 'ri-image'" class="size-6 shrink-0 {{ $file['kind'] === 'PDF' ? 'text-danger-text' : 'text-primary-text' }}" />
-                    <span class="flex min-w-0 flex-1 basis-48 flex-col">
-                        <b class="font-semibold text-text [overflow-wrap:anywhere]">{{ $file['name'] }}</b>
-                        <span class="text-caption text-text-muted">{{ implode(' · ', array_filter([__($i === 0 ? 'legal_documents.ed.file_main' : 'legal_documents.ed.file_annex', ['n' => $i]), $file['kind'], $file['size']])) }}</span>
-                    </span>
-                    @unless ($readOnly)
-                        <span class="flex flex-wrap gap-2">
-                            @if ($i > 0)
-                                <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="makeMainLegalFile('{{ $file['ulid'] }}')" aria-label="{{ __('legal_documents.ed.make_main_aria', ['name' => $file['name']]) }}">{{ __('legal_documents.ed.make_main') }}</x-bs-admin::button>
-                            @endif
-                            @if ($legalCard['mayPick'])
-                                <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:island="mediaPicker" wire:click="openLegalPicker('{{ $file['ulid'] }}')" aria-label="{{ __('legal_documents.ed.replace_aria', ['name' => $file['name']]) }}">{{ __('legal_documents.ed.replace') }}</x-bs-admin::button>
-                            @endif
-                            <x-bs-admin::button variant="ghost" color="neutral" size="sm" wire:click="dropLegalFile('{{ $file['ulid'] }}')" aria-label="{{ __('legal_documents.ed.drop_aria', ['name' => $file['name']]) }}">{{ __('legal_documents.ed.drop') }}</x-bs-admin::button>
-                        </span>
-                    @endunless
-                </li>
-            @endforeach
-        </ul>
-    @endif
-    @error('legalFiles') <x-bs-admin::field-error id="entry-legal-files-e">{{ $message }}</x-bs-admin::field-error> @enderror
-    @if ($legalUndo !== null && ! $readOnly)
-        <x-bs-admin::alert color="info" icon="ri-delete-bin" role="status">
-            <div class="flex flex-wrap items-center gap-2">
-                <span class="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">{{ __('legal_documents.ed.dropped', ['name' => $legalUndo['name']]) }}</span>
-                <x-bs-admin::button id="entry-legal-undo" variant="outline" color="neutral" size="sm" wire:click="undoLegalFile">{{ __('legal_documents.ed.undo') }}</x-bs-admin::button>
-            </div>
-        </x-bs-admin::alert>
-    @endif
-    @if (! $readOnly && $legalCard['mayPick'])
-        <div class="flex flex-col items-start gap-1.5">
-            <x-bs-admin::button id="entry-legal-add" variant="outline" color="neutral" wire:island="mediaPicker" wire:click="openLegalPicker" :disabled="$full" aria-describedby="{{ $says('entry-legal-add-h', $filesError) }}" data-picker-focus>
-                <x-bs-admin::icon name="ri-upload-2" :class="$glyph" />{{ __($noFiles ? 'legal_documents.ed.add_first' : 'legal_documents.ed.add_annex') }}
-            </x-bs-admin::button>
-            <p id="entry-legal-add-h" class="{{ $hint }}">{{ __($full ? 'legal_documents.ed.files_full' : 'legal_documents.ed.files_hint') }}</p>
-        </div>
-    @endif
-</section>
+@include('admin::livewire.entries.partials.document-files', ['docCard' => $legalCard, 'one' => false])

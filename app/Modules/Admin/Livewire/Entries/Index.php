@@ -70,6 +70,7 @@ use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
@@ -1859,10 +1860,11 @@ final class Index extends Component
 
                     return 'held';
                 }
+                app(LegalDocumentPublication::class)->guardRestore($trashed);
 
                 return $trashed->restore() ? 'back' : 'gone';
             });
-        } catch (SectionReadOnlyException $refused) {
+        } catch (SectionReadOnlyException|IncompleteLegalDocumentException $refused) {
             $this->refuse($refused->getMessage());
 
             return;
@@ -2110,6 +2112,7 @@ final class Index extends Component
             },
             function (Entry $entry): bool {
                 $this->authorize('restore', $entry);
+                app(LegalDocumentPublication::class)->guardRestore($entry);
 
                 return $entry->restore();
             },
@@ -2500,7 +2503,7 @@ final class Index extends Component
             return null;
         }
 
-        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_held' => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_blocked' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
+        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_held' => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_blocked' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.bulk_document_no_file' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
         $done = [];
         $held = null;
         $counts = app(CategoryItemCounts::class);
@@ -2594,7 +2597,7 @@ final class Index extends Component
         $done = $doneKey === 'entries.bulk_unpublished' && $tally[$doneKey] > 0 && $this->closedSection() !== null
             ? ($tally[$doneKey] === 1 ? 'entries.ro_toast_off' : 'entries.ro_toast_off_bulk') : $doneKey;
         $parts = [$this->words($done, ['count' => $tally[$doneKey]] + $replace)];
-        foreach ([$skippedKey, 'entries.bulk_held', 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_blocked', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
+        foreach ([$skippedKey, 'entries.bulk_held', 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_blocked', 'entries.bulk_document_incomplete', 'entries.bulk_document_no_file', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
                 $parts[] = $this->words($key, ['count' => $tally[$key], 'noun' => $this->words('entries.noun_'.$this->entryType)]);
             }
@@ -2824,8 +2827,9 @@ final class Index extends Component
             return 'entries.bulk_governed';   // left as is: only the editor's approval block may move it
         } catch (ExpiredContentException) {
             return 'entries.bulk_expired';    // past its end time: it would come down again at once
-        } catch (IncompleteLegalDocumentException) {
-            return 'entries.bulk_document_incomplete'; // an official document without all its facts
+        } catch (IncompleteLegalDocumentException $refused) {
+            // an official document without all its facts, or a document of the library without its file
+            return $refused->lacksFile() ? 'entries.bulk_document_no_file' : 'entries.bulk_document_incomplete';
         } catch (EntryCapReachedException|SectionReadOnlyException $full) {
             $this->capWords[$full->getMessage()] = true;
 

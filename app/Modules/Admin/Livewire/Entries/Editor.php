@@ -3286,7 +3286,7 @@ final class Editor extends Component
     protected function singlePickWords(): ?array
     {
         if ($this->blockImagePickerPath === '' && $this->legalPicking()) {
-            return ['insert' => Cast::string(__('legal_documents.ed.pick')), 'note' => Cast::string(__('legal_documents.ed.pick_note'))];
+            return ['insert' => $this->docWords('ed.pick'), 'note' => $this->docWords('ed.pick_note')];
         }
 
         return $this->blockImagePickerPath !== '' ? null : [
@@ -3847,6 +3847,7 @@ final class Editor extends Component
             'jobCard' => $this->jobCard(),
             'titleLabel' => $this->titleLabel(),
             'legalCard' => $this->legalCard($locked, $liveRow !== null),
+            'libraryCard' => $this->libraryCard($locked, $liveRow !== null),
             'urls' => $urls,
             'cover' => $cover = $this->coverCard($urls),
             'share' => $this->shareCard($urls, $cover),
