@@ -119,7 +119,7 @@ it('renders the interactive primitives (dropdown, tabs, tooltip, modal) with a11
         ->assertSee('Dropdown')
         ->assertSee('Tabs')
         ->assertSee('Modal')
-        ->assertSee('aria-haspopup="true"', false) // dropdown
+        ->assertSee("x-bind:aria-expanded=\"open ? 'true' : 'false'\"", false) // dropdown
         ->assertSee('role="tablist"', false)      // tabs
         ->assertSee('role="dialog"', false)       // modal
         ->assertSee('aria-modal="true"', false);  // modal

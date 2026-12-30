@@ -18,6 +18,7 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -83,6 +84,7 @@ final readonly class ApproveEntryForLater
         private ApplyEntryWorkflowTransition $transitions,
         private PublishScheduledEntry $scheduled,
         private EntryNotifier $notifier,
+        private LegalDocumentPublication $documents,
     ) {}
 
     /**
@@ -92,6 +94,7 @@ final readonly class ApproveEntryForLater
      * @throws SchedulePastException the time is missing or not after now (judged on the locked row)
      * @throws EntryNotGovernedException no workflow governs the post (the caller should use tier-1)
      * @throws InvalidTransitionException not a publishing move from where the post stands, or it is already live or scheduled
+     * @throws IncompleteLegalDocumentException a post of the document library without its file
      * @throws AuthorizationException the actor may not make that move on this post, or it is in the Trash
      */
     public function approve(Entry $entry, string $locale, User $actor, string $transitionKey, DateTimeInterface $publishAt): void
@@ -108,6 +111,7 @@ final readonly class ApproveEntryForLater
                 throw new SchedulePastException;
             }
             ExpiredContentException::guard($entry->expires_at, $publishAt);
+            $this->documents->guardTime($entry);
             PublishBlockedException::guard($entry, going: [$locale]);
             if (! $entry->translationFor($locale) instanceof EntryTranslation) {
                 throw InvalidTransitionException::notDefined($transitionKey);

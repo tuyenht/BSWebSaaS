@@ -13,9 +13,11 @@ use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -96,6 +98,7 @@ final readonly class SitemapRoutes
      * later of the route's own change (its path) and the page's content date in that language —
      * the translation's content mark (its updated_at while it has none), never earlier than the
      * page went public (TracksContentChange::contentDate(), the date a post shows as "Cập nhật").
+     * A document of the library counts the day its file was put on or replaced too, as its page does (fileDay()).
      * A category list changes whenever a post joins it, which no column records, so its route
      * carries no lastmod rather than a stale one. Each lookup is one probe of the translation's
      * unique (owner, locale) index and one of its owner's primary key; greatest() leaves out NULL.
@@ -111,6 +114,7 @@ final readonly class SitemapRoutes
     {
         $this->withoutJit();
 
+        [$fileDay, $fileBindings] = $this->fileDay();
         $rows = $this->listed()
             ->when($from !== null, fn (Builder $query) => $query->whereRaw('(routes.path, routes.id) >= (?, ?)', $from))
             ->when($to !== null, fn (Builder $query) => $query->whereRaw('(routes.path, routes.id) < (?, ?)', $to))
@@ -118,7 +122,7 @@ final readonly class SitemapRoutes
             ->orderBy('routes.id')
             ->limit($limit)
             ->select(['routes.path', 'routes.locale'])
-            ->selectRaw('case when routes.taxonomy_id is null then '.self::changedSql(self::CONTENT_DATE).' end as updated_at')
+            ->selectRaw('case when routes.taxonomy_id is null then greatest('.self::changedSql(self::CONTENT_DATE).", {$fileDay}) end as updated_at", $fileBindings)
             // the share picture is every language's, read in the versions' one order (EntryShareImage)
             ->selectRaw('case when routes.entry_id is not null then
                 coalesce(
@@ -391,6 +395,30 @@ final readonly class SitemapRoutes
         return array_values($moved->concat($trashed)
             ->map(fn (object $row): array => ['path' => Cast::string($row->path), 'locale' => Cast::string($row->locale)])
             ->all());
+    }
+
+    /**
+     * SQL: when the file of a route's library document was put on it or last replaced (LegalDocumentFiles),
+     * NULL for any other route. A website without the section reads no file at all; elsewhere it is one
+     * probe of the post's own attachments a row.
+     *
+     * @return array{0: literal-string, 1: list<int|string>}
+     */
+    private function fileDay(): array
+    {
+        [$held, $bindings] = LegalDocumentSection::held(DocumentLibrary::KEY);
+
+        return [
+            "case when routes.entry_id is not null and cardinality({$held}) > 0 then
+                (select to_timestamp(".LegalDocumentFiles::changedSql().") from mediables
+                    join media on media.site_id = mediables.site_id and media.id = mediables.media_id and media.deleted_at is null
+                    where mediables.site_id = routes.site_id and mediables.mediable_type = 'entry' and mediables.mediable_id = routes.entry_id
+                        and mediables.collection = '".LegalDocumentFiles::COLLECTION."'
+                        and exists (select 1 from entry_taxonomies shelf where shelf.site_id = routes.site_id and shelf.entry_id = routes.entry_id
+                            and shelf.position = 0 and shelf.taxonomy_id = any ({$held}))
+                    order by mediables.sort_order, mediables.id limit 1) end",
+            [...$bindings, ...$bindings],
+        ];
     }
 
     /**

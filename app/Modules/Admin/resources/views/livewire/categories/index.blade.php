@@ -223,7 +223,7 @@
                         <span class="flex-1 @max-[37.49rem]:hidden"></span>
                         <x-bs-admin::dropdown align="end" class="not-any-pointer-fine:hidden">
                             <x-slot:trigger>
-                                <x-bs-admin::button size="sm" variant="ghost" color="primary"><x-bs-admin::icon name="ri-question" class="size-4" /> <span class="@max-[56.24rem]:sr-only">{{ __('admin.tree.keys') }}</span></x-bs-admin::button>
+                                <x-bs-admin::button size="sm" variant="ghost" color="primary" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'"><x-bs-admin::icon name="ri-question" class="size-4" /> <span class="@max-[56.24rem]:sr-only">{{ __('admin.tree.keys') }}</span></x-bs-admin::button>
                             </x-slot:trigger>
                             <div class="w-[min(22rem,calc(100vw-2rem))] px-3 py-2"><x-bs-admin::tree.keys open /></div>
                         </x-bs-admin::dropdown>

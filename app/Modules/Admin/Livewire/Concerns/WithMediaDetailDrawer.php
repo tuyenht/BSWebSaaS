@@ -250,7 +250,7 @@ trait WithMediaDetailDrawer
 
             return;
         }
-        $allowed = app(MediaDeleteRights::class)->trashable(Media::query()->where('ulid', $ulid));
+        $allowed = app(MediaDeleteRights::class)->replaceable(Media::query()->where('ulid', $ulid));
         abort_unless((clone $allowed)->exists(), 403);
 
         try {

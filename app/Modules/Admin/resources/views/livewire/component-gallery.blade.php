@@ -339,7 +339,7 @@
     <x-bs-admin::card title="Dropdown">
         <x-bs-admin::dropdown>
             <x-slot:trigger>
-                <x-bs-admin::button variant="soft" color="primary">Thao tác</x-bs-admin::button>
+                <x-bs-admin::button variant="soft" color="primary" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'">Thao tác</x-bs-admin::button>
             </x-slot:trigger>
             <a href="#" class="block px-3 py-2 hover:bg-surface-muted">Sửa</a>
             <a href="#" class="block px-3 py-2 hover:bg-surface-muted">Nhân bản</a>

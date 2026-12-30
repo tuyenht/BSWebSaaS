@@ -25,7 +25,9 @@ function page() {
         async answer(detail) {
             assert.ok(listener, 'the screen listens for gb-focus');
             new Function('window', 'document', '$event', listener)(win, document, { detail });
-            await new Promise((done) => setTimeout(done, 10));
+            // the helper waits two timers in a row: on a busy machine one timer of ours, however long, may
+            // fire between them, so several run one after another
+            for (let i = 0; i < 5; i++) await new Promise((done) => setTimeout(done, 4));
 
             return document.activeElement.id;
         },

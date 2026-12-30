@@ -6,7 +6,9 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Support\BrandImageNotDeletable;
+use App\Modules\Media\Support\PublishedFileNotDeletable;
 use App\Modules\Media\Support\PurgedObjects;
+use App\Modules\Shared\Contracts\PublishedFiles;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\BrandMediaIds;
 
@@ -46,7 +48,8 @@ use App\Modules\Tenancy\Context\BrandMediaIds;
  * The website's brand images (BrandMediaIds) are only ever replaced: TrashMedia and PurgeMedia leave
  * them out themselves, in the look they take under the row locks, and mark the rows they cleared.
  * Any other delete of one (to the Trash or for good) is refused here, before anything changes, as
- * the last line: one look at the profile for that row.
+ * the last line: one look at the profile for that row. So is the delete of a published library
+ * document's file (PublishedFiles) that is not in the Trash; one already there may be purged.
  */
 final class MediaObserver
 {
@@ -55,13 +58,13 @@ final class MediaObserver
         if ($media->isForceDeleting()) {
             return; // forceDeleting looked already
         }
-        self::keepBrandImage($media);
+        self::keepWhatTheWebsiteNeeds($media);
     }
 
     public function forceDeleting(Media $media): void
     {
         app(SupportSession::class)->forbid();
-        self::keepBrandImage($media);
+        self::keepWhatTheWebsiteNeeds($media);
         Mediable::query()->where('media_id', $media->id)->delete();
     }
 
@@ -73,8 +76,8 @@ final class MediaObserver
         app(PurgedObjects::class)->add($media->getConnection(), Cast::int($media->site_id), $media->disk, $keys, $freedOld);
     }
 
-    /** Refuses the delete of a file the website's profile names as a brand image. */
-    private static function keepBrandImage(Media $media): void
+    /** Refuses the delete of a brand image, and of a file out of the Trash that a published document needs. */
+    private static function keepWhatTheWebsiteNeeds(Media $media): void
     {
         if ($media->takeBrandImageClearance()) {
             return;
@@ -82,6 +85,9 @@ final class MediaObserver
         $id = Cast::int($media->id);
         if (BrandMediaIds::among([$id]) !== []) {
             throw BrandImageNotDeletable::for($id);
+        }
+        if (! $media->trashed() && app(PublishedFiles::class)->among([$id]) !== []) {
+            throw PublishedFileNotDeletable::for($id);
         }
     }
 }

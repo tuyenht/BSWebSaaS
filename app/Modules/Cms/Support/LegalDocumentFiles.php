@@ -60,6 +60,9 @@ final readonly class LegalDocumentFiles
     /** The largest file a document takes. */
     public const int MAX_BYTES = 10 * 1024 * 1024;
 
+    /** The latest time of a replacement taken as real: the start of the year 2100 (Unix time). */
+    private const string LATEST = '4102444800';
+
     /** @var list<string> */
     public const array MIMES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 
@@ -117,10 +120,60 @@ final readonly class LegalDocumentFiles
         });
     }
 
-    /** Whether the post has a file visitors can be given now: one in the Trash is none. */
-    public static function any(Entry $entry): bool
+    /**
+     * Whether the post has a file visitors can be given now: one in the Trash is none. For a write that
+     * holds the post's row lock: the files are read FOR KEY SHARE, as accepted() reads them, so a move to
+     * the Trash under way is waited for, and one that comes later sees what this write decided.
+     */
+    public static function holdAny(Entry $entry): bool
     {
-        return self::rowsOf($entry)->whereIn('media_id', Media::query()->select('id'))->exists();
+        return self::holdAll([$entry]);
+    }
+
+    /**
+     * holdAny() for several posts at once: whether one of them has such a file. A run over many posts calls it
+     * for each lot of posts it locks, before the first of them, so that their files are locked in the order of
+     * the ids, as a move to the Trash locks them, and not post by post.
+     *
+     * Their files in the Trash are held too, though they do not count: one taken back out later could be sent
+     * there again. For those nothing is waited for, and one that somebody holds at that moment (it is being
+     * taken back out, or deleted for good) is passed over: a delete for good may itself wait for the post that
+     * has the file as its cover.
+     *
+     * @param  list<Entry>  $entries
+     */
+    public static function holdAll(array $entries): bool
+    {
+        $posts = array_values(array_map(static fn (Entry $entry): int => $entry->id, array_filter($entries, static fn (Entry $entry): bool => $entry->type === 'post')));
+        if ($posts === []) {
+            return false;
+        }
+        $live = Media::query()->whereIn('id', self::rowsOf(...$posts)->select('media_id'))
+            ->orderBy('id')->lock('for key share')->pluck('id');
+        if ($live->isEmpty()) {
+            return false;
+        }
+        Media::onlyTrashed()->whereIn('id', self::rowsOf(...$posts)->select('media_id'))
+            ->orderBy('id')->lock('for key share skip locked')->pluck('id');
+
+        return true;
+    }
+
+    /**
+     * holdAll() for a run in one transaction that locks its posts one by one: all of them are locked first, in
+     * the order of their ids, as the lists lock theirs, then their files. A run without a stored document has no
+     * files to hold: it locks its posts one by one, as they come. Pages are left out: a move of theirs locks
+     * the page tree first.
+     *
+     * @param  list<Entry>  $entries
+     */
+    public static function holdRun(array $entries): void
+    {
+        $ids = array_values(array_map(static fn (Entry $entry): int => $entry->id, array_filter($entries, static fn (Entry $entry): bool => $entry->type === 'post')));
+        if (count($ids) < 2 || ! self::rowsOf(...$ids)->exists()) {
+            return;
+        }
+        self::holdAll(array_values(Entry::query()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id', 'type'])->all()));
     }
 
     /**
@@ -177,7 +230,7 @@ final readonly class LegalDocumentFiles
             ->orderBy('mediables.mediable_id')
             ->orderBy('mediables.sort_order')
             ->orderBy('mediables.id')
-            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'media.hash', 'media.width', 'media.height', 'media.alt', 'mediables.mediable_id', DB::raw("greatest(extract(epoch from mediables.created_at), case when jsonb_typeof(media.meta #> '{".MediaKey::PREVIOUS_KEYS.",-1,at}') = 'number' then (media.meta #>> '{".MediaKey::PREVIOUS_KEYS.",-1,at}')::numeric end)::bigint as changed")]);
+            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'media.hash', 'media.width', 'media.height', 'media.alt', 'mediables.mediable_id', DB::raw(self::changedSql().' as changed')]);
 
         $files = [];
         foreach ($rows as $media) {
@@ -223,7 +276,7 @@ final readonly class LegalDocumentFiles
 
         $found = Media::query()->whereIn('ulid', $ulids)->orderBy('id')->lock('for key share')
             ->get(['id', 'ulid', 'mime', 'size'])->keyBy('ulid');
-        $attached = self::rowsOf($entry)->pluck('media_id')->all();
+        $attached = self::rowsOf($entry->id)->pluck('media_id')->all();
 
         $ids = [];
         foreach ($ulids as $ulid) {
@@ -246,16 +299,16 @@ final readonly class LegalDocumentFiles
     private function write(Entry $entry, array $mediaIds): void
     {
         // what of() reads now: the rows of files that are not in the Trash
-        $shown = self::rowsOf($entry)->whereIn('media_id', Media::query()->select('id'))->orderBy('sort_order')->orderBy('id')->pluck('media_id')->all();
+        $shown = self::rowsOf($entry->id)->whereIn('media_id', Media::query()->select('id'))->orderBy('sort_order')->orderBy('id')->pluck('media_id')->all();
         if (array_map(Cast::int(...), $shown) === $mediaIds) {
             return;
         }
 
-        self::rowsOf($entry)->when($mediaIds !== [], static fn (Builder $query) => $query->where(
+        self::rowsOf($entry->id)->when($mediaIds !== [], static fn (Builder $query) => $query->where(
             static fn (Builder $gone) => $gone->whereNull('media_id')->orWhereNotIn('media_id', $mediaIds),
         ))->delete();
 
-        $kept = self::rowsOf($entry)->get(['id', 'media_id', 'sort_order'])->keyBy('media_id');
+        $kept = self::rowsOf($entry->id)->get(['id', 'media_id', 'sort_order'])->keyBy('media_id');
         foreach ($mediaIds as $position => $mediaId) {
             $row = $kept->get($mediaId);
             if ($row === null) {
@@ -274,12 +327,28 @@ final readonly class LegalDocumentFiles
         }
     }
 
-    /** @return Builder<Mediable> the post's stored document rows */
-    private static function rowsOf(Entry $entry): Builder
+    /**
+     * SQL: when a file was put on its post, or its content last replaced in the media library, whichever is
+     * later (Unix time), over the tables `mediables` and `media`. A stored time of a replacement that is no
+     * number, or none between 1970 and LATEST, counts as none.
+     *
+     * @return literal-string
+     */
+    public static function changedSql(): string
+    {
+        $at = "media.meta #>> '{".MediaKey::PREVIOUS_KEYS.",-1,at}'";
+
+        // one CASE inside the other: the number is read only once it is known to be one
+        return "greatest(extract(epoch from mediables.created_at), case when jsonb_typeof(media.meta #> '{".MediaKey::PREVIOUS_KEYS.",-1,at}') = 'number'
+            then case when ({$at})::numeric between 0 and ".self::LATEST." then ({$at})::numeric end end)::bigint";
+    }
+
+    /** @return Builder<Mediable> the posts' stored document rows */
+    private static function rowsOf(int ...$posts): Builder
     {
         return Mediable::query()
             ->where('mediable_type', 'entry')
-            ->where('mediable_id', $entry->id)
+            ->whereIn('mediable_id', $posts)
             ->where('collection', self::COLLECTION);
     }
 }
