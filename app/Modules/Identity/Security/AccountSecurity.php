@@ -17,8 +17,9 @@ final readonly class AccountSecurity
 {
     public function __construct(private PasskeyService $passkeys) {}
 
-    public function check(User $user, string $host): SecurityCheck
+    /** $hasPasskey: whether they hold a passkey for $host, from a caller that has read it already. */
+    public function check(User $user, string $host, ?bool $hasPasskey = null): SecurityCheck
     {
-        return SecurityCheck::of($user, $this->passkeys->has($user, $host));
+        return SecurityCheck::of($user, $hasPasskey ?? $this->passkeys->has($user, $host));
     }
 }

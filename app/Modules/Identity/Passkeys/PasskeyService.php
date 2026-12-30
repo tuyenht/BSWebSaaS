@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -208,7 +209,17 @@ final readonly class PasskeyService
     /** Whether the member holds a passkey for this host (the sign-in step offers it only then). */
     public function has(User $user, string $host): bool
     {
-        return Passkey::query()->where('user_id', $user->id)->where('rp_id', $host)->exists();
+        return self::heldAt($user, $host)->exists();
+    }
+
+    /**
+     * The member's passkeys for this host, for has() and for a statement that asks more than that at once.
+     *
+     * @return Builder<Passkey>
+     */
+    public static function heldAt(User $user, string $host): Builder
+    {
+        return Passkey::query()->where('user_id', $user->id)->where('rp_id', $host);
     }
 
     /**

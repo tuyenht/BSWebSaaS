@@ -30,17 +30,18 @@ final readonly class SecurityReminder
     public function __construct(private AccountSecurity $security) {}
 
     /**
-     * Null only in a support session; no task left = an empty list.
+     * Null only in a support session; no task left = an empty list. $hasPasskey: whether they hold a passkey on
+     * this address, from a caller that has read it already.
      *
      * @return array{warn: bool, tasks: list<array{key: string, label: string, href: string}>}|null
      */
-    public function forShell(User $user): ?array
+    public function forShell(User $user, ?bool $hasPasskey = null): ?array
     {
         if (app(SupportSession::class)->active()) {
             return null;
         }
 
-        $check = $this->security->check($user, request()->getHost());
+        $check = $this->security->check($user, request()->getHost(), $hasPasskey);
         $todo = $check->todo();
         if ($todo === []) {
             return ['warn' => false, 'tasks' => []];

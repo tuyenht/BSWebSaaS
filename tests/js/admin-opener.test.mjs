@@ -108,7 +108,10 @@ function closing() {
                 setTimeout(() => had !== doc.body && had.focus());
                 setTimeout(meanwhile);
             });
-            await new Promise((done) => setTimeout(done, 20));
+            // one timer after another: a machine that stalls runs a single longer one before the second of the two
+            for (let i = 0; i < 5; i++) {
+                await new Promise((done) => setTimeout(done, 1));
+            }
 
             return doc.activeElement;
         },
