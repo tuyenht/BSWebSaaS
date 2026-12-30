@@ -35,7 +35,7 @@
 @endif
 @if ($sfLib['rows'] === [])
         <div class="sf-legal__empty">
-            @include('theme::partials.sf-icon', ['name' => $sfLib['none'] ? 'document' : 'search', 'size' => 32, 'stroke' => 1.6])
+            @include('theme::partials.sf-icon', ['name' => $sfLib['none'] ? 'folder-open' : 'search', 'size' => 32, 'stroke' => 1.6])
             <h2 class="sf-legal__empty-t">{{ $sfLib['none'] ? __('storefront.library.empty_title') : __('storefront.library.none_for', ['q' => $sfLib['text']]) }}</h2>
             <p>{{ __($sfLib['none'] ? 'storefront.library.empty_text' : 'storefront.library.none_hint') }}</p>
         </div>

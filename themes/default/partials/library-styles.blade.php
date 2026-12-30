@@ -1,6 +1,7 @@
 {{-- What the document library's pages add to the official-document styles (legal-styles), printed with them only. --}}
 <style>
 .sf-lib .sf-legal__lead{display:block}
+.sf-lib .sf-legal__annex-l{gap:.625rem}
 .sf-lib .sf-lib__one{grid-template-columns:minmax(0,1fr)}
 .sf-lib__chips{display:flex;flex-wrap:wrap;gap:.5rem;margin:0;padding:0;list-style:none}
 .sf-lib__chips li{max-width:100%}
@@ -11,6 +12,7 @@
 .sf-lib__name[href]:hover{text-decoration:underline}
 @media (pointer:coarse){.sf-lib__name{display:flex;align-items:center;min-height:2.75rem}}
 @media (max-width:1023.98px){
+.sf-lib .sf-legal__lead{color:inherit}
 .sf-lib .sf-legal__text{order:3}
 .sf-lib .sf-legal__side>*{order:4}
 .sf-lib .sf-legal__file-bar{display:grid;grid-template-columns:2.75rem minmax(0,1fr);gap:.875rem;padding:.875rem;border:1px solid var(--sf-line);border-radius:.625rem;background:#fff}

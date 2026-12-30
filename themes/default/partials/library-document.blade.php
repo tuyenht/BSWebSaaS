@@ -15,7 +15,7 @@
                 @include('theme::partials.sf-breadcrumb', ['crumbs' => $crumbsShown ?? $breadcrumb ?? []])
                 <h1 class="sf-legal__h1">{{ $title }}</h1>
 @if ($sfDoc['lead'] !== '')
-                <p>{{ $sfDoc['lead'] }}</p>
+                <p class="sf-legal__lead">{{ $sfDoc['lead'] }}</p>
 @endif
 @if ($sfDoc['file'] !== null)
 @include('theme::partials.legal-file', ['file' => $sfDoc['file'], 'below' => false, 'updated' => $sfDoc['updated'], 'updatedAt' => $sfDoc['updatedAt']])
