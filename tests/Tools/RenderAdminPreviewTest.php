@@ -207,6 +207,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -4253,13 +4254,14 @@ function renderSiteSwitcherPreview(string $dir, User $owner): void
 {
     $db = DB::connection('pgsql_admin');
     $role = $db->table('model_has_roles')->where(['site_id' => 1, 'model_id' => $owner->id])->first(['role_id', 'model_type', 'model_id']);
+    $own = Arr::except((array) $db->table('roles')->find($role->role_id), 'id');
     $names = ['Green Farm Co.', 'MediLab Clinic', 'Nhà hàng Sen Vàng', 'Thời trang Mộc An', 'Nha khoa Hồng Phúc', 'Trung tâm Anh ngữ Bình Minh — Chi nhánh Thủ Đức'];
     $tenant = $db->table('sites')->where('id', 1)->value('tenant_id');
     $made = [];
     foreach ($names as $n => $name) {
         $made[] = $site = (int) $db->table('sites')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => $tenant, 'name' => $name, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
         $db->table('domains')->insert(['site_id' => $site, 'hostname' => Str::slug($name).'.example', 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
-        $db->table('model_has_roles')->insert(['site_id' => $site] + (array) $role);
+        $db->table('model_has_roles')->insert(['site_id' => $site, 'role_id' => $db->table('roles')->insertGetId(['site_id' => $site] + $own)] + (array) $role);
         if ($n !== 0 && $n !== count($names) - 1) {
             continue;
         }
@@ -4271,6 +4273,7 @@ function renderSiteSwitcherPreview(string $dir, User $owner): void
         file_put_contents($dir.'/site-switch-'.(count($made) + 1).'.html', $page);
     }
     $db->table('model_has_roles')->whereIn('site_id', $made)->delete();
+    $db->table('roles')->whereIn('site_id', $made)->delete();
     $db->table('domains')->whereIn('site_id', $made)->delete();
     $db->table('sites')->whereIn('id', $made)->delete();
 }
