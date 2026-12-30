@@ -175,6 +175,7 @@
         'cards' => $cards ?? null,
         'websiteLd' => $websiteLd ?? null,
         'articleLd' => $articleLd ?? null,
+        'files' => ($legalDocument ?? [])['filesLd'] ?? null,
         'productLd' => $productLd ?? null,
         'jobLd' => $jobLd ?? null,
         'faqLd' => $faqLd ?? null,

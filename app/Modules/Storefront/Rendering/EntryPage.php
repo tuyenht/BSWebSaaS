@@ -119,7 +119,7 @@ final readonly class EntryPage
             $categoryTemplate = $category !== null ? $this->categoryTemplates->detail($category) : null;
             // An official document of the «Văn bản» section has a page of its own, with no script and none of
             // the news look's neighbours. Resolved per request: it reads the current site.
-            $legal = app(LegalDocumentPost::class)->read($entry, $content->translation, $category, $locale, $preview);
+            $legal = app(LegalDocumentPost::class)->read($entry, $content->translation, $category, $locale, $path, $preview);
             if ($legal !== null) {
                 $extra['legalDocument'] = $legal['view'];
                 $extra['tocScript'] = $extra['postScript'] = false;

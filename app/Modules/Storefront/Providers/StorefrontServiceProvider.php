@@ -22,6 +22,7 @@ use App\Modules\Storefront\EdgeCache\NullEdgeCache;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeOnPublicChange;
 use App\Modules\Storefront\IndexNow\IndexNowNotices;
+use App\Modules\Storefront\Legal\LegalDocumentFrame;
 use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Storefront\Support\DrawerProducts;
@@ -76,6 +77,7 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(AdPixels::class);
         // whether this response printed the «Chat» button: its policy and caching follow it
         $this->app->scoped(ChatWidget::class);
+        $this->app->scoped(LegalDocumentFrame::class);
         // Per request: the consent banner this page shows, decided once for the bar and the footer link.
         $this->app->scoped(ConsentBanner::class);
         // Per request: the privacy page each language links, looked up once for the bar and the forms.
