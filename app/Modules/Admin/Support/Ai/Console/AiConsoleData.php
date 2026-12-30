@@ -71,7 +71,7 @@ final readonly class AiConsoleData
 
             return new AiConsoleCatalog(
                 AiProvider::query()->where('status', '<>', 'retired')->orderBy('id')
-                    ->get(['id', 'name', 'vendor', 'driver', 'status', 'no_training', 'dpa_signed_at', 'daily_budget_micro_usd']),
+                    ->get(['id', 'ulid', 'name', 'vendor', 'driver', 'status', 'no_training', 'dpa_signed_at', 'daily_budget_micro_usd']),
                 $channels,
                 AiModelPrice::query()->selectRaw('DISTINCT ON (channel_id) '.implode(', ', $price))
                     ->where('effective_from', '<=', $now)->orderBy('channel_id')->orderByDesc('effective_from')->get()->keyBy('channel_id'),
