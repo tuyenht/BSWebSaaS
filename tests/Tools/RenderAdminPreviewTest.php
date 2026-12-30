@@ -1308,7 +1308,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $aiConsoleStates = [
         'ai-console-provider-edit' => $aiConsoleDraft,
         'ai-console-provider-first-key' => ['pvKeys' => [], 'pvServerKey' => true] + $aiConsoleDraft,
-        'ai-console-provider-pause' => ['pauseOpen' => true, 'pauseUlid' => $aiConsoleProvider->ulid, 'pauseName' => $aiConsoleProvider->name],
+        'ai-console-provider-pause' => ['pauseOpen' => true, 'pauseUlid' => $aiConsoleProvider->ulid, 'pauseName' => $aiConsoleProvider->name, 'pauseJobs' => ['translate', 'post']],
         'ai-console-provider-undo' => ['toast' => __('admin.aic.pv_paused_toast', ['name' => $aiConsoleProvider->name]), 'toastSeq' => 1, 'undo' => []],
     ];
     foreach ($aiConsoleStates as $name => $state) {

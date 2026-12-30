@@ -55,7 +55,7 @@ trait EditsAiProviders
     #[Locked]
     public string $pvOrg = '';
 
-    /** The provider uses the key of the server configuration. */
+    /** The provider runs on the key of the server configuration. */
     #[Locked]
     public bool $pvServerKey = false;
 
@@ -80,6 +80,10 @@ trait EditsAiProviders
 
     #[Locked]
     public string $pauseName = '';
+
+    /** @var list<string> the jobs that stop, keys of AiConsoleData::JOBS */
+    #[Locked]
+    public array $pauseJobs = [];
 
     #[Locked]
     public bool $pauseSaves = false;
@@ -157,7 +161,7 @@ trait EditsAiProviders
     public function cancelPause(): void
     {
         $this->mayEditProviders();
-        $this->reset('pauseOpen', 'pauseUlid', 'pauseName', 'pauseSaves');
+        $this->reset('pauseOpen', 'pauseUlid', 'pauseName', 'pauseJobs', 'pauseSaves');
     }
 
     /** «Hoàn tác» of a pause, while nothing changed since. */
@@ -269,7 +273,7 @@ trait EditsAiProviders
 
                 return;
             case AiProviderResult::AsksFirst:
-                $this->askPause($this->pvUlid, $this->pvSeen['name'], saves: true);
+                $this->askPause($this->editor()->find($this->pvUlid), saves: true);
 
                 return;
             default:
@@ -277,6 +281,7 @@ trait EditsAiProviders
         $text = match (true) {
             $result === AiProviderResult::Paused => __('admin.aic.pv_saved_missing', $name),
             $result === AiProviderResult::Running => __('admin.aic.pv_on_toast', $name),
+            $this->pvSeen['status'] === 'active' && ! ($this->pvNoTrain && $this->pvDpa) => __('admin.aic.pv_saved_running', $name),
             $this->pvSeen['status'] === 'active' => __('admin.aic.pv_saved', $name),
             default => __('admin.aic.pv_saved_paused', $name),
         };
@@ -289,7 +294,7 @@ trait EditsAiProviders
         $result = $this->editor()->pause($user, $ulid, $agreed);
         $provider = $this->editor()->find($ulid);
         if ($result === AiProviderResult::AsksFirst) {
-            $this->askPause($provider->ulid, $provider->name, saves: false);
+            $this->askPause($provider, saves: false);
 
             return;
         }
@@ -297,10 +302,11 @@ trait EditsAiProviders
         $this->undo = ['ulid' => $provider->ulid, 'seen' => $this->editor()->seen($provider)];
     }
 
-    private function askPause(string $ulid, string $name, bool $saves): void
+    private function askPause(AiProvider $provider, bool $saves): void
     {
-        $this->pauseUlid = $ulid;
-        $this->pauseName = $name;
+        $this->pauseUlid = $provider->ulid;
+        $this->pauseName = $provider->name;
+        $this->pauseJobs = $this->editor()->jobsOf($provider);
         $this->pauseSaves = $saves;
         $this->pauseOpen = true;
     }
@@ -314,7 +320,7 @@ trait EditsAiProviders
         $this->pvSeen = $this->editor()->seen($provider, $keys);
         $this->pvTurnOn = $turnOn;
         $this->pvOrg = $provider->org_ref;
-        $this->pvServerKey = $keys->isEmpty() && $this->editor()->onServerKey($provider);
+        $this->pvServerKey = $provider->status === 'active' && $keys->isEmpty() && $this->editor()->onServerKey($provider);
         $this->pvName = $provider->name;
         $this->pvNoTrain = $this->pvSeen['no_training'];
         $this->pvDpa = $this->pvSeen['dpa'];
@@ -340,7 +346,7 @@ trait EditsAiProviders
         }
         $limit = 'ai-provider-test:'.$this->member()->id;
         if (! RateLimiter::attempt($limit, self::TESTS_PER_MINUTE, static fn (): bool => true)) {
-            return [__('admin.aic.pv_test_often', ['seconds' => RateLimiter::availableIn($limit)]), 'error'];
+            return [__('admin.aic.pv_test_often'), 'error'];
         }
         $ms = app(AiProviderProbe::class)->answers($provider, $keys);
         if ($ms === null) {

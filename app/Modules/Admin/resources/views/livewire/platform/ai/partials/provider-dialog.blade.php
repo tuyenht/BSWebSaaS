@@ -8,13 +8,10 @@
     $takesBack = implode(' || ', array_filter([($pvSeen['no_training'] ?? false) ? '! $wire.pvNoTrain' : '', ($pvSeen['dpa'] ?? false) ? '! $wire.pvDpa' : '']));
     $pauses = $runs ? ($takesBack === '' ? 'false' : '('.$takesBack.')') : 'true';
     $lastOn = count(array_filter($pvKeys, fn (array $key): bool => $key['on'])) === 1;
-    $writes = 'saveProvider,addKey,switchKey,dropKey,testDraft,dropDraft';
+    $writes = 'saveProvider,editProvider,addKey,switchKey,dropKey,testDraft,dropDraft';
 @endphp
 <x-bs-admin::modal model="pvOpen" size="wide" dismiss="dropDraft" wire:loading.attr="aria-busy" wire:target="{{ $writes }}"
     :title="__('admin.aic.pv_title', ['name' => $pvSeen['name'] ?? ''])" :subtitle="__('admin.aic.pv_sub')" :close-label="__('admin.aic.pv_close')">
-    @error('pvSave')
-        <x-bs-admin::alert color="danger" role="alert">{{ $message }}</x-bs-admin::alert>
-    @enderror
     <div class="flex flex-col gap-1.5">
         <label for="ai-p-name" class="{{ $lab }}">{{ __('admin.aic.pv_name') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
         <x-bs-admin::input id="ai-p-name" wire:model="pvName" maxlength="100" placeholder="Anthropic" autofocus autocomplete="off" aria-required="true" />
@@ -44,7 +41,7 @@
                 @endforeach
             </ul>
         @elseif ($pvServerKey)
-            <p class="{{ $hint }}">{{ __('admin.aic.pv_server_key') }}</p>
+            <p class="{{ $hint }}">{{ __('admin.aic.pv_server_key', ['name' => $pvSeen['name'] ?? '']) }}</p>
         @endif
         <div class="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
             <div class="flex flex-col gap-1.5">
@@ -77,7 +74,7 @@
         <div role="status">
             <div x-show="! ($wire.pvNoTrain && $wire.pvDpa) && {{ $pauses }}" x-cloak><x-bs-admin::alert color="warning" icon="ri-shield-keyhole" role="note">{{ __('admin.aic.pv_data_paused') }}</x-bs-admin::alert></div>
             @if ($runs)
-                <div x-show="! ($wire.pvNoTrain && $wire.pvDpa) && ! {{ $pauses }}" x-cloak><x-bs-admin::alert color="warning" icon="ri-shield-keyhole" role="note">{{ __('admin.aic.pv_data_running') }}</x-bs-admin::alert></div>
+                <div x-show="! ($wire.pvNoTrain && $wire.pvDpa) && ! {{ $pauses }}" x-cloak><x-bs-admin::alert color="warning" icon="ri-shield-keyhole" role="note">{{ __('admin.aic.pv_data_running', ['name' => $pvSeen['name'] ?? '']) }}</x-bs-admin::alert></div>
             @endif
         </div>
     </fieldset>
@@ -86,14 +83,21 @@
         <x-bs-admin::button variant="outline" color="secondary" wire:click="testDraft" wire:loading.attr="aria-busy" wire:target="testDraft"><x-bs-admin::icon name="ri-plug" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_test_draft') }}</x-bs-admin::button>
         <span class="{{ $hint }} min-w-0 flex-[1_1_15rem]" role="status">{{ $pvTest }}</span>
     </div>
+    @error('pvSave')
+        <x-bs-admin::alert color="danger" role="alert">{{ $message }}</x-bs-admin::alert>
+    @enderror
     <x-slot:footer>
         <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
-        <x-bs-admin::button color="primary" wire:click="saveProvider" wire:loading.attr="aria-busy" wire:target="saveProvider"><x-bs-admin::icon name="ri-check" class="size-[1.15em] shrink-0" />{{ __('admin.save') }}</x-bs-admin::button>
+        @if ($errors->has('pvSave'))
+            <x-bs-admin::button color="primary" wire:click="editProvider('{{ $pvUlid }}')" wire:loading.attr="aria-busy" wire:target="editProvider"><x-bs-admin::icon name="ri-refresh" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_reopen') }}</x-bs-admin::button>
+        @else
+            <x-bs-admin::button color="primary" wire:click="saveProvider" wire:loading.attr="aria-busy" wire:target="saveProvider"><x-bs-admin::icon name="ri-check" class="size-[1.15em] shrink-0" />{{ __('admin.save') }}</x-bs-admin::button>
+        @endif
     </x-slot:footer>
 </x-bs-admin::modal>
 
 <x-bs-admin::confirm-dialog model="pauseOpen" :title="__('admin.aic.pv_pause_title', ['name' => $pauseName])" icon="ri-pause-circle" danger ok-icon="ri-pause-circle" :ok="__('admin.aic.paused')" confirm="confirmPause" cancel="cancelPause">
-    <p class="m-0 [overflow-wrap:anywhere]">{{ __('admin.aic.pv_pause_stops', ['name' => $pauseName]) }}</p>
+    <x-bs-admin::alert color="danger" role="note">{{ trans_choice('admin.aic.pv_pause_stops', max(1, count($pauseJobs)), ['name' => $pauseName, 'n' => count($pauseJobs), 'jobs' => implode(', ', array_map(fn (string $job): string => __('admin.aic.job_'.$job), $pauseJobs))]) }}</x-bs-admin::alert>
 </x-bs-admin::confirm-dialog>
 
 <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$undo !== null ? 'undoPause' : null" :seq="$toastSeq" />

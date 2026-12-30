@@ -108,12 +108,12 @@ it('offers the buttons to the administrators, on the providers it can change', f
 });
 
 it('stores a new key at once but uses it only after saving, and shows its last four characters alone', function (): void {
-    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvOpen', true)->assertSee(__('admin.aic.pv_server_key'))
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvOpen', true)->assertSee(__('admin.aic.pv_server_key', ['name' => 'Anthropic']))
         ->call('addKey', '', APE_FIRST)->assertHasNoErrors()->assertSee(__('admin.aic.pv_key_default', ['n' => 1]))->assertSee('…1111');
     expect(json_encode($screen->snapshot).$screen->html())->not->toContain(APE_FIRST)
         ->and(app(StoredAiKeys::class)->keyFor('anthropic'))->toBeNull();
 
-    $screen->call('saveProvider')->assertHasNoErrors()->assertSet('pvOpen', false)->assertSet('toast', __('admin.aic.pv_saved', ['name' => 'Anthropic']));
+    $screen->call('saveProvider')->assertHasNoErrors()->assertSet('pvOpen', false)->assertSet('toast', __('admin.aic.pv_saved_running', ['name' => 'Anthropic']));
     expect(app(StoredAiKeys::class)->keyFor('anthropic')?->secret->reveal())->toBe(APE_FIRST)
         // it ran without its commitments and still does
         ->and($this->claude->refresh()->status)->toBe('active');
@@ -177,7 +177,7 @@ it('refuses to save over what somebody else changed meanwhile', function (Closur
     apeKey($this->claude, APE_FIRST);
     $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Mới', APE_SECOND)->set('pvName', 'Khác');
     $change($this->claude);
-    $screen->call('saveProvider')->assertHasErrors('pvSave')->assertSee(__('admin.aic.pv_stale'))->assertSet('pvOpen', true);
+    $screen->call('saveProvider')->assertHasErrors('pvSave')->assertSee(__('admin.aic.pv_stale'))->assertSet('pvOpen', true)->assertDontSeeHtml('wire:click="saveProvider"');
     expect(AiProvider::query()->where('name', 'Khác')->exists())->toBeFalse();
 })->with([
     'a field' => [fn (AiProvider $provider) => AiProvider::query()->whereKey($provider->id)->update(['no_training' => true])],
@@ -215,6 +215,22 @@ it('always leaves a key in use once one was stored, so calls never go back to th
         ->and($this->claude->refresh()->name)->toBe('Anthropic');
 })->with(['active', 'paused']);
 
+it('opens a provider changed by somebody else again with what is stored now, without the key added before', function (): void {
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Mới', APE_SECOND)->set('pvName', 'Khác');
+    AiProvider::query()->whereKey($this->claude->id)->update(['name' => 'Claude']);
+    $screen->call('saveProvider')->assertHasErrors('pvSave')->assertSee(__('admin.aic.pv_reopen'));
+    $screen->call('editProvider', $this->claude->ulid)->assertHasNoErrors()->assertSet('pvName', 'Claude')->assertSet('pvKeys', [])
+        ->call('saveProvider')->assertHasNoErrors();
+    expect(AiProviderKey::query()->count())->toBe(0);
+});
+
+it('names a single job when only one runs on the provider', function (): void {
+    config(['bs-ai.seo_pair.provider' => 'gemini']);
+    $gemini = AiProvider::query()->where('driver', 'gemini')->sole();
+    apeCommit($gemini);
+    apeScreen($this->admin)->call('pauseProvider', $gemini->ulid)->assertSet('pauseJobs', ['seo'])->assertSee('AI của việc này dừng trên mọi website');
+});
+
 it('says when another provider has the name', function (): void {
     apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvName', ' openai ')->call('saveProvider')->assertHasErrors('pvName')
         ->set('pvName', ' ')->call('saveProvider')->assertHasErrors('pvName')
@@ -224,7 +240,7 @@ it('says when another provider has the name', function (): void {
 
 it('asks before a pause stops the AI, then pauses and can take it back', function (): void {
     // it runs without its commitments: taking the pause back lets it run as before
-    $screen = apeScreen($this->admin)->call('pauseProvider', $this->claude->ulid)->assertSet('pauseOpen', true)->assertSee(__('admin.aic.pv_pause_stops', ['name' => 'Anthropic']));
+    $screen = apeScreen($this->admin)->call('pauseProvider', $this->claude->ulid)->assertSet('pauseOpen', true)->assertSet('pauseJobs', ['translate', 'seo', 'label', 'post'])->assertSee('4 việc đang chạy Anthropic làm model chính (Dịch trang, Gợi ý tiêu đề & mô tả Google, Dịch nhãn · Viết lại đoạn · Mẫu email, Viết bài)');
     expect($this->claude->refresh()->status)->toBe('active');
     $screen->call('cancelPause')->assertSet('pauseOpen', false)->call('confirmPause')->assertNotFound();
 
@@ -265,7 +281,8 @@ it('lets a paused provider run only with both commitments, through the dialog wh
     $screen->call('saveProvider')->assertSet('toast', __('admin.aic.pv_saved_missing', ['name' => 'Anthropic']));
     expect($this->claude->refresh()->status)->toBe('paused');
 
-    // no key was ever stored: it runs on the server configuration's
+    // no key was ever stored: once it runs, it runs on the server configuration's; while paused nothing says it does
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvServerKey', false);
     apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->set('pvDpa', true)->call('saveProvider')->assertSet('toast', __('admin.aic.pv_on_toast', ['name' => 'Anthropic']));
     expect($this->claude->refresh()->status)->toBe('active');
 });
@@ -351,5 +368,5 @@ it('tries no more than a few times a minute, and nothing without a key', functio
         $screen->call('testProvider', $this->claude->ulid);
     }
     Http::assertSentCount(6);
-    $screen->assertSet('toastTone', 'error');
+    $screen->assertSet('toast', __('admin.aic.pv_test_often'))->assertSet('toastTone', 'error');
 });

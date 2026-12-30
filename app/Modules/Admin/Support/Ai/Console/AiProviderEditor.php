@@ -65,10 +65,28 @@ final readonly class AiProviderEditor
         ];
     }
 
-    /** Whether AI calls go to this provider now. Calls name one provider each (config/bs-ai.php) and have no other to turn to. */
-    public function usedByCalls(AiProvider $provider): bool
+    /**
+     * The jobs whose AI calls go to this provider now, and stop when it is paused: each call names one provider
+     * (config/bs-ai.php) and has no other to turn to, whatever routes are entered.
+     *
+     * @return list<string> keys of AiConsoleData::JOBS
+     */
+    public function jobsOf(AiProvider $provider): array
     {
-        return $provider->status === 'active' && collect((array) config('bs-ai'))->pluck('provider')->contains($provider->driver);
+        if ($provider->status !== 'active') {
+            return [];
+        }
+        $jobs = [];
+        foreach (AiConsoleData::JOBS as $job => $tasks) {
+            // checking a post and learning the website's voice are part of writing posts
+            foreach ($job === 'post' ? [...$tasks, 'check', 'learn_voice'] : $tasks as $task) {
+                if (config("bs-ai.{$task}.provider") === $provider->driver) {
+                    $jobs[$job] = true;
+                }
+            }
+        }
+
+        return array_keys($jobs);
     }
 
     /** Whether the provider runs, once active, on the key of the server configuration: no key was ever put in use. */
@@ -143,7 +161,7 @@ final readonly class AiProviderEditor
                     $turnOn && $noTraining && $dpa => 'active',
                     default => $provider->status,
                 };
-                if ($status === 'paused' && ! $agreed && $this->usedByCalls($provider)) {
+                if ($status === 'paused' && ! $agreed && $this->jobsOf($provider) !== []) {
                     return AiProviderResult::AsksFirst;
                 }
 
@@ -189,7 +207,7 @@ final readonly class AiProviderEditor
     /** Pauses the provider: no AI call uses it until it runs again. */
     public function pause(User $actor, string $ulid, bool $agreed): AiProviderResult
     {
-        return $this->turn($actor, $ulid, 'paused', fn (AiProvider $provider): ?AiProviderResult => ! $agreed && $this->usedByCalls($provider)
+        return $this->turn($actor, $ulid, 'paused', fn (AiProvider $provider): ?AiProviderResult => ! $agreed && $this->jobsOf($provider) !== []
             ? AiProviderResult::AsksFirst : null);
     }
 
