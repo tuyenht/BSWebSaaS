@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, idsOf, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, focusShown, fold, followSort, formsKeeper, freshFrame, history, idsOf, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 
 const ORIGIN = 'https://admin.example.test';
@@ -1366,6 +1366,22 @@ test('the buttons that come while the pointer is down take its press', async (t)
     at('click'); // of no button: the pointer went down on the page itself
     await new Promise((r) => setTimeout(r, 60));
     assert.deepEqual(sent.filter((s) => s.m.type === 'insert').map((s) => s.m.at), [1]);
+});
+
+test('a frame put away gives the focus handed back to it to the one on screen', () => {
+    const doc = new JSDOM('<iframe></iframe><iframe></iframe><button></button>').window.document;
+    const [a, b] = doc.querySelectorAll('iframe');
+    let shown = b;
+    focusShown([a, b], () => shown);
+    a.focus();
+    assert.equal(doc.activeElement, b);
+    shown = a;
+    b.focus({ preventScroll: true });
+    assert.equal(doc.activeElement, a);
+    doc.querySelector('button').focus();
+    shown = undefined;
+    b.focus();
+    assert.equal(doc.activeElement, b, 'none on screen yet: the frame itself');
 });
 
 test('what a press or a key on the page opens or closes takes the focus from the page’s frame', (t) => {

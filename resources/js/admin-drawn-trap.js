@@ -6,7 +6,7 @@
 // held true until the wait is over, else the trap stays on a box that is gone.
 // Every element that asks has a state of its own, kept across a Livewire morph.
 // x-trap calls focus() once, and in Firefox that call is lost when the page of the builder's preview frame had
-// the focus: once x-trap has had its turn, the builder looks (admin-builder-panel.js, bsTakeBack).
+// the focus: the builder looks once x-trap has had its turn (admin-builder-panel.js, bsTakeBack).
 
 // longer than the 15 ms of x-trap, so its own timer has run first
 const TRAP_STARTS_IN = 25;
@@ -23,12 +23,11 @@ export function drawnMagic(Alpine) {
         }
         let state = states.get(el);
         if (!state) {
-            state = { drawn: Alpine.reactive({ yes: false }), waiting: false, frame: 0, toldAt: null, hold: 0, look: 0 };
+            state = { drawn: Alpine.reactive({ yes: false }), waiting: false, frame: 0, toldAt: null, hold: 0 };
             states.set(el, state);
             cleanup(() => {
                 cancelAnimationFrame(state.frame);
                 clearTimeout(state.hold);
-                clearTimeout(state.look);
                 states.delete(el);
             });
         }
@@ -36,7 +35,6 @@ export function drawnMagic(Alpine) {
         // `drawn.yes` is only written on a path that does not read it, and the timer writes it from
         // outside: the effect that asks is never re-run by its own write
         if (!value) {
-            clearTimeout(state.look);
             cancelAnimationFrame(state.frame);
             state.waiting = false;
             const left = state.toldAt === null ? 0 : state.toldAt + TRAP_STARTS_IN - performance.now();
@@ -64,10 +62,7 @@ export function drawnMagic(Alpine) {
         const yes = state.drawn.yes;
         if (yes && state.toldAt === null) {
             state.toldAt = performance.now();
-            // the trap started by its timer calls focus() by one more: the second of these runs after both
-            state.look = setTimeout(() => {
-                state.look = setTimeout(() => globalThis.bsTakeBack?.(el), TRAP_STARTS_IN);
-            }, TRAP_STARTS_IN);
+            globalThis.bsTakeBack?.(el);
         }
 
         return yes;

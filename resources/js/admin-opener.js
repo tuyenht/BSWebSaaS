@@ -7,7 +7,6 @@
 // focus trap (x-trap) has let go. Sooner does not hold: a trap still on pulls the focus back into the dialog,
 // and a trap that ends gives it, a timer later, to what had it as the trap started, which is a control of the
 // dialog when a screen focused one itself on open. The dialog then hides and the focus falls to <body>.
-//
 // Nothing is focused when the close is the page being left: wire:navigate (browser Back too) takes a dialog
 // off its page as it swaps the <body>, and what `pick` would find then belongs to the next page.
 

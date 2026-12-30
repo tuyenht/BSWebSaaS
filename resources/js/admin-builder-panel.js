@@ -32,14 +32,15 @@ export const take = (el, options) => {
     }
 };
 
-// a dialog whose trap has asked for the focus and lost it so ($drawn, admin-drawn-trap.js): its marked control, else
-// the first one that can take it
-export const takeBack = (el, doc = el.ownerDocument) => frameEmpty(doc)
+// a dialog whose trap asks for the focus and loses it so ($drawn, admin-drawn-trap.js): its marked control, else the
+// first one that can take it. x-trap starts by a timer of 15 ms and calls focus() by one more: the second of these
+// runs after both. A dialog closed by then has no control that takes the focus
+const takeBack = (el) => setTimeout(() => setTimeout(() => frameEmpty(el.ownerDocument)
     && [el.querySelector('[autofocus]'), ...el.querySelectorAll('a[href], button, input, select, textarea')].some((c) => {
         c?.focus();
 
-        return c && c === doc.activeElement;
-    });
+        return c && c === el.ownerDocument.activeElement;
+    }), 25), 25);
 globalThis.bsTakeBack = takeBack;
 globalThis.bsTake = take;
 

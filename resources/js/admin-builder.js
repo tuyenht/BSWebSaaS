@@ -163,6 +163,14 @@ export function idsOf(blocks) {
     return ids.map((id) => (id !== null && ids.indexOf(id) === ids.lastIndexOf(id) ? id : null));
 }
 
+// A dialog gives the focus back to the frame it was opened from, which may have been put away meanwhile
+// (hidden, it takes none): the one on screen has it then
+export function focusShown(frames, shown) {
+    frames.forEach((f) => {
+        f.focus = (options) => Object.getPrototypeOf(f).focus.call(shown() ?? f, options);
+    });
+}
+
 // An update that left the blocks as they were: the frame on screen and the one on its way, each drawn
 // from this same print, are current again. A frame drawn from another print (the old page kept on
 // screen after a failed load) is not.
@@ -769,6 +777,7 @@ export function builder(cfg) {
                 this._clip = new window.BroadcastChannel(CLIP);
                 this._clip.onmessage = () => this.clipMoved();
             }
+            focusShown([this.$refs.frame_a, this.$refs.frame_b].filter(Boolean), () => this.$refs['frame_' + this.shown]);
             this.$watch('busy', () => this.pressLater());
             this.$watch('drawer', () => this.lookOff());
             this.$watch('sel', (i) => {

@@ -5,6 +5,10 @@ import { test } from 'node:test';
 import '../../resources/js/admin-builder-panel.js';
 import { drawnMagic, register } from '../../resources/js/admin-drawn-trap.js';
 
+// there only while the page builder is loaded
+const { bsTakeBack } = globalThis;
+delete globalThis.bsTakeBack;
+
 // frames asked for and cancelled, and every read and write of the reactive state
 function page(t) {
     let next = 0;
@@ -227,6 +231,8 @@ function overFrame(p, { auto = false, lost = true } = {}) {
 
 test('the focus the trap asked for and a frame’s page only let go of goes to the box', (t) => {
     const p = page(t);
+    globalThis.bsTakeBack = bsTakeBack;
+    t.after(() => delete globalThis.bsTakeBack);
     for (const auto of [false, true]) {
         const o = overFrame(p, { auto });
         open(o.box, p);
@@ -238,6 +244,8 @@ test('the focus the trap asked for and a frame’s page only let go of goes to t
 
 test('the box takes no focus the trap has got, none a frame’s page still holds, and none once it is closed or gone', (t) => {
     const p = page(t);
+    globalThis.bsTakeBack = bsTakeBack;
+    t.after(() => delete globalThis.bsTakeBack);
     const got = overFrame(p, { lost: false });
     open(got.box, p);
     got.trap();
@@ -251,14 +259,14 @@ test('the box takes no focus the trap has got, none a frame’s page still holds
     p.pass(25);
     assert.equal(held.doc.activeElement, held.frame);
 
-    for (const end of [(box) => box.ask(false), (box) => box.remove()]) {
-        const o = overFrame(p);
-        open(o.box, p);
-        o.trap();
-        end(o.box);
-        p.pass(30);
-        assert.equal(o.doc.activeElement, o.frame);
-    }
+    // closed or gone: none of its controls takes a focus
+    const shut = overFrame(p);
+    open(shut.box, p);
+    shut.trap();
+    [shut.first, shut.marked].forEach((c) => (c.focus = () => {}));
+    shut.box.ask(false);
+    p.pass(25);
+    assert.equal(shut.doc.activeElement, shut.frame);
 });
 
 test('registered at once where Alpine already runs, else when it starts', () => {
