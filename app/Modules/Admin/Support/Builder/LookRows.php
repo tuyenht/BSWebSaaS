@@ -9,6 +9,7 @@ use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
+use App\Modules\Theme\Components\StyleProps;
 
 /**
  * The choices of a block's own schema that the page builder's panel draws on «Trình bày» (board 27),
@@ -64,10 +65,79 @@ final class LookRows
     public static function widerOnly(string $type, array $props): bool
     {
         return match ($type) {
-            // The standard player and the list that folds keep their own width.
-            'video' => ($props['player_width'] ?? null) === 'wide',
-            'faq' => ($props['style'] ?? null) === 'open',
+            'video', 'faq' => ! self::ownColumn($type, $props),
             default => ! in_array($type, self::OWN_WIDTH, true),
+        };
+    }
+
+    /**
+     * Whether a player or a list of questions keeps all it shows in a column of its own, in the middle: the
+     * standard player and the questions that fold do. A heading at the left stands at the edge of the block's
+     * width, and a long line under the player fills it.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function ownColumn(string $type, array $props): bool
+    {
+        if (($props['heading_align'] ?? null) === 'left' && SectionProps::text($props, 'heading') !== '') {
+            return false;
+        }
+
+        return match ($type) {
+            'video' => ($props['player_width'] ?? null) !== 'wide' && SectionProps::text($props, 'caption') === '',
+            'faq' => ($props['style'] ?? null) !== 'open',
+            default => false,
+        };
+    }
+
+    /**
+     * Whether a choice of the look every block shares does nothing on this block, so the panel does not offer
+     * it: the boxes of a side column fill their column and paint a ground of their own, the plain call to
+     * action has no column to widen, the image slider is edge to edge, a player and questions may keep a column
+     * of their own (ownColumn), and some kinds and layouts align all of their words themselves. One the block
+     * already holds stays offered beside the default, so it can be taken back. $value '' asks about the whole
+     * row.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function idle(string $type, string $prop, string $value, array $props): bool
+    {
+        $does = match ($prop) {
+            'scheme', 'bg_image' => ! in_array($type, ['consult', 'category_list', 'file_card'], true),
+            'width' => match ($type) {
+                'consult', 'recent_posts', 'category_list', 'file_card' => false,
+                'cta' => SectionProps::choice($props, 'variant', SectionProps::CTA_VARIANTS) !== 'default'
+                    || (SectionProps::choice($props, 'side', SectionProps::CTA_SIDES) === 'stats'
+                        && SectionProps::statEntries($props, 'side_items', SectionProps::CTA_SIDE_MAX_ITEMS) !== []),
+                'hero_slider' => $value !== 'full',
+                'faq', 'video' => $value !== 'full' || ! self::ownColumn($type, $props),
+                default => true,
+            },
+            'align' => match ($type) {
+                'page_header', 'hero_slider', 'cta', 'stats', 'partners', 'quick_links', 'team', 'video' => false,
+                'features' => ! in_array($props['variant'] ?? null, ['top-rule', 'icon-cards'], true),
+                'entry_grid' => ($props['variant'] ?? null) !== 'icon-cards',
+                default => true,
+            },
+            default => true,
+        };
+        $held = $props[$prop] ?? null;
+
+        return ! $does && ($held === null || ! in_array($value, ['', $held, StyleProps::SCHEMA[$prop]['default'] ?? null], true));
+    }
+
+    /**
+     * Whether the block's heading stands at the left while no alignment is chosen: the plain list of posts or
+     * products, drawn without tabs.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function headingLeft(string $type, array $props, bool $tabs): bool
+    {
+        return ! $tabs && match ($type) {
+            'entry_grid' => SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS) === 'list',
+            'product_grid' => SectionProps::choice($props, 'variant', SectionProps::PRODUCT_GRID_VARIANTS) === 'grid',
+            default => false,
         };
     }
 
@@ -250,6 +320,8 @@ final class LookRows
             // the second button's colour: only the card layout draws it, and only with a second button
             $idle = $prop === 'button2_tone'
                 && (($props['variant'] ?? null) !== 'card' || trim(Cast::string($props['button2_label'] ?? '')) === '');
+            // the thin lines are drawn on a plain band, never over a photo; once on, they can be turned off
+            $idle = $idle || ($prop === 'pattern' && ($props['pattern'] ?? null) !== 'on' && self::photoBehind($type, $props));
             if (is_array($spec) && (! $idle || self::unlisted($prop, $spec, $props))) {
                 $rows[] = self::row($prop, $spec, $props);
             }
