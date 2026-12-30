@@ -67,6 +67,6 @@ it('keeps the outlined «Đã hiểu» for pages that do not ask for the link', 
 
     $button = youHintClasses($html, "//span/button[@data-hint-ok='lang-src']");
 
-    expect($button)->toContain('border', 'border-secondary-text', 'text-secondary-text', 'hover:bg-secondary')
+    expect($button)->toContain('border', 'border-secondary-text', 'bg-surface', 'text-secondary-text', 'hover:bg-secondary')
         ->and($button)->not->toContain('@max-[37.5rem]:underline');
 });
