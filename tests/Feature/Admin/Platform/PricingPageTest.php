@@ -164,7 +164,8 @@ it('lets support read the board and refuses every write, changing nothing', func
 
     foreach ([
         ['toggleFeatSold', [$c['feature']]], ['newPack', []], ['toggleComponent', [$c['feature']]], ['togglePackFlag', ['sold']],
-        ['toggleAddon', [$c['pack'], 'sold']], ['approveCell', []], ['save', []], ['cancelSchedule', [$c['plan'], 39000, '2026-01-01 00:00:00+00']],
+        ['toggleAddon', [$c['pack'], 'sold']], ['approveCell', []], ['save', []],
+        ['translateCell', []], ['translateMissing', []], ['translateNext', []], ['cancelSchedule', [$c['plan'], 39000, '2026-01-01 00:00:00+00']],
         ['openPlanPrice', [$c['plan']]], ['openAddon', [$c['pack']]], ['saveDialog', []],
     ] as [$method, $args]) {
         Livewire::actingAs($support)->test(Index::class)->call($method, ...$args)->assertForbidden();

@@ -90,6 +90,8 @@
         @endif
         @if ($look['image'])
             <p class="block-look__hint">{{ __('entries.look_image_on_note') }}</p>
+        @elseif (\App\Modules\Admin\Support\Builder\LookRows::photoBehind($block['type'], $props))
+            <p class="block-look__hint">{{ __('entries.look_photo_on_note') }}</p>
         @endif
         <p class="block-look__hint">{{ __('entries.look_scheme_note') }}</p>
     </fieldset>
@@ -144,6 +146,10 @@
                         <button type="button" wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $value }}')" aria-pressed="{{ ($props[$prop] ?? $values[$prop === 'width' ? 1 : 0]) === $value ? 'true' : 'false' }}">{{ __('entries.look_'.$prop.'_'.$value) }}</button>
                     @endforeach
                 </div>
+                @if ($inPanel && $prop === 'width' && \App\Modules\Admin\Support\Builder\LookRows::widerOnly($block['type'], $props))
+                    {{-- the desktop preview is narrower than a wide page, where the widths differ --}}
+                    <p class="block-look__hint" x-show="device === 'desktop'">{{ __('entries.look_width_note') }}</p>
+                @endif
             </div>
         @endforeach
         @foreach ($kindRows as $row)

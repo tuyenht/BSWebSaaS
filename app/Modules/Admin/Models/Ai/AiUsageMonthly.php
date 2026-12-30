@@ -11,10 +11,11 @@ use Illuminate\Support\Carbon;
  * A subscription's AI month: cost, attempts, and per book what was used and what is held — pooled for
  * every website of the customer (owner 06/12/2026). Platform table (D6, keyed by tenant_id): the app
  * only reads it; every write goes through the ai_usage_* functions (Admin\Support\Ai\AiUsageLedger).
- * A website screen reading it must name its own tenant.
+ * A website screen reading it must name its own tenant. The platform's own calls have one row per month
+ * with no tenant: cost and calls only, never units (ai_usage_settle_platform()).
  *
  * @property int $id
- * @property int $tenant_id
+ * @property int|null $tenant_id null: the platform's own month
  * @property Carbon $period
  * @property int $cost_micro_usd
  * @property int $calls

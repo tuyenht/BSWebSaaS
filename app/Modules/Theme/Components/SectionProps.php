@@ -288,18 +288,19 @@ final class SectionProps
      * A unit that starts with a letter (m², tấn) gets a no-break space before it, in place of any space
      * typed before it; `+`, `%` and other signs stay against the number. `length` is how wide the number and its unit print, in digits
      * (a unit character counts 0.6, 5 at the least): the view shrinks a long number to fit its cell.
+     * `at` is the item's place in the list, for the page builder.
      * This year is read (a settings query on a first use) only when an item is a year kind, so a block
      * of plain numbers costs nothing extra. An item with an unknown kind is a number; a year outside
      * 1900…this year, or an item with neither a number nor a label, is left out.
      *
      * @param  array<array-key, mixed>  $props
-     * @return list<array{value: int|null, number: string, suffix: string, label: string, count: bool, length: int}>
+     * @return list<array{value: int|null, number: string, suffix: string, label: string, count: bool, length: int, at: int}>
      */
     public static function statEntries(array $props, string $key, int $max): array
     {
         $stats = [];
         $year = null;
-        foreach (self::items($props, $key, $max) as $item) {
+        foreach (self::items($props, $key, $max) as $at => $item) {
             $kind = self::choice($item, 'kind', self::STAT_KINDS);
             $value = self::statNumber($item['value'] ?? null);
             $label = self::text($item, 'label');
@@ -311,7 +312,7 @@ final class SectionProps
                 }
                 $number = (string) ($kind === 'years' ? $year - $value : $value);
                 $suffix = $kind === 'years' ? self::YEARS_SUFFIX : '';
-                $stats[] = ['value' => $value, 'number' => $number, 'suffix' => $suffix, 'label' => $label, 'count' => false, 'length' => self::statLength($number, $suffix)];
+                $stats[] = ['value' => $value, 'number' => $number, 'suffix' => $suffix, 'label' => $label, 'count' => false, 'length' => self::statLength($number, $suffix), 'at' => $at];
 
                 continue;
             }
@@ -330,6 +331,7 @@ final class SectionProps
                 'label' => $label,
                 'count' => $value !== null,
                 'length' => self::statLength($number, $suffix),
+                'at' => $at,
             ];
         }
 

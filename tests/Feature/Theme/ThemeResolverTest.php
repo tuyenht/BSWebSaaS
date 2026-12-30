@@ -583,3 +583,20 @@ it('reads the main button text at 4.5:1 on its fill in every colour set, whateve
         }
     });
 })->with(['#2050a0', '#facc15', '#16a34a', '#e11d48', '#7dd3fc', '#f59e0b']);
+
+it('gives the variables of another brand colour without storing it, and leaves its own as they were', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['primary' => '#d1242a', 'ink' => '#0f172a']]);
+        $theme = app(ThemeResolver::class);
+        $own = $theme->cssVariables();
+
+        $other = $theme->cssVariablesFor('#f59e0b');
+
+        expect($other['primary'])->toBe('#f59e0b')
+            ->and($other['ink'])->toBe('#0f172a')
+            ->and($other['brand-500'])->not->toBe($own['brand-500'])
+            ->and($theme->cssVariablesFor('#d1242a'))->toBe($own)
+            ->and($theme->cssVariables())->toBe($own)
+            ->and($theme->tokens()['primary'])->toBe('#d1242a');
+    });
+});
