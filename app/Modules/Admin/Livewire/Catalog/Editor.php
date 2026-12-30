@@ -6,6 +6,7 @@ use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
+use App\Modules\Admin\Support\Ai\AiWordsShort;
 use App\Modules\Admin\Support\Catalog\LangDraftChanged;
 use App\Modules\Admin\Support\Catalog\ProductAiItem;
 use App\Modules\Admin\Support\Catalog\ProductLangStates;
@@ -16,6 +17,7 @@ use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\PlanOffer;
 use App\Modules\Admin\Support\SeoFields;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Catalog\Actions\ChangeProductExpiry;
 use App\Modules\Catalog\Actions\ChangeProductSlug;
 use App\Modules\Catalog\Actions\ChangeProductStatus;
@@ -3531,6 +3533,14 @@ final class Editor extends Component
     private function aiLockable(): bool
     {
         return true;
+    }
+
+    /** Board 09's own sentence for who may not buy; it names a higher plan, so only while the platform invites to one. */
+    private function aiOutWords(bool $may): string
+    {
+        return $may || ! app(UpgradeInvitation::class)->isOn()
+            ? AiWordsShort::out($may)
+            : Cast::string(__('catalog.ai.out_ask', ['ask' => Cast::string(__('admin.pu.ask_billing'))]));
     }
 
     /** A product is always saved as its draft: visitors see it once the member presses «Đăng». */

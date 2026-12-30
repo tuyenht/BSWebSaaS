@@ -166,7 +166,7 @@ final readonly class AiTranslationRun
         $total = $source['words'] * count($empty);
         $state = $this->quota->state();
         if ($total > $state['left']) {
-            return self::refusePlan(AiWordsShort::tooFew($total, $state));
+            return self::refusePlan(AiWordsShort::tooFew($total, $state, $item->words('short')));
         }
 
         return ['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => $empty, 'words' => $source['words'], 'parts' => AiGateway::parts(AiTask::Translate),

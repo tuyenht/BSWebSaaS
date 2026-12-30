@@ -183,7 +183,8 @@ it('names who can upgrade in every sentence that says so to whoever reads it', f
     foreach (['entries.err_cap_full', 'catalog.err_cap_full', 'entries.write_ai.err_room', 'entries.ai_check.err_room', 'entries.list.held_why_plan',
         'sections.legal_documents.entries.list.held_why_plan', 'notifications.workflow.scheduled.failed_plan',
         'notifications.workflow.scheduled.failed_plan_draft', 'notifications.workflow.scheduled.failed_plan_review',
-        'rbac.invitation.error_user_limit', 'admin.int.tools_locked', 'rbac.role_change.custom_roles_disabled'] as $key) {
+        'rbac.invitation.error_user_limit', 'admin.int.tools_locked', 'rbac.role_change.custom_roles_disabled',
+        'admin.plan_lock.ask', 'errors.paused.plan_ask_billing', 'catalog.ro_ask', 'catalog.ai.lock_toast_ask', 'catalog.ai.short_ask'] as $key) {
         expect(__($key, [], $locale))->toContain($who);
     }
 })->with([

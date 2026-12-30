@@ -2,7 +2,8 @@
     A paused free-trial website that stayed paused for this member (design board 02 «Tổng quan», the
     .tq-pz card): the icon, what holds it, what to do next, then the actions. One main button at most
     («Xem gói nâng cấp», or «Thử lại», which loads the page asked for again); the support desk is the quiet
-    one beside it. Below 440px of the card the buttons take its full width. Every sentence comes from
+    one beside it. Who may not take a plan reads whom to ask on a line of its own in the button's place.
+    Below 440px of the card the buttons take its full width. Every sentence comes from
     AdminErrorPages::sitePaused().
 --}}
 @php
@@ -19,10 +20,12 @@
             <h1 id="te-pz-t" class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-bold leading-[1.4] text-text-strong [overflow-wrap:anywhere]">{{ $page['title'] }}</h1>
             <p role="note" class="m-0 text-body leading-[1.6] text-text [overflow-wrap:anywhere]">{{ $page['line'] }}</p>
             <p class="m-0 text-body leading-[1.6] text-text [overflow-wrap:anywhere]">{{ $card['next'] }}</p>
-            @if ($primary !== null || $card['upgrade'] !== null || $card['call'] !== null)
+            @if ($primary !== null || $card['upgrade'] !== null || $card['ask'] !== null || $card['call'] !== null)
                 <div class="flex w-full flex-wrap gap-2 @max-[27.4375rem]:[&>*]:w-full">
                     @if ($card['upgrade'] !== null)
                         <x-bs-admin::plan-lock size="md" tone="primary" icon="ri-price-tag-3" :href="$card['upgrade']" :offer="true" />
+                    @elseif ($card['ask'] !== null)
+                        <p data-plan-lock-ask class="m-0 basis-full text-small leading-normal text-text-muted [overflow-wrap:anywhere]">{{ $card['ask'] }}</p>
                     @endif
                     @if ($primary !== null)
                         <x-bs-admin::button data-te-action="{{ $primary['action'] }}">
