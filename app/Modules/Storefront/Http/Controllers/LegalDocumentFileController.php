@@ -13,6 +13,7 @@ use App\Modules\Media\Support\SavedFileName;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Legal\LegalDocumentFileKind;
 use App\Modules\Storefront\Legal\LegalDocumentPost;
+use App\Modules\Storefront\Library\LibraryPages;
 use App\Modules\Storefront\Support\VisitorLimit;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -22,18 +23,19 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * One file of an official document, at an address of the website itself: `/_file/{file}/{document's path}`
+ * One file of an official document or of a document of the library, at an address of the website itself: `/_file/{file}/{document's path}`
  * (PathBuilder::documentFileUrl), prefixed with the language like the document's page. Answers a redirect to
  * a freshly signed link of the storage, which no cache keeps.
  *
  * Asked anew each time: the document's page must open for a visitor now, decided by what decides the page
- * itself (RouteResolver, LegalDocumentPost::factsOf), and the file must be one of its files and not in the
- * Trash (LegalDocumentFiles::of). So this address stops answering when the document or the file is withdrawn:
+ * itself (RouteResolver, then LegalDocumentPost::factsOf or LibraryPages::holdsEntry), and the file must be one
+ * the page shows (all of an official document's, the one of a library's) and not in the Trash (LegalDocumentFiles::of). So this address stops answering when the document or the file is withdrawn:
  * anything else is handed to the storefront, which answers as it does for every address with no page.
  *
  * A file opens in the browser only when its stored bytes are a PDF or a picture (LegalDocumentFileKind), and
  * then under that exact type; everything else, and `?as=download`, is saved as `application/octet-stream`.
- * The page's own frame (`?as=frame`) shows nothing rather than start a download nobody asked for. The file is
+ * The page's own frame (`?as=frame`) shows nothing rather than start a download nobody asked for, or draw the
+ * website's page for a missing address inside the document's. The file is
  * read from the storage's host, another origin than the website; a disk that signs no such link (a developer's
  * machine) streams it from here.
  */
@@ -81,14 +83,14 @@ final readonly class LegalDocumentFileController
         }
 
         $file = $this->file(Cast::string($request->route('file')), Cast::string($request->route('path')), $locale);
+        $mode = $request->query(self::MODE);
         if ($file === null) {
-            return $this->missing($request);
+            return $mode === self::FRAME ? $this->nothing() : $this->missing($request);
         }
 
-        $mode = $request->query(self::MODE);
-        $type = $mode === self::DOWNLOAD ? null : app(LegalDocumentFileKind::class)->of($file['key'], $file['size']);
+        $type = $mode === self::DOWNLOAD ? null : app(LegalDocumentFileKind::class)->of($file['key'], $file['size'], $file['hash']);
         if ($type === null && $mode === self::FRAME) {
-            return response()->noContent()->withHeaders(self::HEADERS);
+            return $this->nothing();
         }
 
         return $this->answer($file, $type);
@@ -97,16 +99,20 @@ final readonly class LegalDocumentFileController
     /**
      * The file $ulid of the document whose page a visitor may open at $path in $locale, or null.
      *
-     * @return array{name: string, mime: string, size: int, key: string, ...}|null
+     * @return array{name: string, mime: string, size: int, key: string, hash: string, ...}|null
      */
     private function file(string $ulid, string $path, string $locale): ?array
     {
         $page = app(RouteResolver::class)->resolve($locale, '/'.strtolower($path));
-        if (! $page instanceof ResolvedContent || $page->entry->type !== 'post'
-            || app(LegalDocumentPost::class)->factsOf($page->entry, $page->entry->primaryCategory()) === null) {
+        if (! $page instanceof ResolvedContent || $page->entry->type !== 'post') {
             return null;
         }
-        foreach (app(LegalDocumentFiles::class)->of([$page->entry->id])[$page->entry->id] ?? [] as $file) {
+        $library = app(LibraryPages::class)->holdsEntry($page->entry);
+        if (! $library && app(LegalDocumentPost::class)->factsOf($page->entry, $page->entry->primaryCategory()) === null) {
+            return null;
+        }
+        $files = app(LegalDocumentFiles::class)->of([$page->entry->id])[$page->entry->id] ?? [];
+        foreach ($library ? array_slice($files, 0, 1) : $files as $file) {
             if ($file['ulid'] === strtoupper($ulid)) {
                 return $file;
             }
@@ -141,6 +147,12 @@ final readonly class LegalDocumentFileController
         }
 
         return $disk->response($file['key'], $file['name'], self::HEADERS + ['Content-Type' => $type, 'Content-Disposition' => $disposition]);
+    }
+
+    /** What a frame is given when there is nothing to show in it. */
+    private function nothing(): Response
+    {
+        return response()->noContent()->withHeaders(self::HEADERS);
     }
 
     /** What the storefront answers for an address with no page. */

@@ -155,9 +155,10 @@ final readonly class LegalDocumentFiles
     /**
      * The files of each of these posts, the main one first, in one query whatever their number. A post
      * without files has no key. The ids are the caller's own (a page of documents); no file carries one.
+     * `hash`: the fingerprint of the file's content; `attached`: when it was put on the post (Unix time).
      *
      * @param  list<int>  $entryIds
-     * @return array<int, list<array{ulid: string, name: string, mime: string, size: int, key: string, width: int|null, height: int|null, alt: array<string, string>}>>
+     * @return array<int, list<array{ulid: string, name: string, mime: string, size: int, key: string, hash: string, attached: int, width: int|null, height: int|null, alt: array<string, string>}>>
      */
     public function of(array $entryIds): array
     {
@@ -174,7 +175,7 @@ final readonly class LegalDocumentFiles
             ->orderBy('mediables.mediable_id')
             ->orderBy('mediables.sort_order')
             ->orderBy('mediables.id')
-            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'media.width', 'media.height', 'media.alt', 'mediables.mediable_id']);
+            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'media.hash', 'media.width', 'media.height', 'media.alt', 'mediables.mediable_id', DB::raw('extract(epoch from mediables.created_at)::bigint as attached')]);
 
         $files = [];
         foreach ($rows as $media) {
@@ -184,6 +185,8 @@ final readonly class LegalDocumentFiles
                 'mime' => $media->mime,
                 'size' => $media->size,
                 'key' => $media->storage_key,
+                'hash' => $media->hash,
+                'attached' => Cast::int($media->getAttribute('attached') ?? 0),
                 'width' => $media->width,
                 'height' => $media->height,
                 'alt' => array_filter($media->alt ?? [], is_string(...)),
