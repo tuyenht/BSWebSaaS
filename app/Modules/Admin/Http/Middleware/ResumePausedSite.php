@@ -84,7 +84,7 @@ final readonly class ResumePausedSite
             throw new SiteNotActive('paused');
         }
 
-        // platform staff without a role here pass too: their list is empty
+        // platform staff without a role here pass too: their list holds only websites they are a member of
         if ($request->routeIs('admin.websites.mine')) {
             return $next($request);
         }
