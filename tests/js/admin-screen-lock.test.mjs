@@ -1,7 +1,8 @@
 // The browser's half of «Khóa màn hình» (resources/js/admin-screen-lock.js) without a browser: the cover comes before
 // the request, a lost request is sent again, every way the lock is learnt covers the tab, and only the right unlock
-// opens it. `node --test tests/js/admin-screen-lock.test.mjs`.
+// opens it. A tab already covered is left alone by answers that come behind the cover. `node --test tests/js/admin-screen-lock.test.mjs`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
@@ -28,7 +29,21 @@ const handlers = {};
 window.Alpine = { data() {} };
 window.Livewire = { hook() {}, interceptRequest: (fn) => (handlers.requests ??= []).push(fn) };
 
-const { HEADER, MARK, lock, refused, screenLock } = await import('../../resources/js/admin-screen-lock.js');
+// jsdom loads no page: where the script goes is noted. Its location cannot be replaced, so the script reads this one.
+const moves = [];
+const place = { pathname: '/admin/content', search: '', href: window.location.href, assign: (url) => moves.push(url), reload: () => moves.push('reload') };
+globalThis.window = new Proxy({}, {
+    get(_, name) {
+        const value = name === 'location' ? place : window[name];
+
+        return typeof value === 'function' && /^[a-z]/.test(String(name)) ? value.bind(window) : value;
+    },
+    set: (_, name, value) => Reflect.set(window, name, value),
+});
+window.XMLHttpRequest.prototype.send = () => {}; // no network
+const timers = [window.setTimeout, window.clearTimeout];
+const { HEADER, MARK, RETRY_MS, lock, refused, screenLock } = await import('../../resources/js/admin-screen-lock.js');
+const { sessionGuard } = await import('../../resources/js/admin-session.js');
 document.dispatchEvent(new window.Event('livewire:init'));
 
 const dialog = document.querySelector('dialog');
@@ -67,6 +82,7 @@ beforeEach(() => {
     sent.length = 0;
     answer = () => new Response(null, { status: 204 });
     window.localStorage.clear();
+    moves.length = 0;
 });
 afterEach(async () => {
     await settle();
@@ -92,7 +108,7 @@ test('covers first, then tells the server, and gives the focus and the text back
     assert.equal(covered(), true);
     assert.equal(dialog.open, true);
     assert.equal(document.activeElement, $('pw'));
-    assert.deepEqual(mark(), { key: 'k1', locked: true });
+    assert.deepEqual(mark(), { key: 'k1', locked: true, opened: 0 });
     await settle();
     assert.deepEqual(sent, [{ url: '/lock', body: {}, covered: true }]);
 
@@ -106,7 +122,7 @@ test('covers first, then tells the server, and gives the focus and the text back
     assert.equal(window.scrollY, 200);
     assert.equal($('text').value, 'typed');
     assert.equal(box.value, '');
-    assert.deepEqual(mark(), { key: 'k1', locked: false });
+    assert.deepEqual(mark(), { key: 'k1', locked: false, opened: 1 });
 });
 
 test('keeps the cover when the lock request is lost, and sends it again when the connection returns', async () => {
@@ -215,7 +231,7 @@ test('a page drawn before the server knew is covered and the lock sent; one of a
     window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', locked: true }));
     open({ key: 'k2' });
     assert.equal(covered(), false);
-    assert.deepEqual(mark(), { key: 'k2', locked: false });
+    assert.deepEqual(mark(), { key: 'k2', locked: false, opened: 0 });
 });
 
 test('the box of the page that comes under the cover takes it over', () => {
@@ -312,4 +328,177 @@ test('signing out asks first only when this device keeps text, and leaves the lo
     assert.equal(out, 1);
     assert.equal(mark().locked, true);
     assert.equal(covered(), true);
+});
+
+// ── a page left while covered ──
+
+test('a page left while covered and brought back after the unlock is open and usable, and «Mở khóa» never stays busy', async () => {
+    dialog.setAttribute('open', '');
+    document.documentElement.setAttribute('data-bs-covered', '');
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', locked: false, opened: 1 }));
+    open();
+    assert.equal(dialog.hasAttribute('open'), false);
+    assert.equal(covered(), false);
+    box.value = 'right';
+    await box.unlock();
+    assert.equal(box.state, '');
+    assert.equal(sent.length, 0);
+});
+
+test('a page brought back while still covered opens its box again as a modal one', () => {
+    const modal = [];
+    dialog.showModal = () => { modal.push(dialog.open); dialog.setAttribute('open', ''); };
+    try {
+        open();
+        fromOtherTab({ key: 'k1', locked: true });
+        box.destroy();
+        open(); // its box is drawn open
+        assert.deepEqual(modal, [false, false]);
+        assert.equal(covered(), true);
+        fromOtherTab({ key: 'k1', locked: false });
+    } finally {
+        delete dialog.showModal;
+    }
+});
+
+// ── answers behind the cover ──
+
+test('an answer 423 in a covered tab moves no focus and writes nothing', async () => {
+    open();
+    lock();
+    await settle();
+    $('out').focus();
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', locked: false, opened: 1 })); // the other tab's unlock, its event on the way
+    answer = () => locked423();
+    await window.fetch('/admin/poll');
+    assert.equal(document.activeElement, $('out'));
+    assert.equal(mark().locked, false);
+    window.dispatchEvent(new window.StorageEvent('storage', { key: MARK }));
+    assert.equal(covered(), false);
+});
+
+test('a late 423 to a request sent before another tab unlocked covers nothing; a later one covers', async () => {
+    open(); // this tab never knew of the lock
+    let late;
+    answer = () => new Promise((done) => (late = () => done(locked423())));
+    const old = window.fetch('/admin/slow');
+    fromOtherTab({ key: 'k1', locked: false, opened: 1 });
+    late();
+    window.bsSessionTouch(await old); // handed on by the script that asked
+    assert.equal(covered(), false);
+    assert.equal(mark().locked, false);
+    answer = () => locked423();
+    await window.fetch('/admin/x');
+    assert.equal(covered(), true);
+    assert.deepEqual(mark(), { key: 'k1', locked: true, opened: 1 });
+});
+
+test('the same for an upload, which is no fetch', () => {
+    open();
+    const xhr = new window.XMLHttpRequest();
+    xhr.send();
+    Object.defineProperty(xhr, 'status', { value: 423 });
+    xhr.getResponseHeader = (name) => (name === HEADER ? '1' : null);
+    fromOtherTab({ key: 'k1', locked: false, opened: 1 });
+    window.bsSessionTouch(xhr);
+    assert.equal(covered(), false);
+});
+
+test('a lock request the server did not take is sent again after a while, and no more once unlocked', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    window.setTimeout = globalThis.setTimeout;
+    window.clearTimeout = globalThis.clearTimeout;
+    try {
+        open();
+        answer = () => new Response('', { status: 500 });
+        lock();
+        await settle();
+        assert.equal(sent.length, 1);
+        t.mock.timers.tick(RETRY_MS - 1);
+        await settle();
+        assert.equal(sent.length, 1);
+        t.mock.timers.tick(1);
+        await settle();
+        assert.equal(sent.length, 2);
+        fromOtherTab({ key: 'k1', locked: false, opened: 1 });
+        t.mock.timers.tick(RETRY_MS * 2);
+        await settle();
+        assert.equal(sent.length, 2);
+    } finally {
+        window.setTimeout = timers[0];
+        window.clearTimeout = timers[1];
+    }
+});
+
+// ── the session's clock, and pages that must be loaded again ──
+
+test('a refusal of a locked session does not count as activity', () => {
+    let seen = 0;
+    const count = () => (seen += 1);
+    document.addEventListener('bs-session-activity', count);
+    const guard = sessionGuard({ ping: '/ping', lifetime: 600, words: {} });
+    guard.init();
+    seen = 0;
+    window.bsSessionTouch({ status: 423 });
+    assert.equal(seen, 0);
+    window.bsSessionTouch({ status: 200 });
+    assert.equal(seen, 1);
+    guard.destroy();
+    document.removeEventListener('bs-session-activity', count);
+});
+
+test('an unlock of a session that ended goes to the notice of it, another refusal loads the page again', async () => {
+    open();
+    lock();
+    await settle();
+    for (const [status, way] of [[401, 'assign'], [419, 'assign'], [403, 'reload'], [423, 'reload']]) {
+        moves.length = 0;
+        answer = () => new Response('', { status });
+        Object.assign(box, { state: '', value: 'right' });
+        await box.unlock();
+        assert.deepEqual(moves, [way === 'assign' ? '/admin/session-expired?to=%2Fadmin%2Fcontent' : 'reload'], String(status));
+        assert.equal(covered(), true);
+    }
+    for (const status of [408, 429, 503]) {
+        moves.length = 0;
+        answer = () => new Response('', { status });
+        Object.assign(box, { state: '', value: 'right' });
+        await box.unlock();
+        assert.deepEqual([moves.length, box.state], [0, 'offline'], String(status));
+    }
+});
+
+test('a lock page shown by wire:navigate asks the server for the page itself', () => {
+    open({ page: true });
+    assert.deepEqual(moves, ['reload']);
+    assert.equal(covered(), true);
+    assert.equal(sent.length, 0);
+    document.documentElement.removeAttribute('data-bs-covered'); // the browser has gone
+});
+
+test('a page without the box is loaded again while the tab is covered, and left alone otherwise', () => {
+    document.dispatchEvent(new window.Event('livewire:navigated'));
+    assert.deepEqual(moves, []);
+    open();
+    fromOtherTab({ key: 'k1', locked: true });
+    box.destroy();
+    document.dispatchEvent(new window.Event('livewire:navigated'));
+    assert.deepEqual(moves, ['reload']);
+    open();
+});
+
+test('a restored page of another session is hidden and loaded again', () => {
+    open();
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k2', locked: false }));
+    restored();
+    assert.deepEqual(moves, ['reload']);
+    assert.equal(document.documentElement.hasAttribute('data-bs-covered'), true);
+    document.documentElement.removeAttribute('data-bs-covered'); // the browser has gone
+});
+
+test('the style hides everything but the box while covered, and keeps it off the paper', () => {
+    const css = readFileSync(new URL('../../resources/css/admin-screen-lock.css', import.meta.url), 'utf8');
+    assert.match(css, /html\[data-bs-covered\] \{[^}]*& body > :not\(\[data-lock-cover\]\) \{\s*visibility: hidden !important;/);
+    assert.match(css, /@media print \{\s*html\[data-bs-covered\] body > :not\(\[data-lock-cover\]\) \{\s*display: none !important;/);
+    assert.match(readFileSync(new URL('../../resources/css/app.css', import.meta.url), 'utf8'), /@import '\.\/admin-screen-lock\.css'/);
 });

@@ -1,13 +1,16 @@
 // «Khóa màn hình» (board 01): the browser's half of a locked session. The server is the lock (ScreenLock,
-// RequireUnlockedScreen); this covers every open tab of the same admin and asks for the unlock.
+// RequireUnlockedScreen); this covers the open tabs of the same admin and asks for the unlock. A tab that shows a
+// page without the admin's frame (a preview) has no box: it stays as it is, and is refused when it is loaded again.
 //
 //  - lock() covers this tab first, then tells the server; a request that fails is sent again (when the
 //    connection returns, and every RETRY_MS) while the cover stays. window.bsLockScreen is the menu's call.
-//  - The lock is kept in localStorage as { key, locked }: `key` names the session it is about. Other tabs, a page
+//  - The lock is kept in localStorage as { key, locked, opened }: `key` names the session it is about, `opened`
+//    counts the unlocks of this browser. Other tabs, a page
 //    restored by Back and a page loaded before the server knew are covered by it. A tab opens again only for the
 //    key it was covered for, so a later sign-in on this device never uncovers the page of an earlier one; signing out
 //    leaves the lock kept for the same reason, and a page of another session replaces it.
-//  - Any answer 423 with the header X-Bs-Screen-Locked covers the tab.
+//  - An answer 423 with the header X-Bs-Screen-Locked covers the tab, unless a tab unlocked since the request was
+//    sent: it then tells of a lock that is over.
 //  - The cover is a native modal dialog, over whatever else is open, and the rest of the page is hidden and out of
 //    reach (admin-screen-lock.css). Keys and focus events never get past the window while it is up, so no dialog's own
 //    trap, shortcut or «close on Esc» behind it acts. What is typed and open stays as it is.
@@ -29,7 +32,8 @@ let covered = false;
 let coveredFor = null; // the key it was covered for
 let back = null; // where the focus was
 let scrolled = [0, 0]; // and the page
-let unlocks = 0; // an answer to a request sent before the last unlock covers nothing
+let unlocks = 0; // this tab's own, for a browser that keeps nothing
+const sentAt = new WeakMap(); // which unlock an answer's request came after
 let pending = false; // the server has not taken the lock yet
 let sending = null;
 let retry = null;
@@ -43,18 +47,23 @@ function readMark() {
     try {
         const mark = JSON.parse(window.localStorage.getItem(MARK));
 
-        return typeof mark?.key === 'string' ? { key: mark.key, locked: mark.locked === true } : null;
+        return typeof mark?.key === 'string' ? { key: mark.key, locked: mark.locked === true, opened: Number(mark.opened) || 0 } : null;
     } catch {
         return null;
     }
 }
 
-function writeMark(key, locked) {
+function writeMark(key, locked, unlocked = 0) {
     try {
-        window.localStorage.setItem(MARK, JSON.stringify({ key, locked }));
+        window.localStorage.setItem(MARK, JSON.stringify({ key, locked, opened: (readMark()?.opened ?? 0) + unlocked }));
     } catch {
         // storage blocked: the other tabs are covered by their next answer from the server
     }
+}
+
+// Changes with every unlock, here or in another tab. A count, so no clock is asked.
+function lastUnlock() {
+    return `${unlocks}:${readMark()?.opened ?? 0}`;
 }
 
 function cover(key) {
@@ -149,7 +158,7 @@ function send(url) {
         });
 }
 
-/** Covers every tab of this admin and locks the session on the server. */
+/** Covers the tabs of this admin and locks the session on the server. */
 export function lock() {
     if (box) {
         cover(box.key);
@@ -159,12 +168,13 @@ export function lock() {
 }
 
 /** Covers the tab when `answer` (a Response, or an XMLHttpRequest) says that the session is locked. */
-export function refused(answer, sentAfter = unlocks) {
+export function refused(answer) {
     const header = answer?.status === 423 ? (answer.headers?.get?.(HEADER) ?? answer.getResponseHeader?.(HEADER)) : null;
     if (header !== '1') {
         return false;
     }
-    if (box && sentAfter === unlocks) {
+    // polls and saves go on behind the cover: their answers move no focus and write nothing
+    if (box && !covered && (sentAt.get(answer) ?? lastUnlock()) === lastUnlock()) {
         cover(box.key);
         writeMark(coveredFor, true);
     }
@@ -213,6 +223,8 @@ export function screenLock({ page, key, lock: lockUrl, unlock: unlockUrl, passwo
         init() {
             box = this;
             boxes += 1;
+            // a page left while covered comes back as it was drawn then, open but not modal
+            this.$root.removeAttribute('open');
             this.listen();
             if (page && boxes > 1) {
                 // shown by wire:navigate, perhaps from an answer fetched earlier: ask the server for the page itself
@@ -231,6 +243,9 @@ export function screenLock({ page, key, lock: lockUrl, unlock: unlockUrl, passwo
             }
             if (page || (mark && mark.key !== key && !covered)) {
                 writeMark(key, page);
+            }
+            if (!covered) {
+                document.documentElement.removeAttribute(COVERED);
             }
         },
 
@@ -346,6 +361,8 @@ export function screenLock({ page, key, lock: lockUrl, unlock: unlockUrl, passwo
             this.state = 'busy';
             await sending; // a lock on its way must not arrive after the unlock
             if (!covered) {
+                this.state = '';
+
                 return;
             }
             pending = false;
@@ -366,7 +383,7 @@ export function screenLock({ page, key, lock: lockUrl, unlock: unlockUrl, passwo
         answered(status, body) {
             if (status === 200 && body?.result === 'confirmed') {
                 window.bsSessionTouch?.({ status });
-                writeMark(coveredFor, false);
+                writeMark(coveredFor, false, 1);
                 uncover();
             } else if (status === 401 || status === 419) {
                 window.location.assign(expiredUrl(document.querySelector('meta[name="bs-session-expired"]')?.content ?? ''));
@@ -470,13 +487,21 @@ document.addEventListener('livewire:navigated', () => {
 
 const fetched = window.fetch;
 window.fetch = async function (...request) {
-    const sentAfter = unlocks;
+    const sent = lastUnlock();
     const answer = await fetched.apply(this, request);
-    refused(answer, sentAfter);
+    sentAt.set(answer, sent);
+    refused(answer);
 
     return answer;
 };
-window.bsScreenRefused = refused; // for requests that are not a fetch (bsSessionTouch)
+// an upload is no fetch: its answer comes through bsSessionTouch
+const upload = window.XMLHttpRequest.prototype.send;
+window.XMLHttpRequest.prototype.send = function (...body) {
+    sentAt.set(this, lastUnlock());
+
+    return upload.apply(this, body);
+};
+window.bsScreenRefused = refused;
 window.bsLockScreen = lock;
 
 document.addEventListener('alpine:init', () => window.Alpine.data('bsScreenLock', screenLock));

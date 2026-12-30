@@ -1,7 +1,9 @@
 <?php
 
+use App\Modules\Admin\Http\Middleware\KeepFlashOnNavWarm;
 use App\Modules\Admin\Http\Middleware\RequireUnlockedScreen;
 use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
+use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Support\ScreenLock;
 use App\Modules\Admin\Support\SettingsRepository;
@@ -14,8 +16,10 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\SignedInSession;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
+use App\Modules\Tenancy\Support\AdminVisits;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -53,11 +57,11 @@ function slockMember(bool $password = true, ?string $secret = null, int $site = 
 {
     $user = blockLibraryUser($site, 'owner');
     $user->forceFill(['name' => 'Nguyễn Khóa', 'password' => Hash::make(SLOCK_PASSWORD)])->save();
-    if (! $password) {
-        DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->update(['password' => '']);
-    }
     if ($secret !== null) {
         app(TwoFactorService::class)->enable($user, $secret, totpCode($secret, -1));
+    }
+    if (! $password) {
+        DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->update(['password' => '']);
     }
     RateLimiter::clear('confirm-identity:'.$user->id);
 
@@ -158,9 +162,8 @@ it('keeps an exact list of what a website’s admin answers a locked session out
 
     // a route added outside the gate is added here on purpose
     expect($outside->map(fn (Route $route): string => (string) $route->getName())->sort()->values()->all())->toBe([
-        'admin.email.not-me', 'admin.locale', 'admin.login', 'admin.logout', 'admin.oauth.finish', 'admin.otp.challenge',
-        'admin.password.request', 'admin.password.reset', 'admin.session.expired', 'admin.session.state', 'admin.signup.enter',
-        'admin.support.enter', 'admin.two-factor.challenge', 'admin.verification.verify',
+        'admin.email.not-me', 'admin.locale', 'admin.logout', 'admin.oauth.finish', 'admin.password.reset', 'admin.session.expired',
+        'admin.session.state', 'admin.signup.enter', 'admin.support.enter', 'admin.verification.verify',
     ]);
 });
 
@@ -202,8 +205,11 @@ it('refuses the updates of a locked session, also mixed with a recovery page, an
 it('refuses what acts with the sign-in outside the group, and leaves the way out open', function (): void {
     $member = slockMember();
     slockLock($this, $member);
-    foreach (['oauth/google/start?purpose=connect', 'oauth/return', 'invitations/'.str_repeat('a', 64), 'no-such-screen'] as $path) {
-        $this->actingAs($member)->get('http://a.test/admin/'.$path)->assertStatus(423)->assertSee('data-lock-cover', false);
+    foreach (['oauth/google/start?purpose=connect', 'oauth/return', 'invitations/'.str_repeat('a', 64), 'no-such-screen',
+        'login', 'forgot-password', 'two-factor/challenge', 'otp/challenge'] as $path) {
+        // the box and its way on, never a form whose press would be refused without a word
+        $this->actingAs($member)->get('http://a.test/admin/'.$path)->assertStatus(423)->assertSee('data-lock-cover', false)
+            ->assertSee('action="http://a.test/admin/logout"', false)->assertDontSee('wire:snapshot', false);
     }
     // the storefront shows it nothing a visitor does not see
     $holds = fn (): bool => app(Tenancy::class)->enter(1, function () use ($member): bool {
@@ -222,19 +228,115 @@ it('refuses what acts with the sign-in outside the group, and leaves the way out
     $this->actingAs($member)->get('http://a.test/admin/reset-password?token=abc&email=x@example.test')->assertOk();
     $this->actingAs($member)->post('http://a.test/admin/logout')->assertRedirect('http://a.test/admin/login');
     $this->assertGuest();
+    foreach (['login', 'forgot-password'] as $path) {
+        $this->get('http://a.test/admin/'.$path)->assertOk()->assertSee('wire:snapshot', false);
+    }
 });
 
-it('draws no frame around the refusal of a paused website while the session is locked', function (): void {
+it('draws no frame around an error page while the lock cannot be read', function (): void {
+    config(['app.debug' => false]);
     $member = slockMember();
-    $paused = function () use ($member): string {
-        DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
-        $html = (string) $this->actingAs($member)->get('http://a.test/admin')->assertForbidden()->getContent();
-        DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'active']);
-
-        return $html;
-    };
     slockLock($this, $member);
-    expect($paused())->not->toContain('admin-sidebar')->not->toContain('Nguyễn Khóa');
+    $store = Redis::getFacadeRoot();
+    Redis::swap(new class($store)
+    {
+        public function __construct(private readonly object $store) {}
+
+        public function __call(string $method, array $arguments): mixed
+        {
+            if ($method === 'expire' && str_starts_with((string) $arguments[0], 'screen_lock:')) {
+                throw new RuntimeException('store down');
+            }
+
+            return $this->store->{$method}(...$arguments);
+        }
+    });
+    $html = (string) $this->actingAs($member)->get('http://a.test/admin/account')->assertStatus(500)->getContent();
+    Redis::swap($store);
+
+    expect($html)->toContain('data-te-page')->not->toContain('admin-sidebar')->not->toContain('Nguyễn Khóa')->not->toContain('store down');
+});
+
+// ── a locked session changes nothing: a paused website, a visit ───────────────────────
+
+/** @return array{status: string, seen: string|null} */
+function slockSite(): array
+{
+    return (array) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->first(['status', 'last_admin_seen_at as seen']);
+}
+
+function slockPause(): void
+{
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'paused', 'last_admin_seen_at' => null]);
+    Cache::forget(AdminVisits::key(1));
+}
+
+it('leaves a paused website paused while its owner’s session is locked, and the next page opens it', function (): void {
+    $owner = slockMember();
+    DB::connection('pgsql_admin')->table('roles')->where(['site_id' => 1, 'name' => 'owner'])->update(['is_system' => true]);
+    slockPause();
+    $paused = ['status' => 'paused', 'seen' => null];
+
+    slockLock($this, $owner)->assertNoContent();
+    expect(slockSite())->toBe($paused);
+    $this->actingAs($owner)->get('http://a.test/admin')->assertStatus(423)->assertSee('data-lock-cover', false);
+    $this->actingAs($owner)->withHeader(KeepFlashOnNavWarm::HEADER, '1')->get('http://a.test/admin')->assertStatus(423);
+    $this->flushHeaders();
+    $this->actingAs($owner)->getJson('http://a.test/admin/websites/mine')->assertStatus(423);
+    slockUnlock($this, $owner, 'sai')->assertStatus(422);
+    expect(slockSite())->toBe($paused);
+    slockUnlock($this, $owner, SLOCK_PASSWORD)->assertOk();
+    expect(slockSite())->toBe($paused);
+
+    $this->actingAs($owner)->get('http://a.test/admin')->assertOk();
+    expect(slockSite()['status'])->toBe('active')->and(slockSite()['seen'])->not->toBeNull();
+});
+
+it('lets a member who may not open a paused website lock and unlock there, and refuses them after it as before', function (): void {
+    $member = slockMember();
+    DB::connection('pgsql_admin')->table('roles')->where(['site_id' => 1, 'name' => 'owner'])->update(['is_system' => false]);
+    slockPause();
+
+    slockLock($this, $member)->assertNoContent();
+    $this->actingAs($member)->get('http://a.test/admin')->assertStatus(423)->assertSee('data-lock-cover', false)->assertDontSee('admin-sidebar', false);
+    slockUnlock($this, $member, SLOCK_PASSWORD)->assertOk();
+    $this->actingAs($member)->get('http://a.test/admin')->assertForbidden()
+        ->assertSee('data-te-page="paused-member"', false)->assertSee('admin-sidebar', false)->assertSee('Nguyễn Khóa');
+    expect(slockSite())->toBe(['status' => 'paused', 'seen' => null]);
+});
+
+it('counts no visit to an open website while the session is locked, and the next page counts', function (): void {
+    $member = slockMember();
+    Cache::forget(AdminVisits::key(1));
+    slockLock($this, $member);
+    $this->actingAs($member)->get('http://a.test/admin/account')->assertStatus(423);
+    slockUnlock($this, $member, SLOCK_PASSWORD)->assertOk();
+    expect(slockSite()['seen'])->toBeNull();
+    $this->actingAs($member)->get('http://a.test/admin/account')->assertOk();
+    expect(slockSite()['seen'])->not->toBeNull();
+});
+
+it('reads the lock once for a page of an open website', function (): void {
+    $member = slockMember();
+    $this->actingAs($member)->get('http://a.test/admin/account')->assertOk();
+    $store = Redis::getFacadeRoot();
+    $counting = new class($store)
+    {
+        public int $reads = 0;
+
+        public function __construct(private readonly object $store) {}
+
+        public function __call(string $method, array $arguments): mixed
+        {
+            $this->reads += str_starts_with((string) (is_string($arguments[0] ?? null) ? $arguments[0] : ''), 'screen_lock:') ? 1 : 0;
+
+            return $this->store->{$method}(...$arguments);
+        }
+    };
+    Redis::swap($counting);
+    $this->actingAs($member)->get('http://a.test/admin/account')->assertOk();
+    Redis::swap($store);
+    expect($counting->reads)->toBe(1);
 });
 
 // ── unlocking ─────────────────────────────────────────────────────────────────────────
@@ -267,12 +369,14 @@ it('counts wrong tries with the other places that ask again, never an empty or m
         ->and(slockLocked($member))->toBeTrue();
 });
 
-it('says that there is no password, and offers only the way that is there', function (): void {
-    $member = slockMember(password: false);
-    slockUnlock($this, $member, 'x')->assertStatus(422)->assertExactJson(['result' => 'no_password']);
-    $html = (string) $this->actingAs($member)->get('http://a.test/admin/account')->getContent();
-    expect($html)->toContain('chỉ mở lại được bằng cách đăng nhập lại');
-});
+it('gives the box the ways the account has, and no other', function (bool $password, bool $app): void {
+    $member = slockMember(password: $password, secret: $app ? app(TwoFactorService::class)->generateSecret() : null);
+    $this->actingAs($member)->get('http://a.test/admin/account')->assertOk()
+        ->assertSee('\\u0022password\\u0022:'.json_encode($password).',\\u0022app\\u0022:'.json_encode($app), false);
+    if (! $password) {
+        slockUnlock($this, $member, 'x')->assertStatus(422)->assertExactJson(['result' => 'no_password']);
+    }
+})->with(['neither' => [false, false], 'the code alone' => [false, true], 'the password alone' => [true, false], 'both' => [true, true]]);
 
 it('checks the proof also when no lock reached the server', function (): void {
     $member = slockMember();
@@ -390,6 +494,8 @@ it('asks the database nothing more on a page', function (): void {
     };
     $count();
     $with = $count();
+    $screen = app(RequireUnlockedScreen::class);
+    app()->when(ResumePausedSite::class)->needs(RequireUnlockedScreen::class)->give(fn () => $screen);
     app()->bind(RequireUnlockedScreen::class, fn () => new class
     {
         public function handle($request, $next)

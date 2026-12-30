@@ -432,18 +432,19 @@ Route::prefix(config('admin.prefix', 'admin'))
 
 // ── Tenant admin — login (guest, tenant context). A free trial paused as idle keeps its sign-in pages
 //    (site.active:paused): its owner or an admin signing in opens it again (ResumePausedSite, below).
-//    The invitation and support links stay closed on it (their own site.active). ──────────────
+//    The invitation and support links stay closed on it (their own site.active). A session whose screen is locked
+//    gets the lock box in place of a sign-in page (RequireUnlockedScreen); a guest is never locked. ──────────────
 Route::prefix(config('admin.prefix', 'admin'))
     ->middleware([OwnSpeculationRules::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', SetLocale::class])
     ->group(function (): void {
-        Route::get('/login', Login::class)->name('admin.login');
-        Route::get('/forgot-password', ForgotPassword::class)->name('admin.password.request');
-        Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('admin.two-factor.challenge');
+        Route::get('/login', Login::class)->middleware(RequireUnlockedScreen::class)->name('admin.login');
+        Route::get('/forgot-password', ForgotPassword::class)->middleware(RequireUnlockedScreen::class)->name('admin.password.request');
+        Route::get('/two-factor/challenge', TwoFactorChallenge::class)->middleware(RequireUnlockedScreen::class)->name('admin.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('admin.session.expired');
         // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
         Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('admin.session.state');
-        Route::get('/otp/challenge', EmailOtpChallenge::class)->name('admin.otp.challenge');
+        Route::get('/otp/challenge', EmailOtpChallenge::class)->middleware(RequireUnlockedScreen::class)->name('admin.otp.challenge');
 
         // Member invitation link (mailed). Open to guests AND signed-in users: the page itself
         // decides the road (join · sign in · create the account). The token is 64 random chars.
@@ -519,7 +520,7 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    page, what it uses and the list of their own websites (RequireWebsiteAuthenticator, also on /livewire/update).
 //    A session whose screen is locked gets only the lock box (RequireUnlockedScreen, there too). ─────
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, RecordAdminVisit::class, SetLocale::class, TrackSignedInDevice::class, RequireUnlockedScreen::class, RequireWebsiteAuthenticator::class])
+    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, SetLocale::class, TrackSignedInDevice::class, RequireUnlockedScreen::class, RecordAdminVisit::class, RequireWebsiteAuthenticator::class])
     ->group(function (): void {
         Route::get('/', Dashboard::class)->name('admin.dashboard');
         // "Thông báo": the reader's own notifications on this site (the bell's "Xem tất cả thông báo").

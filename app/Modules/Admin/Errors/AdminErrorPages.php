@@ -786,10 +786,10 @@ final class AdminErrorPages
             && $request->attributes->get('admin.member') === true;
         if ($inShell) {
             try {
-                // refused before the lock of the screen was asked for (a paused website): no frame around it
+                // a locked session, or one whose lock cannot be read (that fault may be this very page): no frame around it
                 $inShell = ! app(RequireUnlockedScreen::class)->holds($request);
-            } catch (Throwable $e) {
-                report($e);
+            } catch (Throwable $lockUnread) {
+                report($lockUnread);
                 $inShell = false;
             }
         }

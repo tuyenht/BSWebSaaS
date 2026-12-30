@@ -30,8 +30,8 @@
 @endphp
 <dialog x-data="bsScreenLock({{ $lockData }})" data-lock-cover tabindex="-1" closedby="none" aria-modal="true" aria-labelledby="sl-name" aria-describedby="sl-state"
         class="fixed inset-0 z-100 m-0 size-full max-h-none max-w-none overflow-y-auto border-0 bg-bg p-4 text-text open:flex">
-    <div class="m-auto w-full max-w-[22.5rem] rounded-md border border-border bg-surface px-4 py-7 text-center shadow-card sm:px-7">
-        <span aria-hidden="true" class="mb-3.5 inline-grid size-15 place-items-center rounded-full bg-primary-text/10 text-title font-bold text-primary-text">{{ \App\Modules\Admin\Support\DisplayName::initials($lockName) }}</span>
+    <div class="m-auto w-full max-w-[22.5rem] rounded-md border border-border bg-surface px-4 py-7 text-center shadow-lg sm:px-7">
+        <span aria-hidden="true" class="mb-3.5 inline-grid size-15 place-items-center rounded-full bg-primary-text/10 text-[calc(1.25rem+var(--user-text-boost))] font-bold text-primary-text">{{ \App\Modules\Admin\Support\DisplayName::initials($lockName) }}</span>
         <p id="sl-name" class="mb-0.5 text-lead font-semibold wrap-anywhere text-text-strong">{{ $lockName }}</p>
         <p id="sl-state" class="mb-4.5 flex items-center justify-center gap-1.5 text-small text-text-muted">
             <x-bs-admin::icon name="ri-lock-2" class="size-4" />{{ __('admin.lock.state') }}

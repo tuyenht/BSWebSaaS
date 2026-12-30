@@ -26,9 +26,10 @@ use Symfony\Component\HttpFoundation\Response;
  * It runs on every signed-in page of a website's admin and on /livewire/update, right after
  * TrackSignedInDevice (an ended session goes to the sign-in instead), and on what acts with the sign-in
  * outside that group: the start and the return of a link with another account, accepting an invitation, and
- * an address that is no screen. A route of the group is refused unless OPEN_ROUTES lists it. Open outside:
- * signing out, the language, the state and the end of the session, the sign-in pages, and getting an
- * account back (AccountRecoveryPages), whose updates pass here.
+ * an address that is no screen. So are the sign-in, «Quên mật khẩu» and the second-step pages: their updates are
+ * refused, and the box holds the way on, «Đăng xuất». A route of the group is refused unless OPEN_ROUTES lists
+ * it. Open outside: signing out, the language, the state and the end of the session, a sign-in by its own
+ * single-use proof, and getting an account back (AccountRecoveryPages), whose updates pass here.
  * An error page's frame (AdminErrorPages) and the storefront's member views (AdminSignedInSession) ask holds().
  *
  * Never held: a guest, the console's host, a live support session for this website.
