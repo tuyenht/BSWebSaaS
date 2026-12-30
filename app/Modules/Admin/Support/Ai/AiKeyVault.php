@@ -130,6 +130,23 @@ final readonly class AiKeyVault
         return $this->cipher->decrypt($key->ulid, $provider['ulid'], $provider['base_url'], Cast::string($row['secret_encrypted'] ?? null), Cast::int($row['cipher_version'] ?? null));
     }
 
+    /**
+     * The decrypted key of $key also while it waits to be put in use, to try its connection before it is
+     * saved. The wait is lifted and set again in one transaction, so no other reader ever finds it lifted.
+     */
+    public function secretToTest(AiProviderKey $key): AiKeySecret
+    {
+        return DB::transaction(function () use ($key): AiKeySecret {
+            $waits = self::pending(AiProviderKey::query()->whereKey($key->id))->update(['revoked_at' => null]) > 0;
+            $secret = $this->secret($key);
+            if ($waits) {
+                AiProviderKey::query()->whereKey($key->id)->update(['revoked_at' => DB::raw('created_at')]);
+            }
+
+            return $secret;
+        });
+    }
+
     /** HMAC-SHA256 of the key under the password pepper (never stored with the key). */
     public static function fingerprint(#[\SensitiveParameter] string $secret): string
     {
