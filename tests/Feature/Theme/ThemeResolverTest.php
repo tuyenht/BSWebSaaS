@@ -199,6 +199,11 @@ it('puts brand text and icons only on dark grounds they read 4.5:1 on, a line co
     'sub-menu line, hovered or current' => [':where(.sf-nav--desk) .sf-nav__sublink[aria-current="page"]'],
 ])->with(['#3b82f6', '#16a34a', '#ec4899', '#2050a0'])->with(['no line colour' => [null], 'a line colour of the site' => ['#334155']]);
 
+it('puts the number over a photo on the whole dark fill, whatever the photo shows', function (string $selector): void {
+    expect(stylesheetRule('sf-lists', $selector))->toContain('background: var(--color-dark);')
+        ->toContain('color: var(--color-primary-on-dark');
+})->with(['alternating rows' => ['.sf-zigzag__no'], 'capability list' => ['.sf-cap__no']]);
+
 it('leaves a line colour out when no brand shade reads on it and on the dark fills alike', function (?string $line): void {
     app(Tenancy::class)->enter(1, function () use ($line): void {
         SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => array_filter(['primary' => '#3b82f6', 'color-dark-line' => $line])]);
