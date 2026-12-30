@@ -249,9 +249,10 @@ it('still lets the provider run on saving when the dialog «Bật» opened is op
         ->call('saveProvider')->assertSet('toast', __('admin.aic.pv_on_toast', ['name' => 'Claude']));
     expect($this->claude->refresh()->status)->toBe('active');
 
-    // «Sửa» of a paused provider leaves it paused
-    AiProvider::query()->whereKey($this->claude->id)->update(['status' => 'paused']);
-    $screen->call('editProvider', $this->claude->ulid)->call('saveProvider')->assertSet('toast', __('admin.aic.pv_saved_paused', ['name' => 'Claude']));
+    // «Sửa» of a paused provider leaves it paused, also after the dialog «Bật» opened was closed without an answer
+    AiProvider::query()->whereKey($this->claude->id)->update(['status' => 'paused', 'no_training' => false]);
+    $screen->call('resumeProvider', $this->claude->ulid)->assertSet('pvTurnOn', true)->set('pvOpen', false);
+    $screen->call('editProvider', $this->claude->ulid)->set('pvNoTrain', true)->call('saveProvider')->assertSet('toast', __('admin.aic.pv_saved_paused', ['name' => 'Claude']));
     expect($this->claude->refresh()->status)->toBe('paused');
 });
 

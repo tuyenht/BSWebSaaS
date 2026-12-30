@@ -112,7 +112,7 @@ trait EditsAiProviders
         $user = $this->mayEditProviders();
         $provider = $this->editor()->find($ulid);
         // «Mở lại» keeps what the dialog was opened for
-        $this->openProvider($user, $provider, turnOn: $this->pvTurnOn && $this->pvUlid === $provider->ulid && $provider->status === 'paused');
+        $this->openProvider($user, $provider, turnOn: $this->pvOpen && $this->pvTurnOn && $this->pvUlid === $provider->ulid && $provider->status === 'paused');
     }
 
     /** «Bật»: at once, or through the dialog while a commitment or a key is missing. */
