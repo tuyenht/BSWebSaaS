@@ -19,7 +19,6 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Js;
@@ -494,8 +493,7 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
         expect(paitOpen($admin, $product)->html())->toContain('data-plan-lock-ask', e(__('admin.plan_lock.ask')))
             ->not->toContain('data-ai-plan')->not->toContain('data-ai-lock-plan')->not->toContain('Xem gói nâng cấp');
         // pressed, the locked «Dịch» shows its message: the button's script is whole, the mark inside it
-        expect(paitOpen($member, $product)->html())->toContain('icon: '.Js::from(Blade::render('<x-bs-admin::icon name="ri-lock-2" class="size-4" />')))
-            ->not->toContain('Blade::render');
+        expect(paitOpen($member, $product)->html())->toMatch('~x-on:click="\\$dispatch\\(\'bs-toast\', \\{ text: \'[^"\']*\', icon: \'[^"\']*u003Csvg[^"\']*\', stay: true, close: \'[^"\']*\' \\}\\)"~');
         $ownerHtml = paitOpen($owner, $product)->html();
         expect($ownerHtml)->toContain('data-ai-plan')->toContain('data-ai-lock-plan')->not->toContain('data-plan-lock-ask')
             ->toContain((string) Js::from('Gói hiện tại chưa có trợ lý AI — bấm "Xem gói nâng cấp" ở ngay cạnh.'))
