@@ -14,11 +14,12 @@ use Illuminate\Container\Container;
 use Illuminate\Support\HtmlString;
 
 /**
- * The storefront header and footer settings (`storefront.header`, `storefront.footer`) turned
- * into the plain shape the theme prints: each text picked in the page's language (falling back
- * to the site's default language), trimmed and capped, every link validated (SafeLink), unknown
- * keys dropped. Views never read the raw JSON. A setting that is absent stays null, and the theme
- * then renders the classic header or footer unchanged. Pure: no query, no request state.
+ * The storefront header, footer and notice bar settings (`storefront.header`, `storefront.footer`,
+ * `storefront.notice`) turned into the plain shape the theme prints: each text picked in the page's
+ * language, trimmed and capped, every link validated (SafeLink), unknown keys dropped. A header or
+ * footer text falls back to the site's default language; the notice bar's never does. Views never
+ * read the raw JSON. A setting that is absent stays null, and the theme then renders the classic
+ * header or footer unchanged, and no notice bar. Pure: no query, no request state.
  */
 final class StorefrontChrome
 {

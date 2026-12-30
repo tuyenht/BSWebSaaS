@@ -127,7 +127,7 @@
                      x-bind:class="open === {{ Js::from($group) }} ? 'border-primary-text/25 shadow-card' : 'border-border'"
                      x-on:bs-jump-open="open = {{ Js::from($group) }}">
                     <h2>
-                        <button type="button" class="{{ $group === 'show' ? 'rounded-t-[8px] ' : '' }}flex min-h-control-row w-full items-center gap-2.5 px-4 py-3 text-start hover:bg-surface-hover"
+                        <button type="button" class="{{ $group === 'show' ? 'rounded-t-[8px] aria-[expanded=false]:rounded-b-[8px] ' : '' }}flex min-h-control-row w-full items-center gap-2.5 px-4 py-3 text-start hover:bg-surface-hover"
                                 x-bind:class="open === {{ Js::from($group) }} && 'bg-primary-soft/60'"
                                 x-on:click="open = open === {{ Js::from($group) }} ? null : {{ Js::from($group) }}"
                                 x-bind:aria-expanded="open === {{ Js::from($group) }} ? 'true' : 'false'" aria-controls="{{ $bodyId }}">

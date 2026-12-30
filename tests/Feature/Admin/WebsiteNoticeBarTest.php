@@ -135,7 +135,6 @@ it('prints the bar once, escaped and before the header, on every kind of page', 
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'header'], ['value' => ['top_bar' => ['items' => []]]]));
 
     foreach (['/' => 200, '/bai-viet' => 200, '/tin-tuc' => 200, '/khong-co-trang-nay' => 404] as $path => $status) {
-        fwrite(STDERR, $path.' '.test()->get('http://a.test'.$path)->getStatusCode().PHP_EOL);
         $html = noticePage($path, $status);
 
         expect(substr_count($html, 'class="sf-notice"'))->toBe(1, $path)
@@ -161,21 +160,21 @@ it('shows a page of a second language its own text', function (): void {
 
 it('reads the bar with the header setting, not with a query of its own', function (): void {
     noticePages();
-    $count = function (): int {
-        $queries = 0;
-        DB::listen(function (QueryExecuted $query) use (&$queries): void {
-            $queries++;
-        });
-        noticePage('/');
-        DB::getEventDispatcher()->forget(QueryExecuted::class);
-
-        return $queries;
-    };
-    noticePage('/');   // warms what is kept between requests
-    $without = $count();
     noticeStore(['on' => true, 'texts' => ['vi' => 'Hôm nay nghỉ']]);
+    noticePage('/');   // warms what is kept between requests
 
-    expect($count())->toBe($without)->toBeGreaterThan(0);
+    $reads = [];
+    DB::listen(function (QueryExecuted $query) use (&$reads): void {
+        if (str_contains($query->sql, '"site_settings"')) {
+            $reads[] = $query->sql;
+        }
+    });
+    $html = noticePage('/');
+    DB::getEventDispatcher()->forget(QueryExecuted::class);
+
+    // Two: the settings reader's one query (the header's setting and the bar together) and the business identity's.
+    expect($html)->toContain('Hôm nay nghỉ')
+        ->and($reads)->toHaveCount(2);
 });
 
 it('refuses a text over 300 characters and shows it in the language it is in', function (): void {
@@ -221,6 +220,20 @@ it('refuses the save to a member without settings.manage', function (): void {
     expect(noticeStored())->toBeNull();
 });
 
+it('saves a text of digits corrected to a numerically equal one', function (string $old, string $new): void {
+    noticeStore(['on' => true, 'texts' => ['vi' => $old]]);
+
+    noticeScreen(noticeAdmin(), function (Testable $page) use ($new): void {
+        $page->set('notice.vi', $new)->call('save')->assertHasNoErrors()->assertSet('notice.vi', $new);
+    });
+
+    expect(noticeStored()['texts']['vi'])->toBe($new);
+})->with([
+    'the leading zero dropped' => ['0901234567', '901234567'],
+    'a country sign added' => ['0901234567', '+0901234567'],
+    'a decimal added' => ['0901234567', '0901234567.0'],
+]);
+
 it('writes only what the screen changed, over newer values left alone', function (): void {
     noticeEnglish();
     noticeStore(['on' => true, 'texts' => ['vi' => 'Cũ', 'en' => 'Old']]);
@@ -257,6 +270,12 @@ it('is switched off by restore defaults, its texts kept, and back on by undo', f
     });
 
     expect(noticeStored())->toEqual(['on' => true, 'texts' => ['vi' => 'Hôm nay nghỉ']]);
+});
+
+it('rounds the foot of the header button too while the card that clips nothing is closed', function (): void {
+    noticeScreen(noticeAdmin(), function (Testable $page): void {
+        $page->assertSeeHtml('rounded-t-[8px] aria-[expanded=false]:rounded-b-[8px]');
+    });
 });
 
 it('paints the bar with the fitted pair and lets it scroll away', function (): void {

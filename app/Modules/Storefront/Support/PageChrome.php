@@ -41,9 +41,9 @@ final readonly class PageChrome
     /**
      * The page chrome for the active locale: the optional rich header/footer (site settings,
      * normalized; null = the classic one, read through the same one-query settings reader the design
-     * tokens use), the floating contact buttons, the analytics token, the business identity, the
-     * menus, the <html lang> and the hreflang alternates the caller worked out (none for a page that
-     * was not found).
+     * tokens use), the notice bar's text (null = no bar), the floating contact buttons, the analytics
+     * token, the business identity, the menus, the <html lang> and the hreflang alternates the caller
+     * worked out (none for a page that was not found).
      *
      * @param  string  $requestPath  the prefixed path of the page, for the menus' active state
      * @param  list<array{hreflang: string, href: string}>  $hreflang

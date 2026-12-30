@@ -441,7 +441,7 @@ final class WebsiteAppearanceSettings extends Component
         try {
             // One step: a key the library refuses (another site's, in the trash, not a picture) writes
             // no slot at all.
-            // The colour, the font pair, the density, the corners, the motion switch and the phone menu's keys go in the same transaction: either everything is saved or nothing.
+            // The colour, the font pair, the density, the corners, the motion switch, the notice bar and the phone menu's keys go in the same transaction: either everything is saved or nothing.
             DB::transaction(function () use ($picks, $color, $density, $motion, $corners, $fonts, $noticeOn, $noticeTexts): void {
                 app(SetBrandImages::class)->handle($picks);
                 if ($color !== null) {

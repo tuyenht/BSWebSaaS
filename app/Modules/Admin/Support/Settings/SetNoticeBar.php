@@ -48,7 +48,10 @@ final class SetNoticeBar
             $merged = array_filter([...$stored, ...$texts], static fn (mixed $text): bool => $text !== '');
             $wasOn = ($value['on'] ?? null) === true;
             $isOn = $on ?? $wasOn;
-            if ($isOn === $wasOn && $merged == $stored) {
+            // Strict, key order aside: a loose comparison takes "0901234567" and "901234567" for the same text.
+            ksort($merged);
+            ksort($stored);
+            if ($isOn === $wasOn && $merged === $stored) {
                 return;
             }
             SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'notice'], ['value' => [...$value, 'on' => $isOn, 'texts' => $merged]]);
