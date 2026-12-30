@@ -344,6 +344,17 @@ it('tells any other member who can open the website, a role the website itself n
         ->and(AuditLog::query()->where('action', ResumeIdleSite::AUDIT)->exists())->toBeFalse();
 })->with(['editor', 'own role named owner']);
 
+it('stays closed to a member whose owner role is another website\'s', function (): void {
+    pzTrial();
+    pzPausedIdle();
+    $member = pzMember('owner', 2, pzMember('editor'));
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('model_has_roles')->insert(['site_id' => 1] + (array) $admin->table('model_has_roles')->where(['site_id' => 2, 'model_id' => $member->id])->first(['role_id', 'model_type', 'model_id']));
+
+    $this->actingAs($member)->get('http://a.test/admin')->assertForbidden();
+    expect(pzStatus())->toBe('paused');
+});
+
 it('escapes what the configuration puts on the page, and falls back to another channel without a phone', function (): void {
     pzSite(1, ['status' => 'paused']);
     $editor = pzMember('editor');

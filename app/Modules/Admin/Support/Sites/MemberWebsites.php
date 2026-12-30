@@ -105,8 +105,8 @@ final class MemberWebsites
     }
 
     /**
-     * The person's own role rows, a role in the trash left out. A role counts where it is the website's own or the
-     * platform's, as when an admin page asks for the member's roles.
+     * The person's own role rows, a role in the trash left out. A role counts where it is the website's own or belongs
+     * to no website, as when an admin page asks for the member's roles.
      */
     private static function roles(User $user): Builder
     {

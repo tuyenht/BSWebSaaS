@@ -18,6 +18,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use Closure;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -191,6 +192,8 @@ final readonly class ResumePausedSite
             ->where('r.is_system', true)
             ->whereIn('r.name', self::ROLES)
             ->where('m.site_id', $siteId)
+            // the website's own role, or one that belongs to no website, as when the member check reads their roles
+            ->where(static fn (Builder $own): Builder => $own->whereNull('r.site_id')->orWhere('r.site_id', $siteId))
             ->where('m.model_type', User::class)
             ->where('m.model_id', $user->getKey())
             ->exists();

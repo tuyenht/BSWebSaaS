@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Security\SecurityTask;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -336,4 +337,14 @@ it('counts recovery codes that no longer decrypt as none, without an error page'
     $html = srmShell($this, $user->fresh());
 
     expect(srmTag($html, 'data-sec-dot'))->toContain('data-sec-dot="warn"');
+});
+
+it('reminds platform staff of a passkey whatever another view says about it', function (): void {
+    $staff = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+    $this->actingAs($staff->fresh());
+    $view = view('admin::layouts.platform', ['hasPasskey' => true]);
+    app('view')->callComposer($view);
+
+    expect(array_column($view->getData()['securityReminder']['tasks'], 'key'))->toContain(SecurityTask::Passkey->value);
 });
