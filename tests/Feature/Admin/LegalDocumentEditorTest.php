@@ -1123,6 +1123,20 @@ describe('a move between sections', function (): void {
         });
     });
 
+    it('tells which facts a live post lacks, and leaves it where it is', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldePost(ldeNews(), 'Khai trương');
+            app(PublishEntry::class)->handle($entry->fresh(), 'vi', $user);
+            $home = $entry->fresh()->primaryCategory()?->id;
+
+            $editor = ldeOpen($user, $entry->fresh())->call('moveToSection', LegalDocumentSection::KEY, ldeKind()->ulid)->assertHasErrors('move');
+
+            expect($editor->errors()->first('move'))->toContain(__('legal_documents.part_number'))->not->toBe(__('entries.move.err_no_file'))
+                ->and($entry->fresh()->primaryCategory()?->id)->toBe($home);
+        });
+    });
+
     it('keeps the facts and files of one that goes out, and shows them when it comes back', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $user = ldeMember();
