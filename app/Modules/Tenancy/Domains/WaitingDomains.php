@@ -81,6 +81,9 @@ final readonly class WaitingDomains
             return [];
         }
 
+        // The time spent looking up the target host counts too.
+        $started = CarbonImmutable::now();
+
         if (! $this->pointing->targetResolves()) {
             report(new RuntimeException('domains:recheck-waiting skipped — the target host did not resolve.'));
 
@@ -91,7 +94,7 @@ final readonly class WaitingDomains
         if ($recent && $budgetSeconds === null) {
             $budget = min($budget, self::RECENT_BUDGET_SECONDS);
         }
-        $deadline = CarbonImmutable::now()->addSeconds(max(0, $budget));
+        $deadline = $started->addSeconds(max(0, $budget));
         $resumeKey = $recent ? self::RECENT_RESUME_KEY : self::RESUME_KEY;
         $after = $this->resumeAfter($resumeKey);
         /** @var array{verified: list<array{site_id: int, hostname: string, evicted: list<int>, https: list<string>}>, seen: array<string, true>, last: int, stopped: bool} $state */
