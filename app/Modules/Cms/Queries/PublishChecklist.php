@@ -233,7 +233,7 @@ final readonly class PublishChecklist
         $schema = $this->components->schemaFor($type);
         $props = ItemFields::used($schema, $props);
         foreach ($schema as $key => $spec) {
-            if (is_array($spec) && isset($spec['uses']) && is_array($props[$key] ?? null)) {
+            if (isset($spec['uses']) && is_array($props[$key] ?? null)) {
                 // an empty item, so the others keep their number
                 $props[$key] = array_map(static function (mixed $item) use ($spec): mixed {
                     $fields = is_array($item) ? ItemFields::of($spec, $item) : [];

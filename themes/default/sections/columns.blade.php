@@ -66,7 +66,9 @@
 @foreach ($sfParts as $part)
 @switch($part['kind'])
 @case('heading')
-@php($sfLevel = $part['level'])
+@php
+    $sfLevel = $part['level'];
+@endphp
 <{{ $sfLevel }} class="sf-cols__heading sf-cols__heading--{{ $sfLevel }}">{{ $part['text'] }}</{{ $sfLevel }}>
 @break
 @case('text')
