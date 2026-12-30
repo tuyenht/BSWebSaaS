@@ -8,6 +8,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use App\Modules\Tenancy\Support\AdminVisits;
 use Closure;
 use Illuminate\Http\Request;
@@ -20,7 +21,8 @@ use Symfony\Component\HttpFoundation\Response;
  * a support session (staff signed in as a member: the member did not come back) and platform staff
  * (super_admin, admitted to every website without a role on it). Neither check queries: the support
  * session lives in the session, and tenant.member has just asked PlatformAccess, which keeps the answer
- * for the request.
+ * for the request. Nor is a request a paused website answers without being reopened (ResumePausedSite): the
+ * last visit before the pause is what tells how long nobody came (PauseReason).
  */
 final readonly class RecordAdminVisit
 {
@@ -37,7 +39,8 @@ final readonly class RecordAdminVisit
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
-        if ($user instanceof User && $this->current->hasId() && ! $this->support->active() && ! $this->platform->isSuperAdmin($user)) {
+        if ($request->attributes->get(EnsureSiteActive::PAUSED) !== true
+            && $user instanceof User && $this->current->hasId() && ! $this->support->active() && ! $this->platform->isSuperAdmin($user)) {
             $this->visits->record($this->current->id());
         }
 

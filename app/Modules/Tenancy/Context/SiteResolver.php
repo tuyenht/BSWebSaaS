@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Context;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Domains\DomainInService;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Models\Domain;
 use Illuminate\Contracts\Cache\Repository as Cache;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -221,8 +224,7 @@ final readonly class SiteResolver
         $primary = Domain::query()
             ->where('site_id', $siteId)
             ->where('is_primary', true)
-            ->whereNotNull('verified_at')
-            ->whereNull('failing_since')
+            ->tap(static fn (Builder $query): QueryBuilder => DomainInService::pointsHere($query->getQuery()))
             ->value('hostname');
 
         return is_string($primary) && $primary !== '' ? $primary : $host;
@@ -239,8 +241,7 @@ final readonly class SiteResolver
             ->where('site_id', $siteId)
             ->where('hostname', DomainName::sibling($host))
             ->where('is_redirect', false)
-            ->whereNotNull('verified_at')
-            ->whereNull('failing_since')
+            ->tap(static fn (Builder $query): QueryBuilder => DomainInService::pointsHere($query->getQuery()))
             ->value('hostname');
 
         return is_string($running) && $running !== '' ? $running : null;

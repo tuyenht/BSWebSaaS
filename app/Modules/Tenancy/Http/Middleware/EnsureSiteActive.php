@@ -18,7 +18,8 @@ use Symfony\Component\HttpFoundation\Response;
  * `site.active:paused` also lets a `paused` site through (a free trial left idle, which its owner or an
  * admin opens again by signing in): the admin's sign-in pages, and the signed-in admin, where
  * Admin\Http\Middleware\ResumePausedSite then reopens it for its owner or an admin or refuses everyone
- * else with this same 403. The request then carries PAUSED, so that check costs nothing on an open site.
+ * else with this same 403 (the list of its website switcher alone answers and leaves it paused). The
+ * request then carries PAUSED, so that check costs nothing on an open site.
  * Every other status is refused as before.
  *
  * A Livewire update of a page behind this check passes it again, with the page's own parameter

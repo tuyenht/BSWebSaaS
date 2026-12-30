@@ -161,7 +161,8 @@ it('adds one passkey lookup to the page and nothing per row', function (): void 
     DB::disableQueryLog();
 
     expect($passkeyQueries)->toHaveCount(1)
-        ->and($passkeyQueries[0]['query'])->toContain('exists');
+        // the one row that answers it, never the keys themselves
+        ->and($passkeyQueries[0]['query'])->toContain('(select 1 from "user_passkeys" where "user_id" = ? and "rp_id" = ? limit 1)');
 });
 
 // ───────────────────────────── «Kiểm tra bảo mật» ─────────────────────────────
