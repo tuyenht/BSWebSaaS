@@ -81,7 +81,7 @@ rollback_lines() { # the commit is the one step 0 wrote down: what was typed for
     printf '  cd %s && git reset -q --hard %s && %s -t 5 --force-recreate caddy\n' "$PROD" "$old" "$up"
     printf '  docker stop %sscheduler; docker stop -t %s %shorizon\n' "$P" "$HORIZON_GRACE" "$P"
     printf '  %s=valkey | xargs -r docker rm\n' "$left"
-    printf '  %s -t 60 --force-recreate valkey && docker start %shorizon %sscheduler\n' "$up" "$P" "$P"
+    printf '  cd %s && %s -t 60 --force-recreate valkey && docker start %shorizon %sscheduler\n' "$PROD" "$up" "$P" "$P"
     printf '  rm -f %s\n' "$HOLD"
 }
 die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the full stop once
