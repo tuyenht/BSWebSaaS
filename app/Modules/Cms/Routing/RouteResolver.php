@@ -7,6 +7,7 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\HiddenSections;
@@ -129,6 +130,7 @@ final class RouteResolver
             // the cover's file named by id rides this read (og:image, the post's cover: EntryCover)
             ->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
             ->selectRaw(...app(LegalDocumentSection::class)->stateOfEntry('entries.id'))
+            ->selectRaw(...DocumentLibrary::stateOfEntry('entries.id'))
             ->with(['translations' => static fn ($translations) => $translations->select('entry_translations.*')
                 // the share picture the editor picked per language rides this read (og:image: EntryShareImage)
                 ->addSelect([EntryShareImage::KEY => EntryShareImage::keySubquery()])])
@@ -171,6 +173,7 @@ final class RouteResolver
         $taxonomy = Taxonomy::query()->whereKey($taxonomyId)
             ->select('taxonomies.*')
             ->selectRaw(...app(LegalDocumentSection::class)->stateOfCategory('taxonomies.id'))
+            ->selectRaw(...DocumentLibrary::stateOfCategory('taxonomies.id'))
             ->with('translations')->first();
 
         if ($taxonomy === null || $taxonomy->getAttribute(LegalDocumentSection::STATE) === 'off') {

@@ -19,13 +19,14 @@ use Throwable;
  * What the stored bytes of a document's file really are, read from their first bytes: a PDF, or a picture of
  * the three kinds a document takes. The file's name and the type its row carries are not asked.
  *
- * The answer is kept by storage key and size: a key names one content (another file gets another key), so it
- * never goes stale.
+ * The answer is kept by storage key, size and the fingerprint of the content, so a key used again for another
+ * content never gets the answer of the one before.
  *
  * When storage gives no answer the kind is unknown (null), and for a few seconds no file is asked for on that
  * disk, whichever file or website it was: a silent storage costs one short wait, not one for each file. A file
  * whose kind is already kept needs no answer and opens as before. That a file is not there is an answer too:
- * it is remembered for that file alone, as briefly, and the others go on being asked.
+ * it is remembered for that file alone, as briefly, and the others go on being asked. So is a first part cut
+ * short that tells no kind: the file is asked for again soon, never taken for another kind.
  */
 final readonly class LegalDocumentFileKind
 {
@@ -44,9 +45,9 @@ final readonly class LegalDocumentFileKind
     public function __construct(private Repository $cache) {}
 
     /** The MIME type of the bytes stored under $key, or null when they are none of the four kinds or cannot be read. */
-    public function of(string $key, int $size): ?string
+    public function of(string $key, int $size, string $hash): ?string
     {
-        $slot = 'document-file-kind:'.hash('xxh128', MediaKey::disk()."\0".$key."\0".$size);
+        $slot = 'document-file-kind:'.hash('xxh128', MediaKey::disk()."\0".$key."\0".$size."\0".$hash);
         $kind = $this->cache->get($slot);
         if (! is_string($kind)) {
             $silent = 'document-file-silent:'.MediaKey::disk();
@@ -55,7 +56,8 @@ final readonly class LegalDocumentFileKind
             }
             $seconds = self::KEEP_SECONDS;
             try {
-                $kind = self::sniff($this->head($key)) ?? self::OTHER;
+                $head = $this->head($key);
+                $kind = self::sniff($head) ?? (strlen($head) < min(self::HEAD, $size) ? throw UnableToReadFile::fromLocation($key, 'its first bytes are missing') : self::OTHER);
             } catch (Throwable $e) {
                 report($e);
                 $kind = self::OTHER;
@@ -108,7 +110,16 @@ final readonly class LegalDocumentFileKind
                 '@http' => ['timeout' => self::WAIT_SECONDS, 'connect_timeout' => self::WAIT_SECONDS],
             ])->get('Body');
 
-            return $body instanceof StreamInterface ? substr((string) $body, 0, self::HEAD) : throw UnableToReadFile::fromLocation($key);
+            if (! $body instanceof StreamInterface) {
+                throw UnableToReadFile::fromLocation($key);
+            }
+            // a stream may give less than asked at a time; what storage sends past the head is never read
+            $head = '';
+            while (strlen($head) < self::HEAD && ! $body->eof() && ($part = $body->read(self::HEAD - strlen($head))) !== '') {
+                $head .= $part;
+            }
+
+            return $head;
         }
         // a disk of this machine: it always answers
         $stream = $disk->readStream($key);
