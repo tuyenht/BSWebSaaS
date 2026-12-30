@@ -70,10 +70,17 @@ final readonly class AiProviderProbe
         $work = array_keys(array_filter($answers, static fn (mixed $answer): bool => $answer instanceof Response && $answer->successful()));
         AiProviderKey::query()->whereKey($work)->update(['last_verified_at' => now()]);
         // a key the vendor turns away no longer counts as checked, so its row tells it from the others
-        $refused = array_keys(array_filter($answers, static fn (mixed $answer): bool => $answer instanceof Response && in_array($answer->status(), [401, 403], true)));
+        $refused = array_keys(array_filter($answers, static fn (mixed $answer): bool => $answer instanceof Response && self::turnedAway($answer)));
         AiProviderKey::query()->whereKey($refused)->update(['last_verified_at' => null]);
 
         return $work !== [] && count($work) === count($headers) ? $took : null;
+    }
+
+    /** Whether the vendor refused the key itself. Google answers a wrong key with 400 and names the reason. */
+    private static function turnedAway(Response $answer): bool
+    {
+        return in_array($answer->status(), [401, 403], true)
+            || ($answer->status() === 400 && in_array('API_KEY_INVALID', (array) $answer->json('error.details.*.reason'), true));
     }
 
     /** @return array<string, string> */

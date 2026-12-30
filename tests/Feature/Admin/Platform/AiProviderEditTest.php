@@ -438,6 +438,15 @@ it('no longer counts a key as checked once the vendor turns it away, and only th
     expect($old->refresh()->last_verified_at !== null)->toBe($kept)->and($good->refresh()->last_verified_at?->isToday())->toBeTrue();
 })->with(['refused' => [401, false], 'forbidden' => [403, false], 'the vendor has a fault' => [500, true]]);
 
+it('takes a bad request for a refused key only when the vendor names the key as the reason', function (string $reason, bool $kept): void {
+    Http::fake(fn () => Http::response(['error' => ['code' => 400, 'details' => [['reason' => $reason], ['locale' => 'en-US']]]], 400));
+    $gemini = AiProvider::query()->where('driver', 'gemini')->sole();
+    $key = apeKey($gemini, APE_FIRST);
+    $key->forceFill(['last_verified_at' => now()->subMonth()])->save();
+    apeScreen($this->admin)->call('testProvider', $gemini->ulid)->assertSet('toastTone', 'error');
+    expect($key->refresh()->last_verified_at !== null)->toBe($kept);
+})->with(['the key' => ['API_KEY_INVALID', false], 'something else' => ['FIELD_INVALID', true]]);
+
 it('keeps at most ten keys of a provider', function (): void {
     $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid);
     foreach (range(1, 10) as $n) {

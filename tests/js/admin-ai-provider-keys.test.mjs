@@ -46,6 +46,7 @@ test('a save waits for the key on its way, and does not go on when that key is r
     await saved;
     assert.deepEqual(sent(), [['addKey', '', 'key-1']]);
     assert.equal(data.busy, false);
+    assert.equal(data.secret, 'key-1'); // the vendor shows it once: a refusal gives it back
 });
 
 test('a second key typed while the first is on its way is sent too, before the save, under its own name', async () => {
@@ -105,21 +106,29 @@ test('the answer to an earlier test is gone from the start of a new one, also wh
     calls[0].fail(new Error('offline'));
     await assert.rejects(failed);
     assert.equal(data.stale, true);
+    const saved = data.withKey('saveProvider'); // a refused save does not bring the old answer back
+    await settle();
+    calls[1].answer();
+    await saved;
+    assert.equal(data.stale, true);
 
     const tested = data.withKey('testDraft');
     await settle();
-    calls[1].answer();
+    calls[2].answer();
     await tested;
     assert.equal(data.stale, false);
     assert.equal(blade.match(/x-show="! stale">\{\{ \$pvTest \}\}/g)?.length, 2);
 });
 
-test('only «Hủy» and ✕ close the dialog while a key added in it waits', () => {
+test('only «Hủy» and ✕ close the dialog while a key typed or added in it waits', () => {
     const at = (inside) => ({ closest: () => (inside ? {} : null) });
     const window = {};
     const { data, $wire } = dialog(window);
     const held = (event) => { window.event = event; return data.stray(); };
     assert.equal(held({ type: 'keydown', target: at(true) }), false);
+    data.secret = 'key-1';
+    assert.equal(held({ type: 'keydown', target: at(true) }), true);
+    data.secret = '';
     $wire.pvKeys = [{ added: false }, { added: true }];
     assert.equal(held({ type: 'keydown', target: at(true) }), true);
     assert.equal(held({ type: 'click', target: at(false) }), true);

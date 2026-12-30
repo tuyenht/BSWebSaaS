@@ -1,8 +1,9 @@
 {{-- «Sửa nhà cung cấp», the question before a pause stops AI, and what a change answered. The key typed here
-     stays in the browser until «Thêm khoá» sends it once; the field is emptied as it leaves. «Lưu» and «Kiểm tra
+     stays in the browser until «Thêm khoá» sends it once; the field is emptied as it leaves
+     and gets the key back when it was refused or never arrived. «Lưu» and «Kiểm tra
      kết nối» send a key still in the field first, after the one on its way, and stop when one is refused; the two fields
-     take nothing new meanwhile. Escape or a press beside the dialog does not close it while a key added in it
-     waits for «Lưu» (stray()): a vendor shows a new key once. «Hủy» and ✕ do. An answer to an earlier test is
+     take nothing new meanwhile. Escape or a press beside the dialog does not close it while a key typed or
+     added in it waits for «Lưu» (stray()): a vendor shows a new key once. «Hủy» and ✕ do. An answer to an earlier test is
      hidden from the start of a new one (stale), and stays so when that one fails. --}}
 @php
     $lab = 'text-body font-medium text-text-strong';
@@ -12,12 +13,13 @@
     $writes = 'saveProvider,editProvider,addKey,switchKey,dropKey,testDraft,dropDraft';
 @endphp
 <div x-data="{ label: '', secret: '', busy: false, sending: null, stale: false,
-        stray() { const e = window.event; return $wire.pvKeys.some((key) => key.added) && (e?.type === 'keydown' || (e?.type === 'click' && ! e.target.closest('[role=dialog]'))); },
+        stray() { const e = window.event; return (this.secret.trim() !== '' || $wire.pvKeys.some((key) => key.added)) && (e?.type === 'keydown' || (e?.type === 'click' && ! e.target.closest('[role=dialog]'))); },
         add() { if (this.sending) { return this.sending.then((ok) => ok ? this.add() : ok); } const key = this.secret, label = this.label; if (key.trim() === '') { return Promise.resolve(true); } this.secret = '';
-            return this.sending = $wire.addKey(label, key).then((ok) => { if (ok && this.label === label) { this.label = ''; } return ok; }, (e) => { if ($wire.pvOpen) { this.secret ||= key; } throw e; }).finally(() => { this.sending = null; }); },
+            const back = () => { if ($wire.pvOpen) { this.secret ||= key; } };
+            return this.sending = $wire.addKey(label, key).then((ok) => { if (! ok) { back(); } else if (this.label === label) { this.label = ''; } return ok; }, (e) => { back(); throw e; }).finally(() => { this.sending = null; }); },
         press() { if (! this.busy && ! this.sending) { this.add().then(() => this.toKey()); } },
         toKey() { this.$nextTick(() => document.getElementById('ai-p-key')?.focus()); },
-        async withKey(method) { if (this.busy) { return; } this.busy = true; try { if (await this.add()) { if (method === 'testDraft') { this.stale = true; } await $wire[method](); this.stale = false; } else { this.toKey(); } } finally { this.busy = false; } } }"
+        async withKey(method) { if (this.busy) { return; } this.busy = true; try { if (await this.add()) { if (method === 'testDraft') { this.stale = true; } await $wire[method](); if (method === 'testDraft') { this.stale = false; } } else { this.toKey(); } } finally { this.busy = false; } } }"
      x-effect="if (! $wire.pvOpen) { label = ''; secret = ''; }">
 <x-bs-admin::modal model="pvOpen" size="wide" dismiss="dropDraft" hold="stray()" wire:loading.attr="aria-busy" wire:target="{{ $writes }}"
     :title="__('admin.aic.pv_title', ['name' => $pvSeen['name'] ?? ''])" :subtitle="__('admin.aic.pv_sub')" :close-label="__('admin.aic.pv_close')">
