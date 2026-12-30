@@ -236,6 +236,8 @@ final readonly class PublicPriceList
                 'code' => $feature['code'], 'name' => $texts[$id]['name'], 'fit' => $texts[$id]['fit'],
                 'state' => match (true) {
                     Cast::bool($r['is_coming_soon']) => 'soon',
+                    // in every plan, yet not running: announced like one the catalog marks as coming
+                    $feature['included'] && IncludedFeatureStates::runs($feature['code']) === false => 'soon',
                     $price !== null => 'sale',
                     default => 'held',
                 },

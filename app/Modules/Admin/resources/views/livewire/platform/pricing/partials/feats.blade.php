@@ -2,6 +2,7 @@
     use App\Modules\Admin\Livewire\Platform\Pricing\Index;
     use App\Modules\Admin\Support\Pricing\MoneyInput;
     use App\Modules\Admin\Support\Pricing\PricingBoard;
+    use App\Modules\Billing\Support\IncludedFeatureStates;
 
     $comma = fn (float $x): string => str_replace('.', ',', (string) $x);
     $usedIn = [];
@@ -86,7 +87,7 @@
                         } else {
                             [$k, $l, $s] = ['ok', __('admin.pricing_ft_above_cost'), __('admin.pricing_ft_margin', ['m' => Index::money($price - (int) $cost)])];
                         }
-                        $runs = $f['everywhere'] ? PricingBoard::runs($code) : null;
+                        $runs = $f['everywhere'] ? IncludedFeatureStates::runs($code) : null;
                         $off = ! $f['soon'] && ! $f['everywhere'] && ! ($featSold[$key] ?? false);
                     @endphp
                     <tr wire:key="ft-{{ $code }}" @class(['text-text-muted' => $off])>
