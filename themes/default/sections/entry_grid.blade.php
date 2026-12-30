@@ -244,7 +244,10 @@
 @endcomponent
 @else
 <section class="entry-grid">
-    @if (! empty($props['heading']))
+    @if (! empty($props['heading']) && (isset($props['heading_align']) || ($props['heading_decor'] ?? 'inherit') !== 'inherit'))
+{{-- An alignment or a decoration of its own chosen: the head every section draws, at the left until an alignment is chosen. --}}
+@include('theme::partials.sf-section-head', ['heading' => $props['heading'], 'description' => '', 'props' => ['heading_align' => $props['heading_align'] ?? 'left', 'heading_decor' => $props['heading_decor'] ?? null]])
+    @elseif (! empty($props['heading']))
         <h2 class="entry-grid__heading">{{ $props['heading'] }}</h2>
     @endif
 

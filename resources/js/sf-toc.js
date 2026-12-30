@@ -78,7 +78,7 @@ if (strip) {
         }
     };
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    const slide = (dir) => strip.scrollBy({ left: dir * strip.clientWidth * 0.8, behavior: calm?.matches ? 'auto' : 'smooth' });
+    const slide = (dir) => strip.scrollBy({ left: dir * strip.clientWidth * 0.8, behavior: calm?.matches || document.documentElement.dataset.motion === 'off' ? 'auto' : 'smooth' });
     prev?.addEventListener('click', () => slide(-1));
     next?.addEventListener('click', () => slide(1));
     strip.addEventListener('scroll', sync, { passive: true });

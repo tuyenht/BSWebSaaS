@@ -14,7 +14,7 @@
     },
     "resources/css/admin-website-look.css": {
       "js": 0,
-      "css": 720
+      "css": 878
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -117,7 +117,7 @@
       "css": 0
     },
     "resources/js/sf-bgvideo.js": {
-      "js": 504,
+      "js": 520,
       "css": 0
     },
     "resources/js/sf-branch-map.js": {
@@ -129,7 +129,7 @@
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
-      "js": 798,
+      "js": 822,
       "css": 0
     },
     "resources/js/sf-gallery.js": {
@@ -145,7 +145,7 @@
       "css": 0
     },
     "resources/js/sf-stats.js": {
-      "js": 594,
+      "js": 632,
       "css": 0
     },
     "resources/js/sf-tabs.js": {
@@ -193,7 +193,7 @@
       "css": 0
     },
     "resources/js/sf-video.js": {
-      "js": 676,
+      "js": 701,
       "css": 0
     },
     "resources/js/sf-view.js": {

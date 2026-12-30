@@ -1,9 +1,10 @@
 // A news post's reading progress line (the width of the amber bar at the top of the window) and its
 // "copy the link" buttons. The share links are plain links and the progress line stays empty without this
 // file; the copy button is drawn hidden and only shown here. The bar is moved through a CSS variable
-// (no inline style attribute), and not at all for visitors who asked for reduced motion.
+// (no inline style attribute), and not at all for visitors who asked for reduced motion or on a
+// website with its motion switched off.
 const bar = document.querySelector('.post-progress__bar');
-if (bar && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+if (bar && document.documentElement.dataset.motion !== 'off' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     let frame = 0;
     const draw = () => {
         frame = 0;
