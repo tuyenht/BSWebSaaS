@@ -242,6 +242,14 @@ test('a card with nothing but its title is typed in: of boxes of one size the in
     assert.equal(p.open(10, 30).tagName, 'H3');
 });
 
+test('of the slides that lie over each other a press reaches the one shown', async (t) => {
+    const slide = (n, on, w, img) => `<div class="sf-slide${on ? ' is-active' : ''}" data-pb-slide="${n}" data-r="0,0,1000,400">${img ? `<img src="/m/photo${n}.jpg" data-r="0,0,1000,400">` : ''}<h2 data-r="0,100,${w},50">Trang ${n}${mark(`slides.${n}.title`)}</h2></div>`;
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400">${slide(0, false, 200, true)}${slide(1, true, 300, true)}${slide(2, false, 100, false)}</section></main>`);
+    const words = p.click(10, 110);
+    assert.deepEqual([words.text, words.path], ['Trang 1', 'slides.1.title'], 'not the shorter words of a hidden slide');
+    assert.equal(p.click(900, 390).hint.img, 'photo1.jpg');
+});
+
 test('typing says the whole text each time; Enter ends and the page is as it was, with the new words', async (t) => {
     const p = await page(t, HTML);
     const before = p.doc.querySelector('main').outerHTML;

@@ -729,12 +729,16 @@ if (nonce && window.parent !== window && error) {
     // 27): the smallest element of the block there with words or a picture, read from its box (the
     // page is inert under the layer, so nothing is hit-tested): its words (at most 300 characters)
     // or the picture's file name. Of boxes of one size, one within the other (a card with nothing but
-    // its title), the inner one: it is what holds the words
+    // its title), the inner one: it is what holds the words. The slides of a slider lie over each other: only the
+    // one shown counts
     const at = (i, x, y) => {
         let best = null;
         let area = Infinity;
         for (const root of document.querySelectorAll(`[data-pb-i="${i}"]`)) {
             for (const el of [root, ...root.querySelectorAll('*')]) {
+                if (el.closest('[data-pb-slide]:not(.is-active)')) {
+                    continue;
+                }
                 const r = el.getBoundingClientRect();
                 const a = r.width * r.height;
                 if (a > 0 && (a < area || (a === area && best.contains(el))) && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
