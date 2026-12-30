@@ -156,7 +156,7 @@ final readonly class DeleteTaxonomy
 
             if ($this->mayEnterLibrary($deleted, $targetId)) {
                 // the posts refile() locks, in its order, then their files: before lift() writes a category row
-                LegalDocumentFiles::holdUnder($deleted, every: true);
+                LegalDocumentFiles::holdFiled($deleted);
             }
             $unfinished = $this->documents->unfinishedOnline();
             // asked once, while the section of a category is still remembered: lifting forgets it
@@ -223,8 +223,8 @@ final readonly class DeleteTaxonomy
 
             // A draft filed under a document type since its posts were re-filed would lose its type to the
             // cascade, unseen: hold the rows the delete takes, and ask what is filed there now. Locks, in
-            // order: the tree (lockTree), the posts refile() moves, by id, the invitations and members
-            // above, and the category rows last, by id: the lock the DELETE below takes anyway, so it adds
+            // order: the tree (lockTree), the posts refile() moves, by id, their files when they may come into
+            // the document library, the invitations and members above, and the category rows last, by id: the lock the DELETE below takes anyway, so it adds
             // no wait of its own. A save goes the same way: its post's row, then its category's FOR KEY
             // SHARE (the pivot row's foreign key), so it commits first and is seen here, or waits and finds
             // the category gone. (Its totals, should refile() have written the same category's, are the
@@ -496,16 +496,9 @@ final readonly class DeleteTaxonomy
      */
     private function mayEnterLibrary(array $deleted, ?int $targetId): bool
     {
-        $from = Taxonomy::query()->whereKey($deleted[0])->first();
-        if ($from === null || DocumentLibrary::is($this->sections->forCategory($from)['key'] ?? null)) {
-            return false;
-        }
-        if ($targetId === null) {
-            return $this->sections->categoriesOf(DocumentLibrary::KEY) !== [];
-        }
-        $target = Taxonomy::query()->whereKey($targetId)->first();
+        $library = $this->sections->categoriesOf(DocumentLibrary::KEY);
 
-        return $target !== null && DocumentLibrary::is($this->sections->forCategory($target)['key'] ?? null);
+        return $library !== [] && ! in_array($deleted[0], $library, true) && ($targetId === null || in_array($targetId, $library, true));
     }
 
     /**

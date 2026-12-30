@@ -84,6 +84,7 @@ use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DisplayDate;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
@@ -6457,18 +6458,18 @@ final class Editor extends Component
     }
 
     /**
-     * Before a save: another time for a scheduled document of the library without its file stops it, in the words
-     * moveSchedule() has for it. Nothing of that save is stored, so a file taken off in this form can still be put
+     * Before a save: another time for a scheduled document of the library without its file stops it. Nothing of that save is stored, so a file taken off in this form can still be put
      * back; a file a colleague took off since is told by moveSchedule().
      */
     private function refuseTimeWithoutFile(): bool
     {
-        if ($this->scheduleAt === $this->scheduleLoaded || ! $this->libraryShown() || $this->legalMissing() === []) {
+        if ($this->scheduleAt === $this->scheduleLoaded || ! $this->libraryShown()
+            || app(SectionWrites::class)->closed(DocumentLibrary::KEY) || $this->legalMissing() === []) { // closed by the plan: the save says so
             return false;
         }
         $this->authorizeEditing();
         $this->saveFailed = true;
-        $this->addError('scheduleAt', $this->noFileWords());
+        $this->addError('scheduleAt', $this->noFileWords(unsaved: true));
         $this->js("document.getElementById('entry-sched-at')?.focus()");
 
         return true;

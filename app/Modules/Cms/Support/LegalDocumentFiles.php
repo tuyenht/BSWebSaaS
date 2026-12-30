@@ -20,6 +20,7 @@ use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -164,28 +165,51 @@ final readonly class LegalDocumentFiles
     }
 
     /**
-     * For a change that takes these categories into the document library: its published posts to be (in the Trash
-     * too), those filed first under one of them, are locked in the order of their ids, then their files as holdAll()
-     * holds them. A move to the Trash under way is waited for, so the change then counts that post as one without a
-     * file; one that comes later waits for the change, and finds the file in use. The caller asks before it writes
-     * a category: a save holds its post first, then its categories.
+     * For a change that can turn posts on the website into documents of the library: the published posts with a stored
+     * document (in the Trash too) are locked in the order of their ids, then their files as holdAll() holds them. A
+     * file on its way to the Trash is waited for, so the change then counts its post as one without a file. A post
+     * without a stored document has no file to lose. The caller asks before it writes a category: a save holds its
+     * post first, then its categories.
      *
-     * A change that goes on to lock every post filed there itself says so ($every): they are all locked here, in
-     * that same order, so that it never comes back for one it passed over.
+     * @param  list<int>|null  $categories  only the posts filed first under one of these; null: every one
+     */
+    public static function holdPublished(?array $categories = null): void
+    {
+        self::holdPosts(Entry::query()->withTrashed()->where('type', 'post')->where('status', 'published')
+            ->whereIn('id', self::rows()->select('mediable_id'))
+            ->when($categories !== null, static fn (Builder $posts) => $posts
+                ->whereIn('id', self::filed($categories ?? [])->where('position', 0))));
+    }
+
+    /**
+     * holdPublished() for a change that goes on to lock every post filed under these categories, in the order of
+     * their ids: all of them are locked here, in that same order, then the files of theirs. (A post filed there
+     * after this read is locked by the change itself, as before.)
      *
      * @param  list<int>  $categories
      */
-    public static function holdUnder(array $categories, bool $every = false): void
+    public static function holdFiled(array $categories): void
     {
-        $posts = Entry::withTrashed()
-            ->when(! $every, static fn (Builder $online) => $online->where('type', 'post')->where('status', 'published'))
-            ->whereIn('id', DB::table('entry_taxonomies')->select('entry_id')
-                ->where('site_id', app(CurrentSite::class)->id())->whereIntegerInRaw('taxonomy_id', $categories)
-                ->when(! $every, static fn ($first) => $first->where('position', 0)))
-            ->orderBy('id')->lockForUpdate()->pluck('id')->all();
+        self::holdPosts(Entry::query()->withTrashed()->whereIn('id', self::filed($categories)));
+    }
+
+    /** @param  Builder<Entry>  $entries */
+    private static function holdPosts(Builder $entries): void
+    {
+        $posts = $entries->orderBy('id')->lockForUpdate()->pluck('id')->all();
         if ($posts !== []) {
             self::holdFiles(self::rows()->whereIntegerInRaw('mediable_id', $posts));
         }
+    }
+
+    /**
+     * @param  list<int>  $categories
+     * @return QueryBuilder the ids of the posts filed under them
+     */
+    private static function filed(array $categories): QueryBuilder
+    {
+        return DB::table('entry_taxonomies')->select('entry_id')
+            ->where('site_id', app(CurrentSite::class)->id())->whereIntegerInRaw('taxonomy_id', $categories);
     }
 
     /**

@@ -6,7 +6,10 @@ use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\DocumentLibrary;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Media\Models\Media;
+use App\Modules\Media\Models\Mediable;
 use App\Modules\Provisioning\ContentPack\Applier;
 use App\Modules\Provisioning\ContentPack\PackReader;
 use App\Modules\Provisioning\ContentPack\PackRejected;
@@ -15,6 +18,7 @@ use App\Modules\Provisioning\ContentPack\PlanItem;
 use App\Modules\Provisioning\ContentPack\Planner;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Site;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\ContentPacks;
 use Tests\Fixtures\StorefrontCards;
@@ -190,4 +194,35 @@ it('refuses to make the document library on a category that holds a live post wi
     ContentPacks::in($this->siteId, fn () => Entry::query()->findOrFail($post)->update(['status' => 'draft']));
     [$exit, $output] = ContentPacks::load();
     expect($exit)->toBe(0, $output)->and(pldSections($this->siteId))->toContain(DocumentLibrary::KEY);
+});
+
+it('holds the files of the documents staff published before it writes a category or a section', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    $post = pldStaffPost($this->siteId, 'thong-bao');
+    $file = ContentPacks::in($this->siteId, function () use ($post): Media {
+        $file = Media::query()->create(['collection' => 'library', 'slug' => 'catalogue', 'hash' => hash('sha256', 'catalogue'), 'disk' => 'r2',
+            'storage_key' => "s{$this->siteId}/library/catalogue-abcdef123456.pdf", 'original_filename' => 'catalogue.pdf', 'mime' => 'application/pdf', 'size' => 1024]);
+        Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'entry', 'mediable_id' => $post, 'site_id' => $this->siteId, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => 0]);
+
+        return $file;
+    });
+    pldPack($this->folder, ['items' => [pldSection(DocumentLibrary::KEY, PLD_CATEGORY)]]);
+    $log = [];
+    DB::listen(static function (QueryExecuted $query) use (&$log): void {
+        $log[] = [strtolower($query->sql), $query->bindings];
+    });
+
+    [$exit, $output] = ContentPacks::load();
+    $first = static fn (Closure $is): ?int => array_key_first(array_filter($log, static fn (array $query): bool => $is($query[0])));
+    $posts = $first(static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for update'));
+    $files = $first(static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for key share'));
+    $write = $first(static fn (string $sql): bool => preg_match('/^(insert into|update) "?(content_sections|taxonomies)/', $sql) === 1);
+
+    expect($exit)->toBe(0, $output)
+        ->and($posts)->not->toBeNull()->and($files)->not->toBeNull()->and($write)->not->toBeNull()
+        ->and($posts)->toBeLessThan($files)
+        ->and($files)->toBeLessThan($write)
+        ->and(pldSections($this->siteId))->toContain(DocumentLibrary::KEY)
+        ->and($file->exists)->toBeTrue();
 });

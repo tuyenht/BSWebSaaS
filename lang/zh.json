@@ -16734,11 +16734,13 @@
     "document_library.ed_no_file": "未能发布：该资料还没有文件。请选择文件后重新发布；草稿仍会保留。",
     "document_library.ed_live_no_file": "未能保存：该资料正在网站上显示，必须有文件。请选择文件后重新保存；您的修改仍保留在屏幕上。",
     "document_library.ed_sched_no_file": "未能发布，也未能更改发布时间：该资料还没有文件。原定的发布时间保持不变，但到时资料有文件才会发布到网站。请选择文件后重试。",
+    "document_library.ed_time_no_file": "未能保存：该资料还没有文件，因此无法更改发布时间。原定的发布时间保持不变。请选择文件后重新保存；您的修改仍保留在屏幕上。",
     "document_library.restored_draft": "该资料还没有文件，已恢复为草稿。请选择文件后重新发布。",
     "document_library.restored_drafts": ":count 份资料因没有文件已恢复为草稿。",
     "document_library.ed_no_file_lang": "未能发布：该资料还没有文件。文件需在网站默认语言:lang版本中选择；草稿仍会保留。",
     "document_library.ed_live_no_file_lang": "未能保存：该资料正在网站上显示，必须有文件。文件需在网站默认语言:lang版本中选择；您的修改仍保留在屏幕上。",
     "document_library.ed_sched_no_file_lang": "未能发布，也未能更改发布时间：该资料还没有文件。原定的发布时间保持不变，但到时资料有文件才会发布到网站。文件需在网站默认语言:lang版本中选择。",
+    "document_library.ed_time_no_file_lang": "未能保存：该资料还没有文件，因此无法更改发布时间。原定的发布时间保持不变。文件需在网站默认语言:lang版本中选择；您的修改仍保留在屏幕上。",
     "document_library.open_source": "打开:lang版本",
     "document_library.view_only": "仅供查看"
 }

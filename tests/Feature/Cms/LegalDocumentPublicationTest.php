@@ -767,7 +767,7 @@ it('costs a website without the section one small read on each side of a categor
 
             return array_map(static fn (string $of): int => count(array_filter($sql, static fn (string $query): bool => str_contains($query, $of))), ['held(id, section, level)', 'legal_document_details']);
         };
-        expect($run(ldpDetach($gone)))->toBe([2, 0])
+        expect($run(ldpDetach($gone)))->toBe([3, 0])   // and one, whether its posts may come into the document library
             ->and($run(fn () => app(MoveTaxonomy::class)->handle($moved->fresh(), $news, 0, true)))->toBe([2, 0])
             ->and($run(fn () => app(MoveTaxonomy::class)->handle($moved->fresh(), $news, 1, true)))->toBe([0, 0]);   // only another place in the list
         expect(countQueries(fn () => app(LegalDocumentPublication::class)->newlyUnfinished([])))->toBe(1);

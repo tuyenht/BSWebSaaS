@@ -33,6 +33,7 @@ use App\Modules\Cms\Support\BlockUsageIndex;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
@@ -106,6 +107,12 @@ final class Applier
             }
         }
 
+        foreach ($plan->items as $planned) {
+            if ($planned->writes() && in_array($planned->item->kind, ['taxonomy', 'section', 'post'], true)) {
+                LegalDocumentFiles::holdPublished();   // it may turn posts into documents of the library
+                break;
+            }
+        }
         $this->media = $this->mediaRows($plan, $planner);
         $unfinished = $this->documents->unfinishedOnline();
 

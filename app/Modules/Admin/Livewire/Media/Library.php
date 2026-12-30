@@ -963,8 +963,8 @@ final class Library extends Component
             $this->single = false;
         } elseif ($this->single) {
             $this->closeDetail();
-        } else {
-            $this->picked = [];
+        } elseif ($rows->isNotEmpty() || $none === '') {
+            $this->picked = []; // none went, for a reason: they stay chosen, as in askTrash()
         }
         $this->askTrashOpen = false;
         $this->trashKept = 0;

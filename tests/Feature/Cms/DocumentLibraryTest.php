@@ -816,7 +816,7 @@ it('locks every post of a category that goes, then their files, before it writes
         $first = static fn (Closure $is): ?int => array_key_first(array_filter(array_column($log, 'query'), $is));
         $posts = $first(static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_ends_with($sql, 'order by "id" asc for update'));
         $files = $first(static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_ends_with($sql, 'order by "id" asc for key share'));
-        $write = $first(static fn (string $sql): bool => str_starts_with(strtolower(ltrim($sql)), 'update "taxonomies"'));
+        $write = $first(static fn (string $sql): bool => preg_match('/^\s*update "?taxonomies/i', $sql) === 1);
 
         expect($posts)->not->toBeNull()->and($files)->not->toBeNull()->and($write)->not->toBeNull()
             ->and($log[$posts]['query'])->not->toContain('"status"') // a draft is locked along, in the order of the ids
@@ -839,7 +839,7 @@ it('locks the posts, then their files, before it writes a category that comes in
         $first = static fn (Closure $is): ?int => array_key_first(array_filter($log, $is));
         $posts = $first(static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_ends_with($sql, 'order by "id" asc for update'));
         $files = $first(static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_ends_with($sql, 'order by "id" asc for key share'));
-        $write = $first(static fn (string $sql): bool => str_starts_with(strtolower(ltrim($sql)), 'update "taxonomies"'));
+        $write = $first(static fn (string $sql): bool => preg_match('/^\s*update "?taxonomies/i', $sql) === 1);
 
         expect($posts)->not->toBeNull()->and($files)->not->toBeNull()->and($write)->not->toBeNull()
             ->and($posts)->toBeLessThan($files)

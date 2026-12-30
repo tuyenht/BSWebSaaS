@@ -344,8 +344,8 @@ it('keeps the time of a scheduled document whose file is gone, and says so', fun
         $says = 'Chưa đăng và chưa đổi được giờ đăng vì tài liệu chưa có tệp. Giờ đã hẹn vẫn giữ nguyên, nhưng đến giờ đó tài liệu chỉ lên website khi đã có tệp. Hãy chọn tệp rồi thử lại.';
 
         $editor = dleOpen($user, $post)->set('scheduleAt', dleTime(5))->call('save')
-            ->assertHasErrors('scheduleAt')->assertHasNoErrors('workflow')->assertSee($says)->assertDontSee('bản nháp vẫn được giữ');
-        expect($editor->errors()->first('scheduleAt'))->toBe($says);
+            ->assertHasErrors('scheduleAt')->assertHasNoErrors('workflow')->assertSee('Chưa lưu được: tài liệu chưa có tệp nên chưa đổi được giờ đăng.')->assertDontSee('bản nháp vẫn được giữ');
+        expect($editor->errors()->first('scheduleAt'))->toBe('Chưa lưu được: tài liệu chưa có tệp nên chưa đổi được giờ đăng. Giờ đã hẹn vẫn giữ nguyên. Hãy chọn tệp rồi lưu lại; những gì bạn sửa vẫn còn trên màn hình.');
 
         $editor = dleOpen($user, $post)->call('publish')->assertHasErrors('legalFiles');
         expect($editor->errors()->first('legalFiles'))->toBe($says)
@@ -365,7 +365,7 @@ it('asks for the file before another time is saved, so nothing is stored and the
 
         $editor = dleOpen($user, $post)->set('title', 'Tên mới')->call('dropLegalFile', $file->ulid)->set('scheduleAt', dleTime(5))->call('save')
             ->assertHasErrors('scheduleAt')->assertSet('saveFailed', true)->assertSeeHtml('id="entry-legal-undo"');
-        expect($editor->errors()->first('scheduleAt'))->toBe(__('document_library.ed_sched_no_file'))
+        expect($editor->errors()->first('scheduleAt'))->toBe(__('document_library.ed_time_no_file'))
             ->and(dleFiles($post))->toBe([$file->ulid])
             ->and($post->translations()->value('title'))->toBe('Catalogue')
             ->and($post->fresh()->published_at?->equalTo($at))->toBeTrue();

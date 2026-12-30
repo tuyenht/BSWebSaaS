@@ -43,7 +43,7 @@ use Illuminate\Support\Facades\DB;
  * not be the way around it. A move that would leave published posts (in the Trash too) as official
  * documents without what one must have is refused as well, confirmed or not (documents_incomplete,
  * LegalDocumentPublication); a publish that has not committed when the move checks is not seen, while a file
- * of these posts on its way to the Trash is waited for (LegalDocumentFiles::holdUnder). A
+ * of these posts on its way to the Trash is waited for (LegalDocumentFiles::holdPublished). A
  * document type never leaves its section and no other category comes in, with posts or without
  * (section_locked, LegalDocumentKinds).
  * Reordering under the current parent skips those checks, so a tree that predates the rules can
@@ -122,7 +122,7 @@ final readonly class MoveTaxonomy
             $locked = $follows && LegalDocumentKinds::crosses($from, $to);
             if (! $locked && DocumentLibrary::is($to) && ! DocumentLibrary::is($from)) {
                 // posts, then files, before any category row is written; a branch's nested section is held along
-                LegalDocumentFiles::holdUnder(array_keys($branch));
+                LegalDocumentFiles::holdPublished(array_keys($branch));
             }
             $unfinished = $reparented ? $this->documents->unfinishedOnline() : [];
 
