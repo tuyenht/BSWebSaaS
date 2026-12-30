@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Support;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\HtmlString;
 
 /**
  * Whether the page being drawn is the page builder's preview frame: the real storefront page of an
@@ -47,11 +48,12 @@ final class BuilderPreview
 
     /**
      * The attribute that names, in this frame only, the block field an element shows in another form than it
-     * is stored in (a formatted number, a phone number without its `tel:`); '' on every other page.
+     * is stored in (a formatted number, a phone number without its `tel:`); empty on every other page. An
+     * HtmlString, so a block's view prints it with {{ }}: those views print nothing unescaped.
      */
-    public static function field(string $path): string
+    public static function field(string $path): HtmlString
     {
-        return self::on() ? ' data-pb-f="'.e($path).'"' : '';
+        return new HtmlString(self::on() ? ' data-pb-f="'.e($path).'"' : '');
     }
 
     /** The nonce of this preview, or null when the page is not one. */

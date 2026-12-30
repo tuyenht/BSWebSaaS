@@ -30,7 +30,7 @@
 @endphp
 <li class="sf-plan{{ $featured ? ' sf-plan--featured' : '' }}">
 <{{ $level }} class="sf-plan__name">{{ $item['name'] }}</{{ $level }}>
-<p class="sf-plan__price"><span class="sf-plan__amount"{!! \App\Modules\Shared\Support\BuilderPreview::field('plans.'.$places[$index].'.price') !!}>{{ $price ?? __('storefront.pricing_contact') }}</span>@if ($price !== null && $unit !== '') <span class="sf-plan__unit">{{ $unit }}</span>@endif</p>
+<p class="sf-plan__price"><span class="sf-plan__amount"{{ \App\Modules\Shared\Support\BuilderPreview::field('plans.'.$places[$index].'.price') }}>{{ $price ?? __('storefront.pricing_contact') }}</span>@if ($price !== null && $unit !== '') <span class="sf-plan__unit">{{ $unit }}</span>@endif</p>
 @if ($features !== [])
 <ul class="sf-plan__features">
 @foreach ($features as $feature)

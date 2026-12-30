@@ -8,7 +8,7 @@
 @foreach ($stats as $stat)
 <li class="sf-stat">
 @if ($stat['value'] !== null)
-<span class="sf-stat__value" aria-hidden="true"{!! isset($field) && $stat['count'] ? \App\Modules\Shared\Support\BuilderPreview::field($field.'.'.$stat['at'].'.value') : '' !!}@if ($stat['length'] > 5) style="--stat-len: {{ $stat['length'] }}"@endif><span{!! $stat['count'] ? ' data-count="'.e($stat['value']).'"' : '' !!}>{{ $stat['number'] }}</span>@if ($stat['suffix'] !== '')<span class="sf-stat__suffix">{{ $stat['suffix'] }}</span>@endif</span>
+<span class="sf-stat__value" aria-hidden="true"{{ isset($field) && $stat['count'] ? \App\Modules\Shared\Support\BuilderPreview::field($field.'.'.$stat['at'].'.value') : '' }}@if ($stat['length'] > 5) style="--stat-len: {{ $stat['length'] }}"@endif><span{!! $stat['count'] ? ' data-count="'.e($stat['value']).'"' : '' !!}>{{ $stat['number'] }}</span>@if ($stat['suffix'] !== '')<span class="sf-stat__suffix">{{ $stat['suffix'] }}</span>@endif</span>
 <span class="sr-only">{{ $stat['number'] }}{{ $stat['suffix'] }}</span>
 @endif
 @if ($stat['label'] !== '')
