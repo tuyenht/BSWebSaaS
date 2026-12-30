@@ -284,8 +284,8 @@
                     {{ __($trialMail['out'] ? 'leads.trial_out_text' : 'leads.trial_near_text', ['left' => $trialMail['left'], 'date' => $trialMail['next']]) }}
                 </span>
                 @if ($trialMail['owner'])
-                    @if ($trialMail['upgrade'] !== '')
-                        <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" :href="$trialMail['upgrade']" :offer="true" />
+                    @if ($trialMail['upgrade'])
+                        <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" :offer="true" />
                     @endif
                 @else
                     <span>{{ __('leads.trial_ask') }}</span>

@@ -1149,11 +1149,11 @@ final class Inbox extends Component
      * the cap (45 of 50) and «Đã hết» once the next lead would go without its email; null below that, off the
      * trial and on every plan without a cap. $month is TrialLeadMails::noticeFrom(), counted as the lead email
      * itself counts. The website's owner gets «Xem gói nâng cấp» as the page's locked card offers it: only with
-     * the platform's upgrade invitation on ($upsell) and a support address to write to, else no button (and not
-     * the line asking the owner, which is for the other members). Any other member gets that line.
+     * the platform's upgrade invitation on ($upsell) and a way to ask for a plan (UpgradeInvitation::way()), else
+     * no button (and not the line asking the owner, which is for the other members). Any other member gets that line.
      *
      * @param  array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null  $month
-     * @return array{out: bool, used: int, cap: int, left: int, month: int, monthName: string, next: string, owner: bool, upgrade: string}|null
+     * @return array{out: bool, used: int, cap: int, left: int, month: int, monthName: string, next: string, owner: bool, upgrade: bool}|null
      */
     private function trialMail(?array $month, bool $upsell): ?array
     {
@@ -1168,7 +1168,6 @@ final class Inbox extends Component
         $named = $month['from']->locale(app()->getLocale());
         $until = $month['until']->locale(app()->getLocale());
         $owner = $this->actingUser()->hasRole('owner');
-        $mail = $this->supportMail();
 
         return [
             'out' => $out,
@@ -1181,7 +1180,7 @@ final class Inbox extends Component
             // the first of next month, so the year adds nothing
             'next' => $until instanceof CarbonImmutable ? $until->isoFormat(__('leads.trial_date_format')) : $month['until']->format('d/m'),
             'owner' => $owner,
-            'upgrade' => $owner && $upsell && $mail !== '' ? 'mailto:'.$mail : '',
+            'upgrade' => $owner && $upsell && UpgradeInvitation::way()['href'] !== '',
         ];
     }
 

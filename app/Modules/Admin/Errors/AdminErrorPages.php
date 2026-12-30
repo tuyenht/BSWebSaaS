@@ -262,9 +262,10 @@ final class AdminErrorPages
      * A paused free-trial website that stayed paused for this member (design board 02 «Tổng quan», the
      * «Tạm dừng» states), as a card in the admin frame: what holds it, what to do next, and the support
      * desk. That nobody opened its admin for so many days is said only when its pause on record says so.
-     * «Xem gói nâng cấp» as on the trial card: only while the platform invites upgrades, to the customer's
-     * owner or a member who may take one (UpgradeInvitation::mayTake()), and with a mailbox to ask; any other
-     * admin reads what a paid plan does and, in place of the button, whom to ask.
+     * «Liên hệ hỗ trợ» asks for a paid plan by mail, as the plans' own screen does not open while the website is
+     * paused: only while the platform invites upgrades, to the customer's owner or a member who may take one
+     * (UpgradeInvitation::mayTake()), and with a mailbox to ask; any other admin reads what a paid plan does and,
+     * in place of the button, whom to ask.
      * With no invitation the line names the support desk, never a plan nobody offers.
      *
      * @return array<string, mixed>
@@ -329,7 +330,7 @@ final class AdminErrorPages
      * The upgrade offer of a section outside the plan, read in a savepoint: when it cannot be read, no
      * plan is offered.
      *
-     * @return array{title: string, benefit: string, href: string|null, ask: string|null}|null
+     * @return array{title: string, benefit: string, href: string|null, label: string, icon: string|null, ask: string|null}|null
      */
     private static function planOffer(string $module, string $name): ?array
     {
@@ -404,7 +405,7 @@ final class AdminErrorPages
         if ($offer !== null) {
             return self::page('lock', $offer['title'], $offer['benefit'], [
                 'icon' => 'ri-lock-2', 'inShell' => true, 'why' => $offer['ask'],
-                'primary' => $offer['href'] === null ? null : self::action(__('admin.plan_lock.cta'), 'ri-vip-crown-2', $offer['href']),
+                'primary' => $offer['href'] === null ? null : self::action($offer['label'], $offer['icon'] ?? 'ri-vip-crown-2', $offer['href']),
             ]);
         }
 
