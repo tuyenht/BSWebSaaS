@@ -12,6 +12,10 @@
       "js": 0,
       "css": 8086
     },
+    "resources/css/admin-website-look.css": {
+      "js": 0,
+      "css": 720
+    },
     "resources/css/storefront.css": {
       "js": 0,
       "css": 11656
