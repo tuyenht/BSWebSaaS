@@ -60,6 +60,11 @@
 </div>
 <div role="tabpanel" id="pb-ipane-content-{{ $i }}" aria-labelledby="pb-itab-content-{{ $i }}" data-pb-pane="content" x-show="inspTab === 'content'">
 @endif
+{{-- the panel of a columns block draws its parts column by column (builder/columns-panel); the form under a
+     block's row keeps the typed fields --}}
+@if (($grouped ?? false) && $block['type'] === 'columns')
+    @include('admin::livewire.entries.partials.builder.columns-panel')
+@else
 <div class="block-props flex min-w-0 flex-col gap-4"@if ($fgChrome) x-data="bsFieldGroups(@js($fgGroups[0]['key']))" x-on:pb-grp="only($event.detail)" data-pb-groups="{{ $i }}"@endif>
   @foreach ($fgGroups as $fg)
     @if ($fgChrome)
@@ -188,7 +193,8 @@
                         @if (isset($spec['of']['type']))
                             @include('admin::livewire.entries.partials.prop-input', ['fieldType' => $spec['of']['type'], 'model' => "blocks.$i.props.$prop.$j", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $item, 'imageUrls' => $blockImageUrls, 'options' => $spec['of']['options'] ?? []])
                         @else
-                            @foreach (($spec['of'] ?? []) as $field => $fieldSpec)
+                            {{-- of a list with several kinds of items, only what this one's kind draws; another kind chosen draws its own --}}
+                            @foreach (\App\Modules\Theme\Components\ItemFields::of($spec, is_array($item) ? $item : []) as $field => $fieldSpec)
                                 {{-- a year kind prints no unit: its unit field is hidden, its value kept --}}
                                 @continue($stat !== null && $field === 'suffix' && ! $stat['suffix'])
                                 @if ($field === 'icon' && ($iconSet = \App\Modules\Theme\Components\BlockIcons::setFor($block['type'], $prop)) !== null)
@@ -204,7 +210,7 @@
                                     'imageUrls' => $blockImageUrls,
                                     'options' => $fieldSpec['options'] ?? [],
                                     'segmented' => $stat !== null && $field === 'kind',
-                                    'live' => $stat !== null ? ['kind' => 'live', 'value' => 'blur'][$field] ?? false : false,
+                                    'live' => $stat !== null ? ['kind' => 'live', 'value' => 'blur'][$field] ?? false : $field === ($spec['uses'][0] ?? null),
                                     'hint' => $stat !== null && $field === 'value' ? $stat['hint'] : ($stat !== null && $field === 'suffix' ? __('entries.stat_hint_suffix') : ''),
                                     'hintWarn' => $stat !== null && $field === 'value' && $stat['warn'],
                                     'maxlength' => $stat !== null && $field === 'suffix' ? 8 : null,
@@ -283,6 +289,7 @@
       <p class="m-0 text-caption text-text-muted">{{ __('entries.pb.branches_from') }}</p>
   @endif
 </div>
+@endif
 @if ($grouped ?? false)
 </div>
 <div role="tabpanel" id="pb-ipane-look-{{ $i }}" aria-labelledby="pb-itab-look-{{ $i }}" data-pb-pane="look" x-show="inspTab === 'look'" style="display: none">

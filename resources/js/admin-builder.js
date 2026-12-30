@@ -720,6 +720,7 @@ export function builder(cfg) {
 
         init() {
             this.device = keptDevice();
+            this.itemsOf();
             this.forms = formsKeeper({
                 drawn: () => this.$refs.live?.dataset.pbForms === '1',
                 call: (open) => (open ? this.$wire.openBuilder() : this.$wire.closeBuilder()),
@@ -1765,6 +1766,19 @@ export function builder(cfg) {
                 this.$nextTick(() => frame().then(mark));
             } else {
                 mark();
+            }
+        },
+
+        // a part of a columns block under its row: its block chosen, the panel on «Nội dung» with that part's
+        // fields; at 1023px and below the drawer opens
+        colPart(i, n) {
+            this.sel = i;
+            this.sub = null;
+            this.inspTab = 'content';
+            this.colOpen = null;
+            this.item = { i, list: 'items', n };
+            if (window.matchMedia('(max-width: 1023px)').matches) {
+                this.openDrawer('right', this.$refs.h1fo);
             }
         },
 

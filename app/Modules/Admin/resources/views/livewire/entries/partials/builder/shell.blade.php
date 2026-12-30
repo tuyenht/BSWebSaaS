@@ -33,7 +33,7 @@
     $pbSay['ie_icon'] = __('entries.prop.icon');
     // adding on the page itself: the words on its buttons and what a press puts in; none for a member who
     // may not save here, no picture for one who may not open the library
-    foreach (['add_btn', 'add_btn2', 'add_line', 'add_bg', 'add_bg_on', 'add_slide', 'add_pic', 'add_photo', 'add_avatar', 'add_photo_on', 'add_avatar_on', 'add_icon', 'add_icon_name', 'new_btn', 'new_btn2', 'new_line'] as $pbKey) {
+    foreach (['add_btn', 'add_btn2', 'add_line', 'add_bg', 'add_bg_on', 'add_slide', 'add_pic', 'add_photo', 'add_avatar', 'add_photo_on', 'add_avatar_on', 'add_icon', 'add_icon_name', 'add_col', 'new_btn', 'new_btn2', 'new_line'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
     $pbAdds = ['on' => $builder['save'] !== null, 'pics' => \Illuminate\Support\Facades\Gate::allows('media.view'), 'max' => \App\Modules\Theme\Components\SectionProps::MAX_ITEMS];

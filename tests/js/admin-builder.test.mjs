@@ -3792,7 +3792,10 @@ test('choosing another block or a drawer ends a set being tried', (t) => {
     b.watchSave = () => {};
     b.$watch = (key, f) => { watch[key] = f; };
     b.typeTell = () => {};
+    let listed = null;
+    b.itemsOf = function () { listed = this; };
     b.init();
+    assert.equal(listed, b, 'the lists’ presses go through the builder itself');
     for (const [key, to] of [['sel', 2], ['drawer', 'left']]) {
         b.sel = 1;
         hear(b, 'pointerover', card('dark'));

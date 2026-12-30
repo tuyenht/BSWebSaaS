@@ -1,9 +1,10 @@
 // Adding on the page itself (board 27, .pb3-addbtn and .pb3-bgchip), the editor's half: which buttons the
 // chosen block gets on its page («Thêm nút», «Thêm nút phụ», «Thêm hạng mục», an item's picture or icon,
-// «Đổi ảnh nền») and what a press does. The page only names a block and a field: a press counts when that
+// «Đổi ảnh nền», an empty column) and what a press does. The page only names a block and a field: a press counts when that
 // field is one of the buttons offered for the block as it is now, so no address the page makes up is written.
 // A press writes the block's own fields as their inputs in the right panel do, sent once: one step of
-// «Hoàn tác»; a picture is chosen with the panel's own button, in the same library.
+// «Hoàn tác»; a picture is chosen with the panel's own button, in the same library; an empty column opens
+// its kinds in the panel.
 
 const blank = (v) => String(v ?? '').trim() === '';
 const lines = (v) => String(v ?? '').split(/\r\n?|\n/).map((s) => s.trim()).filter((s) => s !== '');
@@ -17,7 +18,7 @@ export const addShape = (d, blocks) => Number.isInteger(d.i) && d.i >= 0 && d.i 
 /**
  * The buttons of one block, by its type and values: { path, kind, text, name }. `kind`: `btn` (a button with
  * no words), `line` (after the last line of a list), `pic` (the place of an item's picture, empty or not, or of its icon), `bg` (a banner's
- * picture). `name`, where several say the same: those words, then whose it is (a plan, a person). `texts`
+ * picture), `col` (a column with no part, as ColumnsParts::view counts them). `name`, where several say the same: those words, then whose it is (a plan, a person). `texts`
  * names the type's plain-text fields, `max` the most lines a plan shows.
  */
 export function addsOf(type, props, texts, { say, max, pics }) {
@@ -54,6 +55,12 @@ export function addsOf(type, props, texts, { say, max, pics }) {
     } else if (ICONS[type]) {
         // the page has a button only where it draws an icon
         list(props.items).forEach((c, n) => out.push({ path: `items.${n}.icon`, kind: 'pic', text: say('add_icon'), name: say('add_icon_name'), ...whose(say('add_icon_name'), c?.title ?? c?.label) }));
+    } else if (type === 'columns') {
+        const cols = ['3', '4'].includes(props.cols) ? Number(props.cols) : 2;
+        const held = list(props.items).map((x) => Math.min(['2', '3', '4'].includes(x?.col) ? Number(x.col) : 1, cols));
+        for (let n = 1; n <= cols; n++) {
+            held.includes(n) || out.push({ path: `cols.${n}.add`, kind: 'col', text: say('add_col', { n }) });
+        }
     } else if (type === 'pricing' && texts.includes('plans.*.features')) {
         list(props.plans).forEach((p, n) => lines(p?.features).length < max && out.push({ path: `plans.${n}.features`, kind: 'line', text: say('add_line'), ...whose(say('add_line'), p?.name) }));
     }
@@ -126,6 +133,11 @@ export function addParts({ on, pics, max }) {
                 }
                 if (add.kind === 'pic' || add.kind === 'bg') {
                     d.path.endsWith('.icon') ? this.addIcon(d.i, d.path) : this.addPic(d.i, d.path);
+
+                    return;
+                }
+                if (add.kind === 'col') {
+                    this.colKinds(d.i, Number(d.path.split('.')[1]));
 
                     return;
                 }
