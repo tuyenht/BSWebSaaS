@@ -6469,6 +6469,7 @@
     "menus.ui_already_tip": "Already in this menu — adding it again would duplicate it",
     "menus.ui_unpublished": "Not published",
     "menus.ui_no_match": "Nothing matches what you searched for.",
+    "menus.ui_none_yet": "There is nothing to add yet.",
     "menus.ui_searching": "Searching…",
     "menus.ui_add_n": "Add :n selected items",
     "menus.ui_pick_first": "Choose items to add",

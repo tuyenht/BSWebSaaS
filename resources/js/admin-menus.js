@@ -379,6 +379,7 @@ if (typeof window !== 'undefined' && window.Alpine) {
             tab: 'page',
             search: '',
             results: [],
+            listed: false, // the open tab's list has answered: only then can it be called empty
             searching: false,
             picked: {},
             addTo: 'end',
@@ -1165,6 +1166,7 @@ if (typeof window !== 'undefined' && window.Alpine) {
                 this.search = '';
                 this.picked = {};
                 this.results = [];
+                this.listed = k === 'special'; // that list is already here
                 if (k !== 'url' && k !== 'special') {
                     this.find();
                 }
@@ -1183,10 +1185,16 @@ if (typeof window !== 'undefined' && window.Alpine) {
                     const res = await this.$wire.search(this.search, this.tab, this.menu ? this.menu.key : null);
                     if (ask === seq) {
                         this.results = res.ok ? res.results : [];
+                        this.listed = !!res.ok;
+                        if (!res.ok) {
+                            this.fail(res.message);
+                        }
                     }
                 } catch {
                     if (ask === seq) {
                         this.results = [];
+                        this.listed = false;
+                        this.fail(t.netErr);
                     }
                 } finally {
                     if (ask === seq) {
