@@ -40,18 +40,16 @@ final readonly class AnthropicTextEditor implements TextEditor
      */
     public function __construct(private bool $edits, private bool $checks, private ?string $model = null, private ?bool $repair = null) {}
 
-    /** Whether the job (Rewrite or Check) is switched on and the provider it calls has a key. */
+    /** Whether the job (Rewrite or Check) is switched on and the provider it calls may be called. */
     public static function configured(AiTask $task): bool
     {
         return config("bs-ai.{$task->value}.enabled") === true && self::hasKey($task);
     }
 
-    /** Whether the provider of the job has a key, the switch aside: `ai:eval` measures before it is turned on. */
+    /** Whether the provider of the job may be called (AiKeySource), the switch aside: `ai:eval` measures before it is turned on. */
     public static function hasKey(AiTask $task): bool
     {
-        $provider = Cast::string(config("bs-ai.{$task->value}.provider"), 'anthropic');
-
-        return trim(Cast::string(config("ai.providers.{$provider}.key"))) !== '';
+        return AiProviderCall::possible($task->value);
     }
 
     public function edit(EditRequest $request, ?AiUsageMeter $meter = null): EditedText
@@ -165,9 +163,10 @@ final readonly class AnthropicTextEditor implements TextEditor
     {
         $timeout = max(1, Cast::int(config("bs-ai.{$task->value}.timeout"), 20));
         try {
-            $response = $agent->prompt(
+            $response = AiProviderCall::send(
+                $agent,
                 json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR),
-                provider: Cast::string(config("bs-ai.{$task->value}.provider"), 'anthropic'),
+                task: $task->value,
                 model: $this->model ?? Cast::string(config("bs-ai.{$task->value}.model")),
                 timeout: max(1, min($timeout, self::left($task, $started))),
             );

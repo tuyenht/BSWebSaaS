@@ -119,6 +119,7 @@ use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\AdminSignedInSession;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
+use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
 use App\Modules\Admin\Support\Builder\EntryPicker;
 use App\Modules\Admin\Support\Builder\FormPicker;
@@ -159,6 +160,7 @@ use App\Modules\Rbac\Events\PlatformStaffRemoved;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AdminAddressRule;
+use App\Modules\Shared\Contracts\AiKeySource;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
 use App\Modules\Shared\Contracts\OriginalPublicationDate;
@@ -226,6 +228,9 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->bind(TenantMailConfigurator::class, TenantMailer::class);
         // Storefront's tracking keeps its tokens through the Shared contract; the key stays here.
         $this->app->bind(SecretBox::class, SecretCipherBox::class);
+        // The key of an AI call: the console's stored keys; scoped, it keeps the providers' state for one request
+        $this->app->scoped(StoredAiKeys::class);
+        $this->app->bind(AiKeySource::class, StoredAiKeys::class);
 
         // Per request (Octane-safe): where the website's admin may be opened from, read once.
         $this->app->scoped(AdminAddressLimit::class);

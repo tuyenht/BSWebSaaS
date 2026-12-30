@@ -43,18 +43,16 @@ final readonly class AnthropicPostWriter implements PostWriter
      */
     public function __construct(private ?string $model = null, private ?bool $repair = null) {}
 
-    /** Whether posts may be written: the job is switched on and the provider it calls has a key. */
+    /** Whether posts may be written: the job is switched on and the provider it calls may be called. */
     public static function configured(): bool
     {
         return config('bs-ai.write_post.enabled') === true && self::hasKey();
     }
 
-    /** Whether the provider this writer calls has a key, the switch aside: `ai:eval` measures before it is turned on. */
+    /** Whether the provider this writer calls may be called (AiKeySource), the switch aside: `ai:eval` measures before it is turned on. */
     public static function hasKey(): bool
     {
-        $provider = Cast::string(config('bs-ai.write_post.provider'), 'anthropic');
-
-        return trim(Cast::string(config("ai.providers.{$provider}.key"))) !== '';
+        return AiProviderCall::possible('write_post');
     }
 
     public function outline(PostBrief $brief, ?AiUsageMeter $meter = null): WrittenOutline
@@ -164,9 +162,10 @@ final readonly class AnthropicPostWriter implements PostWriter
      */
     private function ask(PostWriterAgent $agent, array $payload, int $timeout, ?AiUsageMeter $meter): array
     {
-        $response = $agent->prompt(
+        $response = AiProviderCall::send(
+            $agent,
             json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR),
-            provider: Cast::string(config('bs-ai.write_post.provider'), 'anthropic'),
+            task: 'write_post',
             model: $this->model ?? Cast::string(config('bs-ai.write_post.model'), 'claude-sonnet-5-5'),
             timeout: $timeout,
         );

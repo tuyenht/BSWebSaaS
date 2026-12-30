@@ -660,6 +660,7 @@ it('changes nothing on the page of a plan with the tools, and reads the plan wit
     iplSavedForPage(2);
     $admin = iplAdmin(2);
     warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
+    warmAiProviderStates(); // likewise which AI providers may be called
 
     app(Tenancy::class)->enter(2, function () use ($admin): void {
         DB::flushQueryLog();

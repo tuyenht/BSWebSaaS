@@ -56,7 +56,7 @@
 /* The name and the titles of the pictured website take the draft pair's heading face (data-fonts); a
    face is fetched only once something is drawn in it. */
 @font-face {
-    font-family: "Be Vietnam Pro";
+    font-family: "Website Heading Sans";
     font-weight: 400 900;
     font-display: swap;
     src: url("/fonts/heading-bvp.woff2") format("woff2");
@@ -72,11 +72,11 @@
 }
 
 [data-look-preview][data-fonts="bvp"] {
-    --pv-head: "Be Vietnam Pro", Inter, sans-serif;
+    --pv-head: "Website Heading Sans", Inter, sans-serif;
 }
 
 [data-look-preview][data-fonts="lora"] {
-    --pv-head: "Website Heading Serif", Georgia, serif;
+    --pv-head: "Website Heading Serif", Inter, sans-serif;
 }
 
 .look-pv-logo,
