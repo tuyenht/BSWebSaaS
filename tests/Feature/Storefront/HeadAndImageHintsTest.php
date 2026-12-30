@@ -50,11 +50,11 @@ it('draws a partner logo with a small-width srcset, and none when the master is 
 
 it('prints the brand colour as theme-color, and no apple-touch-icon', function (): void {
     $siteId = StorefrontCards::site();
-    app(Tenancy::class)->enter($siteId, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'tokens'], ['value' => ['primary' => '#0ea5e9']]));
+    app(Tenancy::class)->enter($siteId, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'tokens'], ['value' => ['primary' => '#3b82f6']]));
 
     $html = test()->get('http://mau.platform.test/')->assertOk()->getContent();
 
-    expect($html)->toContain('<meta name="theme-color" content="#0ea5e9">')
+    expect($html)->toContain('<meta name="theme-color" content="#3b82f6">')
         ->and($html)->not->toContain('apple-touch-icon');
 });
 

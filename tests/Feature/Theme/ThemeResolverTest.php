@@ -171,6 +171,51 @@ it('draws brand text on the dark footer in the color derived for it, never the r
     expect($css)->toContain('background: var(--color-dark-line, var(--color-dark));');
 });
 
+it('draws brand text and icons on dark grounds in the color derived for them, not the painted fill', function (string $sheet, string $selector): void {
+    expect(stylesheetRule($sheet, $selector))->toContain('color: var(--color-primary-on-dark);');
+})->with([
+    'footer link, hovered or focused' => ['storefront', '.site-footer__link:focus-visible'],
+    'top bar icon' => ['storefront', '.sf-topbar__item .sf-icon'],
+    'top bar link, hovered or focused' => ['storefront', '.sf-topbar__link:focus-visible'],
+    'footer fact icon' => ['storefront', '.sf-footer__fact .sf-icon'],
+    'factory icon' => ['storefront', '.sf-factory__icon'],
+    'project card title on a dark band' => ['sf-cards', '.sf-band--dark .sf-card--project .sf-card__title'],
+]);
+
+it('draws the mark of a page band in the text colour of its disc', function (): void {
+    expect(stylesheetRule('storefront', '.page-band__mark .icon'))->toContain('color: inherit;')
+        ->and(stylesheetRule('storefront', '.page-band__mark'))->toContain('color: var(--color-on-primary);');
+});
+
+it('never washes a brand fill out with white or black in the stylesheet: a hover takes the fitted role', function (): void {
+    $css = (string) preg_replace('~/\*.*?\*/~s', '', (string) StorefrontCss::all());
+
+    // A faint tint (under half brand) carries dark text; a mix that is mostly brand is a fill under white.
+    preg_match_all('~background(?:-color)?:\s*color-mix\(in srgb, var\(--color-primary\) (?:[5-9]\d)%, (?:white|black|#fff|#000)\)~', $css, $washed);
+
+    expect($washed[0])->toBe([])
+        ->and(stylesheetRule('sf-post', '.slot-consult__button:hover'))->toContain('background: var(--color-primary-hover, var(--color-primary));');
+});
+
+it('keeps small brand words on a brand tint at 4.5:1, whatever the brand and the body colour', function (string $sheet, string $selector, float $tint, string $primary): void {
+    preg_match('~color-mix\(in srgb, var\(--color-primary-text\) (\d+)%, var\(--color-text-strong\)\)~', stylesheetRule($sheet, $selector), $mix);
+    expect($mix)->not->toBe([]);
+
+    app(Tenancy::class)->enter(1, function () use ($primary, $tint, $mix): void {
+        SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['primary' => $primary, 'body' => '#64748b']]);
+        $v = app(ThemeResolver::class)->cssVariables();
+
+        $text = ReadableColor::mix($v['color-primary-text'], $v['color-text-strong'], (int) $mix[1] / 100);
+        $ground = ReadableColor::mix($v['color-primary'], $v['color-surface'], $tint);
+
+        expect(ReadableColor::ratio((string) $text, (string) $ground))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
+    });
+})->with([
+    "a quote's initial" => ['sf-blocks', '.sf-quote__avatar--initial', 0.10],
+    'a dragged-over file field' => ['sf-form', '.lead-form__pick--over :is(.lead-form__drop strong, .lead-form__swap)', 0.08],
+    "a card's accented fact" => ['sf-cards', '.sf-card__fact--accent', 0.12],
+])->with(['#3b82f6', '#387a68', '#df001d']);
+
 it('leaves a light brand unchanged on the ink surface', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         SiteSetting::query()->create([
@@ -321,6 +366,23 @@ it('prints no brand palette when the brand seed is not a hex color', function ()
 
         expect(array_filter(array_keys(app(ThemeResolver::class)->cssVariables()), fn (string $key): bool => str_starts_with($key, 'brand-') || str_starts_with($key, 'color-brand-')))->toBe([]);
     });
+});
+
+// The same fixture holds scripts/contrast-check.mjs to these values (tests/js/storefront-contrast-table.test.mjs).
+it('prints for the contrast table’s sample brands the roles the table shows', function (): void {
+    $samples = json_decode((string) file_get_contents(base_path('tests/fixtures/storefront-brand-roles.json')), true, flags: JSON_THROW_ON_ERROR);
+
+    foreach ($samples as $sample) {
+        $v = app(Tenancy::class)->enter(1, function () use ($sample): array {
+            SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'tokens'], ['value' => array_intersect_key($sample, array_flip(['primary', 'ink', 'body']))]);
+            app(StorefrontSettings::class)->forget();
+
+            return app(ThemeResolver::class)->cssVariables();
+        });
+
+        expect([$v['color-primary-text'], $v['color-primary-on-dark'], $v['color-on-primary'], $v['color-primary']])
+            ->toBe([$sample['text'], $sample['onDark'], $sample['onPrimary'], $sample['fill']], $sample['primary']);
+    }
 });
 
 /*
@@ -548,7 +610,7 @@ it('reads secondary text on a form field even when the site paints its page and 
     });
 });
 
-it('keeps the exact brand colour on the soft set button when its text reaches 4.5:1 (a labelled button needs no 3:1 on the band)', function (): void {
+it('keeps the exact amber on the soft set button, whose text reads 4.5:1 (a labelled button needs no 3:1 on the band)', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['primary' => '#f59e0b', 'ink' => '#111111']]);
 
@@ -604,10 +666,21 @@ it('gives the variables of another brand colour without storing it, and leaves i
     });
 });
 
+/** The declarations of the first rule of a storefront stylesheet whose selector list ends with $selector. */
+function stylesheetRule(string $sheet, string $selector): string
+{
+    $css = (string) file_get_contents(resource_path("css/{$sheet}.css"));
+    $start = strpos($css, $selector.' {');
+    expect($start)->not->toBeFalse("{$selector} in {$sheet}.css");
+
+    return substr($css, (int) $start, (int) strpos($css, '}', (int) $start) - (int) $start);
+}
+
 dataset('button brands', [
     'default blue' => ['#3b82f6'], 'green' => ['#16a34a'], 'orange' => ['#ea580c'], 'pink' => ['#ec4899'],
     'sky' => ['#0ea5e9'], 'amber' => ['#f59e0b'], 'yellow' => ['#ffd400'], 'red' => ['#dc2626'], 'navy' => ['#2050a0'],
-    'very light' => ['#fefce8'], 'very dark' => ['#0b1020'], 'grey' => ['#7a7a7a'], 'not a hex colour' => ['rebeccapurple'],
+    'very light' => ['#fefce8'], 'very dark' => ['#0b1020'], 'grey' => ['#7a7a7a'], 'blue white reads 4.6:1 on' => ['#2b72e5'], 'grey white reads 4.5:1 on' => ['#767676'],
+    'not a hex colour' => ['rebeccapurple'],
 ]);
 
 /** @return array<string, string> */

@@ -84,19 +84,15 @@ final readonly class ThemeResolver
 
     /** @var array<string, string> */
     private const array DEFAULTS = [
-        // #3b82f6, not the more obvious #0a66c2: storefront.css puts `ink` as TEXT on
-        // top of `primary` (buttons, CTAs) as well as using it for headings — a site
-        // that never configures a theme gets this pairing for free, and #0a66c2 only
-        // clears ~3.3:1 against #111111 (WCAG2AA needs 4.5:1 for normal text; axe
-        // caught it live in the `cwv` CI job, 23/09). #3b82f6 clears ~5.1:1.
+        // What is drawn on a brand fill takes `color-on-primary`, derived with the fill (brandFill()):
+        // no default has to read well under the ink.
         'primary' => self::DEFAULT_PRIMARY,
         'surface' => '#ffffff',
         'font' => 'Inter, Inter-Fallback, system-ui, sans-serif',
         // Storefront seeds (docs/notes/section-style-system.md §1 — persisted per site, so
         // renaming one means migrating every tenant's data; CSS roles derive from these): `ink` is the
-        // near-black used for headings, dark-surface fills (header/footer), and text
-        // on top of `primary` — one brand decision, reused across those three
-        // contexts. `body` is long-form copy, deliberately softer than `ink` for
+        // near-black used for headings and dark-surface fills (header/footer): one
+        // brand decision, reused across both. `body` is long-form copy, deliberately softer than `ink` for
         // readability over a full article.
         'ink' => '#111111',
         'body' => '#333333',
@@ -361,8 +357,8 @@ final readonly class ThemeResolver
                 'body' => $onBrand,
                 'link' => $onBrand,
                 'pri-bg' => $brandButton,
-                // A deepened band reads barely 4.5:1 on white: its button's text is fitted on the hover tint, so the hover still shows.
-                'pri-fg' => $brandButton === $white ? $fit($brand, $brand === $primary ? $white : self::FAINT_WHITE) : $this->textOnFill($ink, $ink),
+                // A band may read barely 4.5:1 on white: its button's text is fitted on the hover tint, so the hover still shows.
+                'pri-fg' => $brandButton === $white ? $fit($brand, self::FAINT_WHITE) : $this->textOnFill($ink, $ink),
             ],
             'dark' => [
                 'bg' => $ink,

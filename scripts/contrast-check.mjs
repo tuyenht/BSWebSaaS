@@ -440,7 +440,7 @@ const ROWS = [
 
 // ── Storefront --primary-text ───────────────────────────────────────────────────────────────
 // Mirrors App\Modules\Theme\Theming\ReadableColor::onAll() as ThemeResolver::cssVariables() calls
-// it: the brand seed darkened (hue kept) until it reads on the card surface AND the page background.
+// it: the brand seed darkened (hue kept) until it reads on the card surface, the page AND the tinted band.
 // Sample brands only (no tenant data): the default seed, a light amber, a very light yellow, and the
 // common middle and dark tones.
 const themeResolver = read('app/Modules/Theme/Theming/ThemeResolver.php');
@@ -450,6 +450,7 @@ const defaultSeed = (key) => {
     return value ?? themeResolver.match(new RegExp(` ${constant} = '(#[0-9a-fA-F]{3,6})';`))?.[1];
 };
 const pageShare = Number(themeResolver.match(/PAGE_SURFACE_SHARE = ([\d.]+);/)?.[1]);
+const tintShare = Number(themeResolver.match(/TINT_SURFACE_SHARE = ([\d.]+);/)?.[1]);
 const SEEDS = [
     { name: 'mặc định (ThemeResolver::DEFAULTS)', primary: defaultSeed('primary'), surface: defaultSeed('surface'), ink: defaultSeed('ink'), body: defaultSeed('body') ?? '#333333' },
     { name: 'thương hiệu amber mẫu', primary: '#f59e0b', surface: '#ffffff', ink: '#0f172a', body: '#334155' },
@@ -472,11 +473,13 @@ function readableOn(color, backgrounds, minimum = 4.5) {
 }
 
 // storefront.css: body { background: color-mix(in srgb, var(--surface) 97%, var(--ink)) }
-const storefrontPage = (seed) => hex(mix(parseColor(seed.surface, {}), parseColor(seed.ink, {}), pageShare, 1 - pageShare, 'srgb'));
-const storefrontPrimaryText = (seed) => readableOn(seed.primary, [seed.surface, storefrontPage(seed)]);
+const surfaceOverInk = (seed, share) => hex(mix(parseColor(seed.surface, {}), parseColor(seed.ink, {}), share, 1 - share, 'srgb'));
+const storefrontPage = (seed) => surfaceOverInk(seed, pageShare);
+const storefrontPrimaryText = (seed) => readableOn(seed.primary, [seed.surface, storefrontPage(seed), surfaceOverInk(seed, tintShare)]);
 // Mirrors ThemeResolver's --color-primary-on-dark (old --primary-on-ink): the brand lightened (hue
-// kept) until it reads on the dark ink.
-const storefrontPrimaryOnInk = (seed) => readableOn(seed.primary, [seed.ink]);
+// kept) until it reads on the dark ink and on the footer's raised card (88% ink + white).
+const inkRaised = (seed) => hex(mix(parseColor(seed.ink, {}), rgba(255, 255, 255), 0.88, 0.12, 'srgb'));
+const storefrontPrimaryOnInk = (seed) => readableOn(seed.primary, [seed.ink, inkRaised(seed)]);
 // Mirrors ThemeResolver::brandFill(). White reading 3:1 on the brand → white, on the brand deepened in
 // OKLCH (hue and chroma kept) until white reads 4.5:1 (ReadableColor::underWhite). Else the brand as
 // chosen, with a deep same-hue shade (ReadableColor::darkShade), or the ink when no shade reaches it.
@@ -630,7 +633,7 @@ lines.push('', hcFailed.length === 0
     ? `Mọi cặp của bảng đầu cũng đạt khi bật tương phản cao, cho cả ${BRANDS.length} màu thương hiệu, sáng và tối.`
     : `Cặp chưa đạt khi bật tương phản cao: ${hcFailed.join(' · ')}`);
 
-lines.push('', `**Storefront — chữ màu thương hiệu** (\`--color-primary-text\` cho chữ trên nền sáng: thẻ = \`--color-surface\`, nền trang = \`color-mix(in srgb, --surface ${pageShare * 100}%, --ink)\`; \`--color-primary-on-dark\` cho chữ trên nền tối \`--ink\`: footer, menu con, CTA phụ; \`--color-on-primary\` cho chữ trên nền \`--color-primary\`, là màu thương hiệu đã chọn, được làm đậm khi chữ trắng đạt 3:1 mà chưa đạt 4,5:1. Tên cũ \`--primary-text\` · \`--primary-on-ink\` mang đúng giá trị đó.)`, '');
+lines.push('', `**Storefront — chữ màu thương hiệu** (\`--color-primary-text\` cho chữ trên nền sáng: thẻ = \`--color-surface\`, nền trang = \`color-mix(in srgb, --surface ${pageShare * 100}%, --ink)\`, dải nền nhạt = ${tintShare * 100}% \`--surface\`; \`--color-primary-on-dark\` cho chữ trên nền tối \`--ink\` và thẻ nổi của chân trang (88% \`--ink\`): footer, menu con, CTA phụ; \`--color-on-primary\` cho chữ trên nền \`--color-primary\`, là màu thương hiệu đã chọn, được làm đậm khi chữ trắng đạt 3:1 mà chưa đạt 4,5:1. Tên cũ \`--primary-text\` · \`--primary-on-ink\` mang đúng giá trị đó.)`, '');
 lines.push('| Bộ màu | `--primary` (đã chọn) | `--color-primary-text` | trên `--color-surface` | trên nền trang | `--color-primary-on-dark` | trên `--ink` | `--color-on-primary` | trên `--color-primary` (nền được tô) |', '|---|---|---|---|---|---|---|---|---|');
 for (const seed of SEEDS) {
     const text = storefrontPrimaryText(seed);

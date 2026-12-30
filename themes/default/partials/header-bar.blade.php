@@ -168,7 +168,7 @@
     @if (! empty($drawerMenu))
         @php
             // The phone menu's tone (light by default; dark when set to dark or to follow the header bar) and its colours,
-            // derived from the site's seeds (DrawerTones); the stylesheet's fallbacks apply to seeds that are not hex.
+            // derived from the site's seeds and painted brand fill (DrawerTones); the stylesheet's fallbacks apply when they are not hex.
             $sfDrawerDark = \App\Modules\Theme\Chrome\StorefrontChrome::drawerDark($header);
             $sfDrawerTones = \App\Modules\Theme\Theming\DrawerTones::css($tokens['surface'] ?? '', $tokens['ink'] ?? '', $tokens['color-primary'] ?? '', $sfDrawerDark, ($header['drawer_accent'] ?? 'neutral') === 'brand');
         @endphp

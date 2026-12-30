@@ -229,7 +229,7 @@ it('fits every colour set to the brand: text 4.5:1 and the button text 4.5:1 (it
         foreach (['head', 'body', 'link', 'sec-fg'] as $role) {
             expect(ReadableColor::ratio($variables["sch-{$set}-{$role}"], $bg))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "{$set} {$role} on {$primary}");
         }
-        // Owner decision 04/12/2026: the soft set keeps the exact brand colour on its labelled button, so only brand/dark hold the fill to 3:1.
+        // Owner decision 04/12/2026: the soft set's labelled button takes the page button's fill (no 3:1 on the band), so only brand/dark hold the fill to 3:1.
         if ($set !== 'soft') {
             expect(ReadableColor::ratio($variables["sch-{$set}-pri-bg"], $bg))->toBeGreaterThanOrEqual(3.0, "{$set} button on {$primary}");
         }
