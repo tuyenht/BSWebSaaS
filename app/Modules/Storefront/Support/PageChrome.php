@@ -41,9 +41,9 @@ final readonly class PageChrome
     /**
      * The page chrome for the active locale: the optional rich header/footer (site settings,
      * normalized; null = the classic one, read through the same one-query settings reader the design
-     * tokens use), the floating contact buttons, the analytics token, the business identity, the
-     * menus, the <html lang> and the hreflang alternates the caller worked out (none for a page that
-     * was not found).
+     * tokens use), the notice bar's text (null = no bar), the floating contact buttons, the analytics
+     * token, the business identity, the menus, the <html lang> and the hreflang alternates the caller
+     * worked out (none for a page that was not found).
      *
      * @param  string  $requestPath  the prefixed path of the page, for the menus' active state
      * @param  list<array{hreflang: string, href: string}>  $hreflang
@@ -100,6 +100,8 @@ final readonly class PageChrome
             'mobileMenu' => $mobileMenu,
             'footerMenu' => $footer === null ? [] : ($menus[$footer['region']] ?? []),
             'header' => $header,
+            // The notice bar above the header, in the page's language (read with the header's setting; null = none).
+            'noticeBar' => StorefrontChrome::notice($this->settings->get('storefront', 'notice'), $locale),
             'drawerProducts' => $drawerProducts,
             // The contact page for the header's quote button, which stands there only while no menu is assigned:
             // looked up only then (null: not looked up; '': no such page in this language, the button calls the site's phone).

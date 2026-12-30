@@ -1,5 +1,9 @@
 @php
     use App\Modules\Admin\Livewire\WebsiteAppearanceSettings;
+    use App\Modules\Admin\Support\LangBar;
+    use App\Modules\Admin\Support\LangName;
+    use App\Modules\Admin\Support\Settings\SetNoticeBar;
+    use App\Modules\Tenancy\Context\SiteLocale;
     use Illuminate\Support\Js;
 
     // "Giao diện website" (design: settings section `appearance`): first the preview of the website in
@@ -9,17 +13,23 @@
     // moves into the "⋮" of the title row), one card per group and the page's own save bar. Each
     // image slot holds one picture from the Image library: "Đổi ảnh" / the empty box open it for that
     // slot, "Gỡ ảnh" empties it; the change is kept in the draft until saved. The share image is set
-    // in "Google & mạng xã hội": its row here only leads there.
+    // in "Google & mạng xã hội": its row here only leads there. The card "Hiển thị" holds the notice bar's
+    // switch and, while it is on (or its text is in error), its text in the language chosen on the card's
+    // language bar.
     $glyph = 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
     $label = 'text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong';
     $errorCount = count($errors->keys());
     $groups = ['color' => ['brand_color', 'fonts'], 'layout' => ['density', 'corners', 'motion'], 'brand' => [...WebsiteAppearanceSettings::SLOTS, 'share']];
+    $noticeBad = preg_grep('/\Anotice(\.|\z)/', $errors->keys()) !== [];
+    $groups['show'] = $noticeOn === true || $noticeBad ? ['notice_on', 'notice_text'] : ['notice_on'];
     // "Có tìm kiếm" and the phone menu's tone and accent: only for a site that has a header setting.
     if ($hasMenu) {
         $groups['menu'] = ['search', 'tone', 'accent'];
     }
     // The error keys each card answers for: its badge counts its own errors, the banner counts the page's.
-    $errorKeys = ['color' => '/\A(brand|fonts)\z/', 'layout' => '/\A(density|corners|motion)\z/', 'brand' => '/\Aimages(\.|\z)/', 'menu' => '/\A(tone|accent)\z/'];
+    $errorKeys = ['color' => '/\A(brand|fonts)\z/', 'layout' => '/\A(density|corners|motion)\z/', 'brand' => '/\Aimages(\.|\z)/', 'menu' => '/\A(tone|accent)\z/', 'show' => '/\A(noticeOn|notice)(\.|\z)/'];
+    $imagesBad = preg_grep($errorKeys['brand'], $errors->keys()) !== [];
+    $showBad = preg_grep($errorKeys['show'], $errors->keys()) !== [];
     $infoBox = 'rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]';
     // Each choice: its options in the design's order (value → swatch, when it has one).
     $choices = [
@@ -39,7 +49,7 @@
 
     <div class="@container/look flex flex-col gap-4" data-set-form
          x-data="{ open: 'color', info: null }"
-         x-on:look-first-error.window="open = {{ Js::from($errors->has('brand') || $errors->has('fonts') ? 'color' : ($errors->has('density') || $errors->has('corners') || $errors->has('motion') ? 'layout' : ($errors->has('tone') || $errors->has('accent') ? 'menu' : 'brand'))) }}; $nextTick(() => $el.querySelector('[data-ferr-focus]')?.focus())">
+         x-on:look-first-error.window="open = {{ Js::from($errors->has('brand') || $errors->has('fonts') ? 'color' : ($errors->has('density') || $errors->has('corners') || $errors->has('motion') ? 'layout' : ($showBad && ! $imagesBad ? 'show' : ($errors->has('tone') || $errors->has('accent') ? 'menu' : 'brand')))) }}; $nextTick(() => $el.querySelector('[data-ferr-focus]')?.focus())">
 
         <x-bs-admin::settings-stamp :stamp="$stamp" />
 
@@ -112,11 +122,12 @@
                     $bodyId = 'look-g-'.$group;
                     $groupBad = count(preg_grep($errorKeys[$group], $errors->keys()) ?: []);
                 @endphp
-                <div class="overflow-hidden rounded-[9px] border bg-surface"
+                {{-- "Hiển thị" clips nothing: the language bar's panel reaches past the card. --}}
+                <div class="{{ $group === 'show' ? '' : 'overflow-hidden ' }}rounded-[9px] border bg-surface"
                      x-bind:class="open === {{ Js::from($group) }} ? 'border-primary-text/25 shadow-card' : 'border-border'"
                      x-on:bs-jump-open="open = {{ Js::from($group) }}">
                     <h2>
-                        <button type="button" class="flex min-h-control-row w-full items-center gap-2.5 px-4 py-3 text-start hover:bg-surface-hover"
+                        <button type="button" class="{{ $group === 'show' ? 'rounded-t-[8px] aria-[expanded=false]:rounded-b-[8px] ' : '' }}flex min-h-control-row w-full items-center gap-2.5 px-4 py-3 text-start hover:bg-surface-hover"
                                 x-bind:class="open === {{ Js::from($group) }} && 'bg-primary-soft/60'"
                                 x-on:click="open = open === {{ Js::from($group) }} ? null : {{ Js::from($group) }}"
                                 x-bind:aria-expanded="open === {{ Js::from($group) }} ? 'true' : 'false'" aria-controls="{{ $bodyId }}">
@@ -182,6 +193,64 @@
                                         @endforeach
                                     </div>
                                     <span class="text-caption leading-normal text-text-muted">{{ __('admin.look.steps_note') }}</span>
+                                </div>
+                                @continue
+                            @endif
+
+                            @if ($key === 'notice_on')
+                                @php
+                                    $bad = $errors->has('noticeOn');
+                                @endphp
+                                <div class="col-span-full flex items-start justify-between gap-4" wire:key="look-f-notice-on" data-look-notice data-jump="notice-bar">
+                                    <div class="flex min-w-0 flex-col gap-1">
+                                        <span id="{{ $fid }}-l" class="text-[calc(0.84375rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('admin.look.f.notice_on') }}</span>
+                                        @error('noticeOn')
+                                            <span id="{{ $errId }}" data-ferr class="inline-flex items-start gap-[5px] text-caption text-danger-text">
+                                                <x-bs-admin::icon name="ri-error-warning" class="mt-px size-[min(1.5rem,calc(0.8125rem+var(--user-text-boost)))] shrink-0" /><span class="min-w-0">{{ $message }}</span>
+                                            </span>
+                                        @enderror
+                                    </div>
+                                    <x-bs-admin::switch :checked="$noticeOn === true" aria-labelledby="{{ $fid }}-l" wire:click="toggleNotice" data-jump-focus :data-ferr-focus="$bad" :aria-describedby="$bad ? $errId : null" />
+                                </div>
+                                @continue
+                            @endif
+
+                            @if ($key === 'notice_text')
+                                @php
+                                    $bag = 'notice.'.$noticeLang;
+                                    $bad = $errors->has($bag) || $errors->has('notice');
+                                    $multi = count($locales) > 1;
+                                @endphp
+                                <div class="flex min-w-0 flex-col gap-2.5" wire:key="look-f-notice-text">
+                                    @if ($multi)
+                                        @php
+                                            $langRows = [];
+                                            foreach ($noticeTexts as $code => $text) {
+                                                $langRows[$code] = ['done' => $text !== '' ? 1 : 0, 'mark' => null, 'live' => false];
+                                            }
+                                            $siteLocale = app(SiteLocale::class);
+                                            $langBar = LangBar::items($langRows, $locales, $siteLocale->default(), $siteLocale->public(), $noticeLang, 1, static fn (): string => '#');
+                                        @endphp
+                                        <x-bs-admin::lang-bar :langs="$langBar" :manage="route('admin.settings.languages')" pick="setNoticeLang">
+                                            <x-slot:note></x-slot:note>
+                                        </x-bs-admin::lang-bar>
+                                    @endif
+                                    <div class="flex min-w-0 flex-col gap-1.5" wire:key="look-f-notice-text-{{ $noticeLang }}">
+                                        <span class="flex flex-wrap items-center gap-x-[7px] gap-y-1 {{ $label }}">
+                                            <label for="{{ $fid }}" class="cursor-pointer">{{ __('admin.look.f.notice_text') }}</label>
+                                            @if ($multi)
+                                                <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text">{{ LangName::short($noticeLang) }}</span>
+                                            @endif
+                                        </span>
+                                        <input id="{{ $fid }}" type="text" wire:model.live.blur="{{ $bag }}" maxlength="{{ SetNoticeBar::TEXT_MAX }}" lang="{{ $noticeLang }}"
+                                               aria-invalid="{{ $bad ? 'true' : 'false' }}" @if ($bad) data-ferr-focus aria-describedby="{{ $errId }}" @endif
+                                               class="field w-full min-w-0 rounded-md border bg-surface px-2.5 text-text {{ $bad ? 'border-danger-text' : 'border-border-input' }}">
+                                        @if ($bad)
+                                            <span id="{{ $errId }}" data-ferr class="inline-flex items-start gap-[5px] text-caption text-danger-text">
+                                                <x-bs-admin::icon name="ri-error-warning" class="mt-px size-[min(1.5rem,calc(0.8125rem+var(--user-text-boost)))] shrink-0" /><span class="min-w-0">{{ $errors->first($bag) ?: $errors->first('notice') }}</span>
+                                            </span>
+                                        @endif
+                                    </div>
                                 </div>
                                 @continue
                             @endif
