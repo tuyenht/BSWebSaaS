@@ -187,11 +187,16 @@ it('preloads the one Inter Latin and Vietnamese file only for a site whose font 
     $site = Site::query()->firstWhere('name', 'An Vinh');
     $preload = '<link rel="preload" href="/fonts/inter-latin-vi.woff2" as="font" type="font/woff2" crossorigin>';
 
+    $setFont = fn (string $font) => app(Tenancy::class)->enter($site->id, fn () => SiteSetting::query()->updateOrCreate(
+        ['group_name' => 'theme', 'key' => 'tokens'], ['value' => ['font' => $font]],
+    ));
+    // A site that chose nothing is on Inter.
+    expect($this->get('http://anvinh.platform.test/')->assertOk()->getContent())->toContain($preload);
+
+    $setFont('system-ui, sans-serif');
     expect($this->get('http://anvinh.platform.test/')->assertOk()->getContent())->not->toContain('rel="preload"');
 
-    app(Tenancy::class)->enter($site->id, fn () => SiteSetting::query()->create(
-        ['group_name' => 'theme', 'key' => 'tokens', 'value' => ['font' => 'Inter, Inter-Fallback, system-ui, sans-serif']],
-    ));
+    $setFont('Inter, Inter-Fallback, system-ui, sans-serif');
 
     $html = $this->get('http://anvinh.platform.test/')->assertOk()->getContent();
     expect($html)->toContain($preload)
