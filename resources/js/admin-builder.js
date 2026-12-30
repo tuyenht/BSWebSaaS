@@ -103,7 +103,8 @@ export function trusted(event, { origin, frames, count }) {
         case 'error':
             return CODES.includes(d.code) && (d.code === 429 ? whole(d.retry, 1, 300) : d.retry === 0) ? d : null;
         case 'scroll':
-            return whole(d.i, 0, count) && whole(d.off, 0, MAX_PX) ? d : null;
+            // (above the first block: short of it)
+            return whole(d.i, 0, count) && whole(d.off, d.i === 0 ? -MAX_PX : 0, MAX_PX) ? d : null;
         case 'select':
             if (!whole(d.i, 0, count - 1)) {
                 return null;

@@ -1327,6 +1327,35 @@ test('the page says a press has begun, goes where the editor says, and drops a p
     assert.deepEqual(went, [top + 40]);
 });
 
+test('the page scrolled to its own header, above the first block: the next version opens there', async (t) => {
+    const { w, doc, sent, tell } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    let y = 0;
+    Object.defineProperty(w, 'scrollY', { get: () => y, configurable: true });
+    doc.querySelectorAll('[data-pb-i]').forEach((el, k) => {
+        el.getBoundingClientRect = () => ({ top: 120 + k * 100 - y, left: 0, right: 1000, bottom: 220 + k * 100 - y, width: 1000, height: 100 });
+    });
+    const at = async (to) => {
+        y = to;
+        sent.length = 0;
+        w.dispatchEvent(new w.Event('scroll'));
+        await new Promise((r) => setTimeout(r, 40));
+        const { i, off } = sent.map((s) => s.m).find((m) => m.type === 'scroll') ?? {};
+
+        return [i, off];
+    };
+    assert.deepEqual(await at(11), [0, -109]);
+    assert.deepEqual(await at(130), [0, 10]);
+    assert.deepEqual(await at(225), [1, 5]);
+    const went = [];
+    w.scrollTo = (o) => went.push(o.top);
+    tell({ type: 'scroll', i: 0, off: -109 });
+    assert.deepEqual(went, [11]);
+    const say = { type: 'scroll', nonce: 'a'.repeat(32), i: 0, off: -109 };
+    assert.deepEqual(trusted(msg(say), ctx), say);
+    assert.equal(trusted(msg({ ...say, i: 1 }), ctx), null, 'only the first block has something above it');
+});
+
 test('the veil over a page whose next version is slow to come lets a press through to that page', () => {
     const css = readFileSync(new URL('../../resources/css/admin-builder.css', import.meta.url), 'utf8');
     assert.match(css, /\n\.pb-veil \{[^}&]*pointer-events: none;/);

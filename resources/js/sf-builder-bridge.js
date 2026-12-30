@@ -5,7 +5,7 @@
 // (<meta name="bs-pb-error">, with the seconds to wait for a 429): this passes it on as `error`.
 //
 // A drawn page first goes back to where the previous one was (`#pb=<block>.<pixels>` on the address
-// the editor posted to: that many pixels below the top of that block, data-pb-i), then says `ready`
+// the editor posted to: that many pixels below the top of that block, data-pb-i, or short of the first one), then says `ready`
 // with how many of the editor's blocks it drew (distinct data-pb-i: every block a shared block brings
 // carries its reference's place, so one reference of three blocks is one) and its height; after that
 // it reports where it is scrolled to (`scroll`, at most once a frame) so the next version opens at the
@@ -89,7 +89,7 @@ if (nonce && window.parent !== window && error) {
         }
     };
     const restore = () => {
-        const at = /^#pb=(\d{1,4})\.(\d{1,8})$/.exec(window.location.hash);
+        const at = /^#pb=(\d{1,4})\.(-?\d{1,8})$/.exec(window.location.hash);
         if (at) {
             goTo(at[1], Number(at[2]));
         }
@@ -712,18 +712,17 @@ if (nonce && window.parent !== window && error) {
     const scrolled = () => {
         const y = window.scrollY;
         let i = -1;
-        let off = 0;
+        let off;
+        // (above the first block, where the page's own header is: that many pixels short of it)
         for (const el of blocks()) {
             const t = top(el);
-            if (t > y + 1) {
+            if (i >= 0 && t > y + 0.5) {
                 break;
             }
-            i = Number.parseInt(el.dataset.pbI, 10);
-            off = Math.max(0, Math.round(y - t));
+            i = Number(el.dataset.pbI);
+            off = Math.round(y - t);
         }
-        if (Number.isInteger(i) && i >= 0) {
-            send({ type: 'scroll', i, off });
-        }
+        send({ type: 'scroll', i, off }); // (the editor drops the -1 of a page without blocks)
     };
 
     // what lies under the pointer in block i, for the editor to find the field that holds it (board
@@ -876,7 +875,7 @@ if (nonce && window.parent !== window && error) {
         } else if ((d.type === 'start' || d.type === 'again') && whole(d.i)) {
             // words the editor put on the page, or ones pressed on the page before this one: pressed here
             typeLoad().then(() => type?.[d.type](d.i, d.path, d.text));
-        } else if (d.type === 'scroll' && d.off >= 0) {
+        } else if (d.type === 'scroll' && (d.off >= 0 || d.i === 0)) {
             // the page before this one was scrolled while this one was drawn
             goTo(d.i, d.off);
         } else if (d.type === 'adds' && Number.isInteger(d.i) && Array.isArray(d.list)) {
