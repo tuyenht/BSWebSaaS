@@ -469,7 +469,7 @@ it('tells a member who does not handle the payments whom to ask, and offers no p
         app(UpgradeInvitation::class)->set(true);
         maiOpen($user, $file)->assertSeeHtml('data-ai-locked')->assertSeeHtml('data-plan-lock-ask')->assertSee(__('admin.pu.ask_billing'))
             ->assertDontSeeHtml('data-plan-lock-cta')->assertDontSee('Xem gói nâng cấp')
-            ->assertSeeHtml(trim((string) \Illuminate\Support\Js::from(__('form_builder.ai.lock_toast_ask')), "'"));
+            ->assertSeeHtml(trim((string) Js::from(__('form_builder.ai.lock_toast_ask')), "'"));
     });
 });
 
