@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Cms\Actions\SaveEntryDraft;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\LegalDocumentRejectedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Shared\Support\Cast;
+use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -38,8 +41,11 @@ use Illuminate\Support\Facades\Gate;
  * meanwhile. A file deleted for good takes its rows along (MediaObserver), and so does a post purged for
  * good (EntryObserver). A post moved out of the section keeps its rows.
  *
+ * A post of the document library (DocumentLibrary) carries one such file, under the same checks and in the
+ * same rows: attachOne(), where a second one takes the place of the first.
+ *
  * of() reads no plan feature, no section and no right: the caller gates first, and asks only for posts
- * that are filed under the section now, since the rows of a post outside it are not its document files.
+ * that are filed under one of the two sections now, since the rows of a post outside it are not its document files.
  *
  * Holds no state, so it is Octane-safe.
  */
@@ -72,24 +78,78 @@ final readonly class LegalDocumentFiles
         }
 
         DB::transaction(function () use ($entry, $mediaUlids, $actor): void {
-            $locked = Entry::query()->whereKey($entry->id)->lockForUpdate()->first()
-                ?? throw (new ModelNotFoundException)->setModel(Entry::class, [$entry->id]);
-            $entry->setRawAttributes($locked->getAttributes(), true);
-            $entry->unsetRelation('taxonomies'); // categories loaded before the lock may be stale
-
-            if (! Gate::forUser($actor)->allows('update', $entry)) {
-                throw new AuthorizationException(__('entries.err_update_forbidden'));
-            }
-            $lock = $this->changes->scheduleLock($entry, $actor);
-            if ($lock !== null) {
-                throw new AuthorizationException(__('entries.err_'.$lock));
-            }
-            if ($entry->type !== 'post' || ($this->sections->forEntry($entry)['key'] ?? null) !== LegalDocumentSection::KEY) {
-                throw new LegalDocumentRejectedException('not_in_section');
-            }
-
+            $this->hold($entry, $actor);
+            $this->assertIn(LegalDocumentSection::KEY, $entry);
             $this->write($entry, $this->accepted($entry, $mediaUlids));
         });
+    }
+
+    /**
+     * Give a post of the document library its one file, in the place of the one it has, or take it off
+     * (null). $withEntry, when given, writes the post's own fields under the same lock and transaction: the
+     * file stands first, so a live post may be filed under the section in the same save. The post must be
+     * in the section once that is done, and a live one must keep a file (LegalDocumentPublication).
+     *
+     * @param  (Closure(Entry): void)|null  $withEntry
+     *
+     * @throws LegalDocumentRejectedException not_in_section · file_missing · file_type · file_size
+     * @throws IncompleteLegalDocumentException the post is on the website and would have no file there
+     * @throws SectionReadOnlyException the website's plan does not give the section
+     * @throws AuthorizationException the member may not change this post, or not while it is scheduled
+     * @throws ModelNotFoundException the post left meanwhile (purged), or is another website's
+     */
+    public function attachOne(Entry $entry, ?string $mediaUlid, User $actor, ?Closure $withEntry = null): void
+    {
+        DB::transaction(function () use ($entry, $mediaUlid, $actor, $withEntry): void {
+            $this->hold($entry, $actor);
+            if ($withEntry === null) {
+                $this->assertIn(DocumentLibrary::KEY, $entry);
+            }
+            $this->write($entry, $this->accepted($entry, $mediaUlid === null ? [] : [$mediaUlid]));
+            if ($withEntry !== null) {
+                $withEntry($entry);
+                $entry->unsetRelation('taxonomies'); // its categories may have changed: read the main one again
+                $this->assertIn(DocumentLibrary::KEY, $entry);
+            }
+            app(SectionWrites::class)->guard($entry);
+            app(LegalDocumentPublication::class)->guardLive($entry);
+        });
+    }
+
+    /** Whether the post has a file visitors can be given now: one in the Trash is none. */
+    public static function any(Entry $entry): bool
+    {
+        return self::rowsOf($entry)->whereIn('media_id', Media::query()->select('id'))->exists();
+    }
+
+    /**
+     * Lock the post's row and judge the member on it as it stands now.
+     *
+     * @throws AuthorizationException
+     * @throws ModelNotFoundException
+     */
+    private function hold(Entry $entry, User $actor): void
+    {
+        $locked = Entry::query()->whereKey($entry->id)->lockForUpdate()->first()
+            ?? throw (new ModelNotFoundException)->setModel(Entry::class, [$entry->id]);
+        $entry->setRawAttributes($locked->getAttributes(), true);
+        $entry->unsetRelation('taxonomies'); // categories loaded before the lock may be stale
+
+        if (! Gate::forUser($actor)->allows('update', $entry)) {
+            throw new AuthorizationException(__('entries.err_update_forbidden'));
+        }
+        $lock = $this->changes->scheduleLock($entry, $actor);
+        if ($lock !== null) {
+            throw new AuthorizationException(__('entries.err_'.$lock));
+        }
+    }
+
+    /** @throws LegalDocumentRejectedException not_in_section */
+    private function assertIn(string $sectionKey, Entry $entry): void
+    {
+        if ($entry->type !== 'post' || ($this->sections->forEntry($entry)['key'] ?? null) !== $sectionKey) {
+            throw new LegalDocumentRejectedException('not_in_section');
+        }
     }
 
     /**

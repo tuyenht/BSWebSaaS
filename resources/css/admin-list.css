@@ -2987,6 +2987,31 @@
         }
     }
 
+    /* ── The document library's list (kind="posts" data-cols="documents"): the file's kind and size in a column of
+       its own after the category, from 900; narrower they stand in the line under the name. ──────────────── */
+    .list-c-file {
+        display: none;
+    }
+
+    @container list (width >= 56.25rem) {
+        .list-rows[data-kind='posts'][data-cols='documents'][data-kind] .list-g {
+            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [cat] fit-content(var(--list-w-cat)) [file] fit-content(10.5rem) [step] fit-content(var(--list-w-step)) [st] minmax(9.5rem, max-content) [act] auto [end];
+        }
+
+        .list-rows[data-kind='posts'][data-cols='documents'][data-kind]:not([data-hide~='au']):not([data-fold~='au']) .list-g {
+            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [cat] fit-content(var(--list-w-cat)) [file] fit-content(10.5rem) [step] fit-content(var(--list-w-step)) [st] minmax(9.5rem, max-content) [au] fit-content(8.75rem) [act] auto [end];
+        }
+
+        .list-rows[data-cols='documents'] .list-c-file {
+            display: block;
+            grid-column: file;
+        }
+
+        .list-rows[data-cols='documents'] .list-m[data-for='file'] {
+            display: none;
+        }
+    }
+
     /* A document's row (the «Văn bản» list): its kind and number over the title, then its days, issuer and state. */
     .list-doc {
         display: block;

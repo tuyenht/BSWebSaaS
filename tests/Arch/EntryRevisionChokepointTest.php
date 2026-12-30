@@ -34,7 +34,8 @@ use Illuminate\Support\Facades\File;
  */
 
 // The roads that change an entry's public status. TransitionEntryStatus only ever takes content
-// off the site (draft / archived / scheduled — publishing goes through PublishEntry).
+// off the site (draft / archived / scheduled — publishing goes through PublishEntry), or brings a post
+// back from the Trash with the status it had there, a document without its file as a draft.
 // ApproveEntryForLater never puts content live itself: it sets a waiting post to `scheduled` and back,
 // and at the time hands the publishing move to ApplyEntryWorkflowTransition. UnpublishExpiredEntry only
 // takes a live post off at its end time.

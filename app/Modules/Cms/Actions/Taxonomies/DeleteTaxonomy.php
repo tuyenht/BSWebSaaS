@@ -231,8 +231,9 @@ final readonly class DeleteTaxonomy
             // (its pivot row holds the category), and no later one can. What was published since this began counts too.
             $left = $this->documents->newlyUnfinished($unfinished);
             if ($left > 0) {
+                $reason = $this->documents->onlyFilesLack($unfinished) ? 'documents_no_file' : 'documents_incomplete';
                 $this->sections->flush();   // what it remembers now is the tree that rolls back
-                throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
+                throw new TaxonomyChangeRejectedException($reason, count: $left);
             }
             if ($untyped) {
                 $this->sections->flush();   // as above
