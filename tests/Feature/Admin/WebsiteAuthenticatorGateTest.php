@@ -268,7 +268,7 @@ it('tells a member without the app nothing of the waiting work on an error page,
 });
 
 it('keeps an exact list of what is open, and of what a website’s admin answers outside the gate', function (): void {
-    expect(RequireWebsiteAuthenticator::OPEN_ROUTES)->toBe(['admin.account', 'admin.session.ping', 'admin.theme.save', 'admin.theme.reset', 'admin.hint.dismiss']);
+    expect(RequireWebsiteAuthenticator::OPEN_ROUTES)->toBe(['admin.account', 'admin.session.ping', 'admin.theme.save', 'admin.theme.reset', 'admin.hint.dismiss', 'admin.websites.mine']);
 
     $tenant = collect(app('router')->getRoutes()->getRoutes())
         ->filter(fn (Route $route): bool => str_starts_with($route->uri().'/', config('admin.prefix', 'admin').'/') && $route->getDomain() === null);
@@ -629,4 +629,64 @@ it('reads the switch without a query of its own once it is kept, and drops the k
 
     wagStore();
     $this->actingAs($member)->get('http://a.test/admin')->assertRedirect(WAG_ACCOUNT);
+});
+
+// ── what the refused member reads ─────────────────────────────────────────────────────
+
+it('uses the words of the account page for what the website asks, and for the switch that cannot go off', function (): void {
+    wagStore();
+    $member = wagMember();
+    $this->actingAs($member)->get('http://a.test/admin/account?tab=security')->assertOk()
+        ->assertSee('Cần bật xác thực 2 lớp trước khi làm việc trên website này.')
+        ->assertSee('Chủ website đã yêu cầu mọi thành viên bật ứng dụng xác thực. Làm theo 3 bước ở thẻ "Xác thực 2 lớp" bên dưới, mất khoảng 2 phút. Chưa bật xong thì chỉ mở được trang Tài khoản của tôi.');
+
+    $member->forceFill(['two_factor_confirmed_at' => now()])->save();
+    $this->actingAs($member->fresh())->get('http://a.test/admin/account?tab=security')->assertOk()
+        ->assertSee('Bắt buộc trên website này')->assertSee('Website này bắt buộc thành viên dùng ứng dụng xác thực nên bạn không tắt được.');
+});
+
+it('says on the page of a refused form or update that the app is needed, with one way on', function (bool $password): void {
+    $member = wagMember();
+    $dashboard = wagSnapshot((string) $this->actingAs($member)->get('http://a.test/admin/users')->assertOk()->getContent(), 'admin.users.index');
+    if (! $password) {
+        DB::connection('pgsql_admin')->table('users')->where('id', $member->id)->update(['password' => '']);
+        $this->flushSession();
+    }
+    wagStore();
+    $post = collect(wagRoutes())->first(fn (Route $route): bool => $route->methods() === ['POST'] && ! in_array($route->getName(), RequireWebsiteAuthenticator::OPEN_ROUTES, true));
+
+    foreach ([
+        $this->actingAs($member->fresh())->post(wagAddress($post)),
+        wagUpdate($this, $member->fresh(), [$dashboard], [], [['$refresh']]),
+    ] as $answer) {
+        $answer->assertForbidden()->assertSeeHtml('data-te-page="authenticator"')
+            ->assertSee(__('admin.account.tfa_site_need_title'))
+            ->assertSee(__($password ? 'errors.authenticator.line' : 'errors.authenticator.line_no_password'))
+            ->assertSeeHtml('href="'.e(WAG_ACCOUNT).'"')->assertSee(__('admin.adv.app.open'))
+            ->assertDontSee('bên dưới')->assertDontSee(__('errors.noperm.request'))->assertDontSee('không phải lỗi của máy bạn');
+    }
+})->with(['with a password' => true, 'without a password' => false]);
+
+it('keeps the ordinary page for a member who lacks a role, whatever the website asks', function (): void {
+    wagStore();
+    $this->actingAs(wagMember(app: true, role: 'editor'))->get('http://a.test/admin/settings/advanced')->assertForbidden()
+        ->assertSeeHtml('data-te-page="noperm"')->assertDontSee(__('admin.account.tfa_site_need_title'));
+});
+
+it('leaves the quick search out of the held account page, and in for everybody else', function (): void {
+    $member = wagMember();
+    $page = fn (): string => (string) $this->actingAs($member->fresh())->get('http://a.test/admin/account')->assertOk()->getContent();
+    expect($page())->toContain('id="admin-search-trigger"', e(__('admin.search_placeholder')));
+
+    wagStore();
+    expect($page())->not->toContain('id="admin-search-trigger"')->not->toContain(e(__('admin.search_placeholder')));
+});
+
+it('lets a held member of several websites see the list and leave, with no offer of a page that would be refused', function (): void {
+    $member = wagMember();
+    app(Tenancy::class)->enter(2, fn () => grantRole($member, 'owner', []));
+    wagStore();
+
+    $answer = $this->actingAs($member->fresh())->getJson('http://a.test/admin/websites/mine')->assertOk();
+    expect($answer->json('sites'))->toHaveCount(2)->and($answer->json('create'))->toBeNull();
 });

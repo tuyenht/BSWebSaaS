@@ -21,6 +21,10 @@
     // while the drafted switch is on. A row's fault shows once it was left, the empty list and the
     // lock-out band once a save was tried (the server decides both, against the request's own address).
     //
+    // The «Bắt buộc thành viên bật xác thực 2 lớp» card: the chip follows the saved switch. An owner whose own
+    // app is off reads why the switch does not go on, with the way to their account page; switching it on
+    // asks first when other members have no app ($authenticatorMissing), switching it off does not.
+    //
     // The «Cho phép nhân viên hỗ trợ…» card: the chip follows the saved switch. Inside a support
     // session the switch does not move and the lock line replaces its explanation.
     //
@@ -331,6 +335,42 @@
         </section>
 
         <section class="@container/adv flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-[1.375rem] shadow-card max-md:rounded-none max-md:border-0 max-md:border-t max-md:border-border max-md:bg-transparent max-md:px-0 max-md:pt-5 max-md:pb-5 max-md:shadow-none"
+                 aria-labelledby="adv-app-h" id="adv-app" data-adv-app>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <h2 id="adv-app-h" class="min-w-0 flex-[1_1_12em] text-[min(1.375rem,calc(1rem+var(--user-text-boost)))] leading-[1.4] font-semibold break-words text-text-strong">{{ __('admin.adv.app.title') }}</h2>
+                @if ($authenticatorSavedOn)
+                    <span class="{{ $chip }} bg-success-soft text-success-text" data-adv-app-chip="on"><x-bs-admin::icon name="ri-checkbox-circle" class="{{ $small }}" />{{ __('admin.account.tfa_on') }}</span>
+                @else
+                    <span class="{{ $chip }} bg-surface-muted text-text-muted" data-adv-app-chip="off"><x-bs-admin::icon name="ri-checkbox-blank-circle" class="{{ $small }}" />{{ __('admin.adv.sp.chip_off') }}</span>
+                @endif
+                <span class="inline-flex min-h-hit shrink-0 items-center">
+                    <x-bs-admin::switch :checked="$authenticatorOn" aria-labelledby="adv-app-h" aria-describedby="adv-app-d"
+                        :disabled="$readOnly || $inSupport || ($ownAppFirst && ! $authenticatorOn)" wire:click="toggleAuthenticator" />
+                </span>
+            </div>
+
+            @if ($inSupport || $ownAppFirst)
+                <p class="m-0 flex max-w-[46rem] items-start gap-1.5 font-medium text-warning-text [text-wrap:pretty]" id="adv-app-d" data-adv-app-locked>
+                    <x-bs-admin::icon name="ri-lock" class="{{ $glyph }} mt-0.5" /><span>{{ __($inSupport ? 'admin.support.locked' : 'admin.adv.app.lock') }}</span>
+                </p>
+            @else
+                <p class="m-0 max-w-[46rem] text-text [text-wrap:pretty]" id="adv-app-d">{{ __('admin.adv.app.hint') }}</p>
+            @endif
+
+            @if ($ownAppFirst && ! $inSupport)
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-border px-4 py-3" data-adv-app-own>
+                    <div class="min-w-0 flex-[1_1_16em]">
+                        <p class="m-0 font-semibold break-words text-text-strong">{{ __('admin.adv.app.own_title') }}</p>
+                        <p id="adv-app-own-d" class="m-0 mt-0.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.app.own_hint') }}</p>
+                    </div>
+                    <x-bs-admin::button :href="$appUrl" variant="outline" color="secondary" class="max-w-full" aria-describedby="adv-app-own-d">
+                        <x-bs-admin::icon name="ri-arrow-right" class="{{ $glyph }}" />{{ __('admin.adv.app.open') }}
+                    </x-bs-admin::button>
+                </div>
+            @endif
+        </section>
+
+        <section class="@container/adv flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-[1.375rem] shadow-card max-md:rounded-none max-md:border-0 max-md:border-t max-md:border-border max-md:bg-transparent max-md:px-0 max-md:pt-5 max-md:pb-5 max-md:shadow-none"
                  aria-labelledby="adv-sp-h" id="adv-sp" data-adv-support>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <h2 id="adv-sp-h" class="min-w-0 flex-[1_1_12em] text-[min(1.375rem,calc(1rem+var(--user-text-boost)))] leading-[1.4] font-semibold break-words text-text-strong">{{ __('admin.adv.sp.title') }}</h2>
@@ -360,6 +400,18 @@
             'lead' => __('admin.adv.pw.lead'),
             'hint' => __('admin.adv.pw.hint'),
         ])
+    </div>
+
+    {{-- «Bắt buộc thành viên bật xác thực 2 lớp?»: asked before the switch goes on while other members have no app. --}}
+    <div>
+        <x-bs-admin::modal model="askAuthenticator" alert :close-label="__('admin.close')">
+            <x-slot:heading><span class="inline-flex items-start gap-3"><x-bs-admin::icon name="ri-shield-keyhole" class="mt-0.5 size-[calc(1.375rem+var(--user-text-boost))] shrink-0 text-warning-text" /><span>{{ __('admin.adv.app.ask_title') }}</span></span></x-slot:heading>
+            <p class="m-0" data-adv-app-ask>{{ trans_choice('admin.adv.app.ask_text', $authenticatorMissing, ['count' => $authenticatorMissing]) }}</p>
+            <x-slot:footer>
+                <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
+                <x-bs-admin::button color="primary" wire:click="requireAuthenticator" data-adv-app-ask-ok wire:loading.attr="aria-busy" wire:target="requireAuthenticator">{{ __('admin.adv.app.ask_ok') }}</x-bs-admin::button>
+            </x-slot:footer>
+        </x-bs-admin::modal>
     </div>
 
     @include('admin::partials.passkey-switch-ask', [

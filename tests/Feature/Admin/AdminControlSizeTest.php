@@ -258,7 +258,7 @@ it('draws every on/off switch of the admin with the one shared switch', function
     // row in a loop; Gợi ý chọn and Đang bán of the plan being built; Đang bán, one per add-on row in a loop),
     // the rich editor's «Chèn video» 1 (one per player option in a loop), a list block's filters 1 (one partial for every filter),
     // the console's «Thương hiệu trắng» 1 (the footer's «Phát triển bởi» line), «Văn phong thương hiệu» 1 (whether the AI follows it)
-    expect($found)->toBe(53);
+    expect($found)->toBe(54);
 });
 
 it('sizes the image picker and theme panel buttons by the shared control tokens', function (string $view, string $marker, string $size): void {
