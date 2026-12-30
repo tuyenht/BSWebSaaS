@@ -29,11 +29,12 @@ it('has every dropdown bind the state on its own button', function (): void {
             continue;
         }
 
-        preg_match_all('/<x-bs-admin::dropdown[\s>].*?<\/x-slot:trigger>/s', $file->getContents(), $found);
+        // from each dropdown's opening tag to the next one, so a dropdown whose slot is written another way counts too
+        $dropdowns = array_slice((array) preg_split('/<x-bs-admin::dropdown(?=[\s>])/', $file->getContents()), 1);
 
-        foreach ($found[0] as $trigger) {
+        foreach ($dropdowns as $dropdown) {
             $seen++;
-            if (! str_contains($trigger, "x-bind:aria-expanded=\"open ? 'true' : 'false'\"")) {
+            if (preg_match('/<(?:x-bs-admin::)?button\b(?:"[^"]*"|[^">])*?\sx-bind:aria-expanded="open \? \'true\' : \'false\'"/', (string) $dropdown) !== 1) {
                 $missing[] = $file->getRelativePathname();
             }
         }
