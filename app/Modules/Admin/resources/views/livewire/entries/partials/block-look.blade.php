@@ -196,8 +196,14 @@
         <div>
             <x-bs-admin::switch row wire:click="toggleLookSplit({{ $i }})" :checked="$look['split']">{{ __('entries.look_split') }}</x-bs-admin::switch>
             @foreach (['corner', 'shadow'] as $prop)
-                @php $on = ($props[$prop] ?? 'none') === 'soft'; @endphp
-                <x-bs-admin::switch row wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $on ? 'none' : 'soft' }}')" :checked="$on">{{ __('entries.look_'.$prop) }}</x-bs-admin::switch>
+                @php
+                    $on = ($props[$prop] ?? 'none') === 'soft';
+                    $noted = $on && $prop === 'corner' && ! \App\Modules\Admin\Support\Builder\LookRows::edgeChosen($props);
+                @endphp
+                <x-bs-admin::switch row wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $on ? 'none' : 'soft' }}')" :checked="$on" :aria-describedby="$noted ? ($idp ?? '').'look-corner-note-'.$i : null">{{ __('entries.look_'.$prop) }}</x-bs-admin::switch>
+                @if ($noted)
+                    <p class="block-look__hint" id="{{ $idp ?? '' }}look-corner-note-{{ $i }}">{{ __('entries.look_corner_note') }}</p>
+                @endif
             @endforeach
         </div>
     </fieldset>
@@ -222,6 +228,8 @@
             </div>
             @if ($look['first'])
                 <p class="block-look__hint">{{ __('entries.look_motion_first') }}</p>
+            @elseif (app(\App\Modules\Theme\Theming\ThemeResolver::class)->motionOff())
+                <p class="block-look__hint">{{ __('entries.look_motion_site_off') }}</p>
             @elseif ($motion === 'auto')
                 <p class="block-look__hint">{{ __('entries.look_motion_auto_hint', ['effect' => __('entries.look_summary_motion_'.$autoMotion)]) }}</p>
             @endif

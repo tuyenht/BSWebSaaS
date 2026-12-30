@@ -142,6 +142,23 @@ final class LookRows
     }
 
     /**
+     * Whether a member gave this block an edge that shows its corners: a colour set other than the page's own,
+     * a photo or a shadow. A ground the block's kind or an older layout paints is not looked at, so the panel's
+     * line about corners has to be true on those blocks too.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function edgeChosen(array $props): bool
+    {
+        return SectionProps::choice($props, 'shadow', StyleProps::SHADOW) === 'soft'
+            || match (SectionProps::choice($props, 'bg', StyleProps::BG)) {
+                'image' => ! in_array($props['bg_image'] ?? null, [null, ''], true),
+                'scheme' => SectionProps::choice($props, 'scheme', StyleProps::SCHEMES) !== 'light',
+                default => false,
+            };
+    }
+
+    /**
      * Whether every colour set looks the same on this block now: its own photos lie behind all of its words.
      *
      * @param  array<array-key, mixed>  $props
