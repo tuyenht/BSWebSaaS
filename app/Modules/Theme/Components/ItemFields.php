@@ -30,9 +30,13 @@ final class ItemFields
         if (! is_string($kind) || ! isset($kinds[$kind])) {
             $kind = is_array($fields[$field] ?? null) ? Cast::string($fields[$field]['default'] ?? '') : '';
         }
-        $used = is_array($kinds[$kind] ?? null) ? $kinds[$kind] : [];
-        $named = array_merge(...array_values(array_filter($kinds, is_array(...))));
+        $own = is_array($kinds[$kind] ?? null) ? $kinds[$kind] : [];
+        $ofKinds = array_merge(...array_values(array_filter($kinds, is_array(...))));
 
-        return array_diff_key($fields, array_flip(array_diff(array_map(Cast::string(...), $named), $used)));
+        return array_filter(
+            $fields,
+            static fn (int|string $name): bool => in_array($name, $own, true) || ! in_array($name, $ofKinds, true),
+            ARRAY_FILTER_USE_KEY,
+        );
     }
 }
