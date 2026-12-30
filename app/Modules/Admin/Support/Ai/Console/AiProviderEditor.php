@@ -180,16 +180,19 @@ final readonly class AiProviderEditor
                         $audits[] = fn () => $this->auditKey($actor, $name, $key, $change);
                     }
                 }
-                $before = $provider->status;
+                [$before, $signed] = [$provider->status, $provider->dpa_signed_at];
                 $provider->forceFill([
                     'name' => $name, 'no_training' => $noTraining, 'status' => $status,
                     'dpa_signed_at' => $dpa ? ($provider->dpa_signed_at ?? now()) : null,
                 ]);
                 $fields = array_values(array_diff(array_keys($provider->getDirty()), ['status']));
+                // what was committed to, and since when, is told from the log also after it was taken back
+                $data = array_intersect(['no_training', 'dpa_signed_at'], $fields) === [] ? []
+                    : ['no_training' => $noTraining, 'dpa' => $dpa, 'dpa_before' => $signed?->toIso8601String()];
                 $provider->save();
                 $this->source->changed();
                 if ($fields !== []) {
-                    $audits[] = fn () => $this->audit($actor, 'platform.ai_provider.updated', ['provider' => $name, 'fields' => $fields]);
+                    $audits[] = fn () => $this->audit($actor, 'platform.ai_provider.updated', ['provider' => $name, 'fields' => $fields, ...$data]);
                 }
                 if ($before !== $status) {
                     $audits[] = fn () => $this->audit($actor, 'platform.ai_provider.status', ['provider' => $name, 'from' => $before, 'to' => $status]);

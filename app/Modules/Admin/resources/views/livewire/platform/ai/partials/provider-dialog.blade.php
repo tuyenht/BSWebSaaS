@@ -1,7 +1,9 @@
 {{-- «Sửa nhà cung cấp», the question before a pause stops AI, and what a change answered. The key typed here
      stays in the browser until «Thêm khoá» sends it once; the field is emptied as it leaves. «Lưu» and «Kiểm tra
      kết nối» send a key still in the field first, after the one on its way, and stop when one is refused; the two fields
-     take nothing new meanwhile. --}}
+     take nothing new meanwhile. Escape or a press beside the dialog does not close it while a key added in it
+     waits for «Lưu» (stray()): a vendor shows a new key once. «Hủy» and ✕ do. An answer to an earlier test is
+     hidden from the start of a new one (stale), and stays so when that one fails. --}}
 @php
     $lab = 'text-body font-medium text-text-strong';
     $hint = 'm-0 text-small text-text-muted [overflow-wrap:anywhere]';
@@ -9,14 +11,15 @@
     $lastOn = count(array_filter($pvKeys, fn (array $key): bool => $key['on'])) === 1;
     $writes = 'saveProvider,editProvider,addKey,switchKey,dropKey,testDraft,dropDraft';
 @endphp
-<div x-data="{ label: '', secret: '', busy: false, sending: null,
+<div x-data="{ label: '', secret: '', busy: false, sending: null, stale: false,
+        stray() { const e = window.event; return $wire.pvKeys.some((key) => key.added) && (e?.type === 'keydown' || (e?.type === 'click' && ! e.target.closest('[role=dialog]'))); },
         add() { if (this.sending) { return this.sending.then((ok) => ok ? this.add() : ok); } const key = this.secret, label = this.label; if (key.trim() === '') { return Promise.resolve(true); } this.secret = '';
             return this.sending = $wire.addKey(label, key).then((ok) => { if (ok && this.label === label) { this.label = ''; } return ok; }, (e) => { if ($wire.pvOpen) { this.secret ||= key; } throw e; }).finally(() => { this.sending = null; }); },
         press() { if (! this.busy && ! this.sending) { this.add().then(() => this.toKey()); } },
         toKey() { this.$nextTick(() => document.getElementById('ai-p-key')?.focus()); },
-        async withKey(method) { if (this.busy) { return; } this.busy = true; try { if (await this.add()) { await $wire[method](); } else { this.toKey(); } } finally { this.busy = false; } } }"
+        async withKey(method) { if (this.busy) { return; } this.busy = true; try { if (await this.add()) { if (method === 'testDraft') { this.stale = true; } await $wire[method](); this.stale = false; } else { this.toKey(); } } finally { this.busy = false; } } }"
      x-effect="if (! $wire.pvOpen) { label = ''; secret = ''; }">
-<x-bs-admin::modal model="pvOpen" size="wide" dismiss="dropDraft" wire:loading.attr="aria-busy" wire:target="{{ $writes }}"
+<x-bs-admin::modal model="pvOpen" size="wide" dismiss="dropDraft" hold="stray()" wire:loading.attr="aria-busy" wire:target="{{ $writes }}"
     :title="__('admin.aic.pv_title', ['name' => $pvSeen['name'] ?? ''])" :subtitle="__('admin.aic.pv_sub')" :close-label="__('admin.aic.pv_close')">
     <div class="flex flex-col gap-1.5">
         <label for="ai-p-name" class="{{ $lab }}">{{ __('admin.aic.pv_name') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
@@ -30,7 +33,7 @@
                 @foreach ($pvKeys as $key)
                     @php
                         $keep = $key['on'] && $lastOn;
-                        // the server configuration's key still serves until «Lưu»: the one key just added may go
+                        // the server configuration's key is there: the one key just added may go
                         $stays = $keep && ! ($pvServerKey && count($pvKeys) === 1);
                     @endphp
                     <li wire:key="ai-key-{{ $key['ulid'] }}" class="flex flex-wrap items-center gap-2 rounded border border-border px-3 py-2">
@@ -41,20 +44,21 @@
                         </div>
                         <x-bs-admin::badge :color="$key['on'] ? 'success' : 'secondary'" soft pill>{{ __($key['on'] ? 'admin.aic.pv_key_on' : 'admin.aic.pv_key_off') }}</x-bs-admin::badge>
                         <div class="flex gap-1.5">
-                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$keep" :aria-describedby="$keep ? 'ai-p-keep' : null" wire:click="switchKey('{{ $key['ulid'] }}', {{ $key['on'] ? 'false' : 'true' }})"
+                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$keep" :aria-describedby="$keep && ! $pvServerKey ? 'ai-p-keep' : null" wire:click="switchKey('{{ $key['ulid'] }}', {{ $key['on'] ? 'false' : 'true' }})"
                                 :aria-label="__($key['on'] ? 'admin.aic.pv_key_turn_off_aria' : 'admin.aic.pv_key_turn_on_aria', ['name' => $key['label']])">{{ __($key['on'] ? 'admin.aic.pv_key_turn_off' : 'admin.aic.pv_turn_on') }}</x-bs-admin::button>
-                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$stays" :aria-describedby="$stays ? 'ai-p-keep' : null" wire:click="dropKey('{{ $key['ulid'] }}')" x-on:click="$nextTick(() => document.getElementById('ai-p-kl')?.focus())"
+                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$stays" :aria-describedby="$stays && ! $pvServerKey ? 'ai-p-keep' : null" wire:click="dropKey('{{ $key['ulid'] }}')" x-on:click="$nextTick(() => document.getElementById('ai-p-kl')?.focus())"
                                 :aria-label="__('admin.aic.pv_key_delete_aria', ['name' => $key['label']])">{{ __('admin.aic.pv_key_delete') }}</x-bs-admin::button>
                         </div>
                     </li>
                 @endforeach
             </ul>
-            @if ($lastOn)
-                <p id="ai-p-keep" class="{{ $hint }}">{{ $pvServerKey ? __('admin.aic.pv_server_key', ['name' => $pvSeen['name'] ?? '']) : __('admin.aic.pv_last_key_hint') }}</p>
+            @if ($lastOn && ! $pvServerKey)
+                <p id="ai-p-keep" class="{{ $hint }}">{{ __('admin.aic.pv_last_key_hint') }}</p>
             @elseif (count(array_filter($pvKeys, fn (array $key): bool => $key['on'])) > 1)
                 <p class="{{ $hint }}">{{ __('admin.aic.pv_key_order') }}</p>
             @endif
-        @elseif ($pvServerKey)
+        @endif
+        @if ($pvServerKey && $runs)
             <p class="{{ $hint }}">{{ __('admin.aic.pv_server_key', ['name' => $pvSeen['name'] ?? '']) }}</p>
         @endif
         <div class="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
@@ -96,8 +100,8 @@
 
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <x-bs-admin::button variant="outline" color="secondary" x-on:click="withKey('testDraft')" wire:loading.attr="aria-busy" wire:target="testDraft"><x-bs-admin::icon name="ri-plug" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_test_draft') }}</x-bs-admin::button>
-        <span class="{{ $hint }} min-w-0 flex-[1_1_15rem]" aria-hidden="true">{{ $pvTest }}</span>
-        <x-bs-admin::sr-live><span wire:loading.remove wire:target="testDraft">{{ $pvTest }}</span></x-bs-admin::sr-live>
+        <span class="{{ $hint }} min-w-0 flex-[1_1_15rem]" aria-hidden="true" x-show="! stale">{{ $pvTest }}</span>
+        <x-bs-admin::sr-live><span x-show="! stale">{{ $pvTest }}</span></x-bs-admin::sr-live>
     </div>
     @error('pvSave')
         <x-bs-admin::alert color="danger" role="alert">{{ $message }}</x-bs-admin::alert>

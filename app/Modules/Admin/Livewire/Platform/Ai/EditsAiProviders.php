@@ -34,6 +34,9 @@ trait EditsAiProviders
 
     private const int KEY_NAME_MAX = 80;
 
+    /** One «Kiểm tra» asks the vendor once for every key in use. */
+    private const int KEYS_MAX = 10;
+
     private const int NAME_MAX = 100;
 
     private const int TESTS_PER_MINUTE = 6;
@@ -55,7 +58,7 @@ trait EditsAiProviders
     #[Locked]
     public string $pvOrg = '';
 
-    /** The provider runs on the key of the server configuration. */
+    /** No key was ever stored: the provider runs, once active, on the key of the server configuration. */
     #[Locked]
     public bool $pvServerKey = false;
 
@@ -176,6 +179,11 @@ trait EditsAiProviders
     {
         $user = $this->mayEditProviders();
         $this->resetErrorBag(['pvNewKey', 'pvKeys']);
+        if (count($this->pvKeys) >= self::KEYS_MAX) {
+            $this->addError('pvNewKey', __('admin.aic.pv_keys_full', ['max' => self::KEYS_MAX]));
+
+            return false;
+        }
         $label = trim($label);
         $label = $label === '' ? __('admin.aic.pv_key_default', ['n' => count($this->pvKeys) + 1]) : $label;
         if (mb_strlen($label) > self::KEY_NAME_MAX) {
@@ -217,7 +225,7 @@ trait EditsAiProviders
 
     /**
      * «Xoá» a key, in the draft; one just added is deleted at once, as nothing uses it. The last one in use
-     * stays, except the only key of a provider the server configuration's key still serves.
+     * stays, except the only key of a provider that has the server configuration's key.
      */
     public function dropKey(string $ulid): void
     {
@@ -313,7 +321,7 @@ trait EditsAiProviders
         $this->pvSeen = $this->editor()->seen($provider, $keys);
         $this->pvTurnOn = $turnOn;
         $this->pvOrg = $provider->org_ref === 'default' ? '' : $provider->org_ref;
-        $this->pvServerKey = $provider->status === 'active' && $keys->isEmpty() && $this->editor()->onServerKey($provider);
+        $this->pvServerKey = $keys->isEmpty() && $this->editor()->onServerKey($provider);
         $this->pvName = $provider->name;
         $this->pvNoTrain = $this->pvSeen['no_training'];
         $this->pvDpa = $this->pvSeen['dpa'];

@@ -69,6 +69,9 @@ final readonly class AiProviderProbe
         $took = (int) ceil((microtime(true) - $from) * 1000);
         $work = array_keys(array_filter($answers, static fn (mixed $answer): bool => $answer instanceof Response && $answer->successful()));
         AiProviderKey::query()->whereKey($work)->update(['last_verified_at' => now()]);
+        // a key the vendor turns away no longer counts as checked, so its row tells it from the others
+        $refused = array_keys(array_filter($answers, static fn (mixed $answer): bool => $answer instanceof Response && in_array($answer->status(), [401, 403], true)));
+        AiProviderKey::query()->whereKey($refused)->update(['last_verified_at' => null]);
 
         return $work !== [] && count($work) === count($headers) ? $took : null;
     }

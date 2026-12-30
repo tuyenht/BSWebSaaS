@@ -15386,6 +15386,7 @@
     "admin.aic.pv_key_needed": "Cần ít nhất một khoá đang dùng để hệ thống gọi được nhà cung cấp này.",
     "admin.aic.pv_last_key_hint": "Cần ít nhất một khoá đang dùng để hệ thống gọi được nhà cung cấp này. Thêm khoá mới rồi mới tắt hoặc xoá được khoá này.",
     "admin.aic.pv_key_order": "Hệ thống gọi bằng khoá đang dùng cũ nhất. Tắt khoá cũ rồi Lưu để chuyển sang khoá mới.",
+    "admin.aic.pv_keys_full": "Mỗi nhà cung cấp giữ tối đa :max khoá. Xoá bớt một khoá rồi thêm lại.",
     "admin.aic.pv_key_twice": "Khoá này đã được lưu rồi, nên không thêm lần nữa. Dán một khoá khác.",
     "admin.aic.pv_server_key": "Chưa lưu khoá nào trên màn này. :name đang gọi bằng khoá đặt trong cấu hình máy chủ, nên AI vẫn chạy. Khoá đầu tiên bạn thêm và Lưu sẽ thay khoá đó.",
     "admin.aic.pv_one_org": "Mọi khoá của một nhà cung cấp phải thuộc cùng một tổ chức (:org). Nhiều khoá dùng để xoay khoá không gián đoạn; giới hạn tốc độ vẫn tính chung cho cả tổ chức.",

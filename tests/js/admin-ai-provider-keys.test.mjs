@@ -8,11 +8,11 @@ const blade = readFileSync(new URL('../../app/Modules/Admin/resources/views/live
 const script = /x-data="(\{[\s\S]*?\})"\s+x-effect=/.exec(blade)?.[1];
 
 // the dialog's data with a server that answers only when the test says so
-function dialog() {
+function dialog(window = {}) {
     const calls = [];
     const call = (name) => (...args) => new Promise((resolve, reject) => calls.push({ name, args, answer: resolve, fail: reject }));
-    const $wire = { pvOpen: true, addKey: call('addKey'), saveProvider: call('saveProvider'), testDraft: call('testDraft') };
-    const data = new Function('$wire', 'document', `return (${script});`)($wire, { getElementById: () => null });
+    const $wire = { pvOpen: true, pvKeys: [], addKey: call('addKey'), saveProvider: call('saveProvider'), testDraft: call('testDraft') };
+    const data = new Function('$wire', 'document', 'window', `return (${script});`)($wire, { getElementById: () => null }, window);
     data.$nextTick = (then) => then();
 
     return { data, calls, $wire, sent: () => calls.map(({ name, args }) => [name, ...args]) };
@@ -95,6 +95,36 @@ test('nothing is added while a save runs, and a key whose request failed after t
     calls[1].fail(new Error('gone'));
     await assert.rejects(added);
     assert.equal(data.secret, '');
+});
+
+test('the answer to an earlier test is gone from the start of a new one, also when that one fails', async () => {
+    const { data, calls } = dialog();
+    const failed = data.withKey('testDraft');
+    await settle();
+    assert.equal(data.stale, true);
+    calls[0].fail(new Error('offline'));
+    await assert.rejects(failed);
+    assert.equal(data.stale, true);
+
+    const tested = data.withKey('testDraft');
+    await settle();
+    calls[1].answer();
+    await tested;
+    assert.equal(data.stale, false);
+    assert.equal(blade.match(/x-show="! stale">\{\{ \$pvTest \}\}/g)?.length, 2);
+});
+
+test('only «Hủy» and ✕ close the dialog while a key added in it waits', () => {
+    const at = (inside) => ({ closest: () => (inside ? {} : null) });
+    const window = {};
+    const { data, $wire } = dialog(window);
+    const held = (event) => { window.event = event; return data.stray(); };
+    assert.equal(held({ type: 'keydown', target: at(true) }), false);
+    $wire.pvKeys = [{ added: false }, { added: true }];
+    assert.equal(held({ type: 'keydown', target: at(true) }), true);
+    assert.equal(held({ type: 'click', target: at(false) }), true);
+    assert.equal(held({ type: 'click', target: at(true) }), false);
+    assert.match(blade, /hold="stray\(\)"/);
 });
 
 test('both key fields take nothing new while a key or a save is on its way', () => {

@@ -20,6 +20,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -358,7 +359,7 @@ it('lets a paused provider run only with both commitments, through the dialog wh
     expect($this->claude->refresh()->status)->toBe('paused');
 
     // no key was ever stored: once it runs, it runs on the server configuration's; while paused nothing says it does
-    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvServerKey', false);
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertDontSee(__('admin.aic.pv_server_key', ['name' => 'Anthropic']));
     apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->set('pvDpa', true)->call('saveProvider')->assertSet('toast', __('admin.aic.pv_on_toast', ['name' => 'Anthropic']));
     expect($this->claude->refresh()->status)->toBe('active');
 });
@@ -421,11 +422,53 @@ it('follows no redirect and waits no longer than ten seconds', function (): void
     expect($sent['allow_redirects'])->toBeFalse()->and($sent['timeout'])->toBeLessThanOrEqual(10);
 });
 
-it('asks about every key at the same time, and marks those that work', function (): void {
+it('asks about every key, and marks those that work', function (): void {
     Http::fake(fn (Request $request) => $request->header('x-api-key') === [APE_FIRST] ? throw new ConnectionException('vendor-words') : Http::response(['data' => []]));
     [$slow, $good] = [apeKey($this->claude, APE_FIRST), apeKey($this->claude, APE_SECOND)];
     apeScreen($this->admin)->call('testProvider', $this->claude->ulid)->assertSet('toastTone', 'error')->assertDontSee('vendor-words');
     expect($slow->refresh()->last_verified_at)->toBeNull()->and($good->refresh()->last_verified_at)->not->toBeNull();
+});
+
+it('no longer counts a key as checked once the vendor turns it away, and only that one', function (int $status, bool $kept): void {
+    Http::fake(fn (Request $request) => Http::response(['data' => []], $request->header('x-api-key') === [APE_FIRST] ? $status : 200));
+    [$old, $good] = [apeKey($this->claude, APE_FIRST), apeKey($this->claude, APE_SECOND)];
+    AiProviderKey::query()->update(['last_verified_at' => now()->subMonth()]);
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvKeys.0.checked', true)->call('testDraft')
+        ->assertSet('pvKeys.0.checked', $kept)->assertSet('pvKeys.1.checked', true);
+    expect($old->refresh()->last_verified_at !== null)->toBe($kept)->and($good->refresh()->last_verified_at?->isToday())->toBeTrue();
+})->with(['refused' => [401, false], 'forbidden' => [403, false], 'the vendor has a fault' => [500, true]]);
+
+it('keeps at most ten keys of a provider', function (): void {
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid);
+    foreach (range(1, 10) as $n) {
+        $screen->call('addKey', 'K'.$n, 'sk-ant-test-number-'.$n)->assertReturned(true);
+    }
+    $screen->call('addKey', 'K11', 'sk-ant-test-number-11')->assertReturned(false)->assertSee(__('admin.aic.pv_keys_full', ['max' => 10]));
+    expect(AiProviderKey::query()->count())->toBe(10);
+});
+
+it('takes from the browser nothing it decides by', function (string $property, mixed $value): void {
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set($property, $value);
+})->with([['pvUlid', 'x'], ['pvSeen', []], ['pvKeys', []], ['pvServerKey', false], ['pvTurnOn', true], ['undo', []]])
+    ->throws(CannotUpdateLockedPropertyException::class);
+
+it('writes down what the commitments became, and since when one was given that is taken back', function (): void {
+    apeCommit($this->claude);
+    $since = $this->claude->refresh()->dpa_signed_at?->toIso8601String();
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvDpa', false)->call('saveProvider')->assertHasNoErrors();
+    expect($since)->not->toBeNull()
+        ->and(apeAudit()[0])->toMatchArray(['fields' => ['dpa_signed_at'], 'no_training' => true, 'dpa' => false, 'dpa_before' => $since]);
+});
+
+it('lets the first key go again on a paused provider that has the key of the server configuration', function (): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['status' => 'paused']);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Gõ sai', APE_FIRST)
+        ->assertDontSee(__('admin.aic.pv_last_key_hint'))->assertDontSee(__('admin.aic.pv_server_key', ['name' => 'Anthropic']));
+    $screen->call('dropKey', AiProviderKey::query()->sole()->ulid)->assertSet('pvKeys', [])->call('saveProvider')->assertHasNoErrors();
+});
+
+it('reads the warning about the commitments out once', function (): void {
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSeeHtml('x-show="! ($wire.pvNoTrain && $wire.pvDpa)" x-cloak aria-hidden="true"');
 });
 
 it('says a vendor that cannot be reached does not answer', function (): void {
