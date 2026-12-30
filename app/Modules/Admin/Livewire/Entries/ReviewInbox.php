@@ -24,6 +24,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Cms\Validation\EntryContentRules;
@@ -539,6 +540,7 @@ final class ReviewInbox extends Component
         }
 
         $done = [];
+        LegalDocumentFiles::holdRun(array_column($targets, 'entry'));
         foreach ($targets as ['entry' => $entry, 'transition' => $transition]) {
             $why = $this->move($entry, $transition->key, null, null);
             if ($why === null) {
@@ -748,7 +750,7 @@ final class ReviewInbox extends Component
             $this->addError('inbox', __('admin.inbox.err_stale'));
 
             return null;
-        } catch (PublishBlockedException $blocked) {
+        } catch (IncompleteLegalDocumentException|PublishBlockedException $blocked) {
             $this->addError('inbox', $blocked->getMessage());
 
             return null;

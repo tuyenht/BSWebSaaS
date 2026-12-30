@@ -17,6 +17,7 @@ use App\Modules\Media\Services\ExternalImageFetcher;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\SvgIconCheck;
+use App\Modules\Shared\Contracts\PublishedFiles;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VideoEmbed;
 use App\Modules\Tenancy\Context\BrandMediaIds;
@@ -729,7 +730,8 @@ trait WithMediaLibraryPicker
     /**
      * Soft-delete the selection (Thùng rác) — per-model, through TrashMedia (the Trash total). With
      * media.delete.own only the chosen files this person uploaded and nobody uses go; the rest stay.
-     * The website's brand images always stay (they are only replaced), and the message says so.
+     * The website's brand images always stay (they are only replaced), and so does the file of a published
+     * library document; the message says so.
      */
     public function pickerBulkDelete(): void
     {
@@ -738,10 +740,15 @@ trait WithMediaLibraryPicker
 
         app(TrashMedia::class)->trash(app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('id', $this->pickerSelected))->get());
         $brand = Media::query()->whereIn('id', $this->pickerSelected)->whereIn('id', BrandMediaIds::query())->count();
+        $documents = app(PublishedFiles::class)->only(BrandMediaIds::exclude(Media::query()->whereIn('id', $this->pickerSelected)))->count();
         $this->pickerSelected = [];
-        if ($brand > 0) {
+        $kept = array_filter([
+            $brand > 0 ? __('media.lib.ask_trash_kept_brand', ['n' => $brand]) : '',
+            $documents > 0 ? MediaDeleteRights::documentsKept($documents, (string) $documents) : '',
+        ]);
+        if ($kept !== []) {
             // its own key: «media-status» lights the detail panel's «Đã lưu» tick, which this is not
-            session()->flash('media-notice', __('media.lib.ask_trash_kept_brand', ['n' => $brand]));
+            session()->flash('media-notice', implode("\n", $kept));
         }
     }
 
