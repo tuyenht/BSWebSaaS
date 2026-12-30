@@ -44,6 +44,15 @@ test('a plan offers one more line until it is full; an empty picture’s place o
     assert.deepEqual(of('cta', { button2_label: '' }), [], 'a block the board draws no such button for');
 });
 
+test('a column with no part offers its place, each part counted in the column it is drawn in', () => {
+    const at = (cols, ...items) => of('columns', { cols, items: items.map((col) => ({ kind: 'text', col })) }).map(([kind, path, text]) => `${kind} ${path} ${text}`);
+    assert.deepEqual(at('3', '1', '3'), ['col cols.2.add add_col:2']);
+    assert.deepEqual(at('2', '1', '4'), [], 'a part past the last column stands in that one');
+    assert.deepEqual(at('4', undefined), ['col cols.2.add add_col:2', 'col cols.3.add add_col:3', 'col cols.4.add add_col:4'], 'no column is the first');
+    assert.deepEqual(at(undefined), ['col cols.1.add add_col:1', 'col cols.2.add add_col:2'], 'no number is two columns');
+    assert.ok(addShape({ i: 0, path: 'cols.2.add' }, 1));
+});
+
 test('a press writes the board’s words, a link where there is none, one line after the last', () => {
     const w = (kind, path, props) => writesOf({ kind, path }, props, { say, max: 3 });
     assert.deepEqual(w('btn', 'cta2_label', {}), [['cta2_label', 'new_btn2'], ['cta2_url', '/lien-he']]);
@@ -118,7 +127,7 @@ function editor(t, block, { adds = { on: true, pics: true, max: 12 } } = {}) {
     const sets = [];
     let commits = 0;
     b.$refs = { frame_a: { focus() {} } };
-    b.$nextTick = (f) => f();
+    b.$nextTick = (f) => f?.();
     b.$wire = {
         $id: 'ed', prose: false, layoutVersion: 0, layoutEpoch: 1, blocks: [block],
         set(path, value, live) {
@@ -507,4 +516,32 @@ test('an icon and a photo that are there have a button over them; an item drawn 
     const p = page(t, '<div data-pb-i="0"><ul><li><span class="sf-fcard__icon"><svg></svg></span><h3>Nhanh</h3></li><li><h3>Rẻ</h3></li><li><a><span class="sf-qlinks__icon"></span>Gọi</a></li><li><img class="sf-member__photo"><h3>Lan</h3></li></ul></div>', names);
     p.set(['pic', 'items.0.icon', 'Đổi'], ['pic', 'items.1.icon', 'Đổi'], ['pic', 'items.2.icon', 'Đổi'], ['pic', 'members.0.photo', 'Đổi ảnh']);
     assert.deepEqual(p.own().map((b) => [b.dataset.path, b.tagName, b.textContent]), [['items.0.icon', 'BUTTON', ''], ['items.2.icon', 'BUTTON', ''], ['members.0.photo', 'BUTTON', '']]);
+});
+
+test('an empty column pressed on the page opens its kinds in the panel and writes nothing', async (t) => {
+    const e = editor(t, { type: 'columns', props: { cols: '2', items: [{ kind: 'text', col: '1' }] } });
+    e.doc.getElementById('pb-right').innerHTML = '<section data-pb-col="0.2"><button data-pb-coladd="0.2"></button></section>';
+    let narrow = false;
+    globalThis.window.matchMedia = () => ({ matches: narrow });
+    Object.assign(e.b, { inspTab: 'look', item: { i: 0, list: 'items', n: 0 }, drawer: null });
+    await e.b.addPress({ i: 0, path: 'cols.1.add' });
+    assert.equal(e.b.colOpen, null, 'a column with a part has no such place');
+    await e.b.addPress({ i: 0, path: 'cols.2.add' });
+    await until(() => e.doc.activeElement.dataset.pbColadd === '0.2', 'the focus is on the column’s button');
+    assert.deepEqual([e.b.colOpen, e.b.item, e.b.inspTab, e.b.drawer, e.sets, e.b.adding], [{ i: 0, col: 2 }, null, 'content', null, [], false]);
+    narrow = true;
+    await e.b.addPress({ i: 0, path: 'cols.2.add' });
+    assert.equal(e.b.drawer, 'right');
+});
+
+test('an empty column’s button stands in it, also where the page hides such a column, and leaves it as it was', (t) => {
+    const p = page(t, '<section data-pb-i="0"><section class="sf-cols"><div class="sf-cols__grid"><div class="sf-cols__col"><p>A</p></div><div class="sf-cols__col sf-cols__col--empty"></div></div></section></section>');
+    const before = p.doc.querySelector('[data-pb-i]').outerHTML;
+    p.set(['col', 'cols.2.add', 'Cột 2 trống'], ['col', 'cols.4.add', 'Cột 4 trống']);
+    const cell = p.doc.querySelectorAll('.sf-cols__col')[1];
+    assert.deepEqual([cell.className, cell.firstElementChild.className, p.own().map((b) => b.textContent)], ['sf-cols__col', 'pbx-room pbx-room--col', ['Cột 2 trống']]);
+    p.own()[0].click();
+    assert.deepEqual(p.sent, [{ type: 'add', i: 0, path: 'cols.2.add' }]);
+    p.set();
+    assert.equal(p.doc.querySelector('[data-pb-i]').outerHTML, before);
 });

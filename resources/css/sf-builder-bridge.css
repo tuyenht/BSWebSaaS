@@ -492,7 +492,7 @@ html :is(.site-header, .sf-header--sticky) {
 /*
  | Adding on the page itself (sf-builder-add.js, board 27 .pb3-addbtn, .pb3-bgchip): a dashed see-through
  | pill in the ink of the words around it, the smaller one under a plan's lines, a dark pill over a
- | banner's picture, and an empty picture's place. .pbx-room is the room one takes in the page.
+ | banner's picture, an empty picture's place, and an empty column's. .pbx-room is the room one takes in the page.
  */
 .pbx-add {
     z-index: 2;
@@ -557,6 +557,25 @@ html :is(.site-header, .sf-header--sticky) {
     font-size: calc(30px * var(--pbx-i, 1));
 }
 
+/* nearly solid, so its words read on a dark band too */
+.pbx-add--col {
+    justify-content: center;
+    min-height: calc(120px * var(--pbx-i, 1));
+    padding: calc(8px * var(--pbx-i, 1));
+    border: calc(1px * var(--pbx-i, 1)) dashed #8a94a3;
+    border-radius: calc(10px * var(--pbx-i, 1));
+    background: rgb(255 255 255 / 0.9);
+    color: #4a5361;
+    font-size: calc((13px + var(--pbx-b, 0px)) * var(--pbx-i, 1));
+    font-weight: 600;
+    text-align: center;
+    white-space: normal;
+
+    &:hover {
+        background: #fff;
+    }
+}
+
 .pbx-room {
     display: block;
     max-width: 100%;
@@ -575,6 +594,11 @@ html :is(.site-header, .sf-header--sticky) {
     .sf-slide__ctas > & {
         margin-block: 0;
     }
+}
+
+.pbx-room--col {
+    width: 100%;
+    margin: 0;
 }
 
 .pbx-nopic.pbx-nopic {

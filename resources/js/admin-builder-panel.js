@@ -304,6 +304,20 @@ export function panelParts() {
             this.colOpen = this.colOpen?.i === i && this.colOpen?.col === col ? null : { i, col };
         },
 
+        // an empty column pressed on the page: the panel shows its kinds; at 1023px and below in its drawer
+        async colKinds(i, col) {
+            this.sub = null;
+            this.item = null;
+            this.inspTab = 'content';
+            this.colOpen = { i, col };
+            if (this.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+                this.openDrawer('right', this.$refs['frame_' + this.shown]);
+            }
+            await this.colFocus(`[data-pb-coladd="${i}.${col}"]`);
+            // the kinds stand under the button
+            globalThis.document?.querySelector(`#pb-right [data-pb-col="${i}.${col}"]`)?.scrollIntoView?.({ block: 'nearest' });
+        },
+
         // another number of columns: the places of the parts may change, so none stays chosen and no press on
         // a part or a column of this block made after it, on what is still drawn, is sent. Of several numbers
         // pressed one after another only the last is sent: one on the way may be smaller and move parts

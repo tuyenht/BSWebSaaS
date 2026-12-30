@@ -12769,6 +12769,7 @@
     "entries.pb.ph_num": "数字",
     "entries.pb.ph_price": "价格",
     "entries.pb.new_slide": "图片 :n 的文案",
+    "entries.pb.add_col": "第 :n 栏为空，点击添加元素",
     "entries.pb.add_photo_on": "点击更换照片",
     "entries.pb.add_avatar_on": "点击更换头像",
     "entries.pb.add_icon": "点击更换图标",
