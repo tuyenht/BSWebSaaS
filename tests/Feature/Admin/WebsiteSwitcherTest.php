@@ -270,7 +270,7 @@ it('adds no statement to a page, and the list the same few whatever the number o
 it('has its words in the four languages', function (): void {
     foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
         $words = json_decode((string) file_get_contents(lang_path($locale.'.json')), true);
-        foreach (['title', 'tip', 'find', 'placeholder', 'none', 'loaded'] as $key) {
+        foreach (['title', 'tip', 'find', 'placeholder', 'none', 'loaded', 'refused'] as $key) {
             expect($words['admin.site_switch.'.$key] ?? '')->not->toBe('');
         }
         expect($words['admin.site_switch.tip'])->toContain(':name');
