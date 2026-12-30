@@ -4471,3 +4471,77 @@ test('the save state is read from the editor’s own pill: its state, the whole 
     redrawn();
     assert.deepEqual([b.st, b.stText, b.stShort], ['dirty', '3 thay đổi chưa lưu', 'Chưa lưu']);
 });
+
+test('what a step does with the focus once its call came back is left out when the member went elsewhere meanwhile', async (t) => {
+    const V = { layoutVersion: 2, layoutEpoch: 0, blocks: [{}, {}] };
+    // [what, its call, the control it was pressed on, where the focus goes when nobody moved it]
+    for (const [name, act, call, from, to] of [
+        ['down, on the toolbar', (b) => b.move(0, 1, true), 'moveDown', 'barDown', 'barDown'],
+        ['down, on the row', (b) => b.move(0, 1), 'moveDown', 'rowDown', 'rowDown'],
+        ['delete, on the row', (b) => b.remove(1), 'removeBlock', 'rowDrop', 'pick'],
+        ['delete, on the toolbar', (b) => b.remove(1, true), 'removeBlock', 'barDrop', 'frame_a'],
+        ['the only step undone', (b) => b.step(-1), 'restoreLayout', 'undo', 'redo'],
+        ['«Hoàn tác» of a delete', (b) => { b.toast = { at: 2 }; return b.toastUndo(); }, 'restoreLayout', 'toast', 'undo'],
+    ]) {
+        for (const away of [false, true]) {
+            const { b, doc, el } = liveBuilder(t);
+            const its = Object.fromEntries(['barDown', 'rowDown', 'rowDrop', 'barDrop', 'pick', 'undo', 'redo', 'toast', 'other'].map((n) => [n, el(n)]));
+            Object.assign(b.$refs, { undo: its.undo, redo: its.redo, bar: { querySelector: () => its.barDown, contains: () => false } });
+            b.$root = { querySelector: (s) => (s.startsWith('[data-pb-move') ? its.rowDown : s.startsWith('[data-pb-pick') && call !== 'restoreLayout' ? its.pick : null) };
+            b.$wire = { ...V, [call]: async () => { doc.activeElement = away ? its.other : doc.body; return 3; } };
+            b.hist = history({ json: '[]', v: 1, sel: null }, 0);
+            record(b.hist, { json: '[{}]', v: 2, sel: null });
+            doc.activeElement = its[from];
+            await act(b);
+            await new Promise((r) => setTimeout(r));
+            assert.equal(doc.activeElement.name, away ? 'other' : to, `${name}, ${away ? 'the member elsewhere' : 'nobody moved it'}`);
+        }
+    }
+});
+
+test('a block pressed on the page while «Chuyển xuống» is on its way is chosen once it landed', async (t) => {
+    const { b, did, from, send } = pressed(t);
+    const bar = document.body.appendChild(document.createElement('div'));
+    bar.innerHTML = '<button data-pb-bar-down></button>';
+    b.$refs.bar = bar;
+    b.sel = 0;
+    bar.firstChild.focus();
+    let done;
+    b.$wire.moveDown = () => new Promise((r) => (done = r));
+    const moving = b.move(0, 1, true);
+    await new Promise((r) => setTimeout(r));
+    const land = send();
+    b.$refs.frame_a.focus();
+    from({ type: 'select', i: 2 });
+    land(['bbbbbb', 'aaaaaa', 'cccccc']);
+    done();
+    await moving;
+    assert.equal(document.activeElement, b.$refs.frame_a);
+    b.pressLater(); // (as `busy` ends)
+    assert.deepEqual(did, [['select', 2, false]]);
+});
+
+test('«Soạn thảo» and what it opens leave the focus where the member put it while they were on their way', async (t) => {
+    for (const [act, away] of [['open', true], ['close', true], ['add', true], ['add', false]]) {
+        const { b, log } = proseRig(t);
+        const other = { focus() {}, isConnected: true };
+        const was = document.activeElement;
+        if (act !== 'open') {
+            await b.openProse(1);
+            await new Promise((r) => setTimeout(r));
+        }
+        log.length = 0;
+        const taken = [];
+        b.$refs.h1fo = { focus: () => taken.push('h1fo'), getClientRects: () => [{}] };
+        b.flush = async () => {
+            if (away) {
+                document.activeElement = other;
+            }
+        };
+        b.$wire = { ...b.$wire, addBlock: async () => 1 };
+        await (act === 'open' ? b.openProse(1) : act === 'close' ? b.closeProse(2) : b.addProse());
+        await new Promise((r) => setTimeout(r));
+        assert.deepEqual([log.filter((x) => Array.isArray(x)), taken], [away ? [] : [['focus', 1]], []], act);
+        document.activeElement = was;
+    }
+});

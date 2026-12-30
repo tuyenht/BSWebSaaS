@@ -177,3 +177,14 @@ test('an area that cannot start says so, and is tried again the next time it sho
     await s.see(true);
     assert.ok(!s.root.hasAttribute('data-bs-lazy-failed'));
 });
+
+test('the caret does not go into an area whose engine came after the member went elsewhere', async () => {
+    const s = scene();
+    s.root.dispatchEvent(new window.CustomEvent('bs-text-focus'));
+    const other = doc.body.appendChild(doc.createElement('input'));
+    await null;
+    other.focus();
+    await settle();
+    await settle();
+    assert.deepEqual(s.log, ['start']);
+});

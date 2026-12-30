@@ -59,6 +59,9 @@ const WARN_SECONDS = 120;
 // A dialog's own focus trap (x-trap) starts 15 ms after the dialog is drawn; until then a dialog behind
 // that holds the focus takes it back.
 const TRAP_STARTS_MS = 30;
+// A dialog may open while the page in the builder's preview frame has the focus, where a browser loses the first
+// call (bsTake, admin-builder-panel.js, there while the builder's script is).
+const takeFocus = (el) => (globalThis.bsTake ?? ((to) => to?.focus()))(el);
 // How long the live region holds the strip's sentence: long enough to be announced.
 const SAID_MS = 5000;
 
@@ -380,7 +383,7 @@ export function sessionGuard(cfg) {
         // the next tick, so the lookup must not start from it.
         focusFirst() {
             const dlg = this.$refs.dlg;
-            this.$nextTick(() => (dlg ?? this.$refs.dlg)?.querySelector('[data-te-first]')?.focus());
+            this.$nextTick(() => takeFocus((dlg ?? this.$refs.dlg)?.querySelector('[data-te-first]')));
         },
 
         close() {
@@ -771,7 +774,7 @@ export function siteClosed() {
         },
 
         focusFirst() {
-            this.later(() => this.$refs.dlg?.querySelector('[data-te-first]')?.focus());
+            this.later(() => takeFocus(this.$refs.dlg?.querySelector('[data-te-first]')));
         },
 
         // `title`: the page's heading, for a strip that goes with the focus when nothing kept can take it

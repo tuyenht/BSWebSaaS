@@ -43,7 +43,12 @@ export function textArea(load = () => import('./admin-rich-editor.js')) {
                 group?.closest('[data-pb-groups]')?.dispatchEvent(new CustomEvent('pb-grp', { detail: group.dataset.pbGrp }));
                 root.closest('[data-pb-insp]')?.dispatchEvent(new CustomEvent('pb-at', { detail: { tab: 'content', item: null } }));
                 await new Promise((drawn) => requestAnimationFrame(drawn));
+                // (once the writing engine is here: unless the focus went elsewhere meanwhile)
+                const at = document.activeElement;
                 const to = await start();
+                if (document.activeElement !== at && document.activeElement !== document.body) {
+                    return;
+                }
                 // (admin-builder-panel.js: from a press on the page in the frame)
                 (globalThis.bsTake ?? ((el) => el?.focus()))(to);
             };

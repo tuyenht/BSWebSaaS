@@ -18,7 +18,7 @@
 // stands there when the typing ends is read into the block's own values (builder-figures.js), sent once too.
 
 import { figuresOf, kindOf, SAYS, shows, writesOf } from './builder-figures.js';
-import { take } from './admin-builder-panel.js';
+import { take, wentOn } from './admin-builder-panel.js';
 import { CAP, clean, sameFields, TWINS } from './builder-words.js';
 
 const WAIT = 500; // the page's last word on a text it was told to end
@@ -312,6 +312,7 @@ export function typeParts({ mark }) {
             const as = twin ? JSON.stringify(b?.props) : '';
             const moved = () => twin && JSON.stringify(this.typeProps(d.i)?.props) !== as;
             const input = kind ? figureInput : inputOf;
+            const at = globalThis.document?.activeElement;
             const fits = () => !kind || shows(kind, this.typeProps(d.i)?.props, d.path, d.text);
             const path = kind ? (!this.busy && this.typeCurrent(frame, this.rev) && fits() ? d.path : null) : b && !this.busy && (!twin || this.typeCurrent(frame, this.rev)) ? (own ? d.path : fieldOf(b.props, b.texts, d)) : null;
             const still = () => this.sel === d.i;
@@ -329,7 +330,8 @@ export function typeParts({ mark }) {
             } finally {
                 this.asking = this.asking && turn !== this.asks;
             }
-            if (turn !== this.asks) {
+            // (nor is the focus taken from a field the member went to meanwhile)
+            if (turn !== this.asks || wentOn(at)) {
                 return;
             }
             const el = input(panel, d.i, path);

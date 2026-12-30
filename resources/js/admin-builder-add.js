@@ -6,6 +6,8 @@
 // «Hoàn tác»; a picture is chosen with the panel's own button, in the same library; an empty column opens
 // its kinds in the panel.
 
+import { wentOn } from './admin-builder-panel.js';
+
 const blank = (v) => String(v ?? '').trim() === '';
 const lines = (v) => String(v ?? '').split(/\r\n?|\n/).map((s) => s.trim()).filter((s) => s !== '');
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -121,6 +123,7 @@ export function addParts({ on, pics, max }) {
                 return;
             }
             const id = this.ids[d.i] ?? null;
+            const at = globalThis.document?.activeElement;
             this.adding = true;
             this.pop = null;
             this.startOff();
@@ -128,7 +131,8 @@ export function addParts({ on, pics, max }) {
                 // what was typed before goes first, a step of its own (the page then still shows this block here)
                 await this.flush();
                 const add = this.sel === d.i && !this.busy && (this.ids[d.i] ?? null) === id ? this.addsNow().find((a) => a.path === d.path) : undefined;
-                if (!add) {
+                // (what only opens something does not take the focus from where the member went meanwhile)
+                if (!add || (['pic', 'bg', 'col'].includes(add.kind) && wentOn(at))) {
                     return;
                 }
                 if (add.kind === 'pic' || add.kind === 'bg') {

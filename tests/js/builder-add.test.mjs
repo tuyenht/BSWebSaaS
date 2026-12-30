@@ -568,3 +568,20 @@ test('an empty column’s button stands in it, also where the page hides such a 
     p.set();
     assert.equal(p.doc.querySelector('[data-pb-i]').outerHTML, before);
 });
+
+test('a picture asked for on the page is not opened over a field the member went to while the words before it were sent', async (t) => {
+    const l = live(t);
+    const opened = [];
+    l.b.addPic = (i, path) => opened.push(path);
+    const flush = l.b.flush;
+    for (const away of [false, true]) {
+        l.b.flush = async function () {
+            await flush.call(this);
+            if (away) {
+                document.getElementById('other').focus();
+            }
+        };
+        await l.b.addPress({ i: 0, path: 'image_url' });
+        assert.equal(opened.length, 1);
+    }
+});

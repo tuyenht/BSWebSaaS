@@ -2039,3 +2039,17 @@ test('the focus kept for an icon is not given to a block that was left meanwhile
     await wait(40);
     assert.deepEqual([told.filter((m) => m.type === 'focus' && m.i === 0), e.b.refocus], [[], null]);
 });
+
+test('words pressed while a change typed in the panel is still sent do not open once the member is in a field', async (t) => {
+    for (const away of [false, true]) {
+        const e = editor(t);
+        const flush = e.b.flush;
+        e.b.flush = async function () {
+            await flush.call(this);
+            if (away) {
+                e.w.document.querySelector('textarea').focus();
+            }
+        };
+        assert.equal((await e.click('Cũ')) === null, away);
+    }
+});

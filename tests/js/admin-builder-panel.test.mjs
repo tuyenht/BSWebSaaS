@@ -683,3 +683,31 @@ test('a frame is empty only when its page could be asked and holds no focus whil
         assert.equal(frameEmpty(doc), false, 'on a control, or nowhere');
     }
 });
+
+test('a change of a list that landed leaves the focus where the member put it meanwhile; presses in a row keep theirs', async (t) => {
+    const { p, w, focused } = panel(t, 4);
+    const other = w.document.body.appendChild(w.document.createElement('input'));
+    const btn = (n, b) => w.document.querySelector(`[data-pb-item="0.items.${n}"] [data-pb-itb="${b}"]`);
+    for (const act of [() => p.itemMove(0, 'items', 2, -1), () => p.itemDrop(0, 'items', 1), () => p.itemAdd(0, 'items')]) {
+        btn(2, 'up').focus();
+        const done = act();
+        other.focus();
+        await done;
+        assert.equal(w.document.activeElement, other);
+        other.blur();
+    }
+    btn(2, 'up').focus();
+    p.itemMove(0, 'items', 2, -1);
+    await p.itemMove(0, 'items', 2, -1);
+    assert.deepEqual(focused(), ['0.items.0', 'down']);
+});
+
+test('the slide the page shows stays the same one when the list of slides changes', async (t) => {
+    const { p } = panel(t, 4);
+    p.ids = ['aaaaaa'];
+    p.slideAt = { aaaaaa: 2, bbbbbb: 1 };
+    const shift = (to, list = 'slides') => p.itemShift({ i: 0, list }, to) ?? p.slideAt;
+    assert.deepEqual(shift((k) => (k === 0 ? null : k - 1)), { aaaaaa: 1, bbbbbb: 1 });
+    assert.deepEqual(shift((k) => k + 1, 'items'), { aaaaaa: 1, bbbbbb: 1 });
+    assert.deepEqual(shift((k) => (k === 1 ? null : k)), { bbbbbb: 1 });
+});

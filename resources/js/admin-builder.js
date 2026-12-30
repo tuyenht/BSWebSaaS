@@ -1960,6 +1960,12 @@ export function builder(cfg) {
             return this.nobodys(a) || !!this.$refs.bar?.contains(a);
         },
 
+        // the member put the focus elsewhere than on `was`, which had it as a call went out: it stays there. (From one
+        // page to the next one is no move)
+        leftFor(was) {
+            return wentOn(was) && !(this.nobodys(was) && this.nobodys(document.activeElement));
+        },
+
         // the focus on nothing, or on the page: one page takes the place of the other in the middle of it
         nobodys(a) {
             return !a || a === globalThis.document?.body || a === this.$refs?.frame_a || a === this.$refs?.frame_b;
@@ -1998,9 +2004,7 @@ export function builder(cfg) {
                 this.sel = at;
             }
             this.$nextTick(() => {
-                const a = document.activeElement;
-                if (a && a !== document.body && a.isConnected !== false && a !== was) {
-                    // the member moved on meanwhile
+                if (this.leftFor(was)) {
                     return;
                 }
                 // a row's buttons show on the chosen row alone: the copy's own, where the press came from one
@@ -2310,7 +2314,7 @@ export function builder(cfg) {
             // a row the step took away gives it to the chosen row or the layer
             this.$nextTick(() => {
                 const mine = dir < 0 ? this.$refs.undo : this.$refs.redo;
-                if (from === mine && (dir < 0 ? !this.canUndo() : !this.canRedo())) {
+                if (from === mine && !this.leftFor(from) && (dir < 0 ? !this.canUndo() : !this.canRedo())) {
                     (dir < 0 ? this.$refs.redo : this.$refs.undo)?.focus();
                 }
                 this.focusBack(from);
@@ -2328,12 +2332,17 @@ export function builder(cfg) {
         // «Hoàn tác» of «Đã xóa khối “…”»: only while that delete is still the last step, else it just closes
         async toastUndo() {
             const t = this.toast;
+            const was = document.activeElement;
             this.toast = null;
             if (!t || !this.hist || this.hist.now.v !== t.at) {
                 return;
             }
             if (await this.step(-1)) {
                 this.$nextTick(() => {
+                    // (the step itself may have given it to the layer: focusBack)
+                    if (this.leftFor(was) && document.activeElement !== this.$refs.ov) {
+                        return;
+                    }
                     const row = this.sel !== null ? this.$root.querySelector(`[data-pb-pick="${this.sel}"]`) : null;
                     (shownEl(row) ? row : this.$refs.undo)?.focus();
                 });
@@ -2387,7 +2396,9 @@ export function builder(cfg) {
             if (this.busy || this.writing) {
                 return;
             }
+            const was = document.activeElement;
             await this.flush();
+            const opener = this.drawer ? this._drawerFrom : null;
             this.writing = true;
             this.pvFrom = from;
             this.pvCtx = Number.isInteger(i);
@@ -2396,7 +2407,8 @@ export function builder(cfg) {
             }
             this.$nextTick(async () => {
                 await this.pvSync();
-                if (Number.isInteger(i)) {
+                // (a drawer that closed gave the focus to what opened it)
+                if (Number.isInteger(i) && !wentOn(was, opener)) {
                     this.pv?.focus(i);
                 }
             });
@@ -2458,6 +2470,7 @@ export function builder(cfg) {
             if (!this.writing) {
                 return;
             }
+            const was = document.activeElement;
             this.pv?.flush();
             await this.flush();
             // opened from the bar, a layout block's card puts the focus on that block, not back on the bar
@@ -2471,6 +2484,9 @@ export function builder(cfg) {
             this.$nextTick(() => {
                 this.fitFrame();
                 this.load();
+                if (this.leftFor(was)) {
+                    return;
+                }
                 if (text) {
                     this.textFocus(sel);
 
@@ -2486,6 +2502,7 @@ export function builder(cfg) {
             if (this.busy) {
                 return;
             }
+            const was = document.activeElement;
             this.busy = true;
             let at = null;
             try {
@@ -2508,7 +2525,9 @@ export function builder(cfg) {
             this.toast = { text: this.say('pv_added'), tone: 'success', seq: ++this.toastSeq };
             this.$nextTick(async () => {
                 await this.pvSync();
-                this.pv?.focus(at);
+                if (!wentOn(was)) {
+                    this.pv?.focus(at);
+                }
             });
         },
 
@@ -2687,6 +2706,9 @@ export function builder(cfg) {
 
                     return;
                 }
+                if (this.leftFor(was)) {
+                    return;
+                }
                 if (fromBar) {
                     // the same button while it still moves the block, else the other one
                     const bar = this.$refs.bar;
@@ -2740,7 +2762,15 @@ export function builder(cfg) {
             } else if (this.sel !== null && this.sel > i) {
                 this.sel--;
             }
+            const left = this.leftFor(was);
+            if (fromBar && !left && !this.writing) {
+                // on the page: the block that took its place has the focus on the next drawn page
+                this.leaveFor(Math.min(i, this.blocksNow().length - 1));
+            }
             this.$nextTick(() => {
+                if (left || this.leftFor(was)) {
+                    return;
+                }
                 const n = this.liveCount();
                 // from a card of «Soạn thảo»: the focus stays in it, on «Quay lại bố cục» (or on the bar's
                 // «Soạn thảo» when it was opened from there)
@@ -2751,8 +2781,7 @@ export function builder(cfg) {
                     return;
                 }
                 if (fromBar) {
-                    // on the page: the block that took its place (the next drawn page), or «Thêm khối vào cuối trang»
-                    this.refocus = n > 0 ? { i: Math.min(i, n - 1), ins: false } : null;
+                    // on the page that is drawn next (leaveFor), or «Thêm khối vào cuối trang»
                     const f = this.shown ? this.$refs['frame_' + this.shown] : null;
                     take(n > 0 && f ? f : this.$refs.tabLib);
 
