@@ -181,12 +181,12 @@ it('moves nothing a way it does not know', function (): void {
 
 it('draws a picture’s link as the action it was set as, else as an address', function (): void {
     $picture = ['kind' => 'image', 'col' => '1', 'alt' => ''];
-    cbpRun([cbpBlock([$picture + ['url' => '/a'], $picture + ['url' => null, 'url_do' => ['k' => 'phone', 'phone' => '0915668383']]])], function (Testable $c): void {
+    cbpRun([cbpBlock([$picture + ['url' => '/a'], $picture + ['url' => null, 'url_do' => ['k' => 'tel', 'phone' => '0915668383']]])], function (Testable $c): void {
         $html = $c->html();
 
         expect($html)->toMatch('~<input [^>]*="blocks\.0\.props\.items\.0\.url"~')
             ->not->toContain('="blocks.0.props.items.1.url"')
-            ->and($html)->toContain('btn-act__cur');
+            ->and($html)->toContain('btn-act__cur')->toContain('0915668383');
     });
 });
 

@@ -615,11 +615,11 @@ test('of several numbers of columns pressed quickly the last one counts, and a l
     const { p, calls, radios } = columns(t, [[1, 'a']]);
     await Promise.all([p.colsSet(0, '3'), p.colsSet(0, '4')]);
     assert.deepEqual([calls, radios().map((el) => el.checked)], [['cols 4'], [false, false, true]]);
-    // the first one is on its way already
-    const first = p.colsSet(0, '3');
+    // the first one is on its way already: once it lands, the newer one stays marked
+    const first = p.colsSet(0, '3').then(() => assert.deepEqual(radios().map((el) => el.checked), [true, false, false]));
     await beat(5);
-    await Promise.all([first, p.colsSet(0, '2'), p.colDrop(0, 0), p.itemDrop(1, 'slides', 0)]);
-    assert.deepEqual(calls, ['cols 4', 'cols 3', 'cols 2', 'drop slides 0']);
+    await Promise.all([first, p.colsSet(0, '2'), p.colDrop(0, 0), p.itemDrop(1, 'items', 0)]);
+    assert.deepEqual(calls, ['cols 4', 'cols 3', 'cols 2', 'drop items 0']);
 });
 
 test('a number of columns that did not arrive leaves the block’s own number marked', async (t) => {
@@ -628,6 +628,17 @@ test('a number of columns that did not arrive leaves the block’s own number ma
     radios()[1].checked = true;
     await p.colsSet(0, '3');
     assert.deepEqual(radios().map((el) => el.checked), [true, false, false]);
+});
+
+test('a press still waiting is sent when the redraw before it took its button away', async (t) => {
+    const { p, calls, words } = columns(t, [[1, 'a'], [1, 'b']], 3);
+    p.itemsOf();
+    // as Alpine runs a press: `$wire` is looked up from the button, which has none once it left the page
+    let drawn = true;
+    const press = new Proxy(p, { get: (o, k) => (k === '$wire' && !drawn ? undefined : o[k]) });
+    const first = press.colMove(0, 0, 'right').then(() => { drawn = false; });
+    await Promise.all([first, press.colMove(0, 0, 'right'), press.colPick(0, 0, 'level', 'h2'), press.itemDrop(0, 'items', 1)]);
+    assert.deepEqual([calls, words()], [['move 0 right', 'move 1 right', 'set blocks.0.props.items.1.level h2', 'drop items 0'], '3a']);
 });
 
 test('a size chosen while a part moves is written to that part', async (t) => {

@@ -24,6 +24,10 @@ export function panelParts() {
     // blocks changed place, or another version came back, since it was pressed: it is not sent
     let waiting = [];
     let last = Promise.resolve();
+    // the builder itself (itemsOf). A press is run in the name of the button pressed, and Alpine finds `$wire`
+    // from that button: once a redraw took the button away, a press still waiting would find no editor
+    let own = null;
+    const wire = (me) => (own ?? me).$wire;
 
     return {
         inspTab: 'content',
@@ -201,6 +205,11 @@ export function panelParts() {
             });
         },
 
+        // told by the builder as it starts
+        itemsOf() {
+            own = this;
+        },
+
         // one change of a list at a time, in the order they were pressed; none is dropped for being quick.
         // An undo or a change of the blocks on its way (`busy`; `pending`: also one sent by a dialog, as
         // «Chọn khối để chèn» does) lands first: only then is it known whether the press still means the same item
@@ -212,7 +221,7 @@ export function panelParts() {
                         await new Promise((done) => setTimeout(done, 30));
                     }
                     // the answer may have loaded another layout, which drops the presses waiting
-                    this.track?.();
+                    (own ?? this).track?.();
                     if (!job.gone) {
                         await run(job);
                     }
@@ -229,7 +238,7 @@ export function panelParts() {
         // a refused change is told by the editor as any other
         async itemAsk(method, job, ...args) {
             try {
-                await this.$wire[method](job.i, job.list, ...args);
+                await wire(this)[method](job.i, job.list, ...args);
 
                 return true;
             } catch {
@@ -258,7 +267,7 @@ export function panelParts() {
         },
 
         itemCount(i, list) {
-            return Object.keys(this.$wire?.blocks?.[i]?.props?.[list] ?? {}).length;
+            return Object.keys(wire(this)?.blocks?.[i]?.props?.[list] ?? {}).length;
         },
 
         itemCards(i, list) {
@@ -325,7 +334,7 @@ export function panelParts() {
             this.colOpen = null;
             this.item = null;
             const job = { i, list: 'items', cols };
-            const newer = () => waiting.some((other) => other !== job && other.cols && other.i === job.i && !other.gone);
+            const newer = () => waiting.filter((other) => other !== job && other.cols && other.i === job.i && !other.gone).at(-1);
             try {
                 await this.itemTurn(job, async () => {
                     if (newer()) {
@@ -340,14 +349,13 @@ export function panelParts() {
                     });
                 });
             } finally {
-                // the browser marked the number pressed: refused, lost or taken back, the block's own is marked again
+                // the browser marked the number pressed: refused, lost or taken back, the block's own is marked
+                // again; while a newer one is on its way, that one
                 await this.$nextTick();
-                if (!newer()) {
-                    const now = String(this.$wire?.blocks?.[job.i]?.props?.cols ?? '2');
-                    globalThis.document?.querySelectorAll(`#pb-right [data-pb-cols="${job.i}"] input`).forEach((el) => {
-                        el.checked = el.value === now;
-                    });
-                }
+                const now = String(newer()?.cols ?? wire(this)?.blocks?.[job.i]?.props?.cols ?? '2');
+                globalThis.document?.querySelectorAll(`#pb-right [data-pb-cols="${job.i}"] input`).forEach((el) => {
+                    el.checked = el.value === now;
+                });
             }
         },
 
@@ -359,8 +367,8 @@ export function panelParts() {
         async colAsk(job, method, ...args) {
             try {
                 return method === 'pick'
-                    ? await this.$wire.$set(`blocks.${job.i}.props.items.${job.n}.${args[0]}`, args[1])
-                    : await this.$wire[method](job.i, ...args);
+                    ? await wire(this).$set(`blocks.${job.i}.props.items.${job.n}.${args[0]}`, args[1])
+                    : await wire(this)[method](job.i, ...args);
             } catch {
                 await new Promise((done) => setTimeout(done, 30));
 
