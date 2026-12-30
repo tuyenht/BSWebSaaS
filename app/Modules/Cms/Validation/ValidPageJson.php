@@ -535,6 +535,11 @@ final readonly class ValidPageJson implements ValidationRule
                 if (is_int($spec['max'] ?? null) && $count > $spec['max']) {
                     return __('entries.err_block_list_max', ['type' => $type, 'max' => $spec['max']]);
                 }
+                // A list that names `max_each` holds at most that many items per value of one field.
+                $each = $spec['max_each'] ?? null;
+                if (is_array($each) && $this->mostAlike($value, Cast::string($each[0] ?? ''), $spec['of'] ?? null) > Cast::int($each[1] ?? 0)) {
+                    return __('entries.err_block_column_max', ['type' => $type, 'max' => Cast::int($each[1] ?? 0)]);
+                }
                 // A list that names `min_of` counts only the items whose field of that name is not
                 // blank — the ones the storefront can actually draw.
                 $usable = is_string($spec['min_of'] ?? null) ? $this->usableItems($value, $spec['min_of']) : $count;
@@ -615,6 +620,25 @@ final readonly class ValidPageJson implements ValidationRule
         }
 
         return null;
+    }
+
+    /**
+     * How many items share one value of $field, at most; an item without it counts with the field's default.
+     *
+     * @param  array<array-key, mixed>  $items
+     */
+    private function mostAlike(array $items, string $field, mixed $of): int
+    {
+        $spec = is_array($of) ? ($of[$field] ?? null) : null;
+        $default = is_array($spec) ? Cast::string($spec['default'] ?? '') : '';
+        $alike = [];
+        foreach ($items as $item) {
+            $held = is_array($item) ? ($item[$field] ?? null) : null;
+            $held = is_scalar($held) && (string) $held !== '' ? (string) $held : $default;
+            $alike[$held] = ($alike[$held] ?? 0) + 1;
+        }
+
+        return $alike === [] ? 0 : max($alike);
     }
 
     /**

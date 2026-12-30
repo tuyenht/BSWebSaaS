@@ -227,7 +227,8 @@ final class ThemeServiceProvider extends ServiceProvider
         // fewer columns lose nothing. A part uses the fields of its kind and keeps the others.
         'columns' => [
             'cols' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_COUNTS, 'default' => '2'],
-            'items' => ['type' => 'list', 'max' => SectionProps::COLUMNS_MAX_ITEMS, 'of' => [
+            'ratio' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_RATIOS, 'default' => 'equal'],
+            'items' => ['type' => 'list', 'max' => SectionProps::COLUMNS_MAX_ITEMS, 'max_each' => ['col', SectionProps::COLUMNS_MAX_PARTS], 'of' => [
                 'kind' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_KINDS, 'default' => 'text'],
                 'col' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_PLACES, 'default' => '1'],
                 'text' => ['type' => 'textarea'],
@@ -237,6 +238,8 @@ final class ThemeServiceProvider extends ServiceProvider
                 'url' => ['type' => 'url', 'action' => 'label'],
                 'style' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_STYLES, 'default' => 'solid'],
                 'image' => ['type' => 'image'],
+                // What the picture shows; left blank for one that only decorates.
+                'alt' => ['type' => 'text'],
                 // A glyph key of theme::partials.icon, as a features card's.
                 'icon' => ['type' => 'text', 'translate' => false],
                 'size' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_SIZES, 'default' => 'm'],

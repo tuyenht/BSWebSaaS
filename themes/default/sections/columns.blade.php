@@ -4,7 +4,9 @@
     past the last one is drawn at the end of the last column, so fewer columns lose nothing and more
     columns put it back. A part with nothing to show draws nothing: blank words, a picture that did not
     resolve, a button without words or a safe link. With no part to draw the block prints nothing.
-    A picture takes the library's alt text. Every text is escaped; `text` keeps its line breaks and its
+    A picture has its own words (`alt`), none when it only decorates; with a link it is the link's name, so
+    the library's words, then a general one, stand in for a blank. `ratio` counts for two columns only.
+    Every text is escaped; `text` keeps its line breaks and its
     **bold** (SectionText::marked). `icon` is a key of the icon partial; an unknown key draws nothing.
 --}}
 @php
@@ -27,7 +29,11 @@
                     'label' => $sfLabel,
                     'style' => \App\Modules\Theme\Components\SectionProps::choice($sfItem, 'style', \App\Modules\Theme\Components\SectionProps::COLUMNS_STYLES),
                 ],
-            'image' => \App\Modules\Shared\Support\SafeLink::href($sfItem['image'] ?? null) === null ? null : ['src' => $sfItem['image']],
+            'image' => \App\Modules\Shared\Support\SafeLink::href($sfItem['image'] ?? null) === null ? null : [
+                'src' => $sfItem['image'],
+                'alt' => \App\Modules\Theme\Components\SectionProps::text($sfItem, 'alt'),
+                'link' => \App\Modules\Theme\Components\ButtonLink::of($sfItem, 'url'),
+            ],
             'icon_box' => [
                 'icon' => \App\Modules\Theme\Components\SectionProps::text($sfItem, 'icon'),
                 'title' => \App\Modules\Theme\Components\SectionProps::text($sfItem, 'title'),
@@ -48,13 +54,14 @@
         }
     }
     $sfColumns[$sfCols] = array_merge($sfColumns[$sfCols], $sfPast);
-    $sfSizes = ['2' => '(min-width: 48rem) 50vw, 100vw', '3' => '(min-width: 48rem) 33vw, 100vw', '4' => '(min-width: 48rem) 25vw, 100vw'][$sfCols];
+    $sfRatio = $sfCols === 2 ? \App\Modules\Theme\Components\SectionProps::choice($props, 'ratio', \App\Modules\Theme\Components\SectionProps::COLUMNS_RATIOS) : 'equal';
+    $sfShares = ['equal' => array_fill(1, $sfCols, intdiv(100, $sfCols)), '1-2' => [1 => 33, 2 => 67], '2-1' => [1 => 67, 2 => 33]][$sfRatio];
     $sfFirstPicture = ! empty($props['_high']);
 @endphp
 @if (array_filter($sfColumns) !== [])
 @component('theme::partials.sf-band', ['bg' => \App\Modules\Theme\Components\SectionProps::choice($props, 'bg', \App\Modules\Theme\Components\SectionProps::BG), 'class' => 'sf-cols'])
-<div class="sf-cols__grid sf-cols__grid--{{ $sfCols }}">
-@foreach ($sfColumns as $sfParts)
+<div class="sf-cols__grid sf-cols__grid--{{ $sfCols }}{{ $sfRatio === 'equal' ? '' : ' sf-cols__grid--'.$sfRatio }}">
+@foreach ($sfColumns as $sfPlace => $sfParts)
 <div class="sf-cols__col{{ $sfParts === [] ? ' sf-cols__col--empty' : '' }}">
 @foreach ($sfParts as $part)
 @switch($part['kind'])
@@ -68,8 +75,18 @@
 <div><a class="sf-cols__button sf-cols__button--{{ $part['style'] }}" href="{{ $part['link']['href'] }}"@if ($part['link']['blank']) target="_blank" rel="noopener"@elseif ($part['link']['download']) download=""@endif>{{ $part['label'] }}@if ($part['link']['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a></div>
 @break
 @case('image')
-@include('theme::partials.sf-img', ['src' => $part['src'], 'srcset' => ($srcsets ?? [])[$part['src']] ?? null, 'alt' => (string) (($alts ?? [])[$part['src']] ?? ''), 'sizes' => $sfSizes, 'w' => 800, 'h' => 600, 'priority' => $sfFirstPicture ? 'high' : 'lazy', 'class' => 'sf-cols__image'])
+@php
+    $sfAlt = $part['alt'] !== '' || $part['link'] === null ? $part['alt'] : ((string) (($alts ?? [])[$part['src']] ?? '') ?: __('storefront.picture_link'));
+@endphp
+@if ($part['link'] !== null)
+<a class="sf-cols__picture" href="{{ $part['link']['href'] }}"@if ($part['link']['blank']) target="_blank" rel="noopener"@elseif ($part['link']['download']) download=""@endif>
+@endif
+@include('theme::partials.sf-img', ['src' => $part['src'], 'srcset' => ($srcsets ?? [])[$part['src']] ?? null, 'alt' => $sfAlt, 'sizes' => '(min-width: 48rem) '.$sfShares[$sfPlace].'vw, 100vw', 'w' => 800, 'h' => 600, 'priority' => $sfFirstPicture ? 'high' : 'lazy', 'class' => 'sf-cols__image'])
 @php($sfFirstPicture = false)
+@if ($part['link'] !== null)
+@if ($part['link']['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif
+</a>
+@endif
 @break
 @case('icon_box')
 <div class="sf-cols__box">

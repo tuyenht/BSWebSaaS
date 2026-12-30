@@ -201,6 +201,12 @@ final class SectionProps
     /** The looks of a button part: filled in the brand colour, or an outline. Append-only. */
     public const array COLUMNS_STYLES = ['solid', 'outline'];
 
+    /** How two columns share the width: evenly, or one twice the other; three and four always share evenly. */
+    public const array COLUMNS_RATIOS = ['equal', '1-2', '2-1'];
+
+    /** The most parts one column of a `columns` block holds. */
+    public const int COLUMNS_MAX_PARTS = 12;
+
     /** The most parts a `columns` block holds, over all its columns. */
     public const int COLUMNS_MAX_ITEMS = 48;
 

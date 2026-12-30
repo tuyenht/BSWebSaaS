@@ -83,7 +83,7 @@ it('draws each kind of part', function (): void {
         ['kind' => 'text', 'text' => "**Đậm** thường\nDòng hai"],
         ['kind' => 'button', 'label' => 'Gọi', 'url_do' => ['k' => 'tel', 'phone' => '0915668383']],
         ['kind' => 'button', 'label' => 'Xem', 'url_do' => ['k' => 'url', 'url' => 'https://example.test/x'], 'style' => 'outline'],
-        ['kind' => 'image', 'col' => '2', 'image' => 'https://files.test/a.webp'],
+        ['kind' => 'image', 'col' => '2', 'image' => 'https://files.test/a.webp', 'alt' => 'Máy <phay>'],
         ['kind' => 'icon_box', 'col' => '2', 'icon' => 'shield', 'title' => 'Bảo hành', 'text' => 'Một năm'],
         ['kind' => 'divider', 'col' => '2'],
         ['kind' => 'spacer', 'col' => '2', 'size' => 'l'],
@@ -162,7 +162,7 @@ it('accepts a well formed block', function (): void {
         ['kind' => 'icon_box', 'col' => '4', 'icon' => 'shield', 'title' => 'A'],
         ['kind' => 'button', 'level' => 'h2', 'size' => 's', 'style' => 'outline', 'label' => 'B', 'url' => '/b', 'image' => 5],
     ]]))->toBe([])
-        ->and(columnsErrors(['items' => array_fill(0, 48, ['text' => 'x'])]))->toBe([]);
+        ->and(columnsErrors(['cols' => '2', 'ratio' => '2-1', 'items' => array_merge(...array_map(static fn (string $col): array => array_fill(0, 12, ['col' => $col, 'text' => 'x']), ['1', '2', '3', '4']))]))->toBe([]);
 });
 
 it('refuses at save a value outside its list, a script address, a typed picture address and too many parts', function (array $props): void {
@@ -176,8 +176,47 @@ it('refuses at save a value outside its list, a script address, a typed picture 
     'style' => [['items' => [['style' => 'ghost']]]],
     'script address' => [['items' => [['label' => 'A', 'url' => 'javascript:alert(1)']]]],
     'picture address' => [['items' => [['image' => 'https://evil.test/x.png']]]],
-    'too many' => [['items' => array_fill(0, 49, ['text' => 'x'])]],
+    'ratio' => [['ratio' => '1-3']],
+    'too many in one column' => [['items' => array_fill(0, 13, ['col' => '2', 'text' => 'x'])]],
+    'too many in the first column, named or not' => [['items' => [...array_fill(0, 7, ['text' => 'x']), ...array_fill(0, 6, ['col' => '1', 'text' => 'x'])]]],
 ]);
+
+it('refuses more parts than the four columns hold together', function (): void {
+    $schema = app(ComponentRegistry::class)->schemaFor('columns');
+
+    expect($schema['items']['max'] ?? null)->toBe(48)->and($schema['items']['max_each'] ?? null)->toBe(['col', 12]);
+});
+
+it('gives one of two columns twice the width of the other, and shares three or four evenly', function (): void {
+    $image = static fn (string $col): array => ['kind' => 'image', 'col' => $col, 'image' => '/anh-'.$col.'.jpg'];
+    $draw = static fn (string $cols, string $ratio): string => View::make('theme::sections.columns', [
+        'props' => ['cols' => $cols, 'ratio' => $ratio, 'items' => [$image('1'), $image('2')]],
+        'srcsets' => ['/anh-1.jpg' => 'a 1w', '/anh-2.jpg' => 'b 1w'], 'alts' => [],
+    ])->render();
+
+    expect($draw('2', '1-2'))->toContain('sf-cols__grid--2 sf-cols__grid--1-2')->toMatch('~33vw, 100vw.*67vw, 100vw~s')
+        ->and($draw('2', '2-1'))->toContain('sf-cols__grid--2 sf-cols__grid--2-1')->toMatch('~67vw, 100vw.*33vw, 100vw~s')
+        ->and($draw('2', 'equal'))->toContain('sf-cols__grid--2">')->toMatch('~50vw, 100vw.*50vw, 100vw~s')
+        ->and($draw('3', '1-2'))->toContain('sf-cols__grid--3">')->not->toContain('67vw');
+});
+
+it('reads out a picture as its own words say, and names the link around one', function (array $item, string $alt): void {
+    $html = columnsDraw(['items' => [['kind' => 'image', 'image' => '/a.jpg'] + $item]], ['/a.jpg' => 'Chữ trong thư viện']);
+
+    expect($html)->toContain('alt="'.$alt.'"')
+        ->and(substr_count($html, '<a class="sf-cols__picture" href="/lien-he">'))->toBe(isset($item['url']) ? 1 : 0)
+        ->and(substr_count($html, '</a>'))->toBe(isset($item['url']) ? 1 : 0);
+})->with([
+    'its words' => [['alt' => 'Xưởng "A"'], 'Xưởng &quot;A&quot;'],
+    'only decorates' => [[], ''],
+    'linked, its words' => [['alt' => 'Xưởng', 'url' => '/lien-he'], 'Xưởng'],
+    'linked, no words' => [['url' => '/lien-he'], 'Chữ trong thư viện'],
+    'an address that is no link' => [['alt' => 'Xưởng', 'url_do' => ['k' => 'url', 'url' => 'javascript:alert(1)']], 'Xưởng'],
+]);
+
+it('gives a linked picture without any words a general name', function (): void {
+    expect(columnsDraw(['items' => [['kind' => 'image', 'image' => '/a.jpg', 'url' => '/lien-he']]]))->toContain('alt="Xem chi tiết"');
+});
 
 it('is not offered in the add list of the builder', function (): void {
     $registry = app(ComponentRegistry::class);
@@ -190,11 +229,11 @@ it('is not offered in the add list of the builder', function (): void {
 it('offers only the words of its parts for translation and typing on the page', function (): void {
     $props = ['cols' => '3', 'items' => [[
         'kind' => 'icon_box', 'col' => '2', 'text' => 'Mô tả', 'level' => 'h2', 'title' => 'Tiêu đề', 'label' => 'Nút',
-        'url' => '/lien-he', 'style' => 'outline', 'image' => 5, 'icon' => 'shield', 'size' => 'l',
+        'url' => '/lien-he', 'style' => 'outline', 'image' => 5, 'alt' => 'Ảnh xưởng', 'icon' => 'shield', 'size' => 'l',
     ]]];
     $segments = app(BlockLayoutTranslation::class)->segments(['blocks' => [['id' => 'b1', 'type' => 'columns', 'props' => $props]]]);
 
-    expect(array_column($segments, 'id'))->toBe(['b1.items.0.text', 'b1.items.0.title', 'b1.items.0.label'])
+    expect(array_column($segments, 'id'))->toBe(['b1.items.0.text', 'b1.items.0.title', 'b1.items.0.label', 'b1.items.0.alt'])
         ->and(PageTexts::of(['columns' => app(ComponentRegistry::class)->schemaFor('columns')])['columns'])
         ->toBe(['items.*.text', 'items.*.title', 'items.*.label']);
 });
@@ -206,7 +245,7 @@ describe('on a page', function (): void {
         $this->siteId = StorefrontCards::site();
     });
 
-    it('resolves its pictures with their library alt text in the one media lookup of the page, and a button to its page', function (): void {
+    it('resolves its pictures in the one media lookup of the page, a linked one with its library words, and a button to its page', function (): void {
         app(Tenancy::class)->enter($this->siteId, function (): void {
             $picture = function (string $slug): int {
                 $media = StorefrontCards::media($slug);
@@ -216,7 +255,7 @@ describe('on a page', function (): void {
             };
             $ulid = StorefrontCards::page('/bao-gia', 'Báo giá', [])->ulid;
             $block = fn (array $ids): array => ['type' => 'columns', 'props' => ['items' => [
-                ...array_map(static fn (int $id): array => ['kind' => 'image', 'image' => $id], $ids),
+                ...array_map(static fn (int $id): array => ['kind' => 'image', 'image' => $id, 'url' => '/lien-he'], $ids),
                 ['kind' => 'button', 'col' => '2', 'label' => 'Xem', 'url_do' => ['k' => 'page', 'page' => $ulid]],
             ]]];
             $one = [$block([$picture('mot')])];
