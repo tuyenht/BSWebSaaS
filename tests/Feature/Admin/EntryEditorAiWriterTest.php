@@ -328,6 +328,34 @@ it('says that the plan has no writer only on an empty post of a website that sho
     eawOn(fn () => Livewire::actingAs($this->user)->test(Editor::class, ['ulid' => $empty])->call('openWriter')->assertSet('writer.on', false)->assertDontSeeHtml('data-ai-writer'));
 });
 
+it('leads the plan note to the plans, to the support desk or nowhere, by what the member may do', function (): void {
+    $post = eawPost();
+    eawFeature('ai.write_post', false);
+    eawOn(fn () => app(UpgradeInvitation::class)->set(true));
+    config(['support.mailbox' => 'hotro@example.test']);
+    $can = ['entries.view', 'entries.create', 'entries.edit.any'];
+    $owner = eawMember([...$can, 'billing.manage', 'settings.manage'], 'owner-eaw');
+    $payer = eawMember([...$can, 'billing.manage'], 'payer-eaw');
+    $admin = eawMember([...$can, 'settings.manage'], 'admin-eaw');
+    $note = function (User $who) use ($post): string {
+        $html = eawOn(fn (): string => Livewire::actingAs($who)->test(Editor::class, ['ulid' => $post])->html());
+        expect(preg_match('~<div id="entry-ai-plan".*?</div>~s', $html, $found))->toBe(1);
+
+        return $found[0];
+    };
+
+    expect($note($owner))->toContain('/admin/settings/plan-usage#pu-plans"', e(__('entries.write_ai.plan_see')))->not->toContain('mailto:')
+        // the plans' screen is closed to them: the support mailbox, and the button says so
+        ->and($note($payer))->toContain('href="mailto:hotro@example.test"', e(__('admin.pu.contact')))
+        ->not->toContain(e(__('entries.write_ai.plan_see')))->not->toContain('#pu-plans')
+        // who may not take a plan: the note alone
+        ->and($note($admin))->toContain(e(__('entries.write_ai.plan_note')))->not->toContain('<a ');
+
+    // no way to reach the support desk: nothing leads there
+    config(['support.mailbox' => '', 'mail.from.address' => '']);
+    expect($note($owner))->not->toContain('<a ')->and($note($payer))->not->toContain('<a ');
+});
+
 it('is off with the reason where the form would refuse the text, and no draft may be started there', function (Closure $lock): void {
     [$user, $post, $why] = $lock($this->user);
     Queue::fake();   // the category counted anew by the setting-up is not this test's

@@ -819,6 +819,10 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
         // the payments without the settings: the support desk, in the button and in the message alike
         expect(faiOpen($owner, $form)->html())->toContain('data-ai-lock-plan', 'Liên hệ hỗ trợ', (string) Js::from('Gói hiện tại chưa có tính năng Dịch — bấm "Liên hệ hỗ trợ" ở ngay cạnh.'))
             ->not->toContain('data-plan-lock-ask')->not->toContain('Xem gói nâng cấp');
+        // no way to reach the support desk: no button is drawn, and the message points at none
+        config(['support.mailbox' => '', 'mail.from.address' => '']);
+        expect(faiOpen($owner, $form)->html())->toContain('data-ai-locked', (string) Js::from(__('form_builder.ai.lock_note')))
+            ->not->toContain('data-ai-lock-plan')->not->toContain('data-plan-lock-ask')->not->toContain(trim((string) Js::from('ở ngay cạnh'), "'"));
 
         expect(faiReturned($c->call('aiTranslate', 'en'))['message'])->toBe(__('catalog.ai.locked'))
             ->and(faiReturned(faiOpen($member, $form)->call('aiTranslatePlan', ['en']))['message'])->toBe(__('catalog.ai.locked'))

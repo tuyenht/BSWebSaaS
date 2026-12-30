@@ -21,6 +21,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -397,6 +398,26 @@ it('draws the lock on a plan without AI words, or nothing where upgrades are not
         app(UpgradeInvitation::class)->set(false);
         caiPage($this->editor)->assertDontSeeHtml('data-ai-locked')->assertDontSeeHtml('data-ai-translate');
         TextTranslationAgent::assertNeverPrompted();
+    });
+    app(UpgradeInvitation::class)->set($was);
+});
+
+it('names in the lock\'s message the button drawn beside it, and none where no button is drawn', function (): void {
+    aiWordsPlan(0);
+    caiFake();
+    $owner = caiUser(['taxonomies.manage', 'entries.view', 'billing.manage', 'settings.manage']);
+    // the message as the page hands it to the drawer's script
+    $message = fn (string $text): string => substr((string) Js::from(['locked' => $text]), strlen("JSON.parse('{"), -strlen('}\')'));
+    $was = app(UpgradeInvitation::class)->isOn();
+    caiIn(['en'], function () use ($owner, $message): void {
+        app(UpgradeInvitation::class)->set(true);
+        caiPage($owner)->assertSeeHtml('data-plan-lock-cta')
+            ->assertSee($message('Gói hiện tại chưa có tính năng Dịch — bấm "Xem gói nâng cấp" ở ngay cạnh.'), false);
+
+        // no way to reach the support desk: nothing leads there
+        config(['support.mailbox' => '', 'mail.from.address' => '']);
+        caiPage($owner)->assertSeeHtml('data-ai-locked')->assertDontSeeHtml('data-plan-lock-cta')->assertDontSeeHtml('data-plan-lock-ask')
+            ->assertSee($message('Gói hiện tại chưa có tính năng Dịch.'), false);
     });
     app(UpgradeInvitation::class)->set($was);
 });

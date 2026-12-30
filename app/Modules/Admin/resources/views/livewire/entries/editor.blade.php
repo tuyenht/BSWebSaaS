@@ -312,8 +312,8 @@
                         <div id="entry-ai-plan" class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface-muted px-5 py-2.5 text-caption text-text-muted">
                             <x-bs-admin::icon name="ri-sparkling-2" class="size-(--icon-sm) shrink-0" />
                             <span class="min-w-0 flex-[1_1_12.5rem]">{{ __('entries.write_ai.plan_note') }}</span>
-                            @if ($aiWriter['plan']['url'] !== null)
-                                <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$aiWriter['plan']['url']">{{ __('entries.write_ai.plan_see') }}</x-bs-admin::button>
+                            @if (($aiWriter['plan']['way']['href'] ?? '') !== '')
+                                <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$aiWriter['plan']['way']['href']">{{ $aiWriter['plan']['way']['plans'] ? __('entries.write_ai.plan_see') : $aiWriter['plan']['way']['label'] }}</x-bs-admin::button>
                             @endif
                         </div>
                     @elseif (($aiWriter['button'] ?? false) && $aiWriter['why'] !== null)

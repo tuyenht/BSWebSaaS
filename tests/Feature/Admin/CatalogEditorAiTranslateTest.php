@@ -506,6 +506,13 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
             ->not->toContain('Xem gói nâng cấp')->not->toContain('#pu-plans')
             ->toMatch('~<a href="mailto:hotro@example\.test"[^>]*data-ai-lock-plan~')
             ->toMatch('~<a [^>]*href="mailto:hotro@example\.test"[^>]*data-ai-plan>Liên hệ hỗ trợ</a>~');
+        // no way to reach the support desk: no button is drawn, and the message points at none
+        config(['support.mailbox' => '', 'mail.from.address' => '']);
+        foreach ([$owner, $payer] as $who) {
+            expect(paitOpen($who, $product)->html())->toContain('data-ai-locked', (string) Js::from(__('catalog.ai.locked')))
+                ->not->toContain('data-ai-plan')->not->toContain('data-ai-lock-plan')->not->toContain('data-plan-lock-ask')
+                ->not->toContain(trim((string) Js::from('ở ngay cạnh'), "'"));
+        }
 
         $c->call('aiTranslate', 'en');
         expect(paitReturned($c)['ok'])->toBeFalse()
