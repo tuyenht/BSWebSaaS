@@ -16175,6 +16175,7 @@
     "admin.site_switch.placeholder": "Tên hoặc tên miền",
     "admin.site_switch.none": "Không có website nào khớp. Thử tên khác.",
     "admin.site_switch.loaded": "Đã tải danh sách website.",
+    "admin.site_switch.refused": "Chưa mở được danh sách ở đây. Tải lại trang để xem tình trạng website.",
     "admin.nw.title": "Tạo website mới",
     "admin.nw.lead": "Mỗi website có một gói riêng. Từ AI của mọi gói cộng chung cho cả tài khoản.",
     "admin.nw.unnamed": "Website mới",

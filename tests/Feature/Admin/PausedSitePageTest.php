@@ -567,6 +567,15 @@ it('refuses the list of a paused website to a stranger, a guest and a support se
     expect(pzStatus())->toBe('paused');
 });
 
+it('answers platform staff without a role on a paused website with an empty list', function (): void {
+    pzSite(1, ['status' => 'paused']);
+    $staff = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+
+    $this->actingAs($staff)->getJson('http://a.test/admin/websites/mine')->assertOk()->assertExactJson(['sites' => [], 'create' => null]);
+    expect(pzStatus())->toBe('paused');
+});
+
 it('says once on «Tổng quan» that the website is open again, whichever page the sign-in came to first', function (string $role): void {
     pzTrial();
     pzPausedIdle();

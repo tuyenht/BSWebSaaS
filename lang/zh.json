@@ -16175,6 +16175,7 @@
     "admin.site_switch.placeholder": "名称或域名",
     "admin.site_switch.none": "没有匹配的网站。请换个名称试试。",
     "admin.site_switch.loaded": "网站列表已加载。",
+    "admin.site_switch.refused": "此处无法打开列表。请重新加载页面，查看网站状态。",
     "admin.nw.title": "创建新网站",
     "admin.nw.lead": "每个网站都有自己的套餐。所有套餐的 AI 字数由整个账户共用。",
     "admin.nw.unnamed": "新网站",

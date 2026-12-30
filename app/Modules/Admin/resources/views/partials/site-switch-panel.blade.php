@@ -51,7 +51,7 @@
                 </x-bs-admin::alert>
             </template>
             <template x-if="failed === 'refused'">
-                <x-bs-admin::alert color="danger" icon="ri-lock">{{ __('errors.noperm.line_plain') }}</x-bs-admin::alert>
+                <x-bs-admin::alert color="danger" icon="ri-lock">{{ __('admin.site_switch.refused') }}</x-bs-admin::alert>
             </template>
             <template x-for="site in found" :key="site.url">
                 <a class="site-row" :href="site.url" :aria-current="site.current ? 'true' : null" x-on:click="pick($event, site)">

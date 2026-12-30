@@ -1,6 +1,7 @@
 // The website switcher's panel (resources/js/admin-site-switcher.js): search without marks, its place, a late or
 // lost answer, and where the focus goes. `node --test tests/js/admin-site-switcher.test.mjs`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
 import { beforeEach, test } from 'node:test';
 import { JSDOM } from 'jsdom';
@@ -202,4 +203,9 @@ test('only the button that opened it says it is open', async () => {
     assert.deepEqual([one.open, other.open], [false, false]);
     one.destroy();
     other.destroy();
+});
+
+test('the panel hears Esc before the menu drawer under it does', () => {
+    const view = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/site-switch-panel.blade.php', import.meta.url), 'utf8');
+    assert.ok(view.includes('x-on:keydown.escape.window.capture="escape($event)"'));
 });

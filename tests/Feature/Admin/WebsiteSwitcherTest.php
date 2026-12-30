@@ -275,3 +275,12 @@ it('has its words in the four languages', function (): void {
         expect($words['admin.site_switch.tip'])->toContain(':name');
     }
 });
+
+it('draws the frame without the switcher where no website is resolved', function (): void {
+    $this->actingAs(switcherMember(2, 'admin', switcherMember(1)));
+    app(CurrentSite::class)->clear();
+    $view = view('admin::layouts.app');
+    app('view')->callComposer($view);
+
+    expect($view->getData())->toHaveKey('siteSwitch', null)->toHaveKey('hasPasskey', null);
+});
