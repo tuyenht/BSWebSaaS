@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Jobs\LearnSiteVoice;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
@@ -1744,8 +1745,8 @@ final class Account extends Component
             'roleLabel' => RoleLabel::topOf($user),
             'siteName' => ! $platform && app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
             'twoFactorOn' => $twoFactorOn,
-            // not for staff signed in for support: the website does not ask it of them
-            'needTwoFactor' => ! $twoFactorOn && ($platform || (! $readOnly && app(MemberAuthenticatorSwitch::class)->on())),
+            // on a website: whoever may open nothing else there until the app is on
+            'needTwoFactor' => ! $twoFactorOn && ($platform || app(RequireWebsiteAuthenticator::class)->holds(request())),
             // a support session has its own reason, which comes first
             'noPassword' => ! $readOnly && $this->lacksPassword($user),
             // only the «Bảo mật» tab shows it: other tabs ask nothing more of the database

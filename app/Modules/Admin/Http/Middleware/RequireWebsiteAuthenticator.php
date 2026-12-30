@@ -23,7 +23,9 @@ use Symfony\Component\HttpFoundation\Response;
  * and what that page itself uses (OPEN_ROUTES, and its Livewire updates: the Account component alone,
  * every component of the batch). Everything else is refused: a page opened in the browser goes to the
  * account page's «Bảo mật» tab, anything else (another screen's update, a form post, a JSON caller)
- * gets 403. It counts from the next request, whoever is already signed in, the owner included.
+ * gets 403. It counts from a person's next sign-in, the
+ * owner included: a session signed in before the website asked (its own sign-in time, kept by
+ * TrackSignedInDevice) works on until it ends, so nothing being written in it is lost.
  *
  * It runs on every signed-in page of a website's admin and on /livewire/update. A route of that group
  * is refused unless it is listed here, so a new one needs nothing. Outside the group, and open: sign-out,
@@ -86,7 +88,8 @@ final readonly class RequireWebsiteAuthenticator
         $user = $request->user();
 
         return $user instanceof User && ! $user->hasAuthenticatorApp()
-            && $this->switch->on() && ! $this->support->liveOn($this->current->id());
+            && $this->switch->asks($request->hasSession() ? TrackSignedInDevice::signedInAt($request->session()) : null)
+            && ! $this->support->liveOn($this->current->id());
     }
 
     /** Where the app is turned on. */

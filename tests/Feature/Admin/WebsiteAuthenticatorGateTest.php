@@ -5,6 +5,7 @@ use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
 use App\Modules\Admin\Support\OAuthRoundTrip;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
@@ -16,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
@@ -26,7 +28,7 @@ use Tests\TestCase;
  * A website may ask its members to have the authenticator app on. While it does, a signed-in member
  * without the app reaches only their own account page in its admin, where the app is turned on, and what
  * that page itself uses; every other page goes to that page's «Bảo mật» tab and every other request is
- * refused. Off until turned on; other websites, the console, guests and a live support session are untouched.
+ * refused. It counts from a member's next sign-in: a session from before works on until it ends. Off until turned on; other websites, the console, guests and a live support session are untouched.
  */
 
 const WAG_ACCOUNT = 'http://a.test/admin/account?tab=security#ac-h-tfa';
@@ -343,6 +345,97 @@ it('starts and finishes the connection of the website\'s mailbox only with the a
     wagStore(['enabled' => false]);
     expect($start('email'))->not->toBe(WAG_ACCOUNT)
         ->and($return())->toBe('shop@example.test');
+});
+
+// ── from the next sign-in ─────────────────────────────────────────────────────────────
+
+/** Signs $user in as a sign-in page does, in a session of its own on the website's host. */
+function wagSignIn(TestCase $test, User $user): void
+{
+    $test->flushSession();
+    Auth::forgetGuards();
+    $test->actingAs($user)->withSession([SignedInDevices::SIGNED_IN_AT => now()->getTimestamp()]);
+}
+
+it('leaves a session from before the switch free until it ends, and asks at the next sign-in', function (): void {
+    $this->freezeSecond();
+    $owner = wagMember(app: true);
+    $member = wagMember();
+    wagSignIn($this, $member);
+    $dashboard = wagSnapshot((string) $this->get('http://a.test/admin')->assertOk()->getContent(), 'admin.dashboard');
+
+    $this->travel(1)->seconds();
+    app(Tenancy::class)->enter(1, fn () => app(MemberAuthenticatorSwitch::class)->set($owner, true));
+    $this->travel(5)->minutes();
+    $this->get('http://a.test/admin')->assertOk();
+    wagUpdate($this, $member, [$dashboard], [], [['$refresh']])->assertOk();
+    $this->get('http://a.test/admin/account')->assertOk()->assertDontSee(__('admin.account.tfa_site_need_title'));
+    // a new session id, as after a password change, is still the same sign-in
+    session()->regenerate(true);
+    $this->get('http://a.test/admin')->assertOk();
+
+    wagSignIn($this, $member);
+    $this->get('http://a.test/admin')->assertRedirect(WAG_ACCOUNT);
+    wagUpdate($this, $member, [$dashboard], [], [['$refresh']])->assertForbidden();
+});
+
+it('asks by the second, and asks whenever either time cannot be read', function (): void {
+    $this->freezeSecond();
+    $now = now()->getTimestamp();
+    $asks = fn (array $stored, ?int $signedInAt): bool => app(Tenancy::class)->enter(1, function () use ($stored, $signedInAt): bool {
+        app(SettingsRepository::class)->put('admin_access', 'require_authenticator', $stored);
+        MemberAuthenticatorSwitch::keep(cache()->store(), 1, $stored);
+
+        return app(MemberAuthenticatorSwitch::class)->asks($signedInAt);
+    });
+    $since = ['enabled' => true, 'since' => now()->utc()->format('Y-m-d\TH:i:s\Z')];
+
+    expect($asks($since, $now - 1))->toBeFalse()
+        ->and($asks($since, $now))->toBeTrue()
+        ->and($asks($since, $now + 1))->toBeTrue()
+        ->and($asks($since, null))->toBeTrue()
+        ->and($asks(['enabled' => false, 'since' => $since['since']], $now))->toBeFalse();
+    foreach ([null, '', 'yesterday', $now, ['x'], '2026-02-31T00:00:00Z', '2026-12-30 16:00:00', '2026-12-30T16:00:00+07:00'] as $bad) {
+        expect($asks(['enabled' => true, 'since' => $bad], 1))->toBeTrue();
+    }
+    expect($asks(['enabled' => true], 1))->toBeTrue();
+});
+
+it('writes when it was turned on, keeps that time while it stays on, and moves it when turned on again', function (): void {
+    $this->freezeSecond();
+    $owner = wagMember(app: true);
+    $set = fn (bool $on): bool => app(Tenancy::class)->enter(1, fn (): bool => app(MemberAuthenticatorSwitch::class)->set($owner, $on));
+    $stored = fn (): ?array => app(Tenancy::class)->enter(1, fn (): ?array => app(SettingsRepository::class)->get('admin_access', 'require_authenticator'));
+    $first = now()->utc()->format('Y-m-d\TH:i:s\Z');
+
+    $set(true);
+    expect($stored())->toEqual(['enabled' => true, 'since' => $first]);
+    $this->travel(1)->hours();
+    $set(true);
+    expect($stored())->toEqual(['enabled' => true, 'since' => $first]);
+    $set(false);
+    expect($stored())->toEqual(['enabled' => false]);
+    $set(true);
+    expect($stored())->toEqual(['enabled' => true, 'since' => now()->utc()->format('Y-m-d\TH:i:s\Z')])->not->toEqual(['enabled' => true, 'since' => $first]);
+});
+
+it('stamps every sign-in with its time: whatever signs a person in raises the one event that does', function (): void {
+    $this->freezeSecond();
+    $member = wagMember();
+    $request = Request::create('http://a.test/admin/login');
+    $request->setLaravelSession(session()->driver());
+    app()->instance('request', $request);
+    Auth::login($member);
+    expect(session(SignedInDevices::SIGNED_IN_AT))->toBe(now()->getTimestamp());
+
+    // no other road into a session in the code: each would leave the time out
+    $roads = [];
+    foreach (File::allFiles(app_path()) as $file) {
+        if (preg_match('/loginUsingId|onceUsingId|Auth::attempt|Auth::guard\([^)]*\)->(login|attempt)|quietLogin/', $file->getContents()) === 1) {
+            $roads[] = $file->getRelativePathname();
+        }
+    }
+    expect($roads)->toBe([]);
 });
 
 // ── the account page ──────────────────────────────────────────────────────────────────

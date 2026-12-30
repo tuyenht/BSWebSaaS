@@ -11,6 +11,8 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Models\SiteSetting;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Support\Facades\DB;
@@ -19,8 +21,9 @@ use Throwable;
 /**
  * Whether a website asks its members to have the authenticator app on before they work in its admin
  * (RequireWebsiteAuthenticator): one switch per website, off until its owner turns it on. Stored in
- * site_settings group `admin_access`, key `require_authenticator`: {"enabled": bool}. Only a stored
- * `true` is on; no row, or anything else in it, is off.
+ * site_settings group `admin_access`, key `require_authenticator`: {"enabled": true, "since": "2026-12-30T16:00:00Z"} or
+ * {"enabled": false}. Only a stored `true` is on; no row, or anything else in it, is off. `since` is when it was
+ * turned on: a session signed in before that is not asked (asks()). Without a readable one every session is.
  *
  * Asked on every admin request of a member without the app, so the answer is kept in the shared cache
  * per website, as AdminAddressLimit keeps its own (never in the worker). A write drops that copy once
@@ -32,6 +35,9 @@ final readonly class MemberAuthenticatorSwitch
     public const string GROUP = AdminAddressLimit::GROUP;
 
     public const string KEY = 'require_authenticator';
+
+    /** How `since` is written: UTC, to the second. */
+    private const string TIME = 'Y-m-d\TH:i:s\Z';
 
     /** Bump when the SHAPE of the cached value changes: the old value outlives the deploy. */
     private const string CACHE_KEY = 'admin-require-app:v1:';
@@ -48,28 +54,58 @@ final readonly class MemberAuthenticatorSwitch
     /** The current website's switch; off where there is no website. */
     public function on(): bool
     {
+        return $this->state()['on'];
+    }
+
+    /**
+     * Whether a session signed in at $signedInAt (a timestamp; null when it does not say) is asked for the
+     * app. One from before the switch was turned on is left alone until it ends, so nothing being written
+     * in it is lost; the same second counts as after. With no readable time on either side it is asked.
+     */
+    public function asks(?int $signedInAt): bool
+    {
+        ['on' => $on, 'since' => $since] = $this->state();
+
+        return $on && ($signedInAt === null || $since === null || $signedInAt >= $since);
+    }
+
+    /** @return array{on: bool, since: int|null} */
+    private function state(): array
+    {
         if (! $this->current->hasId()) {
-            return false;
+            return ['on' => false, 'since' => null];
         }
 
-        $key = self::CACHE_KEY.$this->current->id();
         try {
-            $cached = $this->cache->get($key);
-            if (is_array($cached) && is_bool($cached['on'] ?? null)) {
-                return $cached['on'];
+            $cached = $this->cache->get(self::CACHE_KEY.$this->current->id());
+            if (is_array($cached) && is_bool($cached['on'] ?? null) && array_key_exists('since', $cached)) {
+                return ['on' => $cached['on'], 'since' => is_int($cached['since']) ? $cached['since'] : null];
             }
         } catch (Throwable $e) {
             report($e);
         }
 
-        $on = self::enabledIn($this->site->get(self::GROUP, self::KEY));
+        return self::keep($this->cache, $this->current->id(), $this->site->get(self::GROUP, self::KEY));
+    }
+
+    /**
+     * Keeps the answer of the stored $value for a website and returns it. AdminAddressLimit, which reads the
+     * same settings group first on every admin request, hands its row over here, so the two cost one query.
+     *
+     * @param  array<mixed>|null  $value
+     * @return array{on: bool, since: int|null}
+     */
+    public static function keep(Cache $cache, int $siteId, ?array $value): array
+    {
+        $on = self::enabledIn($value);
+        $state = ['on' => $on, 'since' => $on ? self::sinceIn($value) : null];
         try {
-            $this->cache->put($key, ['on' => $on], self::TTL);
+            $cache->put(self::CACHE_KEY.$siteId, $state, self::TTL);
         } catch (Throwable $e) {
             report($e);
         }
 
-        return $on;
+        return $state;
     }
 
     /**
@@ -93,7 +129,11 @@ final readonly class MemberAuthenticatorSwitch
         $written = app(EdgeCachePause::class)->during(fn (): ?array => $this->site->change(
             self::GROUP,
             self::KEY,
-            static fn (?array $value): ?array => self::enabledIn($value) === $enabled ? null : ['enabled' => $enabled],
+            static fn (?array $value): ?array => match (true) {
+                self::enabledIn($value) === $enabled => null,
+                $enabled => ['enabled' => true, 'since' => now()->utc()->format(self::TIME)],
+                default => ['enabled' => false],
+            },
         ));
         if ($written === null) {
             return false;
@@ -129,5 +169,15 @@ final readonly class MemberAuthenticatorSwitch
     public static function enabledIn(?array $value): bool
     {
         return ($value['enabled'] ?? null) === true;
+    }
+
+    /** @param  array<mixed>|null  $value */
+    private static function sinceIn(?array $value): ?int
+    {
+        $text = $value['since'] ?? null;
+        $time = is_string($text) ? DateTimeImmutable::createFromFormat('!'.self::TIME, $text, new DateTimeZone('UTC')) : false;
+
+        // a date that does not exist (31 February) is read as another one: not what was written
+        return $time !== false && $time->format(self::TIME) === $text ? $time->getTimestamp() : null;
     }
 }
