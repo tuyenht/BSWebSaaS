@@ -10,7 +10,7 @@ enum AiProviderResult
     /** Saved; the provider stays as it was, running or paused. */
     case Saved;
 
-    /** Now paused: on request, or saved without both data commitments. */
+    /** Paused: on request, or saved while paused without both data commitments. */
     case Paused;
 
     /** Now running. */

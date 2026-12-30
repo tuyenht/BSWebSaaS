@@ -72,7 +72,7 @@ trait EditsAiProviders
     #[Locked]
     public string $pvTest = '';
 
-    /** The question before AI stops: open, about which provider, and whether it came from the dialog's «Lưu». */
+    /** The question before AI stops: open, and about which provider. */
     public bool $pauseOpen = false;
 
     #[Locked]
@@ -84,9 +84,6 @@ trait EditsAiProviders
     /** @var list<string> the jobs that stop, keys of AiConsoleData::JOBS */
     #[Locked]
     public array $pauseJobs = [];
-
-    #[Locked]
-    public bool $pauseSaves = false;
 
     /** «Kiểm tra» on a row: tries the keys in use. */
     public function testProvider(string $ulid): void
@@ -142,26 +139,21 @@ trait EditsAiProviders
         $this->pause($user, $ulid, agreed: false);
     }
 
-    /** The answer to the question: pauses, or goes on with the save that would pause. */
+    /** The answer to the question. */
     public function confirmPause(): void
     {
         $user = $this->mayEditProviders();
         abort_if($this->pauseUlid === '', 404);
         $ulid = $this->pauseUlid;
-        $saves = $this->pauseSaves;
         $this->cancelPause();
-        if ($saves) {
-            $this->store($user, agreed: true);
-        } else {
-            $this->pause($user, $ulid, agreed: true);
-        }
+        $this->pause($user, $ulid, agreed: true);
     }
 
     #[Renderless]
     public function cancelPause(): void
     {
         $this->mayEditProviders();
-        $this->reset('pauseOpen', 'pauseUlid', 'pauseName', 'pauseJobs', 'pauseSaves');
+        $this->reset('pauseOpen', 'pauseUlid', 'pauseName', 'pauseJobs');
     }
 
     /** «Hoàn tác» of a pause, while nothing changed since. */
@@ -234,20 +226,6 @@ trait EditsAiProviders
     public function saveProvider(): void
     {
         $user = $this->mayEditProviders();
-        $this->store($user, agreed: false);
-    }
-
-    /** «Hủy»: the keys added in the dialog go, nothing else was written. */
-    #[Renderless]
-    public function dropDraft(): void
-    {
-        $this->mayEditProviders();
-        $this->editor()->discard($this->addedKeys());
-        $this->closeDraft();
-    }
-
-    private function store(User $user, bool $agreed): void
-    {
         abort_if($this->pvUlid === '' || $this->pvSeen === [], 404);
         $this->resetErrorBag();
         $this->pvName = trim($this->pvName);
@@ -257,7 +235,7 @@ trait EditsAiProviders
             return;
         }
         $result = $this->editor()->save($user, $this->pvUlid, $this->pvSeen, $this->pvName, $this->pvNoTrain, $this->pvDpa,
-            array_column($this->pvKeys, 'on', 'ulid'), $this->addedKeys(), $this->pvTurnOn, $agreed);
+            array_column($this->pvKeys, 'on', 'ulid'), $this->addedKeys(), $this->pvTurnOn);
         $name = ['name' => $this->pvName];
         switch ($result) {
             case AiProviderResult::NameTaken:
@@ -270,10 +248,6 @@ trait EditsAiProviders
                 return;
             case AiProviderResult::Stale:
                 $this->addError('pvSave', __('admin.aic.pv_stale'));
-
-                return;
-            case AiProviderResult::AsksFirst:
-                $this->askPause($this->editor()->find($this->pvUlid), saves: true);
 
                 return;
             default:
@@ -289,12 +263,21 @@ trait EditsAiProviders
         $this->notify($text);
     }
 
+    /** «Hủy»: the keys added in the dialog go, nothing else was written. */
+    #[Renderless]
+    public function dropDraft(): void
+    {
+        $this->mayEditProviders();
+        $this->editor()->discard($this->addedKeys());
+        $this->closeDraft();
+    }
+
     private function pause(User $user, string $ulid, bool $agreed): void
     {
         $result = $this->editor()->pause($user, $ulid, $agreed);
         $provider = $this->editor()->find($ulid);
         if ($result === AiProviderResult::AsksFirst) {
-            $this->askPause($provider, saves: false);
+            $this->askPause($provider);
 
             return;
         }
@@ -302,12 +285,11 @@ trait EditsAiProviders
         $this->undo = ['ulid' => $provider->ulid, 'seen' => $this->editor()->seen($provider)];
     }
 
-    private function askPause(AiProvider $provider, bool $saves): void
+    private function askPause(AiProvider $provider): void
     {
         $this->pauseUlid = $provider->ulid;
         $this->pauseName = $provider->name;
         $this->pauseJobs = $this->editor()->jobsOf($provider);
-        $this->pauseSaves = $saves;
         $this->pauseOpen = true;
     }
 

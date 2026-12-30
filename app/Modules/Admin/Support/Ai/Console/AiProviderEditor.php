@@ -128,8 +128,9 @@ final readonly class AiProviderEditor
     }
 
     /**
-     * Saves the dialog. A provider that runs is paused only when a commitment it had is taken back: one that
-     * already ran without them keeps running. It starts running only with $turnOn and both commitments.
+     * Saves the dialog. A provider that runs keeps running, also without its commitments: only a person pauses
+     * it, and the dialog, the answer and «Cần chú ý» say what is missing. It starts running only with $turnOn
+     * and both commitments.
      *
      * Once a key was stored, a save always leaves one that a call can use. Calls rest on this: a provider with
      * no stored key takes the server configuration's, so deleting the last one would silently go back to it.
@@ -137,13 +138,12 @@ final readonly class AiProviderEditor
      * @param  Seen  $seen  the provider as the dialog opened with it
      * @param  array<string, bool>  $keys  the keys to keep, ulid → in use; the others of $seen are deleted
      * @param  list<string>  $added  those of $keys that wait to be put in use
-     * @param  bool  $agreed  the person agreed to pause a provider AI calls use now
      */
-    public function save(User $actor, string $ulid, array $seen, string $name, bool $noTraining, bool $dpa, array $keys, array $added, bool $turnOn, bool $agreed): AiProviderResult
+    public function save(User $actor, string $ulid, array $seen, string $name, bool $noTraining, bool $dpa, array $keys, array $added, bool $turnOn): AiProviderResult
     {
         $audits = [];
         try {
-            $result = DB::transaction(function () use ($actor, $ulid, $seen, $name, $noTraining, $dpa, $keys, $added, $turnOn, $agreed, &$audits): AiProviderResult {
+            $result = DB::transaction(function () use ($actor, $ulid, $seen, $name, $noTraining, $dpa, $keys, $added, $turnOn, &$audits): AiProviderResult {
                 $provider = $this->find($ulid, lock: true);
                 $stored = $this->keys($provider);
                 $new = AiKeyVault::pending(AiProviderKey::query()->where('provider_id', $provider->id)->whereIn('ulid', $added))->get();
@@ -155,15 +155,7 @@ final readonly class AiProviderEditor
                 if (! $works && ! ($stored->isEmpty() && $kept->isEmpty() && $this->onServerKey($provider))) {
                     return AiProviderResult::NoKey;
                 }
-                $takenBack = ($seen['no_training'] && ! $noTraining) || ($seen['dpa'] && ! $dpa);
-                $status = match (true) {
-                    $takenBack => 'paused',
-                    $turnOn && $noTraining && $dpa => 'active',
-                    default => $provider->status,
-                };
-                if ($status === 'paused' && ! $agreed && $this->jobsOf($provider) !== []) {
-                    return AiProviderResult::AsksFirst;
-                }
+                $status = $turnOn && $noTraining && $dpa ? 'active' : $provider->status;
 
                 foreach ($stored->concat($new) as $key) {
                     $change = $this->put($key, $keys[$key->ulid] ?? null, in_array($key->ulid, $added, true));

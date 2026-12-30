@@ -4,9 +4,6 @@
     $lab = 'text-body font-medium text-text-strong';
     $hint = 'm-0 text-small text-text-muted [overflow-wrap:anywhere]';
     $runs = ($pvSeen['status'] ?? '') === 'active';
-    // taking back a commitment pauses a running provider; one that ran without it keeps running
-    $takesBack = implode(' || ', array_filter([($pvSeen['no_training'] ?? false) ? '! $wire.pvNoTrain' : '', ($pvSeen['dpa'] ?? false) ? '! $wire.pvDpa' : '']));
-    $pauses = $runs ? ($takesBack === '' ? 'false' : '('.$takesBack.')') : 'true';
     $lastOn = count(array_filter($pvKeys, fn (array $key): bool => $key['on'])) === 1;
     $writes = 'saveProvider,editProvider,addKey,switchKey,dropKey,testDraft,dropDraft';
 @endphp
@@ -72,10 +69,7 @@
             </label>
         @endforeach
         <div role="status">
-            <div x-show="! ($wire.pvNoTrain && $wire.pvDpa) && {{ $pauses }}" x-cloak><x-bs-admin::alert color="warning" icon="ri-shield-keyhole" role="note">{{ __('admin.aic.pv_data_paused') }}</x-bs-admin::alert></div>
-            @if ($runs)
-                <div x-show="! ($wire.pvNoTrain && $wire.pvDpa) && ! {{ $pauses }}" x-cloak><x-bs-admin::alert color="warning" icon="ri-shield-keyhole" role="note">{{ __('admin.aic.pv_data_running', ['name' => $pvSeen['name'] ?? '']) }}</x-bs-admin::alert></div>
-            @endif
+            <div x-show="! ($wire.pvNoTrain && $wire.pvDpa)" x-cloak><x-bs-admin::alert color="warning" icon="ri-shield-keyhole" role="note">{{ __($runs ? 'admin.aic.pv_data_running' : 'admin.aic.pv_data_paused', ['name' => $pvSeen['name'] ?? '']) }}</x-bs-admin::alert></div>
         </div>
     </fieldset>
 

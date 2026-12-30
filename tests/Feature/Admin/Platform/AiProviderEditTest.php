@@ -267,12 +267,11 @@ it('pauses a provider no call uses without asking', function (): void {
     expect($openai->refresh()->status)->toBe('paused');
 });
 
-it('pauses a running provider when a commitment is taken back, after asking', function (): void {
+it('keeps a provider running when a commitment is taken back, and says what is missing', function (): void {
     apeCommit($this->claude);
-    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvDpa', false)->call('saveProvider')->assertSet('pauseOpen', true)->assertSet('pvOpen', true);
-    expect($this->claude->refresh()->status)->toBe('active')->and($this->claude->dpa_signed_at)->not->toBeNull();
-    $screen->call('confirmPause')->assertSet('pvOpen', false)->assertSet('toast', __('admin.aic.pv_saved_missing', ['name' => 'Anthropic']));
-    expect($this->claude->refresh()->status)->toBe('paused')->and($this->claude->dpa_signed_at)->toBeNull();
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSee(__('admin.aic.pv_data_running', ['name' => 'Anthropic']))->assertDontSee(__('admin.aic.pv_data_paused'))
+        ->set('pvDpa', false)->call('saveProvider')->assertSet('pauseOpen', false)->assertSet('pvOpen', false)->assertSet('toast', __('admin.aic.pv_saved_running', ['name' => 'Anthropic']));
+    expect($this->claude->refresh()->status)->toBe('active')->and($this->claude->dpa_signed_at)->toBeNull();
 });
 
 it('lets a paused provider run only with both commitments, through the dialog when one is missing', function (): void {
