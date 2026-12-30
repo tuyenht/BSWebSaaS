@@ -861,8 +861,9 @@ if (nonce && window.parent !== window && error) {
         } else if (d.type === 'look' && whole(d.i) && (d.set === null || SETS.includes(d.set))) {
             look(d.i, d.set);
         } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
-            // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)
-            const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
+            // back to a block's own button, to one put on its page (`path`), or to «Chèn khối vào đây» at that place (`ins`)
+            const own = Array.from(layer.querySelectorAll('.pbx-add')).find((b) => b.dataset.path === d.path && b.dataset.i === String(d.i) && !b.hidden);
+            const to = own ?? layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
             if (to && !to.hidden) {
                 to.focus();
             }

@@ -781,12 +781,20 @@ function editor(t, { bound = {} } = {}) {
     const marked = [];
     const told = [];
     const win = { postMessage: (m) => told.push(m) };
-    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST', ie_off: 'OFF' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] } });
+    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST', ie_off: 'OFF' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] }, figures: { cta: { 'items.*.value': 'num', phone: 'phone' } } });
     const field = (path) => w.document.querySelector(`[wire\\:model="blocks.0.props.${path}"]`);
     const props = { heading: 'Cũ', text: 'Một\nHai', cta_url: '/a', items: [{ title: 'Xem' }, { title: 'Xem' }], locked: 'Khoá' };
     const server = { v: 0 };
     b.$wire = {
         $id: 'ed', locale: 'vi', title: 'T', prose: false, layoutVersion: 0, layoutEpoch: 1, blocks: [{ type: 'cta', props }, { type: 'cta', props: {} }],
+        $set_: [],
+        set: (path, value, live) => {
+            assert.equal(live, false);
+            b.$wire.$set_.push([path, value]);
+            const keys = path.replace('blocks.0.props.', '').split('.');
+            const last = keys.pop();
+            keys.reduce((o, k) => o[k], props)[last] = value;
+        },
         // the panel's inputs hold the values until they are sent, as Livewire keeps them
         $commit: async () => {
             const cb = {};
@@ -1749,4 +1757,89 @@ test('the page draws the same fields only when it draws as many, each list in it
     assert.equal(sameFields(items, items.toReversed()), false);
     assert.equal(sameFields(items, items.slice(0, 1)), false, 'one is not drawn');
     assert.equal(sameFields(items, [...items, 'heading']), false, 'one more than the block holds');
+});
+
+test('a figure and its unit are one text box, read out while it is typed in, and the page is put back', async (t) => {
+    const p = await page(t, '<section data-pb-i="0" data-r="0,0,1000,400"><ul><li><span class="v" aria-hidden="true" data-pb-f="items.0.value" data-r="0,0,200,50"><span data-r="0,0,100,50">25</span><span data-r="100,0,50,50">+</span></span><span class="sr-only">25+</span></li></ul></section><section data-pb-i="1" data-r="0,400,1000,100">Khác</section>');
+    const el = p.open(120, 10);
+    assert.equal(el, p.doc.querySelector('.v'));
+    assert.deepEqual([el.textContent, el.getAttribute('role'), el.getAttribute('aria-hidden')], ['25+', 'textbox', 'false']);
+    p.type(el, '2.000 m²');
+    assert.equal(p.last('typed').text, '2.000 m²');
+    p.key(el, 'Enter');
+    assert.equal(p.last('done').text, '2.000 m²');
+    assert.deepEqual([el.textContent, el.children.length, el.getAttribute('aria-hidden'), el.hasAttribute('contenteditable')], ['2.000 m²', 2, 'true', false]);
+    const ask = p.click(10, 10);
+    assert.deepEqual([ask.type, ask.path, ask.of], ['text', 'items.0.value', 1]);
+});
+
+const figure = async (e, path, text) => {
+    e.b.typeProps(0).props.items[0].value = 25;
+    e.b.typeProps(0).props.items[0].suffix = '+';
+    e.b.typeProps(0).props.phone = 'tel:0901234567';
+    const label = e.w?.document ?? document;
+    if (!label.querySelector('[data-fig]')) {
+        for (const p of ['items.0.value', 'phone']) {
+            const input = label.createElement('input');
+            input.setAttribute('wire:model', `blocks.0.props.${p}`);
+            input.dataset.fig = '';
+            label.getElementById('pb-right').append(input);
+        }
+    }
+    e.b.typing = null;
+    await e.b.typeAsk({ i: 0, ask: 900, text, path, of: 1, card: false, y: 0 });
+
+    return e.b.typing;
+};
+
+test('a figure typed on the page is written once, as a whole number and its unit', async (t) => {
+    const e = editor(t);
+    assert.equal((await figure(e, 'items.0.value', '25+')).kind, 'num');
+    let commits = 0;
+    const commit = e.b.$wire.$commit;
+    e.b.$wire.$commit = () => {
+        commits++;
+
+        return commit();
+    };
+    e.b.typeSay({ type: 'typed', ask: 900, text: '2.0' });
+    assert.deepEqual([e.b.$wire.$set_, e.b.dirty], [[], true], 'nothing is written while it is typed');
+    e.b.typeSay({ type: 'done', ask: 900, text: '2.000 m²', back: false });
+    await wait(5);
+    assert.deepEqual(e.b.$wire.$set_, [['blocks.0.props.items.0.value', 2000], ['blocks.0.props.items.0.suffix', 'm²']]);
+    assert.equal(commits, 1);
+});
+
+test('a save ends the typing of a figure and carries what was typed', async (t) => {
+    const e = editor(t);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeSay({ type: 'typed', ask: 900, text: '30+' });
+    await e.b.flush(); // the page does not answer
+    assert.deepEqual(e.b.$wire.$set_[0], ['blocks.0.props.items.0.value', 30]);
+    assert.deepEqual([e.b.typing, e.b.dirty], [null, false]);
+});
+
+test('what is no figure is not kept, and said; Escape says nothing', async (t) => {
+    const e = editor(t);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeSay({ type: 'done', ask: 900, text: 'nhiều', back: false });
+    assert.deepEqual([e.b.$wire.$set_, e.b.unkept.size, e.b.dirty], [[], 1, false]);
+    assert.ok(e.drawn.length > 0, 'the page shows the old one again');
+    e.b.unkept.clear();
+    await figure(e, 'phone', '0901234567');
+    e.b.typeSay({ type: 'done', ask: 900, text: '0901234567', back: true });
+    assert.deepEqual([e.b.$wire.$set_, e.b.unkept.size], [[], 0]);
+});
+
+test('a figure of another block as it is now, of a year, or not offered opens nothing', async (t) => {
+    const e = editor(t);
+    assert.equal(await figure(e, 'items.0.value', '26+'), null, 'the page shows another number');
+    assert.equal(await figure(e, 'items.0.suffix', '25+'), null);
+    e.b.typeProps(0).props.items[0].kind = 'years';
+    assert.equal(await figure(e, 'items.0.value', '25+'), null);
+    delete e.b.typeProps(0).props.items[0].kind;
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeProps(0).props.items[0].value = 40; // «Hoàn tác» meanwhile
+    e.b.typeSay({ type: 'done', ask: 900, text: '30+', back: false });
+    assert.deepEqual([e.b.$wire.$set_, e.b.toast.text], [[], 'LOST']);
 });

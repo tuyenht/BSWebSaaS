@@ -614,6 +614,7 @@ export function builder(cfg) {
         ...typeParts({ mark: { hint: markHint, item: markItem, open: openAt, shown: shownEl } }),
         ...addParts({ on: cfg.adds?.on === true, pics: cfg.adds?.pics === true, max: cfg.adds?.max ?? 0 }),
         typeCfg: cfg.texts ?? {},
+        figCfg: cfg.figures ?? {},
         open: false,
         drawer: null,
         tab: 'lib',
@@ -740,7 +741,7 @@ export function builder(cfg) {
             LOOK_EVENTS.forEach((type) => window.addEventListener(type, this._looks, { passive: true }));
             window.addEventListener('pointerdown', this._item);
             window.addEventListener('popstate', this._pop);
-            this._iconShut = (e) => this.iconShut(e.detail?.i);
+            this._iconShut = (e) => this.iconShut(e.detail?.i, e.detail?.path);
             window.addEventListener('bs-icon-shut', this._iconShut);
             window.addEventListener('bs-builder-open', this._open);
             window.addEventListener('bs-ins-done', this._placed);

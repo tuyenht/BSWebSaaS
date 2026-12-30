@@ -45,6 +45,15 @@ final class BuilderPreview
         return self::nonce() !== null;
     }
 
+    /**
+     * The attribute that names, in this frame only, the block field an element shows in another form than it
+     * is stored in (a formatted number, a phone number without its `tel:`); '' on every other page.
+     */
+    public static function field(string $path): string
+    {
+        return self::on() ? ' data-pb-f="'.e($path).'"' : '';
+    }
+
     /** The nonce of this preview, or null when the page is not one. */
     public static function nonce(): ?string
     {

@@ -35,7 +35,7 @@
         none() { return !! this.pick && ! this.words[this.pick.set].some((words) => this.hit(words)); },
         choose(icon) { const at = this.pick; this.pick = null; if (at?.button) { this.$wire.setButtonIcon(at.button, 'icon', icon); } else if (at) { this.$wire.setBlockIcon(at.i, at.prop, at.j, icon); } },
         place(pos) { if (this.pick?.button && this.pick.pos !== pos) { this.pick.pos = pos; this.$wire.setButtonIcon(this.pick.button, 'pos', pos); } },
-    }" x-init="$watch('pick', (now, was) => { if (! now && was?.button) { window.dispatchEvent(new CustomEvent('bs-icon-shut', { detail: { i: was.i } })); } })" x-on:bs-icon-pick.window="q = ''; pick = $event.detail; setTimeout(() => $root.querySelector(pick?.button ? '[data-icon-dialog=button] [data-icon-search]' : '[data-icon-search]').focus(), 60)" data-icon-picker>
+    }" x-init="$watch('pick', (now, was) => { if (! now && (was?.button || was?.page)) { window.dispatchEvent(new CustomEvent('bs-icon-shut', { detail: { i: was.i, path: was.path } })); } })" x-on:bs-icon-pick.window="q = ''; pick = $event.detail; setTimeout(() => $root.querySelector(pick?.button ? '[data-icon-dialog=button] [data-icon-search]' : '[data-icon-search]').focus(), 60)" data-icon-picker>
     @foreach ($ipDialogs as $ipKind => $ipDialog)
     <x-bs-admin::modal :state="$ipDialog['open']" close="pick = null" size="md" :close-label="__($ipDialog['close'])" :data-icon-dialog="$ipKind">
         {{-- as tall as the ✕ beside it, so the two stand on one line --}}
