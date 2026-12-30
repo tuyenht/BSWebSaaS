@@ -25,6 +25,7 @@ import { mainParts } from './admin-builder-main.js';
 import { frame, panelParts } from './admin-builder-panel.js';
 import { addParts, addShape } from './admin-builder-add.js';
 import { typeParts, typeShape } from './admin-builder-type.js';
+import { guardLeave } from './admin-leave.js';
 
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
 export const CODES = [403, 404, 413, 419, 422, 429, 500, 503]; // BuilderFrameError::CODES
@@ -614,6 +615,7 @@ export function builder(cfg) {
         ...typeParts({ mark: { hint: markHint, item: markItem, open: openAt, shown: shownEl } }),
         ...addParts({ on: cfg.adds?.on === true, pics: cfg.adds?.pics === true, max: cfg.adds?.max ?? 0 }),
         typeCfg: cfg.texts ?? {},
+        figCfg: cfg.figures ?? {},
         open: false,
         drawer: null,
         tab: 'lib',
@@ -660,6 +662,9 @@ export function builder(cfg) {
         restoring: false,
         pending: 0,
         waits: [],
+        // the last press on the page that came while an update was on its way (pressLater)
+        later: null,
+        stamping: 0,
         toast: null,
         toastSeq: 0,
         // what a screen reader hears after «Hoàn tác» / «Làm lại» (x-bs-admin::sr-live)
@@ -740,8 +745,11 @@ export function builder(cfg) {
             LOOK_EVENTS.forEach((type) => window.addEventListener(type, this._looks, { passive: true }));
             window.addEventListener('pointerdown', this._item);
             window.addEventListener('popstate', this._pop);
-            this._iconShut = (e) => this.iconShut(e.detail?.i);
+            this._iconShut = (e) => this.iconShut(e.detail?.i, e.detail?.path, e.detail?.done === true);
             window.addEventListener('bs-icon-shut', this._iconShut);
+            // a figure typed on the page is in no field, so the editor's own question does not know of it: not while it
+            // is typed, nor when it could not be sent
+            this._stay = guardLeave({ dirty: () => (!!this.typing?.kind && this.typing.said !== this.typing.was) || (!!this.unsentFor && this.dirty) });
             window.addEventListener('bs-builder-open', this._open);
             window.addEventListener('bs-ins-done', this._placed);
             window.addEventListener('bs-ref-placed', this._placed);
@@ -823,6 +831,7 @@ export function builder(cfg) {
             this.barOff?.();
             clearTimeout(this.barWait);
             window.removeEventListener('bs-icon-shut', this._iconShut);
+            this._stay?.();
             window.removeEventListener('popstate', this._pop);
             window.removeEventListener('bs-builder-open', this._open);
             window.removeEventListener('bs-ins-done', this._placed);
@@ -1240,7 +1249,10 @@ export function builder(cfg) {
             this.typeSent();
             this.pending++;
             let ended = false;
-            succeed(() => requestAnimationFrame(() => this.changed()));
+            succeed(() => {
+                this.unsentFor = null; // what an earlier send lost went with this one
+                requestAnimationFrame(() => this.changed());
+            });
             respond(() => {
                 if (!ended) {
                     ended = true;
@@ -1249,7 +1261,11 @@ export function builder(cfg) {
                         this.waits.splice(0).forEach((go) => go());
                     }
                 }
-                requestAnimationFrame(() => this.keepRev());
+                this.stamping++;
+                requestAnimationFrame(() => {
+                    this.stamping--;
+                    this.keepRev();
+                });
             });
         },
 
@@ -1287,6 +1303,23 @@ export function builder(cfg) {
             // a page drawn while this update was on its way has its `rev` but not its blocks
             if (this.frames[this.shown]?.print === print) {
                 this.lookBack();
+            }
+            this.pressLater();
+        },
+
+        // A press on the page while an update is on its way (the draft saves itself soon after a change) is acted
+        // on once the page is known to show the blocks as they are. The newest one counts, and none does after
+        // the page was drawn anew, or once the member went on elsewhere: another block chosen, the focus moved,
+        // a step of the editor under way (it may move the blocks).
+        pressLater() {
+            const was = this.later;
+            if (!was || this.pending + this.stamping > 0) {
+                return;
+            }
+            this.later = null;
+            const frame = this.frames[this.shown];
+            if (this.open && !this.busy && frame === was.frame && this.typeCurrent(frame, this.rev) && this.sel === was.sel && globalThis.document?.activeElement === was.at) {
+                this.pressed(was.d);
             }
         },
 
@@ -1425,6 +1458,7 @@ export function builder(cfg) {
             // (admin-session.js)
             if (['key', 'select', 'insert', 'add', 'text', 'typed', 'done'].includes(d.type)) {
                 window.bsPersonActed?.();
+                this.later = null;
             }
             if (d.type === 'ready') {
                 clearTimeout(this._timer);
@@ -1460,7 +1494,8 @@ export function builder(cfg) {
                 }
                 this.lookBack();
                 // a focus set when a block went in or was removed goes on only if nothing took it since
-                const kept = this.refocus !== null && this.focusFree() ? this.refocus : null;
+                // (nor on an item of a block that is not the chosen one any more)
+                const kept = this.refocus !== null && (!this.refocus.path || this.refocus.i === this.sel) && this.focusFree() ? this.refocus : null;
                 this.refocus = null;
                 const back = kept ?? (inPage && this.sel !== null ? { i: this.sel, ins: false } : null);
                 // «Liên kết tới…» or «Biểu tượng» on its way takes the focus where it leads: the page, which hears this
@@ -1510,11 +1545,21 @@ export function builder(cfg) {
                 if (this.typeCurrent(this.frames[this.shown], this.rev) && typeof this.names[d.i] === 'string') {
                     this.remove(d.i, true);
                 }
-            } else if (d.type === 'text') {
-                if (this.typeHears()) {
-                    this.typeAsk(d);
+            } else if (['text', 'slide', 'select', 'insert'].includes(d.type)) {
+                const frame = this.frames[this.shown];
+                if (d.type === 'text' ? this.typeHears() : this.typeCurrent(frame, this.rev)) {
+                    this.pressed(d);
+                } else if (this.pending + this.stamping > 0) {
+                    this.later = { d, frame, sel: this.sel, at: globalThis.document?.activeElement };
                 }
-            } else if (d.type === 'slide' && this.typeCurrent(this.frames[this.shown], this.rev)) {
+            }
+        },
+
+        // a press on the page that counts: words, a slide's arrows or dots, a block, «Chèn khối»
+        pressed(d) {
+            if (d.type === 'text') {
+                this.typeAsk(d);
+            } else if (d.type === 'slide') {
                 // a slide shown with the page's arrows or dots: its block chosen, its card in «Nội dung» marked
                 this.keepSlide(d.i, d.n);
                 if (this.sel !== d.i) {
@@ -1524,7 +1569,7 @@ export function builder(cfg) {
                 if (panel) {
                     markItem(panel, d.i, 'slides', d.n, () => this.sel === d.i);
                 }
-            } else if ((d.type === 'select' || d.type === 'insert') && this.typeCurrent(this.frames[this.shown], this.rev)) {
+            } else {
                 this.pop = null;
                 if (d.type === 'select') {
                     this.choose(d.i, d.kb === true);

@@ -781,12 +781,20 @@ function editor(t, { bound = {} } = {}) {
     const marked = [];
     const told = [];
     const win = { postMessage: (m) => told.push(m) };
-    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST', ie_off: 'OFF' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] } });
+    const b = builder({ preview: '/p', say: { ie_kept: 'KEPT', ie_lost: 'LOST', ie_off: 'OFF' }, lib: {}, texts: { cta: ['heading', 'text', 'items.*.title', 'locked'] }, figures: { cta: { 'items.*.value': 'num', phone: 'phone', email: 'email', price: 'price' } } });
     const field = (path) => w.document.querySelector(`[wire\\:model="blocks.0.props.${path}"]`);
     const props = { heading: 'Cũ', text: 'Một\nHai', cta_url: '/a', items: [{ title: 'Xem' }, { title: 'Xem' }], locked: 'Khoá' };
     const server = { v: 0 };
     b.$wire = {
         $id: 'ed', locale: 'vi', title: 'T', prose: false, layoutVersion: 0, layoutEpoch: 1, blocks: [{ type: 'cta', props }, { type: 'cta', props: {} }],
+        $set_: [],
+        set: (path, value, live) => {
+            assert.equal(live, false);
+            b.$wire.$set_.push([path, value]);
+            const keys = path.replace('blocks.0.props.', '').split('.');
+            const last = keys.pop();
+            keys.reduce((o, k) => o[k], props)[last] = value;
+        },
         // the panel's inputs hold the values until they are sent, as Livewire keeps them
         $commit: async () => {
             const cb = {};
@@ -1083,6 +1091,45 @@ test('right after typing the page still takes clicks; after any other update it 
     assert.equal(e.b.hist.past.length, 2);
     await e.b.$wire.$commit();
     assert.equal(await e.click('Mới'), null);
+});
+
+test('a press made while the draft is being saved is acted on once it is saved', async (t) => {
+    const e = editor(t);
+    e.b.frames.a.print = e.b.printNow(); // the page shows the blocks as they are
+    const edits = () => e.told.filter((m) => m.type === 'edit').map((m) => m.value);
+    let saving = e.b.$wire.$commit();
+    e.click('Cũ');
+    assert.deepEqual(edits(), [], 'not while the save is on its way');
+    await saving;
+    await wait(40);
+    assert.deepEqual(edits(), ['Cũ']);
+    e.from({ type: 'done', ask: e.told.at(-1).ask, text: 'Cũ', back: true });
+
+    // Escape, or another part of the editor used meanwhile: the press is given up
+    for (const elsewhere of [() => e.from({ type: 'key', key: 'Escape' }), () => e.w.document.querySelector('textarea').focus()]) {
+        e.b.sel = 0;
+        saving = e.b.$wire.$commit();
+        e.click('Cũ');
+        elsewhere();
+        await saving;
+        await wait(40);
+        assert.deepEqual(edits(), ['Cũ']);
+        e.w.document.activeElement.blur();
+    }
+});
+
+test('words a failed send left behind are no longer held as unsent once another send took them', async (t) => {
+    const e = editor(t);
+    const commit = e.b.$wire.$commit;
+    e.b.$wire.$commit = async () => {
+        throw new Error('offline');
+    };
+    e.b.dirty = true;
+    await e.b.flush();
+    assert.ok(e.b.unsentFor, 'lost on its way');
+    e.b.$wire.$commit = commit;
+    await e.b.$wire.$commit(); // the draft saves itself, not through flush()
+    assert.equal(e.b.unsentFor, null);
 });
 
 test('a card the website fills says where it comes from; the block’s own heading is still typed in', async (t) => {
@@ -1717,7 +1764,8 @@ test('the icon dialog writes a choice once and closes, a place once and stays, a
     const box = new Function(`return (${script})`)();
     box.$wire = { setButtonIcon: (...a) => calls.push(['button', ...a]), setBlockIcon: (...a) => calls.push(['block', ...a]) };
     let watch = null;
-    new Function('$watch', 'window', 'CustomEvent', data[2])((name, f) => (watch = f), { dispatchEvent: (e) => shut.push([e.type, e.detail.i]) }, CustomEvent);
+    // Alpine reads the dialog's own fields by their names there
+    new Function('box', '$watch', 'window', 'CustomEvent', `with (box) { ${data[2]} }`)(box, (name, f) => (watch = f), { dispatchEvent: (e) => shut.push([e.type, e.detail.i, e.detail.done]) }, CustomEvent);
     const at = { set: 'buttons', button: '0.props.slides.1.cta_url', i: 0, current: 'phone', pos: 'after' };
     box.pick = { ...at };
     assert.equal(box.now(), 'Điện thoại');
@@ -1737,10 +1785,14 @@ test('the icon dialog writes a choice once and closes, a place once and stays, a
     box.place('before');
     box.choose('truck');
     assert.deepEqual(calls, [['block', 2, 'items', 1, 'truck']], 'a list’s icon has no place');
+    // $watch hands over a copy of the pick made before the choice: that one was made is said by the dialog itself
     watch(null, at);
     watch(null, { set: 'features', i: 2 });
     watch(at, null);
-    assert.deepEqual(shut, [['bs-icon-shut', 0]]);
+    box.done = false;
+    watch(null, { set: 'features', i: 2, page: true });
+    assert.deepEqual(shut, [['bs-icon-shut', 0, true], ['bs-icon-shut', 2, false]]);
+    assert.match(view, /x-on:bs-icon-pick\.window="q = ''; done = false; pick = \$event\.detail;/, 'each opening starts with none chosen');
 });
 
 test('the page draws the same fields only when it draws as many, each list in its order', () => {
@@ -1749,4 +1801,182 @@ test('the page draws the same fields only when it draws as many, each list in it
     assert.equal(sameFields(items, items.toReversed()), false);
     assert.equal(sameFields(items, items.slice(0, 1)), false, 'one is not drawn');
     assert.equal(sameFields(items, [...items, 'heading']), false, 'one more than the block holds');
+});
+
+test('a figure and its unit are one text box, read out while it is typed in, and the page is put back', async (t) => {
+    const p = await page(t, '<section data-pb-i="0" data-r="0,0,1000,400"><ul><li><span class="v" aria-hidden="true" data-pb-f="items.0.value" data-r="0,0,200,50"><span data-r="0,0,100,50">25</span><span data-r="100,0,50,50">+</span></span><span class="sr-only">25+</span></li></ul></section><section data-pb-i="1" data-r="0,400,1000,100">Khác</section>');
+    const el = p.open(120, 10);
+    assert.equal(el, p.doc.querySelector('.v'));
+    assert.deepEqual([el.textContent, el.getAttribute('role'), el.getAttribute('aria-hidden')], ['25+', 'textbox', 'false']);
+    p.type(el, '2.000 m²');
+    assert.equal(p.last('typed').text, '2.000 m²');
+    p.key(el, 'Enter');
+    assert.equal(p.last('done').text, '2.000 m²');
+    assert.deepEqual([el.textContent, el.children.length, el.getAttribute('aria-hidden'), el.hasAttribute('contenteditable')], ['2.000 m²', 2, 'true', false]);
+    const ask = p.click(10, 10);
+    assert.deepEqual([ask.type, ask.path, ask.of], ['text', 'items.0.value', 1]);
+});
+
+const figure = async (e, path, text) => {
+    e.b.typeProps(0).props.items[0].value = 25;
+    e.b.typeProps(0).props.items[0].suffix = '+';
+    Object.assign(e.b.typeProps(0).props, { phone: 'tel:0901234567', email: 'a@b.vn', price: 500000 });
+    const label = e.w?.document ?? document;
+    if (!label.querySelector('[data-fig]')) {
+        for (const p of ['items.0.value', 'phone', 'email', 'price']) {
+            const input = label.createElement('input');
+            input.setAttribute('wire:model', `blocks.0.props.${p}`);
+            input.dataset.fig = '';
+            label.getElementById('pb-right').append(input);
+        }
+    }
+    e.b.typing = null;
+    await e.b.typeAsk({ i: 0, ask: 900, text, path, of: 1, card: false, y: 0 });
+
+    return e.b.typing;
+};
+
+test('a figure typed on the page is written once, as a whole number and its unit', async (t) => {
+    const e = editor(t);
+    assert.equal((await figure(e, 'items.0.value', '25+')).kind, 'num');
+    let commits = 0;
+    const commit = e.b.$wire.$commit;
+    e.b.$wire.$commit = () => {
+        commits++;
+
+        return commit();
+    };
+    e.b.typeSay({ type: 'typed', ask: 900, text: '2.0' });
+    assert.deepEqual([e.b.$wire.$set_, e.b.dirty], [[], true], 'nothing is written while it is typed');
+    e.b.typeSay({ type: 'done', ask: 900, text: '2.000 m²', back: false });
+    await wait(5);
+    assert.deepEqual(e.b.$wire.$set_, [['blocks.0.props.items.0.value', 2000], ['blocks.0.props.items.0.suffix', 'm²']]);
+    assert.equal(commits, 1);
+});
+
+test('a save ends the typing of a figure and carries what was typed', async (t) => {
+    const e = editor(t);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeSay({ type: 'typed', ask: 900, text: '30+' });
+    await e.b.flush(); // the page does not answer
+    assert.deepEqual(e.b.$wire.$set_[0], ['blocks.0.props.items.0.value', 30]);
+    assert.deepEqual([e.b.typing, e.b.dirty], [null, false]);
+});
+
+test('what is no figure is not kept, and said; Escape says nothing', async (t) => {
+    const e = editor(t);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeSay({ type: 'done', ask: 900, text: 'nhiều', back: false });
+    assert.deepEqual([e.b.$wire.$set_, e.b.unkept.size, e.b.dirty], [[], 1, false]);
+    assert.ok(e.drawn.length > 0, 'the page shows the old one again');
+    e.b.unkept.clear();
+    await figure(e, 'phone', '0901234567');
+    e.b.typeSay({ type: 'done', ask: 900, text: '0901234567', back: true });
+    assert.deepEqual([e.b.$wire.$set_, e.b.unkept.size], [[], 0]);
+});
+
+test('a figure of another block as it is now, of a year, or not offered opens nothing', async (t) => {
+    const e = editor(t);
+    assert.equal(await figure(e, 'items.0.value', '26+'), null, 'the page shows another number');
+    assert.equal(await figure(e, 'items.0.suffix', '25+'), null);
+    e.b.typeProps(0).props.items[0].kind = 'years';
+    assert.equal(await figure(e, 'items.0.value', '25+'), null);
+    delete e.b.typeProps(0).props.items[0].kind;
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeProps(0).props.items[0].value = 40; // «Hoàn tác» meanwhile
+    e.b.typeSay({ type: 'done', ask: 900, text: '30+', back: false });
+    assert.deepEqual([e.b.$wire.$set_, e.b.toast.text], [[], 'LOST']);
+});
+
+test('another part of the block changed while a figure is typed: the figure is kept', async (t) => {
+    const e = editor(t);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeProps(0).props.heading = 'Mới';
+    e.b.typeSay({ type: 'done', ask: 900, text: '30+', back: false });
+    await wait(5);
+    assert.deepEqual(e.b.$wire.$set_, [['blocks.0.props.items.0.value', 30]]);
+    await figure(e, 'items.0.value', '25+');
+    e.b.typeProps(0).props.items.pop(); // an item taken away: it may be this one
+    e.b.typeSay({ type: 'done', ask: 900, text: '31+', back: false });
+    assert.equal(e.b.toast.text, 'LOST');
+});
+
+test('a price and an address go the same way, and the page is asked for once they have landed', async (t) => {
+    const e = editor(t);
+    let loads = 0;
+    const load = e.b.load;
+    e.b.load = function () {
+        loads++;
+
+        return load.call(this);
+    };
+    e.b.say = (key) => key;
+    assert.equal((await figure(e, 'price', '500.000 ₫')).kind, 'price');
+    assert.deepEqual([e.told.at(-1).type, e.told.at(-1).tip], ['edit', 'fig_price'], 'how to write a price');
+    e.b.typeSay({ type: 'done', ask: 900, text: '4.200.000', back: false });
+    assert.equal(loads, 0, 'not before the figure is sent: the next click would meet another page');
+    await wait(60);
+    assert.ok(loads > 0);
+    await figure(e, 'email', 'a@b.vn');
+    e.b.typeSay({ type: 'done', ask: 900, text: 'c@d.vn', back: false });
+    await wait(5);
+    assert.deepEqual(e.b.$wire.$set_, [['blocks.0.props.price', 4200000], ['blocks.0.props.email', 'c@d.vn']]);
+});
+
+test('an icon chosen from the page: the page drawn next has the focus on it, a dialog only closed does not ask for that', async (t) => {
+    const e = editor(t);
+    e.b.iconShut(0, 'items.0.icon', false);
+    await wait(40);
+    assert.deepEqual([e.told.filter((m) => m.type === 'focus').at(-1), e.b.refocus], [{ ...e.told.filter((m) => m.type === 'focus').at(-1), i: 0, ins: false, path: 'items.0.icon' }, null]);
+    e.b.iconShut(0, 'items.0.icon', true);
+    assert.deepEqual(e.b.refocus, { i: 0, ins: false, path: 'items.0.icon' });
+});
+
+// the next page, ready while words are typed on the one on screen
+const nextPage = (e) => {
+    const nonce = 'c'.repeat(32);
+    const told = [];
+    const win = { postMessage: (m) => told.push(m) };
+    e.b.frames.b = { win, nonce, rev: e.b.rev, print: null };
+    e.b.loading = 'b';
+    e.b.$refs.frame_b ??= e.w.document.createElement('iframe');
+    e.b.message({ origin: ORIGIN, source: win, data: { type: 'ready', n: 2, height: 10, nonce } });
+
+    return told;
+};
+
+test('three fields typed in one after another: the page of the first does not come in between and drop the click on the third', async (t) => {
+    for (const [text, path, typed] of [['500.000 ₫', 'price', '600.000'], ['Cũ', 'heading', 'Mới']]) {
+        const e = editor(t);
+        await figure(e, 'items.0.value', '25+');
+        e.b.typeSay({ type: 'done', ask: 900, text: '25+', back: true });
+        await e.click(text, { path, ask: 901 });
+        nextPage(e);
+        assert.ok(e.b.typing?.held, path);
+        e.from({ type: 'done', ask: 901, text: typed, back: false });
+        e.from({ ...ASK, i: 0, ask: 902, text: '0901234567', path: 'phone' });
+        await wait(60);
+        assert.deepEqual([e.b.shown, e.b.loading, e.b.typing?.ask], ['a', null, 902], path);
+    }
+});
+
+test('nothing written: the page that waited takes its place', async (t) => {
+    const e = editor(t);
+    await figure(e, 'price', '500.000 ₫');
+    e.b.hello = () => {};
+    nextPage(e);
+    e.b.typeSay({ type: 'done', ask: 900, text: '500.000 ₫', back: false });
+    assert.equal(e.b.shown, 'b');
+});
+
+test('the focus kept for an icon is not given to a block that was left meanwhile', async (t) => {
+    const e = editor(t);
+    e.w.document.body.append(e.b.$refs.frame_a);
+    e.b.iconShut(0, 'items.0.icon', true);
+    await wait(40);
+    e.b.sel = 1;
+    e.b.$refs.frame_a.focus();
+    const told = nextPage(e);
+    await wait(40);
+    assert.deepEqual([told.filter((m) => m.type === 'focus' && m.i === 0), e.b.refocus], [[], null]);
 });

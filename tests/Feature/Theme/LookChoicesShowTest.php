@@ -1,0 +1,495 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Support\BlockKinds;
+use App\Modules\Admin\Support\Builder\LookRows;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Components\BlockReference;
+use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\ListDisplay;
+use App\Modules\Theme\Components\SectionComponent;
+use App\Modules\Theme\Components\StyleProps;
+use App\Modules\Theme\Rendering\BlockStyles;
+use Illuminate\Support\Facades\View;
+use Tests\Fixtures\StorefrontCards;
+
+/*
+ * Every choice the builder's «Trình bày» shows for a block changes what a visitor sees: the drawn HTML
+ * differs, each class that makes the difference has a rule in a stylesheet the page loads, and a colour
+ * set reaches a block that paints its own ground. The choices are read from what the panel reads
+ * (StyleProps, LookRows); the block is drawn with sample content made from its schema.
+ */
+
+/**
+ * Choices the panel offers that change nothing on the page today, each with why; `prop=*` is every
+ * value of the prop.
+ */
+const LOOK_SHOW_DEAD = [
+    'hero_slider' => ['width=full' => 'The slider is edge to edge already and no rule widens its words.'],
+    'cta' => [
+        'width=narrow' => 'The width rules name no class of the call to action.',
+        'width=full' => 'The width rules name no class of the call to action.',
+    ],
+    'entry_grid' => [
+        'heading_decor=*' => 'The default list look prints a plain h2 instead of the shared section head.',
+        'heading_align=*' => 'The default list look prints a plain h2 instead of the shared section head.',
+    ],
+    'product_grid' => [
+        'heading_decor=*' => 'The default grid look prints a plain h2 instead of the shared section head.',
+        'heading_align=*' => 'The default grid look prints a plain h2 instead of the shared section head.',
+    ],
+    'consult' => [
+        'scheme=*' => 'The consult box paints its own fixed ground and reads no colour role.',
+        'width=narrow' => 'The width rules name no class of the consult box.',
+        'width=full' => 'The width rules name no class of the consult box.',
+    ],
+    'recent_posts' => [
+        'width=narrow' => 'The width rules name no class of the recent posts box.',
+        'width=full' => 'The width rules name no class of the recent posts box.',
+    ],
+    'category_list' => [
+        'scheme=*' => 'The category box paints its own fixed ground and reads no colour role.',
+        'width=narrow' => 'The width rules name no class of the category box.',
+        'width=full' => 'The width rules name no class of the category box.',
+    ],
+    'file_card' => [
+        'scheme=*' => 'The file card paints its own fixed ground and reads no colour role.',
+        'width=narrow' => 'The width rules name no class of the file card.',
+        'width=full' => 'The width rules name no class of the file card.',
+    ],
+];
+
+/**
+ * Classes with no rule of their own (rules scoped to an article's prose or the partners band aside):
+ * each marks a default look or a kind, or wraps elements that carry the rules.
+ */
+const LOOK_SHOW_UNSTYLED = [
+    'about__cta-arrow', 'contact--cards', 'cta__copy', 'cta__inner', 'sf-band--none', 'sf-cards', 'sf-faq__list--1',
+    'sf-cards--icon', 'sf-cards--job', 'sf-cards--news', 'sf-cards--product-overlay', 'sf-cards--project', 'sf-jobs',
+    'sf-gallery--overlay', 'sf-gallery__list--2', 'sf-qlinks__list--grid-2x2', 'sf-rail__list--grid', 'sf-zigzag',
+];
+
+/** @return list<array{selector: string, body: string}> every style rule of a stylesheet, media queries opened */
+function lookShowRules(string $file): array
+{
+    static $cache = [];
+
+    return $cache[$file] ??= (function () use ($file): array {
+        $css = (string) preg_replace('~/\*.*?\*/~s', '', (string) file_get_contents(base_path($file)));
+        preg_match_all('~([^{};]+)\{([^{}]*)\}~', $css, $matches, PREG_SET_ORDER);
+        $rules = [];
+        foreach ($matches as [, $list, $body]) {
+            // a comma inside brackets belongs to its selector
+            foreach (preg_split('~,(?![^(]*\))~', trim($list)) ?: [] as $selector) {
+                $rules[] = ['selector' => trim($selector), 'body' => $body];
+            }
+        }
+
+        return $rules;
+    })();
+}
+
+/** @return list<string> the classes the storefront's motion script puts on a section or looks for */
+function lookShowScripted(): array
+{
+    static $classes = null;
+    if ($classes === null) {
+        preg_match_all('~sf-s--[a-z-]*[a-z]~', (string) file_get_contents(resource_path('js/sections.js')), $matches);
+        $classes = array_values(array_unique($matches[0]));
+    }
+
+    return $classes;
+}
+
+/** @return list<string> the classes of the HTML */
+function lookShowClasses(string $html): array
+{
+    preg_match_all('~\sclass="([^"]*)"~', $html, $matches);
+
+    return array_values(array_unique(preg_split('~\s+~', implode(' ', $matches[1]), -1, PREG_SPLIT_NO_EMPTY) ?: []));
+}
+
+/** Whether a page with these classes can match the selector (the order of the elements is not checked). */
+function lookShowMatches(string $selector, array $classes): bool
+{
+    do {
+        $before = $selector;
+        $selector = (string) preg_replace('~:not\((?:[^()]|\([^()]*\))*\)~', '', $selector);
+    } while ($selector !== $before);
+    while (preg_match('~:(?:is|where)\(((?:[^()]|\([^()]*\))*)\)~', $selector, $group) === 1) {
+        $any = array_filter(explode(',', $group[1]), static fn (string $option): bool => lookShowMatches(trim($option), $classes));
+        if ($any === []) {
+            return false;
+        }
+        $selector = str_replace($group[0], '', $selector);
+    }
+    preg_match_all('~\[class\*=["\']([^"\']+)["\']\]~', $selector, $parts);
+    foreach ($parts[1] as $part) {
+        if (array_filter($classes, static fn (string $class): bool => str_contains($class, $part)) === []) {
+            return false;
+        }
+    }
+    preg_match_all('~\.([A-Za-z_][A-Za-z0-9_-]*)~', (string) preg_replace('~\[[^\]]*\]~', '', $selector), $named);
+
+    return array_diff($named[1], $classes) === [];
+}
+
+/** @return list<array{selector: string, body: string}> the rules of the files the page loads that can match it */
+function lookShowApplying(string $html): array
+{
+    static $cache = [];
+    $classes = [...lookShowClasses($html), ...lookShowScripted()];
+    $files = ['resources/css/storefront.css', ...BlockStyles::needed($html)];
+    $key = implode(' ', [...$classes, ...$files]);
+    if (isset($cache[$key])) {
+        return $cache[$key];
+    }
+    $rules = [];
+    foreach ($files as $file) {
+        foreach (lookShowRules($file) as $rule) {
+            if (lookShowMatches($rule['selector'], $classes)) {
+                $rules[] = $rule;
+            }
+        }
+    }
+
+    return $cache[$key] = $rules;
+}
+
+function lookShowNames(string $selector, string $class): bool
+{
+    if (preg_match('~\.'.preg_quote($class, '~').'(?![A-Za-z0-9_-])~', $selector) === 1) {
+        return true;
+    }
+    preg_match_all('~\[class\*=["\']([^"\']+)["\']\]~', $selector, $parts);
+
+    return array_filter($parts[1], static fn (string $part): bool => str_contains($class, $part)) !== [];
+}
+
+/** A colour set reaches the block: one of its own rules reads a role, or it stands on the page's ground. */
+function lookShowTakesSet(string $html, string $section): bool
+{
+    $own = lookShowClasses($section);
+    preg_match('~<(?!script|style|template|link|meta)[a-z][^>]*?\sclass="([^"]*)"~', $section, $root);
+    $rootClasses = preg_split('~\s+~', $root[1] ?? '', -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $paints = false;
+    foreach (lookShowApplying($html) as $rule) {
+        $named = array_filter($own, static fn (string $class): bool => lookShowNames($rule['selector'], $class));
+        // painted with a role, not only handed on in a variable of its own
+        if ($named !== [] && preg_match('~(?:^|;)\s*(?!--)[a-z-]+\s*:[^;]*var\(--s(?:ch|f-plain)-~', $rule['body']) === 1) {
+            return true;
+        }
+        $subject = (string) preg_replace('~^.*[\s>+\~](?![^(]*\))~', '', $rule['selector']);
+        if (preg_match('~(?:^|;)\s*background(?:-color)?\s*:(?!\s*(?:none|transparent))~', $rule['body']) === 1
+            && array_filter($rootClasses, static fn (string $class): bool => $subject === '.'.$class) !== []) {
+            $paints = true;
+        }
+    }
+
+    return ! $paints;
+}
+
+/**
+ * Sample content for every field of a schema: eight items in a list (or as many as it takes), every
+ * other item without a picture.
+ *
+ * @param  array<string, mixed>  $schema
+ * @return array<string, mixed>
+ */
+function lookShowSample(array $schema, int $at = 0): array
+{
+    $props = [];
+    foreach ($schema as $key => $spec) {
+        $value = match ($spec['type'] ?? null) {
+            'text', 'textarea' => $key === 'icon' ? 'shield' : 'Mẫu '.$key,
+            'html' => '<p>Mẫu</p>',
+            'url' => match (true) {
+                ($spec['video'] ?? false) === true => 'https://youtu.be/dQw4w9WgXcQ',
+                str_contains($key, 'phone'), $key === 'zalo' => '0912345678',
+                str_contains($key, 'email') => 'mau@example.com',
+                default => '/lien-he',
+            },
+            'image' => $at % 2 === 0 ? 'https://files.test/mau.webp' : null,
+            'int' => $spec['default'] ?? 3,
+            'enum' => $spec['default'] ?? null,
+            'list' => array_map(
+                static fn (int $i): mixed => isset($spec['of']['type']) ? 'Mẫu '.$i : lookShowSample($spec['of'], $i),
+                range(0, min($spec['max'] ?? 8, 8) - 1),
+            ),
+            default => null,
+        };
+        if ($value !== null && ! ($spec['replaced'] ?? false) && ($spec['group'] ?? null) !== 'style' && ($spec['group'] ?? null) !== 'heading') {
+            $props[$key] = $value;
+        }
+    }
+
+    return $props;
+}
+
+/** The content the data-bound blocks read: a site with posts or products, and branches; returns its id. */
+function lookShowSite(string $type): int
+{
+    StorefrontCards::reset();
+    StorefrontCards::pinMediaConfig();
+    $siteId = StorefrontCards::site();
+    app(Tenancy::class)->enter($siteId, function () use ($type): void {
+        $photo = StorefrontCards::media('mau');
+        $news = StorefrontCards::news();
+        $goods = StorefrontCards::category('Sản phẩm', 'san-pham', vocabulary: 'product_cat');
+        StorefrontCards::catalog($goods);
+        foreach (range(1, 8) as $n) {
+            match ($type) {
+                'product_grid' => StorefrontCards::product('Hàng '.$n, 'hang-'.$n, $goods, $photo, summary: 'Tóm tắt'),
+                default => StorefrontCards::post($news, 'Bài '.$n, 'bai-'.$n, excerpt: 'Tóm tắt', cover: $photo),
+            };
+        }
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['factories' => [
+            ['key' => 'mot', 'title' => 'Xưởng Một', 'address' => 'Hà Nội', 'maps_query' => 'Hà Nội', 'image_media_id' => $photo->id],
+            ['key' => 'hai', 'title' => 'Xưởng Hai', 'address' => 'Đà Nẵng', 'maps_query' => 'Đà Nẵng'],
+        ]]]);
+    });
+
+    return $siteId;
+}
+
+/**
+ * One block as the page draws it below the first one: the section, and the section inside its look wrapper.
+ *
+ * @param  array<string, mixed>  $props
+ * @return array{section: string, html: string, count: int}
+ */
+function lookShowDraw(string $type, array $props, ?int $siteId): array
+{
+    $registry = app(ComponentRegistry::class);
+    $component = $registry->get($type);
+    $draw = function () use ($component, $type, $props, $registry): array {
+        // the heading anchors and numbers of one page start afresh
+        request()->attributes->replace([]);
+        $sample = [['title' => 'Mẫu', 'name' => 'Mẫu', 'url' => '/lien-he', 'href' => '/lien-he', 'image' => 'https://files.test/mau.webp', 'date' => '01/10/2026', 'datetime' => '2026-10-01', 'count' => 3]];
+        $data = $component->data($props);
+        $section = View::make($component->view(), $data + [
+            'srcsets' => [], 'thumbs' => [], 'alts' => [], 'dims' => [],
+            'sfSlot' => ['recent' => $sample, 'categories' => $sample, 'posts' => $sample, 'contact' => []],
+        ])->render();
+        $image = ($props['bg'] ?? null) === 'image' ? ($props['bg_image'] ?? null) : null;
+        $wrapper = StyleProps::wrapper($props, $type, false, $image, $registry->slotOnly($type));
+        $html = $wrapper === null ? $section : View::make('theme::partials.sf-section', ['wrapper' => $wrapper, 'section' => $section, 'srcset' => null, 'eager' => false])->render();
+
+        return ['section' => $section, 'html' => $html, 'count' => count($data['items'] ?? $data['branches'] ?? range(1, 8))];
+    };
+    static $cache = [];
+
+    return $cache[serialize([$type, $props, $siteId])] ??= $siteId === null ? $draw() : app(Tenancy::class)->enter($siteId, $draw);
+}
+
+/**
+ * The choices of the look every block shares, as the panel writes them, the ones that say what the
+ * block already does left out.
+ *
+ * @param  array<string, mixed>  $props
+ * @return array<string, array{from: array<string, mixed>, to: array<string, mixed>}>
+ */
+function lookShowShared(string $type, array $props): array
+{
+    $registry = app(ComponentRegistry::class);
+    $schema = $registry->schemaFor($type);
+    $takes = static fn (string $key): bool => ($schema[$key] ?? null) === (StyleProps::SCHEMA[$key] ?? false);
+    $photo = $takes('bg_image') && $takes('overlay') ? ['bg' => 'image', 'bg_image' => 'https://files.test/nen.webp'] + $props : null;
+    $now = StyleProps::motion($props, $type, false, $registry->slotOnly($type));
+
+    $choices = $photo === null ? [] : ['bg=image' => ['from' => $props, 'to' => $photo]];
+    foreach (StyleProps::CHOICES as $prop => $values) {
+        if (! $takes($prop === 'spacing' ? 'spacing_top' : $prop) || ($prop === 'overlay' && $photo === null)) {
+            continue;
+        }
+        foreach ($values as $value) {
+            if ($value === (StyleProps::SCHEMA[$prop]['default'] ?? null) && ! in_array($prop, ['scheme', 'motion'], true)) {
+                continue;
+            }
+            if ($prop === 'motion' && in_array($value, ['auto', $now], true)) {
+                continue;
+            }
+            $from = $prop === 'overlay' ? $photo : $props;
+            $to = match ($prop) {
+                'scheme' => ['bg' => 'scheme', 'scheme' => $value],
+                'spacing' => ['spacing_top' => $value, 'spacing_bottom' => $value],
+                default => [$prop => $value],
+            };
+            $choices["{$prop}={$value}"] = ['from' => $from, 'to' => $to + $from];
+        }
+    }
+
+    return $choices;
+}
+
+/**
+ * Whether the two draw the same list: a choice that names what `auto` already resolves to.
+ *
+ * @param  array<string, mixed>  $from
+ * @param  array<string, mixed>  $to
+ * @param  int  $count  the items the block draws
+ */
+function lookShowSameList(string $type, array $from, array $to, int $count): bool
+{
+    $kind = ListDisplay::kind($type, $from);
+    if ($kind === null || $kind !== ListDisplay::kind($type, $to)) {
+        return false;
+    }
+    $plan = ListDisplay::plan($kind, $from, $count, $count);
+
+    return $plan !== null && $plan === ListDisplay::plan($kind, $to, $count, $count);
+}
+
+/**
+ * The choices of the block's own schema on «Trình bày» (LookRows), under each of its layouts.
+ *
+ * @param  array<string, mixed>  $props
+ * @return list<array{name: string, from: array<string, mixed>, to: array<string, mixed>}>
+ */
+function lookShowOwn(string $type, array $props, ?int $siteId): array
+{
+    $schema = app(ComponentRegistry::class)->schemaFor($type);
+    $layout = LookRows::layout($type, $schema, $props);
+    $bases = [$props];
+    foreach ($layout['options'] ?? [] as $option) {
+        $bases[] = [$layout['prop'] => $option['value']] + $props;
+    }
+
+    $choices = [];
+    foreach ($bases as $base) {
+        $rows = [
+            ...array_filter([LookRows::layout($type, $schema, $base)]),
+            ...LookRows::choices($type, $schema, $base),
+            ...LookRows::display($type, $schema, $base),
+            ...($type === 'partners' ? [LookRows::logoSizes($base)] : []),
+        ];
+        foreach ($rows as $row) {
+            foreach ($row['options'] as $option) {
+                $kept = LookRows::kept($type, $row['prop'], $schema[$row['prop']] ?? [], $option['value']) ?? $option['value'];
+                $to = [$row['prop'] => $kept] + $base;
+                if ($option['value'] === $row['now'] || lookShowSameList($type, $base, $to, lookShowDraw($type, $base, $siteId)['count'])) {
+                    continue;
+                }
+                $choices[] = ['name' => "{$row['prop']}={$option['value']}", 'from' => $base, 'to' => $to];
+            }
+        }
+    }
+
+    return $choices;
+}
+
+/** Why a choice does not reach the visitor, or null when it does. */
+function lookShowFault(string $type, string $name, array $from, array $to, ?int $siteId): ?string
+{
+    $before = lookShowDraw($type, $from, $siteId);
+    $after = lookShowDraw($type, $to, $siteId);
+    if ($before['html'] === $after['html']) {
+        return 'the HTML does not change';
+    }
+    $added = array_diff(lookShowClasses($after['html']), lookShowClasses($before['html']), LOOK_SHOW_UNSTYLED);
+    $page = $added !== [] ? $after : $before;
+    $differ = $added !== [] ? $added : array_diff(lookShowClasses($before['html']), lookShowClasses($after['html']), LOOK_SHOW_UNSTYLED);
+    $rules = lookShowApplying($page['html']);
+    foreach (array_diff($differ, lookShowScripted()) as $class) {
+        if (array_filter($rules, static fn (array $rule): bool => lookShowNames($rule['selector'], $class)) === []) {
+            return "no rule for .{$class} applies to the block";
+        }
+    }
+    if (str_starts_with($name, 'scheme=') && ! lookShowTakesSet($after['html'], $after['section'])) {
+        return 'no rule of the block reads a colour role and it paints its own ground';
+    }
+
+    return null;
+}
+
+/** The kinds the builder names, one case each. */
+// A shared block draws the blocks it holds, so it has no look to try here.
+dataset('look choice block types', array_values(array_diff(array_keys((new ReflectionClassConstant(BlockKinds::class, 'KINDS'))->getValue()), [BlockReference::TYPE])));
+
+it('covers every block type that has a look of its own', function (): void {
+    $types = array_values(array_diff(app(ComponentRegistry::class)->types(), [BlockReference::TYPE]));
+
+    expect(array_values(array_diff($types, array_keys((new ReflectionClassConstant(BlockKinds::class, 'KINDS'))->getValue()))))->toBe([]);
+});
+
+it('names as unstyled only classes no stylesheet has', function (): void {
+    $selectors = [];
+    foreach (['resources/css/storefront.css', ...array_keys(BlockStyles::FILES)] as $file) {
+        $selectors = [...$selectors, ...array_column(lookShowRules($file), 'selector')];
+    }
+    $selectors = preg_grep('~\.(?:sf-prose--article|partners)(?![A-Za-z0-9_-])~', $selectors, PREG_GREP_INVERT) ?: [];
+    foreach (LOOK_SHOW_UNSTYLED as $class) {
+        expect(preg_grep('~\.'.preg_quote($class, '~').'(?![A-Za-z0-9_-])~', $selectors))->toBe([], $class);
+    }
+});
+
+it('shows the visitor every choice «Trình bày» offers', function (string $type): void {
+    $registry = app(ComponentRegistry::class);
+    app()->setLocale('vi');
+    $data = ! $registry->get($type) instanceof SectionComponent;
+    $siteId = $data ? lookShowSite($type) : null;
+    $schema = $registry->schemaFor($type);
+    $props = lookShowSample($registry->get($type)->schema());
+    if ($data) {
+        $props = array_intersect_key($props, ['heading' => true, 'variant' => true]) + match ($type) {
+            'entry_grid' => ['taxonomy_slug' => 'tin-tuc'],
+            'product_grid' => ['taxonomy_slug' => 'san-pham'],
+            default => [],
+        };
+    }
+    if (isset($schema['layout']) && ($schema['layout']['group'] ?? null) === 'display' && ! ListDisplay::applies($props)) {
+        $props = ListDisplay::begin($type, $props, false);
+    }
+
+    expect(trim(lookShowDraw($type, $props, $siteId)['section']))->not->toBe('', "{$type} draws nothing with its sample content");
+
+    // once with every field filled and once without the block's own pictures: a choice may need either
+    $bare = array_diff_key($props, array_filter($registry->get($type)->schema(), static fn (array $spec): bool => ($spec['type'] ?? null) === 'image'));
+    $faults = [];
+    $reached = [];
+    foreach ($bare === $props ? [$props] : [$props, $bare] as $sample) {
+        $choices = lookShowOwn($type, $sample, $siteId);
+        foreach (lookShowShared($type, $sample) as $name => $choice) {
+            $choices[] = ['name' => $name] + $choice;
+        }
+        foreach ($choices as $choice) {
+            $fault = lookShowFault($type, $choice['name'], $choice['from'], $choice['to'], $siteId);
+            if ($fault === null) {
+                $reached[$choice['name']] = true;
+            } else {
+                $faults[$choice['name']] ??= $fault;
+            }
+        }
+    }
+    $faults = array_diff_key($faults, $reached);
+    $known = LOOK_SHOW_DEAD[$type] ?? [];
+
+    $unexpected = [];
+    $found = [];
+    foreach ($faults as $name => $fault) {
+        $every = explode('=', $name)[0].'=*';
+        $listed = isset($known[$name]) ? $name : (isset($known[$every]) ? $every : null);
+        if ($listed === null) {
+            $unexpected[$name] = $fault;
+        } else {
+            $found[$listed] = true;
+        }
+    }
+
+    expect($unexpected)->toBe([], "{$type} has choices that do not reach the visitor: give the class a rule in the block's stylesheet, or list it in LOOK_SHOW_UNSTYLED (needs no rule) or the choice in LOOK_SHOW_DEAD (changes nothing), with the reason")
+        ->and(array_keys(array_diff_key($known, $found)))->toBe([], "{$type} lists choices as dead that do reach the visitor")
+        // the panel's sentence about the widths is not said where «Tràn viền» does nothing
+        ->and(isset($known['width=full']) && LookRows::widerOnly($type, []))->toBeFalse();
+})->with('look choice block types');
+
+it('says the widths differ on a wider screen only for a block that really grows there', function (string $type, array $props, bool $grows): void {
+    expect(LookRows::widerOnly($type, $props))->toBe($grows);
+})->with([
+    'words' => ['richtext', [], true],
+    'questions that fold keep a reading column' => ['faq', [], false],
+    'questions shown open fill the column' => ['faq', ['style' => 'open'], true],
+    'the standard player keeps its width' => ['video', [], false],
+    'the wide player fills the column' => ['video', ['player_width' => 'wide'], true],
+]);

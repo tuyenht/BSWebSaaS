@@ -861,11 +861,16 @@ if (nonce && window.parent !== window && error) {
         } else if (d.type === 'look' && whole(d.i) && (d.set === null || SETS.includes(d.set))) {
             look(d.i, d.set);
         } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
-            // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)
-            const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
-            if (to && !to.hidden) {
-                to.focus();
-            }
+            // back to a block's own button, to one put on its page (`path`), or to «Chèn khối vào đây» at that place (`ins`)
+            const go = () => {
+                const own = Array.from(layer.querySelectorAll('.pbx-add')).find((b) => b.dataset.path === d.path && b.dataset.i === String(d.i) && !b.hidden);
+                const to = own ?? layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
+                if (to && !to.hidden) {
+                    to.focus();
+                }
+            };
+            // the buttons put on the page may still be on their way there
+            typeof d.path === 'string' && addWait ? addWait.then(go) : go();
         } else if (d.type === 'slide' && whole(d.i) && Number.isInteger(d.n) && d.n >= 0) {
             // the editor chose slide n of block i's list: shown here, if the page draws it
             const s = sliderOf(d.i);
@@ -922,6 +927,12 @@ if (nonce && window.parent !== window && error) {
         }
         if (e.key === 'Escape' && !e.target?.closest?.('dialog[open],[role="dialog"]:not([hidden])')) {
             send({ type: 'key', key: 'Escape' });
+
+            return;
+        }
+        // the focus moves on in the page: a press waiting in the editor is given up
+        if (e.key === 'Tab') {
+            send({ type: 'key', key: 'Tab' });
 
             return;
         }

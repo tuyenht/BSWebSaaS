@@ -15,6 +15,9 @@
 // named in `done` (x, y), so that neither side takes what goes on from it (a double click, quick taps) for a
 // press of its own; each press this page stops is said (`pressed`), so the editor counts from the last one.
 
+// A figure, a price or a contact line stands in an element the page names itself (`data-pb-f`, BuilderPreview): the
+// whole element is the text box, though its unit is an element of its own. The editor reads what was typed.
+
 import { CAP, clean, sameFields, TWINS } from './builder-words.js';
 
 const ASK = 5000; // the longest text asked about
@@ -71,7 +74,7 @@ export function typing({ layer, send, press, field }) {
     let asked = 0;
     let want = null;
     let on = null;
-    let list = { i: -1, texts: [], twins: new Map() };
+    let list = { i: -1, texts: [], twins: new Map(), figs: [] };
     const pickOf = (i) => layer.querySelector(`.pbx-pick[data-i="${i}"]`);
 
     // the one text node of `el` that can be typed in, or null: `el` holds it itself, or is the link or
@@ -83,18 +86,26 @@ export function typing({ layer, send, press, field }) {
         return nodes.length === 1 && (box === el || el.matches('a, summary')) && !box.closest('button, select, textarea, svg') ? nodes[0] : null;
     };
 
+    // the figure `el` stands in, and what the page shows of what was asked about
+    const figure = (el) => (el.tagName === 'IMG' ? null : el.closest('[data-pb-f]'));
+    const shown = (w) => clean(w.fig ? w.fig.textContent : w.node.data);
+
     // the texts of block i that say exactly this
     const alike = (i, text) => Array.from(document.querySelectorAll(`[data-pb-i="${i}"]`)).flatMap(words).filter((n) => clean(n.data) === text);
 
     // the words under a click at (x, y), `el` being the smallest element there
     const about = (i, el, x, y) => {
         want = null;
-        const node = el.tagName === 'IMG' ? null : only(el);
-        const text = node ? clean(node.data) : '';
+        const fig = figure(el);
+        const node = fig ? words(fig)[0] : el.tagName === 'IMG' ? null : only(el);
+        const text = node ? shown({ fig, node }) : '';
         const root = el.closest('[data-pb-i]');
         const li = el.closest('li');
         const out = { ask: ++asked, text: '', path: '', of: 0, card: !!li && !!root && root.contains(li), y: Math.round(el.getBoundingClientRect().top) };
-        if (node && text.length <= ASK) {
+        if (fig && node && text.length <= ASK) {
+            Object.assign(out, { text, path: fig.dataset.pbF, of: 1 });
+            want = { ask: asked, i, node, fig, text, x, y };
+        } else if (node && text.length <= ASK) {
             const same = alike(i, text);
             Object.assign(out, { text, path: field(node), of: same.length });
             if (same.length > 1 && same.length <= TWINS) {
@@ -197,11 +208,17 @@ export function typing({ layer, send, press, field }) {
         const text = back ? t.text : value();
         on = null;
         t.off.abort();
-        t.node.data = clean(text) === t.text ? t.data : text;
+        const same = clean(text) === t.text;
+        t.node.data = same ? t.data : text;
         if (t.wrap) {
             t.el.replaceWith(t.node);
         } else {
             t.el.replaceChildren(...t.kids);
+        }
+        if (t.fig && !same) {
+            words(t.el).filter((n) => n !== t.node).forEach((n) => {
+                n.data = ''; // the unit is in the words typed, until the page is drawn again
+            });
         }
         t.undo.forEach((go) => go());
         t.bar?.remove();
@@ -449,7 +466,7 @@ export function typing({ layer, send, press, field }) {
         const w = want?.ask === d.ask ? want : null;
         // a newer click goes on waiting for its own answer
         want = w ? null : want;
-        const right = w && !on && w.node.isConnected && clean(w.node.data) === w.text
+        const right = w && !on && w.node.isConnected && shown(w) === w.text
             && typeof d.value === 'string' && d.value.length <= CAP && clean(d.value) === w.text
             && typeof d.multi === 'boolean' && typeof d.name === 'string' && typeof d.ph === 'string'
             && (d.max === null || (Number.isInteger(d.max) && d.max > 0));
@@ -461,9 +478,9 @@ export function typing({ layer, send, press, field }) {
             return;
         }
         ring.hidden = true;
-        const box = w.node.parentElement;
+        const box = w.fig ?? w.node.parentElement;
         // words beside other elements (a mark, an arrow) get a box of their own for the time
-        const wrap = Array.from(box.childNodes).some((n) => n !== w.node && !(n.nodeType === 8 || (n.nodeType === 3 && n.data.trim() === '')));
+        const wrap = !w.fig && Array.from(box.childNodes).some((n) => n !== w.node && !(n.nodeType === 8 || (n.nodeType === 3 && n.data.trim() === '')));
         const el = wrap ? document.createElement('span') : box;
         const kids = Array.from(box.childNodes);
         const data = w.node.data;
@@ -475,6 +492,9 @@ export function typing({ layer, send, press, field }) {
         const undo = [attrs(el, {
             contenteditable: 'plaintext-only', role: 'textbox', 'aria-multiline': String(d.multi), 'aria-label': d.name.slice(0, 200),
             'data-pbx-ph': d.ph.slice(0, 200), spellcheck: 'false',
+            // a figure's box is hidden from a screen reader (its copy is read): not while it is typed in
+            ...(w.fig ? { 'aria-hidden': 'false' } : {}),
+            ...(typeof d.tip === 'string' && d.tip !== '' ? { title: d.tip.slice(0, 200) } : {}),
             style: `${el.getAttribute('style') ?? ''};--pbx-i:${layer.style.getPropertyValue('--pbx-i') || 1}`, class: `${el.getAttribute('class') ?? ''} ${line}`.trim(),
         })];
         if (el.contentEditable !== 'plaintext-only') {
@@ -488,7 +508,7 @@ export function typing({ layer, send, press, field }) {
         undo.push(...free(el));
         const off = new AbortController();
         on = {
-            ask: w.ask, i: w.i, el, node: w.node, data, kids, wrap, text: w.text, last: w.text, undo, off,
+            ask: w.ask, i: w.i, el, node: w.node, fig: w.fig, data, kids, wrap, text: w.text, last: w.text, undo, off,
             multi: d.multi, max: Math.min(Math.max(d.max ?? CAP, w.text.length), CAP), nbsp: d.value.includes('\u00a0'),
             bar: barFor(d.bar), under: d.bar?.under === true,
         };
@@ -516,7 +536,7 @@ export function typing({ layer, send, press, field }) {
             }
         }, { ...opt, capture: true });
         el.focus({ preventScroll: true });
-        if (on && w.all) {
+        if (on && (w.all || d.all === true)) {
             document.getSelection()?.selectAllChildren(el);
             const r = el.getBoundingClientRect();
             if (r.top < 0 || r.bottom > window.innerHeight) {
@@ -534,10 +554,11 @@ export function typing({ layer, send, press, field }) {
     ring.className = 'pbx-ring';
     ring.hidden = true;
     const hover = (pick, el) => {
-        const node = !on && el && el.tagName !== 'IMG' && Number(pick?.dataset.i) === list.i ? only(el) : null;
+        const fig = !on && el && Number(pick?.dataset.i) === list.i ? figure(el) : null;
+        const node = !fig && !on && el && el.tagName !== 'IMG' && Number(pick?.dataset.i) === list.i ? only(el) : null;
         const text = node === null ? '' : clean(node.data);
         const same = node !== null && field(node) !== '' ? alike(list.i, text) : [];
-        const yes = same.length === 1 ? list.texts.includes(text) : same.length > 1 && list.twins.has(text) && sameFields(list.twins.get(text), same.map(field));
+        const yes = fig ? list.figs.includes(fig.dataset.pbF) : same.length === 1 ? list.texts.includes(text) : same.length > 1 && list.twins.has(text) && sameFields(list.twins.get(text), same.map(field));
         ring.hidden = !yes;
         layer.querySelectorAll('.pbx-text').forEach((b) => b.classList.remove('pbx-text'));
         if (!yes) {
@@ -547,7 +568,7 @@ export function typing({ layer, send, press, field }) {
         if (!ring.isConnected) {
             layer.append(ring);
         }
-        const r = el.getBoundingClientRect();
+        const r = (fig ?? el).getBoundingClientRect();
         Object.assign(ring.style, { left: r.left + window.scrollX + 'px', top: r.top + window.scrollY + 'px', width: r.width + 'px', height: r.height + 'px' });
     };
 
@@ -564,7 +585,7 @@ export function typing({ layer, send, press, field }) {
         texts: (d) => {
             if (Number.isInteger(d.i) && Array.isArray(d.list) && d.list.length <= 300) {
                 const twins = (Array.isArray(d.twins) ? d.twins : []).filter((w) => Array.isArray(w) && typeof w[0] === 'string' && Array.isArray(w[1]) && w[1].every((p) => typeof p === 'string'));
-                list = { i: d.i, texts: d.list.filter((s) => typeof s === 'string'), twins: new Map(twins) };
+                list = { i: d.i, texts: d.list.filter((s) => typeof s === 'string'), twins: new Map(twins), figs: Array.isArray(d.figs) ? d.figs : [] };
             }
         },
         // the page moved or changed its size

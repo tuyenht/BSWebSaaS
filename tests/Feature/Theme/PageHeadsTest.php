@@ -43,6 +43,25 @@ describe('the title band', function (): void {
             ->and($photoOn)->toContain('<section class="page-band">')->not->toContain('--pattern');
     });
 
+    it('keeps its words white over a photo in every colour set, and in the set\'s colour on its ground', function (): void {
+        $css = StorefrontCss::all();
+
+        expect($css)->toContain(".page-band:has(> .page-band__bg) {\n    --sch-head: #fff;\n    --sch-body: #fff;\n}")
+            ->toMatch('#\.page-band \{[^}]*\n    color: var\(--sch-body, \#fff\);#');
+        // the breadcrumb takes the band's colour, the level under the pointer too
+        expect($css)->toMatch('#\.page-band \.sf-crumbs--dark :is\(\.sf-crumbs__current, \.sf-crumbs__link:hover, \.sf-crumbs__link:focus-visible\) \{\s*color: inherit;#');
+    });
+
+    it('draws its pattern and its tick in colours that show on every colour set', function (): void {
+        $css = StorefrontCss::all();
+
+        // the lines take the title's colour, so they show on a light ground too
+        expect($css)->toMatch('#\.page-band--pattern::before \{[^}]*linear-gradient\(45deg, var\(--sch-head, \#fff\)[^}]*linear-gradient\(-45deg, var\(--sch-head, \#fff\)#')
+            // on the brand ground the disc is not the ground's own colour
+            ->toContain(".sf-s--sch-brand .page-band__mark {\n    background: var(--sch-pri-bg);\n}")
+            ->toContain(".sf-s--sch-brand .page-band__mark .icon {\n    color: var(--sch-pri-fg);\n}");
+    });
+
     it('draws the gold tick above the title only when asked, hidden from screen readers', function (): void {
         $html = headsBand(['mark' => 'check', 'pattern' => 'on']);
 

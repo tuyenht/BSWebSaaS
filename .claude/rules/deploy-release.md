@@ -6,6 +6,7 @@ paths:
 
 # Deploy scripts and release files
 
+- One release a day, cut from `main` at 13:00 (Vietnam), at most 15 merged PRs or 150 changed code files; urgent and security fixes at once (`CLAUDE.md` §8 step 10). Count before writing the release file: `git rev-list --count <OLD>..<TARGET>` and `git diff --name-only <OLD> <TARGET> -- app resources database config routes bootstrap lang scripts composer.lock | wc -l`.
 - Under `pipefail`, count with `grep -c` and read an HTTP status with `curl -w '%{http_code}'`; a pipeline never ends in `grep -q` or `head` (the early exit raises SIGPIPE).
 - A smoke line captures its value with `code=$(...)` (never `read … < <(...)`), asserts only what holds for any prod data, and matches an exact, place-specific marker. Re-check every line copied from the previous release file.
 - Every gate that tells a person how to clear a stop: check that the remedy brings the gate's count to 0.

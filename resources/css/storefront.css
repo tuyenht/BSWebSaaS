@@ -613,10 +613,10 @@ main:has(.hero, .sf-slider) .page__title {
     color: var(--color-surface);
 }
 
-/* On a photo (the title band) every level is white: over a white photo behind the 55% overlay it
-   still reads 4.76:1, where the light grey would not. */
+/* On the title band every level has the band's own colour: white over a photo (over a white one behind the
+   55% overlay it still reads 4.76:1, where the light grey would not), a colour set's words on its ground. */
 .page-band .sf-crumbs--dark,
-.page-band .sf-crumbs--dark .sf-crumbs__current {
+.page-band .sf-crumbs--dark :is(.sf-crumbs__current, .sf-crumbs__link:hover, .sf-crumbs__link:focus-visible) {
     color: inherit;
 }
 
@@ -3478,8 +3478,15 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     min-height: 13rem;
     overflow: hidden;
     background: var(--sch-bg, var(--color-dark));
-    color: #fff;
+    color: var(--sch-body, #fff);
     text-align: center;
+}
+
+/* Over a photo every word is white, also in a colour set, whose words are fitted to its own ground: the
+   light grey, too, reads under 4.5:1 over a light photo behind the overlay. */
+.page-band:has(> .page-band__bg) {
+    --sch-head: #fff;
+    --sch-body: #fff;
 }
 
 .page-band__bg {
@@ -3525,21 +3532,11 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     text-wrap: pretty; /* no lone word on the last line (where the browser supports it) */
 }
 
-/* Over a photo the subtitle is white like the title: the light grey reads under 4.5:1 over a light
-   photo behind the overlay. */
-.page-band:has(> .page-band__bg) .page-band__subtitle {
-    color: var(--sch-body, currentColor);
-}
-
 /* The page's days under the title (the layout with a table of contents). */
 .page-band__dates {
     margin: 1rem 0 0;
     color: var(--sch-body, var(--color-on-dark, color-mix(in srgb, var(--color-dark) 40%, white)));
     font-size: 0.875rem;
-}
-
-.page-band:has(> .page-band__bg) .page-band__dates {
-    color: var(--sch-body, currentColor);
 }
 
 /* Touch screens: every control of the rich chrome reaches 44px, at every width. */
@@ -4066,15 +4063,15 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
 }
 
 /* ───── Page heads: title band variants, section head alignment and rule ───── */
-/* A title band without a photo: dark with the thin diagonal pattern the boards draw (45deg and -45deg lines, 10% white). */
+/* A title band without a photo: dark with the thin diagonal pattern the boards draw (45deg and -45deg lines, 10% of the title's colour: white, or the colour set's). */
 .page-band--pattern::before {
     content: "";
     position: absolute;
     inset: 0;
     opacity: 0.1;
     background-image:
-        repeating-linear-gradient(45deg, #fff 0 1px, transparent 1px 22px),
-        repeating-linear-gradient(-45deg, #fff 0 1px, transparent 1px 22px);
+        repeating-linear-gradient(45deg, var(--sch-head, #fff) 0 1px, transparent 1px 22px),
+        repeating-linear-gradient(-45deg, var(--sch-head, #fff) 0 1px, transparent 1px 22px);
     pointer-events: none;
 }
 
@@ -4101,6 +4098,15 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     width: 2.5rem;
     height: 2.5rem;
     color: var(--color-dark);
+}
+
+/* On the brand set's ground the disc would be the ground's own colour: it takes the main button's pair. */
+.sf-s--sch-brand .page-band__mark {
+    background: var(--sch-pri-bg);
+}
+
+.sf-s--sch-brand .page-band__mark .icon {
+    color: var(--sch-pri-fg);
 }
 
 @media (prefers-reduced-motion: no-preference) {
