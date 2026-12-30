@@ -85,14 +85,15 @@
                 <span class="min-w-0"><b class="font-semibold text-text-strong">{{ __('admin.aic.pv_'.$word) }}</b><span id="ai-p-{{ $word }}" class="block {{ $hint }}">{{ __('admin.aic.pv_'.$word.'_hint') }}</span></span>
             </label>
         @endforeach
-        <div role="status">
-            <div x-show="! ($wire.pvNoTrain && $wire.pvDpa)" x-cloak><x-bs-admin::alert color="warning" icon="ri-shield-keyhole" role="note">{{ __($runs ? 'admin.aic.pv_data_running' : 'admin.aic.pv_data_paused', ['name' => $pvSeen['name'] ?? '']) }}</x-bs-admin::alert></div>
-        </div>
+        @php $missing = __($runs ? 'admin.aic.pv_data_running' : 'admin.aic.pv_data_paused', ['name' => $pvSeen['name'] ?? '']); @endphp
+        <div x-show="! ($wire.pvNoTrain && $wire.pvDpa)" x-cloak><x-bs-admin::alert color="warning" icon="ri-shield-keyhole" role="note">{{ $missing }}</x-bs-admin::alert></div>
+        <x-bs-admin::sr-live x-text="$wire.pvNoTrain && $wire.pvDpa ? '' : {{ Js::from($missing) }}" />
     </fieldset>
 
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <x-bs-admin::button variant="outline" color="secondary" x-on:click="withKey('testDraft')" wire:loading.attr="aria-busy" wire:target="testDraft"><x-bs-admin::icon name="ri-plug" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_test_draft') }}</x-bs-admin::button>
-        <span class="{{ $hint }} min-w-0 flex-[1_1_15rem]" role="status">{{ $pvTest }}</span>
+        <span class="{{ $hint }} min-w-0 flex-[1_1_15rem]" aria-hidden="true">{{ $pvTest }}</span>
+        <x-bs-admin::sr-live>{{ $pvTest }}</x-bs-admin::sr-live>
     </div>
     @error('pvSave')
         <x-bs-admin::alert color="danger" role="alert">{{ $message }}</x-bs-admin::alert>
