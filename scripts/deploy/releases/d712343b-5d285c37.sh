@@ -8,17 +8,18 @@
 #   monitoring:cache-memory, every hour.
 #   While the files change in step 5 and until the reload in step 7, about half a minute, old and new code work side by side: a
 #   worker keeps the classes it has used and reads the others from the new files. Two pages can answer with an error on a worker that had
-#   opened none of their kind since it started: the page of a post, and the price board of the platform's staff. The other pages, and
-#   saving, work on either side. At the reload itself pages wait for about two seconds, in some cases eight or more, and work that
+#   opened none of their kind since it started: the page of a post (its preview in the admin and in the page builder too), and the price
+#   board of the platform's staff. The other pages, and saving, work on either side. At the reload itself pages wait for about two seconds, in some cases eight or more, and work that
 #   still needs more than about five seconds may be cut off (measured on a private copy of the server, before its own software was
 #   renewed on 28/12). Should the server not take that order, its container starts again and the website is away for a few seconds.
 #   Done again when step 7 has ended, it works.
 #
 # What visitors get: the page of an official document (section «Văn bản») shows the files attached to it: a PDF inside the page on a wide
-#   screen, a scan as a picture, the name and size, a button to open and one to save, and the annexes by name. The address of a file
-#   is the website's own (/_file/…) and leads to a signed link that lasts minutes; a file of a document they may not read
+#   screen, a scan as a picture, a button to open and one to save, and the annexes by name; the main file's name stands there on a wide
+#   screen, a phone's button names its kind and size. The address of a file
+#   is the website's own (/_file/…) and leads to a signed link that lasts ten minutes to read and one to save; a file of a document they may not read
 #   is «not found», as the document is (#2541). A document without a file, and every other page, looks as before.
-#   The public price page, once it is switched on, says «Sắp có» of a feature that does not run yet, from the list the staff's price
+#   The public price page, once it is switched on, says «sắp có» of a feature that does not run yet, from the list the staff's price
 #   board reads (#2542).
 #
 # What the people of a website see: the same screens. The description of a product is cleaned by the code that stores it, whichever
@@ -47,8 +48,11 @@
 #   all again.
 #
 # Rollback to d712343b (code), possible at any time while ordering is off; the rollback itself removes nothing. The older code does
-#   not read the counts of the AI tools, which go by themselves, and shows no files on a document: a link to one, kept by somebody, is
-#   then «not found». The pages kept at the edge are dropped, as at every release. It leaves the server's own software (the images of the
+#   not read the counts of the AI tools, which go by themselves, and says «Văn bản này chưa có tệp đính kèm» on a document that has files: they
+#   stay stored, and a link to one, kept by somebody, is then «not found». While the files change back and until the reload, about half
+#   a minute, more can fail than on the way up, since the classes this release adds are gone from the disk: the pages of posts and
+#   products, saving a product, the price board, the links of files, and any page of a website on a worker that starts in that time.
+#   After the reload it works. The pages kept at the edge are dropped, as at every release. It leaves the server's own software (the images of the
 #   wave of 28/12) as it is: going back in that is `scripts/deploy/runtime-wave-prod-261228.sh rollback`, apart from this one.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What the
@@ -230,8 +234,9 @@ rel_counts() { # rel_counts <what rel_lists wrote>: the same as numbers, "/ 24; 
 release_guard() { # lines in the plan; then before step 5 while the old code is still there
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
-        note "Bản này không đổi gì trong cơ sở dữ liệu: không bảng mới, không sửa, không xoá. Thêm một việc hẹn giờ: mỗi giờ xem bộ nhớ đệm của máy chủ còn chỗ không"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút) mã cũ và mã mới chạy cạnh nhau: vài lượt mở trang một bài viết, hoặc bảng giá của nhân sự nền tảng, có thể báo lỗi; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
+        note "Bản này không đổi gì trong cơ sở dữ liệu: không bảng mới, không sửa, không xoá. Thêm một việc hẹn giờ: mỗi giờ xem bộ nhớ đệm của máy chủ còn chỗ không, gửi thư khi sắp đầy; chỉ có tác dụng khi bộ nhớ đó đặt mức tối đa"
+        note "Nếu lùi: trong khoảng nửa phút trước lúc nạp lại, trang bài viết, trang sản phẩm, việc lưu sản phẩm, bảng giá của nhân sự và vài trang khác có thể báo lỗi; nạp lại xong thì mở lại là được"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút) mã cũ và mã mới chạy cạnh nhau: vài lượt mở trang một bài viết (kể cả xem trước trong quản trị và trình dựng), hoặc bảng giá của nhân sự nền tảng, có thể báo lỗi; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
@@ -383,7 +388,7 @@ EOT
     echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
     echo "       2. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại"
     echo "       3. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
-    echo "       4. ở website có mục «Văn bản», mở một văn bản đã đăng có tệp đính kèm: thấy tên tệp và cỡ; trên máy tính tệp PDF hiện ngay trong trang, có nút «Toàn màn hình» và «Tải về»; trên điện thoại có nút «Xem tệp …» và «Tải về»; bấm thử từng nút. Chưa có văn bản nào kèm tệp thì bỏ qua (mới ở bản này)"
+    echo "       4. ở website có mục «Văn bản», mở một văn bản đã đăng có tệp đính kèm: trên máy tính thấy tên tệp và cỡ, tệp PDF hiện ngay trong trang, có nút «Toàn màn hình» và «Tải về»; trên điện thoại có nút «Xem tệp …» (kèm loại và cỡ) và «Tải về»; bấm thử từng nút. Chưa có văn bản nào kèm tệp thì bỏ qua (mới ở bản này)"
     echo "       5. một sản phẩm nháp có mô tả với chữ đậm, danh sách và ảnh: sửa một chữ, lưu, tải lại trang: định dạng và ảnh còn nguyên (đổi ở bản này)"
     echo "       6. nhân sự nền tảng mở «Giá & bán hàng», thẻ «Giá tính năng»: trang mở được, «Tự xuất dữ liệu khi cần» ghi «Sắp có» như trước"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới; riêng dòng «$REL_DNS_MSG» thường do máy chủ tên miền không trả lời, không phải do bản này; dòng «$REL_READS_MSG» chỉ là thiếu một số đếm, trang vẫn tới người đọc):"
@@ -397,7 +402,8 @@ EOT
 release_rollback() { # after the engine has put d712343b back
     local forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
-    note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; bản này không đổi gì trong đó. Trang văn bản không còn hiện tệp đính kèm; tệp và bài vẫn còn nguyên."
+    note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; bản này không đổi gì trong đó. Trang văn bản có tệp sẽ ghi «Văn bản này chưa có tệp đính kèm»; tệp và bài vẫn còn nguyên."
+    note "Trong khoảng nửa phút trước lúc nạp lại vừa rồi, vài trang hoặc lần lưu sản phẩm có thể đã báo lỗi: làm lại là được."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi xa hơn d712343b thì đọc đầu các tệp khai báo của những bản đó trước."
     note "Lên lại: chạy dòng tmux với $forward."
