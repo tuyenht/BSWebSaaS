@@ -51,7 +51,7 @@
 #   or a stored key that can no longer be used, means no AI at all, never the server's key instead.
 #   The sentence about the free export in the services of the price list (#2588) is the text of a NEW installation only. What this server stores
 #   stays as it is, and no screen edits the text of a service yet; the public price page, where it would show, is off.
-#   On «Giá & bán hàng» the focus of the keyboard stays where it was after a button is used (#2578).
+#   On «Giá & bán hàng» the focus of the keyboard is no longer lost after a button is used (#2578).
 #
 # Switched off, and it stays off:
 #   - learning a website's manner of writing from its own posts, its screen «Văn phong thương hiệu» and the choice of its notice
@@ -278,7 +278,7 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
         note "Cơ sở dữ liệu không đổi, không có gì phải khởi động lại ở phần đó"
-        note "!! Website chưa chọn màu thương hiệu (đang dùng màu xanh mặc định), hoặc đã chọn một màu tầm trung (nhiều màu đỏ, xanh lá, xanh dương), sẽ thấy nút đậm hơn một chút và chữ trên nút thành trắng; màu vàng, màu nhạt giữ nguyên. Website chưa chọn phông thì chữ chuyển sang Inter"
+        note "!! Website chưa chọn màu thương hiệu (đang dùng màu xanh mặc định), hoặc đã chọn một màu tầm trung (nhiều màu đỏ, xanh lá, xanh dương), sẽ thấy nút và nền màu thương hiệu đậm hơn một chút, chữ trên đó thành trắng; màu vàng, màu nhạt giữ nguyên. Website chưa chọn phông thì chữ chuyển sang Inter"
         note "!! Từ bản này, ở «Điều phối AI» tạm dừng nhà cung cấp hoặc lưu một khóa là có tác dụng ngay với mọi lượt gọi AI. Chưa ai lưu khóa nào thì AI vẫn dùng khóa của máy chủ"
         note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây) mã cũ và mã mới chạy cạnh nhau: vài lượt mở một trang của website; trong quản trị là «Giao diện website», «Thư viện ảnh & tệp», ô chọn ảnh, hẹn giờ đăng bài, lưu hay đăng một tài liệu, các nút AI và những màn lâu chưa ai mở, có thể báo lỗi; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
         note "Nếu lùi: từ lúc tệp đổi về tới lúc nạp lại, mọi màn quản trị, trang danh sách, trang bài viết và vài trang khác có thể báo lỗi; nạp lại xong thì mở lại là được"
@@ -452,7 +452,7 @@ EOT
     echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
     echo "       2. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại"
     echo "       3. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
-    echo "       4. trang chủ, một bài viết và trang liên hệ của từng website: nút màu thương hiệu đọc rõ chữ. Màu vàng, màu nhạt: như trước. Website chưa chọn màu, hoặc đã chọn một màu tầm trung (nhiều màu đỏ, xanh lá, xanh dương): nút đậm hơn một chút, chữ trắng (đổi ở bản này)"
+    echo "       4. trang chủ, một bài viết và trang liên hệ của từng website: nút màu thương hiệu đọc rõ chữ. Màu vàng, màu nhạt: như trước. Website chưa chọn màu, hoặc đã chọn một màu tầm trung (nhiều màu đỏ, xanh lá, xanh dương): nút và nền màu thương hiệu đậm hơn một chút, chữ trắng (đổi ở bản này)"
     echo "       5. một người chỉ có một website mở trang quản trị: khung trang như trước, không thấy nút đổi website"
     echo "       6. mở «Thư viện ảnh & tệp», chọn một ảnh không dùng ở đâu, cho vào Thùng rác rồi lấy lại: được như mọi khi"
     echo "       7. chủ website mở Cài đặt, «Giao diện website»: phần phông đang ở lựa chọn mặc định, thanh thông báo đầu trang đang tắt; đổi thử phông thì khung xem trước đổi theo; thoát ra không lưu thì website như cũ (mới ở bản này)"
