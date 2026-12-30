@@ -416,11 +416,20 @@ it('shows the visitor every choice «Trình bày» offers', function (string $ty
         foreach (lookShowShared($type, $sample) as $name => $choice) {
             $choices[] = ['name' => $name] + $choice;
         }
+        // what one of the block's layouts leaves out is tried under that layout
+        $layout = LookRows::layout($type, $schema, $sample);
+        foreach ($layout['options'] ?? [] as $option) {
+            foreach (lookShowShared($type, [$layout['prop'] => $option['value']] + $sample) as $name => $choice) {
+                if ($choice['idle'] ?? false) {
+                    $choices[] = ['name' => $name] + $choice;
+                }
+            }
+        }
         foreach ($choices as $choice) {
             $fault = lookShowFault($type, $choice['name'], $choice['from'], $choice['to'], $siteId);
             if ($choice['idle'] ?? false) {
                 // the panel leaves it out: that is right only while it changes nothing
-                $hidden[$choice['name']] = $fault !== null;
+                $hidden[$choice['name']] = ($hidden[$choice['name']] ?? true) && $fault !== null;
             } elseif ($fault === null) {
                 $reached[$choice['name']] = true;
             } else {
@@ -451,14 +460,22 @@ it('leaves out a choice that would do nothing, and keeps one the block already h
     'a side box fills its column' => ['recent_posts', 'width', 'narrow', [], true],
     'a side box takes a set' => ['recent_posts', 'scheme', 'dark', [], false],
     'a side box with a ground of its own' => ['consult', 'scheme', 'dark', [], true],
-    'the same box, a set already chosen' => ['consult', 'scheme', 'dark', ['scheme' => 'soft'], false],
+    'the same box, the set it already holds' => ['consult', 'scheme', 'soft', ['scheme' => 'soft'], false],
+    'the same box, the set that takes it back' => ['consult', 'scheme', 'light', ['scheme' => 'soft'], false],
+    'the same box, one more set' => ['consult', 'scheme', 'dark', ['scheme' => 'soft'], true],
+    'a photo no one would see behind the box' => ['consult', 'bg_image', '', [], true],
+    'a photo the box already holds' => ['consult', 'bg_image', '', ['bg_image' => 5], false],
+    'a photo behind another block' => ['features', 'bg_image', '', [], false],
     'the slider is edge to edge' => ['hero_slider', 'width', 'full', [], true],
     'the slider with a narrow text' => ['hero_slider', 'width', 'narrow', [], false],
+    'the slider with a narrow text is not offered the widest' => ['hero_slider', 'width', 'full', ['width' => 'narrow'], true],
     'the whole width row of the slider' => ['hero_slider', 'width', '', [], false],
     'the plain call to action' => ['cta', 'width', 'full', [], true],
-    'the call to action with numbers beside it' => ['cta', 'width', 'full', ['side' => 'stats'], false],
+    'the call to action with numbers beside it' => ['cta', 'width', 'full', ['side' => 'stats', 'side_items' => [['value' => '15', 'label' => 'năm']]], false],
+    'the same without a number yet' => ['cta', 'width', 'full', ['side' => 'stats', 'side_items' => []], true],
+    'numbers kept from before, not shown' => ['cta', 'width', 'full', ['side_items' => [['value' => '15', 'label' => 'năm']]], true],
     'the split call to action' => ['cta', 'width', 'full', ['variant' => 'split'], false],
-    'the card call to action' => ['cta', 'width', 'full', ['variant' => 'card'], true],
+    'the card call to action' => ['cta', 'width', 'full', ['variant' => 'card'], false],
     'any other block' => ['features', 'width', 'full', [], false],
 ]);
 
@@ -468,6 +485,7 @@ it('draws the alignment and the decoration chosen for the heading of a plain lis
     // none chosen: the heading the list always had
     expect($draw([]))->toContain('<h2 class="entry-grid__heading">Tin tức</h2>')->not->toContain('sf-section-head')
         ->and($draw(['heading_align' => 'center']))->toContain('<div class="sf-section-head">')->not->toContain('entry-grid__heading')
+        ->and($draw(['heading_decor' => 'inherit']))->toBe($draw([]))
         // a decoration alone leaves the heading at the left, where it stood
         ->and($draw(['heading_decor' => 'none']))->toContain('<div class="sf-section-head sf-section-head--left">')->not->toContain('sf-section-head__rule')
         ->and(LookRows::headingLeft('entry_grid', [], false))->toBeTrue()

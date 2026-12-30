@@ -60,6 +60,7 @@
         <legend>@if ($inPanel)<x-bs-admin::icon name="ri-palette" :class="$legendIcon" />@endif{{ __('entries.look_scheme') }}</legend>
         <div class="block-look__schemes">
             @foreach (\App\Modules\Theme\Components\StyleProps::SCHEMES as $set)
+                @continue(! $offered('scheme', $set))
                 @php
                     $c = $schemeColours[$set];
                     $desc = __('entries.look_scheme_'.$set.'_desc');
@@ -99,7 +100,7 @@
         <p class="block-look__hint">{{ __('entries.look_scheme_note') }}</p>
     </fieldset>
     @endif
-    @unless ($photoBlock)
+    @unless ($photoBlock || ! $offered('bg_image'))
         <fieldset class="block-look__group" data-picker-home>
             <legend>@if ($inPanel)<x-bs-admin::icon name="ri-image" :class="$legendIcon" />@endif{{ __('entries.look_image') }}</legend>
             @if ($look['image'])

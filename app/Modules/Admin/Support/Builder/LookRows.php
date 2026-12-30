@@ -9,6 +9,7 @@ use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
+use App\Modules\Theme\Components\StyleProps;
 
 /**
  * The choices of a block's own schema that the page builder's panel draws on «Trình bày» (board 27),
@@ -73,32 +74,29 @@ final class LookRows
 
     /**
      * Whether a choice of the look every block shares does nothing on this block, so the panel does not offer
-     * it: the boxes of a side column fill their column and paint a ground of their own, the plain and the
-     * card call to action keep their own width, the image slider is edge to edge. One the block already
-     * holds stays offered, so it can be taken back. $value '' asks about the whole row.
+     * it: the boxes of a side column fill their column and paint a ground of their own, the plain call to
+     * action has no column to widen, the image slider is edge to edge. One the block already holds stays
+     * offered beside the default, so it can be taken back. $value '' asks about the whole row.
      *
      * @param  array<array-key, mixed>  $props
      */
     public static function idle(string $type, string $prop, string $value, array $props): bool
     {
-        if (isset($props[$prop])) {
-            return false;
-        }
-
-        return match ($prop) {
-            'scheme' => in_array($type, ['consult', 'category_list', 'file_card'], true),
+        $does = match ($prop) {
+            'scheme', 'bg_image' => ! in_array($type, ['consult', 'category_list', 'file_card'], true),
             'width' => match ($type) {
-                'consult', 'recent_posts', 'category_list', 'file_card' => true,
-                'cta' => match (SectionProps::choice($props, 'variant', SectionProps::CTA_VARIANTS)) {
-                    'default' => SectionProps::choice($props, 'side', SectionProps::CTA_SIDES) === 'none',
-                    'card' => true,
-                    default => false,
-                },
-                'hero_slider' => $value === 'full',
-                default => false,
+                'consult', 'recent_posts', 'category_list', 'file_card' => false,
+                'cta' => SectionProps::choice($props, 'variant', SectionProps::CTA_VARIANTS) !== 'default'
+                    || (SectionProps::choice($props, 'side', SectionProps::CTA_SIDES) === 'stats'
+                        && SectionProps::statEntries($props, 'side_items', SectionProps::CTA_SIDE_MAX_ITEMS) !== []),
+                'hero_slider' => $value !== 'full',
+                default => true,
             },
-            default => false,
+            default => true,
         };
+        $held = $props[$prop] ?? null;
+
+        return ! $does && ($held === null || ! in_array($value, ['', $held, StyleProps::SCHEMA[$prop]['default'] ?? null], true));
     }
 
     /**

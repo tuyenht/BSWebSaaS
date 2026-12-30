@@ -135,6 +135,10 @@ it('offers the widths only where they change something, and marks where a plain 
             // a width kept from before can still be taken back
             ->set('blocks.0.props.width', 'full')
             ->assertSeeHtml("setLook(0, 'width', 'contained')")
+            ->assertDontSeeHtml("setLook(0, 'width', 'narrow')")
+            ->call('setLook', 0, 'width', 'contained')
+            ->assertSeeHtml("setLook(0, 'width', 'contained')\" aria-pressed=\"true\"")
+            ->assertDontSeeHtml("setLook(0, 'width', 'full')")
             ->call('setLook', 2, 'heading_align', 'center')
             ->assertSeeHtml("setLook(2, 'heading_align', 'center')\" aria-pressed=\"true\"");
     });
