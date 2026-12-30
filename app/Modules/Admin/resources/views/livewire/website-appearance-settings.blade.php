@@ -3,7 +3,7 @@
     use Illuminate\Support\Js;
 
     // "Giao diện website" (design: settings section `appearance`): first the preview of the website in
-    // the draft brand colour, density and corners, then the cards, in the frame "Thông tin chung" and
+    // the draft brand colour, font pair, density and corners, then the cards, in the frame "Thông tin chung" and
     // "Google & mạng xã hội" use: the row that says when the section was last saved (with
     // "Khôi phục mặc định"; on phones the row shows only once something was saved and the button
     // moves into the "⋮" of the title row), one card per group and the page's own save bar. Each
@@ -13,16 +13,17 @@
     $glyph = 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
     $label = 'text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong';
     $errorCount = count($errors->keys());
-    $groups = ['color' => ['brand_color'], 'layout' => ['density', 'corners', 'motion'], 'brand' => [...WebsiteAppearanceSettings::SLOTS, 'share']];
+    $groups = ['color' => ['brand_color', 'fonts'], 'layout' => ['density', 'corners', 'motion'], 'brand' => [...WebsiteAppearanceSettings::SLOTS, 'share']];
     // "Có tìm kiếm" and the phone menu's tone and accent: only for a site that has a header setting.
     if ($hasMenu) {
         $groups['menu'] = ['search', 'tone', 'accent'];
     }
     // The error keys each card answers for: its badge counts its own errors, the banner counts the page's.
-    $errorKeys = ['color' => '/\Abrand\z/', 'layout' => '/\A(density|corners|motion)\z/', 'brand' => '/\Aimages(\.|\z)/', 'menu' => '/\A(tone|accent)\z/'];
+    $errorKeys = ['color' => '/\A(brand|fonts)\z/', 'layout' => '/\A(density|corners|motion)\z/', 'brand' => '/\Aimages(\.|\z)/', 'menu' => '/\A(tone|accent)\z/'];
     $infoBox = 'rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]';
     // Each choice: its options in the design's order (value → swatch, when it has one).
     $choices = [
+        'fonts' => ['inter' => null, 'bvp' => null, 'lora' => null],
         'density' => ['airy' => null, 'normal' => null, 'compact' => null],
         'corners' => ['square' => null, 'soft' => null, 'round' => null],
         'tone' => ['auto' => null, 'light' => null, 'dark' => null],
@@ -38,7 +39,7 @@
 
     <div class="@container/look flex flex-col gap-4" data-set-form
          x-data="{ open: 'color', info: null }"
-         x-on:look-first-error.window="open = {{ Js::from($errors->has('brand') ? 'color' : ($errors->has('density') || $errors->has('corners') || $errors->has('motion') ? 'layout' : ($errors->has('tone') || $errors->has('accent') ? 'menu' : 'brand'))) }}; $nextTick(() => $el.querySelector('[data-ferr-focus]')?.focus())">
+         x-on:look-first-error.window="open = {{ Js::from($errors->has('brand') || $errors->has('fonts') ? 'color' : ($errors->has('density') || $errors->has('corners') || $errors->has('motion') ? 'layout' : ($errors->has('tone') || $errors->has('accent') ? 'menu' : 'brand'))) }}; $nextTick(() => $el.querySelector('[data-ferr-focus]')?.focus())">
 
         <x-bs-admin::settings-stamp :stamp="$stamp" />
 
@@ -47,7 +48,7 @@
         @endif
 
         {{-- The preview is a picture of the website: each frame is read as its label only and holds nothing to focus. --}}
-        <div class="flex flex-col gap-2.5" data-look-preview data-density="{{ $shownDensity }}" data-corners="{{ $shownCorners }}" style="@foreach ($preview['colors'] as $role => $color)--pv-{{ $role }}: {{ $color }}; @endforeach">
+        <div class="flex flex-col gap-2.5" data-look-preview data-density="{{ $shownDensity }}" data-corners="{{ $shownCorners }}" data-fonts="{{ $shownFonts }}" style="@foreach ($preview['colors'] as $role => $color)--pv-{{ $role }}: {{ $color }}; @endforeach">
             <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-[calc(0.8125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.look.pv.title') }}</h2>
                 <span class="text-caption text-text-muted">{{ __('admin.look.pv.note') }}</span>
@@ -211,12 +212,12 @@
                                 @continue
                             @endif
 
-                            @if (in_array($key, ['density', 'corners', 'tone', 'accent'], true))
-                                {{-- One choice (the density, the corners, or one of the phone menu): radio cards (design: choice field), the draft is kept on the server. --}}
+                            @if (in_array($key, ['fonts', 'density', 'corners', 'tone', 'accent'], true))
+                                {{-- One choice (the font pair, the density, the corners, or one of the phone menu): radio cards (design: choice field), the draft is kept on the server. --}}
                                 @php
-                                    $current = match ($key) { 'density' => $density, 'corners' => $corners, 'tone' => $tone, default => $accent };
-                                    // The design gives the density's and the corners' choices no line under them.
-                                    $hinted = ! in_array($key, ['density', 'corners'], true);
+                                    $current = match ($key) { 'fonts' => $fonts, 'density' => $density, 'corners' => $corners, 'tone' => $tone, default => $accent };
+                                    // The design gives the font pair's, the density's and the corners' choices no line under them.
+                                    $hinted = ! in_array($key, ['fonts', 'density', 'corners'], true);
                                     $bad = $errors->has($key);
                                     $described = trim(($bad ? $errId.' ' : '').($hinted ? $fid.'-hint' : ''));
                                 @endphp
