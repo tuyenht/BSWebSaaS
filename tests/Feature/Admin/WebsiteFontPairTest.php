@@ -302,10 +302,13 @@ it('gives the heading face to every heading-like title of the storefront stylesh
     }
     expect($followers)->toContain('h1', 'h2', 'h3', 'h4', 'h5', 'h6')
         // Titles whose class name does not say they are one.
-        ->toContain('.sf-search__t', '.sf-search__cta-t b', '.sf-ssug__t', '.sf-faq__q', '.category__item a', '.latest-posts__item a')
+        ->toContain('.sf-search__cta-t b', '.sf-faq__q', '.category__item a', '.latest-posts__item a')
         ->toContain('.post-toc-phone__summary', '.sf-legal__link', '.sf-legal__sum', '.sf-legal__annex-n b', '.sf-legal__sheet-h b')
         // A menu-like label.
-        ->not->toContain('.sf-qlinks__label');
+        ->not->toContain('.sf-qlinks__label')
+        // The searched words stand out by weight alone there, and a heading file holds one weight.
+        ->not->toContain('.sf-search__t')
+        ->not->toContain('.sf-ssug__t');
 
     $markup = '';
     foreach ([...File::allFiles(base_path('themes/default')), ...File::allFiles(app_path('Modules/Theme/Rendering')), ...File::allFiles(resource_path('views/errors'))] as $file) {
