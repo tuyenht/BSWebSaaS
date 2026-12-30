@@ -76,3 +76,32 @@ it('reads the mail records (SPF, DKIM, DMARC) through the same lookup, from the 
 
     expect((new MailDnsRecords(app(DnsLookup::class)))->check('congty.vn', 'mailgun')['spf'])->toBe(['code' => 'missing', 'host' => 'congty.vn']);
 });
+
+it('asks for the target host once more when no answer came, and never after a definite one', function (array $answers, bool $resolves, int $asked): void {
+    $dns = new class($answers) implements DnsLookup
+    {
+        public int $asked = 0;
+
+        /** @param list<list<string>|false|null> $answers */
+        public function __construct(private readonly array $answers) {}
+
+        public function addresses(string $host): array|false|null
+        {
+            return $this->answers[$this->asked++];
+        }
+
+        public function txt(string $host): ?array
+        {
+            return null;
+        }
+    };
+
+    expect((new Pointing($dns))->targetResolves())->toBe($resolves)
+        ->and($dns->asked)->toBe($asked);
+})->with([
+    'answered at once' => [[['104.21.0.10']], true, 1],
+    'answered the second time' => [[null, ['104.21.0.10']], true, 2],
+    'silent twice' => [[null, null], false, 2],
+    'nothing there' => [[[]], false, 1],
+    'servers that do not serve it' => [[false], false, 1],
+]);

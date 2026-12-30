@@ -60,6 +60,12 @@ return [
         'failure_hours' => 6,
     ],
 
+    // The memory of the cache server (sign-in sessions, cache, locks, queue): one mail per threshold
+    // (percent of its ceiling) per UTC day. Without a ceiling on the server there is nothing to say.
+    'cache_memory' => [
+        'thresholds' => [75, 90],
+    ],
+
     // A bare GET to this address every 5 minutes proves the scheduler is alive (healthchecks.io
     // or similar). It carries no data. Empty = no heartbeat.
     'heartbeat_url' => env('MONITORING_HEARTBEAT_URL'),
