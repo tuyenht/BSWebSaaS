@@ -621,7 +621,7 @@
     left: 1rem;
     padding: 0.25rem 0.75rem;
     border-radius: var(--rc, 9999px);
-    background: color-mix(in srgb, var(--color-dark) 80%, transparent);
+    background: var(--color-dark); /* whole: over a bright photo a see-through fill is too light under the brand colour */
     color: var(--color-primary-on-dark, var(--color-on-dark, #fff));
     font-size: 0.75rem;
     font-weight: 700;
@@ -933,7 +933,7 @@
     left: 1rem;
     padding: 0.25rem 0.75rem;
     border-radius: var(--rc, 9999px);
-    background: color-mix(in srgb, var(--color-dark) 80%, transparent);
+    background: var(--color-dark); /* whole: over a bright photo a see-through fill is too light under the brand colour */
     color: var(--color-primary-on-dark, var(--color-primary));
     font-size: 0.75rem;
     font-weight: 700;

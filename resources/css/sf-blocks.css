@@ -124,8 +124,10 @@
         background: var(--color-primary-hover);
     }
 
+    /* With its text: on a dark band the button is filled, and that fill's white would not show on the tint. */
     .sf-plan__cta.sf-plan__cta--outline:hover {
         background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+        color: var(--color-text-strong);
     }
 }
 
@@ -343,6 +345,11 @@
     background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
     color: var(--color-primary-text);
     font-weight: 700;
+}
+
+/* A quote's initial is small text on the tint: 22% of the heading ink keeps it at 4.5:1 there. */
+.sf-quote__avatar--initial {
+    color: color-mix(in srgb, var(--color-primary-text) 78%, var(--color-text-strong));
 }
 
 .sf-quote__who {

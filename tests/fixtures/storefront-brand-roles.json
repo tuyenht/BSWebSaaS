@@ -1,0 +1,10 @@
+[
+    {"primary": "#3b82f6", "ink": "#111111", "body": "#333333", "text": "#2f68c5", "onDark": "#5895f7", "onPrimary": "#ffffff", "fill": "#2b72e5"},
+    {"primary": "#f59e0b", "ink": "#0f172a", "body": "#334155", "text": "#935f07", "onDark": "#f59e0b", "onPrimary": "#452c03", "fill": "#f59e0b"},
+    {"primary": "#facc15", "ink": "#111111", "body": "#333333", "text": "#7d660b", "onDark": "#facc15", "onPrimary": "#463801", "fill": "#facc15"},
+    {"primary": "#16a34a", "ink": "#111111", "body": "#333333", "text": "#117a38", "onDark": "#2dac5c", "onPrimary": "#ffffff", "fill": "#0c873b"},
+    {"primary": "#ea580c", "ink": "#111111", "body": "#333333", "text": "#bb460a", "onDark": "#ed7130", "onPrimary": "#ffffff", "fill": "#cf4b01"},
+    {"primary": "#ec4899", "ink": "#111111", "body": "#333333", "text": "#bd3a7a", "onDark": "#ef63a8", "onPrimary": "#ffffff", "fill": "#d63187"},
+    {"primary": "#0ea5e9", "ink": "#111111", "body": "#333333", "text": "#0a74a3", "onDark": "#0ea5e9", "onPrimary": "#043044", "fill": "#0ea5e9"},
+    {"primary": "#dc2626", "ink": "#111111", "body": "#333333", "text": "#d12424", "onDark": "#e87272", "onPrimary": "#ffffff", "fill": "#dc2626"}
+]

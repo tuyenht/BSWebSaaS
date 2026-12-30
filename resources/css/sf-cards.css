@@ -519,7 +519,7 @@
 }
 
 .sf-band--dark .sf-card--project .sf-card__title {
-    color: var(--color-primary);
+    color: var(--color-primary-on-dark);
 }
 
 .sf-band--dark .sf-card--project .sf-card__more {
@@ -959,9 +959,9 @@
 
 .sf-card__fact--accent {
     background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
-    /* The brand text colour is readable on the page surface, not always on its tint: 22% of the page
-       ink keeps small text at 4.5:1 on the tint for any brand colour. */
-    color: color-mix(in srgb, var(--color-primary-text) 78%, var(--color-text));
+    /* The brand text colour is readable on the page surface, not always on its tint: 22% of the heading
+       ink keeps small text at 4.5:1 there. */
+    color: color-mix(in srgb, var(--color-primary-text) 78%, var(--color-text-strong));
 }
 
 .sf-card--job .sf-card__text {

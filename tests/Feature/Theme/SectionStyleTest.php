@@ -229,18 +229,18 @@ it('fits every colour set to the brand: text 4.5:1 and the button text 4.5:1 (it
         foreach (['head', 'body', 'link', 'sec-fg'] as $role) {
             expect(ReadableColor::ratio($variables["sch-{$set}-{$role}"], $bg))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "{$set} {$role} on {$primary}");
         }
-        // Owner decision 04/12/2026: the soft set keeps the exact brand colour on its labelled button, so only brand/dark hold the fill to 3:1.
+        // Owner decision 04/12/2026: the soft set's labelled button takes the page button's fill (no 3:1 on the band), so only brand/dark hold the fill to 3:1.
         if ($set !== 'soft') {
             expect(ReadableColor::ratio($variables["sch-{$set}-pri-bg"], $bg))->toBeGreaterThanOrEqual(3.0, "{$set} button on {$primary}");
         }
         expect(ReadableColor::ratio($variables["sch-{$set}-pri-fg"], $variables["sch-{$set}-pri-bg"]))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "{$set} button text on {$primary}")
             ->and(ReadableColor::ratio($variables["sch-{$set}-pri-fg"], $variables["sch-{$set}-pri-hover"]))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "{$set} hovered button text on {$primary}");
     }
-    // The light set is the page itself: the brand fill as the site chose it, at rest and hovered.
-    expect($variables['color-primary'])->toBe($primary)
+    // The light set is the page itself: the painted brand fill, at rest and hovered; the chosen colour stays as `primary`.
+    expect($variables['primary'])->toBe($primary)
         ->and(ReadableColor::ratio($variables['color-on-primary'], $variables['color-primary']))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "light button text on {$primary}")
         ->and(ReadableColor::ratio($variables['color-on-primary'], $variables['color-primary-hover']))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "light hovered button text on {$primary}")
-        ->and($variables['color-primary-hover'])->not->toBe($primary);
+        ->and($variables['color-primary-hover'])->not->toBe($variables['color-primary']);
 })->with([
     'blue' => ['#3b82f6', null], 'amber' => ['#f59e0b', null], 'navy' => ['#0b1f4d', null], 'green' => ['#16a34a', null],
     'yellow' => ['#ffd400', null], 'red' => ['#ef4444', null], 'red, slate ink' => ['#ef4444', '#1f2937'],
