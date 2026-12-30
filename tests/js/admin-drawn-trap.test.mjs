@@ -2,6 +2,7 @@
 // drawn. `node --test tests/js/admin-drawn-trap.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import '../../resources/js/admin-builder-panel.js';
 import { drawnMagic, register } from '../../resources/js/admin-drawn-trap.js';
 
 // frames asked for and cancelled, and every read and write of the reactive state
@@ -203,11 +204,12 @@ function overFrame(p, { auto = false, lost = true } = {}) {
     const frame = { tagName: 'IFRAME', contentDocument: inner };
     const doc = { activeElement: frame, hasFocus: () => true };
     const box = p.element();
-    const control = (off, drawn) => ({ matches: () => off, getClientRects: () => (drawn ? [1] : []), focus() {
-        doc.activeElement = this;
+    // one that is turned off or not drawn takes no focus
+    const control = (can) => ({ focus() {
+        doc.activeElement = can ? this : doc.activeElement;
     } });
-    const [off, hidden, first, marked] = [control(true, true), control(false, false), control(false, true), control(false, true)];
-    Object.assign(box.el, { ownerDocument: doc, contains: () => false, querySelectorAll: () => [off, hidden, first, marked], querySelector: () => (auto ? marked : null) });
+    const [off, first, marked] = [control(false), control(true), control(true)];
+    Object.assign(box.el, { ownerDocument: doc, querySelectorAll: () => [off, first, marked], querySelector: () => (auto ? marked : null) });
     const trap = () => {
         p.pass(15);
         setTimeout(() => {

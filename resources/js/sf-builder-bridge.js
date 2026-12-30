@@ -85,7 +85,7 @@ if (nonce && window.parent !== window && error) {
     const goTo = (i, off) => {
         const el = document.querySelector(`[data-pb-i="${i}"]`);
         if (el) {
-            window.scrollTo({ top: Math.max(0, Math.round(top(el) + off)), behavior: 'instant' });
+            window.scrollTo({ top: round(top(el) + off), behavior: 'instant' });
         }
     };
     const restore = () => {
@@ -360,16 +360,12 @@ if (nonce && window.parent !== window && error) {
         b.type = 'button';
         b.className = 'pbx-' + kind;
         b.dataset.i = String(i);
+        const label = document.createElement('span');
+        label.className = kind === 'pick' ? 'pbx-tag' : 'pbx-pill';
+        b.append(label);
         if (kind === 'pick') {
-            const tag = document.createElement('span');
-            tag.className = 'pbx-tag';
-            tag.setAttribute('aria-hidden', 'true');
-            b.append(tag);
+            label.setAttribute('aria-hidden', 'true');
             b.setAttribute('aria-pressed', 'false');
-        } else {
-            const pill = document.createElement('span');
-            pill.className = 'pbx-pill';
-            b.append(pill);
         }
 
         return b;
@@ -786,8 +782,8 @@ if (nonce && window.parent !== window && error) {
         }
         // the block's formatted text (themes' about, richtext and richtext_html views): written in the panel's area
         const area = !!el?.closest?.('.about__text, .about__signature, .richtext > :not(h2), .sf-prose:not(.sf-prose--article)');
-        const say = i === chosen && el ? type?.about(i, el, x, y) ?? null : null;
-        send({ type: say && (say.text !== '' || say.card) ? 'text' : 'select', i, ...(say && (say.text !== '' || say.card) ? say : { kb: false }), ...(hint ? { hint } : {}), ...(area ? { area } : {}) });
+        const say = i === chosen && el ? type?.about(i, el, x, y) : null;
+        send({ ...(say?.text || say?.card ? { type: 'text', i, ...say } : { type: 'select', i, kb: false }), ...(hint && { hint }), ...(area && { area }) });
     };
     // the part that types on the page, loaded once: `type` when it is here; where it cannot be loaded a click
     // on words chooses the block, or keeps it chosen, and marks its field; the editor is told once
@@ -797,7 +793,7 @@ if (nonce && window.parent !== window && error) {
     let texts = null;
     const typeLoad = () => {
         typeWait ??= import('./sf-builder-type.js').then(({ typing }) => {
-            type = typing({ layer, send, press, field: (n) => fields.get(n) ?? '' });
+            type = typing({ layer, send, press, at, field: (n) => fields.get(n) ?? '' });
             if (texts) {
                 type.texts(texts);
             }
@@ -808,22 +804,6 @@ if (nonce && window.parent !== window && error) {
 
         return typeWait;
     };
-    // the editor puts no other page under a press that has begun
-    layer.addEventListener('pointerdown', () => send({ type: 'down' }));
-    let moved = null;
-    layer.addEventListener('pointermove', (e) => {
-        const first = moved === null;
-        moved = e;
-        if (first) {
-            requestAnimationFrame(() => {
-                const m = moved;
-                moved = null;
-                const pick = m.pointerType === 'mouse' && m.target instanceof Element ? m.target.closest('.pbx-pick') : null;
-                type?.hover(pick, pick && Number(pick.dataset.i) === chosen ? at(chosen, m.clientX, m.clientY) : null);
-            });
-        }
-    }, { passive: true });
-
     layer.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         // a slider's own arrows and dots answer by themselves (sliderControls)
@@ -844,32 +824,6 @@ if (nonce && window.parent !== window && error) {
         }
     });
 
-    // A page is on screen a moment before the editor's `init` builds its buttons: a press that began in that moment
-    // is made on the button under it, once the page is where the editor told it to go (`scroll`, right after)
-    let early = false;
-    let missed = null;
-    const catchUp = () => {
-        const m = named ? missed : null;
-        if (m) {
-            missed = null;
-            requestAnimationFrame(() => requestAnimationFrame(() => {
-                const b = document.elementFromPoint(m.clientX, m.clientY)?.closest('.pbx button');
-                b?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: m.clientX, clientY: m.clientY }));
-            }));
-        }
-    };
-    window.addEventListener('pointerdown', () => {
-        early = !named;
-        missed = null;
-    }, true);
-    window.addEventListener('click', (e) => {
-        if (early && e.detail > 0) {
-            early = false;
-            missed = { clientX: e.clientX, clientY: e.clientY };
-            catchUp();
-        }
-    }, true);
-
     window.addEventListener('message', (e) => {
         const d = e.data;
         if (e.source !== window.parent || e.origin !== window.location.origin || !d || typeof d !== 'object' || d.nonce !== nonce) {
@@ -887,7 +841,6 @@ if (nonce && window.parent !== window && error) {
             keep(strips);
             build();
             choose(chosen, false);
-            catchUp();
         } else if (d.type === 'select' && (d.i === null || whole(d.i))) {
             // the editor asked: it always hears where the block is seen, nothing included (a new page)
             told = '';
@@ -920,12 +873,10 @@ if (nonce && window.parent !== window && error) {
             later();
         } else if (d.type === 'edit') {
             type?.edit(d);
-        } else if (d.type === 'start' && whole(d.i) && typeof d.path === 'string') {
-            typeLoad().then(() => type?.start(d.i, d.path));
-        } else if (d.type === 'again' && whole(d.i) && typeof d.path === 'string' && typeof d.text === 'string') {
-            // words pressed on the page before this one: pressed here
-            typeLoad().then(() => d.i === chosen && type?.again(d.i, d.path, d.text));
-        } else if (d.type === 'scroll' && whole(d.i) && Number.isInteger(d.off) && d.off >= 0) {
+        } else if ((d.type === 'start' || d.type === 'again') && whole(d.i)) {
+            // words the editor put on the page, or ones pressed on the page before this one: pressed here
+            typeLoad().then(() => type?.[d.type](d.i, d.path, d.text));
+        } else if (d.type === 'scroll' && d.off >= 0) {
             // the page before this one was scrolled while this one was drawn
             goTo(d.i, d.off);
         } else if (d.type === 'adds' && Number.isInteger(d.i) && Array.isArray(d.list)) {
@@ -946,9 +897,22 @@ if (nonce && window.parent !== window && error) {
     });
 
     // the page is never used: no link followed, no form sent (inert already keeps the pointer off it)
+    // It is on screen a moment before the editor's `init` builds its buttons: a press begun by then is made on the
+    // button that has come under it, once the page is where the editor told it to go (`scroll`, right after)
+    let early = false;
+    window.addEventListener('pointerdown', () => {
+        early = !named;
+        send({ type: 'down' }); // the editor puts no other page under a press that has begun
+    }, true);
     document.addEventListener('click', (e) => {
-        if (!layer.contains(e.target) && e.target instanceof Element && e.target.closest('a[href], area[href]')) {
-            e.preventDefault();
+        if (!layer.contains(e.target)) {
+            if (e.target.closest?.('a[href], area[href]')) {
+                e.preventDefault();
+            }
+            if (early) {
+                early = false;
+                setTimeout(() => document.elementFromPoint(e.clientX, e.clientY)?.closest('.pbx button')?.dispatchEvent(new MouseEvent('click', e)), 50);
+            }
         }
     }, true);
     document.addEventListener('submit', (e) => e.preventDefault(), true);
@@ -963,29 +927,11 @@ if (nonce && window.parent !== window && error) {
     // until RUN ms after the last key, Space and Enter press nothing there, and Backspace and Delete remove nothing.
     // Space presses a button as it comes up, in one browser even when its way down was stopped
     const RUN = 1000;
-    let typedAt = -RUN;
-    let spaceDown = false;
-    const typedOn = (e) => {
-        if (!(e.target instanceof Element && e.target.classList.contains('pbx-pick')) || e.ctrlKey || e.metaKey || e.altKey) {
-            return false;
-        }
-        const now = performance.now();
-        const run = now - typedAt < RUN;
-        // (229: a letter an input method is putting together)
-        const letter = (e.key?.length === 1 && e.key !== ' ') || e.key === 'Dead' || e.isComposing || e.keyCode === 229;
-        const stopped = run && [' ', 'Enter', 'Backspace', 'Delete'].includes(e.key);
-        if (letter || stopped) {
-            typedAt = now;
-        }
-        if (e.key === ' ') {
-            spaceDown = stopped;
-        }
-
-        return stopped;
-    };
+    let runTo = 0;
+    let held = false;
     window.addEventListener('keyup', (e) => {
-        if (e.key === ' ' && spaceDown) {
-            spaceDown = false;
+        if (held && e.key === ' ') {
+            held = false;
             e.preventDefault();
         }
     });
@@ -996,38 +942,37 @@ if (nonce && window.parent !== window && error) {
         if (e.defaultPrevented) {
             return;
         }
-        if (typedOn(e)) {
-            e.preventDefault();
+        // Tab: the focus moves on in the page, a press waiting in the editor is given up
+        if (e.key === 'Tab' || (e.key === 'Escape' && !e.target.closest?.('dialog[open],[role="dialog"]:not([hidden])'))) {
+            send({ type: 'key', key: e.key });
 
             return;
         }
-        if (e.key === 'Escape' && !e.target?.closest?.('dialog[open],[role="dialog"]:not([hidden])')) {
-            send({ type: 'key', key: 'Escape' });
-
-            return;
-        }
-        // the focus moves on in the page: a press waiting in the editor is given up
-        if (e.key === 'Tab') {
-            send({ type: 'key', key: 'Tab' });
-
-            return;
-        }
-        const k = typeof e.key === 'string' && e.key.length === 1 ? e.key.toLowerCase() : e.key;
+        const k = e.key?.length === 1 ? e.key.toLowerCase() : e.key;
         // a field of the page keeps its own Ctrl+Z
-        const typing = e.target instanceof Element && (e.target.closest('input,textarea,select') || e.target.isContentEditable);
+        const typing = e.target.closest?.('input,textarea,select') || e.target.isContentEditable;
         // a key held down repeats: a copy or a delete goes once, not onto every block that takes the place
-        if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y', 'd'].includes(k)) {
+        const mod = e.ctrlKey || e.metaKey;
+        if (!typing && mod && !e.altKey && ['z', 'y', 'd'].includes(k)) {
             e.preventDefault();
             if (!(k === 'd' && e.repeat)) {
-                send({ type: 'key', key: k, shift: e.shiftKey, repeat: e.repeat === true });
+                send({ type: 'key', key: k, shift: e.shiftKey, repeat: e.repeat });
             }
-        } else if ((k === 'Delete' || k === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
-            && e.target instanceof Element && e.target.classList.contains('pbx-pick')) {
-            const i = Number(e.target.dataset.i);
-            if (Number.isInteger(i)) {
+        } else if (!mod && !e.altKey && e.target.closest?.('.pbx-pick')) {
+            const drop = k === 'Delete' || k === 'Backspace';
+            const mine = drop || k === ' ' || k === 'Enter';
+            const run = e.timeStamp < runTo; // words are being typed
+            // (229: a letter an input method is putting together)
+            if (mine ? run : k.length === 1 || e.keyCode === 229) {
+                runTo = e.timeStamp + RUN;
+            }
+            if (k === ' ') {
+                held = run;
+            }
+            if (run ? mine : drop && !e.shiftKey) {
                 e.preventDefault();
-                if (!e.repeat) {
-                    send({ type: 'key', key: k, i });
+                if (!run && !e.repeat) {
+                    send({ type: 'key', key: k, i: Number(e.target.dataset.i) });
                 }
             }
         }

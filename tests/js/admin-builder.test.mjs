@@ -1323,50 +1323,60 @@ test('the page says a press has begun, goes where the editor says, and drops a p
     w.scrollTo = (o) => went.push(o.top);
     const top = Math.round(w.document.querySelector('[data-pb-i="2"]').getBoundingClientRect().top);
     tell({ type: 'scroll', i: 2, off: 40 });
-    [{ i: 2, off: -1 }, { i: 9, off: 0 }, { i: 1.5, off: 0 }, { i: 1, off: '3' }].forEach((m) => tell({ type: 'scroll', ...m }));
+    [{ i: 2, off: -1 }, { i: 9, off: 0 }, { i: 1.5, off: 0 }, { i: 1 }].forEach((m) => tell({ type: 'scroll', ...m }));
     assert.deepEqual(went, [top + 40]);
+});
+
+test('the veil over a page whose next version is slow to come lets a press through to that page', () => {
+    const css = readFileSync(new URL('../../resources/css/admin-builder.css', import.meta.url), 'utf8');
+    assert.match(css, /\n\.pb-veil \{[^}&]*pointer-events: none;/);
 });
 
 test('a press begun before the page has its buttons is made on the one under it, once', async (t) => {
     const { w, doc, sent, tell, layer } = await bridge(t, [0, 1]);
     globalThis.MouseEvent = w.MouseEvent;
     t.after(() => delete globalThis.MouseEvent);
-    const at = { bubbles: true, detail: 1, clientX: 7, clientY: 150 };
-    const down = () => doc.body.dispatchEvent(new w.MouseEvent('pointerdown', at));
-    const up = () => doc.body.dispatchEvent(new w.MouseEvent('click', at));
-    const drawn = async () => {
-        await new Promise((r) => w.requestAnimationFrame(() => w.requestAnimationFrame(() => w.requestAnimationFrame(r))));
+    const at = (type) => doc.body.dispatchEvent(new w.MouseEvent(type, { bubbles: true, detail: 1, clientX: 7, clientY: 150 }));
+    const said = async () => {
+        await new Promise((r) => setTimeout(r, 60));
 
         return sent.splice(0).filter((s) => ['select', 'insert'].includes(s.m.type)).map((s) => [s.m.type, s.m.i, s.m.kb]);
     };
-    doc.elementFromPoint = (x, y) => (x === 7 && y === 150 ? layer()?.querySelector('.pbx-pick[data-i="1"]') : null);
-    // the buttons come while the pointer is down: the click has no button of its own
-    down();
-    tell({ type: 'init', names: ['A', 'B'], say: SAY });
-    up();
-    assert.deepEqual(await drawn(), [['select', 1, false]]);
+    doc.elementFromPoint = (x, y) => (x === 7 && y === 150 ? layer().querySelector('.pbx-pick[data-i="1"]') : null);
+    const init = () => tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    // over before the buttons are there: made once they are
+    at('pointerdown');
+    at('click');
+    init();
+    assert.deepEqual(await said(), [['select', 1, false]]);
     // a press beside the buttons later on is none of theirs
-    down();
-    up();
-    assert.deepEqual(await drawn(), []);
+    at('pointerdown');
+    at('click');
+    assert.deepEqual(await said(), []);
 });
 
-test('a press over before the page has its buttons waits for them', async (t) => {
+test('the buttons that come while the pointer is down take its press', async (t) => {
     const { w, doc, sent, tell, layer } = await bridge(t, [0, 1]);
     globalThis.MouseEvent = w.MouseEvent;
     t.after(() => delete globalThis.MouseEvent);
     doc.elementFromPoint = () => layer().querySelector('.pbx-ins[data-i="1"]');
-    ['pointerdown', 'click'].forEach((type) => doc.body.dispatchEvent(new w.MouseEvent(type, { bubbles: true, detail: 1, clientX: 7, clientY: 150 })));
+    const at = (type) => doc.body.dispatchEvent(new w.MouseEvent(type, { bubbles: true, detail: 1, clientX: 7, clientY: 150 }));
+    at('pointerdown');
     tell({ type: 'init', names: ['A', 'B'], say: SAY });
-    tell({ type: 'init', names: ['A', 'B'], say: SAY });
-    await new Promise((r) => w.requestAnimationFrame(() => w.requestAnimationFrame(() => w.requestAnimationFrame(r))));
+    at('click'); // of no button: the pointer went down on the page itself
+    await new Promise((r) => setTimeout(r, 60));
     assert.deepEqual(sent.filter((s) => s.m.type === 'insert').map((s) => s.m.at), [1]);
 });
 
 test('what a press or a key on the page opens or closes takes the focus from the page’s frame', (t) => {
     const { b } = pressed(t);
     const taken = [];
-    window.bsTakeFocus = (el) => taken.push(el?.id);
+    window.HTMLElement.prototype.focus = function () {
+        taken.push(this.id);
+    };
+    // the first call of each two is lost
+    const empty = { activeElement: { contentDocument: { hasFocus: () => taken.length % 2 === 0 } }, hasFocus: () => true };
+    ['activeElement', 'hasFocus'].forEach((k) => Object.defineProperty(document, k, { value: empty[k], configurable: true }));
     window.Element.prototype.getClientRects = () => [1];
     const add = (tag, id) => document.body.appendChild(Object.assign(document.createElement(tag), { id }));
     Object.assign(b.$refs, { leftClose: add('button', 'left'), rightClose: add('button', 'right'), more: add('button', 'more'), bar: add('div', 'bar') });
@@ -1380,7 +1390,7 @@ test('what a press or a key on the page opens or closes takes the focus from the
     b.escape(true);
     b.barWant = true;
     b.barFocusNow(false);
-    assert.deepEqual(taken, ['left', 'more', 'right', 'more', 'more', 'first']);
+    assert.deepEqual(taken, ['left', 'more', 'right', 'more', 'more', 'first'].flatMap((id) => [id, id]));
 });
 
 test('a new page says no box until it is told the chosen block; a box is cut to the page\'s view', async (t) => {
@@ -1552,10 +1562,14 @@ test('words typed with the focus on a block\'s button neither press it nor remov
     const { w, sent, tell, layer, doc } = await bridge(t, [0, 1]);
     tell({ type: 'init', names: ['A', 'B'], say: SAY });
     let now = 5000;
-    t.mock.method(performance, 'now', () => now);
     const pick = layer().querySelector('.pbx-pick[data-i="0"]');
     // whether the browser goes on with the key: Enter presses the button on its way down, Space on its way up
-    const goes = (kind, key, { on = pick, ...mods } = {}) => on.dispatchEvent(new w.KeyboardEvent(kind, { key, bubbles: true, cancelable: true, ...mods }));
+    const goes = (kind, key, { on = pick, ...mods } = {}) => {
+        const e = new w.KeyboardEvent(kind, { key, bubbles: true, cancelable: true, ...mods });
+        Object.defineProperty(e, 'timeStamp', { value: now });
+
+        return on.dispatchEvent(e);
+    };
     const hit = (key, mods) => {
         const down = goes('keydown', key, mods);
         const up = goes('keyup', key, mods);
@@ -1580,6 +1594,17 @@ test('words typed with the focus on a block\'s button neither press it nor remov
     now += 500;
     assert.equal(goes('keydown', ' '), false);
     now += 1500;
+    assert.equal(goes('keyup', ' '), false);
+
+    // which is all it holds back: Space on another button, right after, presses it
+    hit('a');
+    assert.equal(hit(' '), false);
+    assert.equal(hit(' ', { on: layer().querySelector('.pbx-ins[data-i="1"]') }), true);
+
+    // Space let go after the next letter went down, as in fast typing
+    hit('a');
+    goes('keydown', ' ');
+    goes('keydown', 'b');
     assert.equal(goes('keyup', ' '), false);
 
     // the run is over: the keys are the builder's again

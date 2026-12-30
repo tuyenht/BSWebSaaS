@@ -70,7 +70,7 @@ function read(el) {
  * point of block i does (a click that ended the typing goes on to do what it was meant for), `field` the
  * name of the field a text node was drawn from ('' for words the page says by itself).
  */
-export function typing({ layer, send, press, field }) {
+export function typing({ layer, send, press, at, field }) {
     let asked = 0;
     let want = null;
     let on = null;
@@ -91,7 +91,8 @@ export function typing({ layer, send, press, field }) {
     const shown = (w) => clean(w.fig ? w.fig.textContent : w.node.data);
 
     // the texts of block i that say exactly this
-    const alike = (i, text) => Array.from(document.querySelectorAll(`[data-pb-i="${i}"]`)).flatMap(words).filter((n) => clean(n.data) === text);
+    const wordsOf = (i) => Array.from(document.querySelectorAll(`[data-pb-i="${i}"]`)).flatMap(words);
+    const alike = (i, text) => wordsOf(i).filter((n) => clean(n.data) === text);
 
     // the words under a click at (x, y), `el` being the smallest element there
     const about = (i, el, x, y) => {
@@ -450,8 +451,7 @@ export function typing({ layer, send, press, field }) {
     // them chosen once they open, so the first letter takes their place. The last line of a field of lines
     // carries its name, so a line just added is the one
     const start = (i, path) => {
-        const root = Array.from(document.querySelectorAll(`[data-pb-i="${i}"]`));
-        const node = root.flatMap(words).findLast((n) => field(n) === path);
+        const node = wordsOf(i).findLast((n) => field(n) === path);
         const text = node ? clean(node.data) : '';
         if (on || text === '' || text.length > ASK) {
             return;
@@ -462,10 +462,9 @@ export function typing({ layer, send, press, field }) {
 
     // the words of field `path` (of no field: that say `text`), pressed on the page before this one: pressed here
     const again = (i, path, text) => {
-        const el = Array.from(document.querySelectorAll(`[data-pb-i="${i}"]`)).flatMap(words)
-            .find((n) => (path === '' ? clean(n.data) === text : field(n) === path || figure(n.parentElement)?.dataset.pbF === path))?.parentElement;
-        if (el && !on) {
-            const r = el.getBoundingClientRect();
+        const el = wordsOf(i).find((n) => (path === '' ? clean(n.data) === text : field(n) === path || figure(n.parentElement)?.dataset.pbF === path))?.parentElement;
+        const r = el?.getBoundingClientRect();
+        if (r && !on) {
             press(i, r.left + r.width / 2, r.top + r.height / 2, el);
         }
     };
@@ -564,8 +563,8 @@ export function typing({ layer, send, press, field }) {
     ring.className = 'pbx-ring';
     ring.hidden = true;
     const hover = (pick, el) => {
-        const fig = !on && el && Number(pick?.dataset.i) === list.i ? figure(el) : null;
-        const node = !fig && !on && el && el.tagName !== 'IMG' && Number(pick?.dataset.i) === list.i ? only(el) : null;
+        const fig = on || !el ? null : figure(el);
+        const node = on || !el || fig || el.tagName === 'IMG' ? null : only(el);
         const text = node === null ? '' : clean(node.data);
         const same = node !== null && field(node) !== '' ? alike(list.i, text) : [];
         const yes = fig ? list.figs.includes(fig.dataset.pbF) : same.length === 1 ? list.texts.includes(text) : same.length > 1 && list.twins.has(text) && sameFields(list.twins.get(text), same.map(field));
@@ -581,13 +580,23 @@ export function typing({ layer, send, press, field }) {
         const r = (fig ?? el).getBoundingClientRect();
         Object.assign(ring.style, { left: r.left + window.scrollX + 'px', top: r.top + window.scrollY + 'px', width: r.width + 'px', height: r.height + 'px' });
     };
+    let moved = null;
+    layer.addEventListener('pointermove', (e) => {
+        if (!moved) {
+            requestAnimationFrame(() => {
+                const pick = moved.pointerType === 'mouse' ? moved.target.closest?.('.pbx-pick') : null;
+                hover(pick, pick && Number(pick.dataset.i) === list.i ? at(list.i, moved.clientX, moved.clientY) : null);
+                moved = null;
+            });
+        }
+        moved = e;
+    }, { passive: true });
 
     return {
         about,
         start,
         again,
         edit,
-        hover,
         stop: (d) => {
             if (on && d.ask === on.ask) {
                 end(false, false);

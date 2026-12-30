@@ -17,8 +17,31 @@ export function reachable(kind, value) {
     return /^(tel:)?[+\d\s().-]+$/i.test(v) && v.replace(/\D/g, '').length >= 3;
 }
 
-// el.focus(), from a press on the page in the frame too (admin-opener.js)
-export const take = (el, options) => (globalThis.window?.bsTakeFocus ? window.bsTakeFocus(el, options) : el?.focus(options));
+/**
+ * Whether the focus of `doc` is on a frame whose page does not hold it. In Firefox the first focus() called while
+ * the page of a frame (the preview) holds the focus only takes it away from there: this page is left with the
+ * empty frame as its focus, and the next call works. The page of another site (no contentDocument) cannot be asked.
+ */
+export const frameEmpty = (doc) => doc?.activeElement?.contentDocument?.hasFocus() === false && doc.hasFocus();
+
+// el.focus(), from a press on the page in the frame too
+export const take = (el, options) => {
+    el?.focus(options);
+    if (frameEmpty(globalThis.document)) {
+        el?.focus(options);
+    }
+};
+
+// a dialog whose trap has asked for the focus and lost it so ($drawn, admin-drawn-trap.js): its marked control, else
+// the first one that can take it
+export const takeBack = (el, doc = el.ownerDocument) => frameEmpty(doc)
+    && [el.querySelector('[autofocus]'), ...el.querySelectorAll('a[href], button, input, select, textarea')].some((c) => {
+        c?.focus();
+
+        return c && c === doc.activeElement;
+    });
+globalThis.bsTakeBack = takeBack;
+globalThis.bsTake = take;
 
 export const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
 

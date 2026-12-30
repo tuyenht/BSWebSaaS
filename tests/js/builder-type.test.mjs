@@ -1192,11 +1192,14 @@ test('a card the website fills says where it comes from; the block’s own headi
 test('the box a press on a card opens takes the focus from the page’s frame', async (t) => {
     const e = editor(t, { bound: { 0: { src: 'S', edit: 'E', note: 'N', url: null } } });
     const taken = [];
-    e.w.bsTakeFocus = (el, options) => taken.push([el, options]);
+    // the first call is lost
+    Object.defineProperty(e.w.document, 'activeElement', { value: { contentDocument: { hasFocus: () => taken.length !== 1 } }, configurable: true });
+    e.w.document.hasFocus = () => true;
     e.b.$refs.pop = e.w.document.createElement('div');
     e.b.$refs.pop.innerHTML = '<button data-pb-pop-x></button>';
+    e.b.$refs.pop.firstChild.focus = (options) => taken.push(options);
     await e.click('Cũ', { card: true });
-    assert.deepEqual(taken, [[e.b.$refs.pop.firstChild, { preventScroll: true }]]);
+    assert.deepEqual(taken, [{ preventScroll: true }, { preventScroll: true }]);
 });
 
 test('only an input the member may type in counts as the field', () => {

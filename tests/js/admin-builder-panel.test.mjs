@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { builder, markHint } from '../../resources/js/admin-builder.js';
-import { panelParts, reachable } from '../../resources/js/admin-builder-panel.js';
+import { frameEmpty, panelParts, reachable } from '../../resources/js/admin-builder-panel.js';
 
 const row = (n, last) => `<div class="prop-list__item" data-pb-item="0.items.${n}"><div class="pb-it">
     <button data-pb-itb="open"></button><button data-pb-itb="up"${n === 0 ? ' disabled' : ''}></button>
@@ -664,4 +664,22 @@ test('a size chosen while a part moves is written to that part', async (t) => {
     const { p, calls } = columns(t, [[1, 'a'], [1, 'b']]);
     await Promise.all([p.colMove(0, 1, 'up'), p.colPick(0, 1, 'level', 'h2')]);
     assert.deepEqual([calls, p.$wire.blocks[0].props.items.map((x) => x.level)], [['move 1 up', 'set blocks.0.props.items.0.level h2'], ['h2', undefined]]);
+});
+
+test('a frame is empty only when its page could be asked and holds no focus while this window has it', () => {
+    const inner = { held: true, hasFocus: () => inner.held };
+    const frame = { contentDocument: inner };
+    const doc = { activeElement: frame, hasFocus: () => true };
+    assert.equal(frameEmpty(doc), false, 'its page has the focus');
+    inner.held = false;
+    assert.equal(frameEmpty(doc), true);
+    doc.hasFocus = () => false;
+    assert.equal(frameEmpty(doc), false, 'the member is in another window');
+    doc.hasFocus = () => true;
+    frame.contentDocument = null;
+    assert.equal(frameEmpty(doc), false, 'the page of another site');
+    for (const at of [{}, null]) {
+        doc.activeElement = at;
+        assert.equal(frameEmpty(doc), false, 'on a control, or nowhere');
+    }
 });

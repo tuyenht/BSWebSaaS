@@ -10,10 +10,6 @@
 //
 // Nothing is focused when the close is the page being left: wire:navigate (browser Back too) takes a dialog
 // off its page as it swaps the <body>, and what `pick` would find then belongs to the next page.
-//
-// window.bsTakeFocus(el): el.focus() that also works after a press in a frame of the page (the builder's
-// preview). In Firefox the first focus() called while a frame's page holds the focus only takes it away from
-// there: this page is left with the empty frame as its focus, and the next call works.
 
 /** @param {Document} doc */
 export function openerKeeper(doc) {
@@ -67,33 +63,7 @@ export function focusBack(doc) {
     };
 }
 
-/**
- * The frame that has the focus of `doc` with nothing in it that holds it, or null. A page of another site
- * cannot be asked and counts as holding it.
- *
- * @param {Document} doc
- */
-export function emptyFrame(doc) {
-    const at = doc?.activeElement;
-    try {
-        return at?.tagName === 'IFRAME' && at.contentDocument && doc.hasFocus() && !at.contentDocument.hasFocus() ? at : null;
-    } catch {
-        return null;
-    }
-}
-
-/** @param {Document} doc */
-export function focusTaker(doc) {
-    return (el, options) => {
-        el?.focus(options);
-        if (el && emptyFrame(doc) && doc.activeElement !== el) {
-            el.focus(options);
-        }
-    };
-}
-
 if (typeof document !== 'undefined') {
-    window.bsTakeFocus = focusTaker(document);
     window.bsOpener = openerKeeper(document);
     window.bsFocusBack = focusBack(document);
 }
