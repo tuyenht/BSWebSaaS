@@ -3,6 +3,7 @@
 use App\Modules\Cms\Enums\LegalDocumentValidity;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
+use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Models\Media;
@@ -13,7 +14,6 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use Aws\MockHandler;
 use Aws\Result;
-use Carbon\CarbonImmutable;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -28,7 +28,6 @@ use Tests\Fixtures\StorefrontCards;
  */
 
 beforeEach(function (): void {
-    $this->travelTo(CarbonImmutable::parse('2026-12-24 12:00:00', 'Asia/Ho_Chi_Minh'));
     StorefrontCards::reset();
     StorefrontCards::pinMediaConfig();
 });
@@ -85,7 +84,7 @@ function dfpAttach(Entry $entry, string $name = 'noi-quy.pdf', string $mime = 'a
         $hash = hash('sha256', Str::random());
         $media = Media::query()->create([
             'site_id' => $entry->site_id, 'ulid' => (string) Str::ulid(), 'collection' => 'library', 'disk' => 'r2', 'hash' => $hash,
-            'storage_key' => 'library/tep-'.substr($hash, 0, 12).'.'.(Media::MIME_EXT_LABELS[$mime] ?? 'bin'),
+            'storage_key' => 's'.$entry->site_id.'/library/tep-'.substr($hash, 0, 12).'.'.(Media::MIME_EXT_LABELS[$mime] ?? 'bin'),
             'original_filename' => $name, 'mime' => $mime, 'size' => $size, 'width' => $width, 'height' => $height,
         ]);
         Mediable::query()->create([
@@ -176,7 +175,7 @@ it('answers a freshly signed link that no cache keeps and no search engine lists
 
     expect($signed['response-content-type'])->toBe('application/pdf')
         ->and($signed['response-content-disposition'])->toStartWith('inline;')->toContain("filename*=utf-8''Quy%E1%BA%BFt%20%C4%91%E1%BB%8Bnh%20-15-.pdf")
-        ->and((int) $signed['X-Amz-Expires'])->toBeLessThanOrEqual(LegalDocumentFileController::VIEW_SECONDS)
+        ->and((int) $signed['X-Amz-Expires'])->toBeGreaterThan(LegalDocumentFileController::VIEW_SECONDS - 30)->toBeLessThanOrEqual(LegalDocumentFileController::VIEW_SECONDS)
         ->and((string) $answer->headers->get('Cache-Control'))->toContain('no-store')->toContain('private')
         ->and($answer->headers->get('X-Robots-Tag'))->toBe('noindex')
         ->and($answer->headers->getCookies())->toBe([]);
@@ -240,7 +239,7 @@ it('answers like any address with no page once the document or the file cannot b
     'no document any more' => [fn (Entry $entry) => LegalDocumentDetail::query()->whereKey($entry->id)->delete()],
     'the file in the Trash' => [fn (Entry $entry, Media $file) => $file->delete()],
     'the file taken off' => [fn (Entry $entry, Media $file) => Mediable::query()->where('media_id', $file->id)->delete()],
-    'the file used elsewhere in the post' => [fn (Entry $entry, Media $file) => Mediable::query()->where('media_id', $file->id)->update(['collection' => 'cover'])],
+    'the file used elsewhere in the post' => [fn (Entry $entry, Media $file) => Mediable::query()->where('media_id', $file->id)->update(['collection' => EntryCoverUsage::COLLECTION])],
     'the section off' => [fn (Entry $entry) => dfpSwitch($entry->site_id, false)],
 ]);
 

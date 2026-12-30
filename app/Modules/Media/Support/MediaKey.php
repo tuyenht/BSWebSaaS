@@ -99,7 +99,8 @@ final class MediaKey
     /**
      * Object headers for a stored master, written by the server from the sniffed MIME. A presigned
      * upload lets the client choose the temporary object's Content-Type, so a copy must REPLACE the
-     * metadata, never carry it over; a PDF is always a download, never rendered inline.
+     * metadata, never carry it over; a PDF is stored as a download, and opens in a browser only through a
+     * signed link that asks for it (LegalDocumentFileController).
      *
      * @return array<string, string>
      */
