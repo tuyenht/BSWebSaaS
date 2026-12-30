@@ -225,16 +225,16 @@ it('never changes the stored text, byte for byte, nor the product', function ():
         return [$product, (array) DB::table('products')->where('id', $product->id)->first()];
     });
 
-    expect(pduRows())->toBe([[$product->id, $a->id]])
-        ->and(DB::connection('pgsql_admin')->table('product_translations')->where('product_id', $product->id)->value('description'))->toBe($html);
+    expect(pduRows())->toBe([[$product->id, $a->id]]);
 
+    // a text from before the models cleaned it, as an old row may still hold it
     DB::connection('pgsql_admin')->table('product_translations')->where('product_id', $product->id)
-        ->update(['updated_at' => '2026-01-01 00:00:00+00', 'content_changed_at' => '2026-01-01 00:00:00+00']);
+        ->update(['description' => $html, 'updated_at' => '2026-01-01 00:00:00+00', 'content_changed_at' => '2026-01-01 00:00:00+00']);
     $text = (array) DB::connection('pgsql_admin')->table('product_translations')->where('product_id', $product->id)->first();
     DB::connection('pgsql_admin')->table('mediables')->delete();
     [$exit] = pduRun(['--apply' => true]);
 
-    expect($exit)->toBe(0)->and(pduRows())->toBe([[$product->id, $a->id]])
+    expect($exit)->toBe(0)->and(pduRows())->toBe([[$product->id, $a->id]])->and($text['description'])->toBe($html)
         ->and((array) DB::connection('pgsql_admin')->table('product_translations')->where('product_id', $product->id)->first())->toEqual($text)
         ->and((array) DB::connection('pgsql_admin')->table('products')->where('id', $product->id)->first())->toEqual($before);
 });
