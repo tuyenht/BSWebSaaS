@@ -385,7 +385,7 @@
             @endif
         </div>
     @endif
-    @if ($manages)
+    @if ($manages && $tab === Access::PROVIDERS && ! $failed && ! $empty)
         @include('admin::livewire.platform.ai.partials.provider-dialog')
     @endif
 </div>

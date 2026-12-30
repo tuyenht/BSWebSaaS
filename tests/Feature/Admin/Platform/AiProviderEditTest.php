@@ -98,8 +98,8 @@ it('lets only the administrators change a provider, whatever is asked', function
 ])->with(['billing', 'support']);
 
 it('offers the buttons to the administrators, on the providers it can change', function (): void {
-    apeScreen($this->admin)->assertSeeHtml("editProvider('{$this->claude->ulid}')")->assertSeeHtml("pauseProvider('{$this->claude->ulid}')")
-        ->assertDontSeeHtml("editProvider('".AiProvider::query()->where('driver', 'bedrock')->value('ulid')."')");
+    apeScreen($this->admin)->assertSeeHtml(e("editProvider('{$this->claude->ulid}')"))->assertSeeHtml(e("pauseProvider('{$this->claude->ulid}')"))
+        ->assertDontSeeHtml(e("Provider('".AiProvider::query()->where('driver', 'bedrock')->value('ulid')."')"));
     apeScreen($this->admin)->call('editProvider', AiProvider::query()->where('driver', 'bedrock')->value('ulid'))->assertNotFound();
 });
 
@@ -311,6 +311,18 @@ it('says a key does not work without the vendor\'s words', function (Closure $an
     'refused' => [fn () => Http::response(['error' => 'vendor-words'], 401)],
     'a redirect, not followed' => [fn () => Http::response('', 302, ['Location' => 'https://example.com/'])],
 ]);
+
+it('follows no redirect and waits no longer than ten seconds', function (): void {
+    $sent = [];
+    Http::fake(function (Request $request, array $options) use (&$sent) {
+        $sent = $options;
+
+        return Http::response(['data' => []]);
+    });
+    apeKey($this->claude, APE_FIRST);
+    apeScreen($this->admin)->call('testProvider', $this->claude->ulid)->assertSet('toastTone', 'success');
+    expect($sent['allow_redirects'])->toBeFalse()->and($sent['timeout'])->toBeLessThanOrEqual(10);
+});
 
 it('says a vendor that cannot be reached does not answer', function (): void {
     Http::fake(['*' => fn () => throw new ConnectionException('vendor-words')]);
