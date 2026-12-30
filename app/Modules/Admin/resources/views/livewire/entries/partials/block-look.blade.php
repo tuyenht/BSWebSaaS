@@ -29,7 +29,13 @@
     $kindRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::choices($block['type'], $ownSchema, $props) : [];
     // the list's settings follow the tabs only where the page draws them (two sub-categories with posts)
     $tabsDrawn = $inPanel && $block['type'] === 'entry_grid' && app(\App\Modules\Admin\Support\Builder\ListCount::class)->drawsTabs($props, $fgLocale);
-    $headAlign = ($props['heading_align'] ?? (\App\Modules\Admin\Support\Builder\LookRows::headingLeft($block['type'], $props, $tabsDrawn) ? 'left' : null)) === 'left' ? 'left' : 'center';
+    // a plain list draws a heading of its own until an alignment or a decoration is chosen: neither alignment is marked
+    $headAlign = match (true) {
+        in_array($props['heading_align'] ?? null, ['left', 'center'], true) => $props['heading_align'],
+        ! \App\Modules\Admin\Support\Builder\LookRows::headingLeft($block['type'], $props, $tabsDrawn) => 'center',
+        $headDecor === 'inherit' => null,
+        default => 'left',
+    };
     // a choice that would change nothing on this block is not offered
     $offered = static fn (string $prop, string $value = ''): bool => ! \App\Modules\Admin\Support\Builder\LookRows::idle($block['type'], $prop, $value, $props);
     // what the list is now is asked only in the panel; the count is read only when a row needs it

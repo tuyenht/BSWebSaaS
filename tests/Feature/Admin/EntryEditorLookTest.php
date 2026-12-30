@@ -120,7 +120,7 @@ it('does not count a block under its own photo as a dark band beside another', f
     });
 });
 
-it('offers the widths only where they change something, and marks where a plain list draws its heading', function (): void {
+it('offers the widths only where they change something, and marks an alignment only once the page follows it', function (): void {
     lookEditor([
         ['type' => 'cta', 'props' => ['heading' => 'Một']],
         ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Hai']]]],
@@ -131,6 +131,10 @@ it('offers the widths only where they change something, and marks where a plain 
             ->assertSeeHtml("setLook(1, 'width', 'narrow')")
             ->assertDontSeeHtml("setLook(1, 'width', 'full')")
             ->assertSeeHtml("setLook(2, 'width', 'full')")
+            // its own heading: neither alignment is marked until one of the two is chosen
+            ->assertSeeHtml("setLook(2, 'heading_align', 'left')\" aria-pressed=\"false\"")
+            ->assertSeeHtml("setLook(2, 'heading_align', 'center')\" aria-pressed=\"false\"")
+            ->call('setLook', 2, 'heading_decor', 'none')
             ->assertSeeHtml("setLook(2, 'heading_align', 'left')\" aria-pressed=\"true\"")
             // a width kept from before can still be taken back
             ->set('blocks.0.props.width', 'full')
