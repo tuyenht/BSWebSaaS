@@ -129,6 +129,7 @@ final class AdminErrorPages
                 $e instanceof SiteNotActive && ! $livewire && PausedRefusal::of($request) !== null => $this->sitePaused(PausedRefusal::of($request)),
                 $e instanceof SiteNotActive => $this->siteClosed($e->siteStatus),
                 $e instanceof AdminAddressNotAllowed => $this->addressNotAllowed(),
+                $e instanceof MemberAuthenticatorNeeded => $this->authenticatorNeeded(),
                 $e instanceof ModuleNotEnabled => $this->locked($e->module),
                 $status === 419 => $this->expired($request),
                 $status === 429 => $this->rate($e),
@@ -569,6 +570,24 @@ final class AdminErrorPages
         }
 
         return false;
+    }
+
+    /**
+     * The website asks its members for the authenticator app and this one has none yet: no role is missing,
+     * so nobody is asked for one; the button leads to where the app is turned on.
+     *
+     * @return array<string, mixed>
+     */
+    private function authenticatorNeeded(): array
+    {
+        $user = Auth::user();
+        $noPassword = $user instanceof User && $user->getAuthPassword() === '';
+
+        return self::page('authenticator', __('admin.account.tfa_site_need_title'),
+            __($noPassword ? 'errors.authenticator.line_no_password' : 'errors.authenticator.line'), [
+                'icon' => 'ri-shield-keyhole', 'inShell' => true,
+                'primary' => self::action(__('admin.adv.app.open'), 'ri-arrow-right', RequireWebsiteAuthenticator::accountUrl()),
+            ]);
     }
 
     /** @return array<string, mixed> */
