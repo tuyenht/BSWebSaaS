@@ -13,7 +13,7 @@
 #   - 2204_01_01_000100: one partial unique index, built while the table is in use, and the two CHECKs validated. No column
 #     changes, so PgBouncer is left alone. Run again after a stop, it drops its own half-built index first.
 #   - 2204_01_01_000200: the function ai_usage_settle_platform, the one way to write such a call. No column changes either.
-#   PgBouncer starts again once more in step 7. The first and the third file wait for seconds 8 to 40 of a minute like every file.
+#   PgBouncer starts again once more in step 7. The first file waits for the seconds 8 to 40 of a minute.
 #   No settings name is added or read anew, no package changes, no scheduled command is added or taken away.
 #
 # While the files change in step 5 and until the reload in step 7, 22 to 52 seconds, old and new code work side by side: a worker
@@ -113,12 +113,18 @@ PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem
 # Classes that need a human look and are in this range (the engine stops if this differs from what it finds)
 DECLARED=(migration)
 MIGRATIONS=(2204_01_01_000000_let_the_ai_ledger_hold_a_platform_call 2204_01_01_000100_keep_one_platform_month_in_the_ai_ledger 2204_01_01_000200_settle_a_platform_call_in_the_ai_ledger)
-MIG_OK[2204_01_01_000000_let_the_ai_ledger_hold_a_platform_call]="ba cột của sổ AI được phép trống, kèm hai điều kiện (kiểm ở tệp sau) và một quyền ghi chỉ cho ai_owner; không sửa hay xoá dòng nào"
-MIG_OK[2204_01_01_000100_keep_one_platform_month_in_the_ai_ledger]="một chỉ mục duy nhất, tạo trong lúc bảng vẫn dùng được, rồi kiểm hai điều kiện trên các dòng đã có; không sửa hay xoá dòng nào"
-MIG_OK[2204_01_01_000200_settle_a_platform_call_in_the_ai_ledger]="một hàm mới của sổ AI, chạy bằng quyền của ai_owner và chỉ app_user được gọi; lệnh INSERT nằm trong hàm, tệp không ghi dòng nào"
-MIG_NOTX_OK[2204_01_01_000100_keep_one_platform_month_in_the_ai_ledger]="tệp không đổi cột nào: chỉ CREATE INDEX CONCURRENTLY rồi VALIDATE, không chặn đọc hay ghi; các cột đã đổi ở tệp trước, PgBouncer khởi động lại xong mới tới tệp này"
-PGB_SKIP[2204_01_01_000100_keep_one_platform_month_in_the_ai_ledger]="chỉ mục và hai điều kiện, không đổi cột"
-PGB_SKIP[2204_01_01_000200_settle_a_platform_call_in_the_ai_ledger]="chỉ thêm một hàm, không đổi bảng"
+declare -gA MIG_OK=(
+    [2204_01_01_000000_let_the_ai_ledger_hold_a_platform_call]="ba cột của sổ AI được phép trống, kèm hai điều kiện (kiểm ở tệp sau) và một quyền ghi chỉ cho ai_owner; không sửa hay xoá dòng nào"
+    [2204_01_01_000100_keep_one_platform_month_in_the_ai_ledger]="một chỉ mục duy nhất, tạo trong lúc bảng vẫn dùng được, rồi kiểm hai điều kiện trên các dòng đã có; không sửa hay xoá dòng nào"
+    [2204_01_01_000200_settle_a_platform_call_in_the_ai_ledger]="một hàm mới của sổ AI, chạy bằng quyền của ai_owner và chỉ app_user được gọi; lệnh INSERT nằm trong hàm, tệp không ghi dòng nào"
+)
+declare -gA MIG_NOTX_OK=(
+    [2204_01_01_000100_keep_one_platform_month_in_the_ai_ledger]="tệp không đổi cột nào: chỉ CREATE INDEX CONCURRENTLY rồi VALIDATE, không chặn đọc hay ghi; các cột đã đổi ở tệp trước, PgBouncer khởi động lại xong mới tới tệp này"
+)
+declare -gA PGB_SKIP=(
+    [2204_01_01_000100_keep_one_platform_month_in_the_ai_ledger]="chỉ mục và hai điều kiện, không đổi cột"
+    [2204_01_01_000200_settle_a_platform_call_in_the_ai_ledger]="chỉ thêm một hàm, không đổi bảng"
+)
 SCHEDULE_ADDED=()
 SCHEDULE_REMOVED=()
 ENV_DEFAULT_OK=()
