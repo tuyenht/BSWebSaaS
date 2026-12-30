@@ -194,7 +194,7 @@ final readonly class TrackSignedInDevice
     }
 
     /** When this session signed in (SignedInDevices::SIGNED_IN_AT); null when it does not say. */
-    private static function signedInAt(Session $session): ?int
+    public static function signedInAt(Session $session): ?int
     {
         $value = $session->get(SignedInDevices::SIGNED_IN_AT);
 

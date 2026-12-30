@@ -1269,7 +1269,9 @@ body.sorting .pb-rows__end {
     text-align: center;
 }
 
+/* a press through it still counts for the page under it (admin-builder.js, pressLater) */
 .pb-veil {
+    pointer-events: none;
     background: rgb(255 255 255 / 0.72);
     font-size: var(--text-small);
     font-weight: 600;

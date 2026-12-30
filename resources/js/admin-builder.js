@@ -22,7 +22,7 @@
 // the column never scrolls sideways.
 
 import { mainParts } from './admin-builder-main.js';
-import { frame, panelParts } from './admin-builder-panel.js';
+import { frame, panelParts, take, wentOn } from './admin-builder-panel.js';
 import { addParts, addShape } from './admin-builder-add.js';
 import { typeParts, typeShape } from './admin-builder-type.js';
 import { guardLeave } from './admin-leave.js';
@@ -33,7 +33,12 @@ export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
 const SLOW = 300;
-const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype', 'add', 'pressed'];
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype', 'add', 'pressed', 'down'];
+// a press lasts no longer: the next page waits that long after the pointer went down on the one shown
+const PRESS = 700;
+// How long a page that took the place of another one is «just shown» (ms). It may be shorter, or have something else
+// where the pointer is: a press that soon was aimed at what stood there before, and nobody has seen the new one yet
+export const SETTLE = 300;
 const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
@@ -80,9 +85,10 @@ const pixels = (v, n) => Array.isArray(v) && v.length === n && v.every((x) => wh
 
 /**
  * The data of a message the editor may act on, or null. `frames.shown` / `frames.loading` are
- * { win, nonce } of the frame on screen and the one loading; `count` is the number of blocks.
+ * { win, nonce, ids } of the frame on screen and the one loading; `count` is the number of blocks. A page names
+ * places among the blocks it was drawn from (`ids`), which may be more than there are by now.
  */
-export function trusted(event, { origin, frames, count }) {
+export function trusted(event, { origin, frames, count: known }) {
     if (!event || event.origin !== origin) {
         return null;
     }
@@ -92,16 +98,19 @@ export function trusted(event, { origin, frames, count }) {
     }
     const from = (f) => !!f && !!f.win && event.source === f.win && d.nonce === f.nonce;
     // a load's answer comes from the frame loading; what a shown page reports comes from the shown frame
-    if (d.type === 'ready' || d.type === 'error' ? !from(frames.loading) : !from(frames.shown)) {
+    const page = d.type === 'ready' || d.type === 'error' ? frames.loading : frames.shown;
+    if (!from(page)) {
         return null;
     }
+    const count = Math.max(known, page.ids?.length ?? 0);
     switch (d.type) {
         case 'ready':
             return whole(d.n, 0, count) && whole(d.height, 0, MAX_PX) ? d : null;
         case 'error':
             return CODES.includes(d.code) && (d.code === 429 ? whole(d.retry, 1, 300) : d.retry === 0) ? d : null;
         case 'scroll':
-            return whole(d.i, 0, count) && whole(d.off, 0, MAX_PX) ? d : null;
+            // (above the first block: short of it)
+            return whole(d.i, 0, count) && whole(d.off, d.i === 0 ? -MAX_PX : 0, MAX_PX) ? d : null;
         case 'select':
             if (!whole(d.i, 0, count - 1)) {
                 return null;
@@ -121,6 +130,7 @@ export function trusted(event, { origin, frames, count }) {
             return typeShape(d, count) ? d : null;
         case 'notype':
         case 'pressed':
+        case 'down':
             return d;
         case 'add':
             return addShape(d, count) ? d : null;
@@ -151,6 +161,48 @@ export function trusted(event, { origin, frames, count }) {
 // page counts only from a frame at the current `rev`.
 export function current(frame, rev) {
     return !!frame && frame.rev === rev;
+}
+
+/** The ids of a list of blocks (BlockIds' shape), by place: null for one that has none, or whose id another has too. */
+export function idsOf(blocks) {
+    const ids = blocks.map((b) => (typeof b?.id === 'string' && /^[a-z0-9][a-z0-9_-]{5,39}$/.test(b.id) ? b.id : null));
+
+    return ids.map((id) => (id !== null && ids.indexOf(id) === ids.lastIndexOf(id) ? id : null));
+}
+
+/**
+ * Where what stood at `path` of a block's values `was` is in the values `now`: `items.2.title`, `slides.2`. An item
+ * of a list has no id, so in a list that changed it is the one that says everything it said, if a single one did and
+ * a single one does; or the one in its place, if it alone changed. null: not certain. A field of the block itself is
+ * the same field, whatever it says.
+ */
+export function pathNow(was, now, path) {
+    const [list, n, ...rest] = path.split('.');
+    const [had, has] = [was?.[list], now?.[list]];
+    if (n === undefined || (had && JSON.stringify(had) === JSON.stringify(has))) {
+        return path;
+    }
+    if (!Array.isArray(had) || !Array.isArray(has) || had[n] === undefined) {
+        return null;
+    }
+    const [old, all] = [had, has].map((items) => items.map((x) => JSON.stringify(x)));
+    const same = (items) => items.flatMap((x, k) => (x === old[n] ? [k] : []));
+    if (old.length === all.length && old.every((x, k) => k === Number(n) || x === all[k])) {
+        return path;
+    }
+
+    return same(old).length === 1 && same(all).length === 1 ? [list, same(all)[0], ...rest].join('.') : null;
+}
+
+// the values of block i as the page of this frame was drawn with (printNow: its blocks are the last line)
+const drawnWith = ({ print }, i) => (print === null ? null : JSON.parse(print.slice(print.lastIndexOf('\n') + 1))[i]?.props);
+
+// A dialog gives the focus back to the frame it was opened from, which may have been put away meanwhile
+// (hidden, it takes none): the one on screen has it then
+export function focusShown(frames, shown) {
+    frames.forEach((f) => {
+        f.focus = (options) => Object.getPrototypeOf(f).focus.call(shown() ?? f, options);
+    });
 }
 
 // An update that left the blocks as they were: the frame on screen and the one on its way, each drawn
@@ -685,6 +737,11 @@ export function builder(cfg) {
         // show the blocks at other places, so what is clicked on it is not acted on until it is current
         rev: 0,
         shown: null,
+        // when that page took the place of another one (performance.now()), and whether the pointer went down on the
+        // toolbar just after (barHear)
+        shownAt: null,
+        barSoon: false,
+        barMove: null, // «Lên» or «Xuống» when the press before was on it
         loading: null,
         lastPrint: null,
         scroll: null,
@@ -740,6 +797,8 @@ export function builder(cfg) {
             this._open = (e) => this.start(e.detail && e.detail.opener, true, e.detail || {});
             this._placed = (e) => this.placed(e);
             window.addEventListener('message', this._msg);
+            // (asked by the page itself as the pointer goes down on it: sf-builder-bridge.js)
+            window.pbJustShown = (e) => this.justShown(e);
             this._item = (e) => this.panelItem(e);
             window.addEventListener('focusin', this._item);
             this._looks = (e) => this.lookHear(e);
@@ -759,6 +818,8 @@ export function builder(cfg) {
                 this._clip = new window.BroadcastChannel(CLIP);
                 this._clip.onmessage = () => this.clipMoved();
             }
+            focusShown([this.$refs.frame_a, this.$refs.frame_b].filter(Boolean), () => this.$refs['frame_' + this.shown]);
+            this.$watch('busy', () => this.pressLater());
             this.$watch('drawer', () => this.lookOff());
             this.$watch('sel', (i) => {
                 this.lookOff();
@@ -821,7 +882,7 @@ export function builder(cfg) {
                 return;
             }
             this.sel = Math.min(at, Math.max(0, this.count - 1));
-            this.refocus = { i: this.sel, ins: false };
+            this.leaveFor(this.sel);
         },
 
         destroy() {
@@ -956,10 +1017,16 @@ export function builder(cfg) {
             }
         },
 
-        // a message to the page on screen, which drops anything without its nonce
+        // a message to the page on screen, which drops anything without its nonce. One drawn before the blocks
+        // changed is told of a block where it shows it, of none when it does not
         tell(type, data = {}) {
             const f = this.shown ? this.frames[this.shown] : null;
             if (f && f.win && this.view === 'frame') {
+                if (Number.isInteger(data.i) && data.ins !== true && type !== 'scroll' && f.ids && !this.typeCurrent(f, this.rev)) {
+                    const id = idsOf(this.blocksNow())[data.i] ?? null;
+                    const i = id === null ? -1 : f.ids.indexOf(id);
+                    data = { ...data, i: i < 0 && type === 'select' ? null : i };
+                }
                 f.win.postMessage({ ...data, type, nonce: f.nonce }, window.location.origin);
             }
         },
@@ -969,8 +1036,12 @@ export function builder(cfg) {
             const root = window.getComputedStyle(document.documentElement);
             const boost = root.getPropertyValue('--user-text-boost').trim();
             const px = Number.parseFloat(boost) * (boost.endsWith('rem') ? Number.parseFloat(root.fontSize) : 1);
+            // a page the blocks have changed again since: the names of the blocks it shows, none for one that is gone
+            const f = this.frames[this.shown];
+            const now = f?.ids && !this.typeCurrent(f, this.rev) ? idsOf(this.blocksNow()) : null;
+            const names = now ? f.ids.map((id) => (id === null ? null : this.names[now.indexOf(id)] ?? null)) : this.names;
             this.tell('init', {
-                names: this.names.slice(0, MAX_BLOCKS),
+                names: names.slice(0, MAX_BLOCKS),
                 say: {
                     pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), pill: this.say('ins_pill'), end: this.say('end'),
                     slPrev: this.say('sl_prev'), slNext: this.say('sl_next'), slGo: this.say('sl_go'), slOf: this.say('sl_of'), slGroup: this.say('sl_group'), slTip: this.say('sl_tip'),
@@ -1300,7 +1371,10 @@ export function builder(cfg) {
         // shows them where they are
         keepRev() {
             const print = this.printNow();
-            stamp(this.frames, [this.shown, this.loading], print, this.rev);
+            // (while an update is on its way the blocks may still move)
+            if (this.pending === 0) {
+                stamp(this.frames, [this.shown, this.loading], print, this.rev);
+            }
             // a page drawn while this update was on its way has its `rev` but not its blocks
             if (this.frames[this.shown]?.print === print) {
                 this.lookBack();
@@ -1309,19 +1383,73 @@ export function builder(cfg) {
         },
 
         // A press on the page while an update is on its way (the draft saves itself soon after a change) is acted
-        // on once the page is known to show the blocks as they are. The newest one counts, and none does after
-        // the page was drawn anew, or once the member went on elsewhere: another block chosen, the focus moved,
-        // a step of the editor under way (it may move the blocks).
+        // on once it has landed. The newest one counts, and none does once the member went on elsewhere: another
+        // block chosen, the focus moved, a step of the editor started since (it may move the blocks; one under way
+        // as the page was pressed ends first, with a choice of its own).
+        // A page still on screen as it was pressed, which shows the blocks as they are, is answered as pressed. Any
+        // other time (its next version waits for its turn, or came meanwhile) the press counts for the very block it
+        // was made on, by its id, wherever that is now; a slide or words of an item, by all that item said (pathNow),
+        // and the words only where they still stand. Not certain, or gone: nothing happens.
+        // Words are typed in on a page that shows the blocks as they are: the next one makes the press again (`again`)
         pressLater() {
             const was = this.later;
-            if (!was || this.pending + this.stamping > 0) {
+            if (!was || this.pending + this.stamping > 0 || (this.busy && was.busy)) {
+                return;
+            }
+            const frame = this.frames[this.shown];
+            const at = globalThis.document?.activeElement;
+            if (!this.open || this.busy || (this.sel !== was.sel && !was.busy) || (at !== was.at && !(this.nobodys(at) && this.nobodys(was.at)))) {
+                this.later = null;
+
+                return;
+            }
+            const right = this.typeCurrent(frame, this.rev);
+            if (right && frame === was.frame) {
+                this.later = null;
+                this.pressed(was.d);
+
+                return;
+            }
+            const { d, id } = was;
+            const blocks = this.blocksNow();
+            const i = was.end ? blocks.length : id === null ? -1 : idsOf(blocks).indexOf(id);
+            const words = d.type === 'text' && i >= 0 && i === this.sel;
+            if (words && !right) {
                 return;
             }
             this.later = null;
-            const frame = this.frames[this.shown];
-            if (this.open && !this.busy && frame === was.frame && this.typeCurrent(frame, this.rev) && this.sel === was.sel && globalThis.document?.activeElement === was.at) {
-                this.pressed(was.d);
+            // not on a block that is gone, nor taking back a choice the step under way made of the same block
+            if (i < 0 || (d.type === 'select' && d.kb !== true && i === this.sel && was.on !== id)) {
+                return;
             }
+            const path = words || d.type === 'slide' ? pathNow(drawnWith(was.frame, d.i), blocks[i].props, words ? d.path : `slides.${d.n}`) : '';
+            if (path === null || (words && !this.typeStands(i, path, d.text))) {
+                return;
+            }
+            if (words) {
+                this.tell('again', { i, path, text: d.text });
+
+                return;
+            }
+            this.count = this.liveCount();
+            this.readNames();
+            this.pressed(d.type === 'insert' ? { ...d, at: i } : d.type === 'slide' ? { ...d, i, n: Number(path.split('.')[1]) } : d.type === 'text' ? { type: 'select', i, kb: false, hint: d.hint } : { ...d, i });
+        },
+
+        // where the page is scrolled to, on a page drawn from the blocks `ids`: at the same block, or at the top of
+        // the one that took the place of a block that is gone; above the first block it is the page's own head
+        scrollAt(ids) {
+            const { i, off, id } = this.scroll;
+            const k = off < 0 || (id ?? null) === null ? i : ids.indexOf(id);
+
+            return k < 0 ? { i: Math.min(i, ids.length - 1), off: 0 } : { i: k, off };
+        },
+
+        // the button of block i on the page has the focus once the next page is drawn (`path`: the one put there for
+        // that field); block i goes by its id, as another change may move it before
+        leaveFor(i, path = null) {
+            const id = idsOf(this.blocksNow())[i] ?? null;
+            this.refocus = { i, ins: false, ...(id === null ? {} : { id }), ...(path ? { path } : {}) };
         },
 
         // the right panel's forms could not be drawn (formsKeeper): why, in the words the frame's refusals use
@@ -1405,7 +1533,8 @@ export function builder(cfg) {
             this.view = 'frame';
             const slot = this.shown === 'a' ? 'b' : 'a';
             const nonce = makeNonce();
-            this.frames[slot] = { win: freshFrame(this.$refs['frame_' + slot]), nonce, rev: this.rev, print };
+            const ids = idsOf(blocks);
+            this.frames[slot] = { win: freshFrame(this.$refs['frame_' + slot]), nonce, rev: this.rev, print, ids, at: this.scroll };
             this.loading = slot;
             const form = this.$refs.form;
             form.elements.locale.value = this.$wire.locale;
@@ -1414,7 +1543,8 @@ export function builder(cfg) {
             form.elements.nonce.value = nonce;
             form.target = 'pb-frame-' + slot;
             // where the page was: the frame's script scrolls back there before it says ready
-            form.action = this.preview + (this.scroll ? `#pb=${this.scroll.i}.${this.scroll.off}` : '');
+            const to = this.scroll ? this.scrollAt(ids) : null;
+            form.action = this.preview + (to ? `#pb=${to.i}.${to.off}` : '');
             form.submit();
             clearTimeout(this._timer);
             clearTimeout(this._slow);
@@ -1428,6 +1558,10 @@ export function builder(cfg) {
 
         failed(code, retry) {
             this.refocus = null;
+            // words pressed wait for a page that shows the blocks as they are: none comes by itself now
+            if (this.later?.d.type === 'text') {
+                this.later = null;
+            }
             this.startOff();
             clearTimeout(this._timer);
             clearTimeout(this._slow);
@@ -1477,6 +1611,7 @@ export function builder(cfg) {
                 const was = this.shown ? this.$refs['frame_' + this.shown] : null;
                 const inPage = !!was && document.activeElement === was;
                 this.shown = this.loading;
+                this.shownAt = was && performance.now();
                 this.loading = null;
                 // a page drawn anew shows the blocks as they are; a press still on its way is not among them
                 if (!this.looking?.held || this.pending === 0) {
@@ -1490,13 +1625,19 @@ export function builder(cfg) {
                     this.showNext = false;
                 }
                 this.hello(show);
+                // scrolled since this page was asked for: it opens where the one before it is now
+                if (!show && this.scroll && this.scroll !== this.frames[this.shown].at) {
+                    this.tell('scroll', this.scrollAt(this.frames[this.shown].ids));
+                }
                 if (this.looking) {
                     this.tell('look', { i: this.looking.i, set: this.looking.set });
                 }
                 this.lookBack();
                 // a focus set when a block went in or was removed goes on only if nothing took it since
                 // (nor on an item of a block that is not the chosen one any more)
-                const kept = this.refocus !== null && (!this.refocus.path || this.refocus.i === this.sel) && this.focusFree() ? this.refocus : null;
+                const { id = null, ...left } = this.refocus ?? {};
+                const i = id === null ? left.i : idsOf(this.blocksNow()).indexOf(id);
+                const kept = i >= 0 && (!left.path || i === this.sel) && this.focusFree() ? { ...left, i } : null;
                 this.refocus = null;
                 const back = kept ?? (inPage && this.sel !== null ? { i: this.sel, ins: false } : null);
                 // «Liên kết tới…» or «Biểu tượng» on its way takes the focus where it leads: the page, which hears this
@@ -1513,11 +1654,17 @@ export function builder(cfg) {
                         }
                     });
                 }
+                // a press that waited goes on here, if nothing more is on its way
+                if (this.later && !link) {
+                    this.$nextTick(() => this.pressLater());
+                } else {
+                    this.later = null;
+                }
                 this.addStart();
             } else if (d.type === 'error') {
                 this.failed(d.code, d.retry);
             } else if (d.type === 'scroll') {
-                this.scroll = { i: d.i, off: d.off };
+                this.scroll = { i: d.i, off: d.off, id: this.frames[this.shown].ids?.[d.i] ?? null };
             } else if (d.type === 'rects') {
                 this.box = d.rects[0] ?? null;
                 this.pill = d.pill ?? null;
@@ -1533,6 +1680,9 @@ export function builder(cfg) {
                 this.addPress(d);
             } else if (d.type === 'pressed') {
                 this.barOff?.more();
+            } else if (d.type === 'down') {
+                // a page that took its place before the pointer is up would get half the press, and none a click
+                this.barUntil = Math.max(this.barUntil, Date.now() + PRESS);
             } else if (d.type === 'notype') {
                 this.typeOff();
             } else if (d.type === 'key' && d.key === 'Escape') {
@@ -1550,14 +1700,18 @@ export function builder(cfg) {
                 const frame = this.frames[this.shown];
                 if (d.type === 'text' ? this.typeHears() : this.typeCurrent(frame, this.rev)) {
                     this.pressed(d);
-                } else if (this.pending + this.stamping > 0) {
-                    this.later = { d, frame, sel: this.sel, at: globalThis.document?.activeElement };
+                } else {
+                    const old = frame.ids ?? [];
+                    const end = d.type === 'insert' && old.length > 0 && d.at === old.length;
+                    this.later = { d, frame, end, id: old[d.at ?? d.i] ?? null, sel: this.sel, on: idsOf(this.blocksNow())[this.sel] ?? null, busy: this.busy, at: globalThis.document?.activeElement };
+                    this.pressLater();
                 }
             }
         },
 
         // a press on the page that counts: words, a slide's arrows or dots, a block, «Chèn khối»
         pressed(d) {
+            this.refocus = null; // the focus goes on at what was pressed, not where the step before left it
             if (d.type === 'text') {
                 this.typeAsk(d);
             } else if (d.type === 'slide') {
@@ -1631,7 +1785,7 @@ export function builder(cfg) {
             this._drawerFrom = from || document.activeElement;
             this.drawer = side;
             this.menu = false;
-            this.$nextTick(() => this.$refs[side === 'left' ? 'leftClose' : 'rightClose']?.focus());
+            this.$nextTick(() => take(this.$refs[side === 'left' ? 'leftClose' : 'rightClose']));
         },
 
         closeDrawer() {
@@ -1643,7 +1797,7 @@ export function builder(cfg) {
             this._drawerFrom = null;
             this.$nextTick(() => {
                 if (shownEl(o)) {
-                    o.focus();
+                    take(o);
                 }
             });
         },
@@ -1674,7 +1828,7 @@ export function builder(cfg) {
             this.code = false;
             this.$nextTick(() => {
                 if (shownEl(this.$refs.more)) {
-                    this.$refs.more.focus();
+                    take(this.$refs.more);
                 }
             });
         },
@@ -1785,6 +1939,7 @@ export function builder(cfg) {
         // a block chosen on the page itself: chosen as in «Bố cục» (pressed again, let go); from the keyboard
         // the focus moves on to its toolbar
         choose(i, kb) {
+            this.later = null;
             this.sub = null;
             this.sel = this.sel === i && !kb ? null : i;
             // chosen from the keyboard: the focus goes to its toolbar once it shows (at full size, once the
@@ -1800,7 +1955,7 @@ export function builder(cfg) {
             const first = this.$refs.bar?.querySelector('button:not([disabled])');
             if (first && first.getClientRects().length > 0) {
                 this.barWant = false;
-                first.focus();
+                take(first);
             } else if (never) {
                 this.barWant = false;
             }
@@ -1817,7 +1972,18 @@ export function builder(cfg) {
         focusFree() {
             const a = document.activeElement;
 
-            return !a || a === document.body || a === this.$refs.frame_a || a === this.$refs.frame_b || !!this.$refs.bar?.contains(a);
+            return this.nobodys(a) || !!this.$refs.bar?.contains(a);
+        },
+
+        // the member put the focus elsewhere than on `was`, which had it as a call went out: it stays there. (From one
+        // page to the next one is no move)
+        leftFor(was) {
+            return wentOn(was) && !(this.nobodys(was) && this.nobodys(document.activeElement));
+        },
+
+        // the focus on nothing, or on the page: one page takes the place of the other in the middle of it
+        nobodys(a) {
+            return !a || a === globalThis.document?.body || a === this.$refs?.frame_a || a === this.$refs?.frame_b;
         },
 
         // the focus went into a panel: the page drawn next does not take it back
@@ -1853,9 +2019,7 @@ export function builder(cfg) {
                 this.sel = at;
             }
             this.$nextTick(() => {
-                const a = document.activeElement;
-                if (a && a !== document.body && a.isConnected !== false && a !== was) {
-                    // the member moved on meanwhile
+                if (this.leftFor(was)) {
                     return;
                 }
                 // a row's buttons show on the chosen row alone: the copy's own, where the press came from one
@@ -1937,6 +2101,28 @@ export function builder(cfg) {
         barShown() {
             return this.sel !== null && !this.typing && this.view === 'frame' && typeof this.names[this.sel] === 'string'
                 && (!this.barIn() || this.box !== null || this.barFocus);
+        },
+
+        // Whether the pointer went down (`e`) while the page on screen was just shown in the place of another one. The
+        // time the browser took to say so is taken off, on the clock of the window it is from
+        justShown(e) {
+            return this.shownAt !== null && performance.now() - this.shownAt - (e.view?.performance.now() - e.timeStamp || 0) < SETTLE;
+        },
+
+        // a pointer's press on the toolbar, heard before its buttons: the toolbar follows its block, so just after the
+        // page changed another button, or it at all, may have come under the pointer. «Lên» or «Xuống» pressed again and
+        // again goes on: it is the button of the press before, and it moves the same block
+        barHear(e) {
+            if (e.type === 'pointerdown') {
+                const move = e.target?.closest('[data-pb-bar-up], [data-pb-bar-down]') ?? null;
+                this.barSoon = this.justShown(e) && (move === null || move !== this.barMove);
+                this.barMove = move;
+                if (this.barSoon) {
+                    setTimeout(() => (this.barSoon = false), 1000); // this press is over by then
+                }
+            } else if (this.barSoon && e.detail > 0) {
+                e.stopPropagation();
+            }
         },
 
         barIn() {
@@ -2165,7 +2351,7 @@ export function builder(cfg) {
             // a row the step took away gives it to the chosen row or the layer
             this.$nextTick(() => {
                 const mine = dir < 0 ? this.$refs.undo : this.$refs.redo;
-                if (from === mine && (dir < 0 ? !this.canUndo() : !this.canRedo())) {
+                if (from === mine && !this.leftFor(from) && (dir < 0 ? !this.canUndo() : !this.canRedo())) {
                     (dir < 0 ? this.$refs.redo : this.$refs.undo)?.focus();
                 }
                 this.focusBack(from);
@@ -2183,12 +2369,17 @@ export function builder(cfg) {
         // «Hoàn tác» of «Đã xóa khối “…”»: only while that delete is still the last step, else it just closes
         async toastUndo() {
             const t = this.toast;
+            const was = document.activeElement;
             this.toast = null;
             if (!t || !this.hist || this.hist.now.v !== t.at) {
                 return;
             }
             if (await this.step(-1)) {
                 this.$nextTick(() => {
+                    // (the step itself may have given it to the layer: focusBack)
+                    if (this.leftFor(was) && document.activeElement !== this.$refs.ov) {
+                        return;
+                    }
                     const row = this.sel !== null ? this.$root.querySelector(`[data-pb-pick="${this.sel}"]`) : null;
                     (shownEl(row) ? row : this.$refs.undo)?.focus();
                 });
@@ -2229,6 +2420,7 @@ export function builder(cfg) {
 
         deselect() {
             const was = this.sel;
+            this.later = null;
             this.sel = null;
             // in the drawer of a narrow screen the block's row is out of sight: the focus stays in the drawer
             this.$nextTick(() => (this.drawer === 'right' ? this.$refs.rightClose : this.$root.querySelector(`[data-pb-pick="${was}"]`))?.focus());
@@ -2241,7 +2433,9 @@ export function builder(cfg) {
             if (this.busy || this.writing) {
                 return;
             }
+            const was = document.activeElement;
             await this.flush();
+            const opener = this.drawer ? this._drawerFrom : null;
             this.writing = true;
             this.pvFrom = from;
             this.pvCtx = Number.isInteger(i);
@@ -2250,7 +2444,8 @@ export function builder(cfg) {
             }
             this.$nextTick(async () => {
                 await this.pvSync();
-                if (Number.isInteger(i)) {
+                // (a drawer that closed gave the focus to what opened it)
+                if (Number.isInteger(i) && !wentOn(was, opener)) {
                     this.pv?.focus(i);
                 }
             });
@@ -2312,6 +2507,7 @@ export function builder(cfg) {
             if (!this.writing) {
                 return;
             }
+            const was = document.activeElement;
             this.pv?.flush();
             await this.flush();
             // opened from the bar, a layout block's card puts the focus on that block, not back on the bar
@@ -2325,6 +2521,9 @@ export function builder(cfg) {
             this.$nextTick(() => {
                 this.fitFrame();
                 this.load();
+                if (this.leftFor(was)) {
+                    return;
+                }
                 if (text) {
                     this.textFocus(sel);
 
@@ -2340,6 +2539,7 @@ export function builder(cfg) {
             if (this.busy) {
                 return;
             }
+            const was = document.activeElement;
             this.busy = true;
             let at = null;
             try {
@@ -2362,7 +2562,9 @@ export function builder(cfg) {
             this.toast = { text: this.say('pv_added'), tone: 'success', seq: ++this.toastSeq };
             this.$nextTick(async () => {
                 await this.pvSync();
-                this.pv?.focus(at);
+                if (!wentOn(was)) {
+                    this.pv?.focus(at);
+                }
             });
         },
 
@@ -2541,6 +2743,9 @@ export function builder(cfg) {
 
                     return;
                 }
+                if (this.leftFor(was)) {
+                    return;
+                }
                 if (fromBar) {
                     // the same button while it still moves the block, else the other one
                     const bar = this.$refs.bar;
@@ -2594,7 +2799,15 @@ export function builder(cfg) {
             } else if (this.sel !== null && this.sel > i) {
                 this.sel--;
             }
+            const left = this.leftFor(was);
+            if (fromBar && !left && !this.writing) {
+                // on the page: the block that took its place has the focus on the next drawn page
+                this.leaveFor(Math.min(i, this.blocksNow().length - 1));
+            }
             this.$nextTick(() => {
+                if (left || this.leftFor(was)) {
+                    return;
+                }
                 const n = this.liveCount();
                 // from a card of «Soạn thảo»: the focus stays in it, on «Quay lại bố cục» (or on the bar's
                 // «Soạn thảo» when it was opened from there)
@@ -2605,10 +2818,9 @@ export function builder(cfg) {
                     return;
                 }
                 if (fromBar) {
-                    // on the page: the block that took its place (the next drawn page), or «Thêm khối vào cuối trang»
-                    this.refocus = n > 0 ? { i: Math.min(i, n - 1), ins: false } : null;
+                    // on the page that is drawn next (leaveFor), or «Thêm khối vào cuối trang»
                     const f = this.shown ? this.$refs['frame_' + this.shown] : null;
-                    (n > 0 && f ? f : this.$refs.tabLib)?.focus();
+                    take(n > 0 && f ? f : this.$refs.tabLib);
 
                     return;
                 }
@@ -2657,7 +2869,7 @@ export function builder(cfg) {
                 this.closeCode();
             } else if (this.menu) {
                 this.menu = false;
-                this.$refs.more?.focus();
+                take(this.$refs.more);
             } else if (this.drawer) {
                 this.closeDrawer();
             } else if (this.writing) {

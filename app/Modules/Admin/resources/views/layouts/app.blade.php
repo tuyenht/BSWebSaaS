@@ -334,8 +334,9 @@
                 @include('admin::partials.topbar-user')
             </div>
         </header>
-        {{-- How the payment of the website's plan stands; an error page keeps only the menu and the top bar. --}}
-        @if (empty($errorFrame))
+        {{-- How the payment of the website's plan stands; an error page keeps only the menu and the top bar,
+             and so does the account page of a member who must turn the authenticator app on first. --}}
+        @if (empty($errorFrame) && ! request()->attributes->has(\App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator::HELD))
             <livewire:admin.payment-band />
         @endif
 

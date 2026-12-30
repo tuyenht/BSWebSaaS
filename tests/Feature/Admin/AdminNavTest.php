@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\NavItem;
 use App\Modules\Cms\Models\Entry;
@@ -188,6 +189,14 @@ it('offers the review inbox only where an approval flow is actually running', fu
         Cache::flush();
 
         expect(collect((new AdminNav)->items($owner))->firstWhere('key', 'review-inbox')->badge)->toBe(1);
+
+        // the account page of a member held until the authenticator app is on: neither entry nor count, and no read
+        Cache::flush();
+        request()->attributes->set(RequireWebsiteAuthenticator::HELD, true);
+        DB::enableQueryLog();
+        expect(collect((new AdminNav)->items($owner))->pluck('key'))->not->toContain('review-inbox')
+            ->and(collect(DB::getQueryLog())->filter(fn (array $query): bool => str_contains($query['query'], 'workflow_state')))->toBeEmpty();
+        DB::disableQueryLog();
     });
 });
 

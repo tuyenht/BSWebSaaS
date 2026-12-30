@@ -30,6 +30,7 @@ use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\AuthenticateUpdateSession;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
@@ -133,6 +134,7 @@ use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Mail\SiteSmtpTransport;
 use App\Modules\Admin\Support\Mail\UnsentTransport;
+use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
 use App\Modules\Admin\Support\NoticeWords;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
@@ -238,6 +240,7 @@ final class AdminServiceProvider extends ServiceProvider
 
         // Per request (Octane-safe): where the website's admin may be opened from, read once.
         $this->app->scoped(AdminAddressLimit::class);
+        $this->app->scoped(MemberAuthenticatorSwitch::class);
         // Mcp asks the same rule for the applications connected to a website, through Shared.
         $this->app->bind(AdminAddressRule::class, RestrictAdminAddress::class);
         $this->app->bind(SupportStaffRule::class, SupportAccess::class);
@@ -328,6 +331,9 @@ final class AdminServiceProvider extends ServiceProvider
         };
         SiteSetting::saved($forgetAddresses);
         SiteSetting::deleted($forgetAddresses);
+        // So is whether its members must have the authenticator app (MemberAuthenticatorSwitch).
+        SiteSetting::saved(MemberAuthenticatorSwitch::written(...));
+        SiteSetting::deleted(MemberAuthenticatorSwitch::written(...));
 
         // The platform's name and support channels are kept in the shared cache as well (PlatformBrand).
         $forgetBrand = function (PlatformSetting $setting): void {
@@ -587,10 +593,11 @@ final class AdminServiceProvider extends ServiceProvider
         // the admin is on the tenant's own domain). Auth stays at the component/page
         // level: the guest login and the authed admin share this single route. AuthenticateUpdateSession (a no-op
         // for a guest) signs out a session whose password changed elsewhere, as on the admin pages.
-        // On the console, staff without an authenticator app may update only their account page.
+        // On the console, staff without an authenticator app may update only their account page;
+        // so may a member without it on a website that asks for it.
         // The address limit and those checks of the sign-in let the account recovery pages through (AccountRecoveryPages).
         Livewire::setUpdateRoute(fn (array $handle) => Route::post('/livewire/update', $handle)
-            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, AuthenticateUpdateSession::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class]));
+            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, AuthenticateUpdateSession::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class, RequireWebsiteAuthenticator::class]));
 
         // A website that stops being open (paused, suspended, archived, being set up) also stops the tabs opened
         // before: for each component of an update Livewire runs these two again, when the route of the page it was
