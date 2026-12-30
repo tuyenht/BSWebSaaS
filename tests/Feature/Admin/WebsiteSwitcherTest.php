@@ -181,7 +181,7 @@ it('adds no statement to a page, and the list the same few whatever the number o
         DB::enableQueryLog();
         switcherPage($this, $user);
         // read with the passkey the account menu asks about, so the switcher adds no statement of its own
-        $passkeys = array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], '"passkeys"'));
+        $passkeys = array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], '"user_passkeys"'));
         expect($about())->toBe(1)->and($passkeys)->toHaveCount(1)
             ->and(array_values($passkeys)[0]['query'])->toContain('"model_has_roles" as "m"');
     }
