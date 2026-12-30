@@ -955,8 +955,11 @@ final class Library extends Component
         $documents = $rows->count() < count($this->targets()) ? $this->documentFilesOfTargets() : 0;
         $kept = $documents === 0 ? '' : MediaDeleteRights::documentsKept($documents, self::num($documents));
         $places = (int) array_sum(array_intersect_key($counts, $rows->keyBy('id')->all()));
-        // the open file went to the Trash: its drawer goes with it, and the chosen files stay chosen
-        if ($this->single) {
+        // the open file went to the Trash: its drawer goes with it, and the chosen files stay chosen. One that
+        // stayed for a published document keeps its drawer
+        if ($this->single && $kept !== '' && $rows->isEmpty()) {
+            $this->single = false;
+        } elseif ($this->single) {
             $this->closeDetail();
         } else {
             $this->picked = [];

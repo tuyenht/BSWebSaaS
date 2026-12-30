@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Contracts\PublishedFiles;
 use App\Modules\Tenancy\Context\BrandMediaIds;
@@ -92,10 +93,10 @@ final readonly class MediaDeleteRights
         return self::replacesUsed() ? trans_choice('media.lib.trash_none_document', $n, ['n' => $shown]) : self::documentsKept($n, $shown);
     }
 
-    /** Whether this person may put another file in the place of one in use. */
+    /** Whether this person may put another file in the place of one in use: never support staff signed in for a member. */
     private static function replacesUsed(): bool
     {
-        return self::any() && Gate::allows('media.upload');
+        return self::any() && Gate::allows('media.upload') && ! app(SupportSession::class)->active();
     }
 
     /**
