@@ -20,10 +20,12 @@ use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Tenancy\Actions\SavePlan;
+use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -295,6 +297,50 @@ it('asks the AI for billing staff only', function (): void {
         Livewire::actingAs($support)->test(Index::class)->call($method)->assertForbidden();
     }
     expect($fake->asked)->toBe([])->and(pnaCalls())->toBe(0);
+});
+
+it('refuses to run inside a website before it asks the AI, so no call is made that cannot be recorded', function (): void {
+    $staff = pnaStaff();
+    $fake = pnaFake(fn (string $text): string => $text);
+    $run = fn (): array => app(PlanTextsAiRun::class)->run($staff, ['p' => ['name' => 'Cơ bản', 'fit' => '', 'benefits' => []]], 'en');
+
+    expect(fn () => app(Tenancy::class)->enter(1, $run))->toThrow(LogicException::class, 'never made inside a website')
+        ->and($fake->asked)->toBe([])
+        ->and(pnaCalls())->toBe(0)
+        ->and(app(AiGateway::class)->pausedFor(AiTask::Translate, AiGateway::PLATFORM))->toBe(0);
+
+    // nothing is left held: the same call outside a website runs at once
+    expect($run()['why'])->toBe('done')->and(pnaCalls())->toBe(1);
+});
+
+it('stops a member who keeps asking the AI for the rest of the hour, and nobody else', function (): void {
+    [$staff, $other] = [pnaStaff(), pnaStaff()];
+    [$one, $two] = [pnaPlan($staff), pnaPlan($staff, 'Nâng cao')];
+    $fake = pnaFake(fn (string $text, string $to): string => "{$to} {$text}");
+    RateLimiter::increment(Index::aiCallsKey($staff), 3600, Index::AI_CALLS_AN_HOUR - 1);
+    $said = __('admin.domains_https_err_ratelimit', ['minutes' => 60]);
+    $this->freezeSecond();
+
+    // the last call of the hour is made; the next language of the same press is not, and the page stops asking
+    $page = Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')->call('translateMissing')
+        ->assertSet('tr.en.'.Index::k($one).'.name', 'en Cơ bản')
+        ->call('translateNext')
+        ->assertSet('toast', $said)->assertSet('toastTone', 'error')->assertSet('aiQueue', [])
+        ->assertSet('tr.en.'.Index::k($one).'.name', 'en Cơ bản')
+        ->assertSet('tr.ja.'.Index::k($one).'.name', '');
+    expect($fake->asked)->toBe(['en']);
+
+    // dropping the answers and asking again is refused too, for one cell as for all
+    $page->call('resetChanges')->call('translateMissing')->assertSet('toast', $said)
+        ->call('pickCell', $two, 'en')->call('translateCell')->assertSet('toast', $said);
+    expect($fake->asked)->toBe(['en'])->and(pnaCalls())->toBe(1);
+
+    Livewire::actingAs($other)->test(Index::class)->call('pickCell', $two, 'en')->call('translateCell')
+        ->assertSet('tr.en.'.Index::k($two).'.name', 'en Nâng cao');
+
+    $this->travel(61)->minutes();
+    $page->call('translateCell')->assertSet('tr.en.'.Index::k($two).'.name', 'en Nâng cao');
+    expect(pnaCalls())->toBe(3);
 });
 
 it('lists the call in the platform\'s AI log with its cost', function (): void {

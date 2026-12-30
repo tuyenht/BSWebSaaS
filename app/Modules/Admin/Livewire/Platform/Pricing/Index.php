@@ -32,6 +32,7 @@ use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Number;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -106,6 +107,15 @@ final class Index extends Component
     public const int ADDON_NAME_MAX = 30;
 
     public const int QTY_MAX = 20;
+
+    /**
+     * The most AI calls one member's «Dịch bằng AI» makes in an hour, so dropping the answers and asking again
+     * cannot go on without end. Translating the whole catalog once stays under it: a Vietnamese source text of
+     * full length (TYPED_MAX characters of benefits, the name, «Phù hợp với») is about 470 words, so a call of
+     * 4,000 words (`bs-ai.translate.max_words`) takes 8 such plans, and even PricingBoard::MAX_ITEMS of them in
+     * 3 languages are 189 calls. A cell at a time, it is 66 plans in 3 languages.
+     */
+    public const int AI_CALLS_AN_HOUR = 200;
 
     /** The longest text the browser may put in a field of the page (a benefits list of 12 lines included). */
     private const int TYPED_MAX = 2000;
@@ -1780,10 +1790,16 @@ final class Index extends Component
         return $cells;
     }
 
+    /** Where a member's AI calls of the hour are counted. */
+    public static function aiCallsKey(User $user): string
+    {
+        return 'plan-names-ai:'.Cast::int($user->getAuthIdentifier());
+    }
+
     /**
      * One AI call for the first language of the queue, its answers put in the cells as «AI dịch · chờ
      * duyệt»: «Lưu» stores them, and they reach customers once approved. A refused or failed call changes no
-     * cell and ends the queue.
+     * cell and ends the queue; so does one past AI_CALLS_AN_HOUR, counted before the AI is asked.
      */
     private function askAi(bool $tell): void
     {
@@ -1793,6 +1809,12 @@ final class Index extends Component
         $queue = array_values(array_filter($this->aiQueue, fn (array $cell): bool => in_array($cell, $open, true)));
         $this->aiQueue = [];
         if ($queue === []) {
+            return;
+        }
+        $limit = self::aiCallsKey($actor);
+        if (RateLimiter::hit($limit, 3600) > self::AI_CALLS_AN_HOUR) {
+            $this->say(Cast::string(__('admin.domains_https_err_ratelimit', ['minutes' => (int) ceil(max(1, RateLimiter::availableIn($limit)) / 60)])), 'error');
+
             return;
         }
         $locale = $queue[0][0];

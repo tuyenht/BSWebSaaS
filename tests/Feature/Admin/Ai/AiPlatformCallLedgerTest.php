@@ -119,10 +119,28 @@ it('keeps the log\'s row-level security forced, and the website policy as it was
     expect($policies->keys()->all())->toBe(['ai_usage_events_log_read', 'ai_usage_events_platform_write', 'ai_usage_events_site_isolation'])
         ->and($policies['ai_usage_events_platform_write']->roles)->toBe('{ai_owner}')
         ->and($policies['ai_usage_events_platform_write']->cmd)->toBe('INSERT')
+        ->and($policies['ai_usage_events_platform_write']->with_check)->toContain('site_id IS NULL', 'tenant_id IS NULL', 'app.current_site_id')
         ->and($policies['ai_usage_events_site_isolation']->with_check)->toBe($policies['ai_usage_events_site_isolation']->qual)
         ->and($policies['ai_usage_events_site_isolation']->qual)->toContain('app.current_site_id')
         ->and((array) $admin->selectOne("select relrowsecurity, relforcerowsecurity from pg_class where oid = 'public.ai_usage_events'::regclass"))
         ->toBe(['relrowsecurity' => true, 'relforcerowsecurity' => true]);
+});
+
+it('takes a platform row from the ledger\'s owner only while no website is set', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $write = function (string $site) use ($admin): void {
+        $admin->transaction(function () use ($admin, $site): void {
+            $ulid = (string) Str::ulid();
+            $admin->statement('set local role ai_owner');
+            $admin->select("select set_config('app.current_site_id', ?, true)", [$site]);
+            $admin->table('ai_usage_events')->insert(['ulid' => $ulid, 'request_ulid' => $ulid, 'attempt' => 1, 'task' => 'translate', 'channel_id' => 0, 'status' => 'ok', 'created_at' => now()]);
+        });
+    };
+
+    expect(fn () => $write('1'))->toThrow(QueryException::class, 'row-level security policy')
+        ->and(apclEvents())->toBe([]);
+    $write('');
+    expect(apclEvents())->toHaveCount(1);
 });
 
 it('is undone only while no platform call is recorded, and can run again', function (): void {

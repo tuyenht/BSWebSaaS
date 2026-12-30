@@ -17,8 +17,10 @@ use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Ai\TranslationRole;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Str;
+use LogicException;
 use Throwable;
 
 /**
@@ -28,7 +30,8 @@ use Throwable;
  *
  *  - The call belongs to no website: it is recorded with its tokens and cost through
  *    AiUsageLedger::settlePlatform(), whatever came of it, and counts against no customer's words. An answer
- *    the ledger could not record is not given.
+ *    the ledger could not record is not given. The ledger refuses a platform call inside a website, so run()
+ *    refuses there before the AI is asked.
  *  - One call per language at a time (the slot's job), and a pause after repeated failures, as for a
  *    website's calls, under the platform's own number (AiGateway::PLATFORM); an operator lifts it with
  *    `ai:unpause --platform`.
@@ -73,9 +76,13 @@ final readonly class PlanTextsAiRun
      * @return array{why: 'done'|'off'|'busy'|'paused'|'failed', texts: array<string, Text>}
      *
      * @throws AuthorizationException without platform.billing.manage
+     * @throws LogicException inside a website's context
      */
     public function run(User $actor, array $sources, string $to): array
     {
+        if (app(CurrentSite::class)->hasId()) {
+            throw new LogicException('An AI call of the platform is never made inside a website.');
+        }
         $this->access->authorize($actor);
         if (! self::available()) {
             return ['why' => 'off', 'texts' => []];

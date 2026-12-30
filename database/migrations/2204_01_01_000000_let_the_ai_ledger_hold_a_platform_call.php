@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\DB;
  *  - Row-level security: the policies of the websites are not touched. `site_id = <the current website>` is
  *    never true for a NULL site_id, so no website reads, changes or writes a platform row, with or without a
  *    context. One policy is added, for INSERT by ai_owner alone (NOLOGIN, owner of the ledger's functions),
- *    and only for rows of no website and no customer.
+ *    only for rows of no website and no customer, and only while no website's context is set.
  *
  * No default, no type change, nothing rewritten; the CHECKs are NOT VALID here and validated in the next
  * file. down() refuses while a platform call is recorded: its cost is money spent.
@@ -47,7 +47,8 @@ return new class extends Migration
 
             DROP POLICY IF EXISTS ai_usage_events_platform_write ON public.ai_usage_events;
             CREATE POLICY ai_usage_events_platform_write ON public.ai_usage_events FOR INSERT TO ai_owner
-                WITH CHECK (site_id IS NULL AND tenant_id IS NULL);
+                WITH CHECK (site_id IS NULL AND tenant_id IS NULL
+                    AND NULLIF(current_setting('app.current_site_id', true), '') IS NULL);
             SQL);
     }
 
