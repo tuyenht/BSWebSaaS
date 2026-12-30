@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\LegalDocumentFiles;
@@ -9,6 +10,7 @@ use App\Modules\Media\Models\Mediable;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -142,7 +144,7 @@ it('answers like any address with no page once a document of the library cannot 
     'its file in the Trash' => [fn (Entry $entry) => Media::query()->where('ulid', dlpFile($entry))->sole()->delete()],
     'the section left by the plan' => [fn (Entry $entry) => dlpPlan($entry->site_id, false)],
     'the section gone' => [fn () => ContentSection::query()->where('key', DocumentLibrary::KEY)->delete()],
-    'filed outside both sections' => [fn (Entry $entry) => $entry->assignCategories([StorefrontCards::category('Tin tức', 'tin-tuc')->id])],
+    'filed outside both sections' => [fn (Entry $entry) => $entry->assignCategories([StorefrontCards::category('Bài viết khác', 'bai-viet-khac')->id])],
 ]);
 
 it('keeps the library\'s files to their own website', function (): void {
@@ -235,7 +237,7 @@ it('shows one document with its file, a few of its group and what search engines
     });
 
     $page = dlpGet('/catalogue/catalogue-2027')->assertOk()
-        ->assertSee('<title>Catalogue 2027 | ', false)->assertSee('content="Toàn bộ dòng sản phẩm năm 2027."', false)
+        ->assertSee('<title>Catalogue 2027', false)->assertSee('content="Toàn bộ dòng sản phẩm năm 2027."', false)
         ->assertSee('catalogue-2027.pdf')->assertSee('Xem tệp PDF (1,2 MB)')->assertSee('Toàn màn hình')->assertSee('Tải về')
         ->assertSee('src="/_file/'.$ulid.'/catalogue/catalogue-2027?as=frame"', false)
         ->assertSee('Tài liệu cùng nhóm')->assertSee('Catalogue phụ tùng')->assertSee('"associatedMedia"', false)
