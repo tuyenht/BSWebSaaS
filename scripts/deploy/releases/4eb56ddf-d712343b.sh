@@ -17,13 +17,14 @@
 #   the name of a place, a pattern) for Vietnamese text left in another language's version. A template's own Vietnamese sentence left
 #   there is still named (#2532).
 #
-# In the background: the check of the domains that wait asks once more when the address customers point at got no answer at all,
-#   before it gives the run up; the time of that question counts toward the run's own limit (#2533).
+# In the background: both checks of the domains, the one of those that wait and the daily one of all, ask once more when the
+#   address customers point at got no answer at all, before they give the run up; for those that wait, the time of that question
+#   counts toward the run's own limit (#2533).
 #
 # Nothing here is new in what a page shows to somebody who is not signed in, so step 8 has no mark of this build to look
 #   for. It checks that both sign-in pages name the stylesheet and the script of the build in place, and asks the addresses
-#   that the releases before this one settled. That the workers took the new code is told by step 7: the server's own answer to
-#   the order to start its workers again.
+#   that the releases before this one settled. That the workers started again is told by step 7: a 200 to that order, or the start
+#   of the whole container, and then the home page, which has to answer 200.
 #
 # Switched off, and it stays off:
 #   - learning a website's manner of writing from its own posts, its screen «Văn phong thương hiệu» and the choice of its notice
@@ -370,8 +371,8 @@ EOT
     echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
     echo "       2. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại"
     echo "       3. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
-    echo "       4. ở trang quản trị của website, người có quyền sửa trang mở một trang có bản tiếng Anh, chọn tiếng Anh rồi mở Trình dựng, chỉ xem, không sửa và không đăng: danh sách «Trước khi đăng» không còn dòng «còn chữ tiếng Việt» ở khối đã viết hết bằng tiếng Anh (mới ở bản này)"
-    echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
+    echo "       4. ở trang quản trị của website, người có quyền sửa trang mở một trang đã lưu có bản tiếng Anh, chọn tiếng Anh, thẻ «Trình dựng», bấm «Mở trình dựng toàn màn hình», rồi thẻ «Bố cục»; chỉ xem, không sửa và không đăng. Danh sách «Trước khi đăng» ở đó (hoặc câu «Sẵn sàng đăng» khi không còn gì) không còn báo «còn chữ tiếng Việt» ở khối chỉ có chữ tiếng Anh. Vẫn có thể báo ở khối có nhiều tên, địa chỉ tiếng Việt, hoặc có đúng một câu của mẫu, như «ISO 9001:2015» (mới ở bản này)"
+    echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới; riêng dòng «$REL_DNS_MSG» thường do máy chủ tên miền không trả lời, không phải do bản này):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
     done
