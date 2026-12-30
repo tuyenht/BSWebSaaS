@@ -73,7 +73,7 @@ use Throwable;
  * @phpstan-import-type Item from PricingBoard
  *
  * @phpstan-type Pack array{name: string, fit: string, comps: array<string, int>, aiW: string, aiI: string, rec: bool, sold: bool, price: string}
- * @phpstan-type Cell array{name: string, fit: string, ben: string, approve: bool, ai: bool}
+ * @phpstan-type Cell array{name: string, fit: string, ben: string, approve: bool, ai?: bool}
  * @phpstan-type DialogCopy array{name?: string, price?: ?int, ym?: ?int}
  * @phpstan-type Tier array{from: int, vnd: int|null}
  * @phpstan-type TierCalc array{code: string, name: string, unit: string, price: int, rows: list<array{from: ?int, vnd: ?int, fromErr: string, vndErr: string}>, errs: int, example: array{0: string, 1: string}|null}
@@ -281,6 +281,16 @@ final class Index extends Component
     public function updatedFeatPrice(mixed $value, ?string $key = null): void
     {
         unset($this->ftFail[$key ?? '']);
+    }
+
+    /** A translation emptied by staff holds nothing of the AI any more: what is typed next is their own text. */
+    public function updatedTr(mixed $value, ?string $key = null): void
+    {
+        [$locale, $plan] = [...explode('.', $key ?? ''), '', ''];
+        $cell = $this->tr[$locale][$plan] ?? null;
+        if ($cell !== null && ($cell['ai'] ?? false) && trim($cell['name'].$cell['fit'].$cell['ben']) === '') {
+            $this->tr[$locale][$plan]['ai'] = false;
+        }
     }
 
     public function setTab(string $tab): void
@@ -1000,7 +1010,7 @@ final class Index extends Component
                 [$name, $bName] = self::pick($cell['name'], $old['name'], $new['name']);
                 [$fit, $bFit] = self::pick($cell['fit'], $old['fit'], $new['fit']);
                 [$ben, $bBen] = self::pick($cell['ben'], $old['ben'], $new['ben']);
-                $shown['tr'][$locale][$key] = ['name' => $name, 'fit' => $fit, 'ben' => $ben, 'approve' => false, 'ai' => $cell['ai'] && $name === $cell['name']];
+                $shown['tr'][$locale][$key] = ['name' => $name, 'fit' => $fit, 'ben' => $ben, 'approve' => false, 'ai' => ($cell['ai'] ?? false) && $name === $cell['name']];
                 $base['tr'][$locale][$key] = ['name' => $bName, 'fit' => $bFit, 'ben' => $bBen, 'approve' => false, 'ai' => false];
             }
         }
@@ -1734,7 +1744,7 @@ final class Index extends Component
                 if ($text['ben'] !== ($was['ben'] ?? null)) {
                     $set['benefits'] = self::lines($text['ben']);
                 }
-                if ($text['ai'] && ! $text['approve']) {
+                if (($text['ai'] ?? false) && ! $text['approve']) { // no `ai`: a page opened before the mark was part of a cell
                     app(SaveItemText::class)->draft($actor, $code, $locale, [
                         'name' => $text['name'], 'fit' => $text['fit'], 'benefits' => self::lines($text['ben']),
                     ]);

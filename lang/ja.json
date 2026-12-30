@@ -3105,6 +3105,7 @@
     "admin.audit.act.audit.export_finished": "操作ログのダウンロード完了",
     "admin.audit.act.platform.ai.log_exported": "AI 呼び出しログを表計算ファイルでダウンロード",
     "admin.audit.act.platform.ai.log_export_finished": "AI 呼び出しログのダウンロード完了",
+    "admin.audit.act.platform.ai.unpaused": "プラットフォームのAI一時停止を解除",
     "admin.audit.act.audit.months_pruned": "24か月より古い操作ログを自動削除",
     "admin.audit.purge.denied": "操作ログを削除できるのはプラットフォームの最上位管理者だけです。",
     "admin.audit.purge.invalid_month": "一覧から月を選んでください。",

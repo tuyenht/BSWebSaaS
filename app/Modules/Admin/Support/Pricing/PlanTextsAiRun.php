@@ -30,7 +30,8 @@ use Throwable;
  *    AiUsageLedger::settlePlatform(), whatever came of it, and counts against no customer's words. An answer
  *    the ledger could not record is not given.
  *  - One call per language at a time (the slot's job), and a pause after repeated failures, as for a
- *    website's calls; the gateway numbers websites from 1, so NO_SITE is the platform's own number.
+ *    website's calls, under the platform's own number (AiGateway::PLATFORM); an operator lifts it with
+ *    `ai:unpause --platform`.
  *  - An answer is used for a plan only when every one of its texts came back, as plain text: a plan whose
  *    answer lacks a line is left out whole. A name or «Phù hợp với» past its limit is cut at a word.
  *
@@ -40,8 +41,6 @@ use Throwable;
  */
 final readonly class PlanTextsAiRun
 {
-    private const int NO_SITE = 0;
-
     public function __construct(private AiGateway $ai, private AiUsageLedger $ledger, private BillingAccess $access) {}
 
     /** Whether the AI can be asked at all (the provider has a key). */
@@ -81,11 +80,11 @@ final readonly class PlanTextsAiRun
         if (! self::available()) {
             return ['why' => 'off', 'texts' => []];
         }
-        $paused = $this->ai->pausedFor(AiTask::Translate, self::NO_SITE);
+        $paused = $this->ai->pausedFor(AiTask::Translate, AiGateway::PLATFORM);
         if ($paused !== 0) {
             return ['why' => $paused === null ? 'busy' : 'paused', 'texts' => []];
         }
-        $slot = $this->ai->acquire(AiTask::Translate, self::NO_SITE, 'plan-texts:'.$to);
+        $slot = $this->ai->acquire(AiTask::Translate, AiGateway::PLATFORM, 'plan-texts:'.$to);
         if ($slot === null) {
             return ['why' => 'busy', 'texts' => []];
         }
@@ -99,7 +98,7 @@ final readonly class PlanTextsAiRun
                 $texts = [];
             }
             if ($texts === []) {
-                $this->ai->failed(AiTask::Translate, self::NO_SITE);
+                $this->ai->failed(AiTask::Translate, AiGateway::PLATFORM);
             }
 
             return ['why' => $texts === [] ? 'failed' : 'done', 'texts' => $texts];

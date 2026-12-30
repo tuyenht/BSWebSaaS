@@ -14,8 +14,9 @@ use LogicException;
 /**
  * The subscription's AI ledger (ai_usage_monthly, pooled across the customer's websites), the running
  * parts' holds (ai_usage_holds) and the website's AI log (ai_usage_events), written only through the
- * database functions of migrations 2108_01_01_000100 / 000200. Each takes the website from the tenant
- * context (never a parameter) and refuses without one, so it must run inside Tenancy::enter.
+ * database functions of migrations 2108_01_01_000100 / 000200, and 2204_01_01_000200 for the platform's own
+ * calls. Each but that last one takes the website from the tenant context (never a parameter) and refuses
+ * without one, so it must run inside Tenancy::enter.
  *
  *  - hold(): holds units of a book for one running part, as one row that expires, only while used +
  *    live holds + units ≤ limit; the units left, or null when they do not fit (nothing held). It

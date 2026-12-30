@@ -6,6 +6,7 @@ use App\Modules\Admin\Livewire\Platform\Pricing\Index;
 use App\Modules\Admin\Support\Ai\Console\AiCallFilter;
 use App\Modules\Admin\Support\Ai\Console\AiCallLog;
 use App\Modules\Admin\Support\Pricing\PlanTextsAiRun;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\SaveItem;
 use App\Modules\Billing\Actions\SaveItemText;
 use App\Modules\Billing\Actions\SavePlanComposition;
@@ -23,6 +24,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 /*
@@ -192,6 +194,81 @@ it('changes no name when the AI fails, answers in part or answers with markup, a
     'a line missing' => [fn () => fn (string $text): ?string => $text === 'Hai' ? null : $text],
     'markup' => [fn () => fn (string $text): string => "<b>{$text}</b>"],
 ]);
+
+/** The page as one opened before the AI's mark was part of a cell sends it back: no `ai` in a cell or its base. */
+function pnaOldPage(User $staff): Testable
+{
+    $page = Livewire::actingAs($staff)->test(Index::class);
+    $strip = fn (array $tr): array => array_map(fn (array $plans): array => array_map(fn (array $cell): array => array_diff_key($cell, ['ai' => 1]), $plans), $tr);
+    $page->instance()->tr = $strip($page->instance()->tr);
+    $page->instance()->saved = ['tr' => $strip($page->instance()->saved['tr'])] + $page->instance()->saved;
+
+    return $page;
+}
+
+it('saves and reads again on a page opened before a cell carried the AI\'s mark', function (): void {
+    $staff = pnaStaff();
+    $code = pnaPlan($staff);
+    $key = Index::k($code);
+
+    // a method of the same page, called on the copy that lacks the key
+    $page = pnaOldPage($staff);
+    expect($page->instance()->tr['en'][$key])->not->toHaveKey('ai');
+    $page->instance()->tr['en'][$key] = ['name' => 'Basic', 'fit' => '', 'ben' => "One\nTwo\nThree", 'approve' => false];
+    $page->instance()->retry();
+    expect($page->instance()->tr['en'][$key])->toMatchArray(['name' => 'Basic', 'ai' => false]);
+
+    $page = pnaOldPage($staff);
+    $page->instance()->tr['en'][$key] = ['name' => 'Basic', 'fit' => '', 'ben' => "One\nTwo\nThree", 'approve' => false];
+    $page->instance()->save();
+    expect(pnaStored($code, 'en'))->toMatchArray(['name' => 'Basic', 'status' => 'approved']);
+});
+
+it('stores as staff\'s own a text written after the AI\'s answer was emptied, and as the AI\'s one only corrected', function (): void {
+    $staff = pnaStaff();
+    [$own, $corrected] = [pnaPlan($staff), pnaPlan($staff, 'Nâng cao')];
+    pnaFake(fn (string $text, string $to): string => "{$to} {$text}");
+    [$a, $b] = ['tr.en.'.Index::k($own), 'tr.en.'.Index::k($corrected)];
+
+    Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')
+        ->call('pickCell', $own, 'en')->call('translateCell')
+        ->set("{$a}.name", '')->set("{$a}.fit", '')->assertSet("{$a}.ai", true)
+        ->set("{$a}.ben", '')->assertSet("{$a}.ai", false)
+        ->set("{$a}.name", 'Basic')->set("{$a}.ben", "One\nTwo\nThree")
+        ->call('pickCell', $corrected, 'en')->call('translateCell')
+        ->set("{$b}.name", 'Advanced')
+        ->call('save')->assertSet('toast', __('admin.pricing_toast_saved'));
+
+    expect(pnaStored($own, 'en'))->toMatchArray(['name' => 'Basic', 'status' => 'approved', 'approved_by' => $staff->id])
+        ->and(pnaStored($corrected, 'en'))->toMatchArray(['name' => 'Advanced', 'status' => 'ai_draft', 'approved_by' => null]);
+});
+
+it('pauses after five failed calls, and an operator lifts the platform\'s pause with a reason', function (): void {
+    $staff = pnaStaff();
+    $code = pnaPlan($staff);
+    $fake = pnaFake(fn (): ?string => null);
+    $page = Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'langs')->call('pickCell', $code, 'en');
+    foreach (range(1, 6) as $ignored) {
+        $page->call('translateCell');
+    }
+    $page->assertSet('toast', __('admin.voice.err_paused'));
+    expect($fake->asked)->toHaveCount(5);
+
+    $this->artisan('ai:unpause', ['--platform' => true])->assertFailed();
+    $this->artisan('ai:unpause', ['--reason' => 'Đã chạy lại'])->assertFailed();
+    $this->artisan('ai:unpause', ['host' => 'a.test', '--platform' => true, '--reason' => 'Đã chạy lại'])->assertFailed();
+    expect(app(AiGateway::class)->pausedFor(AiTask::Translate, AiGateway::PLATFORM))->toBeGreaterThan(0);
+
+    $this->artisan('ai:unpause', ['--platform' => true, '--reason' => 'Đã chạy lại'])->assertSuccessful();
+    $audit = AuditLog::query()->where('action', 'platform.ai.unpaused')->latest('id')->firstOrFail();
+    expect(app(AiGateway::class)->pausedFor(AiTask::Translate, AiGateway::PLATFORM))->toBe(0)
+        ->and($audit->site_id)->toBeNull()
+        ->and($audit->meta)->toMatchArray(['task' => 'translate', 'reason' => 'Đã chạy lại'])
+        ->and($audit->meta['was_paused_seconds'])->toBeGreaterThan(0);
+
+    pnaFake(fn (string $text): string => $text);
+    $page->call('translateCell')->assertSet('tr.en.'.Index::k($code).'.name', 'Cơ bản');
+});
 
 it('keeps the buttons off without the provider\'s key, and makes no call', function (): void {
     $staff = pnaStaff();

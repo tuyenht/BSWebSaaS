@@ -3105,6 +3105,7 @@
     "admin.audit.act.audit.export_finished": "Finished downloading the activity log",
     "admin.audit.act.platform.ai.log_exported": "Downloaded the AI call log as a spreadsheet",
     "admin.audit.act.platform.ai.log_export_finished": "Finished downloading the AI call log",
+    "admin.audit.act.platform.ai.unpaused": "Platform AI pause lifted",
     "admin.audit.act.audit.months_pruned": "Activity log older than 24 months removed automatically",
     "admin.audit.purge.denied": "Only the platform's top administrator can delete the activity log.",
     "admin.audit.purge.invalid_month": "Choose a month from the list.",
