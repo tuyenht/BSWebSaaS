@@ -16174,6 +16174,7 @@
     "admin.site_switch.find": "Find a website",
     "admin.site_switch.placeholder": "Name or domain",
     "admin.site_switch.none": "No website matches. Try another name.",
+    "admin.site_switch.loaded": "Website list loaded.",
     "admin.nw.title": "Create a new website",
     "admin.nw.lead": "Each website has its own plan. The AI words of all plans are shared across the account.",
     "admin.nw.unnamed": "New website",

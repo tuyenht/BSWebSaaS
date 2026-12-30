@@ -2,13 +2,17 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Support\Sites\MemberWebsites;
 use App\Modules\Admin\Support\SupportSignIn;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -136,10 +140,72 @@ it('leads to the primary domain while it is in service, to the platform\'s own a
         ->and(switcherPage($this, $user))->not->toContain('bsSiteSwitcher');
 });
 
-it('offers a further website only to who may order one', function (): void {
+it('shows a domain with marks as people write it, and leads to it as browsers ask for it', function (): void {
     $user = switcherMember(2, 'editor', switcherMember(1));
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 2)->update(['hostname' => 'xn--cng-ty-ixa.vn']);
 
-    $this->actingAs($user)->getJson('http://a.test/admin/websites/mine')->assertOk()->assertJsonPath('create', null);
+    $row = switcherRows($this, $user)[1];
+    expect($row['domain'])->toBe('công-ty.vn')
+        ->and($row['url'])->toBe('https://xn--cng-ty-ixa.vn/admin');
+});
+
+it('leaves out a website whose only role is in the trash', function (): void {
+    $user = switcherMember(2, 'editor', switcherMember(1));
+    DB::connection('pgsql_admin')->table('roles')->where('site_id', 2)->where('name', 'editor')->update(['deleted_at' => now()]);
+
+    expect(array_column(switcherRows($this, $user), 'domain'))->toBe(['a.test'])
+        ->and(switcherPage($this, $user))->not->toContain('bsSiteSwitcher');
+});
+
+it('names the highest of two roles on a website', function (): void {
+    $user = switcherMember(2, 'editor', switcherMember(1));
+    switcherMember(2, 'admin', $user);
+
+    $rows = switcherRows($this, $user);
+    expect($rows)->toHaveCount(2)->and($rows[1]['role'])->toBe(__('rbac.role.admin', [], 'vi'));
+});
+
+it('lists a hundred websites at the most, the current one always first', function (): void {
+    $user = switcherMember(1);
+    $admin = DB::connection('pgsql_admin');
+    $held = (array) $admin->table('model_has_roles')->where(['site_id' => 1, 'model_id' => $user->id])->first(['role_id', 'model_type', 'model_id']);
+    $at = ['created_at' => now(), 'updated_at' => now()];
+    $admin->table('sites')->insert(array_map(fn (int $n): array => ['ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'name' => '0 '.$n, 'status' => 'active'] + $at, range(1, 105)));
+    $made = $admin->table('sites')->where('name', 'like', '0 %')->pluck('id')->all();
+    $admin->table('domains')->insert(array_map(fn (int $id): array => ['site_id' => $id, 'hostname' => "nhieu-{$id}.test", 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now()] + $at, $made));
+    $admin->table('model_has_roles')->insert(array_map(fn (int $id): array => ['site_id' => $id] + $held, $made));
+
+    $rows = switcherRows($this, $user);
+    expect($rows)->toHaveCount(MemberWebsites::MAX)
+        ->and($rows[0]['domain'])->toBe('a.test')
+        ->and(array_filter(array_column($rows, 'current')))->toHaveCount(1);
+});
+
+it('offers a further website only to who may order one', function (): void {
+    $user = switcherMember(2, 'owner', switcherMember(1, 'owner'));
+    $create = fn (User $user): mixed => $this->actingAs($user)->getJson('http://a.test/admin/websites/mine')->assertOk()->json('create');
+    Cache::flush();
+    expect($create($user))->toBeNull();
+
+    // the account owner, who may see what the website pays, while ordering is on and the plan leaves room
+    $admin = DB::connection('pgsql_admin');
+    $switch = ['group_name' => 'billing', 'key' => CheckoutSwitch::KEY];
+    $plan = Plan::query()->create(['key' => 'switcher-'.strtolower((string) Str::ulid()), 'name' => 'Gói đang dùng', 'is_active' => true, 'is_free' => false, 'sort_order' => 1]);
+    try {
+        $admin->table('plan_features')->insert(['plan_id' => $plan->id, 'feature_key' => 'sites.max', 'value' => json_encode(5)]);
+        $admin->table('tenants')->where('id', 1)->update(['owner_user_id' => $user->id, 'plan_id' => $plan->id]);
+        DB::table('platform_settings')->updateOrInsert($switch, ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+        app(Tenancy::class)->enter(1, fn () => grantRole($user, 'owner', ['entries.view', 'billing.manage']));
+        app(TeamContext::class)->forget();
+
+        expect($create($user->fresh()))->toBe('http://a.test/admin/websites/new')
+            ->and($create(switcherMember(2, 'editor', switcherMember(1))))->toBeNull();
+    } finally {
+        DB::table('platform_settings')->where($switch)->delete();
+        $admin->table('tenants')->where('id', 1)->update(['owner_user_id' => null, 'plan_id' => null]);
+        $admin->table('plans')->where('id', $plan->id)->delete();
+        Cache::flush();
+    }
 });
 
 it('answers nobody but a member of the website', function (): void {
@@ -203,7 +269,7 @@ it('adds no statement to a page, and the list the same few whatever the number o
 it('has its words in the four languages', function (): void {
     foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
         $words = json_decode((string) file_get_contents(lang_path($locale.'.json')), true);
-        foreach (['title', 'tip', 'find', 'placeholder', 'none'] as $key) {
+        foreach (['title', 'tip', 'find', 'placeholder', 'none', 'loaded'] as $key) {
             expect($words['admin.site_switch.'.$key] ?? '')->not->toBe('');
         }
         expect($words['admin.site_switch.tip'])->toContain(':name');

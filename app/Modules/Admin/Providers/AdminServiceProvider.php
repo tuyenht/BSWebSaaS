@@ -528,7 +528,7 @@ final class AdminServiceProvider extends ServiceProvider
             // The website switcher's button: null, and nothing is drawn, for who has one website or acts in a support
             // session. Read with the passkey the security reminder asks about, which the composer below takes from here.
             $user = Auth::user();
-            $frame = $user instanceof User && ! app(SupportSession::class)->active()
+            $frame = $user instanceof User && app(CurrentSite::class)->hasId() && ! app(SupportSession::class)->active()
                 ? MemberWebsites::frame($user, app(CurrentSite::class)->id(), request()->getHost()) : null;
             $view->with('siteSwitch', $frame['switch'] ?? null)->with('hasPasskey', $frame['passkey'] ?? null);
         });

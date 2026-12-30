@@ -540,7 +540,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         // «Tạo website mới»: the account owner orders a further website on a paid plan. No `can:` here: the page asks
         // CustomerBillingPolicy and who the account owner is by itself, and tells anyone else whom to ask.
         Route::get('/websites/new', NewWebsite::class)->name('admin.websites.new');
-        // The website switcher's rows, asked for when its panel opens: any member, their own websites alone.
+        // The website switcher's rows, asked for when its panel opens: any member, their own websites alone. The one
+        // read a paused website answers without being reopened (ResumePausedSite).
         Route::get('/websites/mine', MemberWebsitesController::class)->middleware('throttle:60,1,member-websites')->name('admin.websites.mine');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');

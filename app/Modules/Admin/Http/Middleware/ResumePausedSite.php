@@ -45,6 +45,9 @@ use Throwable;
  * An open editor's «I am here» (EditPresenceController), sent by a timer, is refused for the same reason.
  * A menu warm-up (KeepFlashOnNavWarm) neither opens nor judges a paused website: it is refused at once, an
  * answer the browser never uses.
+ * The website switcher's list (admin.websites.mine) is the one read that goes on without it: the member leaves
+ * for another website of theirs, also from the page that refuses them here. It opens nothing, and the request
+ * stays marked PAUSED, so that it counts as no visit either (RecordAdminVisit).
  * On an open website it reads nothing: only a request EnsureSiteActive marked paused is looked at.
  */
 final readonly class ResumePausedSite
@@ -79,6 +82,10 @@ final readonly class ResumePausedSite
         $user = $request->user();
         if (! $user instanceof User || ! $this->current->hasId() || $this->support->active()) {
             throw new SiteNotActive('paused');
+        }
+
+        if ($request->routeIs('admin.websites.mine')) {
+            return $next($request);
         }
 
         $siteId = $this->current->id();

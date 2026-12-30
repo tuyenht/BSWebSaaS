@@ -18,9 +18,12 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Exceptions\SiteNotActive;
+use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -496,6 +499,73 @@ it('answers a JSON caller and a Livewire update on a paused website as before', 
 });
 
 // ── it is open again ──────────────────────────────────────────────────────────────────────────
+
+// ── leaving for another website of theirs ──
+
+it('lets an owner whom the page refuses go to their other website, and leaves this one paused', function (): void {
+    pzTrial();
+    pzPausedIdle();
+    $owner = pzCustomerOf(pzMember('owner', 2, pzMember('owner')));
+    $before = DB::connection('pgsql_admin')->table('sites')->where('id', 1)->first();
+
+    $html = (string) $this->actingAs($owner)->get('http://a.test/admin')->assertForbidden()->getContent();
+    expect(pzCard($html, 'paused-trial'))->not->toBe('')
+        ->and($html)->toContain('data-bs-lazy="bsSiteSwitcher"', 'data-bs-lazy="bsSiteButton"');
+
+    $answer = $this->actingAs($owner)->getJson('http://a.test/admin/websites/mine')->assertOk();
+    expect(array_map(fn (array $row): array => [$row['domain'], $row['current']], $answer->json('sites')))->toBe([['a.test', true], ['b.test', false]])
+        ->and($answer->json('create'))->toBeNull()   // the order page of a paused website does not open
+        ->and(DB::connection('pgsql_admin')->table('sites')->where('id', 1)->first())->toEqual($before);   // no visit noted either
+});
+
+it('does not reopen a website for its owner by listing where else they may go', function (string $role): void {
+    $member = pzMember($role, 2, pzMember($role));
+    pzSite(1, ['status' => 'paused']);
+
+    $this->actingAs($member)->getJson('http://a.test/admin/websites/mine')->assertOk()->assertJsonCount(2, 'sites');
+    expect(pzStatus())->toBe('paused')
+        ->and(AuditLog::query()->where('action', 'billing.site.resumed')->exists())->toBeFalse()
+        ->and(DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('last_admin_seen_at'))->toBeNull();
+
+    $this->actingAs($member)->get('http://a.test/admin')->assertOk();   // opening a page does
+    expect(pzStatus())->toBe('active');
+})->with(['owner', 'admin']);
+
+it('shows the way to another website to any other member, and none to a member of this one alone', function (): void {
+    $both = pzMember('editor', 2, pzMember('editor'));
+    $here = pzMember('editor');
+    pzSite(1, ['status' => 'paused']);
+
+    $html = (string) $this->actingAs($both)->get('http://a.test/admin')->assertForbidden()->getContent();
+    expect(pzCard($html, 'paused-member'))->not->toBe('')->and($html)->toContain('data-bs-lazy="bsSiteSwitcher"');
+    $this->actingAs($both)->getJson('http://a.test/admin/websites/mine')->assertOk()->assertJsonPath('sites.*.domain', ['a.test', 'b.test']);
+    // from the other website the paused one opens for them as little as before, so it is not listed there
+    $this->actingAs($both)->getJson('http://b.test/admin/websites/mine')->assertOk()->assertJsonPath('sites.*.domain', ['b.test']);
+
+    $html = (string) $this->actingAs($here)->get('http://a.test/admin')->assertForbidden()->getContent();
+    expect(pzCard($html, 'paused-member'))->not->toBe('')->and($html)->not->toContain('bsSiteSwitcher')->not->toContain('bsSiteButton');
+    expect(pzStatus())->toBe('paused');
+});
+
+it('refuses the list of a paused website to a stranger, a guest and a support session', function (): void {
+    $owner = pzMember('owner', 2, pzMember('owner'));
+    $stranger = pzMember('owner', 2);
+    pzSite(1, ['status' => 'paused']);
+    $this->getJson('http://a.test/admin/websites/mine')->assertRedirect('http://a.test/admin/login');
+    $this->actingAs($stranger)->getJson('http://a.test/admin/websites/mine')->assertForbidden();
+
+    $request = Request::create('http://a.test/admin/websites/mine');
+    $request->setLaravelSession(app('session.store'));
+    $request->setUserResolver(fn () => $owner);
+    $request->setRouteResolver(fn () => app('router')->getRoutes()->getByName('admin.websites.mine'));
+    $request->attributes->set(EnsureSiteActive::PAUSED, true);
+    app()->instance('request', $request);
+    $this->actingAs($owner);
+    $request->session()->put('support_session', ['member_id' => $owner->getKey(), 'staff_id' => 1, 'site_id' => 1, 'expires_at' => now()->addHour()->getTimestamp()]);
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(ResumePausedSite::class)->handle($request, fn () => response('open'))))
+        ->toThrow(SiteNotActive::class);
+    expect(pzStatus())->toBe('paused');
+});
 
 it('says once on «Tổng quan» that the website is open again, whichever page the sign-in came to first', function (string $role): void {
     pzTrial();

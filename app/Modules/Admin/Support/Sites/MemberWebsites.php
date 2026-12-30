@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Domains\DomainInService;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
@@ -23,7 +24,8 @@ use stdClass;
  * website, so theirs is an empty list.
  *
  * An active website is open to every member. One paused as idle is reopened by the sign-in of its owner or an
- * admin and refuses anyone else (ResumePausedSite), so it is listed for those two only. One being set up,
+ * admin and refuses anyone else (ResumePausedSite), so it is listed for those two only, save on that website
+ * itself: whoever stands there, before a page that refuses them, may leave for another. One being set up,
  * suspended, archived or deleted opens for nobody.
  *
  * The other website's own sign-in decides who gets in there: this only builds its address.
@@ -46,8 +48,8 @@ final class MemberWebsites
     public static function frame(User $user, int $current, string $host): array
     {
         $passkeys = PasskeyService::heldAt($user, $host)->toBase()->selectRaw('1')->limit(1);
-        $button = self::of($user)->where('s.id', $current)
-            ->whereExists(self::of($user)->where('s.id', '<>', $current)
+        $button = self::of($user, $current)->where('s.id', $current)
+            ->whereExists(self::of($user, $current)->where('s.id', '<>', $current)
                 ->whereExists(self::address()->selectRaw('1'))->selectRaw('1'))
             ->select(['s.name', 's.ulid'])->selectSub(self::address()->select('d.hostname')->limit(1), 'host');
         $row = DB::query()->fromRaw('(select 1) as reader')->leftJoinLateral($button, 'site')
@@ -71,7 +73,7 @@ final class MemberWebsites
      */
     public static function rows(User $user, int $current, string $host): array
     {
-        return array_values(self::of($user)
+        return array_values(self::of($user, $current)
             ->joinLateral(self::roles($user)->whereColumn('m.site_id', 's.id')
                 ->orderByDesc('r.level')->orderBy('r.id')->limit(1)->select(['r.name as role', 'r.is_system']), 'top')
             ->leftJoinLateral(self::address()->select('d.hostname')->limit(1), 'home')
@@ -89,16 +91,17 @@ final class MemberWebsites
             ])->all());
     }
 
-    /** The websites whose admin opens for the person, from their own role rows. */
-    private static function of(User $user): Builder
+    /** The websites whose admin opens for the person, from their own role rows, and the one they are on ($current) while it is paused. */
+    private static function of(User $user, int $current): Builder
     {
         return DB::table('sites as s')
             ->whereIn('s.id', self::roles($user)->select('m.site_id'))
             ->whereNull('s.deleted_at')
             ->where(static fn (Builder $query): Builder => $query->where('s.status', 'active')
                 ->orWhere(static fn (Builder $paused): Builder => $paused->where('s.status', 'paused')
-                    ->whereIn('s.id', self::roles($user)->where('r.is_system', true)
-                        ->whereIn('r.name', ResumePausedSite::ROLES)->select('m.site_id'))));
+                    ->where(static fn (Builder $open): Builder => $open->where('s.id', $current)
+                        ->orWhereIn('s.id', self::roles($user)->where('r.is_system', true)
+                            ->whereIn('r.name', ResumePausedSite::ROLES)->select('m.site_id')))));
     }
 
     /** The person's own role rows, a role in the trash left out. */
@@ -112,15 +115,13 @@ final class MemberWebsites
 
     /**
      * The address website `s` answers at: its primary one, or its platform subdomain while the primary is not in
-     * service (a domain of its own is once verified, pointing here and with HTTPS on).
+     * service (DomainInService).
      */
     private static function address(): Builder
     {
         return DB::table('domains as d')->whereColumn('d.site_id', 's.id')
             ->whereNotNull('d.verified_at')->where('d.is_redirect', false)
-            ->where(static fn (Builder $query): Builder => $query->where('d.kind', 'subdomain')
-                ->orWhere(static fn (Builder $own): Builder => $own->where('d.kind', 'custom')
-                    ->where('d.ssl_status', 'active')->whereNull('d.failing_since')))
+            ->tap(static fn (Builder $query): Builder => DomainInService::reachable($query, 'd'))
             ->orderByDesc('d.is_primary')->orderByRaw("(d.kind = 'subdomain') desc")->orderBy('d.id');
     }
 

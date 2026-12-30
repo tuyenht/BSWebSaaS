@@ -80,14 +80,91 @@ test('a lost answer says so and shows no row; the next try fills the list', asyn
     globalThis.fetch = async () => ({ ok: false, status: 503 });
     panel.toggle(button);
     await settled();
-    assert.equal(panel.failed, true);
+    assert.equal(panel.failed, 'lost');
+    assert.equal(panel.loaded, false);
     assert.equal(panel.busy, false);
     assert.deepEqual(panel.found, []);
     globalThis.fetch = async () => answer(SITES, 'https://a.test/admin/websites/new');
     await panel.load();
-    assert.equal(panel.failed, false);
+    assert.equal(panel.failed, '');
+    assert.equal(panel.loaded, true, 'the arrival is said');
     assert.equal(panel.found.length, 3);
     assert.equal(panel.create, 'https://a.test/admin/websites/new');
+});
+
+test('an ended session offers the sign-in and a refusal no second try', async () => {
+    let sent;
+    for (const [status, why, type] of [[401, 'ended'], [0, 'ended', 'opaqueredirect'], [403, 'refused'], [500, 'lost']]) {
+        globalThis.fetch = async (url, options) => { sent = options; return { ok: false, status, type }; };
+        panel.toggle(button);
+        await settled();
+        assert.equal(panel.failed, why, `${status} ${type}`);
+        assert.equal(sent.redirect, 'manual');
+        panel.close(false);
+    }
+    globalThis.fetch = async () => { throw new TypeError('no network'); };
+    panel.toggle(button);
+    await settled();
+    assert.equal(panel.failed, 'lost');
+});
+
+test('the rows of an earlier opening are gone as soon as it opens again', async () => {
+    globalThis.fetch = async () => answer(SITES, 'https://a.test/admin/websites/new');
+    panel.toggle(button);
+    await settled();
+    panel.close(false);
+    let give;
+    globalThis.fetch = () => new Promise((done) => { give = done; });
+    panel.toggle(button);
+    assert.deepEqual([panel.found, panel.create, panel.busy, panel.loaded], [[], null, true, false]);
+    give(answer(SITES.slice(0, 2)));
+    await settled();
+    assert.equal(panel.found.length, 2);
+});
+
+// The menu drawer's trap: it takes the focus back whenever it leaves, until the panel's own trap has started.
+function drawer() {
+    const { document } = window;
+    const box = document.body.appendChild(document.createElement('div'));
+    box.append(button);
+    const hold = (e) => !box.contains(e.target) && button.focus();
+    document.addEventListener('focusin', hold);
+    button.focus();
+    return () => document.removeEventListener('focusin', hold);
+}
+
+test('opened from the menu drawer, the focus goes in once the drawer lets go, however late', async () => {
+    const letGo = drawer();
+    panel.toggle(button);
+    await new Promise((done) => { setTimeout(done, 120); });
+    assert.equal(window.document.activeElement.id, 'b', 'the drawer still holds it');
+    letGo();
+    await new Promise((done) => { setTimeout(done, 60); });
+    assert.equal(window.document.activeElement.id, 'p');
+});
+
+test('closed before the drawer let go, it takes no focus afterwards', async () => {
+    const letGo = drawer();
+    panel.toggle(button);
+    panel.close(true);
+    letGo();
+    await new Promise((done) => { setTimeout(done, 60); });
+    assert.equal(window.document.activeElement.id, 'b');
+});
+
+test('Esc closes the panel alone wherever the focus is, and is left to a dialog over it', () => {
+    const esc = (target) => { const e = { target, stopped: 0, stopPropagation: () => e.stopped++ }; panel.escape(e); return e.stopped; };
+    assert.equal(esc(button), 0, 'closed: not its key');
+    panel.toggle(button);
+    window.document.body.insertAdjacentHTML('beforeend', '<div aria-modal="true"><button id="d"></button></div>');
+    assert.equal(esc(window.document.getElementById('d')), 0);
+    assert.equal(panel.open, true);
+    assert.equal(esc(button), 1);
+    assert.equal(panel.open, false);
+    panel.toggle(button);
+    panel.$refs.panel.setAttribute('aria-modal', 'true');
+    assert.equal(esc(panel.$refs.panel), 1);
+    assert.equal(panel.open, false);
 });
 
 test('an answer that comes after the panel closed changes nothing', async () => {

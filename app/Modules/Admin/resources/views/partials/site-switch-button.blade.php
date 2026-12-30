@@ -1,6 +1,6 @@
 {{--
     One button of the website switcher (design board 01, «Bộ chuyển website»), drawn only for who has another website
-    to go to ($siteSwitch, MemberWebsites::button()). The frame holds one for each place, and admin-site-switcher.css
+    to go to ($siteSwitch, MemberWebsites::frame()). The frame holds one for each place, and admin-site-switcher.css
     shows the one that belongs to the menu's layout and the width. All open the one panel (site-switch-panel) through
     bsSiteButton (resources/js/admin-site-switcher.js, started by the shared lazy loader); until that part has loaded,
     a press after a lost download tries again.

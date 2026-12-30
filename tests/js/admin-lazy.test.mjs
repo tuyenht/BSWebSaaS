@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { makeLazy } from '../../resources/js/admin-lazy.js';
+import { makeLazy, PARTS } from '../../resources/js/admin-lazy.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -74,6 +74,52 @@ test('when the browser keeps the failed download, "Thử lại" reloads the page
     lazy.click({ target: retry });
     await tick();
     assert.equal(seen.reloads, 1);
+});
+
+// A button and the panel it opens are two names of one file: one press must bring back both.
+function together(answers) {
+    const { document: doc } = new JSDOM(`<div id="one" x-ignore data-bs-lazy="button"><button data-bs-lazy-retry></button></div>
+        <div id="two" x-ignore data-bs-lazy="button"></div><div id="panel" x-ignore data-bs-lazy="panel"></div>
+        <div id="else" x-ignore data-bs-lazy="other"></div>`).window;
+    const seen = { started: [], reloads: 0 };
+    const file = () => (answers.shift() ? Promise.resolve() : Promise.reject(new Error('lost')));
+    const lazy = makeLazy({
+        parts: { button: file, panel: file, other: () => Promise.reject(new Error('lost')) },
+        alpine: () => ({ initTree: (el) => seen.started.push(el.id) }),
+        reload: () => seen.reloads++,
+    });
+    return { doc, lazy, seen, retry: doc.querySelector('[data-bs-lazy-retry]'), failed: () => [...doc.querySelectorAll('[data-bs-lazy-failed]')].map((el) => el.id) };
+}
+
+test('"Thử lại" in one part starts every failed root of the same module, and no other module', async () => {
+    const { doc, lazy, seen, retry, failed } = together([false, false, false, true, true, true]);
+    lazy.scan(doc);
+    await tick();
+    assert.deepEqual(failed(), ['one', 'two', 'panel', 'else']);
+    lazy.click({ target: retry });
+    await tick();
+    assert.deepEqual(seen.started, ['one', 'two', 'panel']);
+    assert.deepEqual(failed(), ['else']);
+    assert.equal(seen.reloads, 0);
+});
+
+test('several roots that fail again reload the page once', async () => {
+    const { doc, lazy, seen, retry } = together([]);
+    lazy.scan(doc);
+    await tick();
+    lazy.click({ target: retry });
+    await tick();
+    assert.equal(seen.reloads, 1);
+});
+
+test('the names that share a file share its loader', () => {
+    const file = (load) => String(load).match(/import\((.+?)\)/)[1];
+    const loaders = new Map();
+    for (const [name, load] of Object.entries(PARTS)) {
+        assert.equal(loaders.get(file(load)) ?? load, load, name);
+        loaders.set(file(load), load);
+    }
+    assert.equal(PARTS.bsSiteButton, PARTS.bsSiteSwitcher);
 });
 
 test('a part that holds typed text keeps the page: "Thử lại" failing again shows the error block again', async () => {

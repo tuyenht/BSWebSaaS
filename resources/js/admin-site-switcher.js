@@ -2,7 +2,10 @@
 // where its buttons are drawn (admin::partials.site-switch-button):
 //  - bsSiteButton: each button asks the one panel to open or close, and says which button did;
 //  - bsSiteSwitcher: the panel. Opening moves the focus into it and asks for the rows (never kept from an earlier
-//    opening: a role may be gone since); Esc, «Đóng» and the layer behind close it and give the focus back;
+//    opening: a role may be gone since), whose arrival is said politely; Esc from anywhere on the page, «Đóng» and
+//    the layer behind close it and give the focus back. The menu drawer it may open from stays as it was;
+//  - a lost answer offers «Thử lại»; an ended session offers the sign-in, which comes back to this page, as the
+//    session dialog does (admin-session.js); a refusal says so, and asking again would change nothing;
 //  - from 1024px it stands under the button that opened it; below, it is a sheet (admin-site-switcher.css).
 // A row is a plain link: the browser goes to that website's own address. The current one only closes the panel.
 
@@ -50,13 +53,16 @@ export function bsSiteSwitcher({ url, lang }) {
         open: false,
         sheet: false,
         busy: false,
-        failed: false,
+        // why there is no list: '' · lost (ask again) · ended (the session is over) · refused
+        failed: '',
+        loaded: false,
         sites: [],
         create: null,
         q: '',
         spot: {},
         from: null,
         turn: 0,
+        entering: null,
 
         get found() {
             const words = fold(this.q);
@@ -76,11 +82,38 @@ export function bsSiteSwitcher({ url, lang }) {
             }
             this.from = button;
             this.q = '';
+            this.sites = [];
+            this.create = null;
             this.open = true;
             this.place();
             this.tell(button);
-            this.$nextTick(() => this.$refs.panel.focus());
+            this.$nextTick(() => this.enter());
             this.load();
+        },
+
+        // The menu the button stands in may hold the focus with a trap of its own, and takes it back until the
+        // panel's trap has started: the panel asks again until the focus stays in it.
+        enter() {
+            clearTimeout(this.entering);
+            const { panel } = this.$refs;
+            if (!this.open || panel.contains(panel.ownerDocument.activeElement)) {
+                return;
+            }
+            panel.focus();
+            if (!panel.contains(panel.ownerDocument.activeElement)) {
+                this.entering = setTimeout(() => this.enter(), 20);
+            }
+        },
+
+        // Esc, heard on the window before anything else on the page: it closes the panel alone, wherever the focus
+        // is. A modal dialog over the panel (the session's) keeps its own Esc.
+        escape(e) {
+            const modal = e.target.closest?.('[aria-modal="true"]');
+            if (!this.open || (modal && modal !== this.$refs.panel)) {
+                return;
+            }
+            e.stopPropagation();
+            this.close(true);
         },
 
         place() {
@@ -100,31 +133,40 @@ export function bsSiteSwitcher({ url, lang }) {
 
         async load() {
             const turn = ++this.turn;
-            this.busy = this.sites.length === 0;
+            this.busy = true;
+            this.loaded = false;
             if (this.failed) {
                 this.$refs.panel.focus(); // «Thử lại» leaves with its alert
             }
-            this.failed = false;
+            this.failed = '';
+            let status = 0;
             try {
-                const answer = await fetch(url, { headers: { Accept: 'application/json', 'Accept-Language': lang, 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
+                const answer = await fetch(url, { headers: { Accept: 'application/json', 'Accept-Language': lang, 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin', redirect: 'manual' });
+                // the server sends a request of a session that is over to the sign-in, not followed here
+                status = answer.type === 'opaqueredirect' ? 401 : answer.status;
                 if (!answer.ok) {
-                    throw new Error(String(answer.status));
+                    throw new Error(String(status));
                 }
                 const { sites, create } = await answer.json();
                 if (turn === this.turn) {
                     this.sites = sites;
                     this.create = create;
+                    this.loaded = true;
                 }
             } catch {
                 if (turn === this.turn) {
-                    this.sites = [];
-                    this.create = null;
-                    this.failed = true;
+                    this.failed = { 401: 'ended', 403: 'refused' }[status] ?? 'lost';
                 }
             }
             if (turn === this.turn) {
                 this.busy = false;
             }
+        },
+
+        signIn() {
+            const { pathname, search } = window.location;
+            const page = window.document.querySelector('meta[name="bs-session-expired"]')?.content;
+            window.location.assign(`${page}?to=${encodeURIComponent(pathname + search)}&signin=1`);
         },
 
         pick(e, site) {
@@ -141,6 +183,7 @@ export function bsSiteSwitcher({ url, lang }) {
             this.open = false;
             this.turn++;
             this.busy = false;
+            clearTimeout(this.entering);
             this.tell(null);
             const from = this.from;
             if (back && from) {
