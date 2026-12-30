@@ -138,6 +138,7 @@ use App\Modules\Storefront\Http\Controllers\SearchSuggestController;
 use App\Modules\Storefront\Http\Controllers\SitemapController;
 use App\Modules\Storefront\Http\Controllers\StorefrontController;
 use App\Modules\Storefront\Http\Middleware\ConditionalGet;
+use App\Modules\Storefront\Http\Middleware\CountAiToolReads;
 use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
 use App\Modules\Storefront\Http\Middleware\PreloadHeadAssets;
 use App\Modules\Storefront\Http\Middleware\ServePageFormat;
@@ -839,7 +840,7 @@ Route::post(RecordCspReport::PATH, RecordCspReport::class)
 $storefrontSessionless = [StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class];
 $storefrontPage = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, 'site.active',
-    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 
 // ── Per-tenant sitemap + robots (same middleware as storefront; registered BEFORE the
@@ -906,7 +907,7 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    page here too; its slug is reserved, so no content can take the address (PathBuilder). ─────────
 $storefrontSearch = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 Route::get(PathBuilder::SEARCH_PATH, SearchController::class)
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
@@ -944,5 +945,5 @@ Route::fallback(StorefrontController::class)
     ->withoutMiddleware($storefrontSessionless)
     ->middleware([
         StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-        ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
+        ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
     ]);

@@ -5272,10 +5272,17 @@ final class Editor extends Component
         return $this->type === 'page' ? Cast::string(__('entries.ed.title_page')) : SectionWords::text($this->sectionKey, 'entries.ed.title_post');
     }
 
-    /** What is being edited, in the sentence: "trang", or the post section's name ("tin tức"). */
+    /** What is being edited, in the sentence: "trang", the section's own word for one item, or the section's name ("tin tức"). */
     private function unit(): string
     {
-        return $this->type === 'page' ? (string) __('entries.noun_page') : mb_strtolower($this->listLabel);
+        $own = 'sections.'.$this->sectionKey.'.entries.noun_post';
+
+        return match (true) {
+            $this->type === 'page' => (string) __('entries.noun_page'),
+            // a section whose name is not the name of one of its items («tài liệu» in «Thư viện tài liệu»)
+            Lang::has($own) => (string) __($own),
+            default => mb_strtolower($this->listLabel),
+        };
     }
 
     /** Whether visitors can open the website in the open language, as the language bar read it (no bar: a one-language site). */

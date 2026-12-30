@@ -2,6 +2,7 @@
 
 namespace App\Modules\Catalog\Models;
 
+use App\Modules\Catalog\Casts\CleanDescription;
 use App\Modules\Catalog\Support\ProductDescriptionUsage;
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Catalog\Support\ProductSiteWords;
@@ -37,6 +38,13 @@ class ProductTranslation extends Model
 
     #[\Override]
     protected $guarded = [];
+
+    /** @return array<string, string> */
+    #[\Override]
+    protected function casts(): array
+    {
+        return ['description' => CleanDescription::class];
+    }
 
     /** The categories' public totals follow this row's language (CountsInCategoryPublicTotals). */
     public function categoryPivot(): string

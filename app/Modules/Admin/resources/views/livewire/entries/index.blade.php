@@ -185,7 +185,7 @@
             ['label' => $sectionLabel, 'url' => route('admin.entries.index', $sectionKey ? ['section' => $sectionKey] : [])],
             ['label' => __('admin.list')],
         ]"
-        :desc="__('entries.desc_'.$type, ['label' => mb_strtolower(mb_substr($sectionLabel, 0, 1)).mb_substr($sectionLabel, 1)])"
+        :desc="$words('entries.desc_'.$type, ['label' => mb_strtolower(mb_substr($sectionLabel, 0, 1)).mb_substr($sectionLabel, 1)])"
         :mdesc="$words('entries.mdesc_'.$type)" :guide="$guide">
         {{-- Only with the right to create; a member limited to some categories gets the page list's button locked,
              with the reason (a page has no category). --}}

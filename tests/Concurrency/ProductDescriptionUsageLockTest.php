@@ -23,7 +23,7 @@ beforeEach(function (): void {
         'collection' => 'library', 'slug' => 'a', 'hash' => hash('sha256', 'a'), 'storage_key' => 'aaaaaa/a-ab12.png',
         'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
     ]));
-    $this->html = '<p><img src="https://files.test/aaaaaa/a-ab12.png" alt=""></p>';
+    $this->html = '<p><img src="https://files.test/aaaaaa/a-ab12.png" alt="" /></p>';
     $this->product = app(Tenancy::class)->enter(1, function (): Product {
         $product = Product::query()->create(['status' => 'published']);
         $product->translations()->create(['locale' => 'vi', 'name' => 'Máy', 'slug' => 'may', 'description' => '<p>Chữ</p>']);

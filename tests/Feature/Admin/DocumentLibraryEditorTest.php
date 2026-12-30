@@ -117,6 +117,14 @@ it('draws the card for a post of the library only, beside the cards every post h
     });
 });
 
+it('calls one item of the library a document, never by the section\'s name', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        dleOpen($user, dlePost(dleSection()))->assertSee('Sửa tài liệu')->assertSee('Nhập nội dung tài liệu…')
+            ->assertDontSee('Sửa thư viện')->assertDontSee('nội dung thư viện');
+    });
+});
+
 it('saves the picked file with the post, the second in the place of the first', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $post = dlePost(dleSection());
