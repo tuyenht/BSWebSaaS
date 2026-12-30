@@ -166,8 +166,8 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
     }
 
     /**
-     * Whether an authenticator app is turned on and confirmed: what the console asks of platform staff, and what
-     * an application they connected to a website works under.
+     * Whether an authenticator app is turned on and confirmed: what the console asks of platform staff, what a
+     * website may ask of its members, and what an application they connected to a website works under.
      */
     public function hasAuthenticatorApp(): bool
     {
