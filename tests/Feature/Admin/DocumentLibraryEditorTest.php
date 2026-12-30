@@ -324,6 +324,19 @@ it('does not take a live post of another section into the library through the fo
     });
 });
 
+it('tells how to bring a live post of another section into the library, where its file is chosen', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $library = dleSection();
+        $post = dlePost(dleSection('posts'));
+        app(PublishEntry::class)->handle($post->fresh(), 'vi', $user);
+
+        $editor = dleOpen($user, $post->fresh())->call('moveToSection', DocumentLibrary::KEY, $library->ulid)->assertHasErrors('move');
+        expect($editor->errors()->first('move'))->toContain('Hãy gỡ bài khỏi website, chuyển mục, chọn tệp rồi đăng lại.')
+            ->and($post->fresh()->status)->toBe('published');
+    });
+});
+
 it('leaves no hidden annex behind when the file is taken off, and puts back exactly what was there', function (): void {
     DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
     app(Tenancy::class)->enter(1, function (): void {

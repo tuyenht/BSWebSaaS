@@ -4953,6 +4953,7 @@
     "entries.move.err_trashed": "Bài đang ở Thùng rác. Hãy khôi phục bài trước rồi chuyển.",
     "entries.move.err_approved_later": "Bài đã được duyệt và hẹn giờ đăng. Hãy bấm «Hủy hẹn giờ» trước rồi chuyển.",
     "entries.move.err_change_open": "Bài đang có thay đổi chờ đăng. Hãy đăng hoặc bỏ thay đổi đó trước rồi chuyển.",
+    "entries.move.err_no_file": "Bài này đang hiện trên website, mà mỗi tài liệu cần một tệp. Hãy gỡ bài khỏi website, chuyển mục, chọn tệp rồi đăng lại.",
     "entries.move.err_unsaved": "Bạn đang có chữ chưa lưu. Lưu bài trước rồi chuyển — chuyển bài sẽ mở lại bài ở mục mới, chữ chưa lưu không được giữ.",
     "entries.move.err_source_governed": "Mục :section có quy trình duyệt, nên bài trong mục này chưa chuyển ra mục khác được.",
     "entries.move.err_target_forbidden": "Bạn chưa có quyền viết bài ở mục :section. Nhờ Chủ website hoặc Quản trị cấp quyền, hoặc chuyển giúp.",
