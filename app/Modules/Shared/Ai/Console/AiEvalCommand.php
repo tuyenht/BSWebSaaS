@@ -107,7 +107,7 @@ final class AiEvalCommand extends Command
                     $errors = [];
                     for ($run = 0; $run < $repeat; $run++) {
                         $result = $ai->probe($set['texts'], $set['from'], $to, $model, $set['context']);
-                        $cost += self::cost($model, $result['input'], $result['output']);
+                        $cost += self::cost($model, $result);
                         $ms += $result['ms'];
                         // what the user gets: the first answers, or the repaired ones when the repair succeeds
                         $final = $result['answers'];
@@ -118,7 +118,7 @@ final class AiEvalCommand extends Command
                                 $lint = AnthropicTextTranslator::repair($set['texts'], $result['answers'], $set['from'], $to, $model, $timeout, $set['context'], $repair);
                                 $first += $lint['blocks_first'];
                                 $after += $lint['blocks_after'];
-                                $cost += self::cost($model, $lint['input'], $lint['output']);
+                                $cost += self::cost($model, $lint);
                                 $final = $lint['answers'];
                             } catch (Throwable $e) {
                                 $errors[$e::class] = $e::class;
@@ -281,10 +281,14 @@ final class AiEvalCommand extends Command
         return array_values(array_unique(array_filter(array_map(trim(...), $named), static fn (string $m): bool => $m !== '')));
     }
 
-    /** USD for the tokens of one translate call, priced as the ledger prices it; for the printed table only. */
-    private static function cost(string $model, int $input, int $output): float
+    /**
+     * USD for the tokens of one translate call, priced as the ledger prices it; for the printed table only.
+     *
+     * @param  array{input: int, output: int, cache_read: int, cache_write: int, ...}  $of
+     */
+    private static function cost(string $model, array $of): float
     {
-        return AiGateway::modelCostMicroUsd($model, $input, $output, provider: AiProviderCall::providerOf(AiTask::Translate->value)) / 1_000_000;
+        return AiGateway::modelCostMicroUsd($model, $of['input'], $of['output'], $of['cache_read'], $of['cache_write'], AiProviderCall::providerOf(AiTask::Translate->value)) / 1_000_000;
     }
 
     /**

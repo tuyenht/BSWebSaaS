@@ -12,6 +12,7 @@ use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -22,7 +23,7 @@ use Throwable;
  * driver as StoredAiKeys matches it, retired ones left out. There may be several (two accounts at one vendor, two
  * names of one model), and a call does not say which was its own: their price counts only when all of them have
  * the same one in force. A column of 0 is a price nobody entered (the table's default): a row without its input
- * or its output price prices no text.
+ * or its output price prices no text. A price that was entered and does not count is reported, once a request.
  *
  * One query for each provider and model asked, kept for one request or queued job (scoped): the whole dated list,
  * a row for each price change, so that calls made at different moments each find their own. The read runs in a
@@ -34,37 +35,43 @@ final class StoredModelPrices implements ModelPrices
     /** A cost waits no longer than this for its price; shorter than PostgreSQL's deadlock_timeout (1 s). */
     private const int READ_MILLISECONDS = 500;
 
+    /** 1,000 USD per million tokens: a price above it is a slip, and the cost of a large call would pass an integer. */
+    private const int MOST = 1_000_000_000;
+
     /** @var array<string, array<string, list<list<array{from: CarbonImmutable, price: ModelPrice|null}>>>> provider → model → each channel's prices, newest first */
     private array $channels = [];
 
-    private bool $reported = false;
+    /** @var array<string, true> */
+    private array $told = [];
 
     public function __construct(private readonly BoundedRead $bounded) {}
 
     public function inForce(string $provider, string $model, CarbonInterface $at): ?ModelPrice
     {
-        $agreed = null;
-        foreach ($this->channels[$provider][$model] ??= $this->read($provider, $model) as $dated) {
-            $price = self::newest($dated, $at);
-            if ($price === null || ($agreed !== null && ! $agreed->equals($price))) {
+        $channels = $this->channels[$provider][$model] ??= $this->read($provider, $model);
+        $rows = array_map(static fn (array $dated): ?array => array_find($dated, static fn (array $row): bool => $row['from'] <= $at), $channels);
+        $agreed = $rows[0]['price'] ?? null;
+        foreach ($rows as $row) {
+            $price = $row['price'] ?? null;
+            if ($price === null || $agreed === null || ! $agreed->equals($price)) {
+                if (array_filter($rows) !== []) {
+                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. Its channels do not all have the same one, or an input or output price is missing or out of range."));
+                }
+
                 return null;
             }
-            $agreed = $price;
         }
 
         return $agreed;
     }
 
-    /** @param  list<array{from: CarbonImmutable, price: ModelPrice|null}>  $dated  newest first */
-    private static function newest(array $dated, CarbonInterface $at): ?ModelPrice
+    /** Reports what keeps a price from being used, each kind once a request. */
+    private function tell(string $about, Throwable $e): void
     {
-        foreach ($dated as ['from' => $from, 'price' => $price]) {
-            if ($from <= $at) {
-                return $price;
-            }
+        if (! isset($this->told[$about])) {
+            $this->told[$about] = true;
+            report($e);
         }
-
-        return null;
     }
 
     /** @return list<list<array{from: CarbonImmutable, price: ModelPrice|null}>> */
@@ -81,26 +88,22 @@ final class StoredModelPrices implements ModelPrices
             ->get(['c.id as channel', 'r.effective_from', 'r.input_micro_usd_per_mtok', 'r.output_micro_usd_per_mtok', 'r.cache_write_micro_usd_per_mtok', 'r.cache_read_micro_usd_per_mtok']);
         try {
             $read = DB::transactionLevel() > 0 ? $this->bounded->within($rows, self::READ_MILLISECONDS) : $this->bounded->run($rows, self::READ_MILLISECONDS);
-        } catch (Throwable $e) {
-            if (! $this->reported) {
-                $this->reported = true;
-                report($e);
+            $channels = [];
+            foreach ($read as $row) {
+                $channel = Cast::int($row->channel);
+                $channels[$channel] ??= [];
+                if ($row->effective_from !== null) {
+                    // the text carries its UTC offset
+                    $channels[$channel][] = ['from' => CarbonImmutable::parse(Cast::string($row->effective_from)), 'price' => self::price($row)];
+                }
             }
+
+            return array_values($channels);
+        } catch (Throwable $e) {
+            $this->tell('the read', $e);
 
             return [];
         }
-
-        $channels = [];
-        foreach ($read as $row) {
-            $channel = Cast::int($row->channel);
-            $channels[$channel] ??= [];
-            if ($row->effective_from !== null) {
-                // the text carries its UTC offset
-                $channels[$channel][] = ['from' => CarbonImmutable::parse(Cast::string($row->effective_from)), 'price' => self::price($row)];
-            }
-        }
-
-        return array_values($channels);
     }
 
     private static function price(object $row): ?ModelPrice
@@ -108,7 +111,7 @@ final class StoredModelPrices implements ModelPrices
         $row = (array) $row;
         $of = static fn (string $kind): int => Cast::int($row[$kind.'_micro_usd_per_mtok'] ?? null);
 
-        return $of('input') > 0 && $of('output') > 0
+        return min($of('input'), $of('output')) > 0 && max(array_map($of, ['input', 'output', 'cache_write', 'cache_read'])) <= self::MOST
             ? new ModelPrice($of('input'), $of('output'), $of('cache_write') ?: null, $of('cache_read') ?: null)
             : null;
     }

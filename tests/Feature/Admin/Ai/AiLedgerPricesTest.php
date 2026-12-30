@@ -210,9 +210,51 @@ it('uses the configuration while the table does not price the model', function (
     'a channel with no price' => [fn () => alpChannel()],
     'a retired channel' => [fn () => alpPrice(alpChannel(status: 'retired'), 3_000_000, 9_000_000)],
     'a retired provider' => [fn () => alpPrice(alpChannel(alpProvider(status: 'retired')), 3_000_000, 9_000_000)],
+    'a price from a later day only' => [fn () => alpPrice(alpChannel(), 3_000_000, 9_000_000, '2099-01-01 00:00:00+00')],
+]);
+
+it('reports once a request that a price entered in the table does not count, and uses the configuration', function (Closure $catalog): void {
+    Exceptions::fake();
+    $catalog();
+
+    expect(alpInput())->toBe(1_000_000)->and(alpInput())->toBe(1_000_000);
+    Exceptions::assertReportedCount(1);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => str_contains($e->getMessage(), ALP_MODEL.' through anthropic'));
+})->with([
     'no output price' => [fn () => alpPrice(alpChannel(), 3_000_000, 0)],
     'no input price' => [fn () => alpPrice(alpChannel(), 0, 9_000_000)],
+    'an input price nobody asks' => [fn () => alpPrice(alpChannel(), 10_000_000_000_000, 9_000_000)],
+    'a prompt cache price nobody asks' => [fn () => alpPrice(alpChannel(), 3_000_000, 9_000_000, read: 1_000_000_001)],
+    'two channels that differ' => [function (): void {
+        alpPrice(alpChannel(), 3_000_000, 9_000_000);
+        alpPrice(alpChannel(alpProvider()), 3_000_000, 9_000_001);
+    }],
+    'the second channel without a price' => [function (): void {
+        alpPrice(alpChannel(), 3_000_000, 9_000_000);
+        alpChannel(alpProvider());
+    }],
+    'the first channel without a price' => [function (): void {
+        alpChannel();
+        alpPrice(alpChannel(alpProvider()), 3_000_000, 9_000_000);
+    }],
 ]);
+
+it('takes the highest price it accepts for the largest call the ledger can hold', function (): void {
+    alpPrice(alpChannel(), 1_000_000_000, 1_000_000_000);
+
+    expect(AiGateway::costMicroUsd(AiTask::Translate, 2_147_483_647, 2_147_483_647, 0, 2_147_483_647))->toBe(4_831_838_205_750);
+});
+
+it('uses the configuration, and does not throw, for a row whose date cannot be read', function (): void {
+    DB::table('ai_model_prices')->insert([
+        'channel_id' => alpChannel()->id, 'input_micro_usd_per_mtok' => 3_000_000, 'output_micro_usd_per_mtok' => 9_000_000,
+        'effective_from' => '-infinity',
+    ]);
+    Exceptions::fake();
+
+    expect(alpInput())->toBe(1_000_000);
+    Exceptions::assertReportedCount(1);
+});
 
 it('records 0 and reports it when neither the table nor the configuration prices the model', function (): void {
     Exceptions::fake();
@@ -350,16 +392,16 @@ it('keeps no price past the request that read it', function (): void {
 
 it('prints in ai:eval the cost at the table\'s price', function (): void {
     config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
-    alpPrice(alpChannel(), 3_000_000, 9_000_000);
+    alpPrice(alpChannel(), 3_000_000, 9_000_000, write: 3_750_000, read: 300_000);
     TextTranslationAgent::fake(static function (string $prompt): StructuredTextResponse {
         $answer = ['translations' => json_decode($prompt, true)];
 
-        return new StructuredTextResponse($answer, (string) json_encode($answer), new TextUsage(100_000, 0), new Meta('anthropic', ALP_MODEL));
+        return new StructuredTextResponse($answer, (string) json_encode($answer), new TextUsage(100_000, 0, 40_000, 50_000), new Meta('anthropic', ALP_MODEL));
     });
 
-    // the sample's three languages, a call each
+    // the sample's three languages, a call each: 10,000 plain, 40,000 read from the prompt cache, 50,000 written to it
     expect(Artisan::call('ai:eval', ['task' => 'translate', '--model' => [ALP_MODEL], '--no-repair' => true]))->toBe(0)
-        ->and(Artisan::output())->toMatch('/'.ALP_MODEL.'\s*\|\s*all\s*\|\s*\|[^|]*\|\s*0\.9000\s*\|/');
+        ->and(Artisan::output())->toMatch('/'.ALP_MODEL.'\s*\|\s*all\s*\|\s*\|[^|]*\|\s*0\.6885\s*\|/');
 });
 
 it('uses the configuration where no price table is bound', function (): void {

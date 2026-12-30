@@ -502,7 +502,7 @@ final readonly class AiGateway
         }
         $price = self::listPrice($provider, $model, $at ?? now());
         if ($price === null) {
-            report(new RuntimeException("AI model {$model} has no list price (bs-ai.prices): its cost is recorded as 0."));
+            report(new RuntimeException("AI model {$model} has no list price (ai_model_prices, bs-ai.prices): its cost is recorded as 0."));
 
             return 0;
         }
@@ -543,7 +543,7 @@ final readonly class AiGateway
      * models on fixed samples; never on a website's path (no slot, no book, no retry).
      *
      * @param  list<string>  $texts
-     * @return array{answers: list<string|null>, input: int, output: int, ms: int, error: string|null}
+     * @return array{answers: list<string|null>, input: int, output: int, cache_read: int, cache_write: int, ms: int, error: string|null}
      */
     public function probe(array $texts, string $from, string $to, string $model, ?TranslationContext $context = null): array
     {
@@ -551,9 +551,9 @@ final readonly class AiGateway
         $none = array_map(static fn (string $text): ?string => null, $texts);
         try {
             $answer = AnthropicTextTranslator::once($texts, $from, $to, $model, max(1, Cast::int(config('bs-ai.translate.timeout'), 20)), $context);
-            $result = ['answers' => $answer['answers'] ?? $none, 'input' => $answer['input'], 'output' => $answer['output'], 'error' => $answer['answers'] === null ? 'shape' : null];
+            $result = ['answers' => $answer['answers'] ?? $none, 'input' => $answer['input'], 'output' => $answer['output'], 'cache_read' => $answer['cache_read'], 'cache_write' => $answer['cache_write'], 'error' => $answer['answers'] === null ? 'shape' : null];
         } catch (Throwable $e) {
-            $result = ['answers' => $none, 'input' => 0, 'output' => 0, 'error' => $e::class];
+            $result = ['answers' => $none, 'input' => 0, 'output' => 0, 'cache_read' => 0, 'cache_write' => 0, 'error' => $e::class];
         }
 
         return [...$result, 'ms' => (int) round((hrtime(true) - $started) / 1_000_000)];
