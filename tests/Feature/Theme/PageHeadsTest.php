@@ -52,6 +52,16 @@ describe('the title band', function (): void {
         expect($css)->toMatch('#\.page-band \.sf-crumbs--dark :is\(\.sf-crumbs__current, \.sf-crumbs__link:hover, \.sf-crumbs__link:focus-visible\) \{\s*color: inherit;#');
     });
 
+    it('draws its pattern and its tick in colours that show on every colour set', function (): void {
+        $css = StorefrontCss::all();
+
+        // the lines take the title's colour, so they show on a light ground too
+        expect($css)->toMatch('#\.page-band--pattern::before \{[^}]*linear-gradient\(45deg, var\(--sch-head, \#fff\)[^}]*linear-gradient\(-45deg, var\(--sch-head, \#fff\)#')
+            // on the brand ground the disc is not the ground's own colour
+            ->toContain(".sf-s--sch-brand .page-band__mark {\n    background: var(--sch-pri-bg);\n}")
+            ->toContain(".sf-s--sch-brand .page-band__mark .icon {\n    color: var(--sch-pri-fg);\n}");
+    });
+
     it('draws the gold tick above the title only when asked, hidden from screen readers', function (): void {
         $html = headsBand(['mark' => 'check', 'pattern' => 'on']);
 

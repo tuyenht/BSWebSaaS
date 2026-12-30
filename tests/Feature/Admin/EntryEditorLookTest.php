@@ -105,6 +105,21 @@ it('warns when two strong bands of the same set sit side by side', function (): 
     });
 });
 
+it('does not count a block under its own photo as a dark band beside another', function (): void {
+    $clash = __('entries.look_scheme_clash', ['scheme' => __('entries.look_scheme_dark')]);
+
+    lookEditor([['type' => 'page_header', 'props' => ['title' => 'Một']], ['type' => 'cta', 'props' => ['heading' => 'Hai']]], function (Testable $test) use ($clash): void {
+        $test->assertSee($clash)
+            ->set('blocks.0.props.image_url', '1')
+            ->assertDontSee($clash)
+            ->set('blocks.0', ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'A', 'image_url' => '1'], ['heading' => 'B', 'image_url' => '2']]]])
+            ->assertDontSee($clash)
+            // one slide without a photo shows the ground again
+            ->set('blocks.0.props.slides.1.image_url', '')
+            ->assertSee($clash);
+    });
+});
+
 it('joins the top and bottom spacing unless shown apart', function (): void {
     lookEditor([['type' => 'richtext', 'props' => []]], function (Testable $test): void {
         $test->call('setLook', 0, 'spacing', 'l')

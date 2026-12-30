@@ -4021,15 +4021,15 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
 }
 
 /* ───── Page heads: title band variants, section head alignment and rule ───── */
-/* A title band without a photo: dark with the thin diagonal pattern the boards draw (45deg and -45deg lines, 10% white). */
+/* A title band without a photo: dark with the thin diagonal pattern the boards draw (45deg and -45deg lines, 10% of the title's colour: white, or the colour set's). */
 .page-band--pattern::before {
     content: "";
     position: absolute;
     inset: 0;
     opacity: 0.1;
     background-image:
-        repeating-linear-gradient(45deg, #fff 0 1px, transparent 1px 22px),
-        repeating-linear-gradient(-45deg, #fff 0 1px, transparent 1px 22px);
+        repeating-linear-gradient(45deg, var(--sch-head, #fff) 0 1px, transparent 1px 22px),
+        repeating-linear-gradient(-45deg, var(--sch-head, #fff) 0 1px, transparent 1px 22px);
     pointer-events: none;
 }
 
@@ -4056,6 +4056,15 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     width: 2.5rem;
     height: 2.5rem;
     color: var(--color-dark);
+}
+
+/* On the brand set's ground the disc would be the ground's own colour: it takes the main button's pair. */
+.sf-s--sch-brand .page-band__mark {
+    background: var(--sch-pri-bg);
+}
+
+.sf-s--sch-brand .page-band__mark .icon {
+    color: var(--sch-pri-fg);
 }
 
 @media (prefers-reduced-motion: no-preference) {

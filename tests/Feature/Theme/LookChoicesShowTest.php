@@ -481,5 +481,14 @@ it('shows the visitor every choice «Trình bày» offers', function (string $ty
     expect($unexpected)->toBe([], "{$type} has choices that do not reach the visitor: give the class a rule in the block's stylesheet, or list it in LOOK_SHOW_UNSTYLED (needs no rule) or the choice in LOOK_SHOW_DEAD (changes nothing), with the reason")
         ->and(array_keys(array_diff_key($known, $found)))->toBe([], "{$type} lists choices as dead that do reach the visitor")
         // the panel's sentence about the widths is not said where «Tràn viền» does nothing
-        ->and(isset($known['width=full']) && LookRows::widerOnly($type))->toBeFalse();
+        ->and(isset($known['width=full']) && LookRows::widerOnly($type, []))->toBeFalse();
 })->with('look choice block types');
+
+it('says the widths differ on a wider screen only for a block that really grows there', function (string $type, array $props, bool $grows): void {
+    expect(LookRows::widerOnly($type, $props))->toBe($grows);
+})->with([
+    'words' => ['richtext', [], true],
+    'questions keep a reading column' => ['faq', [], false],
+    'the standard player keeps its width' => ['video', [], false],
+    'the wide player fills the column' => ['video', ['player_width' => 'wide'], true],
+]);

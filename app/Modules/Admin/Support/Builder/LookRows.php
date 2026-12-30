@@ -48,7 +48,7 @@ final class LookRows
     ];
 
     /** Kinds that «Tràn viền» does not make wider, or whose words keep a narrower column than «Chuẩn» gives. */
-    private const array OWN_WIDTH = ['hero_slider', 'cta', 'consult', 'recent_posts', 'category_list', 'file_card', 'form', 'richtext_html'];
+    private const array OWN_WIDTH = ['hero_slider', 'cta', 'consult', 'recent_posts', 'category_list', 'faq', 'file_card', 'form', 'richtext_html'];
 
     /** The settings of a row that scrolls. */
     private const array SCROLLING = ['autoplay', 'arrows', 'advance', 'loop'];
@@ -56,9 +56,18 @@ final class LookRows
     /** The order the panel shows the `display` group in. */
     private const array DISPLAY = ['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop', 'view_all'];
 
-    /** Whether «Chuẩn» and «Tràn viền» differ for this kind only on a page wider than the desktop preview. */
-    public static function widerOnly(string $type): bool
+    /**
+     * Whether «Chuẩn» and «Tràn viền» differ for this block only on a page wider than the desktop preview.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function widerOnly(string $type, array $props): bool
     {
+        // The standard player keeps its own width; only the wide one fills the page's column.
+        if ($type === 'video') {
+            return ($props['player_width'] ?? null) === 'wide';
+        }
+
         return ! in_array($type, self::OWN_WIDTH, true);
     }
 

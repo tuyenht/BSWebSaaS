@@ -86,6 +86,19 @@ it('opens a band-button slider with the buttons on each slide and saves that sha
     });
 });
 
+it('changes the words of the chosen slide only', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = bssMember();
+        $page = bssPage($member);
+        $before = bssOpen($member, $page)->call('save')->assertHasNoErrors();
+        $slides = bssStored($page)['slides'];
+
+        $before->set('blocks.0.props.slides.1.heading', 'Hai mới')->call('save')->assertHasNoErrors();
+
+        expect(bssStored($page)['slides'])->toEqual([$slides[0], ['heading' => 'Hai mới'] + $slides[1]]);
+    });
+});
+
 it('gives each slide its own buttons in a layout kept on this device before the move', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = bssMember();

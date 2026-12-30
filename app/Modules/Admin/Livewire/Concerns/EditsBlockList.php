@@ -884,19 +884,23 @@ trait EditsBlockList
     {
         $schemes = [];
         $types = [];
+        // the ground a visitor sees between two blocks: a block under its own photos shows no colour set
+        $grounds = [];
         foreach (array_keys($this->blocks) as $i) {
             $props = $this->lookProps($i);
             $types[$i] = is_string($this->blocks[$i]['type'] ?? null) ? $this->blocks[$i]['type'] : '';
             $schemes[$i] = ($props['bg'] ?? null) === 'image' ? null : StyleProps::schemeOf($props, $types[$i]);
+            $grounds[$i] = LookRows::photoBehind($types[$i], $props) ? null : $schemes[$i];
         }
 
         $looks = [];
         foreach (array_keys($this->blocks) as $i) {
             $scheme = $schemes[$i];
-            $heavy = $scheme === 'brand' || $scheme === 'dark';
+            $ground = $grounds[$i];
+            $heavy = $ground === 'brand' || $ground === 'dark';
             $looks[$i] = [
                 'scheme' => $scheme ?? StyleProps::schemeOf(['bg' => 'scheme'] + $this->lookProps($i), $types[$i]),
-                'clash' => $heavy && (($schemes[$i - 1] ?? null) === $scheme || ($schemes[$i + 1] ?? null) === $scheme),
+                'clash' => $heavy && (($grounds[$i - 1] ?? null) === $ground || ($grounds[$i + 1] ?? null) === $ground),
                 'image' => $scheme === null,
                 'first' => $i === 0,
                 'split' => $this->spacingSplit($i),
