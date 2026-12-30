@@ -2,7 +2,8 @@
     use App\Modules\Admin\Livewire\WebsiteAppearanceSettings;
     use Illuminate\Support\Js;
 
-    // "Giao diện website" (design: settings section `appearance`), in the frame "Thông tin chung" and
+    // "Giao diện website" (design: settings section `appearance`): first the preview of the website in
+    // the draft brand colour, then the cards, in the frame "Thông tin chung" and
     // "Google & mạng xã hội" use: the row that says when the section was last saved (with
     // "Khôi phục mặc định"; on phones the row shows only once something was saved and the button
     // moves into the "⋮" of the title row), one card per group and the page's own save bar. Each
@@ -12,24 +13,30 @@
     $glyph = 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
     $label = 'text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong';
     $errorCount = count($errors->keys());
-    $groups = ['brand' => [...WebsiteAppearanceSettings::SLOTS, 'share']];
+    $groups = ['color' => ['brand_color'], 'brand' => [...WebsiteAppearanceSettings::SLOTS, 'share']];
     // "Có tìm kiếm" and the phone menu's tone and accent: only for a site that has a header setting.
     if ($hasMenu) {
         $groups['menu'] = ['search', 'tone', 'accent'];
     }
+    // The error keys each card answers for: its badge counts its own errors, the banner counts the page's.
+    $errorKeys = ['color' => '/\Abrand\z/', 'brand' => '/\Aimages(\.|\z)/', 'menu' => '/\A(tone|accent)\z/'];
     $infoBox = 'rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]';
     // Each choice: its options in the design's order (value → swatch, when it has one).
     $choices = [
         'tone' => ['auto' => null, 'light' => null, 'dark' => null],
-        'accent' => ['neutral' => 'var(--color-text-muted)', 'brand' => $brandColor],
+        'accent' => ['neutral' => 'var(--color-text-muted)', 'brand' => $shownBrand],
     ];
 @endphp
 <x-bs-admin::settings-shell active="appearance" :unsaved="$changes" :invalid="$errorCount" live-errors first-error="look-first-error">
     <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.website_look')" /></x-slot:more>
 
+    @assets
+        @vite('resources/css/admin-website-look.css')
+    @endassets
+
     <div class="@container/look flex flex-col gap-4" data-set-form
-         x-data="{ open: 'brand', info: null }"
-         x-on:look-first-error.window="open = {{ Js::from($errors->has('tone') || $errors->has('accent') ? 'menu' : 'brand') }}; $nextTick(() => $el.querySelector('[data-ferr-focus]')?.focus())">
+         x-data="{ open: 'color', info: null }"
+         x-on:look-first-error.window="open = {{ Js::from($errors->has('brand') ? 'color' : ($errors->has('tone') || $errors->has('accent') ? 'menu' : 'brand')) }}; $nextTick(() => $el.querySelector('[data-ferr-focus]')?.focus())">
 
         <x-bs-admin::settings-stamp :stamp="$stamp" />
 
@@ -37,10 +44,69 @@
             <x-bs-admin::alert color="danger" icon="ri-error-warning">{{ __('admin.gs.banner', ['count' => $errorCount]) }}</x-bs-admin::alert>
         @endif
 
+        {{-- The preview is a picture of the website: each frame is read as its label only and holds nothing to focus. --}}
+        <div class="flex flex-col gap-2.5" data-look-preview style="@foreach ($preview['colors'] as $role => $color)--pv-{{ $role }}: {{ $color }}; @endforeach">
+            <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-[calc(0.8125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.look.pv.title') }}</h2>
+                <span class="text-caption text-text-muted">{{ __('admin.look.pv.note') }}</span>
+            </div>
+            <div class="look-pv">
+                @foreach (['computer' => 'ri-computer', 'phone' => 'ri-smartphone'] as $frame => $icon)
+                    <figure class="look-pv-frame look-pv-{{ $frame }}" role="img" aria-label="{{ __('admin.look.pv.aria_'.$frame) }}" data-look-frame="{{ $frame }}">
+                        <div aria-hidden="true">
+                            <div class="look-pv-cap"><x-bs-admin::icon :name="$icon" class="size-ic-sm" />{{ __('admin.look.pv.'.$frame) }}</div>
+                            <div class="look-pv-hdr">
+                                <span class="look-pv-logo">{{ $preview['site'] }}</span>
+                                @if ($frame === 'computer')
+                                    @foreach (['services', 'projects', 'contact'] as $item)
+                                        <span class="look-pv-nav">{{ __('admin.look.pv.'.$item) }}</span>
+                                    @endforeach
+                                    <span class="look-pv-btn">{{ __('admin.look.pv.quote') }}</span>
+                                @else
+                                    <span class="look-pv-btn look-pv-btn-out">{{ __('admin.look.pv.menu') }}</span>
+                                @endif
+                            </div>
+                            <div class="look-pv-hero">
+                                <span class="look-pv-chip">{{ __('admin.look.pv.chip') }}</span>
+                                <span class="look-pv-h">{{ __('admin.look.pv.headline') }}</span>
+                                @if ($frame === 'computer')
+                                    <span class="look-pv-p">{{ __('admin.look.pv.lead') }}</span>
+                                    <span class="flex flex-wrap gap-2">
+                                        <span class="look-pv-btn">{{ __('admin.look.pv.quote') }}</span>
+                                        <span class="look-pv-btn look-pv-btn-out">{{ __('admin.look.pv.see_projects') }}</span>
+                                    </span>
+                                @else
+                                    <span class="look-pv-btn">{{ __('admin.look.pv.quote') }}</span>
+                                @endif
+                            </div>
+                            <div class="look-pv-cards">
+                                @foreach ($frame === 'computer' ? ['turning', 'milling'] : ['turning'] as $card)
+                                    <div class="look-pv-card">
+                                        <span class="look-pv-title">{{ __('admin.look.pv.'.$card) }}</span>
+                                        @if ($frame === 'computer')
+                                            <span class="look-pv-p">{{ __('admin.look.pv.'.$card.'_d') }}</span>
+                                        @endif
+                                        <span class="look-pv-link">{{ __('admin.look.pv.more') }}</span>
+                                    </div>
+                                @endforeach
+                            </div>
+                            <div class="look-pv-foot">
+                                @if ($frame === 'computer')
+                                    <span>{{ $preview['site'] }} · 0901 234 567</span>
+                                @endif
+                                <span class="look-pv-foot-link">{{ __('admin.look.pv.privacy') }}</span>
+                            </div>
+                        </div>
+                    </figure>
+                @endforeach
+            </div>
+        </div>
+
         <div class="flex flex-col gap-3">
             @foreach ($groups as $group => $fields)
                 @php
                     $bodyId = 'look-g-'.$group;
+                    $groupBad = count(preg_grep($errorKeys[$group], $errors->keys()) ?: []);
                 @endphp
                 <div class="overflow-hidden rounded-[9px] border bg-surface"
                      x-bind:class="open === {{ Js::from($group) }} ? 'border-primary-text/25 shadow-card' : 'border-border'"
@@ -53,8 +119,8 @@
                             <span class="inline-flex shrink-0 text-text-muted" x-show="open !== {{ Js::from($group) }}" x-cloak><x-bs-admin::icon name="ri-add" :class="$glyph" /></span>
                             <span class="inline-flex shrink-0 text-primary-text" x-show="open === {{ Js::from($group) }}"><x-bs-admin::icon name="ri-subtract" :class="$glyph" /></span>
                             <span class="min-w-0 flex-1 text-[calc(0.875rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.look.g.'.$group) }}</span>
-                            @if ($errorCount > 0)
-                                <span class="shrink-0 rounded-full bg-danger-soft px-2 py-0.5 text-caption font-bold whitespace-nowrap text-danger-text">{{ __('admin.gs.errs', ['count' => $errorCount]) }}</span>
+                            @if ($groupBad > 0)
+                                <span class="shrink-0 rounded-full bg-danger-soft px-2 py-0.5 text-caption font-bold whitespace-nowrap text-danger-text">{{ __('admin.gs.errs', ['count' => $groupBad]) }}</span>
                             @endif
                             <span class="shrink-0 text-caption whitespace-nowrap text-text-muted">{{ __('admin.gs.items', ['count' => count($fields)]) }}</span>
                         </button>
@@ -66,6 +132,55 @@
                                 $fid = 'look-'.$key;
                                 $errId = $fid.'-err';
                             @endphp
+
+                            @if ($key === 'brand_color')
+                                {{-- "Màu thương hiệu": the picker and the code box are one value; the ten steps come from it. --}}
+                                @php
+                                    $bad = $errors->has('brand');
+                                @endphp
+                                <div class="flex min-w-0 flex-col gap-2.5" wire:key="look-f-brand-color" data-look-color data-jump="brand-color">
+                                    <div class="flex flex-wrap items-end gap-3">
+                                        <div class="flex flex-col gap-1.5">
+                                            <label for="look-color-pick" class="{{ $label }}">{{ __('admin.look.f.brand_color') }}</label>
+                                            <input type="color" id="look-color-pick" value="{{ $shownBrand }}" x-effect="$el.value = $wire.shownBrand"
+                                                   x-on:change="$wire.set('brand', $event.target.value)" aria-label="{{ __('admin.look.color_pick') }}"
+                                                   class="h-control w-14 cursor-pointer rounded border border-border-input bg-surface p-0.5">
+                                        </div>
+                                        <div class="flex min-w-35 flex-[0_1_11.25rem] flex-col gap-1.5">
+                                            <label for="look-color-code" class="{{ $label }}">{{ __('admin.look.color_code') }}</label>
+                                            <input type="text" id="look-color-code" wire:model.blur.live.blur="brand" maxlength="20" spellcheck="false" autocomplete="off"
+                                                   placeholder="{{ WebsiteAppearanceSettings::EXAMPLE_COLOR }}" aria-invalid="{{ $bad ? 'true' : 'false' }}" data-jump-focus
+                                                   @if ($bad) data-ferr-focus aria-describedby="look-color-err" @endif
+                                                   class="field w-full min-w-0 rounded-md border bg-surface px-3 font-mono text-text placeholder:text-placeholder focus:border-primary-text {{ $bad ? 'border-danger-text' : 'border-border-input' }}">
+                                        </div>
+                                        <div class="flex min-w-0 flex-[1_1_15rem] items-center gap-2 rounded bg-success-soft px-3 py-2.5 text-[calc(0.8125rem+var(--user-text-boost))] leading-normal text-success-text">
+                                            <x-bs-admin::icon name="ri-magic" class="size-ic-sm shrink-0" /><span class="min-w-0">{{ __('admin.look.color_readable') }}</span>
+                                        </div>
+                                    </div>
+                                    @error('brand')
+                                        <span id="look-color-err" data-ferr class="inline-flex items-start gap-[5px] text-caption text-danger-text">
+                                            <x-bs-admin::icon name="ri-error-warning" class="mt-px size-[min(1.5rem,calc(0.8125rem+var(--user-text-boost)))] shrink-0" /><span class="min-w-0">{{ $message }}</span>
+                                        </span>
+                                    @enderror
+                                    <div role="list" aria-label="{{ __('admin.look.steps_aria') }}" class="flex flex-wrap gap-1.5">
+                                        @foreach ($preview['steps'] as $step)
+                                            @php
+                                                $stepName = __($step['mine'] ? 'admin.look.step_mine' : 'admin.look.step', ['step' => $step['step'], 'hex' => $step['hex']]);
+                                            @endphp
+                                            <div role="listitem" title="{{ $stepName }}" class="relative flex h-control min-w-12 flex-[1_1_3rem] items-center justify-center gap-[3px] rounded text-caption font-semibold"
+                                                 style="background: {{ $step['hex'] }}; color: {{ $step['ink'] }}" @if ($step['mine']) data-look-pin @endif>
+                                                <span class="sr-only">{{ $stepName }}</span>
+                                                <span aria-hidden="true">{{ $step['step'] }}</span>
+                                                @if ($step['mine'])
+                                                    <x-bs-admin::icon name="ri-map-pin-2-fill" class="size-[min(1.5rem,calc(0.8125rem+var(--user-text-boost)))] shrink-0" />
+                                                @endif
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                    <span class="text-caption leading-normal text-text-muted">{{ __('admin.look.steps_note') }}</span>
+                                </div>
+                                @continue
+                            @endif
 
                             @if ($key === 'search')
                                 {{-- "Có tìm kiếm" (design: toggle field): the switch flips the draft; its explanation opens under "Chi tiết". --}}
