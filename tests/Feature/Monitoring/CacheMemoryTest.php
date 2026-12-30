@@ -32,31 +32,54 @@ function fakeCacheMemory(int|array|null $answer): void
     });
 }
 
-/** A cache store that reads like any other and refuses every write, as a full server does. */
-function useRefusingCacheStore(): void
+/**
+ * A cache store that reads like any other and refuses every write, as a full server does: by an
+ * exception, or ($quietly) by answering false. $marked = the keys it held before it was full.
+ */
+function useRefusingCacheStore(bool $quietly = false, array $marked = []): void
 {
-    Cache::extend('refusing', fn () => Cache::repository(new class extends ArrayStore
+    Cache::extend('refusing', fn () => Cache::repository(new class($quietly, $marked) extends ArrayStore
     {
+        public function __construct(private readonly bool $quietly, private readonly array $marked)
+        {
+            parent::__construct();
+        }
+
+        public function get($key): mixed
+        {
+            return in_array($key, $this->marked, true) ? 1 : parent::get($key);
+        }
+
         public function add($key, $value, $seconds): bool
         {
-            throw new RedisException('OOM command not allowed');
+            return $this->refuse();
         }
 
         public function put($key, $value, $seconds): bool
         {
-            throw new RedisException('OOM command not allowed');
+            return $this->refuse();
+        }
+
+        private function refuse(): bool
+        {
+            return $this->quietly ? false : throw new RedisException('OOM command not allowed');
         }
 
         // as with a real server: asking whether a lock is held still answers, taking one does not
         public function lock($name, $seconds = 0, $owner = null): ArrayLock
         {
-            return new class($this, $name, $seconds, $owner) extends ArrayLock
+            $lock = new class($this, $name, $seconds, $owner) extends ArrayLock
             {
+                public bool $quietly = false;
+
                 public function acquire(): bool
                 {
-                    throw new RedisException('OOM command not allowed');
+                    return $this->quietly ? false : throw new RedisException('OOM command not allowed');
                 }
             };
+            $lock->quietly = $this->quietly;
+
+            return $lock;
         }
     }));
     config(['cache.stores.refusing' => ['driver' => 'refusing'], 'cache.default' => 'refusing']);
@@ -90,13 +113,13 @@ it('is scheduled hourly', function (): void {
         ->and(cacheMemoryEvent()->expiresAt)->toBe(10);
 });
 
-it('still starts the scheduled run when the lock cannot be written', function (): void {
-    useRefusingCacheStore();
+it('still starts the scheduled run when the lock cannot be written', function (bool $quietly): void {
+    useRefusingCacheStore($quietly);
     $event = cacheMemoryEvent();
 
     expect($event->filtersPass(app()))->toBeTrue()
         ->and($event->shouldSkipDueToOverlapping())->toBeFalse();
-});
+})->with(['by an exception' => false, 'by answering false' => true]);
 
 it('still honours a lock another run holds', function (): void {
     $event = cacheMemoryEvent();
@@ -185,13 +208,44 @@ it('does nothing when the notice mailer is off', function (): void {
     expect(cacheMemoryMails($this->before))->toBe([]);
 });
 
-it('still mails when the cache store refuses writes', function (): void {
-    useRefusingCacheStore();
+it('still mails when the cache store refuses writes', function (bool $quietly): void {
+    useRefusingCacheStore($quietly);
     fakeCacheMemory(100);
 
     $this->artisan('monitoring:cache-memory')->assertSuccessful();
 
     expect(cacheMemoryMails($this->before))->toHaveCount(1);
+})->with(['by an exception' => false, 'by answering false' => true]);
+
+it('honours a mark written before the server was full', function (): void {
+    useRefusingCacheStore(marked: [config('monitoring.key_prefix').'cache-memory:sent:2026-11-14:90']);
+    fakeCacheMemory(100);
+
+    $this->artisan('monitoring:cache-memory')->assertSuccessful();
+
+    expect(cacheMemoryMails($this->before))->toBe([]);
+});
+
+it('does not repeat a mail that went out when a later one of the day is refused', function (): void {
+    fakeCacheMemory(80);
+    $this->artisan('monitoring:cache-memory')->assertSuccessful();
+    expect(cacheMemoryMails($this->before))->toHaveCount(1);
+
+    fakeCacheMemory(93);
+    config(['mail.mailers.monitoring.transport' => 'smtp', 'mail.mailers.monitoring.host' => '127.0.0.1', 'mail.mailers.monitoring.port' => 1, 'mail.mailers.monitoring.timeout' => 2]);
+    Mail::purge('monitoring');
+    $this->artisan('monitoring:cache-memory')->assertSuccessful();
+
+    config(['mail.mailers.monitoring.transport' => 'array']);
+    Mail::purge('monitoring');
+    $before = count(monitoringMails());
+    fakeCacheMemory(80);
+    $this->artisan('monitoring:cache-memory')->assertSuccessful();
+    expect(cacheMemoryMails($before))->toBe([]);
+
+    fakeCacheMemory(93);
+    $this->artisan('monitoring:cache-memory')->assertSuccessful();
+    expect(cacheMemoryMails($before))->toHaveCount(1);
 });
 
 it('drops the marks when the mail server refuses, so the next hour tries again', function (): void {

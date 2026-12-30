@@ -65,8 +65,11 @@ final class CheckCacheMemory extends Command
         }
 
         // Mark the lower ones too: a later run must not send them after the higher one.
+        $written = ["sent:{$date}:{$highest}"];
         foreach ($crossed as $threshold) {
-            $this->mark("sent:{$date}:{$threshold}");
+            if ($this->mark("sent:{$date}:{$threshold}")) {
+                $written[] = "sent:{$date}:{$threshold}";
+            }
         }
 
         $subject = $mailer->t('monitoring.cache_memory.subject', ['percent' => (string) $percent]);
@@ -79,10 +82,10 @@ final class CheckCacheMemory extends Command
         try {
             $mailer->sendPlain($subject, $body);
         } catch (Throwable $e) {
-            // drop the marks, so the next run tries again
+            // drop the marks of this run, so the next one tries again; one of a mail that did go out stays
             Log::warning('monitoring: cache memory mail could not be sent', ['error' => $e->getMessage()]);
-            foreach ($crossed as $threshold) {
-                $this->unmark("sent:{$date}:{$threshold}");
+            foreach ($written as $suffix) {
+                $this->unmark($suffix);
             }
         }
 
@@ -109,12 +112,14 @@ final class CheckCacheMemory extends Command
         }
     }
 
-    private function mark(string $suffix): void
+    /** Whether the mark is new: false when it was there already or could not be written. */
+    private function mark(string $suffix): bool
     {
         try {
-            Cache::put($this->key($suffix), 1, self::TTL_SECONDS);
+            return Cache::add($this->key($suffix), 1, self::TTL_SECONDS);
         } catch (Throwable) {
             // the store refuses writes: the mail matters more than the mark
+            return false;
         }
     }
 
