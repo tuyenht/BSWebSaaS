@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 72564
+      "css": 75318
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -317,6 +317,10 @@
     "resources/js/admin-menus.js": {
       "js": 51300,
       "css": 0
+    },
+    "resources/js/admin-site-switcher.js": {
+      "js": 1450,
+      "css": 435
     },
     "resources/js/admin-bell.js": {
       "js": 952,

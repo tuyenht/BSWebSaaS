@@ -346,6 +346,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $viewsPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertOk()->getContent();
     expect($viewsPage)->toContain('data-bs-lazy="bsViewsChart"');
     file_put_contents($dir.'/dashboard-views.html', $viewsPage);
+    renderSiteSwitcherPreview($dir, $owner);
     $viewsCard = '~<section[^>]*data-views-chart>.*?</section>~s';
     foreach (['dashboard-views-30d' => '30d', 'dashboard-views-year' => 'year', 'dashboard-views-since' => '7d', 'dashboard-views-none' => '7d'] as $name => $range) {
         if ($name === 'dashboard-views-none') {
@@ -4241,4 +4242,35 @@ function renderCustomerBillingPreview(string $dir, User $owner, User $member): v
         file_put_contents($dir.'/'.$name.'.html', (string) preg_replace_callback('~<form wire:submit="save".*?</form>~s', static fn (): string => $part[0], $filled, 1));
     }
     $clear();
+}
+
+/**
+ * The website switcher: the dashboard of a person of two websites (`site-switch-2`) and of seven, with the search
+ * (`site-switch-7`). The panel's rows are the ones the server answers, put in the page, so it opens without a server.
+ * The websites are taken away again: the other screens show a person of one.
+ */
+function renderSiteSwitcherPreview(string $dir, User $owner): void
+{
+    $db = DB::connection('pgsql_admin');
+    $role = $db->table('model_has_roles')->where(['site_id' => 1, 'model_id' => $owner->id])->first(['role_id', 'model_type', 'model_id']);
+    $names = ['Green Farm Co.', 'MediLab Clinic', 'Nhà hàng Sen Vàng', 'Thời trang Mộc An', 'Nha khoa Hồng Phúc', 'Trung tâm Anh ngữ Bình Minh — Chi nhánh Thủ Đức'];
+    $tenant = $db->table('sites')->where('id', 1)->value('tenant_id');
+    $made = [];
+    foreach ($names as $n => $name) {
+        $made[] = $site = (int) $db->table('sites')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => $tenant, 'name' => $name, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $db->table('domains')->insert(['site_id' => $site, 'hostname' => Str::slug($name).'.example', 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+        $db->table('model_has_roles')->insert(['site_id' => $site] + (array) $role);
+        if ($n !== 0 && $n !== count($names) - 1) {
+            continue;
+        }
+        app('livewire')->flushState();
+        $page = (string) test()->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertOk()->getContent();
+        $rows = (string) test()->getJson('http://'.ADMIN_PREVIEW_HOST.'/admin/websites/mine')->assertOk()->assertJsonCount(count($made) + 1, 'sites')->getContent();
+        $page = (string) preg_replace('/x-data="bsSiteSwitcher\([^"]*\)"/', 'x-data="bsSiteSwitcher({ url: \'data:application/json;base64,'.base64_encode($rows).'\', lang: \'vi\' })"', $page, 1, $put);
+        expect($put)->toBe(1);
+        file_put_contents($dir.'/site-switch-'.(count($made) + 1).'.html', $page);
+    }
+    $db->table('model_has_roles')->whereIn('site_id', $made)->delete();
+    $db->table('domains')->whereIn('site_id', $made)->delete();
+    $db->table('sites')->whereIn('id', $made)->delete();
 }
