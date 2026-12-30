@@ -169,7 +169,7 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
     min-height: 44px;
     padding: 0.4em 1em;
     border: 1.5px solid transparent;
-    border-radius: var(--rl, var(--radius-soft, 0.5rem));
+    border-radius: min(var(--rc, var(--radius-soft, 0.5rem)), 1.75rem);
     background: var(--color-primary);
     color: var(--color-on-primary);
     font: inherit;

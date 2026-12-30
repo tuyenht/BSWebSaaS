@@ -250,7 +250,6 @@ it('has every storefront corner follow the choice, or says why it does not', fun
         'sf-product .product-toc__arrow' => $circle,
         'sf-rail .sf-rail__btn::before' => $circle,
         'sf-rail .sf-rail__dots > span' => 'a slider dot',
-        'sf-search .sf-search__cnt' => 'a round count',
         'sf-search .sf-ssug__bar' => $mark,
         'sf-search .sf-ssug__keys kbd' => $mark,
         'sf-slider .sf-slider__btn' => $circle,
@@ -259,7 +258,8 @@ it('has every storefront corner follow the choice, or says why it does not', fun
     // The fallback is a literal, or a block's own corner variable around one (`var(--about-corner, …)`, `var(--radius-soft, …)`).
     $literal = '(?:\d*\.?\d+(?:px|rem|em))';
     $role = "(?:var\(--r[cbl], {$literal}\)|var\(--r[cbl], var\(--radius-(?:soft|round), {$literal}\)\)|var\(--about-(?:corner|inner), var\(--r[cbl], {$literal}\)\))";
-    $follows = "~\A(?:0|inherit|50%|{$role})(?: (?:0|{$role}))*\z~";
+    // A control's corner may be capped, so a tall one is no egg.
+    $follows = "~\A(?:min\({$role}, {$literal}\)|(?:0|inherit|50%|{$role})(?: (?:0|{$role}))*)\z~";
 
     $declared = websiteCornersDeclared();
     $fixed = [];
@@ -274,3 +274,52 @@ it('has every storefront corner follow the choice, or says why it does not', fun
         // An exception nothing needs any more is removed from the list.
         ->and(array_diff_key($exceptions, $fixed))->toBe([]);
 });
+
+it('gives each shape of control or box the corner that suits it', function (string $at, string $value): void {
+    $declared = array_column(array_filter(websiteCornersDeclared(), fn (array $corner): bool => $corner['at'] === $at), 'value');
+
+    expect($declared)->toContain($value);
+})->with([
+    'a tile with its icon over the label' => ['sf-about .about__link', 'var(--rb, 0.5rem)'],
+    'the menu button, an icon over a word' => ['storefront .sf-burger', 'var(--rb, 10px)'],
+    'the menu\'s button item, which wraps' => ['storefront .sf-nav--mob .sf-nav__link--cta', 'var(--rb, 12px)'],
+    'the menu\'s "all" link, which wraps' => ['storefront .sf-drawer__all', 'var(--rb, 10px)'],
+    'the menu\'s call and Zalo buttons, which wrap' => ['storefront .sf-drawer__call, .sf-drawer__zalo', 'var(--rb, 12px)'],
+    'a fact of the post band, which wraps' => ['sf-post .post-band__fact', 'var(--rb, 0.25rem)'],
+    'the footer\'s map link' => ['storefront .sf-factory__map', 'min(var(--rc, 0.375rem), 1.75rem)'],
+    'the chat panel\'s buttons' => ['sf-chat .sf-chat__b', 'min(var(--rc, var(--radius-soft, 0.5rem)), 1.75rem)'],
+    'a search count' => ['sf-search .sf-search__cnt', 'var(--rc, 999px)'],
+]);
+
+it('caps the corner of a control with a label of any length', function (string $at): void {
+    $declared = array_column(array_filter(websiteCornersDeclared(), fn (array $corner): bool => $corner['at'] === $at), 'value');
+
+    expect($declared)->not->toBeEmpty()
+        ->and($declared[0])->toMatch('~\Amin\(var\(--rc, .+\), (?:1\.75|2)rem\)\z~');
+})->with([
+    'sf-hero .hero__cta', 'sf-cta .cta__button', 'sf-about .about__cta', 'sf-cards .sf-view-all__link',
+    'sf-cards .sf-card__chip', 'sf-cards .sf-card__tag', 'sf-cards .sf-card__fact', 'sf-post .post-band__chip',
+    'sf-lists .sf-empty-state__button', 'sf-lists .pagination__prev, .pagination__next', 'sf-lists .pagination__first',
+    'sf-lists .sf-zigzag__more', 'sf-lists .sf-cap__more', 'sf-lists .sf-tabs__tab', 'sf-404 .error-page__cta',
+    'sf-404 .sf-404__btn', 'sf-form .lead-form__submit', 'sf-form .lead-form__fail-retry', 'sf-form .sf-map__btn',
+    'sf-consent .sf-cookie__btn', 'sf-search .sf-search__more', 'sf-search .sf-search__btn',
+    'sf-search .sf-search .sf-bnr .sf-btn', 'sf-search .sf-ssug__all', 'sf-slider .sf-slide__cta',
+    'sf-trial .sf-ad__link', 'storefront .sf-bar__quote',
+]);
+
+it('keeps the language screen\'s back button the same shape under keyboard focus', function (): void {
+    $focused = array_filter(websiteCornersDeclared(), fn (array $corner): bool => str_contains($corner['at'], '.sf-lang-back:focus'));
+
+    expect($focused)->toBe([]);
+});
+
+it('keeps a menu panel\'s first and last row clear of its rounded corners', function (string $panel, string $padding): void {
+    $css = (string) file_get_contents(resource_path('css/storefront.css'));
+    preg_match('~^'.preg_quote($panel, '~').' \{(.*?)\}~ms', $css, $rule);
+
+    expect($rule[1] ?? '')->toContain('border-radius: var(--rb, 0.375rem);')
+        ->toContain("padding: max({$padding}, var(--rb, 0px)) 0;");
+})->with([
+    'the desktop menu' => ['.sf-nav--desk .sf-nav__panel', '0.25rem'],
+    'the plain menu' => ['.site-nav__list--level-1', '0.375rem'],
+]);

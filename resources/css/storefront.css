@@ -397,7 +397,8 @@ p {
     border-radius: var(--rb, 0.375rem);
     box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.4);
     min-width: 11rem;
-    padding: 0.375rem 0;
+    /* The rows' fills reach both sides: the first and last stay clear of a rounded corner. */
+    padding: max(0.375rem, var(--rb, 0px)) 0;
     display: none;
 }
 
@@ -1096,7 +1097,7 @@ html:has(.sf-header--sticky) {
     justify-content: center;
     min-height: max(44px, 2.75rem);
     padding: 0.4em 1em;
-    border-radius: var(--rc, 0.5rem);
+    border-radius: min(var(--rc, 0.5rem), 1.75rem);
     background: var(--color-primary);
     color: var(--color-on-primary);
     font-size: 0.875rem;
@@ -1728,7 +1729,7 @@ html:has(.sf-header--sticky) {
     z-index: 60;
     width: 14rem;
     margin-top: 0.75rem;
-    padding: 0.25rem 0;
+    padding: max(0.25rem, var(--rb, 0px)) 0;
     background: var(--color-dark-raised, color-mix(in srgb, var(--color-dark) 88%, white));
     border-radius: var(--rb, 0.375rem);
     box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -4px rgba(0, 0, 0, 0.4);
@@ -1764,7 +1765,7 @@ html:not(.sf-js) .sf-nav--desk .sf-nav__item--parent:focus-within > .sf-nav__pan
     height: 48px;
     padding: 0;
     border: 0;
-    border-radius: var(--rc, 10px);
+    border-radius: var(--rb, 10px);
     background: color-mix(in srgb, #fff 14%, transparent);
     color: var(--color-on-dark, color-mix(in srgb, var(--color-dark) 40%, white));
     font-size: 12px;
@@ -2284,7 +2285,7 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
     min-height: 48px;
     margin: 6px 12px;
     padding: 10px 12px;
-    border-radius: var(--rc, 12px);
+    border-radius: var(--rb, 12px);
     box-shadow: var(--sf-dw-cta-ring);
     font-size: 1.0625rem;
     font-weight: 600;
@@ -2325,7 +2326,7 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
     margin: 16px 24px 24px;
     padding: 8px 12px;
     border: 1px solid var(--sf-dw-ctl);
-    border-radius: var(--rc, 10px);
+    border-radius: var(--rb, 10px);
     color: var(--sf-dw-strong);
     font-size: 1rem;
     font-weight: 600;
@@ -2538,6 +2539,11 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
 .sf-lang-r:focus-visible {
     outline: 2px solid var(--sf-dw-strong);
     outline-offset: -2px;
+}
+
+/* The back button is not here: its corner is a button's at rest and under focus alike. */
+.sf-lang-h:is(:focus-visible),
+.sf-lang-r:focus-visible {
     border-radius: var(--rb, 10px);
 }
 
@@ -2807,7 +2813,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     gap: 0.5rem;
     min-height: 48px;
     padding: 0.25rem 1rem;
-    border-radius: var(--rc, 12px);
+    border-radius: var(--rb, 12px);
     font-size: 1rem;
     font-weight: 700;
     text-align: center;
@@ -3438,7 +3444,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
     margin-top: 1.5rem;
     padding: 0.375rem 0.75rem;
     border: 1px solid color-mix(in srgb, var(--color-dark-line, #334155) 60%, var(--color-on-dark-muted, #94a3b8));
-    border-radius: var(--rb, 0.375rem);
+    border-radius: min(var(--rc, 0.375rem), 1.75rem);
     /* Its own text color, the card's name color, never one inherited from the footer: and no color
        transition, so no frame of it (a page load, a hover leaving) is ever drawn below 4.5:1. */
     color: var(--color-on-dark, color-mix(in srgb, var(--color-dark) 40%, white));

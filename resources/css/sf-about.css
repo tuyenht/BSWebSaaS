@@ -101,7 +101,7 @@
     color: var(--sch-pri-fg, var(--color-on-primary));
     font-weight: 700;
     font-size: 0.9rem;
-    border-radius: var(--rc, 0.375rem);
+    border-radius: min(var(--rc, 0.375rem), 1.75rem);
     transition: background 0.2s;
 }
 
@@ -336,7 +336,7 @@
     min-height: 2.75rem;
     padding: 0.75rem;
     border: 1px solid transparent;
-    border-radius: var(--rc, 0.5rem);
+    border-radius: var(--rb, 0.5rem);
     box-shadow: 0 1px 2px 0 color-mix(in srgb, var(--color-dark) 8%, transparent);
     background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
     color: var(--color-text-strong);
