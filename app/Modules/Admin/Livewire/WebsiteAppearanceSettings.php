@@ -10,11 +10,13 @@ use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\Settings\SetBrandColor;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\Settings\SetDensityMotion;
+use App\Modules\Admin\Support\Settings\SetNoticeBar;
 use App\Modules\Admin\Support\Settings\SetPhoneMenuStyle;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\SiteIdentity;
@@ -54,6 +56,11 @@ use Livewire\Component;
  * is refused under its slot and nothing is written. "Gỡ ảnh" empties a slot (the picture stays in
  * the library).
  *
+ * The card "Hiển thị" switches the notice bar at the top of the website on or off ("Hiện thanh thông báo đầu
+ * trang", off until chosen) and, while it is on, holds its one line of text per enabled language (the shared
+ * language bar switches in place): the `storefront.notice` setting, saved through SetNoticeBar in the same
+ * transaction, only the switch and the languages that were changed. Switching it off keeps the texts.
+ *
  * A further card, "Đầu trang & menu điện thoại", switches the site search on or off ("Có tìm kiếm": the
  * header's magnifier, the search page and the 404 page's box) and sets the phone menu's tone (Theo đầu
  * trang, Sáng, Tối) and accent colour (Trung tính, Màu thương hiệu): three keys of the `storefront.header`
@@ -62,7 +69,8 @@ use Livewire\Component;
  *
  * The row above the fields says when the section was last saved and by whom (SettingsStamp, the
  * site profile row) and offers "Khôi phục mặc định": the three images are emptied
- * (ResetSettingsSection, section `appearance`), with "Hoàn tác" in the message. The share image
+ * and the notice bar is switched off, its texts kept (ResetSettingsSection, section `appearance`), with
+ * "Hoàn tác" in the message. The share image
  * stays in "Google & mạng xã hội", which this page links to.
  *
  * Every request is settings.manage-gated (boot) and so is every action.
@@ -156,6 +164,20 @@ final class WebsiteAppearanceSettings extends Component
     #[Locked]
     public bool $savedMotion = true;
 
+    /** "Hiện thanh thông báo đầu trang" in the draft. Untyped, as above. */
+    public mixed $noticeOn = false;
+
+    /** The notice bar's text in the draft, language code → text. Untyped, as above. */
+    public mixed $notice = [];
+
+    /** @var array{on: bool, texts: array<string, string>} the notice bar as loaded or last saved */
+    #[Locked]
+    public array $savedNotice = ['on' => false, 'texts' => []];
+
+    /** The language whose notice text is being edited (set on the server only). */
+    #[Locked]
+    public string $noticeLang = '';
+
     /** The slot the Image library was opened for (set on the server only). */
     #[Locked]
     public string $pickerFor = '';
@@ -182,6 +204,7 @@ final class WebsiteAppearanceSettings extends Component
 
     public function mount(): void
     {
+        $this->noticeLang = app(SiteLocale::class)->default();
         $this->apply($this->load());
     }
 
@@ -220,6 +243,36 @@ final class WebsiteAppearanceSettings extends Component
         if ($this->hasMenu) {
             $this->search = ! $this->search;
             $this->undo = null;
+        }
+    }
+
+    /** "Hiện thanh thông báo đầu trang": the switch flips in the draft; nothing is saved until "Lưu thay đổi". */
+    #[Authorize('settings.manage')]
+    public function toggleNotice(): void
+    {
+        $this->resetErrorBag('noticeOn');
+        $this->noticeOn = $this->noticeOn !== true;
+        $this->undo = null;
+    }
+
+    /** The language bar of the card "Hiển thị": another language's text, the draft kept. */
+    #[Authorize('settings.manage')]
+    public function setNoticeLang(string $locale): void
+    {
+        if (in_array($locale, $this->locales(), true)) {
+            $this->noticeLang = $locale;
+        }
+    }
+
+    /** A notice text was left: check it now, so the error shows at once. */
+    public function updatedNotice(): void
+    {
+        $this->undo = null;
+        $this->resetErrorBag(['notice', ...array_map(static fn (string $locale): string => 'notice.'.$locale, $this->locales())]);
+        foreach ($this->noticeErrors() as $field => $message) {
+            if ($field !== 'noticeOn') {
+                $this->addError($field, $message);
+            }
         }
     }
 
@@ -354,6 +407,27 @@ final class WebsiteAppearanceSettings extends Component
             }
         }
 
+        $noticeErrors = $this->noticeErrors();
+        if ($noticeErrors !== []) {
+            foreach ($noticeErrors as $field => $message) {
+                $this->addError($field, $message);
+            }
+            // the card opens on the first language in error
+            foreach ($this->locales() as $locale) {
+                if (isset($noticeErrors['notice.'.$locale])) {
+                    $this->noticeLang = $locale;
+                    break;
+                }
+            }
+            $this->notify(__('admin.gs.toast_invalid', ['count' => count($noticeErrors)]), 'error');
+            $this->dispatch('look-first-error');
+
+            return false;
+        }
+        $noticeDraft = $this->noticeDraft();
+        $noticeOn = $noticeDraft['on'] !== $this->savedNotice['on'] ? $noticeDraft['on'] : null;
+        $noticeTexts = $this->changedNoticeTexts($noticeDraft['texts']);
+
         $picks = [];
         foreach ($draft as $slot => $key) {
             if ($key !== $this->saved[$slot] || ($key === '' && in_array($slot, $this->stale, true))) {
@@ -368,13 +442,16 @@ final class WebsiteAppearanceSettings extends Component
             // One step: a key the library refuses (another site's, in the trash, not a picture) writes
             // no slot at all.
             // The colour, the font pair, the density, the corners, the motion switch and the phone menu's keys go in the same transaction: either everything is saved or nothing.
-            DB::transaction(function () use ($picks, $color, $density, $motion, $corners, $fonts): void {
+            DB::transaction(function () use ($picks, $color, $density, $motion, $corners, $fonts, $noticeOn, $noticeTexts): void {
                 app(SetBrandImages::class)->handle($picks);
                 if ($color !== null) {
                     app(SetBrandColor::class)->handle($color);
                 }
                 if ($density !== null || $motion !== null || $corners !== null || $fonts !== null) {
                     app(SetDensityMotion::class)->handle($density, $motion, $corners, $fonts);
+                }
+                if ($noticeOn !== null || $noticeTexts !== []) {
+                    app(SetNoticeBar::class)->handle($noticeOn, $noticeTexts);
                 }
                 $tone = $this->tone !== $this->savedMenu['tone'] ? $this->tone : null;
                 $accent = $this->accent !== $this->savedMenu['accent'] ? $this->accent : null;
@@ -455,7 +532,14 @@ final class WebsiteAppearanceSettings extends Component
             };
         }
 
+        $locales = $this->locales();
+        if (! in_array($this->noticeLang, $locales, true)) {
+            $this->noticeLang = app(SiteLocale::class)->default();
+        }
+
         $view = view('admin::livewire.website-appearance-settings', [
+            'locales' => $locales,
+            'noticeTexts' => $this->noticeDraft()['texts'],
             'pictures' => $slots,
             'changes' => $this->changeCount(),
             'canPick' => Gate::allows('media.view'),
@@ -499,7 +583,7 @@ final class WebsiteAppearanceSettings extends Component
     /**
      * The saved images by their media keys (only a live picture of the site counts).
      *
-     * @return array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string, density: string, motion: bool, corners: string, fonts: string}
+     * @return array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string, density: string, motion: bool, corners: string, fonts: string, notice: array{on: bool, texts: array<string, string>}}
      */
     private function load(): array
     {
@@ -529,8 +613,14 @@ final class WebsiteAppearanceSettings extends Component
             }
         }
 
-        // The header card's keys; null when the site has no header setting (no such header to set).
-        $header = SiteSetting::query()->where('group_name', 'storefront')->where('key', 'header')->value('value');
+        // The header card's keys (null when the site has no header setting: no such header to set) and the notice bar.
+        $rows = SiteSetting::query()->where('group_name', 'storefront')->whereIn('key', ['header', 'notice'])->pluck('value', 'key');
+        $header = $rows->get('header');
+        $stored = Cast::arr($rows->get('notice'));
+        $texts = [];
+        foreach ($this->locales() as $locale) {
+            $texts[$locale] = PlainText::singleLine(Cast::string(Cast::arr($stored['texts'] ?? null)[$locale] ?? null));
+        }
         $menu = null;
         if (is_array($header)) {
             $menu = [
@@ -552,10 +642,11 @@ final class WebsiteAppearanceSettings extends Component
             'motion' => ($tokens['motion'] ?? null) !== 'off',
             'corners' => self::isCorners($tokens['corners'] ?? null) ? $tokens['corners'] : ThemeResolver::DEFAULT_CORNERS,
             'fonts' => self::isFonts($tokens['fonts'] ?? null) ? $tokens['fonts'] : ThemeResolver::DEFAULT_FONTS,
+            'notice' => ['on' => ($stored['on'] ?? null) === true, 'texts' => $texts],
         ];
     }
 
-    /** @param  array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string, density: string, motion: bool, corners: string, fonts: string}  $loaded */
+    /** @param  array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string, density: string, motion: bool, corners: string, fonts: string, notice: array{on: bool, texts: array<string, string>}}  $loaded */
     private function apply(array $loaded): void
     {
         $this->images = $loaded['images'];
@@ -577,6 +668,9 @@ final class WebsiteAppearanceSettings extends Component
         $this->savedCorners = $loaded['corners'];
         $this->fonts = $loaded['fonts'];
         $this->savedFonts = $loaded['fonts'];
+        $this->noticeOn = $loaded['notice']['on'];
+        $this->notice = $loaded['notice']['texts'];
+        $this->savedNotice = $loaded['notice'];
         $this->pickerFor = '';
         $this->undo = null;
     }
@@ -605,13 +699,75 @@ final class WebsiteAppearanceSettings extends Component
         return $draft;
     }
 
-    /** How many fields differ from what is saved (the brand colour, font pair, density, corners, motion, the image slots and the header card's keys). */
+    /** @return list<string> */
+    private function locales(): array
+    {
+        $locales = app(SiteLocale::class);
+
+        return array_values(array_unique([$locales->default(), ...$locales->enabled()]));
+    }
+
+    /**
+     * The notice bar as the draft would be stored: each enabled language's text on one line. A value of
+     * the wrong type reads as off or empty (noticeErrors refuses it).
+     *
+     * @return array{on: bool, texts: array<string, string>}
+     */
+    private function noticeDraft(): array
+    {
+        $texts = [];
+        foreach ($this->locales() as $locale) {
+            $texts[$locale] = PlainText::singleLine(Cast::string(Cast::arr($this->notice)[$locale] ?? null));
+        }
+
+        return ['on' => $this->noticeOn === true, 'texts' => $texts];
+    }
+
+    /**
+     * @param  array<string, string>  $texts
+     * @return array<string, string> the languages whose text differs from what is saved
+     */
+    private function changedNoticeTexts(array $texts): array
+    {
+        return array_filter($texts, fn (string $text, string $locale): bool => $text !== ($this->savedNotice['texts'][$locale] ?? ''), ARRAY_FILTER_USE_BOTH);
+    }
+
+    /**
+     * Every problem of the notice bar's draft, field (error-bag key) → plain message.
+     *
+     * @return array<string, string>
+     */
+    private function noticeErrors(): array
+    {
+        $errors = [];
+        $tampered = Cast::string(__('admin.gs.err_tampered'));
+        if (! is_bool($this->noticeOn)) {
+            $errors['noticeOn'] = $tampered;
+        }
+        if (! is_array($this->notice) || array_diff(array_keys($this->notice), $this->locales()) !== []) {
+            $errors['notice'] = $tampered;
+        }
+        foreach ($this->noticeDraft()['texts'] as $locale => $text) {
+            $sent = Cast::arr($this->notice)[$locale] ?? null;
+            if ($sent !== null && ! is_string($sent)) {
+                $errors['notice.'.$locale] = $tampered;
+            } elseif (mb_strlen($text) > SetNoticeBar::TEXT_MAX) {
+                $errors['notice.'.$locale] = Cast::string(__('admin.gs.err_long', ['max' => SetNoticeBar::TEXT_MAX]));
+            }
+        }
+
+        return $errors;
+    }
+
+    /** How many fields differ from what is saved (the brand colour, font pair, density, corners, motion, the image slots, the notice bar's switch and texts and the header card's keys). */
     private function changeCount(): int
     {
         $menu = $this->hasMenu ? (int) ($this->tone !== $this->savedMenu['tone']) + (int) ($this->accent !== $this->savedMenu['accent'])
             + (int) ($this->search !== $this->savedMenu['search']) : 0;
         $other = $menu + (int) $this->brandChanged() + (int) ($this->density !== $this->savedDensity) + (int) ($this->motion !== $this->savedMotion)
             + (int) ($this->corners !== $this->savedCorners) + (int) ($this->fonts !== $this->savedFonts);
+        $notice = $this->noticeDraft();
+        $other += (int) (! is_bool($this->noticeOn) || $notice['on'] !== $this->savedNotice['on']) + count($this->changedNoticeTexts($notice['texts']));
         $draft = $this->draft();
         if ($draft === null) {
             return count(self::SLOTS) + $other;

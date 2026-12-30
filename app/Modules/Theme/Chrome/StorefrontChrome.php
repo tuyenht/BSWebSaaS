@@ -6,6 +6,7 @@ namespace App\Modules\Theme\Chrome;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MenuPath;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\BusinessHours;
@@ -145,6 +146,22 @@ final class StorefrontChrome
             // "Có tìm kiếm": the site search (header button, the 404 page's box, /tim-kiem) is on unless switched off.
             'search' => self::searchOn($raw),
         ];
+    }
+
+    /**
+     * The notice bar's text for a page in `$locale` (the `storefront.notice` setting): null while the bar is
+     * off or that language has no text. Another language's text is never shown in its place.
+     *
+     * @param  mixed  $raw  the stored `storefront.notice` value
+     */
+    public static function notice(mixed $raw, string $locale): ?string
+    {
+        if (! is_array($raw) || ($raw['on'] ?? null) !== true) {
+            return null;
+        }
+        $text = PlainText::singleLine(Cast::string(Cast::arr($raw['texts'] ?? null)[$locale] ?? null));
+
+        return PlainText::hasVisible($text) ? $text : null;
     }
 
     /**

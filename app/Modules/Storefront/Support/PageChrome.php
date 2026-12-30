@@ -100,6 +100,8 @@ final readonly class PageChrome
             'mobileMenu' => $mobileMenu,
             'footerMenu' => $footer === null ? [] : ($menus[$footer['region']] ?? []),
             'header' => $header,
+            // The notice bar above the header, in the page's language (read with the header's setting; null = none).
+            'noticeBar' => StorefrontChrome::notice($this->settings->get('storefront', 'notice'), $locale),
             'drawerProducts' => $drawerProducts,
             // The contact page for the header's quote button, which stands there only while no menu is assigned:
             // looked up only then (null: not looked up; '': no such page in this language, the button calls the site's phone).
