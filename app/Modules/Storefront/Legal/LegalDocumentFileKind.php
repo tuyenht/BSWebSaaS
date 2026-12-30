@@ -53,14 +53,17 @@ final readonly class LegalDocumentFileKind
             if ($this->cache->has($silent)) {
                 return null;
             }
+            $seconds = self::KEEP_SECONDS;
             try {
                 $kind = self::sniff($this->head($key)) ?? self::OTHER;
-                $this->cache->put($slot, $kind, self::KEEP_SECONDS);
             } catch (Throwable $e) {
                 report($e);
                 $kind = self::OTHER;
-                $this->cache->put(self::answered($e) ? $slot : $silent, $kind, self::SILENT_SECONDS);
+                $slot = self::answered($e) ? $slot : $silent;
+                $seconds = self::SILENT_SECONDS;
             }
+            // a cache that refuses the note says nothing about storage, nor about this file
+            rescue(fn () => $this->cache->put($slot, $kind, $seconds));
         }
 
         return $kind === self::OTHER ? null : $kind;

@@ -22,6 +22,8 @@ use Aws\Result;
 use Aws\S3\Exception\S3Exception;
 use GuzzleHttp\Psr7\Response as StorageResponse;
 use GuzzleHttp\Psr7\Utils;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -59,10 +61,10 @@ function dfpBytes(string $head): Result
     return new Result(['Body' => Utils::streamFor($head)]);
 }
 
-/** A read storage never answers. */
+/** A read storage never answers: the fault its client gives then carries no answer. */
 function dfpSilence(): Closure
 {
-    return static fn () => throw new RuntimeException('no answer');
+    return static fn (CommandInterface $command): S3Exception => new S3Exception('no answer', $command, ['connection_error' => true]);
 }
 
 /** A read storage answers with the error $status. */
@@ -288,6 +290,7 @@ it('asks a storage that gave no answer about no file for a while', function (Clo
         ->and(count($storage))->toBe(0);
 })->with([
     'no answer at all' => [dfpSilence()],
+    'a client that fails before it asks' => [fn () => throw new RuntimeException('no client')],
     'a storage that fails' => [dfpRefusal(503)],
     'a storage that asks to wait' => [dfpRefusal(429)],
 ]);
@@ -305,6 +308,21 @@ it('goes on asking about the other files when one is not there, and about that o
 
     $this->travel(LegalDocumentFileKind::SILENT_SECONDS + 1)->seconds();
     expect($type($gone))->toBe('application/pdf');
+});
+
+it('still tells the kind when the cache refuses to keep it, and holds nothing against storage', function (): void {
+    $storage = dfpStorage(dfpBytes('%PDF-1.7'), dfpBytes("\xFF\xD8\xFF\xE0"));
+    $kinds = new LegalDocumentFileKind(new Repository(new class extends ArrayStore
+    {
+        public function put($key, $value, $seconds): bool
+        {
+            throw new RuntimeException('the cache is full');
+        }
+    }));
+
+    expect($kinds->of('s1/library/a.pdf', 100))->toBe('application/pdf')
+        ->and($kinds->of('s1/library/b.jpg', 100))->toBe('image/jpeg')
+        ->and(count($storage))->toBe(0);
 });
 
 it('waits for storage one second at most, and reads the first bytes only', function (): void {
@@ -375,7 +393,8 @@ it('answers a HEAD as it answers a GET, with no body', function (): void {
         return $this->call('HEAD', 'http://mau.platform.test'.$path);
     };
     // when it was signed, and so the signature, may differ by a second
-    $link = static fn (TestResponse $response): array => array_diff_key(dfpSigned($response), ['X-Amz-Date' => 1, 'X-Amz-Expires' => 1, 'X-Amz-Signature' => 1]);
+    $link = static fn (TestResponse $response): array => ['file' => parse_url((string) $response->headers->get('Location'), PHP_URL_PATH)]
+        + array_diff_key(dfpSigned($response), ['X-Amz-Date' => 1, 'X-Amz-Expires' => 1, 'X-Amz-Signature' => 1]);
 
     $answer = $head(dfpAddress($file));
     expect($link($answer))->toBe($link(dfpGet(dfpAddress($file))))
