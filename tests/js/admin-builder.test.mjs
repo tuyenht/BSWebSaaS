@@ -1548,6 +1548,61 @@ test('the frame sends the builder\'s keys up: Ctrl/⌘ + Z, Y, D, and Delete onl
     }
 });
 
+test('words typed with the focus on a block\'s button neither press it nor remove the block; the keys alone do', async (t) => {
+    const { w, sent, tell, layer, doc } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    let now = 5000;
+    t.mock.method(performance, 'now', () => now);
+    const pick = layer().querySelector('.pbx-pick[data-i="0"]');
+    // whether the browser goes on with the key: Enter presses the button on its way down, Space on its way up
+    const goes = (kind, key, { on = pick, ...mods } = {}) => on.dispatchEvent(new w.KeyboardEvent(kind, { key, bubbles: true, cancelable: true, ...mods }));
+    const hit = (key, mods) => {
+        const down = goes('keydown', key, mods);
+        const up = goes('keyup', key, mods);
+
+        return down && up;
+    };
+    const keys = () => sent.filter((s) => s.m.type === 'key').map((s) => s.m.key);
+
+    // no letter before: Space and Enter press, Delete and Backspace remove
+    assert.deepEqual([' ', 'Enter'].map((k) => hit(k)), [true, true]);
+    ['Delete', 'Backspace'].forEach((k) => hit(k));
+    assert.deepEqual(keys().splice(0), ['Delete', 'Backspace']);
+    sent.length = 0;
+
+    for (const k of ['L', 'ư', 'u', ' ', 't', 'ừ', 'Backspace', ' ', 'Enter', 'Delete', ' ']) {
+        now += 900; // each key counts as part of the run
+        assert.equal(hit(k), !['Backspace', ' ', 'Enter', 'Delete'].includes(k), k);
+    }
+    assert.deepEqual(keys(), []);
+
+    // Space held past the run: its way up presses nothing either
+    now += 500;
+    assert.equal(goes('keydown', ' '), false);
+    now += 1500;
+    assert.equal(goes('keyup', ' '), false);
+
+    // the run is over: the keys are the builder's again
+    now += 1000;
+    assert.equal(hit(' '), true);
+    hit('Backspace');
+    assert.deepEqual(keys().splice(0), ['Backspace']);
+    sent.length = 0;
+
+    // letters an input method puts together open a run, a key of the builder does not
+    goes('keydown', 'Process', { keyCode: 229 });
+    assert.equal(hit(' '), false);
+    now += 1000;
+    hit('d', { ctrlKey: true });
+    assert.equal(hit(' '), true);
+    // and only a block's button is held back
+    hit('a');
+    assert.equal(hit(' ', { on: layer().querySelector('.pbx-ins[data-i="1"]') }), true);
+    assert.equal(hit('Enter', { on: doc.body }), true);
+    hit('Escape');
+    assert.equal(keys().at(-1), 'Escape');
+});
+
 // a builder with an editor that counts its layout as the server does: every change one version more
 function undoRig(t) {
     globalThis.window = { location: { origin: ORIGIN } };

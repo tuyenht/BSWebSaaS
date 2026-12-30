@@ -959,10 +959,46 @@ if (nonce && window.parent !== window && error) {
         ready();
     }
 
+    // Who presses a block once and goes on typing means words, not the builder: from a letter on a block's button
+    // until RUN ms after the last key, Space and Enter press nothing there, and Backspace and Delete remove nothing.
+    // Space presses a button as it comes up, in one browser even when its way down was stopped
+    const RUN = 1000;
+    let typedAt = -RUN;
+    let spaceDown = false;
+    const typedOn = (e) => {
+        if (!(e.target instanceof Element && e.target.classList.contains('pbx-pick')) || e.ctrlKey || e.metaKey || e.altKey) {
+            return false;
+        }
+        const now = performance.now();
+        const run = now - typedAt < RUN;
+        // (229: a letter an input method is putting together)
+        const letter = (e.key?.length === 1 && e.key !== ' ') || e.key === 'Dead' || e.isComposing || e.keyCode === 229;
+        const stopped = run && [' ', 'Enter', 'Backspace', 'Delete'].includes(e.key);
+        if (letter || stopped) {
+            typedAt = now;
+        }
+        if (e.key === ' ') {
+            spaceDown = stopped;
+        }
+
+        return stopped;
+    };
+    window.addEventListener('keyup', (e) => {
+        if (e.key === ' ' && spaceDown) {
+            spaceDown = false;
+            e.preventDefault();
+        }
+    });
+
     // the builder's keys work with the focus on the page too: Ctrl/⌘ + Z, Y and D go up as they are;
     // Delete or Backspace only on a block's own button, naming it (the page itself takes no typing)
     window.addEventListener('keydown', (e) => {
         if (e.defaultPrevented) {
+            return;
+        }
+        if (typedOn(e)) {
+            e.preventDefault();
+
             return;
         }
         if (e.key === 'Escape' && !e.target?.closest?.('dialog[open],[role="dialog"]:not([hidden])')) {
