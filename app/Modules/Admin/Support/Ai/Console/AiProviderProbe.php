@@ -9,7 +9,8 @@ use App\Modules\Admin\Models\Ai\AiProviderKey;
 use App\Modules\Admin\Support\Ai\AiKeyUnreadable;
 use App\Modules\Admin\Support\Ai\AiKeyVault;
 use App\Modules\Shared\Ai\AiKeySecret;
-use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -38,10 +39,10 @@ final readonly class AiProviderProbe
     }
 
     /**
-     * Tries every key of $keys.
+     * Tries every key of $keys, all at the same time.
      *
      * @param  iterable<AiProviderKey>  $keys
-     * @return int|null how long the slowest answer took, in milliseconds; null as soon as one key does not work
+     * @return int|null how long the slowest answer took, in milliseconds; null when a key does not work
      */
     public function answers(AiProvider $provider, iterable $keys): ?int
     {
@@ -49,38 +50,27 @@ final readonly class AiProviderProbe
         if ($url === null || ! self::ownAddress($provider->base_url, $url)) {
             return null;
         }
-        $slowest = null;
-        $until = microtime(true) + self::SECONDS;
+        $headers = [];
         foreach ($keys as $key) {
-            $left = $until - microtime(true);
-            $took = $left < 1 ? null : $this->ask($provider->driver, $url, $key, (int) $left);
-            if ($took === null) {
+            try {
+                $headers[$key->id] = self::headers($provider->driver, $this->vault->secretToTest($key));
+            } catch (AiKeyUnreadable $e) {
+                report($e);
+
                 return null;
             }
-            $slowest = max($slowest ?? 0, $took);
-            AiProviderKey::query()->whereKey($key->id)->update(['last_verified_at' => now()]);
-        }
-
-        return $slowest;
-    }
-
-    private function ask(string $driver, string $url, AiProviderKey $key, int $seconds): ?int
-    {
-        try {
-            $headers = self::headers($driver, $this->vault->secretToTest($key));
-        } catch (AiKeyUnreadable $e) {
-            report($e);
-
-            return null;
         }
         $from = microtime(true);
-        try {
-            $works = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout($seconds)->timeout($seconds)->get($url)->successful();
-        } catch (ConnectionException) {
-            return null;
-        }
+        $answers = Http::pool(static function (Pool $pool) use ($headers, $url): void {
+            foreach ($headers as $id => $header) {
+                $pool->as((string) $id)->withHeaders($header)->withoutRedirecting()->connectTimeout(self::SECONDS)->timeout(self::SECONDS)->get($url);
+            }
+        });
+        $took = (int) ceil((microtime(true) - $from) * 1000);
+        $work = array_keys(array_filter($answers, static fn (mixed $answer): bool => $answer instanceof Response && $answer->successful()));
+        AiProviderKey::query()->whereKey($work)->update(['last_verified_at' => now()]);
 
-        return $works ? (int) ceil((microtime(true) - $from) * 1000) : null;
+        return $work !== [] && count($work) === count($headers) ? $took : null;
     }
 
     /** @return array<string, string> */

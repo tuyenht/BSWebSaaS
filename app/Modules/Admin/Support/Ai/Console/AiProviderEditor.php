@@ -12,6 +12,7 @@ use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\ConfiguredAiKeys;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -120,10 +121,26 @@ final readonly class AiProviderEditor
      *
      * @param  list<string>  $ulids
      */
-    public function discard(array $ulids): void
+    public function discard(User $actor, array $ulids): void
     {
         if ($ulids !== []) {
-            AiKeyVault::pending(AiProviderKey::query()->whereIn('ulid', $ulids))->delete();
+            $this->deleteWaiting($actor, AiProviderKey::query()->whereIn('ulid', $ulids));
+        }
+    }
+
+    /** Deletes the provider's keys that have waited for save() for more than a day: their dialog was left open or lost. */
+    public function discardForgotten(User $actor, AiProvider $provider): void
+    {
+        $this->deleteWaiting($actor, AiProviderKey::query()->where('provider_id', $provider->id)->where('created_at', '<', now()->subDay()));
+    }
+
+    /** @param  Builder<AiProviderKey>  $keys */
+    private function deleteWaiting(User $actor, Builder $keys): void
+    {
+        foreach (AiKeyVault::pending($keys)->with('provider:id,name')->get() as $key) {
+            if (AiKeyVault::pending(AiProviderKey::query()->whereKey($key->id))->delete() > 0) {
+                $this->auditKey($actor, (string) $key->provider?->name, $key, 'deleted');
+            }
         }
     }
 
@@ -231,7 +248,7 @@ final readonly class AiProviderEditor
         $result = DB::transaction(function () use ($ulid, $to, $refuses, $done, &$changed): AiProviderResult {
             $provider = $this->find($ulid, lock: true);
             if ($provider->status === $to) {
-                return $done; // pressed twice
+                return $to === 'active' ? $done : AiProviderResult::AlreadyPaused;
             }
             $refusal = $refuses($provider);
             if ($refusal !== null) {

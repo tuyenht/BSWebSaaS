@@ -1299,7 +1299,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // the dialog open on a provider that runs without its commitments, then the question before a pause
     $aiConsoleProvider = $aiConsoleChannel->provider;
     $aiConsoleDraft = [
-        'pvOpen' => true, 'pvUlid' => $aiConsoleProvider->ulid, 'pvName' => $aiConsoleProvider->name, 'pvOrg' => $aiConsoleProvider->org_ref,
+        'pvOpen' => true, 'pvUlid' => $aiConsoleProvider->ulid, 'pvName' => $aiConsoleProvider->name, 'pvOrg' => '',
         'pvSeen' => ['name' => $aiConsoleProvider->name, 'no_training' => false, 'dpa' => false, 'status' => 'active', 'base_url' => null, 'keys' => []],
         'pvKeys' => [
             ['ulid' => str_repeat('A', 26), 'label' => 'Website — khách đang chờ', 'last4' => 'a1f3', 'on' => true, 'added' => false, 'checked' => true],
@@ -1314,7 +1314,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     ];
     foreach ($aiConsoleStates as $name => $state) {
         $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/ai-console-providers.html'), LIBXML_NOERROR);
-        $now = HTMLDocument::createFromString('<!doctype html><body>'.Livewire::actingAs($top)->test(AiConsoleIndex::class, ['tab' => AiConsoleAccess::PROVIDERS] + $state)->html(), LIBXML_NOERROR)->body?->firstElementChild;
+        $now = HTMLDocument::createFromString('<!doctype html><body>'.Livewire::withQueryParams(['tab' => AiConsoleAccess::PROVIDERS])->actingAs($top)->test(AiConsoleIndex::class, $state)->html(), LIBXML_NOERROR)->body?->firstElementChild;
         $was = null;
         foreach ($page->getElementsByTagName('div') as $div) {
             if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.ai.index"')) {
@@ -1322,7 +1322,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
                 break;
             }
         }
-        expect($was)->not->toBeNull()->and($now)->not->toBeNull();
+        expect($was)->not->toBeNull()->and($now?->querySelector('#ai-p-name'))->not->toBeNull();
         $was?->replaceWith($page->importNode($now, true));
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }

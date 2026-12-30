@@ -13,6 +13,9 @@ enum AiProviderResult
     /** Paused: on request, or saved while paused without both data commitments. */
     case Paused;
 
+    /** It was paused already: nothing was done, so there is nothing to take back. */
+    case AlreadyPaused;
+
     /** Now running. */
     case Running;
 

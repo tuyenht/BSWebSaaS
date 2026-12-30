@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Ai\Console\AiProviderEditor;
 use App\Modules\Admin\Support\Ai\Console\AiProviderResult;
 use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
@@ -97,6 +98,22 @@ it('lets only the administrators change a provider, whatever is asked', function
     ['saveProvider', []], ['dropDraft', []],
 ])->with(['billing', 'support']);
 
+it('changes nothing while signed in for support', function (): void {
+    $screen = apeScreen($this->admin);
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($this->admin);
+    app(SupportSession::class)->start($this->admin, $this->admin, 1, 'Kiểm tra', now()->addMinutes(30));
+    // Livewire's test requests skip the middleware, so nothing starts the session on them
+    app()->rebinding('request', function ($app, $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+    $screen->call('pauseProvider', $this->claude->ulid)->assertForbidden();
+    expect($this->claude->refresh()->status)->toBe('active');
+});
+
 it('offers the buttons to the administrators, on the providers it can change', function (): void {
     $page = html_entity_decode(apeScreen($this->admin)->html(), ENT_QUOTES);
     foreach (['testProvider', 'editProvider', 'pauseProvider'] as $press) {
@@ -177,7 +194,7 @@ it('refuses to save over what somebody else changed meanwhile', function (Closur
     apeKey($this->claude, APE_FIRST);
     $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Mới', APE_SECOND)->set('pvName', 'Khác');
     $change($this->claude);
-    $screen->call('saveProvider')->assertHasErrors('pvSave')->assertSee(__('admin.aic.pv_stale'))->assertSet('pvOpen', true)->assertDontSeeHtml('wire:click="saveProvider"');
+    $screen->call('saveProvider')->assertHasErrors('pvSave')->assertSee(__('admin.aic.pv_stale'))->assertSet('pvOpen', true)->assertDontSeeHtml("withKey('saveProvider')");
     expect(AiProvider::query()->where('name', 'Khác')->exists())->toBeFalse();
 })->with([
     'a field' => [fn (AiProvider $provider) => AiProvider::query()->whereKey($provider->id)->update(['no_training' => true])],
@@ -208,7 +225,7 @@ it('always leaves a key in use once one was stored, so calls never go back to th
     $off = apeKey($this->claude, APE_SECOND, 'off');
     $editor = app(AiProviderEditor::class);
     foreach ([[], [$off->ulid => false], [$on->ulid => false, $off->ulid => false]] as $keys) {
-        $result = $editor->save($this->admin, $this->claude->ulid, $editor->seen($this->claude->refresh()), 'Khác', false, false, $keys, [], false, true);
+        $result = $editor->save($this->admin, $this->claude->ulid, $editor->seen($this->claude->refresh()), 'Khác', false, false, $keys, [], false);
         expect($result)->toBe(AiProviderResult::NoKey);
     }
     expect(AiProviderKey::query()->orderBy('id')->pluck('status')->all())->toBe(['active', 'off'])
@@ -222,6 +239,38 @@ it('opens a provider changed by somebody else again with what is stored now, wit
     $screen->call('editProvider', $this->claude->ulid)->assertHasNoErrors()->assertSet('pvName', 'Claude')->assertSet('pvKeys', [])
         ->call('saveProvider')->assertHasNoErrors();
     expect(AiProviderKey::query()->count())->toBe(0);
+});
+
+it('still lets the provider run on saving when the dialog «Bật» opened is opened again', function (): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['status' => 'paused']);
+    $screen = apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->set('pvNoTrain', true)->set('pvDpa', true);
+    AiProvider::query()->whereKey($this->claude->id)->update(['name' => 'Claude']);
+    $screen->call('saveProvider')->assertHasErrors('pvSave')->call('editProvider', $this->claude->ulid)->set('pvNoTrain', true)->set('pvDpa', true)
+        ->call('saveProvider')->assertSet('toast', __('admin.aic.pv_on_toast', ['name' => 'Claude']));
+    expect($this->claude->refresh()->status)->toBe('active');
+
+    // «Sửa» of a paused provider leaves it paused
+    AiProvider::query()->whereKey($this->claude->id)->update(['status' => 'paused']);
+    $screen->call('editProvider', $this->claude->ulid)->call('saveProvider')->assertSet('toast', __('admin.aic.pv_saved_paused', ['name' => 'Claude']));
+    expect($this->claude->refresh()->status)->toBe('paused');
+});
+
+it('deletes the keys of a dialog that was never saved, and writes down that they went', function (): void {
+    $kept = apeKey($this->claude, APE_FIRST);
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Mới', APE_SECOND);
+    $open = fn (): Testable => apeScreen($this->admin)->call('editProvider', $this->claude->ulid);
+    $open(); // the other dialog may still be open
+    expect(AiProviderKey::query()->count())->toBe(2);
+    $this->travel(25)->hours();
+    $open();
+    expect(AiProviderKey::query()->pluck('ulid')->all())->toBe([$kept->ulid])->and(array_column(apeAudit(), 'change'))->toBe(['stored', 'deleted']);
+});
+
+it('says which key calls use while several are on', function (): void {
+    apeKey($this->claude, APE_FIRST);
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertDontSee(__('admin.aic.pv_key_order'))
+        ->call('addKey', 'Mới', APE_SECOND)->assertReturned(true)->assertSee(__('admin.aic.pv_key_order'))
+        ->call('addKey', 'Mới', APE_FIRST)->assertReturned(false);
 });
 
 it('names a single job when only one runs on the provider', function (): void {
@@ -257,6 +306,16 @@ it('does not take a pause back once the provider was changed', function (): void
     AiProvider::query()->whereKey($this->claude->id)->update(['name' => 'Khác']);
     $screen->call('undoPause')->assertSet('toast', __('admin.aic.pv_stale'));
     expect($this->claude->refresh()->status)->toBe('paused');
+});
+
+it('offers nothing to take back when somebody else had paused the provider already', function (): void {
+    $screen = apeScreen($this->admin);
+    $asked = apeScreen($this->admin)->call('pauseProvider', $this->claude->ulid)->assertSet('pauseOpen', true);
+    AiProvider::query()->whereKey($this->claude->id)->update(['status' => 'paused']);
+    $screen->call('pauseProvider', $this->claude->ulid)->assertSet('undo', null)->assertSet('toast', __('admin.aic.pv_paused_toast', ['name' => 'Anthropic']))
+        ->call('undoPause')->assertNotFound();
+    $asked->call('confirmPause')->assertSet('undo', null);
+    expect($this->claude->refresh()->status)->toBe('paused')->and(apeAudit())->toBe([]);
 });
 
 it('pauses a provider no call uses without asking', function (): void {
@@ -342,6 +401,13 @@ it('follows no redirect and waits no longer than ten seconds', function (): void
     apeKey($this->claude, APE_FIRST);
     apeScreen($this->admin)->call('testProvider', $this->claude->ulid)->assertSet('toastTone', 'success');
     expect($sent['allow_redirects'])->toBeFalse()->and($sent['timeout'])->toBeLessThanOrEqual(10);
+});
+
+it('asks about every key at the same time, and marks those that work', function (): void {
+    Http::fake(fn (Request $request) => $request->header('x-api-key') === [APE_FIRST] ? throw new ConnectionException('vendor-words') : Http::response(['data' => []]));
+    [$slow, $good] = [apeKey($this->claude, APE_FIRST), apeKey($this->claude, APE_SECOND)];
+    apeScreen($this->admin)->call('testProvider', $this->claude->ulid)->assertSet('toastTone', 'error')->assertDontSee('vendor-words');
+    expect($slow->refresh()->last_verified_at)->toBeNull()->and($good->refresh()->last_verified_at)->not->toBeNull();
 });
 
 it('says a vendor that cannot be reached does not answer', function (): void {

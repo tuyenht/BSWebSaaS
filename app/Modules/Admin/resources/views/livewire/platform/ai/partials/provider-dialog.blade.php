@@ -1,5 +1,6 @@
 {{-- «Sửa nhà cung cấp», the question before a pause stops AI, and what a change answered. The key typed here
-     stays in the browser until «Thêm khoá» sends it once; the field is emptied as it leaves. --}}
+     stays in the browser until «Thêm khoá» sends it once; the field is emptied as it leaves. «Lưu» and «Kiểm tra
+     kết nối» send a key still in the field first, and stop when it is refused. --}}
 @php
     $lab = 'text-body font-medium text-text-strong';
     $hint = 'm-0 text-small text-text-muted [overflow-wrap:anywhere]';
@@ -7,6 +8,12 @@
     $lastOn = count(array_filter($pvKeys, fn (array $key): bool => $key['on'])) === 1;
     $writes = 'saveProvider,editProvider,addKey,switchKey,dropKey,testDraft,dropDraft';
 @endphp
+<div x-data="{ label: '', secret: '', busy: false,
+        add() { const key = this.secret; if (key.trim() === '') { return Promise.resolve(true); } this.secret = '';
+            return $wire.addKey(this.label, key).then((ok) => { if (ok) { this.label = ''; } return ok; }, (e) => { this.secret = key; throw e; }); },
+        toKey() { this.$nextTick(() => document.getElementById('ai-p-key')?.focus()); },
+        async withKey(method) { if (this.busy) { return; } this.busy = true; try { if (await this.add()) { await $wire[method](); } else { this.toKey(); } } finally { this.busy = false; } } }"
+     x-effect="if (! $wire.pvOpen) { label = ''; secret = ''; }">
 <x-bs-admin::modal model="pvOpen" size="wide" dismiss="dropDraft" wire:loading.attr="aria-busy" wire:target="{{ $writes }}"
     :title="__('admin.aic.pv_title', ['name' => $pvSeen['name'] ?? ''])" :subtitle="__('admin.aic.pv_sub')" :close-label="__('admin.aic.pv_close')">
     <div class="flex flex-col gap-1.5">
@@ -14,8 +21,7 @@
         <x-bs-admin::input id="ai-p-name" wire:model="pvName" maxlength="100" placeholder="Anthropic" autofocus autocomplete="off" aria-required="true" />
     </div>
 
-    <div class="flex flex-col gap-2" role="group" aria-labelledby="ai-p-keys" x-data="{ label: '', secret: '', add() { const key = this.secret; if (key.trim() === '') { return; } this.secret = ''; $wire.addKey(this.label, key).then(() => { this.label = ''; }); } }"
-         x-effect="if (! $wire.pvOpen) { label = ''; secret = ''; }">
+    <div class="flex flex-col gap-2" role="group" aria-labelledby="ai-p-keys">
         <span id="ai-p-keys" class="{{ $lab }}">{{ __('admin.aic.pv_keys', ['n' => count($pvKeys)]) }} <span class="text-danger-text" aria-hidden="true">*</span></span>
         @if ($pvKeys !== [])
             <ul class="m-0 flex list-none flex-col gap-1.5 p-0">
@@ -29,14 +35,19 @@
                         </div>
                         <x-bs-admin::badge :color="$key['on'] ? 'success' : 'secondary'" soft pill>{{ __($key['on'] ? 'admin.aic.pv_key_on' : 'admin.aic.pv_key_off') }}</x-bs-admin::badge>
                         <div class="flex gap-1.5">
-                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$keep" wire:click="switchKey('{{ $key['ulid'] }}', {{ $key['on'] ? 'false' : 'true' }})"
+                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$keep" :aria-describedby="$keep ? 'ai-p-keep' : null" wire:click="switchKey('{{ $key['ulid'] }}', {{ $key['on'] ? 'false' : 'true' }})"
                                 :aria-label="__($key['on'] ? 'admin.aic.pv_key_turn_off_aria' : 'admin.aic.pv_key_turn_on_aria', ['name' => $key['label']])">{{ __($key['on'] ? 'admin.aic.pv_key_turn_off' : 'admin.aic.pv_turn_on') }}</x-bs-admin::button>
-                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$keep" wire:click="dropKey('{{ $key['ulid'] }}')" x-on:click="$nextTick(() => document.getElementById('ai-p-kl')?.focus())"
+                            <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$keep" :aria-describedby="$keep ? 'ai-p-keep' : null" wire:click="dropKey('{{ $key['ulid'] }}')" x-on:click="$nextTick(() => document.getElementById('ai-p-kl')?.focus())"
                                 :aria-label="__('admin.aic.pv_key_delete_aria', ['name' => $key['label']])">{{ __('admin.aic.pv_key_delete') }}</x-bs-admin::button>
                         </div>
                     </li>
                 @endforeach
             </ul>
+            @if ($lastOn)
+                <span id="ai-p-keep" class="sr-only">{{ __('admin.aic.pv_key_needed') }}</span>
+            @elseif (count(array_filter($pvKeys, fn (array $key): bool => $key['on'])) > 1)
+                <p class="{{ $hint }}">{{ __('admin.aic.pv_key_order') }}</p>
+            @endif
         @elseif ($pvServerKey)
             <p class="{{ $hint }}">{{ __('admin.aic.pv_server_key', ['name' => $pvSeen['name'] ?? '']) }}</p>
         @endif
@@ -47,17 +58,21 @@
             </div>
             <div class="flex flex-col gap-1.5">
                 <label for="ai-p-key" class="{{ $lab }}">{{ __('admin.aic.pv_key_new') }}</label>
-                <x-bs-admin::input id="ai-p-key" type="password" x-model="secret" x-on:keydown.enter.prevent="add()" autocomplete="new-password" error="pvNewKey" :placeholder="__('admin.aic.pv_key_ph')" />
+                <x-bs-admin::input id="ai-p-key" type="password" x-model="secret" x-on:keydown.enter.prevent="add().then(() => toKey())" autocomplete="new-password" :placeholder="__('admin.aic.pv_key_ph')"
+                    :aria-invalid="$errors->has('pvNewKey') ? 'true' : null" :aria-describedby="$errors->has('pvNewKey') ? 'ai-p-key-error' : null" />
+                @error('pvNewKey')
+                    <x-bs-admin::field-error id="ai-p-key-error">{{ $message }}</x-bs-admin::field-error>
+                @enderror
             </div>
         </div>
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="add()" x-bind:disabled="secret.trim() === ''" wire:loading.attr="aria-busy" wire:target="addKey"><x-bs-admin::icon name="ri-add" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_key_add') }}</x-bs-admin::button>
+            <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="add().then(() => toKey())" x-bind:disabled="secret.trim() === ''" wire:loading.attr="aria-busy" wire:target="addKey"><x-bs-admin::icon name="ri-add" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_key_add') }}</x-bs-admin::button>
             <span class="{{ $hint }} min-w-0 flex-[1_1_15rem]">{{ __('admin.aic.pv_key_hint') }}</span>
         </div>
         @error('pvKeys')
             <x-bs-admin::field-error role="alert">{{ $message }}</x-bs-admin::field-error>
         @enderror
-        <x-bs-admin::alert color="warning" icon="ri-information" role="note">{{ __('admin.aic.pv_one_org', ['org' => $pvOrg]) }}</x-bs-admin::alert>
+        <x-bs-admin::alert color="warning" icon="ri-information" role="note">{{ $pvOrg === '' ? __('admin.aic.pv_one_org_unnamed') : __('admin.aic.pv_one_org', ['org' => $pvOrg]) }}</x-bs-admin::alert>
     </div>
 
     <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
@@ -74,7 +89,7 @@
     </fieldset>
 
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <x-bs-admin::button variant="outline" color="secondary" wire:click="testDraft" wire:loading.attr="aria-busy" wire:target="testDraft"><x-bs-admin::icon name="ri-plug" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_test_draft') }}</x-bs-admin::button>
+        <x-bs-admin::button variant="outline" color="secondary" x-on:click="withKey('testDraft')" wire:loading.attr="aria-busy" wire:target="testDraft"><x-bs-admin::icon name="ri-plug" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_test_draft') }}</x-bs-admin::button>
         <span class="{{ $hint }} min-w-0 flex-[1_1_15rem]" role="status">{{ $pvTest }}</span>
     </div>
     @error('pvSave')
@@ -85,10 +100,11 @@
         @if ($errors->has('pvSave'))
             <x-bs-admin::button color="primary" wire:click="editProvider('{{ $pvUlid }}')" wire:loading.attr="aria-busy" wire:target="editProvider"><x-bs-admin::icon name="ri-refresh" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_reopen') }}</x-bs-admin::button>
         @else
-            <x-bs-admin::button color="primary" wire:click="saveProvider" wire:loading.attr="aria-busy" wire:target="saveProvider"><x-bs-admin::icon name="ri-check" class="size-[1.15em] shrink-0" />{{ __('admin.save') }}</x-bs-admin::button>
+            <x-bs-admin::button color="primary" x-on:click="withKey('saveProvider')" wire:loading.attr="aria-busy" wire:target="saveProvider"><x-bs-admin::icon name="ri-check" class="size-[1.15em] shrink-0" />{{ __('admin.save') }}</x-bs-admin::button>
         @endif
     </x-slot:footer>
 </x-bs-admin::modal>
+</div>
 
 <x-bs-admin::confirm-dialog model="pauseOpen" :title="__('admin.aic.pv_pause_title', ['name' => $pauseName])" icon="ri-pause-circle" danger ok-icon="ri-pause-circle" :ok="__('admin.aic.paused')" confirm="confirmPause" cancel="cancelPause">
     <x-bs-admin::alert color="danger" role="note">{{ trans_choice('admin.aic.pv_pause_stops', max(1, count($pauseJobs)), ['name' => $pauseName, 'n' => count($pauseJobs), 'jobs' => implode(', ', array_map(fn (string $job): string => __('admin.aic.job_'.$job), $pauseJobs))]) }}</x-bs-admin::alert>

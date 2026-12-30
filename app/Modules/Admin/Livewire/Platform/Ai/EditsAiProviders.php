@@ -51,7 +51,7 @@ trait EditsAiProviders
     #[Locked]
     public bool $pvTurnOn = false;
 
-    /** Whose keys they must be: the provider's organisation. */
+    /** Whose keys they must be: the provider's organisation, '' while it has no name of its own. */
     #[Locked]
     public string $pvOrg = '';
 
@@ -109,8 +109,10 @@ trait EditsAiProviders
 
     public function editProvider(string $ulid): void
     {
-        $this->mayEditProviders();
-        $this->openProvider($this->editor()->find($ulid), turnOn: false);
+        $user = $this->mayEditProviders();
+        $provider = $this->editor()->find($ulid);
+        // «Mở lại» keeps what the dialog was opened for
+        $this->openProvider($user, $provider, turnOn: $this->pvTurnOn && $this->pvUlid === $provider->ulid && $provider->status === 'paused');
     }
 
     /** «Bật»: at once, or through the dialog while a commitment or a key is missing. */
@@ -124,7 +126,7 @@ trait EditsAiProviders
 
             return;
         }
-        $this->openProvider($provider, turnOn: true);
+        $this->openProvider($user, $provider, turnOn: true);
         if ($result === AiProviderResult::NoKey) {
             $this->addError('pvKeys', __('admin.aic.pv_key_needed'));
         } else {
@@ -169,8 +171,8 @@ trait EditsAiProviders
             : $this->notify(__('admin.aic.pv_stale'), 'error');
     }
 
-    /** «Thêm khoá»: stores the key, waiting for «Lưu», and shows it in the draft as in use. */
-    public function addKey(string $label, #[\SensitiveParameter] string $secret): void
+    /** «Thêm khoá»: stores the key, waiting for «Lưu», and shows it in the draft as in use. False when it was refused. */
+    public function addKey(string $label, #[\SensitiveParameter] string $secret): bool
     {
         $user = $this->mayEditProviders();
         $this->resetErrorBag(['pvNewKey', 'pvKeys']);
@@ -179,25 +181,27 @@ trait EditsAiProviders
         if (mb_strlen($label) > self::KEY_NAME_MAX) {
             $this->addError('pvNewKey', __('validation.regex', ['attribute' => __('admin.aic.pv_key_name')]));
 
-            return;
+            return false;
         }
         // a key goes into a header: printable characters without a space
         if (preg_match('/\A[\x21-\x7E]{8,500}\z/', trim($secret)) !== 1) {
             $this->addError('pvNewKey', __('validation.regex', ['attribute' => __('admin.aic.pv_key_new')]));
 
-            return;
+            return false;
         }
         $key = $this->editor()->addKey($user, $this->pvUlid, $label, $secret);
         if ($key === null) {
             $this->addError('pvNewKey', __('admin.aic.pv_key_twice'));
 
-            return;
+            return false;
         }
         // the same key added a moment ago gave way to this one
         $waiting = AiKeyVault::pending(AiProviderKey::query()->whereIn('ulid', $this->addedKeys()))->pluck('ulid')->all();
         $this->pvKeys = array_values(array_filter($this->pvKeys, fn (array $k): bool => ! $k['added'] || in_array($k['ulid'], $waiting, true)));
         $this->pvKeys[] = $this->drawn($key, on: true, added: true);
         $this->pvTest = '';
+
+        return true;
     }
 
     /** «Tắt» or «Bật» a key, in the draft; the last one in use stays. */
@@ -214,11 +218,11 @@ trait EditsAiProviders
     /** «Xoá» a key, in the draft; one just added is deleted at once, as nothing uses it. */
     public function dropKey(string $ulid): void
     {
-        $this->mayEditProviders();
+        $user = $this->mayEditProviders();
         if ($this->isLastInUse($ulid)) {
             return;
         }
-        $this->editor()->discard(array_values(array_intersect($this->addedKeys(), [$ulid])));
+        $this->editor()->discard($user, array_values(array_intersect($this->addedKeys(), [$ulid])));
         $this->pvKeys = array_values(array_filter($this->pvKeys, fn (array $key): bool => $key['ulid'] !== $ulid));
         $this->pvTest = '';
     }
@@ -267,8 +271,8 @@ trait EditsAiProviders
     #[Renderless]
     public function dropDraft(): void
     {
-        $this->mayEditProviders();
-        $this->editor()->discard($this->addedKeys());
+        $user = $this->mayEditProviders();
+        $this->editor()->discard($user, $this->addedKeys());
         $this->closeDraft();
     }
 
@@ -282,6 +286,9 @@ trait EditsAiProviders
             return;
         }
         $this->notify(__('admin.aic.pv_paused_toast', ['name' => $provider->name]));
+        if ($result === AiProviderResult::AlreadyPaused) {
+            return; // somebody else's pause is not taken back here
+        }
         $this->undo = ['ulid' => $provider->ulid, 'seen' => $this->editor()->seen($provider)];
     }
 
@@ -293,15 +300,16 @@ trait EditsAiProviders
         $this->pauseOpen = true;
     }
 
-    private function openProvider(AiProvider $provider, bool $turnOn): void
+    private function openProvider(User $user, AiProvider $provider, bool $turnOn): void
     {
-        $this->editor()->discard($this->addedKeys());
+        $this->editor()->discard($user, $this->addedKeys());
+        $this->editor()->discardForgotten($user, $provider);
         $this->resetErrorBag();
         $keys = $this->editor()->keys($provider);
         $this->pvUlid = $provider->ulid;
         $this->pvSeen = $this->editor()->seen($provider, $keys);
         $this->pvTurnOn = $turnOn;
-        $this->pvOrg = $provider->org_ref;
+        $this->pvOrg = $provider->org_ref === 'default' ? '' : $provider->org_ref;
         $this->pvServerKey = $provider->status === 'active' && $keys->isEmpty() && $this->editor()->onServerKey($provider);
         $this->pvName = $provider->name;
         $this->pvNoTrain = $this->pvSeen['no_training'];
