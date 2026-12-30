@@ -506,7 +506,7 @@
 .partners .sf-rail__list--slider {
     padding-block: 1.25rem;
     border: 1px solid color-mix(in srgb, var(--color-surface) 85%, var(--color-dark));
-    border-radius: 0.5rem;
+    border-radius: var(--rb, 0.5rem);
     background: var(--color-surface);
 }
 
@@ -545,7 +545,7 @@
     width: 100%;
     height: 7rem;
     border: 1px solid transparent;
-    border-radius: 0.5rem;
+    border-radius: var(--rb, 0.5rem);
     background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
     transition: background 0.25s, border-color 0.25s, box-shadow 0.25s;
 }

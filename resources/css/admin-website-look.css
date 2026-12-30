@@ -37,6 +37,22 @@
     --pv-card: 0.5rem;
 }
 
+/* The corners of the pictured website follow the draft (data-corners): boxes, and buttons and chips. */
+[data-look-preview] {
+    --pv-box: 0.375rem;
+    --pv-ctl: 0.375rem;
+}
+
+[data-look-preview][data-corners="square"] {
+    --pv-box: 0;
+    --pv-ctl: 0;
+}
+
+[data-look-preview][data-corners="round"] {
+    --pv-box: 0.875rem;
+    --pv-ctl: 999px;
+}
+
 .look-pv {
     display: flex;
     flex-wrap: wrap;
@@ -108,7 +124,7 @@
     justify-content: center;
     max-width: 100%;
     padding: var(--pv-btn-y) var(--pv-btn-x);
-    border-radius: 0.375rem;
+    border-radius: var(--pv-ctl);
     background: var(--pv-brand);
     color: var(--pv-on-brand);
     font-size: calc(0.75rem + var(--user-text-boost));
@@ -132,7 +148,7 @@
 
 .look-pv-chip {
     padding: 0.125rem 0.5rem;
-    border-radius: 0.375rem;
+    border-radius: var(--pv-ctl);
     background: var(--pv-line);
     color: var(--pv-text);
     font-size: calc(0.75rem + var(--user-text-boost));
@@ -166,7 +182,7 @@
     gap: 0.375rem;
     padding: var(--pv-card);
     border: 1px solid var(--pv-line);
-    border-radius: 0.375rem;
+    border-radius: var(--pv-box);
     background: var(--pv-surface);
 }
 
