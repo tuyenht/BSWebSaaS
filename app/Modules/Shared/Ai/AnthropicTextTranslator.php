@@ -16,7 +16,7 @@ use Throwable;
 /**
  * The TextTranslator through the Laravel AI SDK (laravel/ai → Anthropic, config/bs-ai.php `translate`):
  * every text of one job in ONE call (TextTranslationAgent, structured output: one string per text, in
- * order). Bound by SharedServiceProvider only while the provider's key is set (configured()). The
+ * order). Bound by SharedServiceProvider only while the provider may be called (configured()). The
  * caller's TranslationContext goes into the agent's instructions, with the usual labels (WebLabels) of
  * a navigation page's title; the user message stays the plain list of texts. A formatted text's
  * answer gets its source's tags back, but for the values of its alt, title and aria-label attributes
@@ -42,12 +42,10 @@ final readonly class AnthropicTextTranslator implements TextTranslator
     /** Seconds that must be left in the budget for the repair call. */
     private const REPAIR_MIN_SECONDS = 5;
 
-    /** Whether the provider this translator calls has a key: AI translation is on only then. */
+    /** Whether the provider this translator calls may be called (AiKeySource): AI translation is on only then. */
     public static function configured(): bool
     {
-        $provider = Cast::string(config('bs-ai.translate.provider'), 'anthropic');
-
-        return trim(Cast::string(config("ai.providers.{$provider}.key"))) !== '';
+        return AiProviderCall::possible('translate');
     }
 
     public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null, ?AiUsageMeter $meter = null): array
@@ -232,9 +230,10 @@ final readonly class AnthropicTextTranslator implements TextTranslator
         }
         // the house writing guide, read once per request or job (scoped), whatever the number of calls
         $guide = app(CurrentWritingGuide::class)->get();
-        $response = (new TextTranslationAgent($from, $to, $context, $labels, $fixes, $guide))->prompt(
+        $response = AiProviderCall::send(
+            new TextTranslationAgent($from, $to, $context, $labels, $fixes, $guide),
             (string) json_encode($texts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            provider: Cast::string(config('bs-ai.translate.provider'), 'anthropic'),
+            task: 'translate',
             model: $model,
             timeout: $timeout,
         );

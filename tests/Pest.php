@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Admin\Support\ListMenuKit;
 use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Cms\Models\Entry;
@@ -527,6 +528,13 @@ function warmPlatformBrand(): void
 {
     app(PlatformBrand::class)->name();
     app()->forgetInstance(PlatformBrand::class);
+}
+
+/** Fills the shared copy of which AI providers may be called, as a request of the last minute has in production. */
+function warmAiProviderStates(): void
+{
+    app(StoredAiKeys::class)->mayCall('anthropic');
+    app()->forgetInstance(StoredAiKeys::class);
 }
 
 /**

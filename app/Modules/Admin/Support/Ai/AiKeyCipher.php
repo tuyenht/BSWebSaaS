@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Ai;
 
+use App\Modules\Shared\Ai\AiKeySecret;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Encryption\Encrypter;
