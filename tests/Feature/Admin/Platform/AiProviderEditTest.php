@@ -441,9 +441,9 @@ it('no longer counts a key as checked once the vendor turns it away, and only th
 it('keeps at most ten keys of a provider', function (): void {
     $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid);
     foreach (range(1, 10) as $n) {
-        $screen->call('addKey', 'K'.$n, 'sk-ant-test-number-'.$n)->assertReturned(true);
+        $screen->call('addKey', 'Khoá '.$n, 'sk-ant-test-number-'.$n)->assertReturned(true);
     }
-    $screen->call('addKey', 'K11', 'sk-ant-test-number-11')->assertReturned(false)->assertSee(__('admin.aic.pv_keys_full', ['max' => 10]));
+    $screen->call('addKey', 'Khoá 11', 'sk-ant-test-number-11')->assertReturned(false)->assertSee(__('admin.aic.pv_keys_full', ['max' => 10]));
     expect(AiProviderKey::query()->count())->toBe(10);
 });
 
