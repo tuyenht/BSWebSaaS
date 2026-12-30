@@ -81,7 +81,7 @@ rollback_lines() { # the commit is the one step 0 wrote down: what was typed for
     printf '  cd %s && git reset -q --hard %s && %s -t 5 --force-recreate caddy\n' "$PROD" "$old" "$up"
     printf '  docker stop %sscheduler; docker stop -t %s %shorizon\n' "$P" "$HORIZON_GRACE" "$P"
     printf '  %s=valkey | xargs -r docker rm\n' "$left"
-    printf '  %s -t 60 valkey && docker start %shorizon %sscheduler\n' "$up" "$P" "$P"
+    printf '  %s -t 60 --force-recreate valkey && docker start %shorizon %sscheduler\n' "$up" "$P" "$P"
     printf '  rm -f %s\n' "$HOLD"
 }
 die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the full stop once
@@ -345,7 +345,8 @@ tree_ok() { # no hand edit in the prod checkout; once the change has begun, its 
 }
 target_ok() { # everything about OLD..TARGET that git and GitHub can say
     local x
-    timeout 120 git -C "$DEV" fetch -q origin main || die "git fetch trong repo dev lỗi hoặc quá 2 phút"
+    # 9 is the deploy lock: what a fetch leaves running for a while must not keep it
+    timeout 120 git -C "$DEV" fetch -q origin main 9>&- || die "git fetch trong repo dev lỗi hoặc quá 2 phút"
     TARGET=$(git -C "$DEV" rev-parse --verify "$TARGET^{commit}") || die "repo dev không có commit đích"
     git -C "$DEV" merge-base --is-ancestor "$TARGET" origin/main || die "đích ${TARGET:0:8} không nằm trên origin/main"
     git -C "$DEV" merge-base --is-ancestor "$OLD" "$TARGET" || die "commit prod ${OLD:0:8} không nằm trên đường tới đích ${TARGET:0:8}"
@@ -430,7 +431,7 @@ s0() {
     horizon_ok
     [ "$CUR" = 0 ] || return 0
     # a run: the "before" picture
-    timeout 120 git -C "$PROD" fetch -q origin || die "không tải được origin vào prod; chưa đổi gì"
+    timeout 120 git -C "$PROD" fetch -q origin 9>&- || die "không tải được origin vào prod; chưa đổi gì"
     git -C "$PROD" cat-file -e "$TARGET^{commit}" || die "prod chưa có commit đích sau khi tải; chưa đổi gì"
     for p in "${PAGES[@]/#/https://$HOST}" "${EDGE[@]}"; do
         for _ in 1 2 3; do x=$(status "$p"); [[ "$x" == 000 || "$x" == 5?? ]] || break; sleep 2; done
