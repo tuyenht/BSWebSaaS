@@ -286,17 +286,17 @@ it('offers the plans to who handles the payments only while the platform invites
     $admin = dtrMember(['settings.manage', 'entries.view']);
     $editor = dtrMember(['entries.view']);
 
-    expect(dtrCard($owner))->not->toContain('data-plan-lock-cta')->not->toContain(__('dash.tr_ask'))
-        ->and(dtrCard($admin))->toContain(__('dash.tr_text_near_own'))->not->toContain('data-plan-lock-cta')->not->toContain(__('dash.tr_ask'))
-        ->and(dtrCard($editor))->toContain(__('dash.tr_ask'))->not->toContain('data-plan-lock-cta');
+    expect(dtrCard($owner))->not->toContain('data-plan-lock-cta')->not->toContain(__('admin.plan_lock.ask'))
+        ->and(dtrCard($admin))->toContain(__('dash.tr_text_near_own'))->not->toContain('data-plan-lock-cta')->not->toContain(__('admin.plan_lock.ask'))
+        ->and(dtrCard($editor))->toContain(__('admin.plan_lock.ask'))->not->toContain('data-plan-lock-cta');
 
     app(UpgradeInvitation::class)->set(true);
 
     expect(dtrCard($owner))->toContain('data-plan-lock-cta')->toContain(__('admin.plan_lock.cta'))
-        ->toContain('mailto:hotro@example.test')->not->toContain(__('dash.tr_ask'))
+        ->toContain('mailto:hotro@example.test')->not->toContain(__('admin.plan_lock.ask'))
         // running the settings is not enough: a plan is offered only to who may pay for it
-        ->and(dtrCard($admin))->toContain(__('dash.tr_ask'))->not->toContain('data-plan-lock-cta')->not->toContain('mailto:')
-        ->and(dtrCard($editor))->toContain(__('dash.tr_ask'))->not->toContain('data-plan-lock-cta');
+        ->and(dtrCard($admin))->toContain(__('dash.tr_text_near'), 'Nhờ người quản lý thanh toán của website nâng gói.')->not->toContain('data-plan-lock-cta')->not->toContain('mailto:')
+        ->and(dtrCard($editor))->toContain(__('admin.plan_lock.ask'))->not->toContain('data-plan-lock-cta');
 });
 
 it('says nothing of an upgrade to who handles the payments when none can be asked for', function (bool $invites, string $mailbox): void {

@@ -49,6 +49,7 @@ final readonly class FormAiItem implements AiFillsMissing
         'filled' => 'form_builder.ai.none',
         'left' => 'form_builder.ai.r_left',
         'cut' => 'form_builder.ai.r_cut',
+        'short' => '',
     ];
 
     public function __construct(private Form $form) {}

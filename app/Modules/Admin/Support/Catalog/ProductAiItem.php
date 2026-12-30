@@ -52,6 +52,7 @@ final readonly class ProductAiItem implements AiTranslatable
         'long' => 'catalog.ai.err_long',
         'size' => 'catalog.ai.err_size',
         'cut' => 'catalog.ai.r_cut',
+        'short' => 'catalog.ai.short_ask',
     ];
 
     private const array ROLES = [

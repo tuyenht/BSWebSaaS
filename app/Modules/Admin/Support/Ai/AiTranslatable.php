@@ -122,7 +122,9 @@ interface AiTranslatable
 
     /**
      * The words of what differs by kind, as a lang key: `source` (nothing to send, :lang), `long` (too
-     * many words, :words :max), `size` (too many characters, :max), `cut` (short fields cut, :count :max).
+     * many words, :words :max), `size` (too many characters, :max), `cut` (short fields cut, :count :max),
+     * `short` (fewer AI words left than the run needs, as who may not buy reads it, :short: the shared
+     * sentence; '': the shared sentence alone).
      */
     public function words(string $what): string;
 

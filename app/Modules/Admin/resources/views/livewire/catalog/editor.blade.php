@@ -68,7 +68,7 @@
             </x-slot:menu>
         @endif
         @if ($readOnly)
-            <x-bs-admin::read-only-strip :title="__('catalog.ro_title')" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_text', $upsell)" :offer="$upsell" />
+            <x-bs-admin::read-only-strip :title="__('catalog.ro_title')" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_text', $upsell)" :offer="$upsell" :ask="__('catalog.ro_ask')" />
         @endif
         @if ($presence !== null)
             @include('admin::partials.edit-presence-strip')
