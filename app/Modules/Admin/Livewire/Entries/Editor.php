@@ -3286,7 +3286,7 @@ final class Editor extends Component
     protected function singlePickWords(): ?array
     {
         if ($this->blockImagePickerPath === '' && $this->legalPicking()) {
-            return ['insert' => Cast::string(__('legal_documents.ed.pick')), 'note' => Cast::string(__('legal_documents.ed.pick_note'))];
+            return ['insert' => $this->docWords('ed.pick'), 'note' => $this->docWords('ed.pick_note')];
         }
 
         return $this->blockImagePickerPath !== '' ? null : [
@@ -3743,10 +3743,7 @@ final class Editor extends Component
         // the saved row, read once for the workflow panel and the schedule band (a governed entry only)
         $row = $workflow !== null && $this->ulid !== null ? $this->resolveOrFail($this->ulid) : null;
         // the same row for the pending change's band and buttons; none once it went to the Trash in another tab.
-        // A member who may publish a post no workflow governs, with no change open when the form was read,
-        // writes live: nothing to read (a change opened since in another tab refuses the save as stale).
-        $heldBack = $workflow !== null || ! $this->mayPublish || $this->changeSeen !== null;
-        $liveRow = $this->ulid !== null && $this->status === 'published' && $heldBack ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
+        $liveRow = $this->editsHeldBack() ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
         // a scheduled entry locked for this member (approved for later: for everyone) stays so until its schedule
         // is cancelled: the band says why, and neither the bar, the leave dialog nor the builder offers a save
         $scheduled = $this->ulid !== null && $this->status === EntryStatus::Scheduled->value
@@ -3847,6 +3844,7 @@ final class Editor extends Component
             'jobCard' => $this->jobCard(),
             'titleLabel' => $this->titleLabel(),
             'legalCard' => $this->legalCard($locked, $liveRow !== null),
+            'libraryCard' => $this->libraryCard($locked, $liveRow !== null),
             'urls' => $urls,
             'cover' => $cover = $this->coverCard($urls),
             'share' => $this->shareCard($urls, $cover),
@@ -5242,6 +5240,26 @@ final class Editor extends Component
         return Cast::string(__($this->type === 'page' ? 'entries.ed.doc_page' : 'entries.ed.doc_post'));
     }
 
+    /**
+     * Whether what is edited here of a live post goes into a pending change. A member who may publish a post no
+     * workflow governs, with no change open when the form was read, writes live (a change opened since in
+     * another tab refuses the save as stale).
+     */
+    private function editsHeldBack(): bool
+    {
+        return $this->ulid !== null && $this->status === EntryStatus::Published->value
+            && ($this->governingWorkflow() !== null || ! $this->mayPublish || $this->changeSeen !== null);
+    }
+
+    /** Whether the schedule locks this post for this member (approved for later: for everyone). */
+    private function scheduleLocked(): bool
+    {
+        $scheduled = $this->ulid !== null && $this->status === EntryStatus::Scheduled->value
+            ? Entry::query()->where('ulid', $this->ulid)->first() : null;
+
+        return $scheduled !== null && app(SaveEntryDraft::class)->scheduleLock($scheduled, $this->user()) !== null;
+    }
+
     /** One value for every language (cover, look, shown day): set in the website's default language only. */
     private function sharedLocked(): bool
     {
@@ -5254,10 +5272,17 @@ final class Editor extends Component
         return $this->type === 'page' ? Cast::string(__('entries.ed.title_page')) : SectionWords::text($this->sectionKey, 'entries.ed.title_post');
     }
 
-    /** What is being edited, in the sentence: "trang", or the post section's name ("tin tức"). */
+    /** What is being edited, in the sentence: "trang", the section's own word for one item, or the section's name ("tin tức"). */
     private function unit(): string
     {
-        return $this->type === 'page' ? (string) __('entries.noun_page') : mb_strtolower($this->listLabel);
+        $own = 'sections.'.$this->sectionKey.'.entries.noun_post';
+
+        return match (true) {
+            $this->type === 'page' => (string) __('entries.noun_page'),
+            // a section whose name is not the name of one of its items («tài liệu» in «Thư viện tài liệu»)
+            Lang::has($own) => (string) __($own),
+            default => mb_strtolower($this->listLabel),
+        };
     }
 
     /** Whether visitors can open the website in the open language, as the language bar read it (no bar: a one-language site). */

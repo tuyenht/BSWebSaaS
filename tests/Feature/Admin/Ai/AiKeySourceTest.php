@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Ai\AiManager;
 use Laravel\Ai\Events\PromptingAgent;
 
@@ -193,6 +194,14 @@ it('does not count a call that had no key toward the pause of the website', func
     $paused = $gateway->pausedFor(AiTask::Translate, 77);
     $gateway->clearPause(AiTask::Translate, 77);
     expect($paused)->toBeGreaterThan(0);
+
+    // a call was made and paid for, then the key went: that failure counts
+    AiProviderKey::query()->update(['status' => 'off']);
+    expect(aksCall())->toBeNull();
+    $gateway->failed(AiTask::Translate, 77);
+    $counted = RateLimiter::attempts('ai-translate-fail:77');
+    $gateway->clearPause(AiTask::Translate, 77);
+    expect($counted)->toBe(1);
 });
 
 it('takes the keys of several entered organisations of one provider together', function (): void {
@@ -206,6 +215,22 @@ it('takes the keys of several entered organisations of one provider together', f
     aksKey($second, 'test-key-second-2222');
     expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()->and(aksCall())->toBe('Contact us')
         ->and(aksSent())->toBe(['test-key-second-2222']);
+});
+
+it('uses the key of one running organisation while another that runs has none', function (): void {
+    aksProvider();
+    aksKey(aksProvider(), 'test-key-second-2222');
+
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()->and(aksCall())->toBe('Contact us')
+        ->and(aksSent())->toBe(['test-key-second-2222']);
+});
+
+it('makes no call with a stored key to a provider it cannot send one to', function (): void {
+    aksKey(aksProvider(['vendor' => 'mistral', 'driver' => 'mistral']), 'test-key-stored-1234');
+    $keys = app(AiKeySource::class);
+
+    expect($keys->mayCall('mistral'))->toBeFalse()
+        ->and(fn () => $keys->keyFor('mistral'))->toThrow(AiKeyUnavailable::class);
 });
 
 it('answers from the tables while the cache is down', function (): void {
@@ -228,7 +253,7 @@ it('logs no part of a key that an error answer repeats and the client cuts', fun
     Http::swap(new Factory);
     Http::fake(['*' => Http::response(str_repeat('x', $before).'test-key-cut-in-two-by-the-client-1234', 401)]);
     expect(aksCall())->toBeNull()
-        ->and(implode("\n", $logged))->toContain('AI translation failed')->not->toContain('test-key');
+        ->and(implode("\n", $logged))->toContain('AI translation failed')->toContain('code 401')->not->toContain('test-key');
 })->with([100, 105, 110]);
 
 it('sends a stored key to the provider\'s own address, not to the server configuration\'s', function (): void {

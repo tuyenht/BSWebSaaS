@@ -259,7 +259,7 @@ it('saves no colour when the rest of the page cannot be saved', function (): voi
 function brandColourBadges(string $html): array
 {
     preg_match_all('/aria-controls="look-g-(\w+)">(.*?)<\/button>/s', $html, $cards, PREG_SET_ORDER);
-    expect($cards)->toHaveCount(3);
+    expect($cards)->toHaveCount(4);
     $badges = [];
     foreach ($cards as [, $group, $head]) {
         if (preg_match('/\d+ lỗi/u', $head, $badge) === 1) {

@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Entries\PostCategoryChoices;
 use App\Modules\Cms\Actions\MoveEntryToSection;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryMoveRejectedException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
@@ -195,6 +196,11 @@ trait MovesPostToSection
             return;
         } catch (InvalidTransitionException) {
             $this->refuseMove($this->moveRefusal('target_forbidden', '', $choices, $from, $section));
+
+            return;
+        } catch (IncompleteLegalDocumentException $e) {
+            // the file is chosen in the library's own editor, so a live post cannot be given one before the move
+            $this->refuseMove($e->lacksFile() ? Cast::string(__('entries.move.err_no_file')) : Cast::string($e->validator->errors()->first()));
 
             return;
         } catch (ValidationException $e) {

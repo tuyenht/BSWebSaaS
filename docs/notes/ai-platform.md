@@ -138,6 +138,7 @@ Mỗi lần gọi đi đúng một đường:
 | Đang chạy, chưa từng đưa khoá nào vào dùng | Cấu hình máy chủ |
 | Đang chạy, có khoá lưu | Khoá đang bật, chưa thu hồi, chưa hết hạn; **cũ nhất** trong loại `any`/`interactive`, hết mới tới `batch` |
 | Có khoá lưu nhưng không khoá nào dùng được | Không gọi, không quay về cấu hình máy chủ |
+| Nhiều dòng cùng `driver` | Các dòng đang chạy dùng chung khoá; cấu hình máy chủ chỉ dùng khi mọi dòng đang chạy và chưa dòng nào có khoá lưu |
 | Khoá không giải mã được | Báo lỗi hệ thống (không kèm khoá), việc hỏng như một lỗi tạm thời |
 
 - Chọn khoá cũ nhất để thêm một khoá không đổi gì tới khi tắt khoá cũ. Khoá chờ lưu (vừa thêm, chưa bấm «Lưu») là `off`

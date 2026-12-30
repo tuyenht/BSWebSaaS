@@ -7,11 +7,11 @@
 // A section marked `sf-s--stagger` stays put and brings in its head and each item of its list
 // instead. What comes in together steps 60 ms apart (CSS), at most five steps. At the end of the
 // page, and before printing, everything still set back shows at once. A visitor who asked for
-// reduced motion gets no motion, and a browser without IntersectionObserver none.
+// reduced motion, and a website with its motion switched off, get no motion, and a browser without IntersectionObserver none.
 const LINE = 0.88;
 const moving = [...document.querySelectorAll('.sf-s--m-fade, .sf-s--m-rise')];
 
-if (moving.length && 'IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+if (moving.length && 'IntersectionObserver' in window && document.documentElement.dataset.motion !== 'off' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const parts = moving.flatMap((section) => section.classList.contains('sf-s--stagger')
         ? [...section.querySelectorAll('.sf-section-head, li')].filter((el) => el.tagName !== 'LI' || !el.parentElement.closest('li, nav'))
         : [section]);

@@ -51,7 +51,7 @@ final readonly class ThemeResolver
     private const array SPACE_STEPS = ['s' => 8, 'm' => 16, 'l' => 32, 'xl' => 64];
 
     /** Density seed values and the factor each applies to SPACE_STEPS. */
-    private const array DENSITY = ['compact' => 0.85, 'normal' => 1.0, 'airy' => 1.2];
+    public const array DENSITY = ['airy' => 1.2, 'normal' => 1.0, 'compact' => 0.85];
 
     /** @var array<string, string> */
     private const array DEFAULTS = [
@@ -118,6 +118,12 @@ final readonly class ThemeResolver
         return $this->variablesFrom($this->tokens());
     }
 
+    /** The website's motion is switched off (the `motion` token): the storefront marks <html> with it. */
+    public function motionOff(): bool
+    {
+        return ($this->tokens()['motion'] ?? null) === 'off';
+    }
+
     /**
      * cssVariables() as it would be with another brand colour, everything else as the site has it.
      * Nothing is stored: a settings screen uses it to show a colour before it is saved.
@@ -151,6 +157,8 @@ final readonly class ThemeResolver
         // is lifted. Companion to --primary-text (light bg).
         $primaryOnDark = ReadableColor::onAll($variables['primary'], $this->darkSurfaces($variables));
         $variables['primary-on-ink'] = $primaryOnDark ?? 'var(--surface)';
+        // `motion` is a switch, not a value the stylesheet can use (motionOff()).
+        unset($variables['motion']);
 
         $variables['color-primary'] = $variables['primary'];
         $variables['color-on-primary'] = $this->textOnBrand($variables['primary'], $variables['ink']);
