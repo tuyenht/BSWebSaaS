@@ -228,7 +228,7 @@ final class ThemeServiceProvider extends ServiceProvider
         'columns' => [
             'cols' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_COUNTS, 'default' => '2'],
             'ratio' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_RATIOS, 'default' => 'equal'],
-            'items' => ['type' => 'list', 'max' => SectionProps::COLUMNS_MAX_ITEMS, 'max_each' => ['col', SectionProps::COLUMNS_MAX_PARTS], 'of' => [
+            'items' => ['type' => 'list', 'max' => SectionProps::COLUMNS_MAX_ITEMS, 'max_each' => ['col', SectionProps::COLUMNS_MAX_PARTS], 'uses' => ['kind', SectionProps::COLUMNS_FIELDS], 'of' => [
                 'kind' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_KINDS, 'default' => 'text'],
                 'col' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_PLACES, 'default' => '1'],
                 'text' => ['type' => 'textarea'],

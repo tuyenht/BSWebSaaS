@@ -81,7 +81,7 @@
 @if ($part['link'] !== null)
 <a class="sf-cols__picture" href="{{ $part['link']['href'] }}"@if ($part['link']['blank']) target="_blank" rel="noopener"@elseif ($part['link']['download']) download=""@endif>
 @endif
-@include('theme::partials.sf-img', ['src' => $part['src'], 'srcset' => ($srcsets ?? [])[$part['src']] ?? null, 'alt' => $sfAlt, 'sizes' => '(min-width: 48rem) '.$sfShares[$sfPlace].'vw, 100vw', 'w' => 800, 'h' => 600, 'priority' => $sfFirstPicture ? 'high' : 'lazy', 'class' => 'sf-cols__image'])
+@include('theme::partials.sf-img', ['src' => $part['src'], 'srcset' => ($srcsets ?? [])[$part['src']] ?? null, 'alt' => $sfAlt, 'sizes' => ($sfCols === 4 ? '(min-width: 64rem) 25vw, (min-width: 48rem) 50vw' : '(min-width: 48rem) '.$sfShares[$sfPlace].'vw').', 100vw', 'w' => 800, 'h' => 600, 'priority' => $sfFirstPicture ? 'high' : 'lazy', 'class' => 'sf-cols__image'])
 @php($sfFirstPicture = false)
 @if ($part['link'] !== null)
 @if ($part['link']['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif

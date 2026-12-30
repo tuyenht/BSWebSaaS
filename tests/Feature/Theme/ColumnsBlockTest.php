@@ -121,7 +121,7 @@ it('draws nothing for a part with nothing to show', function (array $item): void
 
     expect(columnsWords($html))->toBe([[], ['Còn lại']])
         ->and($html)->toContain('<div class="sf-cols__col sf-cols__col--empty">')
-        ->not->toContain('sf-cols__heading', 'sf-cols__button', 'sf-cols__image', 'sf-cols__box', 'javascript');
+        ->not->toMatch('~sf-cols__(heading|button|image|box)|javascript~');
 })->with([
     'blank heading' => [['kind' => 'heading', 'text' => "  \n "]],
     'blank text' => [['kind' => 'text']],
@@ -181,10 +181,18 @@ it('refuses at save a value outside its list, a script address, a typed picture 
     'too many in the first column, named or not' => [['items' => [...array_fill(0, 7, ['text' => 'x']), ...array_fill(0, 6, ['col' => '1', 'text' => 'x'])]]],
 ]);
 
-it('refuses more parts than the four columns hold together', function (): void {
-    $schema = app(ComponentRegistry::class)->schemaFor('columns');
+it('says which limit a block passes, by the name the builder shows', function (): void {
+    $parts = static fn (int $n, string $col): array => array_fill(0, $n, ['col' => $col, 'text' => 'x']);
 
-    expect($schema['items']['max'] ?? null)->toBe(48)->and($schema['items']['max_each'] ?? null)->toBe(['col', 12]);
+    expect(columnsErrors(['items' => $parts(13, '2')]))->toBe([__('entries.err_block_column_max', ['type' => __('entries.block.columns'), 'max' => 12])])
+        ->and(columnsErrors(['items' => [...$parts(12, '1'), ...$parts(12, '2'), ...$parts(12, '3'), ...$parts(13, '4')]]))
+        ->toBe([__('entries.err_block_list_max', ['type' => __('entries.block.columns'), 'max' => 48])])
+        ->and(__('entries.block.columns'))->not->toBe('entries.block.columns');
+});
+
+it('knows the fields of every kind of part', function (): void {
+    expect(array_keys(SectionProps::COLUMNS_FIELDS))->toBe(SectionProps::COLUMNS_KINDS)
+        ->and(array_diff(array_merge(...array_values(SectionProps::COLUMNS_FIELDS)), array_keys(app(ComponentRegistry::class)->schemaFor('columns')['items']['of'])))->toBe([]);
 });
 
 it('gives one of two columns twice the width of the other, and shares three or four evenly', function (): void {
@@ -197,7 +205,8 @@ it('gives one of two columns twice the width of the other, and shares three or f
     expect($draw('2', '1-2'))->toContain('sf-cols__grid--2 sf-cols__grid--1-2')->toMatch('~33vw, 100vw.*67vw, 100vw~s')
         ->and($draw('2', '2-1'))->toContain('sf-cols__grid--2 sf-cols__grid--2-1')->toMatch('~67vw, 100vw.*33vw, 100vw~s')
         ->and($draw('2', 'equal'))->toContain('sf-cols__grid--2">')->toMatch('~50vw, 100vw.*50vw, 100vw~s')
-        ->and($draw('3', '1-2'))->toContain('sf-cols__grid--3">')->not->toContain('67vw');
+        ->and($draw('3', '1-2'))->toContain('sf-cols__grid--3">')->not->toContain('67vw')
+        ->and($draw('4', 'equal'))->toContain('sizes="(min-width: 64rem) 25vw, (min-width: 48rem) 50vw, 100vw"');
 });
 
 it('reads out a picture as its own words say, and names the link around one', function (array $item, string $alt): void {
@@ -227,13 +236,16 @@ it('is not offered in the add list of the builder', function (): void {
 });
 
 it('offers only the words of its parts for translation and typing on the page', function (): void {
-    $props = ['cols' => '3', 'items' => [[
-        'kind' => 'icon_box', 'col' => '2', 'text' => 'Mô tả', 'level' => 'h2', 'title' => 'Tiêu đề', 'label' => 'Nút',
+    $every = [
+        'col' => '2', 'text' => 'Mô tả', 'level' => 'h2', 'title' => 'Tiêu đề', 'label' => 'Nút',
         'url' => '/lien-he', 'style' => 'outline', 'image' => 5, 'alt' => 'Ảnh xưởng', 'icon' => 'shield', 'size' => 'l',
-    ]]];
+    ];
+    $props = ['cols' => '3', 'items' => [
+        ['kind' => 'icon_box'] + $every, ['kind' => 'button'] + $every, ['kind' => 'image'] + $every, ['kind' => 'divider'] + $every, $every,
+    ]];
     $segments = app(BlockLayoutTranslation::class)->segments(['blocks' => [['id' => 'b1', 'type' => 'columns', 'props' => $props]]]);
 
-    expect(array_column($segments, 'id'))->toBe(['b1.items.0.text', 'b1.items.0.title', 'b1.items.0.label', 'b1.items.0.alt'])
+    expect(array_column($segments, 'id'))->toBe(['b1.items.0.text', 'b1.items.0.title', 'b1.items.1.label', 'b1.items.2.alt', 'b1.items.4.text'])
         ->and(PageTexts::of(['columns' => app(ComponentRegistry::class)->schemaFor('columns')])['columns'])
         ->toBe(['items.*.text', 'items.*.title', 'items.*.label']);
 });

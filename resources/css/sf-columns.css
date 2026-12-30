@@ -4,7 +4,7 @@
  * storefront.css. Every rule here needs that class on the page.
  */
 
-/* One column on a phone, the block's count from a tablet up; every cell may shrink so nothing scrolls
+/* One column on a phone, the block's count from a tablet up (four: two and two until 1024px); every cell may shrink so nothing scrolls
    sideways at 320px. A column left empty takes no room on a phone and keeps its place beside the others. */
 .sf-cols__grid {
     display: grid;
@@ -25,7 +25,8 @@
 }
 
 @media (min-width: 768px) {
-    .sf-cols__grid--2 {
+    .sf-cols__grid--2,
+    .sf-cols__grid--4 {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
@@ -41,12 +42,14 @@
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
-    .sf-cols__grid--4 {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-
     .sf-cols__col--empty {
         display: flex;
+    }
+}
+
+@media (min-width: 1024px) {
+    .sf-cols__grid--4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
     }
 }
 

@@ -398,6 +398,28 @@ it('refuses putting it live from the list, saying why', function (): void {
     });
 });
 
+it('asks for words of a picture in a column only where a visitor needs them, and finds its link to a place that is gone', function (): void {
+    $siteId = StorefrontCards::site();
+    $picture = app(Tenancy::class)->enter($siteId, fn (): int => StorefrontCards::media('anh-chua-mo-ta')->id);
+    $part = fn (array $more): array => $more + ['kind' => 'image', 'image' => $picture];
+    $post = pubCheckPost($siteId, [['type' => 'columns', 'props' => ['items' => [
+        $part([]), // only decorates
+        $part(['alt' => 'Máy phay', 'url' => '/']),
+        $part(['kind' => 'heading', 'text' => 'Xưởng An Phú', 'url_do' => ['k' => 'anchor', 'anchor' => 'khong-ve'], 'label' => 'Cũ']),
+        $part(['url_do' => ['k' => 'anchor', 'anchor' => 'da-xoa']]),
+    ]]]]);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post): void {
+        $texts = array_column(app(PublishChecklist::class)->check(PublishChecklist::bodiesOf($post->fresh())), 'text');
+        $name = __('entries.block.columns');
+
+        expect($texts)->toContain(__('entries.pf.alt_item', ['block' => $name, 'n' => 4]))
+            ->toContain(__('entries.pf.anchor_gone_bare', ['block' => $name, 'anchor' => 'da-xoa']))
+            ->and(implode("\n", $texts))->not->toContain('khong-ve')
+            ->and(array_filter(array_map(fn (int $n): bool => in_array(__('entries.pf.alt_item', ['block' => $name, 'n' => $n]), $texts, true), [1, 2, 3])))->toBe([]);
+    });
+});
+
 it('reminds about a button leading to a place no block of the page has, in each language on its own', function (): void {
     $siteId = StorefrontCards::site();
     $shared = app(Tenancy::class)->enter($siteId, function (): ContentBlock {

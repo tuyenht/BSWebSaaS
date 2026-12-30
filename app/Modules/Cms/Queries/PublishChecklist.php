@@ -25,6 +25,7 @@ use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\DrawsPickedList;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\ItemFields;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\MapLink;
 use App\Modules\Theme\Components\SectionProps;
@@ -470,8 +471,9 @@ final readonly class PublishChecklist
     }
 
     /**
-     * The pictures of a block a visitor sees (its background, a style, is decoration): a top-level
-     * image prop, and each item's of a list.
+     * The pictures of a block a visitor sees and the library has to describe (its background, a style, is
+     * decoration): a top-level image prop, and each item's of a list. An item with a field for its own
+     * words is left out when it has them, or when it has none and is no link: then it only decorates.
      *
      * @param  array<string, mixed>  $schema
      * @param  array<array-key, mixed>  $props
@@ -489,8 +491,15 @@ final readonly class PublishChecklist
             }
             if (($spec['type'] ?? null) === 'list' && is_array($spec['of'] ?? null) && is_array($props[$key] ?? null)) {
                 foreach (array_values($props[$key]) as $n => $item) {
-                    foreach ($spec['of'] as $sub => $subSpec) {
-                        if (is_array($subSpec) && ($subSpec['type'] ?? null) === 'image' && is_array($item) && is_int($item[$sub] ?? null)) {
+                    if (! is_array($item)) {
+                        continue;
+                    }
+                    $fields = ItemFields::of($spec, $item);
+                    if (isset($fields['alt']) && (trim(Cast::string($item['alt'] ?? '')) !== '' || ! self::hasTarget($item, 'url'))) {
+                        continue;
+                    }
+                    foreach ($fields as $sub => $subSpec) {
+                        if (is_array($subSpec) && ($subSpec['type'] ?? null) === 'image' && is_int($item[$sub] ?? null)) {
                             $found[] = [$item[$sub], $n, $key];
                         }
                     }
@@ -704,6 +713,8 @@ final readonly class PublishChecklist
                 continue;
             }
             $labelProp = ButtonLink::labelProp($spec);
+            // the link of a picture has no words of its own: its item does not use the label
+            $labelProp = isset($schema[$labelProp ?? '']) ? $labelProp : null;
             if ($labelProp !== null || ($spec['type'] ?? null) === 'url') {
                 $do = $props[$key.ButtonLink::SUFFIX] ?? null;
                 $plain = trim(Cast::string($props[$key] ?? ''));
@@ -723,7 +734,7 @@ final readonly class PublishChecklist
             if (is_array($of) && ! isset($of['type']) && is_array($props[$key] ?? null)) {
                 foreach ($props[$key] as $item) {
                     if (is_array($item)) {
-                        array_push($found, ...$this->anchorLinks($of, $item));
+                        array_push($found, ...$this->anchorLinks(ItemFields::of($spec, $item), $item));
                     }
                 }
             }

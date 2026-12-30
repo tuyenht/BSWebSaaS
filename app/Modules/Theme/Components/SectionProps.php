@@ -192,6 +192,21 @@ final class SectionProps
     /** What a part of a `columns` block is. Append-only; `text` is the default. */
     public const array COLUMNS_KINDS = ['heading', 'text', 'button', 'image', 'icon_box', 'divider', 'spacer'];
 
+    /**
+     * The fields each kind of part is drawn from (ItemFields).
+     *
+     * @var array<string, list<string>>
+     */
+    public const array COLUMNS_FIELDS = [
+        'heading' => ['text', 'level'],
+        'text' => ['text'],
+        'button' => ['label', 'url', 'style'],
+        'image' => ['image', 'alt', 'url'],
+        'icon_box' => ['icon', 'title', 'text'],
+        'divider' => [],
+        'spacer' => ['size'],
+    ];
+
     /** The heading level of a heading part (never h1: the page has its own). Default h3. */
     public const array COLUMNS_LEVELS = ['h2', 'h3', 'h4'];
 
