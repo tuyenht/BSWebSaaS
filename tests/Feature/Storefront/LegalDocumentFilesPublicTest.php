@@ -562,6 +562,13 @@ it('limits the files one visitor opens in a minute', function (): void {
     $answer = dfpGet(dfpAddress($file, query: '?as=download'))->assertStatus(429);
     expect((int) $answer->headers->get('Retry-After'))->toBeGreaterThan(0)
         ->and((string) $answer->headers->get('Cache-Control'))->toContain('no-store');
+    dfpGet(dfpAddress($file))->assertStatus(429);
+
+    // the page's own frame stays blank instead of showing that sentence
+    $frame = dfpGet(dfpAddress($file, query: '?as=frame'))->assertNoContent();
+    expect((string) $frame->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($frame->headers->get('X-Robots-Tag'))->toBe('noindex')
+        ->and($frame->headers->get('Retry-After'))->toBeNull();
 });
 
 it('draws a scanned document as a picture of known size, with no frame', function (): void {

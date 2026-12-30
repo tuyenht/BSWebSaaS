@@ -27,11 +27,18 @@ use Illuminate\Database\Query\JoinClause;
  * asked for, published in the page's language and not past their end time, newest first in the order and with
  * the cursor of every list (ListPage). A page of them reads the posts, their words, their addresses and their
  * files in one query each, however many the rows.
+ *
+ * A search looks at a bounded number of the website's newest published posts, so words that many posts hold, or
+ * that no document holds together, never read all of a large website. A page it leaves short then names the last
+ * post it looked at, and the next page goes on after that one.
  */
 final readonly class LibraryReader
 {
     /** Most words of a search that are looked for, as in the site search. */
     private const int MAX_WORDS = 8;
+
+    /** Most published posts one page of a search looks at. */
+    private const int EXAMINE = 5000;
 
     public function __construct(
         private CurrentSite $site,
@@ -39,31 +46,46 @@ final readonly class LibraryReader
         private LegalDocumentFiles $files,
         private PathBuilder $paths,
         private SiteTime $time,
+        private int $examine = self::EXAMINE,
     ) {}
 
     /**
-     * One page of the documents filed under $within, those that hold every word of $text when there is one.
+     * One page of the documents filed under $within, those that hold every word of $text when there is one. A page
+     * of a search may hold fewer than a full one, or none, and still have a next one.
      *
      * @param  list<int>  $within  category ids
      * @param  string|null  $after  the ulid the page goes on after; one that names no post is a missing page
-     * @return array{rows: list<array<string, mixed>>, next: string|null}
+     * @return array{rows: list<array<string, mixed>>, next: string|null} `next`: the ulid the next page goes on after
      */
     public function page(string $locale, array $within, string $text, ?string $after): array
     {
+        $anchor = null;
+        if ($text !== '' && $after !== null) {
+            $anchor = Entry::query()->where('ulid', $after)->first(['id', 'published_at']);
+            abort_if($anchor === null, 404);
+        }
         $words = SiteSearchWords::sequence($text);
         if ($within === [] || ($text !== '' && $words === [])) {
             return ['rows' => [], 'next' => null];
         }
         $query = $this->documents($locale, $within);
+        if ($text !== '') {
+            $query->whereIn('entries.id', $this->examined($anchor)->select('entries.id')->limit($this->examine)->toBase());
+        }
         foreach (array_slice($words, 0, self::MAX_WORDS) as $i => $word) {
             // the last word, from two letters on, may be the start of one
             $start = $i === count($words) - 1 && mb_strlen($word) >= SearchText::MIN_LENGTH;
             [$sql, $bindings] = $start ? WordRange::of('w.word', $word) : ['w.word = ?', [$word]];
             $query->whereRaw("entries.id in (select w.entry_id from entry_search_words w where w.site_id = ? and w.locale = ? and {$sql})", [$this->site->id(), $locale, ...$bindings]);
         }
-        ['rows' => $rows, 'more' => $more] = $this->lists->window($query, Entry::class, ['page' => 1, 'after' => $after]);
+        ['rows' => $rows, 'more' => $more] = $this->lists->window($query, Entry::class, ['page' => 1, 'after' => $text === '' ? $after : null]);
+        $next = match (true) {
+            $more => ListPage::ulidOf($rows->last()),
+            $text !== '' => $this->lastExamined($anchor),
+            default => null,
+        };
 
-        return ['rows' => $this->rows($rows->all(), $locale), 'next' => $more ? ListPage::ulidOf($rows->last()) : null];
+        return ['rows' => $this->rows($rows->all(), $locale), 'next' => $next];
     }
 
     /**
@@ -105,6 +127,35 @@ final readonly class LibraryReader
     }
 
     /**
+     * The published posts of the website a search looks at, of any section, in the order of the list: those after
+     * $anchor (undated ones last). The caller says how many.
+     *
+     * @return Builder<Entry>
+     */
+    private function examined(?Entry $anchor): Builder
+    {
+        $posts = Entry::query()->where('entries.type', 'post')->where('entries.status', 'published')
+            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC');
+        if ($anchor === null) {
+            return $posts;
+        }
+        $publishedAt = $anchor->getRawOriginal('published_at');
+
+        return $publishedAt === null
+            ? $posts->whereNull('entries.published_at')->where('entries.id', '<', $anchor->id)
+            : $posts->where(static fn (Builder $older) => $older
+                ->whereRaw('(entries.published_at, entries.id) < (?::timestamptz, ?)', [$publishedAt, $anchor->id])->orWhereNull('entries.published_at'));
+    }
+
+    /** The public id of the last post a search after $anchor looked at, or null when none is left after it. */
+    private function lastExamined(?Entry $anchor): ?string
+    {
+        $edge = $this->examined($anchor)->offset($this->examine - 1)->limit(2)->get(['entries.id', 'entries.ulid']);
+
+        return $edge->count() > 1 ? ListPage::ulidOf($edge->first()) : null;
+    }
+
+    /**
      * @param  list<int>  $within
      * @return Builder<Entry>
      */
@@ -118,7 +169,8 @@ final readonly class LibraryReader
             ->where('entries.status', 'published')
             ->where(static fn (Builder $open) => $open->whereNull('entries.expires_at')->orWhere('entries.expires_at', '>', now()))
             ->whereHas('translations', static fn (Builder $words) => $words->where('locale', $locale)->where('status', 'published'))
-            ->with(['translations' => static fn ($translations) => $translations->where('locale', $locale)->where('status', 'published'), 'routes' => static fn ($routes) => $routes->where('locale', $locale)]);
+            ->with(['translations' => static fn ($translations) => $translations
+                ->select(['id', 'entry_id', 'site_id', 'locale', 'title', 'content_changed_at', 'updated_at'])->where('locale', $locale)->where('status', 'published'), 'routes' => static fn ($routes) => $routes->where('locale', $locale)]);
     }
 
     /**

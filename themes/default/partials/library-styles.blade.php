@@ -1,6 +1,7 @@
 {{-- What the document library's pages add to the official-document styles (legal-styles), printed with them only. --}}
 <style>
 .sf-lib .sf-legal__lead{display:block}
+.sf-lib .sf-lib__one{grid-template-columns:minmax(0,1fr)}
 .sf-lib__chips{display:flex;flex-wrap:wrap;gap:.5rem;margin:0;padding:0;list-style:none}
 .sf-lib__chips li{max-width:100%}
 .sf-lib__chip{display:inline-flex;align-items:center;min-height:2.75rem;max-width:100%;padding:.25rem .75rem;border:1px solid #848e9e;border-radius:.5rem;background:#fff;color:#334155;line-height:1.35;text-decoration:none;overflow-wrap:anywhere}

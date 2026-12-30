@@ -16,7 +16,8 @@ use App\Modules\Tenancy\Context\ContentSections;
 /**
  * The list of the document library: the page of the section's own category (all of its documents) or of a group
  * (its own and those of the groups below it), newest first. The search looks in the page's own documents; the
- * group chips keep the words, so «Tất cả» looks for them in the whole section.
+ * group chips keep the words, so «Tất cả» looks for them in the whole section. On the section's own page it drops
+ * them, and it stands there whenever a search found nothing.
  */
 final readonly class LibraryListPage
 {
@@ -39,9 +40,11 @@ final readonly class LibraryListPage
         $root = $this->own->taxonomyIdOf(DocumentLibrary::KEY) ?? $held[0] ?? null;
         $groups = $this->categories->kinds($held, $locale);
         $within = $category->id === $root ? array_keys($groups) : self::under($groups, $category->id);
-        $text = $search->searchable() ? $search->text : '';
+        // a text long enough but without a word is searched for too, and finds nothing
+        $text = mb_strlen($search->text) >= SearchText::MIN_LENGTH ? $search->text : '';
         $page = $this->reader->page($locale, $within, $text, $after);
-        abort_if($after !== null && $page['rows'] === [], 404);
+        // a search may look at posts that hold nothing it asks for: that page is empty, not missing
+        abort_if($after !== null && $text === '' && $page['rows'] === [], 404);
 
         $words = $text === '' ? [] : ['q' => $text];
         $at = static fn (string $url, array $query): string => $query === [] ? $url : $url.'?'.http_build_query($query);
@@ -52,7 +55,7 @@ final readonly class LibraryListPage
             $shown = $id === $root || $id === $category->id || array_intersect(self::under($groups, $id), $filled) !== [];
             if ($shown && $group->slug !== '') {
                 $chip = ['name' => $id === $root ? __('storefront.library.all') : $group->name, 'on' => $id === $category->id,
-                    'url' => $at($id === $category->id ? $base : $this->paths->publicUrl($this->paths->forTaxonomy($group->slug), $locale), $words)];
+                    'url' => $at($id === $category->id ? $base : $this->paths->publicUrl($this->paths->forTaxonomy($group->slug), $locale), $id === $root && $id === $category->id ? [] : $words)];
                 $id === $root ? array_unshift($chips, $chip) : $chips[] = $chip;
             }
         }
@@ -61,7 +64,7 @@ final readonly class LibraryListPage
             'next' => $page['next'] === null ? null : url($at($base, [...$words, 'sau' => $page['next']])),
             'view' => [
                 'rows' => $page['rows'],
-                'chips' => count($chips) > 1 ? $chips : [],
+                'chips' => count($chips) > 1 || ($text !== '' && $page['rows'] === []) ? $chips : [],
                 'action' => $base,
                 'typed' => $search->text,
                 'text' => $text,

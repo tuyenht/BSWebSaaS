@@ -8,10 +8,15 @@ use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Storefront\Library\LibraryReader;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteSetting;
+use Aws\MockHandler;
+use Aws\Result;
 use Carbon\CarbonImmutable;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -123,6 +128,22 @@ it('leads to the file of a document of the library through a signed link no cach
     dlpGet('/_file/'.$second.'/catalogue/catalogue-2027?as=download')->assertNotFound();
 });
 
+it('opens a PDF of the library in the page\'s frame as what its bytes are, and shows nothing for other bytes', function (): void {
+    [$pdf, $other] = app(Tenancy::class)->enter(dlpSite(), fn (): array => [
+        dlpFile(dlpDocument('Catalogue 2027', 'catalogue-2027')), dlpFile(dlpDocument('Bảng giá', 'bang-gia')),
+    ]);
+    config(['filesystems.disks.r2.handler' => new MockHandler([
+        new Result(['Body' => Utils::streamFor('%PDF-1.7 catalogue')]), new Result(['Body' => Utils::streamFor('<html><body>none</body></html>')]),
+    ])]);
+    Storage::forgetDisk('r2');
+
+    $answer = dlpGet('/_file/'.$pdf.'/catalogue/catalogue-2027?as=frame');
+    dlpGives($answer);
+    parse_str((string) parse_url((string) $answer->headers->get('Location'), PHP_URL_QUERY), $signed);
+    expect($signed['response-content-type'])->toBe('application/pdf')->and($signed['response-content-disposition'])->toStartWith('inline;');
+    dlpGet('/_file/'.$other.'/catalogue/bang-gia?as=frame')->assertNoContent();
+});
+
 it('answers like any address with no page once a document of the library cannot be read', function (Closure $change): void {
     $siteId = dlpSite();
     [$entry, $ulid] = app(Tenancy::class)->enter($siteId, function (): array {
@@ -190,7 +211,11 @@ it('lists the documents of the section and of a group, each with its file, and t
 
     $group = (string) dlpGet('/ho-so')->assertOk()->assertSee('Ảnh hồ sơ')->assertDontSee('Catalogue 2027')->getContent();
     expect($group)->toContain('<link rel="canonical" href="http://mau.platform.test/ho-so">')->not->toContain('noindex');
-    dlpGet('/sitemap.xml')->assertOk();
+    $map = (string) dlpGet('/sitemap.xml')->assertOk()->getContent();
+    foreach (['/tai-lieu', '/catalogue', '/ho-so', '/catalogue/catalogue-2027', '/ho-so/anh-ho-so'] as $path) {
+        expect($map)->toContain('<loc>http://mau.platform.test'.$path.'</loc>');
+    }
+    expect($map)->not->toContain('nhom-trong')->not->toContain('chua-dang');
 });
 
 it('says that there is no document yet, and keeps the empty list out of search', function (): void {
@@ -210,9 +235,62 @@ it('finds documents by name without accents, in the group asked or in all, and n
     dlpGet('/tai-lieu?q=dung+sa')->assertOk()->assertSee('Bảng dung sai')->assertDontSee('Hồ sơ năng lực')
         ->assertSee('noindex,follow', false)->assertSee('<link rel="canonical" href="http://mau.platform.test/tai-lieu">', false)
         ->assertSee('href="/ho-so?q=dung+sa"', false);
-    dlpGet('/ho-so?q=dung')->assertOk()->assertSee('Không thấy «dung»')->assertSee('Thử từ khác hoặc chọn «Tất cả».');
+    dlpGet('/ho-so?q=dung')->assertOk()->assertSee('Không thấy «dung»')->assertSee('Thử từ khác hoặc chọn «Tất cả».')
+        ->assertSee('href="/tai-lieu?q=dung"', false);
     dlpGet('/tai-lieu?q='.urlencode('<b>x1</b>'))->assertOk()->assertDontSee('<b>x1</b>', false);
 });
+
+it('leads from a search of the whole section that found nothing to all of its documents', function (bool $filled): void {
+    app(Tenancy::class)->enter(dlpSite(), fn (): ?Entry => $filled ? dlpDocument('Bảng giá', 'bang-gia') : null);
+
+    dlpGet('/tai-lieu?q=xyz')->assertOk()->assertSee('Không thấy «xyz»')->assertSee('Thử từ khác hoặc chọn «Tất cả».')
+        ->assertSee('<a class="sf-lib__chip" href="/tai-lieu" aria-current="page">Tất cả</a>', false);
+})->with(['a group with documents' => [true], 'no group with documents' => [false]]);
+
+it('asks for more letters only when the text is too short, and finds nothing for a text without a word', function (): void {
+    app(Tenancy::class)->enter(dlpSite(), fn (): Entry => dlpDocument('Bảng giá', 'bang-gia'));
+
+    dlpGet('/tai-lieu?q=a')->assertOk()->assertSee('Gõ ít nhất 2 ký tự để tìm.')->assertSee('Bảng giá');
+    dlpGet('/tai-lieu?q=!!')->assertOk()->assertDontSee('Gõ ít nhất')->assertSee('Không thấy «!!»')->assertDontSee('Bảng giá');
+});
+
+it('looks for words in a bounded number of the newest posts at a time, and goes on after the last one it looked at', function (): void {
+    app()->when(LibraryReader::class)->needs('$examine')->give(2);
+    [$second, $fourth] = app(Tenancy::class)->enter(dlpSite(), function (): array {
+        dlpDocument('Bản vẽ mới', 'ban-ve-moi', day: '2026-10-09');
+        dlpDocument('Bản vẽ chưa đăng', 'chua-dang', day: '2026-10-08')->update(['status' => 'draft']);
+        // a post outside the library takes its place among those looked at
+        $second = StorefrontCards::post(StorefrontCards::news(), 'Tin mới', 'tin-moi', CarbonImmutable::parse('2026-10-07 08:00:00', 'UTC'));
+        dlpDocument('Bảng giá', 'bang-gia', day: '2026-10-06');
+        $fourth = dlpDocument('Chứng nhận', 'chung-nhan', day: '2026-10-05');
+        dlpDocument('Bản vẽ cũ', 'ban-ve-cu', day: '2026-10-04');
+
+        return [$second->ulid, $fourth->ulid];
+    });
+    $next = fn (string $ulid): string => 'rel="next" href="http://mau.platform.test/tai-lieu?q=ban+ve&amp;sau='.$ulid.'"';
+
+    dlpGet('/tai-lieu?q=ban+ve')->assertOk()->assertSee('Bản vẽ mới')->assertDontSee('Bản vẽ cũ')->assertSee($next($second), false);
+    dlpGet('/tai-lieu?q=ban+ve&sau='.$second)->assertOk()->assertSee('Không thấy «ban ve»')->assertSee('Trang sau')->assertSee($next($fourth), false);
+    dlpGet('/tai-lieu?q=ban+ve&sau='.$fourth)->assertOk()->assertSee('Bản vẽ cũ')->assertDontSee('Bản vẽ mới')->assertDontSee('rel="next"', false);
+    dlpGet('/tai-lieu?q=ban+ve&sau='.strtoupper((string) Str::ulid()))->assertNotFound();
+    // the plain list is always whole
+    dlpGet('/tai-lieu')->assertOk()->assertSeeInOrder(['Bản vẽ mới', 'Bảng giá', 'Chứng nhận', 'Bản vẽ cũ'])->assertDontSee('rel="next"', false);
+});
+
+it('shows documents of one same time once each across a page break', function (string $query): void {
+    app(Tenancy::class)->enter(dlpSite(), fn () => array_map(fn (int $i): Entry => dlpDocument('Bản vẽ số '.$i.'.', 'ban-ve-'.$i), range(1, 14)));
+    $names = function (string $html): array {
+        preg_match_all('~class="sf-lib__name"[^>]*>([^<]+)</a>~', $html, $found);
+
+        return $found[1];
+    };
+
+    $first = (string) dlpGet('/tai-lieu'.$query)->assertOk()->getContent();
+    expect(preg_match('~rel="next" href="http://mau\.platform\.test([^"]+)"~', $first, $next))->toBe(1);
+    $second = (string) dlpGet(html_entity_decode($next[1]))->assertOk()->getContent();
+    expect([...$names($first), ...$names($second)])->toBe(array_map(fn (int $i): string => 'Bản vẽ số '.$i.'.', range(14, 1)))
+        ->and($names($second))->toHaveCount(2);
+})->with(['the plain list' => [''], 'a search' => ['?q=ban']]);
 
 it('pages by cursor, keeps the words, and has no page by number', function (): void {
     app(Tenancy::class)->enter(dlpSite(), function (): void {
@@ -232,22 +310,48 @@ it('shows one document with its file, a few of its group and what search engines
     [$ulid, $entry] = app(Tenancy::class)->enter(dlpSite(), function (): array {
         dlpDocument('Catalogue phụ tùng', 'phu-tung');
         $entry = dlpDocument('Catalogue 2027', 'catalogue-2027', day: '2026-12-10', excerpt: 'Toàn bộ dòng sản phẩm năm 2027.');
+        // the name the pages print, which a new website does not have yet
+        SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => ['name' => 'Xưởng Mẫu']]);
 
         return [dlpFile($entry), $entry];
     });
 
     $page = dlpGet('/catalogue/catalogue-2027')->assertOk()
-        ->assertSee('<title>Catalogue 2027', false)->assertSee('content="Toàn bộ dòng sản phẩm năm 2027."', false)
+        ->assertSee('<title>Catalogue 2027 | Xưởng Mẫu</title>', false)->assertSee('content="Toàn bộ dòng sản phẩm năm 2027."', false)
         ->assertSee('catalogue-2027.pdf')->assertSee('Xem tệp PDF (1,2 MB)')->assertSee('Toàn màn hình')->assertSee('Tải về')
         ->assertSee('src="/_file/'.$ulid.'/catalogue/catalogue-2027?as=frame"', false)
         ->assertSee('Tài liệu cùng nhóm')->assertSee('Catalogue phụ tùng')->assertSee('"associatedMedia"', false)
+        ->assertSee('<aside class="sf-legal__side">', false)->assertSee('<div class="sf-legal__cols">', false)
         ->assertDontSee('Thông tin văn bản')->assertDontSee('NewsArticle', false);
     expect(substr_count((string) $page->getContent(), '<h1'))->toBe(1);
     dlpGet('/catalogue/catalogue-2027?format=markdown')->assertOk()->assertSee('catalogue-2027.pdf');
 
     app(Tenancy::class)->enter($entry->site_id, fn () => Entry::query()->whereKeyNot($entry->id)->update(['status' => 'draft']));
-    dlpGet('/catalogue/catalogue-2027')->assertOk()->assertDontSee('Tài liệu cùng nhóm');
+    dlpGet('/catalogue/catalogue-2027')->assertOk()->assertDontSee('Tài liệu cùng nhóm')
+        ->assertDontSee('<aside class="sf-legal__side">', false)->assertSee('<div class="sf-legal__cols sf-lib__one">', false);
 });
+
+it('draws a draft of the library for its staff as a document, its file named without an address', function (Closure $open): void {
+    $siteId = dlpSite();
+    $entry = app(Tenancy::class)->enter($siteId, function (): Entry {
+        dlpDocument('Catalogue phụ tùng', 'phu-tung');
+        $entry = dlpDocument('Catalogue 2027', 'catalogue-2027');
+        $entry->update(['status' => 'draft']);
+
+        return $entry;
+    });
+    $this->artisan('rbac:sync')->assertSuccessful();
+    $member = blockLibraryUser($siteId, 'dlp-editor', ['entries.view', 'entries.edit.any']);
+    app()->forgetScopedInstances();
+
+    $page = $open($this->actingAs($member), 'http://mau.platform.test/admin/content/'.$entry->ulid)->assertOk()
+        ->assertSee('<div class="sf-legal sf-lib">', false)->assertSee('catalogue-2027.pdf')->assertSee('Tài liệu cùng nhóm')->assertSee('Catalogue phụ tùng')
+        ->assertDontSee('/_file/', false)->assertDontSee('store.example.test', false)->assertDontSee('<iframe', false);
+    expect((string) $page->headers->get('X-Robots-Tag'))->toContain('noindex')->and((string) $page->headers->get('Cache-Control'))->toContain('no-store');
+})->with([
+    'the preview' => [fn ($as, string $address): TestResponse => $as->get($address.'/preview')],
+    'the builder\'s frame' => [fn ($as, string $address): TestResponse => $as->post($address.'/builder-preview', ['locale' => 'vi', 'title' => 'Catalogue 2027', 'blocks' => '[]', 'nonce' => str_repeat('0123456789abcdef', 2)])],
+]);
 
 it('shows a picture itself in the frame\'s place', function (): void {
     app(Tenancy::class)->enter(dlpSite(), fn (): Entry => dlpDocument('Chứng nhận', 'chung-nhan', mime: 'image/jpeg'));

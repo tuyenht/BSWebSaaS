@@ -1,12 +1,16 @@
 {{--
     The body of the page of one document of the library, inside the post layout's: the breadcrumb, its name, its
     short description, its file (a PDF in a frame, a picture as it is), the post's own content, and beside it a few
-    of the same group. $libraryDocument comes from LibraryPost; every text is Blade-escaped, the content is the
-    blocks' own HTML.
+    of the same group, or one column when nothing stands beside it. $libraryDocument comes from LibraryPost;
+    every text is Blade-escaped, the content is the blocks' own HTML.
 --}}
-@php($sfDoc = $libraryDocument)
+@php
+    $sfDoc = $libraryDocument;
+    $sfSlot = trim((string) (($slotHtml ?? [])['post_aside'] ?? ''));
+    $sfAside = $sfDoc['same'] !== [] || $sfSlot !== '';
+@endphp
     <main id="noi-dung" tabindex="-1">
-        <div class="sf-legal sf-lib"><div class="sf-legal__cols">
+        <div class="sf-legal sf-lib"><div class="sf-legal__cols{{ $sfAside ? '' : ' sf-lib__one' }}">
             <article class="sf-legal__main">
                 @include('theme::partials.sf-breadcrumb', ['crumbs' => $crumbsShown ?? $breadcrumb ?? []])
                 <h1 class="sf-legal__h1">{{ $title }}</h1>
@@ -20,6 +24,7 @@
                 <div class="sf-legal__text sf-prose sf-prose--article">{!! $sections !!}</div>
 @endif
             </article>
+@if ($sfAside)
             <aside class="sf-legal__side">
 @if ($sfDoc['same'] !== [])
                 <section class="sf-legal__same" aria-labelledby="sf-lib-same">
@@ -31,10 +36,11 @@
                     </ul>
                 </section>
 @endif
-@if (trim((string) (($slotHtml ?? [])['post_aside'] ?? '')) !== '')
-                {!! $slotHtml['post_aside'] !!}
+@if ($sfSlot !== '')
+                {!! $sfSlot !!}
 @endif
             </aside>
+@endif
         </div></div>
 @if (trim((string) (($slotHtml ?? [])['after_post'] ?? '')) !== '')
         <div class="slot-band">{!! $slotHtml['after_post'] !!}</div>

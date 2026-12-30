@@ -35,7 +35,7 @@ use Symfony\Component\HttpFoundation\Response;
  * A file opens in the browser only when its stored bytes are a PDF or a picture (LegalDocumentFileKind), and
  * then under that exact type; everything else, and `?as=download`, is saved as `application/octet-stream`.
  * The page's own frame (`?as=frame`) shows nothing rather than start a download nobody asked for, or draw the
- * website's page for a missing address inside the document's. The file is
+ * website's page for a missing address, or the answer to too many requests, inside the document's. The file is
  * read from the storage's host, another origin than the website; a disk that signs no such link (a developer's
  * machine) streams it from here.
  */
@@ -76,6 +76,10 @@ final readonly class LegalDocumentFileController
         }
 
         $wait = VisitorLimit::wait($request, 'document-file:'.app(CurrentSite::class)->id().'|', self::MAX_PER_MINUTE);
+        $mode = $request->query(self::MODE);
+        if ($wait > 0 && $mode === self::FRAME) {
+            return $this->nothing();
+        }
         if ($wait > 0) {
             return response(__('storefront.legal_documents.file.busy', ['seconds' => $wait], $locale), Response::HTTP_TOO_MANY_REQUESTS, [
                 ...self::HEADERS, 'Content-Type' => 'text/plain; charset=utf-8', 'Retry-After' => (string) $wait,
@@ -83,7 +87,6 @@ final readonly class LegalDocumentFileController
         }
 
         $file = $this->file(Cast::string($request->route('file')), Cast::string($request->route('path')), $locale);
-        $mode = $request->query(self::MODE);
         if ($file === null) {
             return $mode === self::FRAME ? $this->nothing() : $this->missing($request);
         }
