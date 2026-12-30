@@ -492,6 +492,8 @@ it('draws the board\'s lock while the plan gives no AI words, and refuses, calli
             ->and($html)->toContain((string) Js::from('Gói hiện tại chưa có trợ lý AI — nhờ người quản lý thanh toán của website nâng gói.'));
         expect(paitOpen($admin, $product)->html())->toContain('data-plan-lock-ask', e(__('admin.plan_lock.ask')))
             ->not->toContain('data-ai-plan')->not->toContain('data-ai-lock-plan')->not->toContain('Xem gói nâng cấp');
+        // pressed, the locked «Dịch» shows its message: the button's script is whole, the mark inside it
+        expect(paitOpen($member, $product)->html())->toMatch('~x-on:click="\\$dispatch\\(\'bs-toast\', \\{ text: \'[^"\']*\', icon: \'[^"\']*u003Csvg[^"\']*\', stay: true, close: \'[^"\']*\' \\}\\)"~');
         $ownerHtml = paitOpen($owner, $product)->html();
         expect($ownerHtml)->toContain('data-ai-plan')->toContain('data-ai-lock-plan')->not->toContain('data-plan-lock-ask')
             ->toContain((string) Js::from('Gói hiện tại chưa có trợ lý AI — bấm "Xem gói nâng cấp" ở ngay cạnh.'))
