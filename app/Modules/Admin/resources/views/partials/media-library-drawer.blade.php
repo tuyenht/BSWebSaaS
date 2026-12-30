@@ -18,6 +18,8 @@
     $hint = 'm-0 mt-1.5 text-small text-text-muted';
     // «Dịch»: null when it is not offered; it can run only with the provider's key on a plan with AI words
     $aiOn = $d['ai'] !== null && $d['ai']['on'] && ! $d['ai']['locked'];
+    // where the lock beside it leads who may take a plan; with an empty address no button is drawn, so the message names none
+    $aiWay = $d['ai'] !== null && $d['ai']['locked'] && $d['ai']['offer'] ? \App\Modules\Admin\Support\UpgradeInvitation::way() : null;
     $ai = $d['ai'] === null ? null : [
         'item' => $m->ulid, 'main' => 'alt', 'on' => $d['ai']['on'], 'locked' => $d['ai']['locked'], 'left' => $d['ai']['left'], 'lots' => $d['ai']['lots'],
         'w' => [
@@ -35,7 +37,11 @@
             'short' => __('admin.ai_form.short'),
             'tip' => __('admin.ai_form.tip'),
             'done' => __('admin.ai_form.done'),
-            'locked' => __($d['ai']['offer'] ? 'media.drw.ai_lock_toast' : 'form_builder.ai.lock_toast_ask'),
+            'locked' => match (true) {
+                $aiWay === null => __('form_builder.ai.lock_toast_ask'),
+                $aiWay['href'] === '' => __('form_builder.ai.lock_note'),
+                default => __('media.drw.ai_lock_toast', ['button' => $aiWay['label']]),
+            },
             'close' => __('admin.close'),
         ],
     ];

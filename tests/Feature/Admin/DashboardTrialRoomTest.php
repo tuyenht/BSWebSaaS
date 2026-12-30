@@ -293,7 +293,10 @@ it('offers the plans to who handles the payments only while the platform invites
     app(UpgradeInvitation::class)->set(true);
 
     expect(dtrCard($owner))->toContain('data-plan-lock-cta')->toContain(__('admin.plan_lock.cta'))
-        ->toContain('mailto:hotro@example.test')->not->toContain(__('admin.plan_lock.ask'))
+        ->toContain('href="http://a.test/admin/settings/plan-usage#pu-plans"')->not->toContain('mailto:')->not->toContain(__('admin.plan_lock.ask'))
+        // who may take a plan but not open its screen writes to the support mailbox, and the button says so
+        ->and(dtrCard(dtrMember(['billing.manage', 'entries.view'])))->toContain('href="mailto:hotro@example.test"', __('admin.pu.contact'), __('dash.tr_text_near'))
+        ->not->toContain(__('admin.plan_lock.cta'))->not->toContain('#pu-plans')
         // running the settings is not enough: a plan is offered only to who may pay for it
         ->and(dtrCard($admin))->toContain(__('dash.tr_text_near'), 'Nhờ người quản lý thanh toán của website nâng gói.')->not->toContain('data-plan-lock-cta')->not->toContain('mailto:')
         ->and(dtrCard($editor))->toContain(__('admin.plan_lock.ask'))->not->toContain('data-plan-lock-cta');

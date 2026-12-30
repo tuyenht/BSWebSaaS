@@ -11,7 +11,7 @@
         {{-- with the platform's upgrade invitation on: the plans, or who can see them --}}
         @if ($offer !== null)
             @if ($offer['href'] !== null)
-                <x-bs-admin::plan-lock :href="$offer['href']" :offer="true" icon="ri-vip-crown-2" tone="primary" size="md" class="mt-4" />
+                <x-bs-admin::plan-lock :offer="true" icon="ri-vip-crown-2" tone="primary" size="md" class="mt-4" />
             @elseif ($offer['ask'] !== null)
                 <p class="m-0 mt-2 text-body text-text-muted">{{ $offer['ask'] }}</p>
             @endif

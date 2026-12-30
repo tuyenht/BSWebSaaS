@@ -86,7 +86,7 @@ describe('the cards in place of the form', function (): void {
         });
     });
 
-    it('offers the upgrade on the Products cards only while the platform invites upgrades', function (array $permissions, bool $mayTake): void {
+    it('offers the upgrade on the Products cards only while the platform invites upgrades', function (array $permissions, bool $mayTake, bool $opensPlans): void {
         config(['support.mailbox' => 'help@example.test']);
         $member = cesMember($permissions);
         DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->update(['enabled' => false]);
@@ -101,7 +101,7 @@ describe('the cards in place of the form', function (): void {
         }
         cesMember(['billing.manage'], 'site-boss');
 
-        app(Tenancy::class)->enter(1, function () use ($member, $mayTake): void {
+        app(Tenancy::class)->enter(1, function () use ($member, $mayTake, $opensPlans): void {
             foreach ([true, false] as $invites) {
                 app(UpgradeInvitation::class)->set($invites);
                 foreach ([Index::class, Editor::class] as $screen) {
@@ -109,9 +109,10 @@ describe('the cards in place of the form', function (): void {
 
                     expect(str_contains($html, e(__('errors.lock.up_title', ['module' => __('catalog.title')]))))->toBe($invites)
                         ->and(str_contains($html, e(__('catalog.plan_title'))))->toBe(! $invites)
-                        ->and(str_contains($html, e(__('admin.plan_lock.cta'))))->toBe($invites && $mayTake)
+                        ->and(str_contains($html, e(__('admin.plan_lock.cta'))))->toBe($invites && $opensPlans)
+                        ->and(str_contains($html, '/admin/settings/plan-usage#pu-plans"'))->toBe($invites && $opensPlans)
                         ->and(str_contains($html, 'data-plan-lock-cta'))->toBe($invites && $mayTake)
-                        ->and(str_contains($html, e(__('catalog.plan_support'))))->toBe(! $invites);
+                        ->and(str_contains($html, e(__('catalog.plan_support'))))->toBe(! $invites || ($mayTake && ! $opensPlans));
                     // whoever may not take a plan reads whom to ask: the list names the roles, the editor the board's sentence
                     expect(str_contains($html, e(__('errors.lock.ask', ['groups' => 'site-boss']))))->toBe($invites && ! $mayTake && $screen === Index::class)
                         ->and(str_contains(html_entity_decode(strip_tags($html)), __('errors.lock.benefit_catalog').' Nhờ người quản lý thanh toán của website nâng gói.'))->toBe($invites && ! $mayTake && $screen === Editor::class);
@@ -119,9 +120,10 @@ describe('the cards in place of the form', function (): void {
             }
         });
     })->with([
-        'handles the payments' => [['catalog.view', 'billing.manage'], true],
-        'runs the settings only' => [['catalog.view', 'settings.manage'], false],
-        'neither' => [['catalog.view'], false],
+        'handles the payments and the settings' => [['catalog.view', 'billing.manage', 'settings.manage'], true, true],
+        'handles the payments' => [['catalog.view', 'billing.manage'], true, false],
+        'runs the settings only' => [['catalog.view', 'settings.manage'], false, false],
+        'neither' => [['catalog.view'], false, false],
     ]);
 
     it('shows the no-permission card to a member without the right to see products, naming their role', function (): void {

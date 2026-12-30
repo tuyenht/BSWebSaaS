@@ -24,7 +24,7 @@ beforeEach(function (): void {
     app()->forgetInstance(Entitlement::class);
     config(['support.mailbox' => 'hotro@example.test']);
     $this->manager = User::factory()->create();
-    app(Tenancy::class)->enter(1, fn () => grantRole($this->manager, 'admin', ['forms.view', 'forms.manage', 'billing.manage']));
+    app(Tenancy::class)->enter(1, fn () => grantRole($this->manager, 'admin', ['forms.view', 'forms.manage', 'billing.manage', 'settings.manage']));
     app(TeamContext::class)->forget();
 });
 
@@ -67,18 +67,32 @@ it('says «… chưa có trong gói của website» with «Xem gói nâng cấp�
     expect($card['upsell'])->toBe('1')
         ->and($card['h2'])->toBe($title)
         ->and($card['p'])->toBe($text)
-        // one main button, to the support mailbox (how a website asks for a higher plan today)
+        // one main button, to the plans
         ->and($card['links'])->toHaveCount(1)
         ->and($card['links'][0]['text'])->toBe('Xem gói nâng cấp')
-        ->and($card['links'][0]['href'])->toBe('mailto:hotro@example.test')
+        ->and($card['links'][0]['href'])->toBe('http://a.test/admin/settings/plan-usage#pu-plans')
         ->and($card['links'][0]['class'])->toContain('bg-admin-primary')
-        ->and($card['links'][0]['navigate'])->toBeFalse()
+        ->and($card['links'][0]['navigate'])->toBeTrue()
         // the board's state block: left-aligned, not a centred card
         ->and($card['inner'])->toContain('items-start')->toContain('max-w-160')->not->toContain('text-center');
 })->with([
     'Biểu mẫu' => ['/admin/form-builder', 'Biểu mẫu chưa có trong gói của website', 'Nâng gói để tạo biểu mẫu báo giá, đặt hẹn và nhận yêu cầu của khách ngay trong trang quản trị.'],
     'Khách liên hệ' => ['/admin/forms', 'Khách liên hệ chưa có trong gói của website', 'Nâng gói để nhận yêu cầu từ biểu mẫu trên website, gọi lại khách chỉ với một chạm và nhận thư báo khi có khách mới.'],
 ]);
+
+it('sends who handles the payments but not the settings to the support mailbox from the locked card', function (string $path): void {
+    app(UpgradeInvitation::class)->set(true);
+    $payer = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($payer, 'payer', ['forms.view', 'forms.manage', 'billing.manage']));
+    app(TeamContext::class)->forget();
+
+    $card = formsPlanCard($this->actingAs($payer->fresh())->withSession(['locale' => 'vi'])->get('http://a.test'.$path)->assertOk()->getContent());
+
+    expect($card['links'])->toHaveCount(1)
+        ->and($card['links'][0]['text'])->toBe('Liên hệ hỗ trợ')
+        ->and($card['links'][0]['href'])->toBe('mailto:hotro@example.test')
+        ->and($card['links'][0]['navigate'])->toBeFalse();
+})->with(['Biểu mẫu' => ['/admin/form-builder'], 'Khách liên hệ' => ['/admin/forms']]);
 
 it('keeps the neutral «Chưa bật cho website này» with «Liên hệ hỗ trợ» while the invitation is off', function (string $path, string $text): void {
     app(UpgradeInvitation::class)->set(false);

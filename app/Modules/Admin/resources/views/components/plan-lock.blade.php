@@ -1,8 +1,10 @@
 @props([
-    // where the button leads: null = the platform's support mailbox (how a website asks for a higher plan
-    // today), a string = that address, false = no button (the feature is off for this website, nothing to offer)
+    // where the button leads: null = the plans on «Gói & mức dùng», or the support mailbox for a member who may not
+    // open that screen (UpgradeInvitation::way()), a string = that address, false = no button (the feature is off for
+    // this website, nothing to offer)
     'href' => null,
-    // the button's words; «Xem gói nâng cấp» unless the screen says otherwise
+    // the button's words; «Xem gói nâng cấp» unless the screen says otherwise, and always «Liên hệ hỗ trợ» where
+    // the lock itself leads to the support mailbox
     'label' => null,
     // the button's own icon, as each board draws it (none by default)
     'icon' => null,
@@ -27,12 +29,15 @@
 @php
     // One plan lock for every admin screen that shows a feature outside the website's plan: what the feature
     // is, that the plan does not have it and, when there is a plan to offer, the bordered «Xem gói nâng cấp»
-    // button. It draws only what it is told: whether the plan has the feature is the screen's decision, and
+    // button (or «Liên hệ hỗ trợ», for a member who may not open the plans' screen). It draws only what it is told:
+    // whether the plan has the feature is the screen's decision, and
     // every write behind a locked feature is still refused on the server. The button itself is only for a member who
     // may take a higher plan, asked here so that no screen can offer one to anybody else.
     $asks = ! $mock && $href !== false && ! ($offer ?? \App\Modules\Admin\Support\UpgradeInvitation::mayTake());
-    $to = $href === null ? \App\Modules\Admin\Errors\SupportChannels::all()['mailto'] : $href;
-    $words = $label ?? __('admin.plan_lock.cta');
+    $way = $href === null && ! $mock && ! $asks ? \App\Modules\Admin\Support\UpgradeInvitation::way() : null;
+    $to = $way['href'] ?? $href;
+    $words = $way !== null && ! $way['plans'] ? $way['label'] : ($label ?? __('admin.plan_lock.cta'));
+    $icon = $icon !== null ? ($way['icon'] ?? $icon) : null;
     $glyph = $size === 'sm' ? 'size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0' : 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
     $row = $title !== null || $slot->isNotEmpty();
     $ctaAttrs = $row ? new \Illuminate\View\ComponentAttributeBag : $attributes;
@@ -65,8 +70,8 @@
     </span>
 @elseif ($asks)
     <span data-plan-lock-ask class="min-w-0 text-small text-text [overflow-wrap:anywhere]">{{ $ask ?? __('admin.plan_lock.ask') }}</span>
-@elseif ($to !== false && $to !== '')
-    <x-bs-admin::button data-plan-lock-cta :size="$size" :variant="$variant" :color="$color" :href="$to" :navigate="false" :attributes="$ctaAttrs->class(['max-w-full', 'mt-1' => $row && $layout === 'stack'])">
+@elseif ($to !== null && $to !== false && $to !== '')
+    <x-bs-admin::button data-plan-lock-cta :size="$size" :variant="$variant" :color="$color" :href="$to" :navigate="$way !== null" :attributes="$ctaAttrs->class(['max-w-full', 'mt-1' => $row && $layout === 'stack'])">
         @if ($icon)<x-bs-admin::icon :name="$icon" :class="$glyph" />@endif<span>{{ $words }}</span>
     </x-bs-admin::button>
 @endif

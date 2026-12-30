@@ -83,11 +83,11 @@ function ltsOverride(int $limit): void
 }
 
 /** A member of website 1: the website's owner, or an editor who may see the leads. */
-function ltsMember(bool $owner): User
+function ltsMember(bool $owner, bool $settings = true): User
 {
     $user = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => $owner
-        ? grantRole($user, 'owner', ['forms.view', 'forms.manage'])
+        ? grantRole($user, 'owner', ['forms.view', 'forms.manage', ...($settings ? ['settings.manage'] : [])])
         : grantRole($user, 'editor', ['forms.view']));
     app(TeamContext::class)->forget();
 
@@ -207,7 +207,10 @@ it('offers the owner «Xem gói nâng cấp» only as the locked card does: the 
     $owner = ltsMember(true);
     $ask = 'Muốn nhận thư báo ngay, nhờ chủ website nâng gói.';
 
-    expect(ltsPage($owner))->toContain('data-k="out"', 'data-plan-lock-cta', 'href="mailto:hotro@example.test"')->not->toContain($ask);
+    expect(ltsPage($owner))->toContain('data-k="out"', 'data-plan-lock-cta', 'href="http://a.test/admin/settings/plan-usage#pu-plans"', e(__('admin.plan_lock.cta')))->not->toContain($ask)
+        // an owner who may not open the plans' screen writes to the support mailbox, and the button says so
+        ->and(ltsPage(ltsMember(true, settings: false)))->toContain('data-plan-lock-cta', 'href="mailto:hotro@example.test"', e(__('admin.pu.contact')))
+        ->not->toContain(e(__('admin.plan_lock.cta')))->not->toContain('#pu-plans');
 
     // the switch off: the strip stays, with no button and without the line meant for the other members
     app(UpgradeInvitation::class)->set(false);

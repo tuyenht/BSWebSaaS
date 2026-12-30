@@ -119,10 +119,10 @@ function maiCalls(): array
         ->map(fn (object $row): string => $row->status.':'.$row->error_code)->all();
 }
 
-/** The start $start of the chip's sentence, as the page hands it to the drawer's script. */
-function maiTip(string $start): string
+/** The start $start of the chip's sentence (or of another, $key), as the page hands it to the drawer's script. */
+function maiTip(string $start, string $key = 'quotaTip'): string
 {
-    return substr((string) Js::from(['quotaTip' => $start]), strlen("JSON.parse('{"), -strlen('\\u0022}\')'));
+    return substr((string) Js::from([$key => $start]), strlen("JSON.parse('{"), -strlen('\\u0022}\')'));
 }
 
 it('translates the empty description and title into the form, charges the words sent, and stores nothing before «Lưu»', function (): void {
@@ -423,7 +423,7 @@ it('draws the month\'s words and the button on a website in several languages', 
 
 it('draws the lock with the way to a higher plan, or nothing while the invitation is off, and refuses either way', function (): void {
     maiFake();
-    $user = maiUser(['media.view', 'media.upload', 'billing.manage']);
+    $user = maiUser(['media.view', 'media.upload', 'billing.manage', 'settings.manage']);
     $file = maiFile();
     aiWordsPlan(0);
     app(Tenancy::class)->enter(1, function () use ($user, $file): void {
@@ -435,9 +435,27 @@ it('draws the lock with the way to a higher plan, or nothing while the invitatio
         app(UpgradeInvitation::class)->set(true);
         $page = maiOpen($user, $file)->assertDontSeeHtml('data-ai-translate')->assertDontSeeHtml('data-ai-quota')->assertSeeHtml('data-ai-locked')
             ->assertSeeHtml('aria-describedby="mdrw-ai-lock"')
-            ->assertSee('Dịch tự động điền sẵn các bản ngôn ngữ còn lại. Gói hiện tại chưa có tính năng Dịch.')->assertSee('Xem gói nâng cấp')->assertDontSeeHtml('data-plan-lock-ask');
+            ->assertSee('Dịch tự động điền sẵn các bản ngôn ngữ còn lại. Gói hiện tại chưa có tính năng Dịch.')->assertSee('Xem gói nâng cấp')->assertSeeHtml('/admin/settings/plan-usage#pu-plans"')->assertDontSeeHtml('data-plan-lock-ask');
         expect(maiFill($page, $file->ulid, 'en')['message'])->toBe(__('catalog.ai.locked'));
         TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('names in the lock\'s message the button drawn beside it, and none where no button is drawn', function (): void {
+    maiFake();
+    $owner = maiUser(['media.view', 'media.upload', 'billing.manage', 'settings.manage']);
+    $file = maiFile();
+    aiWordsPlan(0);
+    app(Tenancy::class)->enter(1, function () use ($owner, $file): void {
+        maiLanguages('en');
+        app(UpgradeInvitation::class)->set(true);
+        maiOpen($owner, $file)->assertSeeHtml('data-plan-lock-cta')
+            ->assertSee(maiTip('Gói hiện tại chưa có tính năng Dịch — bấm "Xem gói nâng cấp" ở ngay cạnh.', 'locked'), false);
+
+        // no way to reach the support desk: nothing leads there
+        config(['support.mailbox' => '', 'mail.from.address' => '']);
+        maiOpen($owner, $file)->assertSeeHtml('data-ai-locked')->assertDontSeeHtml('data-plan-lock-cta')->assertDontSeeHtml('data-plan-lock-ask')
+            ->assertSee(maiTip('Gói hiện tại chưa có tính năng Dịch.', 'locked'), false);
     });
 });
 
@@ -450,7 +468,8 @@ it('tells a member who does not handle the payments whom to ask, and offers no p
         maiLanguages('en');
         app(UpgradeInvitation::class)->set(true);
         maiOpen($user, $file)->assertSeeHtml('data-ai-locked')->assertSeeHtml('data-plan-lock-ask')->assertSee(__('admin.pu.ask_billing'))
-            ->assertDontSeeHtml('data-plan-lock-cta')->assertDontSee('Xem gói nâng cấp');
+            ->assertDontSeeHtml('data-plan-lock-cta')->assertDontSee('Xem gói nâng cấp')
+            ->assertSeeHtml(trim((string) Js::from(__('form_builder.ai.lock_toast_ask')), "'"));
     });
 });
 

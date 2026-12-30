@@ -544,6 +544,7 @@
         "Tests\\Feature\\Admin\\WebsiteFontPairTest": 15,
         "Tests\\Feature\\Admin\\WebsiteNoticeBarTest": 20,
         "Tests\\Feature\\Admin\\WebsitePersonNamesTest": 72.07,
+        "Tests\\Feature\\Admin\\WebsiteRefreshButtonTest": 20,
         "Tests\\Feature\\Admin\\WorkflowSettingsTest": 28.28,
         "Tests\\Feature\\Admin\\WorkflowStepLookTest": 0.47,
         "Tests\\Feature\\Audit\\AuditMonthsTest": 29.17,

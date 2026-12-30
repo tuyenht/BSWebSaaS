@@ -1,6 +1,6 @@
 {{-- Board «Thành viên», the locked card, shared by the screens whose module the website's plan does not have.
-     With the platform's upgrade invitation on, what the screen gives and «Xem gói nâng cấp» (to the support mailbox,
-     as every plan lock asks for a higher plan today); off, the neutral line alone.
+     With the platform's upgrade invitation on, what the screen gives and «Xem gói nâng cấp» (leading where
+     every plan lock does); off, the neutral line alone.
      $title = the screen's name (h1) · $upTitle, $upText = the card's words while the invitation is on · $still = what
      goes on working, said after the neutral line · $cleanUpList = the view drawn in the same card under them,
      for the website's owner alone (null = the card alone, and nothing of the screen was read). --}}
