@@ -25,7 +25,11 @@ final readonly class Pointing
     /** Can the host customers point at be resolved right now? If not, no verdict can be trusted. */
     public function targetResolves(): bool
     {
-        $target = $this->dns->addresses(Cast::string(config('tenancy.custom_domains.target')));
+        $host = Cast::string(config('tenancy.custom_domains.target'));
+
+        // No answer at all (a packet lost on the way) is asked once more before a whole run is given up;
+        // a definite answer, "nothing there" included, is taken as it is.
+        $target = $this->dns->addresses($host) ?? $this->dns->addresses($host);
 
         return is_array($target) && $target !== [];
     }
