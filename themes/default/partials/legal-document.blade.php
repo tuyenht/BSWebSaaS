@@ -38,19 +38,7 @@
                 <div class="sf-legal__text sf-prose sf-prose--article">{!! $sections !!}</div>
 @endif
 @if ($sfFile !== null)
-                <div class="sf-legal__file">
-                    <div class="sf-legal__file-bar">
-                        <span class="sf-legal__file-ic{{ $sfFile['pdf'] ? '' : ' sf-legal__file-ic--img' }}">@include('theme::partials.sf-icon', ['name' => $sfFile['pdf'] ? 'document' : 'image', 'size' => 18, 'stroke' => 2])</span>
-                        <span class="sf-legal__file-n">{{ $sfFile['name'] }} · {{ $sfFile['size'] }}</span>
-                        <a class="sf-legal__get sf-legal__get--view"@if ($sfFile['url'] !== null) href="{{ $sfFile['url'] }}" target="_blank" rel="noopener nofollow"@endif><svg class="sf-legal__wide" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span class="sf-legal__narrow">@include('theme::partials.sf-icon', ['name' => $sfFile['pdf'] ? 'document' : 'image', 'size' => 18, 'stroke' => 2])</span><span class="sf-legal__wide">{{ __('storefront.legal_documents.file.fullscreen') }}</span> <span class="sf-legal__narrow">{{ __('storefront.legal_documents.file.view', ['type' => $sfFile['type'], 'size' => $sfFile['size']]) }}</span>@if ($sfFile['url'] !== null)<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
-                        <a class="sf-legal__get sf-legal__get--save"@if ($sfFile['download'] !== null) href="{{ $sfFile['download'] }}" rel="nofollow"@endif>@include('theme::partials.sf-icon', ['name' => 'download', 'size' => 18, 'stroke' => 2]){{ __('storefront.legal_documents.file.download') }}</a>
-                    </div>
-@if ($sfFile['frame'] !== null)
-                    <iframe class="sf-legal__frame" src="{{ $sfFile['frame'] }}" title="{{ __('storefront.legal_documents.file.frame', ['name' => $sfFile['name']]) }}" loading="lazy" height="420"></iframe>
-@elseif ($sfFile['image'] !== null)
-                    <img class="sf-legal__scan" src="{{ $sfFile['image']['src'] }}"@if ($sfFile['image']['srcset'] !== null) srcset="{{ $sfFile['image']['srcset'] }}" sizes="(min-width:1366px) 894px, (min-width:1024px) calc(100vw - 30rem), 100vw"@endif width="{{ $sfFile['image']['width'] }}" height="{{ $sfFile['image']['height'] }}" alt="{{ $sfFile['image']['alt'] }}"@if ($sfHasText) loading="lazy"@endif decoding="async">
-@endif
-                </div>
+@include('theme::partials.legal-file', ['file' => $sfFile, 'below' => $sfHasText])
 @endif
 @if (($sfDoc['annexes'] ?? []) !== [])
                 <section class="sf-legal__annexes" aria-labelledby="sf-legal-annexes">
