@@ -7,15 +7,21 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Settings\SetBrandColor;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\Settings\SetPhoneMenuStyle;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteDirectory;
+use App\Modules\Tenancy\Context\SiteIdentity;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
+use App\Modules\Theme\Theming\ReadableColor;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -26,7 +32,12 @@ use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
- * "Giao diện website": the website's logo, its logo on a dark background and its favicon, each one
+ * "Giao diện website". First a preview of the website (computer and phone) in the draft brand
+ * colour, a picture only; its colours and the ten steps come from ThemeResolver, the storefront's own
+ * code. The card "Màu & phông chữ" sets the brand colour ("Màu thương hiệu": a colour picker or a
+ * typed code, checked when the field is left; saved through SetBrandColor only when it was changed).
+ *
+ * The next card holds the website's logo, its logo on a dark background and its favicon, each one
  * picture from the shared Image library (WithMediaLibraryPicker, which re-checks media.view and only
  * hands over this site's live pictures). A pick is a media key in the draft, counted and discarded
  * like any field, and saved in one step through SetBrandImages, which looks every key up again in
@@ -34,7 +45,7 @@ use Livewire\Component;
  * is refused under its slot and nothing is written. "Gỡ ảnh" empties a slot (the picture stays in
  * the library).
  *
- * A second card, "Đầu trang & menu điện thoại", switches the site search on or off ("Có tìm kiếm": the
+ * A further card, "Đầu trang & menu điện thoại", switches the site search on or off ("Có tìm kiếm": the
  * header's magnifier, the search page and the 404 page's box) and sets the phone menu's tone (Theo đầu
  * trang, Sáng, Tối) and accent colour (Trung tính, Màu thương hiệu): three keys of the `storefront.header`
  * setting, kept in the same draft and saved in the same transaction as the images (SetPhoneMenuStyle).
@@ -59,6 +70,9 @@ final class WebsiteAppearanceSettings extends Component
 
     /** The slots of this page, in the page's order (SiteProfile::IMAGE_COLUMNS keys). */
     public const array SLOTS = ['logo', 'logo_dark', 'favicon'];
+
+    /** The code shown in the empty code box. */
+    public const string EXAMPLE_COLOR = '#2050a0';
 
     /** The phone menu's tone and accent when the header setting does not say. */
     private const string DEFAULT_TONE = 'light';
@@ -87,6 +101,20 @@ final class WebsiteAppearanceSettings extends Component
     /** The site has a header setting, so a phone menu to colour (the card is shown only then). */
     #[Locked]
     public bool $hasMenu = false;
+
+    /**
+     * The brand colour's text box in the draft. Untyped on purpose: whatever the browser sends is
+     * checked, never cast.
+     */
+    public mixed $brand = '';
+
+    /** The brand colour as loaded or last saved (the default when the site has stored none). */
+    #[Locked]
+    public string $savedBrand = ThemeResolver::DEFAULT_PRIMARY;
+
+    /** The last good `#rrggbb` of the draft: what the picker, the preview and the swatch show. */
+    #[Locked]
+    public string $shownBrand = ThemeResolver::DEFAULT_PRIMARY;
 
     /** The slot the Image library was opened for (set on the server only). */
     #[Locked]
@@ -154,6 +182,26 @@ final class WebsiteAppearanceSettings extends Component
         }
     }
 
+    /** The brand colour's field was left, or the picker chose: a good code is tidied and shown. */
+    public function updatedBrand(): void
+    {
+        $this->resetErrorBag('brand');
+        $this->undo = null;
+        if ($this->brand === $this->savedBrand) {
+            $this->shownBrand = self::shownFor($this->savedBrand);
+
+            return;
+        }
+        $color = self::typedColor($this->brand);
+        if ($color === null) {
+            $this->addError('brand', __('admin.look.err_color'));
+
+            return;
+        }
+        $this->brand = $color;
+        $this->shownBrand = $color;
+    }
+
     /** "Gỡ ảnh": the slot is emptied in the draft; the picture stays in the library. */
     #[Authorize('settings.manage')]
     public function removeImage(string $slot): void
@@ -187,6 +235,18 @@ final class WebsiteAppearanceSettings extends Component
             return false;
         }
 
+        $color = null;
+        if ($this->brandChanged()) {
+            $color = self::typedColor($this->brand);
+            if ($color === null) {
+                $this->addError('brand', __('admin.look.err_color'));
+                $this->notify(__('admin.gs.toast_invalid', ['count' => 1]), 'error');
+                $this->dispatch('look-first-error');
+
+                return false;
+            }
+        }
+
         $picks = [];
         foreach ($draft as $slot => $key) {
             if ($key !== $this->saved[$slot] || ($key === '' && in_array($slot, $this->stale, true))) {
@@ -200,9 +260,12 @@ final class WebsiteAppearanceSettings extends Component
         try {
             // One step: a key the library refuses (another site's, in the trash, not a picture) writes
             // no slot at all.
-            // The phone menu's two keys go in the same transaction: either everything is saved or nothing.
-            DB::transaction(function () use ($picks): void {
+            // The colour and the phone menu's keys go in the same transaction: either everything is saved or nothing.
+            DB::transaction(function () use ($picks, $color): void {
                 app(SetBrandImages::class)->handle($picks);
+                if ($color !== null) {
+                    app(SetBrandColor::class)->handle($color);
+                }
                 $tone = $this->tone !== $this->savedMenu['tone'] ? $this->tone : null;
                 $accent = $this->accent !== $this->savedMenu['accent'] ? $this->accent : null;
                 $search = $this->search !== $this->savedMenu['search'] ? $this->search : null;
@@ -286,7 +349,7 @@ final class WebsiteAppearanceSettings extends Component
             'pictures' => $slots,
             'changes' => $this->changeCount(),
             'canPick' => Gate::allows('media.view'),
-            'brandColor' => $this->hasMenu ? $this->brandColor() : null,
+            'preview' => $this->preview(),
             'stamp' => $this->stampText(),
         ]);
         $view->title(__('admin.website_look'));
@@ -321,7 +384,7 @@ final class WebsiteAppearanceSettings extends Component
     /**
      * The saved images by their media keys (only a live picture of the site counts).
      *
-     * @return array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null}
+     * @return array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string}
      */
     private function load(): array
     {
@@ -362,10 +425,10 @@ final class WebsiteAppearanceSettings extends Component
             ];
         }
 
-        return ['images' => $images, 'stale' => $stale, 'menu' => $menu];
+        return ['images' => $images, 'stale' => $stale, 'menu' => $menu, 'brand' => app(ThemeResolver::class)->tokens()['primary']];
     }
 
-    /** @param  array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null}  $loaded */
+    /** @param  array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string}  $loaded */
     private function apply(array $loaded): void
     {
         $this->images = $loaded['images'];
@@ -376,6 +439,9 @@ final class WebsiteAppearanceSettings extends Component
         $this->tone = $this->savedMenu['tone'];
         $this->accent = $this->savedMenu['accent'];
         $this->search = $this->savedMenu['search'];
+        $this->brand = $loaded['brand'];
+        $this->savedBrand = $loaded['brand'];
+        $this->shownBrand = self::shownFor($loaded['brand']);
         $this->pickerFor = '';
         $this->undo = null;
     }
@@ -404,16 +470,17 @@ final class WebsiteAppearanceSettings extends Component
         return $draft;
     }
 
-    /** How many fields differ from what is saved (the image slots and the header card's keys). */
+    /** How many fields differ from what is saved (the brand colour, the image slots and the header card's keys). */
     private function changeCount(): int
     {
         $menu = $this->hasMenu ? (int) ($this->tone !== $this->savedMenu['tone']) + (int) ($this->accent !== $this->savedMenu['accent'])
             + (int) ($this->search !== $this->savedMenu['search']) : 0;
+        $other = $menu + (int) $this->brandChanged();
         $draft = $this->draft();
         if ($draft === null) {
-            return count(self::SLOTS) + $menu;
+            return count(self::SLOTS) + $other;
         }
-        $n = $menu;
+        $n = $other;
         foreach (self::SLOTS as $slot) {
             $n += $draft[$slot] !== $this->saved[$slot] ? 1 : 0;
         }
@@ -427,12 +494,80 @@ final class WebsiteAppearanceSettings extends Component
         return in_array($this->tone, StorefrontChrome::DRAWER_TONES, true) && in_array($this->accent, StorefrontChrome::DRAWER_ACCENTS, true);
     }
 
-    /** The site's brand colour for the swatch on "Màu thương hiệu": a hex colour, else the brand variable the page already carries. */
-    private function brandColor(): string
+    /**
+     * A code as typed: `#` + 6 hex digits, the `#` and the spaces around optional. Lower case, or null
+     * when it is not one.
+     */
+    private static function typedColor(mixed $typed): ?string
     {
-        $primary = app(ThemeResolver::class)->tokens()['primary'];
+        return is_string($typed) && preg_match('/\A#?([0-9a-f]{6})\z/i', trim($typed), $match) === 1
+            ? '#'.strtolower($match[1])
+            : null;
+    }
 
-        return preg_match('/\A#[0-9a-f]{6}\z/i', $primary) === 1 ? $primary : 'var(--color-primary)';
+    /** A stored colour as the picker and the preview show it: the default when it is not `#rrggbb`. */
+    private static function shownFor(string $stored): string
+    {
+        return preg_match('/\A#[0-9a-f]{6}\z/i', $stored) === 1 ? strtolower($stored) : ThemeResolver::DEFAULT_PRIMARY;
+    }
+
+    /** The draft colour differs from the saved one (a wrong code counts, so it cannot be left unnoticed). */
+    private function brandChanged(): bool
+    {
+        if ($this->brand === $this->savedBrand) {
+            return false;
+        }
+        $color = self::typedColor($this->brand);
+
+        return $color === null || $color !== strtolower($this->savedBrand);
+    }
+
+    /**
+     * What the two preview frames and the ten steps are painted with, for the colour shown. Every
+     * value is a checked hex colour (it goes into a `style` attribute).
+     *
+     * @return array{site: string, colors: array<string, string>, steps: list<array{step: int, hex: string, ink: string, mine: bool}>}
+     */
+    private function preview(): array
+    {
+        $variables = app(ThemeResolver::class)->cssVariablesFor($this->shownBrand);
+        $hex = static fn (?string $value, string $fallback): string => $value !== null && preg_match('/\A#(?:[0-9a-f]{3}|[0-9a-f]{6})\z/i', $value) === 1 ? $value : $fallback;
+
+        $surface = $hex($variables['surface'], '#ffffff');
+        $ink = $hex($variables['ink'], '#111111');
+        $colors = [
+            'brand' => $this->shownBrand,
+            'on-brand' => $hex($variables['color-on-primary'], '#ffffff'),
+            'text' => $hex($variables['primary-text'], $ink),
+            'on-ink' => $hex($variables['primary-on-ink'], $surface),
+            'tint' => $hex($variables['brand-50'] ?? null, $surface),
+            'line' => $hex($variables['brand-100'] ?? null, $surface),
+            'surface' => $surface,
+            'page' => $hex($variables['page'] ?? ReadableColor::mix($surface, $ink, ThemeResolver::PAGE_SURFACE_SHARE), $surface),
+            'ink' => $ink,
+            'body' => $hex($variables['body'], $ink),
+            'foot' => $hex($variables['sch-dark-body'] ?? null, $surface),
+        ];
+
+        $steps = [];
+        foreach ([50, 100, 200, 300, 400, 500, 600, 700, 800, 900] as $step) {
+            $color = $hex($variables["brand-{$step}"] ?? null, $this->shownBrand);
+            $steps[] = [
+                'step' => $step,
+                'hex' => $color,
+                'ink' => ReadableColor::ratio('#ffffff', $color) >= ReadableColor::ratio('#000000', $color) ? '#ffffff' : '#000000',
+                'mine' => $color === $this->shownBrand,
+            ];
+        }
+
+        // The name the website itself shows, in its main language.
+        $name = Cast::string(app(SiteIdentity::class)->for(app(SiteLocale::class)->default())['name'] ?? null);
+
+        return [
+            'site' => $name !== '' ? $name : app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)),
+            'colors' => $colors,
+            'steps' => $steps,
+        ];
     }
 
     protected function settingsSection(): string

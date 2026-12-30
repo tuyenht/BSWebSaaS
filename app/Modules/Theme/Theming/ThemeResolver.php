@@ -23,6 +23,9 @@ final readonly class ThemeResolver
      */
     public const float PAGE_SURFACE_SHARE = 0.97;
 
+    /** The brand colour of a site that has chosen none. */
+    public const string DEFAULT_PRIMARY = '#3b82f6';
+
     /** The tinted band: the surface with this share, the rest ink (storefront.css `.sf-band--tint`). */
     public const float TINT_SURFACE_SHARE = 0.94;
 
@@ -57,7 +60,7 @@ final readonly class ThemeResolver
         // that never configures a theme gets this pairing for free, and #0a66c2 only
         // clears ~3.3:1 against #111111 (WCAG2AA needs 4.5:1 for normal text; axe
         // caught it live in the `cwv` CI job, 23/09). #3b82f6 clears ~5.1:1.
-        'primary' => '#3b82f6',
+        'primary' => self::DEFAULT_PRIMARY,
         'surface' => '#ffffff',
         'font' => 'system-ui, sans-serif',
         // Storefront seeds (docs/notes/section-style-system.md §1 — persisted per site, so
@@ -112,9 +115,28 @@ final readonly class ThemeResolver
      */
     public function cssVariables(): array
     {
+        return $this->variablesFrom($this->tokens());
+    }
+
+    /**
+     * cssVariables() as it would be with another brand colour, everything else as the site has it.
+     * Nothing is stored: a settings screen uses it to show a colour before it is saved.
+     *
+     * @return array<string, string>
+     */
+    public function cssVariablesFor(string $primary): array
+    {
+        return $this->variablesFrom(array_merge($this->tokens(), ['primary' => $primary]));
+    }
+
+    /**
+     * @param  array<string, string>  $variables  the seeds the roles are derived from
+     * @return array<string, string>
+     */
+    private function variablesFrom(array $variables): array
+    {
         // HeadingDecor is registered scoped: this puts the instance the tokens just used in its place, so the headings drawn next share its settings read and are dropped with the request.
         app()->instance(HeadingDecor::class, $this->headingDecor);
-        $variables = $this->tokens();
         $page = $variables['page'] ?? ReadableColor::mix($variables['surface'], $variables['ink'], self::PAGE_SURFACE_SHARE);
         $backgrounds = $page === null ? [$variables['surface']] : [$variables['surface'], $page];
         // Brand text also sits on the tinted band (a side box's current category, a card's link): it
