@@ -630,6 +630,7 @@ it('locks «Dung lượng đã dùng» while the website has no media library, o
         ->assertOk()
         ->assertSee(__('dash.st_lock_up'))
         ->assertSee(__('dash.st_upgrade'))
+        ->assertSeeHtml('href="http://a.test/admin/settings/plan-usage#pu-plans"')
         ->assertDontSee(__('admin.plan_lock.ask'));
 });
 
@@ -847,10 +848,20 @@ it('locks «Sản phẩm» and «Khách liên hệ · 7 ngày» while the websit
         ->assertSee(__('dash.m_ct_lock_up'))
         ->assertSee(__('admin.plan_lock.ask'))
         ->assertDontSee(__('dash.st_upgrade'));
-    $this->actingAs(dashMember(['catalog.view', 'forms.view', 'billing.manage']))->get('http://a.test/admin')
+    // who may take a plan: to the plans, or to the support desk when that screen is closed to them
+    $this->actingAs(dashMember(['catalog.view', 'forms.view', 'billing.manage', 'settings.manage']))->get('http://a.test/admin')
         ->assertOk()
         ->assertSee(__('dash.m_prod_lock_up'))
         ->assertSee(__('dash.st_upgrade'))
+        ->assertSeeHtml('href="http://a.test/admin/settings/plan-usage#pu-plans"')
+        ->assertDontSee(__('admin.plan_lock.ask'));
+    $this->actingAs(dashMember(['catalog.view', 'forms.view', 'billing.manage']))->get('http://a.test/admin')
+        ->assertOk()
+        ->assertSee(__('dash.m_prod_lock_up'))
+        ->assertSeeHtml('data-plan-lock-cta')
+        ->assertSee(__('admin.pu.contact'))
+        ->assertDontSee(__('dash.st_upgrade'))
+        ->assertDontSeeHtml('#pu-plans')
         ->assertDontSee(__('admin.plan_lock.ask'));
 });
 

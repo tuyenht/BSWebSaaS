@@ -205,12 +205,13 @@ it('puts the shared plan lock at every screen that shows a feature outside the p
     'a paused trial website' => ['../errors/partials/paused', 1],
 ]);
 
-it('draws the plan lock\'s bordered «Xem gói nâng cấp» to the support mailbox, a picture of it, or none', function (): void {
+it('draws the plan lock\'s bordered button, a picture of it, or none', function (): void {
     config(['support.mailbox' => 'hotro@example.test']);
 
     $cta = Blade::render('<x-bs-admin::plan-lock :offer="true" />');
+    // nobody signed in may open the plans' screen: the support mailbox, and the button says so
     expect($cta)->toContain('data-plan-lock-cta')->toContain('href="mailto:hotro@example.test"')
-        ->toContain(e(__('admin.plan_lock.cta')))->toContain('border-border-input');
+        ->toContain(e(__('admin.pu.contact')))->not->toContain(e(__('admin.plan_lock.cta')))->toContain('border-border-input');
 
     $line = Blade::render('<x-bs-admin::plan-lock layout="line" :offer="true">Gói hiện tại chưa có phạm vi làm việc.</x-bs-admin::plan-lock>');
     expect($line)->toContain('data-plan-lock')->toContain('Gói hiện tại chưa có phạm vi làm việc.')->toContain('data-plan-lock-cta');

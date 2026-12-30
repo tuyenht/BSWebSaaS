@@ -869,7 +869,7 @@ it('opens the platform sign-in straight from the ended-session dialog', function
         ->assertSessionHas('url.intended', $platform.'/tenants');
 });
 
-it('offers the upgrade on a section outside the plan only while the platform invites upgrades', function (array $permissions, bool $mayTake): void {
+it('offers the upgrade on a section outside the plan only while the platform invites upgrades', function (array $permissions, bool $mayTake, bool $opensPlans): void {
     config(['support.mailbox' => 'help@example.test']);
     app(UpgradeInvitation::class)->set(true);
     $member = errorMember($mayTake ? 'manager' : 'editor', $permissions);
@@ -880,8 +880,10 @@ it('offers the upgrade on a section outside the plan only while the platform inv
 
     expect($html)->toContain('data-te-page="lock"', e(__('errors.lock.up_title', ['module' => 'Sản phẩm'])), e(__('errors.lock.benefit_catalog')))
         ->not->toContain(e(__('errors.lock.line')))
-        ->and(str_contains($html, e(__('admin.plan_lock.cta'))))->toBe($mayTake)
-        ->and(str_contains($html, 'href="mailto:help@example.test"'))->toBe($mayTake)
+        ->and(str_contains($html, e(__('admin.plan_lock.cta'))))->toBe($opensPlans)
+        ->and(str_contains($html, 'href="http://a.test/admin/settings/plan-usage#pu-plans"'))->toBe($opensPlans)
+        ->and(str_contains($html, 'href="mailto:help@example.test"'))->toBe($mayTake && ! $opensPlans)
+        ->and(str_contains($html, e(__('admin.pu.contact'))))->toBe($mayTake && ! $opensPlans)
         ->and(str_contains($html, 'data-te-why'))->toBe(! $mayTake)
         // whoever may not take a plan reads which roles can
         ->and(str_contains($html, 'site-boss'))->toBe(! $mayTake);
@@ -890,7 +892,8 @@ it('offers the upgrade on a section outside the plan only while the platform inv
     expect($off)->toContain(e(__('errors.lock.title', ['module' => 'Sản phẩm'])), e(__('errors.lock.line')))
         ->not->toContain(e(__('admin.plan_lock.cta')))->not->toContain('data-te-why');
 })->with([
-    'handles the payments' => [['billing.manage'], true],
-    'runs the settings only' => [['settings.manage'], false],
-    'neither' => [['entries.view'], false],
+    'handles the payments and the settings' => [['billing.manage', 'settings.manage'], true, true],
+    'handles the payments' => [['billing.manage'], true, false],
+    'runs the settings only' => [['settings.manage'], false, false],
+    'neither' => [['entries.view'], false, false],
 ]);

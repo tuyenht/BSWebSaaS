@@ -129,7 +129,7 @@ it('shows the locked card in the words of the platform’s upgrade invitation', 
     expect(planGateCard($html))->toBe(['upsell' => $invite ? '1' : '0', 'h1' => 'Thành viên', 'h2' => $title, 'p' => $text, 'links' => $links]);
 })->with([
     'invitation on' => [true, 'Gói hiện tại chưa có Thành viên', 'Mời đồng nghiệp cùng viết bài, mỗi người một nhóm quyền riêng.',
-        [['text' => 'Xem gói nâng cấp', 'href' => 'mailto:hotro@example.test', 'navigate' => false]]],
+        [['text' => 'Xem gói nâng cấp', 'href' => 'http://a.test/admin/settings/plan-usage#pu-plans', 'navigate' => true]]],
     'invitation off' => [false, 'Thành viên', 'Chưa bật cho website này — liên hệ hỗ trợ.', []],
 ]);
 
