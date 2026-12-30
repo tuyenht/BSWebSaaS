@@ -135,7 +135,7 @@ docker compose restart horizon                                  # after Job/List
 
 ## 8. Workflow per issue
 
-0. **Look for parallel work first:** fetch `origin`, list the open PRs and remote branches that touch the files you will change (`gh pr list --search`, `git log origin/main..origin/<branch> -- <path>`), and build on the newest `main`. A brief from the owner names such PRs when it knows them. Several sessions often run at once; skipping this produced duplicate PRs on the same file.
+0. **Look for parallel work first:** on the server run `bash -ic 'python3 -I /opt/bswebsaas/dev/plans/tools/rooms.py check "<what, with file or board names>"'` before opening an issue, starting a piece or briefing a builder; work in an area a room already holds is added to that room's issue, not opened again <!-- owner 30/12/2026: «trước khi giao tới các phòng cần kiểm tra rồi xử lý làm sao có thể gom gọn» -->. Elsewhere: fetch `origin`, list the open PRs and remote branches that touch the files you will change (`gh pr list --search`, `git log origin/main..origin/<branch> -- <path>`), and build on the newest `main`. A brief from the owner names such PRs when it knows them. Several sessions often run at once; skipping this produced duplicate PRs on the same file.
 1. Read the relevant `docs/design.md` section (referenced by the issue).
 2. **Classify (§10.1)** → ACT or COUNCIL. COUNCIL-class or non-trivial: restate the problem + edge cases + implicit assumptions, post them on the task's issue, then continue (§10.1).
 3. **Tests first** (or alongside) — correct behavior + security invariants.
