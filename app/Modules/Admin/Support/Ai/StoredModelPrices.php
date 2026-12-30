@@ -55,7 +55,7 @@ final class StoredModelPrices implements ModelPrices
             $price = $row['price'] ?? null;
             if ($price === null || $agreed === null || ! $agreed->equals($price)) {
                 if (array_filter($rows) !== []) {
-                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. Its channels do not all have the same one, or an input or output price is missing or out of range."));
+                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. Its channels do not all have the same one, an input or output price is missing, or a price is out of range."));
                 }
 
                 return null;
