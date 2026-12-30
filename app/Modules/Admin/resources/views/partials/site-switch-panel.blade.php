@@ -46,14 +46,14 @@
                         <span class="max-w-full truncate text-caption text-text-muted" x-text="site.domain"></span>
                         <span class="text-caption text-text-muted" x-text="site.role"></span>
                     </span>
-                    <span x-show="site.current" class="text-accent"><x-bs-admin::icon name="ri-check" class="size-4 shrink-0" /></span>
+                    <span x-show="site.current" class="text-primary-text"><x-bs-admin::icon name="ri-check" class="size-4 shrink-0" /></span>
                 </a>
             </template>
             <p role="status" class="text-small text-text-muted" :class="none && 'px-2.5 py-3'" x-text="none ? @js(__('admin.site_switch.none')) : ''"></p>
         </div>
         <template x-if="create">
             <div class="site-panel-rows shrink-0 border-t border-border py-1.5">
-                <a class="site-row site-row-new text-small font-semibold text-accent" :href="create">
+                <a class="site-row site-row-new text-small font-semibold text-primary-text" :href="create">
                     <x-bs-admin::icon name="ri-add-circle" class="size-[1.0625rem] shrink-0" />{{ __('admin.nw.title') }}
                 </a>
             </div>

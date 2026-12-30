@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
-use App\Modules\Rbac\Support\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Support\Facades\DB;

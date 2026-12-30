@@ -1,8 +1,15 @@
 // The website switcher's panel (resources/js/admin-site-switcher.js): search without marks, its place, a late or
 // lost answer, and where the focus goes. `node --test tests/js/admin-site-switcher.test.mjs`.
 import assert from 'node:assert/strict';
+import { register } from 'node:module';
 import { beforeEach, test } from 'node:test';
 import { JSDOM } from 'jsdom';
+
+// The part imports its styles, which the build takes out; here they are an empty module.
+register(
+    'data:text/javascript,' +
+        encodeURIComponent("export async function load(url, ctx, next) { return url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, ctx); }"),
+);
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://a.test/admin' });
 globalThis.window = window;

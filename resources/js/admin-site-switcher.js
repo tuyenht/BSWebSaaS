@@ -6,6 +6,8 @@
 //  - from 1024px it stands under the button that opened it; below, it is a sheet (admin-site-switcher.css).
 // A row is a plain link: the browser goes to that website's own address. The current one only closes the panel.
 
+import '../css/admin-site-switcher-panel.css';
+
 const SHEET = '(max-width: 63.99875rem)';
 const WIDTH = 300;
 
