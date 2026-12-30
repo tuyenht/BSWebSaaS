@@ -245,7 +245,7 @@ it('lists the parts under the block column by column, and draws the panel of the
 });
 
 it('says why a column takes no more, and why a smaller number of columns is off', function (): void {
-    cbpRun([cbpBlock([...cbpParts(1, 12), ...cbpParts(3, 1)], '3')], function (Testable $c): void {
+    cbpRun([cbpBlock([...cbpParts(1, 12), ...cbpParts(2, 1)], '3')], function (Testable $c): void {
         $c->assertSee([
             'Đã đủ 12 phần tử — bỏ bớt để thêm cái khác.',
             'Cột bên cạnh đã đủ 12 phần tử.',

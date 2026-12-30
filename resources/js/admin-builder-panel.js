@@ -337,7 +337,11 @@ export function panelParts() {
                 }
                 this.colOpen = null;
                 this.item = { i: job.i, list: 'items', n };
-                await this.colFocus(`[data-pb-item="${job.i}.items.${n}"] :is(input, textarea, .seg button, [aria-haspopup], .block-look__actions button)`);
+                await this.$nextTick();
+                await frame();
+                const card = globalThis.document?.querySelector(`#pb-right [data-pb-item="${job.i}.items.${n}"]`);
+                // a divider has no field: the way back then
+                (card?.querySelector('input, textarea, .seg button, [aria-haspopup], .block-look__actions button') ?? card?.querySelector('[data-pb-colback]'))?.focus();
             });
         },
 
