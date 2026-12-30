@@ -18,6 +18,8 @@
     if ($hasMenu) {
         $groups['menu'] = ['search', 'tone', 'accent'];
     }
+    // The error keys each card answers for: its badge counts its own errors, the banner counts the page's.
+    $errorKeys = ['color' => '/\Abrand\z/', 'brand' => '/\Aimages(\.|\z)/', 'menu' => '/\A(tone|accent)\z/'];
     $infoBox = 'rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]';
     // Each choice: its options in the design's order (value → swatch, when it has one).
     $choices = [
@@ -100,6 +102,7 @@
             @foreach ($groups as $group => $fields)
                 @php
                     $bodyId = 'look-g-'.$group;
+                    $groupBad = count(preg_grep($errorKeys[$group], $errors->keys()) ?: []);
                 @endphp
                 <div class="overflow-hidden rounded-[9px] border bg-surface"
                      x-bind:class="open === {{ Js::from($group) }} ? 'border-primary-text/25 shadow-card' : 'border-border'"
@@ -112,8 +115,8 @@
                             <span class="inline-flex shrink-0 text-text-muted" x-show="open !== {{ Js::from($group) }}" x-cloak><x-bs-admin::icon name="ri-add" :class="$glyph" /></span>
                             <span class="inline-flex shrink-0 text-primary-text" x-show="open === {{ Js::from($group) }}"><x-bs-admin::icon name="ri-subtract" :class="$glyph" /></span>
                             <span class="min-w-0 flex-1 text-[calc(0.875rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.look.g.'.$group) }}</span>
-                            @if ($errorCount > 0)
-                                <span class="shrink-0 rounded-full bg-danger-soft px-2 py-0.5 text-caption font-bold whitespace-nowrap text-danger-text">{{ __('admin.gs.errs', ['count' => $errorCount]) }}</span>
+                            @if ($groupBad > 0)
+                                <span class="shrink-0 rounded-full bg-danger-soft px-2 py-0.5 text-caption font-bold whitespace-nowrap text-danger-text">{{ __('admin.gs.errs', ['count' => $groupBad]) }}</span>
                             @endif
                             <span class="shrink-0 text-caption whitespace-nowrap text-text-muted">{{ __('admin.gs.items', ['count' => count($fields)]) }}</span>
                         </button>
@@ -141,10 +144,10 @@
                                         </div>
                                         <div class="flex min-w-35 flex-[0_1_11.25rem] flex-col gap-1.5">
                                             <label for="look-color-code" class="{{ $label }}">{{ __('admin.look.color_code') }}</label>
-                                            <input type="text" id="look-color-code" wire:model.live.blur="brand" maxlength="20" spellcheck="false" autocomplete="off"
+                                            <input type="text" id="look-color-code" wire:model.blur.live.blur="brand" maxlength="20" spellcheck="false" autocomplete="off"
                                                    placeholder="{{ WebsiteAppearanceSettings::EXAMPLE_COLOR }}" aria-invalid="{{ $bad ? 'true' : 'false' }}" data-jump-focus
                                                    @if ($bad) data-ferr-focus aria-describedby="look-color-err" @endif
-                                                   class="field w-full min-w-0 rounded-md border bg-surface px-3 font-mono text-text focus:border-primary-text {{ $bad ? 'border-danger-text' : 'border-border-input' }}">
+                                                   class="field w-full min-w-0 rounded-md border bg-surface px-3 font-mono text-text placeholder:text-placeholder focus:border-primary-text {{ $bad ? 'border-danger-text' : 'border-border-input' }}">
                                         </div>
                                         <div class="flex min-w-0 flex-[1_1_15rem] items-center gap-2 rounded bg-success-soft px-3 py-2.5 text-[calc(0.8125rem+var(--user-text-boost))] leading-normal text-success-text">
                                             <x-bs-admin::icon name="ri-magic" class="size-ic-sm shrink-0" /><span class="min-w-0">{{ __('admin.look.color_readable') }}</span>
@@ -165,7 +168,7 @@
                                                 <span class="sr-only">{{ $stepName }}</span>
                                                 <span aria-hidden="true">{{ $step['step'] }}</span>
                                                 @if ($step['mine'])
-                                                    <x-bs-admin::icon name="ri-map-pin-2" class="size-[min(1.5rem,calc(0.8125rem+var(--user-text-boost)))] shrink-0" />
+                                                    <x-bs-admin::icon name="ri-map-pin-2-fill" class="size-[min(1.5rem,calc(0.8125rem+var(--user-text-boost)))] shrink-0" />
                                                 @endif
                                             </div>
                                         @endforeach

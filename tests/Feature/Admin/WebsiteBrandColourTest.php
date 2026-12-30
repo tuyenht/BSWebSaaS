@@ -64,6 +64,8 @@ it('shows the default colour for a site with none stored, not counted as changed
         $page->assertSet('brand', '#3b82f6')->assertSet('shownBrand', '#3b82f6')->assertSeeHtml('data-unsaved-count="0"')
             ->assertSeeInOrder(['Xem trước — khách sẽ thấy thế này', 'Màu &amp; phông chữ', 'Màu thương hiệu', 'Mã màu',
                 'Hệ thống tự chỉnh để chữ màu thương hiệu luôn dễ đọc', 'Dải 10 bậc tự sinh từ một màu', 'Logo &amp; ảnh nhận diện'], false)
+            // No page colour stored: the storefront's own mix of the surface and the ink.
+            ->assertSeeHtml('--pv-page: '.ReadableColor::mix('#ffffff', '#111111', ThemeResolver::PAGE_SURFACE_SHARE).';')
             ->call('save')->assertHasNoErrors();
     });
 
@@ -193,14 +195,16 @@ it('changes the colour of this website only', function (): void {
 
 it('paints the preview and the ten steps with the storefront\'s colours for the draft', function (string $color): void {
     $admin = brandColourAdmin();
-    brandColourStore(['primary' => $color, 'ink' => '#0f172a']);
+    $site = ['ink' => '#0f172a', 'surface' => '#fdfcf8', 'body' => '#374151', 'page' => '#eef2f7'];
+    brandColourStore(['primary' => $color, ...$site]);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => ['name' => 'Xưởng Mẫu']]));
     $expected = app(Tenancy::class)->enter(1, function (): array {
         app(StorefrontSettings::class)->forget();
 
         return app(ThemeResolver::class)->cssVariables();
     });
     // Drawn as a draft over another stored colour: nothing of that one is left.
-    brandColourStore(['primary' => '#777777', 'ink' => '#0f172a']);
+    brandColourStore(['primary' => '#777777', ...$site]);
 
     brandColourOnPage($admin, function ($page) use ($color, $expected): void {
         $page->set('brand', $color);
@@ -208,14 +212,14 @@ it('paints the preview and the ten steps with the storefront\'s colours for the 
             'brand' => $color, 'on-brand' => $expected['color-on-primary'], 'text' => $expected['primary-text'],
             'on-ink' => $expected['primary-on-ink'], 'tint' => $expected['brand-50'], 'line' => $expected['brand-100'],
             'ink' => '#0f172a', 'foot' => $expected['sch-dark-body'],
-            'page' => ReadableColor::mix($expected['surface'], $expected['ink'], ThemeResolver::PAGE_SURFACE_SHARE),
+            'surface' => '#fdfcf8', 'body' => '#374151', 'page' => '#eef2f7',
         ] as $role => $value) {
             $page->assertSeeHtml("--pv-{$role}: {$value};");
         }
         foreach ([50, 100, 200, 300, 400, 500, 600, 700, 800, 900] as $step) {
             $page->assertSeeHtml('background: '.$expected["brand-{$step}"].';')->assertSee("Bậc {$step}: ".$expected["brand-{$step}"]);
         }
-        $page->assertSee($color.' · màu bạn chọn');
+        $page->assertSee($color.' · màu bạn chọn')->assertSeeHtml('<span class="look-pv-logo">Xưởng Mẫu</span>');
     });
 })->with(['very light' => '#fefce8', 'very dark' => '#0b1020', 'middle' => '#3b82f6']);
 
@@ -227,5 +231,62 @@ it('prints the new colour on the storefront after the save', function (): void {
         expect($home())->toContain('--primary:#3b82f6;');
         $page->set('brand', '#0a7d33')->call('save')->assertHasNoErrors();
         expect($home())->toContain('--primary:#0a7d33;');
+    });
+});
+
+it('saves no colour when the rest of the page cannot be saved', function (): void {
+    brandColourStore(['primary' => '#d1242a']);
+    brandColourHeader();
+
+    brandColourOnPage(brandColourAdmin(), function ($page): void {
+        $page->set('brand', '#0a7d33')->set('tone', 'dark');
+        // The header setting goes after the screen opened.
+        SiteSetting::query()->where('group_name', 'storefront')->where('key', 'header')->delete();
+        $page->call('save')->assertSet('savedBrand', '#d1242a');
+    });
+
+    expect(brandColourStored())->toBe(['primary' => '#d1242a']);
+});
+
+/**
+ * The error badge of each card that shows one.
+ *
+ * @return array<string, string>
+ */
+function brandColourBadges(string $html): array
+{
+    preg_match_all('/aria-controls="look-g-(\w+)">(.*?)<\/button>/s', $html, $cards, PREG_SET_ORDER);
+    expect($cards)->toHaveCount(3);
+    $badges = [];
+    foreach ($cards as [, $group, $head]) {
+        if (preg_match('/\d+ lỗi/u', $head, $badge) === 1) {
+            $badges[$group] = $badge[0];
+        }
+    }
+
+    return $badges;
+}
+
+it('puts an error badge only on the card that has the error', function (string $field, string $value, string $card): void {
+    brandColourHeader();
+    $admin = brandColourAdmin();
+    app(Tenancy::class)->enter(1, fn () => grantRole($admin, 'site-admin', ['settings.manage', 'media.view']));
+
+    brandColourOnPage($admin->fresh(), function ($page) use ($field, $value, $card): void {
+        $page->set($field, $value)->call('save');
+        expect(brandColourBadges($page->html()))->toBe([$card => '1 lỗi']);
+    });
+})->with([
+    'a wrong colour code' => ['brand', 'red', 'color'],
+    'a refused image' => ['images.logo', 'no-such-picture', 'brand'],
+    'a wrong menu choice' => ['tone', 'purple', 'menu'],
+]);
+
+it('draws the code box and the pin of the chosen step as the other fields and the design do', function (): void {
+    brandColourOnPage(brandColourAdmin(), function ($page): void {
+        // Sent on leaving the field, not copied at every key; the example is readable when the box is empty.
+        $page->assertSeeHtml('wire:model.blur.live.blur="brand"')->assertSeeHtml('placeholder:text-placeholder')
+            // The filled pin of the design (Remix map-pin-2-fill).
+            ->assertSeeHtml('M18.364 17.364L12 23.7279L5.63604 17.364C2.12132');
     });
 });
