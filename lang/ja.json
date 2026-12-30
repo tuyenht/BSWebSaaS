@@ -13230,6 +13230,7 @@
     "admin.pricing_block_feats": "保存されていません: :n 件の機能の価格または段階価格が正しくありません（「機能の料金」タブ）。",
     "admin.pricing_block_packs": "保存されていません: :n 件のプランに修正が必要です（「プランの構成」タブ）。",
     "admin.pricing_toast_saved": "保存しました。新しい注文と請求書には新しい料金が使われます。",
+    "admin.pricing_toast_saved_public": "保存しました。公開料金表は数分で更新されます。新しい注文と請求書には新しい料金が使われます。",
     "admin.pricing_toast_plan_now": "プラン「:name」の料金を本日から変更しました。新しい注文と請求書にはこの料金が使われます。",
     "admin.pricing_toast_plan_sched": "プラン「:name」の料金変更を :date からに予約しました。",
     "admin.pricing_toast_cancelled": "プラン「:name」の料金変更予定を取り消しました。",
