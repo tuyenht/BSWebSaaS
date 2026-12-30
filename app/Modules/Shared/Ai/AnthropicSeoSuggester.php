@@ -24,12 +24,10 @@ final readonly class AnthropicSeoSuggester implements SeoSuggester
     /** Seconds that must be left in the budget for the repair call. */
     private const int REPAIR_MIN_SECONDS = 3;
 
-    /** Whether the provider this suggester calls has a key. */
+    /** Whether the provider this suggester calls may be called (AiKeySource). */
     public static function configured(): bool
     {
-        $provider = Cast::string(config('bs-ai.seo_pair.provider'), 'anthropic');
-
-        return trim(Cast::string(config("ai.providers.{$provider}.key"))) !== '';
+        return AiProviderCall::possible('seo_pair');
     }
 
     public function suggest(SeoSource $source, string $language, ?AiUsageMeter $meter = null): ?SeoPair
@@ -72,9 +70,10 @@ final readonly class AnthropicSeoSuggester implements SeoSuggester
         if ($earlier !== null) {
             $payload['earlier_answer'] = ['title' => $earlier->title, 'description' => $earlier->description];
         }
-        $response = (new SeoPairAgent($source->kind, $language, $problems))->prompt(
+        $response = AiProviderCall::send(
+            new SeoPairAgent($source->kind, $language, $problems),
             json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR),
-            provider: Cast::string(config('bs-ai.seo_pair.provider'), 'anthropic'),
+            task: 'seo_pair',
             model: Cast::string(config('bs-ai.seo_pair.model'), 'claude-haiku-4-5'),
             timeout: $timeout,
         );

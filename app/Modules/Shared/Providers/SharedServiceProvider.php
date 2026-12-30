@@ -10,8 +10,10 @@ use App\Modules\Shared\Ai\AnthropicSeoSuggester;
 use App\Modules\Shared\Ai\AnthropicTextEditor;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\AnthropicVoiceLearner;
+use App\Modules\Shared\Ai\ConfiguredAiKeys;
 use App\Modules\Shared\Ai\Console\AiEvalCommand;
 use App\Modules\Shared\Ai\CurrentWritingGuide;
+use App\Modules\Shared\Contracts\AiKeySource;
 use App\Modules\Shared\Contracts\BotChallenge;
 use App\Modules\Shared\Contracts\PostWriter;
 use App\Modules\Shared\Contracts\SeoSuggester;
@@ -50,10 +52,13 @@ final class SharedServiceProvider extends ServiceProvider
         // Theme (the print check) and Provisioning all resolve it.
         $this->app->singleton(RichTextSanitizer::class);
 
-        // The AI translator (laravel/ai → Anthropic) while its key is set; else the default that
+        // Where an AI call's key comes from: the server configuration, unless a module binds stored keys over it
+        $this->app->bindIf(AiKeySource::class, ConfiguredAiKeys::class);
+
+        // The AI translator (laravel/ai → Anthropic) while its provider may be called; else the default that
         // translates nothing (every text is kept and reported as still to translate). Decided at each
-        // resolve, never cached in a singleton: neither holds state, and a key set or removed by a
-        // config change takes effect at the next request of every Octane worker.
+        // resolve, never cached in a singleton: neither holds state, and a key set or removed
+        // takes effect at the next request of every Octane worker.
         $this->app->bind(TextTranslator::class, static fn (): TextTranslator => AnthropicTextTranslator::configured()
             ? new AnthropicTextTranslator
             : new UntranslatedTextTranslator);

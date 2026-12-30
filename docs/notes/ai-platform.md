@@ -20,7 +20,7 @@
 
 | Tính năng (canvas) | Backend |
 |---|---|
-| Dịch trang «Dịch sang N ngôn ngữ» | ✅ `EntryAiTranslation` + `AiWordQuota` (bảng `ai_word_usage`), Anthropic haiku qua `Shared\Contracts\TextTranslator`; khoá và model đọc từ `.env` |
+| Dịch trang «Dịch sang N ngôn ngữ» | ✅ `EntryAiTranslation` + `AiWordQuota` (bảng `ai_word_usage`), Anthropic haiku qua `Shared\Contracts\TextTranslator`; model đọc từ cấu hình máy chủ, khoá theo mục «Khoá của một lần gọi» (§2.3) |
 | «Gợi ý tiêu đề & mô tả» (thẻ Google của màn soạn) | ✅ `AiSeoRun` + `AiGateway::suggestSeo()`, Anthropic haiku qua `Shared\Contracts\SeoSuggester`; xem trước, bấm «Dùng gợi ý này» mới điền; giữ 45 từ, trừ đúng số từ của cặp nhận được |
 | Gợi ý tiêu đề & mô tả Google · Tạo ảnh AI · Trợ lý viết v2 · Gói & mức dùng (2 sổ, mua thêm) | ❌ |
 | Console nền tảng: quản lý nhà cung cấp / model / tuyến / giá vốn (board `c-dieu-phoi-ai`) | ❌ |
@@ -49,8 +49,8 @@ Lớp 4  GÓI & SỔ       FeatureRegistry + ai_credit_ledgers/lots  (từ AI, l
 
 Thêm việc mới = thêm một case + contract + test (cần code). Thêm **nhà cung cấp / model / đổi tuyến** = thao tác
 trong console (không cần code), miễn là nhà cung cấp thuộc các driver `laravel/ai` hỗ trợ (Anthropic, OpenAI,
-Gemini, xAI, Groq, OpenAI-compatible…). SDK cho phép dựng provider **lúc chạy** từ cấu hình (on-demand provider),
-dùng được cả trong danh sách dự phòng và cho tạo ảnh — nên khoá lưu trong DB vẫn dùng chung đường gọi.
+Gemini, xAI, Groq, OpenAI-compatible…). Khoá lưu trong DB **không** đi qua provider dựng lúc chạy của SDK (`AiManager::build()`): `AiManager` là singleton,
+giữ lại mọi provider đã dựng. `Shared\Ai\AiProviderCall` tạo provider cho đúng một lần gọi rồi bỏ (§2.3).
 
 ### 2.2 Dữ liệu (COUNCIL — trình migration riêng trước khi code)
 
@@ -126,8 +126,26 @@ Mỗi lần gọi đi đúng một đường:
    (khoá purpose=batch, Batch API); phần xong đẩy về trình sửa ngay (tiến độ «2/4 ngôn ngữ», board 07). Giữ/trừ hạn
    mức **theo phần** (giữ cả lần, chốt từng phần xong, hoàn phần chưa chạy) — khách hủy giữa chừng giữ bản đã xong và chỉ
    trừ phần đó; hiện `EntryAiTranslation` giữ/hoàn theo cả lần nên cần sửa ở P0. Gửi kép cho việc ngắn
-   tắt mặc định, khi bật thì tính +5% giá vốn vào kiểm lãi. Chọn khoá: khoá `active` đúng purpose, ít lượt đang chạy
-   nhất.
+   tắt mặc định, khi bật thì tính +5% giá vốn vào kiểm lãi.
+
+**Khoá của một lần gọi** (`Shared\Contracts\AiKeySource`, bản của console: `Admin\Support\Ai\StoredAiKeys`), theo dòng
+`ai_providers` có `driver` trùng tên nhà cung cấp trong `bs-ai.<việc>.provider`:
+
+| Trạng thái | Khoá dùng |
+|---|---|
+| Chưa có dòng nhà cung cấp | Cấu hình máy chủ (`config/ai.php`) |
+| Tạm dừng hoặc đã bỏ | Không gọi, kể cả khi máy chủ có khoá |
+| Đang chạy, chưa từng đưa khoá nào vào dùng | Cấu hình máy chủ |
+| Đang chạy, có khoá lưu | Khoá đang bật, chưa thu hồi, chưa hết hạn; **cũ nhất** trong loại `any`/`interactive`, hết mới tới `batch` |
+| Có khoá lưu nhưng không khoá nào dùng được | Không gọi, không quay về cấu hình máy chủ |
+| Nhiều dòng cùng `driver` | Các dòng đang chạy dùng chung khoá; cấu hình máy chủ chỉ dùng khi mọi dòng đang chạy và chưa dòng nào có khoá lưu |
+| Khoá không giải mã được | Báo lỗi hệ thống (không kèm khoá), việc hỏng như một lỗi tạm thời |
+
+- Chọn khoá cũ nhất để thêm một khoá không đổi gì tới khi tắt khoá cũ. Khoá chờ lưu (vừa thêm, chưa bấm «Lưu») là `off`
+  với `revoked_at = created_at`: database không trả bản mã của nó, và nó không được tính là khoá đã lưu.
+- Khoá được đọc và giải mã cho từng lần gọi, gửi tới `base_url` của nhà cung cấp (trống: địa chỉ gốc của hãng), rồi bỏ.
+- «AI có bật không» (`AiGateway::enabled()`) hỏi nhiều lần nên đọc trạng thái (không có khoá) trong cache tối đa 60 giây;
+  ai ghi `ai_providers`/`ai_provider_keys` phải gọi `StoredAiKeys::changed()`, cache bị bỏ sau khi commit.
 
 ### 2.4 Chọn model: chất lượng trước, rồi chi phí
 - Mỗi việc có **bộ đối chiếu** (`tests/Fixtures/ai-eval/<task>/`, mẫu thật An Vinh vi→en/ja/zh, cặp SEO,
