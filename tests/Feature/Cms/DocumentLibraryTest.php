@@ -608,16 +608,16 @@ it('says at once that the one chosen file stays for its document, and asks nothi
 });
 
 it('keeps the file in the picker too, and shows why', function (): void {
+    enableCatalog(); // the product editor draws its picker only with a shop
     app(Tenancy::class)->enter(1, function (): void {
         dlbLive(dlbGroup(), dlbUser(), 'dang-hien');
         $held = Media::query()->where('slug', 'dang-hien')->sole();
         $plain = dlbFile('thuong');
         $user = dlbUser('catalog.view', 'catalog.manage', 'media.view', 'media.delete.any');
 
-        // as the browser sends it from inside the picker, which draws on its own
-        $page = Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')->set('pickerSelected', [$held->id, $plain->id])
-            ->update(calls: [['method' => 'pickerBulkDelete', 'params' => [], 'path' => '', 'metadata' => ['island' => ['name' => 'mediaPicker', 'mode' => 'morph']]]]);
-        expect(implode('', (array) ($page->effects['islandFragments'] ?? [])))->toContain(trans_choice('media.lib.ask_trash_kept_document', 1, ['n' => 1]));
+        Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')
+            ->set('pickerSelected', [$held->id, $plain->id])->call('pickerBulkDelete')
+            ->assertSee(trans_choice('media.lib.ask_trash_kept_document', 1, ['n' => 1]));
         expect(Media::onlyTrashed()->pluck('slug')->all())->toBe(['thuong']);
     });
 });
