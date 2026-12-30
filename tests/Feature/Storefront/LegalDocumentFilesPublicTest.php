@@ -4,6 +4,7 @@ use App\Modules\Cms\Enums\LegalDocumentValidity;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Redirect;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\LegalDocumentFiles;
@@ -15,6 +16,7 @@ use App\Modules\Storefront\Http\Controllers\LegalDocumentFileController;
 use App\Modules\Storefront\Legal\LegalDocumentFileKind;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Aws\CommandInterface;
 use Aws\MockHandler;
@@ -320,8 +322,8 @@ it('still tells the kind when the cache refuses to keep it, and holds nothing ag
         }
     }));
 
-    expect($kinds->of('s1/library/a.pdf', 100))->toBe('application/pdf')
-        ->and($kinds->of('s1/library/b.jpg', 100))->toBe('image/jpeg')
+    expect($kinds->of('s1/library/a.pdf', 100, 'a'))->toBe('application/pdf')
+        ->and($kinds->of('s1/library/b.jpg', 100, 'b'))->toBe('image/jpeg')
         ->and(count($storage))->toBe(0);
 });
 
@@ -381,6 +383,78 @@ it('tells the visitor what the document\'s page tells while nobody may open it',
     'the website under maintenance' => [fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => true, 'messages' => [], 'reopens_at' => null]]), 503],
     'the document a draft' => [fn (Entry $entry) => $entry->update(['status' => 'draft']), 404],
     'the document scheduled' => [fn (Entry $entry) => $entry->update(['status' => 'scheduled', 'published_at' => now()->addDay()]), 404],
+]);
+
+it('asks again about a storage key used for another content', function (): void {
+    dfpStorage(dfpBytes('%PDF-1.7'), dfpBytes("\xFF\xD8\xFF\xE0"));
+    $kinds = new LegalDocumentFileKind(new Repository(new ArrayStore));
+
+    expect($kinds->of('s1/library/a.pdf', 100, 'one'))->toBe('application/pdf')
+        ->and($kinds->of('s1/library/a.pdf', 100, 'one'))->toBe('application/pdf')
+        ->and($kinds->of('s1/library/a.pdf', 100, 'two'))->toBe('image/jpeg');
+});
+
+it('takes a first part cut short for no answer, not for another kind, and holds it against that file alone', function (string $part): void {
+    $storage = dfpStorage(dfpBytes($part), dfpBytes("\xFF\xD8\xFF\xE0"), dfpBytes('%PDF-1.7'));
+    $kinds = new LegalDocumentFileKind(new Repository(new ArrayStore));
+
+    expect($kinds->of('s1/library/a.pdf', 100, 'a'))->toBeNull()
+        ->and($kinds->of('s1/library/a.pdf', 100, 'a'))->toBeNull()   // not asked again at once
+        ->and($kinds->of('s1/library/b.jpg', 100, 'b'))->toBe('image/jpeg');
+
+    $this->travel(LegalDocumentFileKind::SILENT_SECONDS + 1)->seconds();
+    expect($kinds->of('s1/library/a.pdf', 100, 'a'))->toBe('application/pdf')
+        ->and(count($storage))->toBe(0);
+})->with(['empty' => [''], 'two bytes' => ['%P']]);
+
+it('keeps the answer about a whole file shorter than the part read', function (): void {
+    $storage = dfpStorage(dfpBytes('abc'));
+    $kinds = new LegalDocumentFileKind(new Repository(new ArrayStore));
+
+    expect($kinds->of('s1/library/a.pdf', 3, 'a'))->toBeNull();
+    $this->travel(LegalDocumentFileKind::SILENT_SECONDS + 1)->seconds();
+    expect($kinds->of('s1/library/a.pdf', 3, 'a'))->toBeNull()
+        ->and(count($storage))->toBe(0);
+});
+
+it('reads no more than the first part of what storage sends', function (): void {
+    $body = Utils::streamFor('%PDF-1.7'.str_repeat('x', 4096));
+    dfpStorage(new Result(['Body' => $body]));
+
+    expect((new LegalDocumentFileKind(new Repository(new ArrayStore)))->of('s1/library/a.pdf', 4104, 'a'))->toBe('application/pdf')
+        ->and($body->tell())->toBe(16);
+});
+
+it('leads to the file under the prefix of a second public language', function (): void {
+    dfpStorage();
+    $entry = dfpSite();
+    $file = dfpAttach($entry);
+    app(Tenancy::class)->enter($entry->site_id, function () use ($entry): void {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $entry->translations()->create(['locale' => 'en', 'title' => 'Workshop rules', 'slug' => 'workshop-rules', 'status' => 'published']);
+        SiteRoute::query()->create(['locale' => 'en', 'path' => '/decisions/workshop-rules', 'entry_id' => $entry->id]);
+    });
+    $address = '/_file/'.$file->ulid.'/decisions/workshop-rules?as=download';
+
+    expect(dfpSigned(dfpGet('/en'.$address))['response-content-type'])->toBe('application/octet-stream');
+    dfpGet($address)->assertNotFound();                                             // no page there in the default language
+    // the default language has no prefix: its address leads to the one without it, like every page's
+    dfpGet('/vi'.dfpAddress($file, query: '?as=download'))->assertStatus(301)->assertRedirect(strtolower(dfpAddress($file)).'?as=download');
+});
+
+it('gives the page\'s frame nothing when the file or the document is gone', function (Closure $change): void {
+    dfpStorage();
+    $entry = dfpSite();
+    $file = dfpAttach($entry);
+    app(Tenancy::class)->enter($entry->site_id, fn () => $change($entry, $file));
+
+    $answer = dfpGet(dfpAddress($file, query: '?as=frame'))->assertNoContent();
+    expect((string) $answer->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($answer->headers->get('Location'))->toBeNull();
+    dfpGet(dfpAddress($file))->assertNotFound();
+})->with([
+    'the file in the Trash' => [fn (Entry $entry, Media $file) => $file->delete()],
+    'the document a draft' => [fn (Entry $entry) => $entry->update(['status' => 'draft'])],
 ]);
 
 it('answers a HEAD as it answers a GET, with no body', function (): void {
@@ -488,6 +562,13 @@ it('limits the files one visitor opens in a minute', function (): void {
     $answer = dfpGet(dfpAddress($file, query: '?as=download'))->assertStatus(429);
     expect((int) $answer->headers->get('Retry-After'))->toBeGreaterThan(0)
         ->and((string) $answer->headers->get('Cache-Control'))->toContain('no-store');
+    dfpGet(dfpAddress($file))->assertStatus(429);
+
+    // the page's own frame stays blank instead of showing that sentence
+    $frame = dfpGet(dfpAddress($file, query: '?as=frame'))->assertNoContent();
+    expect((string) $frame->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($frame->headers->get('X-Robots-Tag'))->toBe('noindex')
+        ->and($frame->headers->get('Retry-After'))->toBeNull();
 });
 
 it('draws a scanned document as a picture of known size, with no frame', function (): void {
