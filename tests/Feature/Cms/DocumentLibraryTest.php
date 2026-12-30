@@ -322,13 +322,16 @@ it('says in the review inbox that a document waits for its file', function (): v
     });
 });
 
-it('says beside a change of a live document that it waits for its file', function (): void {
+it('says beside a change of a live document to another group that it waits for its file', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $approver = dlbUser();
         $author = dlbUser('entries.view', 'entries.create', 'entries.edit.any', 'entries.submit');
-        $post = dlbLive(dlbGroup(), $approver);
+        $group = dlbGroup();
+        $other = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1, 'parent_id' => $group->parent_id]);
+        $other->translations()->create(['locale' => 'vi', 'name' => 'Nhóm khác', 'slug' => 'nhom-khac']);
+        $post = dlbLive($group, $approver);
         app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
-        app(SaveEntryDraft::class)->handle($post->fresh(), $author, 'vi', ['title' => 'Tên mới']);
+        app(SaveEntryDraft::class)->handle($post->fresh(), $author, 'vi', ['title' => 'Tên mới'], ['primary_category_id' => $other->id]);
         app(ApplyEntryDraftTransition::class)->handle($post->fresh(), 'vi', $author, 'submit', EntryDraft::query()->where('entry_id', $post->id)->firstOrFail()->version());
         Media::query()->where('slug', 'catalogue')->firstOrFail()->delete();
 
@@ -343,8 +346,10 @@ it('says beside a change of a live document that it waits for its file', functio
 it('brings a live document whose file is gone back from the Trash as a draft, written as any move to a draft', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $user = dlbUser();
-        $post = dlbOrphan(dlbGroup(), $user);
+        $group = dlbGroup();
+        $post = dlbOrphan($group, $user);
         $published = $post->published_at;
+        expect($group->fresh()->items_count)->toBe(0);
 
         dlbTrash($user)->call('restore', $post->ulid)
             ->assertDispatched('bs-toast', fn (string $name, array $toast): bool => $toast['text'] === 'Đã khôi phục thành bản nháp vì tài liệu chưa có tệp. Hãy chọn tệp rồi đăng lại.' && $toast['stay'] === true);
@@ -355,7 +360,9 @@ it('brings a live document whose file is gone back from the Trash as a draft, wr
             ->and($back->published_at?->equalTo($published))->toBeTrue()
             ->and($back->scheduled_by)->toBeNull()
             ->and([$log->meta['from'], $log->meta['to'], $log->meta['via'], $log->actor_id])->toBe(['published', 'draft', 'restore', $user->id])
-            ->and(app(LegalDocumentPublication::class)->unfinishedOnline())->toBe([]);
+            ->and(app(LegalDocumentPublication::class)->unfinishedOnline())->toBe([])
+            ->and($group->fresh()->items_count)->toBe(1)
+            ->and($group->translations()->where('locale', 'vi')->value('public_own_count'))->toBe(0);
     });
 });
 
@@ -369,7 +376,9 @@ it('brings several back at once: those without a file as drafts, and says how ma
 
         dlbTrash($user)->set('selected', [$bare[0]->ulid, $bare[1]->ulid, $whole->ulid])->call('bulkRestore')
             ->assertDispatched('bs-toast', dlbSays('Đã khôi phục 3 tài liệu.', '2 tài liệu trở về bản nháp vì chưa có tệp.'));
-        expect(array_map(static fn (Entry $one): ?string => Entry::query()->find($one->id)?->status, [...$bare, $whole]))->toBe(['draft', 'draft', 'published']);
+        expect(array_map(static fn (Entry $one): ?string => Entry::query()->find($one->id)?->status, [...$bare, $whole]))->toBe(['draft', 'draft', 'published'])
+            ->and($group->fresh()->items_count)->toBe(3)
+            ->and($group->translations()->where('locale', 'vi')->value('public_own_count'))->toBe(1);
     });
 });
 

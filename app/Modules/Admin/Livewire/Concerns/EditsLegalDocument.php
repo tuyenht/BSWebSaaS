@@ -93,7 +93,7 @@ trait EditsLegalDocument
     /**
      * The file just taken off, for «Hoàn tác»: its name, and the files as they were before.
      *
-     * @var array{name: string, files: list<string>}|null
+     * @var array{name: string, files?: list<string>}|null
      */
     #[Locked]
     public ?array $legalUndo = null;
@@ -281,6 +281,9 @@ trait EditsLegalDocument
             return;
         }
         $this->legalUndo = null;
+        if (! isset($undo['files'])) {
+            return;   // an offer kept by a form opened before the list was part of it
+        }
         $this->legalFiles = $undo['files'];
         $this->legalFocus($this->legalFilesSpot());
     }
@@ -580,7 +583,7 @@ trait EditsLegalDocument
         $key = $this->status === EntryStatus::Published->value ? 'document_library.ed_live_no_file' : 'document_library.ed_no_file';
 
         return Cast::string($this->sharedLocked()
-            ? __($key.'_lang', ['lang' => Locales::label(app(SiteLocale::class)->default())])
+            ? __($key.'_lang', ['lang' => LangBar::name(app(SiteLocale::class)->default())])
             : __($key));
     }
 
@@ -601,7 +604,7 @@ trait EditsLegalDocument
 
         return ! $this->sharedLocked() || $source === null || $current === null ? null : [
             'href' => $source['href'],
-            'label' => Cast::string(__('document_library.open_source', ['lang' => Locales::label($source['code'])])),
+            'label' => Cast::string(__('document_library.open_source', ['lang' => LangBar::name($source['code'])])),
             'ask' => LangBar::switchWords($current['label'], $source['label']),
         ];
     }
@@ -722,7 +725,11 @@ trait EditsLegalDocument
     private function legalMissing(): array
     {
         if ($this->libraryShown()) {
-            return $this->legalMedia(array_slice($this->legalFiles, 0, 1))->isEmpty() ? [LegalDocumentPublication::FILE] : [];
+            // where the file is only read, the stored one counts: it may have been chosen since this form was opened
+            $files = $this->sharedLocked() && $this->ulid !== null
+                ? $this->storedLegal($this->resolveOrFail($this->ulid))['files'] : $this->legalFiles;
+
+            return $this->legalMedia(array_slice($files, 0, 1))->isEmpty() ? [LegalDocumentPublication::FILE] : [];
         }
         $blank = [
             'type' => $this->categoryId === null || $this->choices()->isSectionRoot($this->categoryId),

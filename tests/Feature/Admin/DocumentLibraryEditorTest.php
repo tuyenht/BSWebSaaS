@@ -1,7 +1,8 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
-use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\LangBar;
+use App\Modules\Cms\Actions\MoveEntryToSection;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
@@ -224,7 +225,7 @@ it('leads to the name of the card where the file is only read in another languag
         app(SiteLocale::class)->forget();
         $post = dlePost(dleSection());
         $post->translations()->create(['locale' => 'en', 'title' => 'Catalogue EN', 'slug' => 'tl-en', 'status' => 'draft', 'body' => ['blocks' => []]]);
-        $source = Locales::label('vi');
+        $source = LangBar::name('vi');
 
         $editor = Livewire::actingAs(dleUser())->test(Editor::class, ['ulid' => $post->ulid, 'locale' => 'en'])
             ->assertDontSeeHtml('data-legal-source')
@@ -275,7 +276,33 @@ it('goes to review without a file, and past the review only with one', function 
     });
 });
 
-it('does not take a live post without a file into the library through the form', function (): void {
+it('counts the file chosen in the default language while the form of another language was open', function (): void {
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    app(Tenancy::class)->enter(1, function (): void {
+        app(SiteLocale::class)->forget();
+        $user = dleUser();
+        $post = dleLiveBare(dleSection());
+        $post->translations()->create(['locale' => 'en', 'title' => 'Catalogue EN', 'slug' => 'tl-en', 'status' => 'draft', 'body' => ['blocks' => [['type' => 'richtext_html', 'props' => ['html' => '<p>Text.</p>']]]]]);
+
+        $editor = Livewire::actingAs($user)->test(Editor::class, ['ulid' => $post->ulid, 'locale' => 'en'])
+            ->call('publish')->assertHasErrors('legalFiles');
+        app(LegalDocumentFiles::class)->attachOne($post->fresh(), dleFile('moi')->ulid, $user);
+        $editor->call('publish')->assertHasNoErrors('legalFiles');
+        expect($post->fresh()->translationFor('en')?->status)->toBe('published');
+    });
+});
+
+it('lets go of an undo offer that does not hold the files', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = dlePost(dleSection());
+        $editor = dlePick(dleOpen(dleUser(), $post), $file = dleFile('mot'));
+        $editor->instance()->legalUndo = ['name' => 'mot.pdf'];
+        $editor->instance()->undoLegalFile();
+        expect($editor->instance()->legalUndo)->toBeNull()->and($editor->instance()->legalFiles)->toBe([$file->ulid]);
+    });
+});
+
+it('does not take a live post of another section into the library through the form', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $user = dleUser();
         $news = dleSection('posts');
@@ -284,7 +311,7 @@ it('does not take a live post without a file into the library through the form',
         app(PublishEntry::class)->handle($post, 'vi', $user);
 
         dleOpen($user, $post->fresh())->set('categoryId', $library->id)->call('save')
-            ->assertHasErrors('legalFiles')->assertSee('tài liệu đang hiện trên website nên phải có tệp');
+            ->assertHasErrors('categoryId');
         expect($post->fresh()->primaryCategory()?->id)->toBe($news->id);
     });
 });
@@ -295,10 +322,12 @@ it('leaves no hidden annex behind when the file is taken off, and puts back exac
         $user = dleUser();
         $library = dleSection();
         $post = dlePost(dleSection(LegalDocumentSection::KEY));
+        $this->actingAs($user);
         $all = [dleFile('chinh')->ulid, dleFile('phu-luc-1')->ulid, dleFile('phu-luc-2')->ulid];
         app(LegalDocumentFiles::class)->sync($post, $all, $user);
+        app(MoveEntryToSection::class)->handle($post->fresh(), DocumentLibrary::KEY, $library, $user, 'vi');
 
-        $editor = dleOpen($user, $post->fresh())->assertSet('legalFiles', $all)->set('categoryId', $library->id)
+        $editor = dleOpen($user, $post->fresh())->assertSet('legalFiles', $all)
             ->assertSee('chinh.pdf')->assertDontSee('phu-luc-1.pdf')
             ->call('dropLegalFile', $all[0])->assertSet('legalFiles', [])->assertDontSee('phu-luc-1.pdf')
             ->call('undoLegalFile')->assertSet('legalFiles', $all);
