@@ -127,7 +127,10 @@ it('offers the widths only where they change something, and marks an alignment o
         ['type' => 'entry_grid', 'props' => ['heading' => 'Ba']],
     ], function (Testable $test): void {
         $test->assertDontSeeHtml("setLook(0, 'width'")
-            ->assertSeeHtml("setLook(0, 'align'")
+            // these two align their own words
+            ->assertDontSeeHtml("setLook(0, 'align'")
+            ->assertDontSeeHtml("setLook(1, 'align'")
+            ->assertSeeHtml("setLook(2, 'align', 'center')")
             ->assertSeeHtml("setLook(1, 'width', 'narrow')")
             ->assertDontSeeHtml("setLook(1, 'width', 'full')")
             ->assertSeeHtml("setLook(2, 'width', 'full')")

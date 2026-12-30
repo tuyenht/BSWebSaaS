@@ -170,7 +170,10 @@ it('offers only the list settings that work with the present choice', function (
         // without its words the button is not drawn, whatever is chosen
         ->and(bptProps(LookRows::display('entry_grid', $schema('entry_grid'), ['variant' => 'zigzag'])))->toBe([])
         ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card'])))->toBe([])
-        ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card', 'button2_label' => 'Gọi'])))->toBe(['button2_tone']);
+        ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card', 'button2_label' => 'Gọi'])))->toBe(['button2_tone'])
+        // the pattern is drawn on a plain title band only
+        ->and(bptProps(LookRows::choices('page_header', $schema('page_header'), [])))->toBe(['overlay', 'pattern', 'mark'])
+        ->and(bptProps(LookRows::choices('page_header', $schema('page_header'), ['image_url' => 5])))->toBe(['overlay', 'mark']);
 });
 
 it('shows the choice in force: what the page draws on a block saved before the list settings, one card a move without `advance`', function (): void {

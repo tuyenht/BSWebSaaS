@@ -153,6 +153,46 @@ function lookShowTakesSet(string $html, string $section): bool
 }
 
 /**
+ * Whether some words of the block follow what a look class of its wrapper sets: going up from the words, a
+ * rule of that class (or the wrapper) comes before an element whose own rule sets the same property.
+ */
+function lookShowWordsFollow(string $html, string $property, string $look): bool
+{
+    $setting = array_filter(lookShowApplying($html), static fn (array $rule): bool => (! str_contains($rule['selector'], 'sf-s--') || lookShowNames($rule['selector'], $look))
+        && preg_match('~(?:^|;)\s*'.$property.'\s*:(?!\s*inherit)~', $rule['body']) === 1);
+    usort($setting, static fn (array $a, array $b): int => lookShowNames($b['selector'], $look) <=> lookShowNames($a['selector'], $look));
+    $page = new DOMDocument;
+    @$page->loadHTML('<?xml encoding="UTF-8"><body>'.$html.'</body>');
+    $own = static fn (DOMElement $element): array => preg_split('~\s+~', $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    foreach ((new DOMXPath($page))->query('//text()[normalize-space() and not(ancestor::script or ancestor::style or ancestor::template or ancestor::noscript)]') ?: [] as $words) {
+        $follows = true;
+        for ($element = $words->parentNode; $element instanceof DOMElement && ! in_array('sf-s', $own($element), true) && $element->tagName !== 'body'; $element = $element->parentNode) {
+            if ($element->tagName === 'button' || in_array('sr-only', $own($element), true)) {
+                $follows = false;
+                break;
+            }
+            $around = [];
+            for ($outer = $element; $outer instanceof DOMElement; $outer = $outer->parentNode) {
+                $around = [...$around, ...$own($outer)];
+            }
+            foreach ($setting as $rule) {
+                $last = (string) preg_replace('~^.*[\s>+\~](?![^(]*\))~', '', $rule['selector']);
+                if (lookShowMatches($last, [...$own($element), ...lookShowScripted()]) && lookShowMatches($rule['selector'], $around)
+                    && (preg_match('~^([a-z][a-z0-9]*)~', $last, $tag) !== 1 || $tag[1] === $element->tagName)) {
+                    $follows = lookShowNames($rule['selector'], $look);
+                    break 2;
+                }
+            }
+        }
+        if ($follows) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
  * Sample content for every field of a schema: eight items in a list (or as many as it takes), every
  * other item without a picture.
  *
@@ -361,6 +401,12 @@ function lookShowFault(string $type, string $name, array $from, array $to, ?int 
     if (str_starts_with($name, 'scheme=') && ! lookShowTakesSet($after['html'], $after['section'])) {
         return 'no rule of the block reads a colour role and it paints its own ground';
     }
+    if ($name === 'align=center' && ! lookShowWordsFollow($after['html'], 'text-align', 'sf-s--a-center')) {
+        return 'all words of the block are aligned by its own rules';
+    }
+    if ($name === 'width=full' && ! lookShowWordsFollow($after['html'], 'max-width', 'sf-s--w-full')) {
+        return 'all words of the block keep a column of their own';
+    }
 
     return null;
 }
@@ -422,6 +468,10 @@ it('shows the visitor every choice «Trình bày» offers', function (string $ty
             foreach (lookShowShared($type, [$layout['prop'] => $option['value']] + $sample) as $name => $choice) {
                 if ($choice['idle'] ?? false) {
                     $choices[] = ['name' => $name] + $choice;
+                } elseif (in_array($name, ['align=center', 'width=full'], true)
+                    && ($fault = lookShowFault($type, $name, $choice['from'], $choice['to'], $siteId)) !== null) {
+                    // these two stop at what a layout sets itself: one layout does not speak for another
+                    $faults["{$name} under {$option['value']}"] = $fault;
                 }
             }
         }
@@ -477,6 +527,20 @@ it('leaves out a choice that would do nothing, and keeps one the block already h
     'the split call to action' => ['cta', 'width', 'full', ['variant' => 'split'], false],
     'the card call to action' => ['cta', 'width', 'full', ['variant' => 'card'], false],
     'any other block' => ['features', 'width', 'full', [], false],
+    'questions that fold keep their column' => ['faq', 'width', 'full', [], true],
+    'questions that fold, in a narrower one' => ['faq', 'width', 'narrow', [], false],
+    'questions shown open' => ['faq', 'width', 'full', ['style' => 'open'], false],
+    'questions with their heading at the left' => ['faq', 'width', 'full', ['heading_align' => 'left'], false],
+    'the standard player' => ['video', 'width', 'full', [], true],
+    'the wide player' => ['video', 'width', 'full', ['player_width' => 'wide'], false],
+    'the standard player with a line under it' => ['video', 'width', 'full', ['caption' => 'Nguồn: kênh của công ty'], false],
+    'a player with its heading at the left' => ['video', 'width', 'full', ['heading_align' => 'left'], false],
+    'words the block aligns itself' => ['page_header', 'align', '', [], true],
+    'the same, an alignment it already holds' => ['page_header', 'align', '', ['align' => 'center'], false],
+    'points with an icon above, each centred' => ['features', 'align', 'center', ['variant' => 'icon-cards'], true],
+    'points as plain cards' => ['features', 'align', 'center', [], false],
+    'posts as icon cards' => ['entry_grid', 'align', 'center', ['variant' => 'icon-cards'], true],
+    'posts as a plain list' => ['entry_grid', 'align', 'center', [], false],
 ]);
 
 it('draws the alignment and the decoration chosen for the heading of a plain list', function (): void {

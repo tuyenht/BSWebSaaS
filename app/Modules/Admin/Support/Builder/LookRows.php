@@ -75,8 +75,10 @@ final class LookRows
     /**
      * Whether a choice of the look every block shares does nothing on this block, so the panel does not offer
      * it: the boxes of a side column fill their column and paint a ground of their own, the plain call to
-     * action has no column to widen, the image slider is edge to edge. One the block already holds stays
-     * offered beside the default, so it can be taken back. $value '' asks about the whole row.
+     * action has no column to widen, the image slider is edge to edge, questions that fold and the standard
+     * player keep a column of their own (a heading at the left or a line under the player still moves), and some kinds and layouts align
+     * all of their words themselves. One the block already holds stays offered beside the default, so it can
+     * be taken back. $value '' asks about the whole row.
      *
      * @param  array<array-key, mixed>  $props
      */
@@ -90,6 +92,15 @@ final class LookRows
                     || (SectionProps::choice($props, 'side', SectionProps::CTA_SIDES) === 'stats'
                         && SectionProps::statEntries($props, 'side_items', SectionProps::CTA_SIDE_MAX_ITEMS) !== []),
                 'hero_slider' => $value !== 'full',
+                'faq' => $value !== 'full' || ($props['style'] ?? null) === 'open' || ($props['heading_align'] ?? null) === 'left',
+                'video' => $value !== 'full' || ($props['player_width'] ?? null) === 'wide' || ($props['heading_align'] ?? null) === 'left'
+                    || SectionProps::text($props, 'caption') !== '',
+                default => true,
+            },
+            'align' => match ($type) {
+                'page_header', 'hero_slider', 'cta', 'stats', 'partners', 'quick_links', 'team', 'video' => false,
+                'features' => ! in_array($props['variant'] ?? null, ['top-rule', 'icon-cards'], true),
+                'entry_grid' => ($props['variant'] ?? null) !== 'icon-cards',
                 default => true,
             },
             default => true,
@@ -293,6 +304,8 @@ final class LookRows
             // the second button's colour: only the card layout draws it, and only with a second button
             $idle = $prop === 'button2_tone'
                 && (($props['variant'] ?? null) !== 'card' || trim(Cast::string($props['button2_label'] ?? '')) === '');
+            // the thin lines are drawn on a plain band, never over a photo
+            $idle = $idle || ($prop === 'pattern' && self::photoBehind($type, $props));
             if (is_array($spec) && (! $idle || self::unlisted($prop, $spec, $props))) {
                 $rows[] = self::row($prop, $spec, $props);
             }
