@@ -13219,6 +13219,7 @@
     "admin.pricing_block_feats": "Chưa lưu: có :n tính năng giá hoặc bậc giá chưa đúng (tab Giá tính năng).",
     "admin.pricing_block_packs": "Chưa lưu: có :n gói cần sửa (tab Dựng gói).",
     "admin.pricing_toast_saved": "Đã lưu. Đơn và hóa đơn mới dùng giá mới.",
+    "admin.pricing_toast_saved_public": "Đã lưu. Bảng giá công khai cập nhật trong vài phút; đơn và hóa đơn mới dùng giá mới.",
     "admin.pricing_toast_plan_now": "Đã đổi giá gói :name từ hôm nay. Đơn và hóa đơn mới dùng giá này.",
     "admin.pricing_toast_plan_sched": "Đã hẹn đổi giá gói :name từ :date.",
     "admin.pricing_toast_cancelled": "Đã hủy lịch đổi giá gói :name.",

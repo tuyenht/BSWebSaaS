@@ -13219,6 +13219,7 @@
     "admin.pricing_block_feats": "未保存：有 :n 个功能的价格或阶梯价格不正确（“功能价格”选项卡）。",
     "admin.pricing_block_packs": "未保存：有 :n 个套餐需要修改（“组建套餐”选项卡）。",
     "admin.pricing_toast_saved": "已保存。新订单和新发票使用新价格。",
+    "admin.pricing_toast_saved_public": "已保存。公开价目表将在几分钟内更新；新订单和新发票使用新价格。",
     "admin.pricing_toast_plan_now": "套餐 :name 的价格已从今天起更改。新订单和新发票使用此价格。",
     "admin.pricing_toast_plan_sched": "已安排套餐 :name 自 :date 起调价。",
     "admin.pricing_toast_cancelled": "已取消套餐 :name 的调价计划。",

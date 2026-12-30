@@ -71,7 +71,7 @@
                                     <x-bs-admin::icon name="ri-pencil" class="size-4" />{{ __('admin.pricing_change_price') }}
                                 </x-bs-admin::button>
                             @endif
-                            <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="toggleHistory({{ \Illuminate\Support\Js::from($code) }})" :aria-expanded="$open ? 'true' : 'false'" :aria-label="__('admin.pricing_pr_hist_aria', ['name' => $name])">
+                            <x-bs-admin::button id="gb-pr-hist-{{ $code }}" size="sm" variant="ghost" color="primary" wire:click="toggleHistory({{ \Illuminate\Support\Js::from($code) }})" :aria-expanded="$open ? 'true' : 'false'" :aria-label="__('admin.pricing_pr_hist_aria', ['name' => $name])">
                                 <x-bs-admin::icon name="ri-history" class="size-4" />{{ __('admin.pricing_pr_hist') }}
                             </x-bs-admin::button>
                         </div>
