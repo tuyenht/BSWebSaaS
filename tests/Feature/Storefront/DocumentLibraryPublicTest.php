@@ -6,6 +6,8 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Media\Actions\PresignMediaUpload;
+use App\Modules\Media\Actions\ReplaceMedia;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Support\MediaKey;
@@ -19,6 +21,7 @@ use Aws\MockHandler;
 use Aws\Result;
 use Carbon\CarbonImmutable;
 use GuzzleHttp\Psr7\Utils;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -167,7 +170,7 @@ it('answers like any address with no page once a document of the library cannot 
     'in the Trash' => [fn (Entry $entry) => $entry->delete()],
     'past its end' => [fn (Entry $entry) => $entry->update(['expires_at' => now()->subMinute()])],
     'not published in the language' => [fn (Entry $entry) => $entry->translations()->update(['status' => 'draft'])],
-    'its file in the Trash' => [fn (Entry $entry) => Media::query()->where('ulid', dlpFile($entry))->sole()->delete()],
+    'its file in the Trash' => [fn (Entry $entry) => Media::query()->where('ulid', dlpFile($entry))->toBase()->update(['deleted_at' => now()])],
     'the section left by the plan' => [fn (Entry $entry) => dlpPlan($entry->site_id, false)],
     'the section gone' => [fn () => ContentSection::query()->where('key', DocumentLibrary::KEY)->delete()],
     'filed outside both sections' => [fn (Entry $entry) => $entry->assignCategories([StorefrontCards::category('Bài viết khác', 'bai-viet-khac')->id])],
@@ -448,6 +451,52 @@ it('says the day the file was replaced in the media library, and not that of ano
 
     dlpGet('/tai-lieu')->assertSee('<time datetime="2026-11-24">', false)->assertSee('<time datetime="2026-10-02">', false);
     dlpGet('/catalogue/bang-gia')->assertSee('<time datetime="2026-11-24">', false);
+});
+
+it('says the later day for a file replaced first and put on a document afterwards', function (): void {
+    app(Tenancy::class)->enter(dlpSite(), function (): void {
+        $entry = dlpDocument('Bảng giá', 'bang-gia');
+        Media::query()->where('ulid', dlpFile($entry))->sole()
+            ->update(['meta' => [MediaKey::PREVIOUS_KEYS => [['key' => 'cu-1', 'at' => (int) CarbonImmutable::parse('2026-11-02 08:00:00', 'UTC')->getTimestamp()]]]]);
+        Mediable::query()->where('mediable_id', $entry->id)->toBase()->update(['created_at' => '2026-11-20 08:00:00+00']);
+    });
+
+    dlpGet('/catalogue/bang-gia')->assertSee('<time datetime="2026-11-20">', false)->assertDontSee('2026-11-02', false);
+});
+
+it('says the day the media library itself replaced the file', function (): void {
+    $siteId = dlpSite();
+    Storage::fake('r2');
+    config(['media.storage_enforce' => false]);
+    $this->travelTo(CarbonImmutable::parse('2027-03-05 08:00:00', 'UTC'));
+    app(Tenancy::class)->enter($siteId, function () use ($siteId): void {
+        $file = dlpFile(dlpDocument('Bảng giá', 'bang-gia'));
+        // a file put on long before: only the replacement is of that day
+        Mediable::query()->toBase()->update(['created_at' => '2026-10-01 08:00:00+00']);
+        $key = "_incoming/s{$siteId}/01new.pdf";
+        Storage::disk('r2')->put($key, "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n%mới");
+        Cache::put(PresignMediaUpload::ownershipKey($key), $siteId, now()->addMinutes(5));
+        app(ReplaceMedia::class)->handle(Media::query()->where('ulid', $file), $key);
+    });
+
+    dlpGet('/catalogue/bang-gia')->assertSee('<time datetime="2027-03-05">', false);
+});
+
+it('gives the sitemap the day a document\'s file was put on or replaced, and no other post one', function (): void {
+    app(Tenancy::class)->enter(dlpSite(), function (): void {
+        $at = static fn (string $day): array => ['meta' => [MediaKey::PREVIOUS_KEYS => [['key' => 'cu', 'at' => (int) CarbonImmutable::parse($day.' 08:00:00', 'UTC')->getTimestamp()]]]];
+        Media::query()->where('ulid', dlpFile(dlpDocument('Bảng giá', 'bang-gia')))->sole()->update($at('2026-11-24'));
+        $left = dlpDocument('Bảng màu', 'bang-mau');
+        Media::query()->where('ulid', dlpFile($left))->sole()->update($at('2026-11-28'));
+        $left->assignCategories([StorefrontCards::category('Bài viết khác', 'bai-viet-khac')->id]);
+        Mediable::query()->toBase()->update(['created_at' => '2026-10-01 08:00:00+00']);
+        DB::table('entry_translations')->update(['content_changed_at' => '2026-10-01 08:00:00+00', 'updated_at' => '2026-10-01 08:00:00+00']);
+        DB::table('routes')->update(['updated_at' => '2026-10-01 08:00:00+00']);
+    });
+
+    expect((string) dlpGet('/sitemap.xml')->assertOk()->getContent())
+        ->toMatch('#/catalogue/bang-gia</loc>\s*<lastmod>2026-11-24#')
+        ->toContain('bang-mau')->not->toContain('2026-11-28');
 });
 
 it('reads a list of twelve documents with the queries of a list of two', function (): void {

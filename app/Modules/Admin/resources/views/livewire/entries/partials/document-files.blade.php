@@ -60,10 +60,10 @@
             </div>
         @endif
     @enderror
-    @if ($legalUndo !== null && ! $docCard['read'])
+    @if ($docCard['dropped'] !== null && ! $docCard['read'])
         <x-bs-admin::alert color="info" icon="ri-delete-bin" role="status">
             <div class="flex flex-wrap items-center gap-2">
-                <span class="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">{{ __('legal_documents.ed.dropped', ['name' => $legalUndo['name']]) }}</span>
+                <span class="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">{{ $docCard['dropped'] }}</span>
                 <x-bs-admin::button id="entry-legal-undo" variant="outline" color="neutral" size="sm" wire:click="undoLegalFile">{{ __('legal_documents.ed.undo') }}</x-bs-admin::button>
             </div>
         </x-bs-admin::alert>

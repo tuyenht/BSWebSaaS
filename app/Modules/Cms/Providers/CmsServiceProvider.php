@@ -66,6 +66,7 @@ use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LayoutSlotBlocks;
 use App\Modules\Cms\Support\PostsInLanguage;
+use App\Modules\Cms\Support\PublishedLibraryFiles;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
@@ -74,6 +75,7 @@ use App\Modules\Rbac\Events\InvitationAccepted;
 use App\Modules\Rbac\Events\SiteMembershipChanged;
 use App\Modules\Shared\Contracts\CounterReconciler;
 use App\Modules\Shared\Contracts\PageLinks;
+use App\Modules\Shared\Contracts\PublishedFiles;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Event;
@@ -151,6 +153,8 @@ final class CmsServiceProvider extends ServiceProvider
         // The current address of a page a block button opens (the Theme renders it through the contract).
         // Built per resolve: PathBuilder holds the request-scoped SectionResolver, so it is never kept across requests.
         $this->app->bind(PageLinks::class, EntryPageLinks::class);
+        // Holds the request's website: built per resolve, as above.
+        $this->app->bind(PublishedFiles::class, PublishedLibraryFiles::class);
     }
 
     public function boot(): void

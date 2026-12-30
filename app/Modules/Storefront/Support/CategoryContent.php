@@ -11,6 +11,7 @@ use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Tenancy\Context\ContentSections;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 
 /**
@@ -24,15 +25,21 @@ use App\Modules\Theme\Rendering\TemplateCatalog;
  *
  * While a website has no published product the branch of its products section lists posts, which the kept totals
  * do not hold: only then the posts of that branch are looked for, up to the first one.
+ *
+ * The categories of the document sections are read once per request: bound as scoped, so no answer outlives it.
  */
-final readonly class CategoryContent
+final class CategoryContent
 {
+    /** @var array<int, array<int, string>> the document sections' categories and their section, by website */
+    private array $documents = [];
+
     public function __construct(
-        private ProductIndexLink $shop,
-        private HiddenSections $hidden,
-        private LegalDocumentSection $legal,
-        private SectionResolver $sections,
-        private ContentSections $own,
+        private readonly ProductIndexLink $shop,
+        private readonly HiddenSections $hidden,
+        private readonly LegalDocumentSection $legal,
+        private readonly SectionResolver $sections,
+        private readonly ContentSections $own,
+        private readonly CurrentSite $site,
     ) {}
 
     /** Asked for a page whose list came out empty, so the posts of a shop without products are not looked for again. */
@@ -75,7 +82,7 @@ final readonly class CategoryContent
         }
 
         $root = $this->shop->catalogRoot();
-        $sections = $this->sections->categoriesIn([LegalDocumentSection::KEY, DocumentLibrary::KEY]);
+        $sections = $this->documents[$this->site->id()] ??= $this->sections->categoriesIn([LegalDocumentSection::KEY, DocumentLibrary::KEY]);
         [$branch, $branchBindings] = $this->listsBranch();
         $any[] = "({$words}.public_tree_count > 0 and (taxonomies.id = any(?::bigint[]) or {$branch}))";
         array_push($bindings, self::ids([...array_keys($sections), ...($root === null ? [] : [$root])]), ...$branchBindings);
