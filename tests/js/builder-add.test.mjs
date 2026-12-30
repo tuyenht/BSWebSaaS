@@ -50,6 +50,7 @@ test('a column with no part offers its place, each part counted in the column it
     assert.deepEqual(at('2', '1', '4'), [], 'a part past the last column stands in that one');
     assert.deepEqual(at('4', undefined), ['col cols.2.add add_col:2', 'col cols.3.add add_col:3', 'col cols.4.add add_col:4'], 'no column is the first');
     assert.deepEqual(at(3, '1'), ['col cols.2.add add_col:2'], 'a number that is no text is not read, as on the page');
+    assert.deepEqual(at('2', 2), ['col cols.2.add add_col:2'], 'nor is a part\'s own column when it is no text');
     assert.deepEqual(at(undefined), ['col cols.1.add add_col:1', 'col cols.2.add add_col:2'], 'no number is two columns');
     assert.ok(addShape({ i: 0, path: 'cols.2.add' }, 1));
 });
