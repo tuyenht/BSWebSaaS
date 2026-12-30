@@ -98,8 +98,12 @@ it('lets only the administrators change a provider, whatever is asked', function
 ])->with(['billing', 'support']);
 
 it('offers the buttons to the administrators, on the providers it can change', function (): void {
-    apeScreen($this->admin)->assertSeeHtml(e("editProvider('{$this->claude->ulid}')"))->assertSeeHtml(e("pauseProvider('{$this->claude->ulid}')"))
-        ->assertDontSeeHtml(e("Provider('".AiProvider::query()->where('driver', 'bedrock')->value('ulid')."')"));
+    $page = html_entity_decode(apeScreen($this->admin)->html(), ENT_QUOTES);
+    foreach (['testProvider', 'editProvider', 'pauseProvider'] as $press) {
+        expect($page)->toContain("wire:click=\"{$press}('{$this->claude->ulid}')\"");
+    }
+    expect($page)->not->toContain("Provider('".AiProvider::query()->where('driver', 'bedrock')->value('ulid')."')")
+        ->not->toContain("Provider('')");
     apeScreen($this->admin)->call('editProvider', AiProvider::query()->where('driver', 'bedrock')->value('ulid'))->assertNotFound();
 });
 
