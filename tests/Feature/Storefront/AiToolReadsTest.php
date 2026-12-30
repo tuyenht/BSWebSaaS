@@ -109,6 +109,7 @@ it('counts a tool whose own copy is still fresh, and a HEAD not', function (): v
 });
 
 it('gives a tool the page and the caching rules everybody gets', function (string $path): void {
+    $this->freezeSecond(); // the time a page may be kept runs down by the second
     aiReadsSite();
     $person = aiReadsGet($path, AI_READS_PERSON);
     $tool = aiReadsGet($path, AI_READS_GPT);
