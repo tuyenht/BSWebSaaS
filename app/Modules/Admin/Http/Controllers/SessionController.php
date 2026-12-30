@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
-use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Identity\Models\User;
@@ -93,15 +92,11 @@ final class SessionController
     /**
      * An address under a website's /admin that is no screen. A guest gets "not found" (a mistyped
      * invitation link must not turn into a sign-in); someone signed in must still pass the same
-     * membership check as every admin screen (a non-member gets "no permission"). The page a member gets
-     * who must turn the authenticator app on first is marked as the gate marks the others.
+     * membership check as every admin screen (a non-member gets "no permission").
      */
-    public function unknownOnSite(Request $request, EnsureTenantMember $member, RequireWebsiteAuthenticator $authenticator): BaseResponse
+    public function unknownOnSite(Request $request, EnsureTenantMember $member): BaseResponse
     {
         abort_unless($request->user() instanceof User, 404);
-        if ($authenticator->holds($request)) {
-            $request->attributes->set(RequireWebsiteAuthenticator::HELD, true);
-        }
 
         return $member->handle($request, fn (Request $request): BaseResponse => $this->unknown($request));
     }

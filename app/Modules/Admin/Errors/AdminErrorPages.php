@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Errors;
 
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Support\AccessRequests;
 use App\Modules\Admin\Support\AdminPlane;
@@ -765,6 +766,10 @@ final class AdminErrorPages
             && $request->attributes->get('admin.member') === true;
         if ($inShell) {
             try {
+                // whichever check refused the request, before the website's own rule was reached or after
+                if (app(RequireWebsiteAuthenticator::class)->holds($request)) {
+                    $request->attributes->set(RequireWebsiteAuthenticator::HELD, true);
+                }
                 $layout = AdminPlane::isPlatform() ? 'admin::layouts.platform' : 'admin::layouts.app';
 
                 return response()->view('admin::errors.shell', ['page' => $page, 'layout' => $layout], $status, $headers);

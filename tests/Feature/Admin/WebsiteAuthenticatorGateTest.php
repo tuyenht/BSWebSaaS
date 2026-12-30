@@ -237,8 +237,8 @@ it('refuses a member without the app every route of the signed-in admin that is 
     $this->actingAs($member)->getJson('http://a.test/admin/content')->assertForbidden();
 });
 
-it('tells a refused member nothing of the waiting work on an error page either', function (): void {
-    $member = wagMember();
+it('tells a member without the app nothing of the waiting work on an error page, whichever check refused them', function (): void {
+    $member = wagMember(role: 'editor');
     app(Tenancy::class)->enter(1, function (): void {
         ContentSection::query()->firstOrCreate(['key' => 'posts'], ['label' => 'Tin tức', 'entry_type' => 'post']);
         app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
@@ -246,12 +246,22 @@ it('tells a refused member nothing of the waiting work on an error page either',
     cache()->flush();
     $inbox = '/admin/content/review"';
     $unknown = fn (): string => (string) $this->actingAs($member)->get('http://a.test/admin/apple-touch-icon.png')->assertNotFound()->getContent();
-    expect($unknown())->toContain($inbox);
+    // a paused website is refused before the rule is reached
+    $status = fn (string $status): int => DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => $status]);
+    $paused = function () use ($status, $member): string {
+        $status('paused');
+        $html = (string) $this->actingAs($member)->get('http://a.test/admin')->assertForbidden()->assertSee('data-te-page="paused-member"', false)->getContent();
+        $status('active');
+
+        return $html;
+    };
+    expect($unknown())->toContain($inbox)->and($paused())->toContain($inbox);
 
     wagStore();
     $post = collect(wagRoutes())->first(fn (Route $route): bool => $route->methods() === ['POST'] && ! in_array($route->getName(), RequireWebsiteAuthenticator::OPEN_ROUTES, true));
     $page = (string) $this->actingAs($member)->post(wagAddress($post))->assertForbidden()->getContent();
     expect($unknown())->toContain('sidebar-label')->not->toContain($inbox)
+        ->and($paused())->toContain('sidebar-label')->not->toContain($inbox)->not->toContain('data-bs-lazy="bsBell"')
         ->and($page)->toContain('sidebar-label')->not->toContain($inbox)
         // nor the bell, which no error page of a website draws
         ->and($unknown())->not->toContain('data-bs-lazy="bsBell"')->and($page)->not->toContain('data-bs-lazy="bsBell"');
