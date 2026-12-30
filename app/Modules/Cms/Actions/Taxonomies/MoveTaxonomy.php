@@ -14,7 +14,9 @@ use App\Modules\Cms\Routing\CategoryChange;
 use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryPublicCounts;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentKinds;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
@@ -40,7 +42,8 @@ use Illuminate\Support\Facades\DB;
  * (workflow_governed): the editor refuses the same re-filing post by post, and a category move must
  * not be the way around it. A move that would leave published posts (in the Trash too) as official
  * documents without what one must have is refused as well, confirmed or not (documents_incomplete,
- * LegalDocumentPublication); a publish that has not committed when the move checks is not seen. A
+ * LegalDocumentPublication); a publish that has not committed when the move checks is not seen, while a file
+ * of these posts on its way to the Trash is waited for (LegalDocumentFiles::holdUnder). A
  * document type never leaves its section and no other category comes in, with posts or without
  * (section_locked, LegalDocumentKinds).
  * Reordering under the current parent skips those checks, so a tree that predates the rules can
@@ -113,10 +116,14 @@ final readonly class MoveTaxonomy
                 throw new TaxonomyChangeRejectedException('section_changed');
             }
 
-            $locked = $reparented && $this->sections->boundAmong([$taxonomy->id]) === [] && LegalDocumentKinds::crosses(
-                $this->sections->forCategory($taxonomy)['key'] ?? null,
-                $parent === null ? null : ($this->sections->forCategory($parent)['key'] ?? null),
-            );
+            $follows = $reparented && $this->sections->boundAmong([$taxonomy->id]) === [];   // its section is its parent's
+            $from = $follows ? ($this->sections->forCategory($taxonomy)['key'] ?? null) : null;
+            $to = $follows && $parent !== null ? ($this->sections->forCategory($parent)['key'] ?? null) : null;
+            $locked = $follows && LegalDocumentKinds::crosses($from, $to);
+            if (! $locked && DocumentLibrary::is($to) && ! DocumentLibrary::is($from)) {
+                // posts, then files, before any category row is written; a branch's nested section is held along
+                LegalDocumentFiles::holdUnder(array_keys($branch));
+            }
             $unfinished = $reparented ? $this->documents->unfinishedOnline() : [];
 
             $siblings = $this->siblings($taxonomy->vocabulary, $newParent, except: $taxonomy->id);

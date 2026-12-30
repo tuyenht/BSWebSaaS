@@ -354,6 +354,29 @@ it('keeps the time of a scheduled document whose file is gone, and says so', fun
     });
 });
 
+it('asks for the file before another time is saved, so nothing is stored and the file taken off can be put back', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dlePost(dleSection());
+        $file = dleFile('catalogue');
+        app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
+        app(TransitionEntryStatus::class)->handle($post->fresh(), EntryStatus::Scheduled, $user, now()->addDays(2));
+        $at = $post->fresh()->published_at;
+
+        $editor = dleOpen($user, $post)->set('title', 'Tên mới')->call('dropLegalFile', $file->ulid)->set('scheduleAt', dleTime(5))->call('save')
+            ->assertHasErrors('scheduleAt')->assertSet('saveFailed', true)->assertSeeHtml('id="entry-legal-undo"');
+        expect($editor->errors()->first('scheduleAt'))->toBe(__('document_library.ed_sched_no_file'))
+            ->and(dleFiles($post))->toBe([$file->ulid])
+            ->and($post->translations()->value('title'))->toBe('Catalogue')
+            ->and($post->fresh()->published_at?->equalTo($at))->toBeTrue();
+
+        $editor->call('undoLegalFile')->assertSet('legalFiles', [$file->ulid])->call('save')->assertHasNoErrors();
+        expect(dleFiles($post))->toBe([$file->ulid])
+            ->and($post->translations()->value('title'))->toBe('Tên mới')
+            ->and($post->fresh()->published_at?->greaterThan($at))->toBeTrue();
+    });
+});
+
 it('names the version that chooses the file of a scheduled document, in another language', function (): void {
     DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
     app(Tenancy::class)->enter(1, function (): void {

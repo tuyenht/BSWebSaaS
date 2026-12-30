@@ -22,7 +22,9 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentKinds;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
@@ -50,7 +52,8 @@ use Illuminate\Support\Facades\DB;
  * workflow never leave it this way, confirmed or not (workflow_governed): the editor refuses the same
  * re-filing post by post, and a category change must not be the way around it.
  * Published posts (in the Trash too) that the delete would leave as official documents without what one
- * must have stop it, confirmed or not (documents_incomplete, LegalDocumentPublication). So does any
+ * must have stop it, confirmed or not (documents_incomplete, LegalDocumentPublication); a file of theirs on
+ * its way to the Trash is waited for when they may come into the document library. So does any
  * document, a draft or one in the Trash too, that would be left without a type (document_kind_required,
  * LegalDocumentKinds).
  *
@@ -151,6 +154,10 @@ final readonly class DeleteTaxonomy
                 throw new TaxonomyChangeRejectedException('section_changed');
             }
 
+            if ($this->mayEnterLibrary($deleted, $targetId)) {
+                // the posts refile() locks, in its order, then their files: before lift() writes a category row
+                LegalDocumentFiles::holdUnder($deleted, every: true);
+            }
             $unfinished = $this->documents->unfinishedOnline();
             // asked once, while the section of a category is still remembered: lifting forgets it
             $isKind = $this->kinds->isKind($taxonomy);
@@ -479,6 +486,26 @@ final readonly class DeleteTaxonomy
                 return $before !== null && ($target === null || $before !== $after);
             })
             ->all());
+    }
+
+    /**
+     * Whether posts of these categories, outside the document library, can be in it once they are gone: with the
+     * target, or, without one, by a group of the library that moves up to be their main category.
+     *
+     * @param  list<int>  $deleted  all of one section, as handle() says
+     */
+    private function mayEnterLibrary(array $deleted, ?int $targetId): bool
+    {
+        $from = Taxonomy::query()->whereKey($deleted[0])->first();
+        if ($from === null || DocumentLibrary::is($this->sections->forCategory($from)['key'] ?? null)) {
+            return false;
+        }
+        if ($targetId === null) {
+            return $this->sections->categoriesOf(DocumentLibrary::KEY) !== [];
+        }
+        $target = Taxonomy::query()->whereKey($targetId)->first();
+
+        return $target !== null && DocumentLibrary::is($this->sections->forCategory($target)['key'] ?? null);
     }
 
     /**

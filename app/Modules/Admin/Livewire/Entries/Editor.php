@@ -2522,7 +2522,8 @@ final class Editor extends Component
      * "Lưu nháp" / "Lưu" / "Cập nhật" on content that is not live: save, then move the entry to the status
      * picked in «Khi lưu, bài sẽ là» (none picked: the status kept). «Công khai» and «Gửi duyệt» are the
      * publish button's own move (PublishEntry); a draft, a schedule and «Gỡ khỏi website» go through
-     * TransitionEntryStatus. A picked «Hẹn giờ đăng» with an empty or past time stops the save first.
+     * TransitionEntryStatus. A picked «Hẹn giờ đăng» with an empty or past time stops the save first, and so does
+     * a new time for a document of the library without its file.
      */
     public function save(): void
     {
@@ -2551,6 +2552,9 @@ final class Editor extends Component
             return;
         }
         if ($to === EntryStatus::Scheduled->value && $this->legalUnready()) {
+            return;
+        }
+        if ($to === null && $schedulable && $this->refuseTimeWithoutFile()) {
             return;
         }
         $entry = $this->persist('save');
@@ -6447,6 +6451,24 @@ final class Editor extends Component
             return false;
         }
         $this->addError('scheduleAt', $why);
+        $this->js("document.getElementById('entry-sched-at')?.focus()");
+
+        return true;
+    }
+
+    /**
+     * Before a save: another time for a scheduled document of the library without its file stops it, in the words
+     * moveSchedule() has for it. Nothing of that save is stored, so a file taken off in this form can still be put
+     * back; a file a colleague took off since is told by moveSchedule().
+     */
+    private function refuseTimeWithoutFile(): bool
+    {
+        if ($this->scheduleAt === $this->scheduleLoaded || ! $this->libraryShown() || $this->legalMissing() === []) {
+            return false;
+        }
+        $this->authorizeEditing();
+        $this->saveFailed = true;
+        $this->addError('scheduleAt', $this->noFileWords());
         $this->js("document.getElementById('entry-sched-at')?.focus()");
 
         return true;

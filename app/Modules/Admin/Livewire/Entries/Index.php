@@ -2151,7 +2151,13 @@ final class Index extends Component
                 $moved += $this->movedByRestore($rows, $user, lock: true);
                 LegalDocumentFiles::holdAll($rows);
             },
-            first: $this->lockPageTree(...),
+            first: function () use ($ulids): void {
+                $this->lockPageTree();
+                if ($ulids !== null && count($ulids) > self::BULK_LIMIT && $this->entryType === 'post') {
+                    // more than one lot: every document and its file are locked before the first of them
+                    LegalDocumentFiles::holdRun(array_values(Entry::withTrashed()->whereIn('ulid', $ulids)->get(['id', 'type'])->all()));
+                }
+            },
             waits: fn (array $rows): array => app(ScheduledSubPages::class)->trashedAbove($rows, $user),
         );
         if ($run === null) {
