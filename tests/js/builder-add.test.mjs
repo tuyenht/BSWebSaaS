@@ -35,8 +35,11 @@ test('a plan offers one more line until it is full; an empty picture’s place o
     assert.deepEqual(of('pricing', { plans: [{ features: 'a\n\nb' }, { features: 'a\nb\nc' }, {}] }), [['line', 'plans.0.features', 'add_line'], ['line', 'plans.2.features', 'add_line']]);
     assert.deepEqual(of('about', { image_url: null }), [['pic', 'image_url', 'add_pic']]);
     assert.deepEqual(of('about', { image_url: 5 }), []);
-    assert.deepEqual(of('team', { members: [{ photo: 3 }, {}] }), [['pic', 'members.1.photo', 'add_photo']]);
+    assert.deepEqual(of('team', { members: [{ photo: 3 }, {}] }), [['pic', 'members.0.photo', 'add_photo_on'], ['pic', 'members.1.photo', 'add_photo']], 'a photo that is there is changed');
     assert.deepEqual(of('testimonial', { items: [{}] }), [['pic', 'items.0.avatar', 'add_avatar']]);
+    assert.deepEqual(of('testimonial', { items: [{ avatar: 4 }] }), [['pic', 'items.0.avatar', 'add_avatar_on']]);
+    assert.deepEqual(of('features', { items: [{ icon: 'check', title: 'A' }] }, { pics: false }), [['pic', 'items.0.icon', 'add_icon']], 'an icon needs no library');
+    assert.deepEqual(of('quick_links', { items: [{ label: 'A' }] }), [['pic', 'items.0.icon', 'add_icon']]);
     assert.deepEqual(of('team', { members: [{}] }, { pics: false }), [], 'a member who may not open the library');
     assert.deepEqual(of('cta', { button2_label: '' }), [], 'a block the board draws no such button for');
 });
@@ -497,4 +500,11 @@ test('a plan’s and a person’s place is found by the field its name was drawn
     ]);
     p.set(['pic', 'members.1.photo', 'Bấm để thêm ảnh']);
     assert.equal(p.own()[0].getAttribute('aria-label'), 'Bấm để thêm ảnh');
+});
+
+test('an icon and a photo that are there have a button over them; an item drawn with no icon has none', (t) => {
+    const names = new Map([['Nhanh', 'items.0.title'], ['Rẻ', 'items.1.title'], ['Gọi', 'items.2.label'], ['Lan', 'members.0.name']]);
+    const p = page(t, '<div data-pb-i="0"><ul><li><span class="sf-fcard__icon"><svg></svg></span><h3>Nhanh</h3></li><li><h3>Rẻ</h3></li><li><a><span class="sf-qlinks__icon"></span>Gọi</a></li><li><img class="sf-member__photo"><h3>Lan</h3></li></ul></div>', names);
+    p.set(['pic', 'items.0.icon', 'Đổi'], ['pic', 'items.1.icon', 'Đổi'], ['pic', 'items.2.icon', 'Đổi'], ['pic', 'members.0.photo', 'Đổi ảnh']);
+    assert.deepEqual(p.own().map((b) => [b.dataset.path, b.tagName, b.textContent]), [['items.0.icon', 'BUTTON', ''], ['items.2.icon', 'BUTTON', ''], ['members.0.photo', 'BUTTON', '']]);
 });

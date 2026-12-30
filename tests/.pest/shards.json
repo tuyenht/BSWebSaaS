@@ -537,6 +537,7 @@
         "Tests\\Feature\\Admin\\ValidationMessagesLocaleTest": 6.86,
         "Tests\\Feature\\Admin\\VideoDialogOptionErrorsTest": 3.47,
         "Tests\\Feature\\Admin\\WebsiteAppearanceSettingsTest": 36.3,
+        "Tests\\Feature\\Admin\\WebsiteBrandColourTest": 20,
         "Tests\\Feature\\Admin\\WebsitePersonNamesTest": 72.07,
         "Tests\\Feature\\Admin\\WorkflowSettingsTest": 28.28,
         "Tests\\Feature\\Admin\\WorkflowStepLookTest": 0.47,

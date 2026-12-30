@@ -1,5 +1,5 @@
 // Adding on the page itself (board 27, .pb3-addbtn and .pb3-bgchip), the editor's half: which buttons the
-// chosen block gets on its page («Thêm nút», «Thêm nút phụ», «Thêm hạng mục», an empty picture's place,
+// chosen block gets on its page («Thêm nút», «Thêm nút phụ», «Thêm hạng mục», an item's picture or icon,
 // «Đổi ảnh nền») and what a press does. The page only names a block and a field: a press counts when that
 // field is one of the buttons offered for the block as it is now, so no address the page makes up is written.
 // A press writes the block's own fields as their inputs in the right panel do, sent once: one step of
@@ -8,6 +8,7 @@
 const blank = (v) => String(v ?? '').trim() === '';
 const lines = (v) => String(v ?? '').split(/\r\n?|\n/).map((s) => s.trim()).filter((s) => s !== '');
 const list = (v) => (Array.isArray(v) ? v : []);
+const ICONS = { features: 'features', quick_links: 'links' }; // a block's icons, in the icon dialog (BlockIcons)
 const LINKED = ['page', 'url', 'anchor', 'phone', 'email', 'media']; // what a typed link (ButtonLink) can name
 
 /** A message of the page about a press: a block of the page and a field's name (trusted() checked who sent it). */
@@ -15,7 +16,7 @@ export const addShape = (d, blocks) => Number.isInteger(d.i) && d.i >= 0 && d.i 
 
 /**
  * The buttons of one block, by its type and values: { path, kind, text, name }. `kind`: `btn` (a button with
- * no words), `line` (after the last line of a list), `pic` (an empty picture's place), `bg` (a banner's
+ * no words), `line` (after the last line of a list), `pic` (the place of an item's picture, empty or not, or of its icon), `bg` (a banner's
  * picture). `name`, where several say the same: those words, then whose it is (a plan, a person). `texts`
  * names the type's plain-text fields, `max` the most lines a plan shows.
  */
@@ -47,9 +48,12 @@ export function addsOf(type, props, texts, { say, max, pics }) {
     } else if (type === 'about' && blank(props.image_url)) {
         pic('pic', 'image_url', say('add_pic'));
     } else if (type === 'team') {
-        list(props.members).forEach((m, n) => blank(m?.photo) && pic('pic', `members.${n}.photo`, say('add_photo'), m?.name));
+        list(props.members).forEach((m, n) => pic('pic', `members.${n}.photo`, say(blank(m?.photo) ? 'add_photo' : 'add_photo_on'), m?.name));
     } else if (type === 'testimonial') {
-        list(props.items).forEach((q, n) => blank(q?.avatar) && pic('pic', `items.${n}.avatar`, say('add_avatar'), q?.name));
+        list(props.items).forEach((q, n) => pic('pic', `items.${n}.avatar`, say(blank(q?.avatar) ? 'add_avatar' : 'add_avatar_on'), q?.name));
+    } else if (ICONS[type]) {
+        // the page has a button only where it draws an icon
+        list(props.items).forEach((c, n) => out.push({ path: `items.${n}.icon`, kind: 'pic', text: say('add_icon'), name: say('add_icon_name'), ...whose(say('add_icon_name'), c?.title ?? c?.label) }));
     } else if (type === 'pricing' && texts.includes('plans.*.features')) {
         list(props.plans).forEach((p, n) => lines(p?.features).length < max && out.push({ path: `plans.${n}.features`, kind: 'line', text: say('add_line'), ...whose(say('add_line'), p?.name) }));
     }
@@ -121,7 +125,7 @@ export function addParts({ on, pics, max }) {
                     return;
                 }
                 if (add.kind === 'pic' || add.kind === 'bg') {
-                    this.addPic(d.i, d.path);
+                    d.path.endsWith('.icon') ? this.addIcon(d.i, d.path) : this.addPic(d.i, d.path);
 
                     return;
                 }
@@ -151,6 +155,15 @@ export function addParts({ on, pics, max }) {
             this.startOff();
             this.lost(err);
             this.load();
+        },
+
+        // the icon dialog, as the item's own button in the panel opens it
+        addIcon(i, path) {
+            const { type, props } = this.typeProps(i);
+            const [prop, n] = path.split('.');
+            const set = ICONS[type];
+            const current = props[prop]?.[n]?.icon || (set === 'links' ? 'link' : '');
+            window.dispatchEvent(new window.CustomEvent('bs-icon-pick', { detail: { i, prop, j: Number(n), set, current, page: true, path } }));
         },
 
         // the picture library, by the panel's own button for this field

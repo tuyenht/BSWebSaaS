@@ -343,6 +343,96 @@
     /* the dots keep their look on hover (board 27 draws none): the hand pointer and the 44px target remain */
 }
 
+/* Colour set («Bộ màu»): a slide with no photo takes the set's ground and roles, as the plain banner
+ * does; a photo slide keeps its overlay, white words and buttons. The arrows and dots are shared, so
+ * they follow the set only while a plain slide is showing. The ground is opaque so the slide under a
+ * fade never shows through; the light set paints no band, so there it is the page's own ground (the
+ * body rule of storefront.css). */
+[class*="sf-s--sch-"] .sf-slider {
+    --sf-plain-ground: var(--sch-bg);
+}
+
+.sf-s--sch-light .sf-slider {
+    --sf-plain-ground: var(--page, color-mix(in srgb, var(--color-surface) 97%, var(--color-dark)));
+}
+
+/* the slider's own ground too: «Khoảng cách» leaves room above and below the slide */
+[class*="sf-s--sch-"] .sf-slider:has(.sf-slide--plain.is-active),
+[class*="sf-s--sch-"] .sf-slide--plain {
+    background: var(--sf-plain-ground);
+}
+
+[class*="sf-s--sch-"] .sf-slide--plain .sf-slide__title {
+    color: var(--sch-head);
+    text-shadow: none;
+}
+
+[class*="sf-s--sch-"] .sf-slide--plain .sf-slide__text {
+    color: var(--sch-body);
+    text-shadow: none;
+}
+
+[class*="sf-s--sch-"] .sf-slide--plain .sf-slide__cta {
+    background: var(--sch-pri-bg);
+    color: var(--sch-pri-fg);
+}
+
+/* The second button is outlined; the line is drawn inside, so both halves keep one size. */
+[class*="sf-s--sch-"] .sf-slide--plain .sf-slide__cta--accent {
+    background: transparent;
+    color: var(--sch-sec-fg);
+    box-shadow: inset 0 0 0 2px var(--sch-sec-fg);
+}
+
+[class*="sf-s--sch-"] .sf-slide--plain .sf-slide__cta:focus-visible {
+    outline-color: var(--sch-head);
+    outline-offset: 2px; /* the button's fill may be the ring's colour: the ground shows between them */
+    box-shadow: 0 0 0 4px var(--sf-plain-ground);
+}
+
+[class*="sf-s--sch-"] .sf-slide--plain .sf-slide__cta--accent:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--sch-sec-fg), 0 0 0 4px var(--sf-plain-ground);
+}
+
+[class*="sf-s--sch-"] .sf-slider:has(.sf-slide--plain.is-active) .sf-slider__btn {
+    background: color-mix(in srgb, var(--sch-head) 8%, transparent);
+    color: var(--sch-head);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sch-head) 20%, transparent);
+}
+
+[class*="sf-s--sch-"] .sf-slider:has(.sf-slide--plain.is-active) .sf-slider__btn:focus-visible,
+[class*="sf-s--sch-"] .sf-slider:has(.sf-slide--plain.is-active) .sf-slider__dot:focus-visible {
+    outline-color: var(--sch-head);
+    box-shadow: 0 0 0 4px var(--sf-plain-ground);
+}
+
+/* The dot of the set: its ground inside its heading colour; the current one the main button's fill. */
+[class*="sf-s--sch-"] .sf-slider:has(.sf-slide--plain.is-active) .sf-slider__dot-mark {
+    border-color: var(--sch-head);
+    background: var(--sf-plain-ground);
+}
+
+[class*="sf-s--sch-"] .sf-slider:has(.sf-slide--plain.is-active) .sf-slider__dot[aria-current="true"] .sf-slider__dot-mark {
+    border-color: var(--sf-plain-ground);
+    background: var(--sch-pri-bg);
+    box-shadow: 0 0 0 1.5px var(--sch-head);
+}
+
+@media (hover: hover) {
+    [class*="sf-s--sch-"] .sf-slide--plain .sf-slide__cta:hover {
+        background: var(--sch-pri-hover);
+    }
+
+    [class*="sf-s--sch-"] .sf-slide--plain .sf-slide__cta--accent:hover {
+        background: var(--sch-pri-bg);
+        color: var(--sch-pri-fg);
+    }
+
+    [class*="sf-s--sch-"] .sf-slider:has(.sf-slide--plain.is-active) .sf-slider__btn:hover {
+        background: color-mix(in srgb, var(--sch-head) 16%, transparent);
+    }
+}
+
 /* Touch screens: the new controls reach 44px. */
 @media (any-pointer: coarse) {
     .sf-slider__dot {

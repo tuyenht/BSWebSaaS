@@ -567,6 +567,8 @@ test('the frame passes Escape on only when the page itself did not use it', asyn
     assert.equal(keys(), 1, 'the focus is in an open dialog of the page (the photo viewer)');
     doc.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     assert.equal(keys(), 1, 'only Escape');
+    doc.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    assert.deepEqual([keys(), sent.at(-1).m.key], [2, 'Tab'], 'and Tab: the focus moves on in the page');
 });
 
 test('the frame leaves room for «Thêm khối vào cuối trang» right after the last block, before the rest of the page', async (t) => {
@@ -1065,6 +1067,7 @@ test('the builder acts on a click on the page only while that page shows the blo
     const win = {};
     const nonce = 'n'.repeat(32);
     b.count = 2;
+    b.open = true;
     b.shown = 'a';
     b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
     const click = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
@@ -1089,12 +1092,51 @@ test('the builder acts on a click on the page only while that page shows the blo
     assert.equal(b.rev, rev);
 
     // lost to the network: no success, only the end; the blocks are as they were, the page is current again
+    // and the last press is acted on, once
     u.respond();
-    click({ type: 'insert', at: 2 });
-    assert.deepEqual(did.at(-1), ['insert', 2]);
+    assert.deepEqual(did, [['select', 1], ['insert', 2]]);
+    b.keepRev();
+    assert.equal(did.length, 2);
+
+    // not when the member went on elsewhere meanwhile
+    u = update();
+    click({ type: 'select', i: 0 });
+    b.sel = 1;
+    u.respond();
+    b.sel = null;
+    b.keepRev();
+    assert.equal(did.length, 2, 'another block was chosen since');
+    // nor while a step of the editor is under way (a copy waits for this update, then moves the blocks), nor
+    // once the focus went on inside the page, nor after the builder was closed
+    for (const [on, off] of [
+        [() => (b.busy = true), () => (b.busy = false)],
+        [() => click({ type: 'key', key: 'Tab' }), () => {}],
+        [() => (b.open = false), () => (b.open = true)],
+    ]) {
+        u = update();
+        click({ type: 'insert', at: 2 });
+        on();
+        u.respond();
+        off();
+        b.keepRev();
+        assert.equal(did.length, 2);
+    }
+
+    // the update is back, the page is looked at in the next frame: a press between the two counts as well
+    const frames = [];
+    globalThis.requestAnimationFrame = (f) => frames.push(f);
+    u = update();
+    click({ type: 'insert', at: 0 });
+    u.respond();
+    click({ type: 'insert', at: 1 });
+    assert.equal(did.length, 2);
+    frames.splice(0).forEach((f) => f());
+    assert.deepEqual(did.splice(2), [['insert', 1]], 'the newest one, once');
+    globalThis.requestAnimationFrame = (f) => f();
 
     // an update that moves the blocks lands: the page on screen shows the old order, nothing is taken
     u = update();
+    click({ type: 'select', i: 0 });
     b.$wire.blocks = [{ type: 'hero' }, { type: 'cta' }];
     u.succeed();
     u.respond();

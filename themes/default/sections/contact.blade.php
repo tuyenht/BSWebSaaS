@@ -36,7 +36,7 @@
             <span class="sf-contact-card__icon">@include('theme::partials.sf-icon', ['name' => 'phone', 'size' => 24])</span>
             <div>
                 <h3 class="sf-contact-card__title">{{ \App\Modules\Theme\Components\SectionProps::text($props, 'phone_label', __('storefront.contact_phone')) }}</h3>
-                <a class="sf-contact-card__value" href="{{ $sfTel }}">{{ $sfPhone }}</a>
+                <a class="sf-contact-card__value" href="{{ $sfTel }}"{{ \App\Modules\Shared\Support\BuilderPreview::field('phone') }}>{{ $sfPhone }}</a>
             </div>
         </li>
 @endif@if ($sfZalo !== null)
@@ -53,7 +53,7 @@
             <span class="sf-contact-card__icon">@include('theme::partials.sf-icon', ['name' => 'email', 'size' => 24])</span>
             <div>
                 <h3 class="sf-contact-card__title">{{ \App\Modules\Theme\Components\SectionProps::text($props, 'email_label', __('storefront.contact_email')) }}</h3>
-                <a class="sf-contact-card__value" href="{{ $sfMailHref }}">{{ $sfEmail }}</a>
+                <a class="sf-contact-card__value" href="{{ $sfMailHref }}"{{ \App\Modules\Shared\Support\BuilderPreview::field('email') }}>{{ $sfEmail }}</a>
             </div>
         </li>
 @endif
@@ -88,12 +88,12 @@
     @if (! empty($sfPhone))
         {{-- The number shows as the site wrote it ("0915 66 83 83"); the link dials its digits only. tel: is
              built INSIDE {{ }} never as a "tel:{{ … }}" prefix outside the braces. --}}
-        <a class="contact__phone" href="{{ $sfTel }}">{{ $sfPhone }}</a>
+        <a class="contact__phone" href="{{ $sfTel }}"{{ \App\Modules\Shared\Support\BuilderPreview::field('phone') }}>{{ $sfPhone }}</a>
     @endif@if (is_string($props['zalo'] ?? null) && ($sfZalo = \App\Modules\Theme\Components\ButtonLink::zalo($props['zalo'])) !== null)
         <a class="contact__zalo" href="{{ $sfZalo }}" target="_blank" rel="noopener">{{ \App\Modules\Theme\Components\SectionProps::text($props, 'zalo_label', 'Zalo') }}<span class="sr-only"> {{ __('storefront.new_tab') }}</span></a>
     @endif
     @if (! empty($sfEmail))
-        <a class="contact__email" href="{{ $sfMailHref }}">{{ $sfEmail }}</a>
+        <a class="contact__email" href="{{ $sfMailHref }}"{{ \App\Modules\Shared\Support\BuilderPreview::field('email') }}>{{ $sfEmail }}</a>
     @endif
     @if ($sfMapPlain !== null)
         {{-- Tenant's own map embed URL (scheme-checked at save, host-checked here against cms.map_hosts);
