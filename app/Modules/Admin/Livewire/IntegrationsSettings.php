@@ -713,12 +713,15 @@ final class IntegrationsSettings extends Component
     {
         $paused = ! $this->planAllows();
         $serverLocked = ! $this->serverSide && ! $this->planAllowsServer();
-        $planOwner = ($paused || $serverLocked) && $this->actingUser()->hasRole('owner');
+        // a lock offers the higher plan to who handles the payments and tells anyone else whom to ask, both only
+        // while the platform invites to one (UpgradeInvitation)
+        $invites = ($paused || $serverLocked) && app(UpgradeInvitation::class)->isOn();
+        $planOffer = $invites && UpgradeInvitation::mayTake();
         $view = view('admin::livewire.integrations-settings', [
             'paused' => $paused,
             'serverLocked' => $serverLocked,
-            'planOwner' => $planOwner,
-            'planOffer' => $planOwner && app(UpgradeInvitation::class)->isOn(),
+            'planOffer' => $planOffer,
+            'planAsk' => $invites && ! $planOffer,
             'changes' => $this->unsavedCount(),
             'stamp' => $this->stampText(),
             'board' => $this->board(),

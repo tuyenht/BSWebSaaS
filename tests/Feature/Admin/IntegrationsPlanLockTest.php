@@ -76,6 +76,15 @@ function iplAdmin(int $siteId): User
     return $admin->fresh();
 }
 
+/** A member who runs the settings and handles the payments, without being the website's owner. */
+function iplPayer(int $siteId): User
+{
+    $payer = User::factory()->create();
+    app(Tenancy::class)->enter($siteId, fn () => grantRole($payer, 'ipl-payer', ['settings.manage', 'billing.manage']));
+
+    return $payer->fresh();
+}
+
 /** The sales catalog, derived: website 1 (and its customer) on the free trial, website 2 on a paid plan of its own. */
 function iplTrialAndPaid(): void
 {
@@ -572,22 +581,25 @@ it('lets a paused tool be switched off and saved, and refuses to switch it on ag
         ->and(iplRows(1)['meta']->enabled)->toBeTrue();
 });
 
-it('offers the higher plan to the owner while the platform invites upgrades, and tells anyone else to ask', function (bool $invites): void {
+it('offers the higher plan to who handles the payments and tells anyone else to ask, both only while the platform invites upgrades', function (bool $invites): void {
     iplTrialAndPaid();
     config(['support.mailbox' => 'support@example.test']);
     app(UpgradeInvitation::class)->set($invites);
-    $owner = blockLibraryUser(1, 'owner');
+    $payers = [blockLibraryUser(1, 'owner'), iplPayer(1)];
     $admin = iplAdmin(1);
 
-    app(Tenancy::class)->enter(1, function () use ($owner, $admin, $invites): void {
-        $page = Livewire::actingAs($owner)->test(IntegrationsSettings::class)
-            ->assertSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-plan-ask');
-        // the strip's own button; the locked server switch under it, tested below, has one too
-        expect(str_contains(iplStrip($page->html()), 'data-plan-lock-cta'))->toBe($invites)
-            ->and($page->html())->toContain('data-server-lock');
+    app(Tenancy::class)->enter(1, function () use ($payers, $admin, $invites): void {
+        foreach ($payers as $payer) {
+            $page = Livewire::actingAs($payer)->test(IntegrationsSettings::class)
+                ->assertSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-plan-ask');
+            // the strip's own button; the locked server switch under it, tested below, has one too
+            expect(str_contains(iplStrip($page->html()), 'data-plan-lock-cta'))->toBe($invites)
+                ->and($page->html())->toContain('data-server-lock');
+        }
 
-        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
-            ->assertSeeHtml('data-state="plan-paused"')->assertSeeHtml('data-plan-ask')->assertDontSeeHtml('data-plan-lock-cta');
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->assertSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-plan-lock-cta');
+        expect(str_contains(iplStrip($page->html()), 'data-plan-ask'))->toBe($invites);
     });
 })->with([true, false]);
 
@@ -596,14 +608,16 @@ it('locks the server switch on a plan with the tools but not the sending from th
     iplOwnServer(1, false);
     config(['support.mailbox' => 'support@example.test']);
     app(UpgradeInvitation::class)->set($invites);
-    $owner = blockLibraryUser(1, 'owner');
+    $payers = [blockLibraryUser(1, 'owner'), iplPayer(1)];
     $admin = iplAdmin(1);
 
-    app(Tenancy::class)->enter(1, function () use ($owner, $admin, $invites): void {
-        $page = Livewire::actingAs($owner)->test(IntegrationsSettings::class)
-            ->assertDontSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-server-ask')
-            ->assertSee(__('admin.int.server_locked'));
-        $invites ? $page->assertSeeHtml('data-plan-lock-cta') : $page->assertDontSeeHtml('data-plan-lock-cta');
+    app(Tenancy::class)->enter(1, function () use ($payers, $admin, $invites): void {
+        foreach ($payers as $payer) {
+            $page = Livewire::actingAs($payer)->test(IntegrationsSettings::class)
+                ->assertDontSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-server-ask')
+                ->assertSee(__('admin.int.server_locked'));
+            $invites ? $page->assertSeeHtml('data-plan-lock-cta') : $page->assertDontSeeHtml('data-plan-lock-cta');
+        }
 
         // both places that draw the switch: nothing to press, read as locked, and tied to its reason
         foreach (['int-server-lock', 'int-server-row-lock'] as $reason) {
@@ -612,8 +626,11 @@ it('locks the server switch on a plan with the tools but not the sending from th
                 ->and(substr_count($page->html(), 'id="'.$reason.'"'))->toBe(1);
         }
 
-        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
-            ->assertSeeHtml('data-server-ask')->assertSee('Muốn bật, nhờ chủ website nâng gói.')->assertDontSeeHtml('data-plan-lock-cta');
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->assertSee(__('admin.int.server_locked'))->assertDontSeeHtml('data-plan-lock-cta');
+        $invites
+            ? $page->assertSeeHtml('data-server-ask')->assertSee('Muốn bật, nhờ người quản lý thanh toán của website nâng gói.')
+            : $page->assertDontSeeHtml('data-server-ask');
     });
 })->with([true, false]);
 

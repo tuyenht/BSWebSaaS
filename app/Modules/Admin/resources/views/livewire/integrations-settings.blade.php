@@ -80,13 +80,13 @@
             {{-- main column --}}
             <div class="flex min-w-0 flex-1 flex-col gap-4">
                 @if ($paused)
-                    {{-- board c-integrations-panel: the plan lacks the tools. «Xem gói nâng cấp» for the owner while the platform invites upgrades, else a word to ask the owner: the rule of the trial strip on the leads screen. --}}
+                    {{-- board c-integrations-panel: the plan lacks the tools. While the platform invites upgrades: «Xem gói nâng cấp» for who handles the website's payments, a line saying whom to ask for anyone else (the rule of every plan lock, UpgradeInvitation). --}}
                     <x-bs-admin::alert color="warning" role="status" data-state="plan-paused">
                         <div class="flex flex-wrap items-start gap-x-3 gap-y-2">
                             <x-bs-admin::icon name="ri-lock-2" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))] shrink-0" />
                             <span class="min-w-0 flex-[1_1_260px] leading-normal [overflow-wrap:anywhere]">
                                 <b>{{ __('admin.int.paused_title') }}</b> {{ __('admin.int.paused_text') }}
-                                @if (! $planOwner)
+                                @if ($planAsk)
                                     <span data-plan-ask>{{ __('admin.int.paused_ask') }}</span>
                                 @endif
                             </span>
