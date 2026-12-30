@@ -11,11 +11,11 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Storefront\Http\Controllers\LegalDocumentFileController as Address;
 
 /**
- * The files of an official document as its page prints them. Every link leads to the website's own address
- * (LegalDocumentFileController), never to a signed one: the edge keeps the page far longer than a signed link
- * lives. A picture is drawn from the media host like every other picture of the website; a PDF's storage key
- * is never printed. In the admin's preview the files are named without a link or a frame, since the address
- * answers only for what visitors can read.
+ * The files of an official document as its page prints them. Every link and the frame lead to the website's own
+ * address (LegalDocumentFileController), never to a signed one: the edge keeps the page far longer than a signed
+ * link lives. That address stops answering when the document or the file is withdrawn. A scanned page is drawn
+ * from the platform's media host, like every other picture of the website. In the admin's preview the files are
+ * named without a link or a frame, since the address answers only for what visitors can read.
  */
 final readonly class LegalDocumentFileViews
 {

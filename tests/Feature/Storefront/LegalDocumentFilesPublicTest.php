@@ -3,17 +3,24 @@
 use App\Modules\Cms\Enums\LegalDocumentValidity;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
+use App\Modules\Cms\Models\Redirect;
+use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
+use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\Http\Controllers\LegalDocumentFileController;
 use App\Modules\Storefront\Legal\LegalDocumentFileKind;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteSetting;
+use Aws\CommandInterface;
 use Aws\MockHandler;
 use Aws\Result;
+use Aws\S3\Exception\S3Exception;
+use GuzzleHttp\Psr7\Response as StorageResponse;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -50,6 +57,18 @@ function dfpStorage(Result|Closure ...$answers): MockHandler
 function dfpBytes(string $head): Result
 {
     return new Result(['Body' => Utils::streamFor($head)]);
+}
+
+/** A read storage never answers. */
+function dfpSilence(): Closure
+{
+    return static fn () => throw new RuntimeException('no answer');
+}
+
+/** A read storage answers with the error $status. */
+function dfpRefusal(int $status): Closure
+{
+    return static fn (CommandInterface $command): S3Exception => new S3Exception('refused', $command, ['response' => new StorageResponse($status)]);
 }
 
 /** A website with the «Văn bản» section and one published document at /quyet-dinh/{slug}. Returns the document. */
@@ -97,12 +116,24 @@ function dfpAttach(Entry $entry, string $name = 'noi-quy.pdf', string $mime = 'a
     });
 }
 
-function dfpGet(string $uri, string $host = 'mau.platform.test'): TestResponse
+function dfpSiteStatus(int $siteId, string $status): void
+{
+    DB::connection('pgsql_admin')->table('sites')->where('id', $siteId)->update(['status' => $status]);
+}
+
+/** A fresh request cycle in the same test (scoped bindings and cached controllers forgotten). */
+function dfpFresh(): void
 {
     app()->forgetScopedInstances();
     foreach (app('router')->getRoutes()->getRoutes() as $route) {
         $route->flushController();
     }
+    app(TeamContext::class)->forget();
+}
+
+function dfpGet(string $uri, string $host = 'mau.platform.test'): TestResponse
+{
+    dfpFresh();
 
     return test()->get('http://'.$host.$uri);
 }
@@ -121,6 +152,22 @@ function dfpSigned(TestResponse $response): array
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
 
     return $query;
+}
+
+/**
+ * What a visitor is told, without what differs between a file's address and its document's.
+ *
+ * @return array{status: int, to: string|null, again: string|null, cache: string|null, page: string}
+ */
+function dfpTold(TestResponse $response, Media $file): array
+{
+    return [
+        'status' => $response->getStatusCode(),
+        'to' => $response->headers->get('Location'),
+        'again' => $response->headers->get('Retry-After'),
+        'cache' => $response->headers->get('Cache-Control'),
+        'page' => str_ireplace('/_file/'.$file->ulid, '', (string) $response->getContent()),
+    ];
 }
 
 function dfpFrameHosts(TestResponse $response): string
@@ -211,13 +258,67 @@ it('reads the bytes once per file, and saves the file without asking storage', f
 });
 
 it('saves the file while storage is silent, shows an empty frame, and asks again soon', function (): void {
-    dfpStorage(static fn () => throw new RuntimeException('no answer'), dfpBytes('%PDF-1.7'));
+    dfpStorage(dfpSilence(), dfpBytes('%PDF-1.7'));
     $file = dfpAttach(dfpSite());
 
     expect(dfpSigned(dfpGet(dfpAddress($file)))['response-content-disposition'])->toStartWith('attachment;');
     dfpGet(dfpAddress($file, query: '?as=frame'))->assertNoContent();
     $this->travel(LegalDocumentFileKind::SILENT_SECONDS + 1)->seconds();
     expect(dfpSigned(dfpGet(dfpAddress($file, query: '?as=frame')))['response-content-type'])->toBe('application/pdf');
+});
+
+it('asks a storage that gave no answer about no file for a while', function (Closure $failure): void {
+    $storage = dfpStorage(dfpBytes('%PDF-1.7'), $failure, dfpBytes('%PDF-1.7'), dfpBytes('%PDF-1.7'));
+    $entry = dfpSite();
+    [$known, $first, $second] = [dfpAttach($entry), dfpAttach($entry, 'phu-luc-1.pdf'), dfpAttach($entry, 'phu-luc-2.pdf')];
+    $type = static fn (Media $file): string => dfpSigned(dfpGet(dfpAddress($file)))['response-content-type'];
+
+    expect($type($known))->toBe('application/pdf')
+        ->and($type($first))->toBe('application/octet-stream')
+        ->and(count($storage))->toBe(2)
+        ->and($type($second))->toBe('application/octet-stream');
+    dfpGet(dfpAddress($second, query: '?as=frame'))->assertNoContent();
+    expect($type($first))->toBe('application/octet-stream')
+        ->and($type($known))->toBe('application/pdf')
+        ->and(count($storage))->toBe(2);
+
+    $this->travel(LegalDocumentFileKind::SILENT_SECONDS + 1)->seconds();
+    expect($type($second))->toBe('application/pdf')
+        ->and($type($first))->toBe('application/pdf')
+        ->and(count($storage))->toBe(0);
+})->with([
+    'no answer at all' => [dfpSilence()],
+    'a storage that fails' => [dfpRefusal(503)],
+    'a storage that asks to wait' => [dfpRefusal(429)],
+]);
+
+it('goes on asking about the other files when one is not there, and about that one again soon', function (): void {
+    $storage = dfpStorage(dfpRefusal(404), dfpBytes('%PDF-1.7'), dfpBytes('%PDF-1.7'));
+    $entry = dfpSite();
+    [$gone, $other] = [dfpAttach($entry), dfpAttach($entry, 'phu-luc-1.pdf')];
+    $type = static fn (Media $file): string => dfpSigned(dfpGet(dfpAddress($file)))['response-content-type'];
+
+    expect($type($gone))->toBe('application/octet-stream')
+        ->and($type($other))->toBe('application/pdf')
+        ->and($type($gone))->toBe('application/octet-stream')
+        ->and(count($storage))->toBe(1);
+
+    $this->travel(LegalDocumentFileKind::SILENT_SECONDS + 1)->seconds();
+    expect($type($gone))->toBe('application/pdf');
+});
+
+it('waits for storage one second at most, and reads the first bytes only', function (): void {
+    $asked = [];
+    dfpStorage(function (CommandInterface $command) use (&$asked): Result {
+        $asked = $command->toArray();
+
+        return dfpBytes('%PDF-1.7');
+    });
+    dfpSigned(dfpGet(dfpAddress(dfpAttach(dfpSite()))));
+
+    expect($asked['@http'])->toMatchArray(['connect_timeout' => 1, 'timeout' => 1])
+        ->and($asked['@retries'])->toBe(0)
+        ->and($asked['Range'])->toBe('bytes=0-15');
 });
 
 it('answers like any address with no page once the document or the file cannot be read', function (Closure $change): void {
@@ -233,6 +334,7 @@ it('answers like any address with no page once the document or the file cannot b
         ->and(str_replace($file->ulid, '', (string) $answer->getContent()))->toBe(str_replace($file->ulid, '', (string) dfpGet('/khong-co-trang')->getContent()));
 })->with([
     'a draft' => [fn (Entry $entry) => $entry->update(['status' => 'draft'])],
+    'scheduled' => [fn (Entry $entry) => $entry->update(['status' => 'scheduled', 'published_at' => now()->addDay()])],
     'in the Trash' => [fn (Entry $entry) => $entry->delete()],
     'past its end' => [fn (Entry $entry) => $entry->update(['expires_at' => now()->subMinute()])],
     'not published in the language' => [fn (Entry $entry) => $entry->translations()->update(['status' => 'draft'])],
@@ -242,6 +344,96 @@ it('answers like any address with no page once the document or the file cannot b
     'the file used elsewhere in the post' => [fn (Entry $entry, Media $file) => Mediable::query()->where('media_id', $file->id)->update(['collection' => EntryCoverUsage::COLLECTION])],
     'the section off' => [fn (Entry $entry) => dfpSwitch($entry->site_id, false)],
 ]);
+
+it('tells the visitor what the document\'s page tells while nobody may open it', function (Closure $change, int $status): void {
+    dfpStorage();
+    $entry = dfpSite();
+    $file = dfpAttach($entry);
+    app(Tenancy::class)->enter($entry->site_id, fn () => $change($entry));
+
+    $page = dfpTold(dfpGet('/quyet-dinh/qd-15'), $file);
+
+    expect($page['status'])->toBe($status)
+        ->and(dfpTold(dfpGet(dfpAddress($file, query: '?as=download')), $file))->toBe($page);
+})->with([
+    'the website being set up' => [fn (Entry $entry) => dfpSiteStatus($entry->site_id, 'provisioning'), 503],
+    'the website paused' => [fn (Entry $entry) => dfpSiteStatus($entry->site_id, 'paused'), 503],
+    'the website suspended' => [fn (Entry $entry) => dfpSiteStatus($entry->site_id, 'suspended'), 503],
+    'the website closed' => [fn (Entry $entry) => dfpSiteStatus($entry->site_id, 'archived'), 410],
+    'the website under maintenance' => [fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => true, 'messages' => [], 'reopens_at' => null]]), 503],
+    'the document a draft' => [fn (Entry $entry) => $entry->update(['status' => 'draft']), 404],
+    'the document scheduled' => [fn (Entry $entry) => $entry->update(['status' => 'scheduled', 'published_at' => now()->addDay()]), 404],
+]);
+
+it('answers a HEAD as it answers a GET, with no body', function (): void {
+    dfpStorage(dfpBytes('%PDF-1.7'));
+    $entry = dfpSite();
+    $file = dfpAttach($entry);
+    $head = function (string $path): TestResponse {
+        dfpFresh();
+
+        return $this->call('HEAD', 'http://mau.platform.test'.$path);
+    };
+    // when it was signed, and so the signature, may differ by a second
+    $link = static fn (TestResponse $response): array => array_diff_key(dfpSigned($response), ['X-Amz-Date' => 1, 'X-Amz-Expires' => 1, 'X-Amz-Signature' => 1]);
+
+    $answer = $head(dfpAddress($file));
+    expect($link($answer))->toBe($link(dfpGet(dfpAddress($file))))
+        ->and($answer->getContent())->toBe('')
+        ->and((string) $answer->headers->get('Cache-Control'))->toContain('no-store');
+
+    app(Tenancy::class)->enter($entry->site_id, fn () => $entry->update(['status' => 'draft']));
+    foreach (['/quyet-dinh/qd-15', dfpAddress($file)] as $path) {
+        expect($head($path)->assertNotFound()->getContent())->toBe('');
+    }
+});
+
+it('answers at the document\'s address of today only: a redirect of the page leads to no file', function (): void {
+    dfpStorage();
+    $entry = dfpSite();
+    $file = dfpAttach($entry);
+    $enter = fn (Closure $do): mixed => app(Tenancy::class)->enter($entry->site_id, $do);
+    $gone = function (string $path) use ($file): void {
+        expect(dfpGet('/_file/'.$file->ulid.$path.'?as=download')->assertNotFound()->headers->get('Location'))->toBeNull();
+    };
+
+    // the document moved: its page sends the visitor on, its file is at the new address
+    $now = $enter(fn (): string => app(RouteSync::class)->sync($entry->fresh(), 'vi', 'qd-15-moi'));
+    dfpGet('/quyet-dinh/qd-15')->assertStatus(301)->assertRedirect($now);
+    $gone('/quyet-dinh/qd-15');
+    dfpSigned(dfpGet('/_file/'.$file->ulid.$now.'?as=download'));
+
+    // a rule on the address in use waits until the document is withdrawn, for the page and the file alike
+    $enter(fn () => Redirect::query()->create(['locale' => 'vi', 'from_path' => $now, 'to_path' => '/tin-tuc', 'status_code' => 302, 'source' => Redirect::SOURCE_MANUAL]));
+    dfpGet($now)->assertOk();
+    dfpSigned(dfpGet('/_file/'.$file->ulid.$now.'?as=download'));
+    $enter(fn () => $entry->fresh()?->update(['status' => 'draft']));
+    dfpGet($now)->assertStatus(302)->assertRedirect('/tin-tuc');
+    $gone($now);
+});
+
+it('gives a signed-in member the files a visitor gets, and none of a draft', function (): void {
+    dfpStorage();
+    $entry = dfpSite();
+    $file = dfpAttach($entry);
+    $this->artisan('rbac:sync')->assertSuccessful();
+    $member = blockLibraryUser($entry->site_id, 'dfp-editor', ['entries.view', 'entries.edit.any']);
+    $as = function (string $path) use ($member): TestResponse {
+        dfpFresh();
+
+        return $this->actingAs($member)->withCookie((string) config('session.cookie'), 'member')->get('http://mau.platform.test'.$path);
+    };
+
+    $answer = $as(dfpAddress($file, query: '?as=download'));
+    expect(dfpSigned($answer)['response-content-disposition'])->toStartWith('attachment;')
+        ->and((string) $answer->headers->get('Cache-Control'))->toContain('no-store');
+
+    app(Tenancy::class)->enter($entry->site_id, fn () => $entry->update(['status' => 'draft']));
+
+    // the page takes a member to the admin's preview, which names the files without an address
+    expect((string) $as('/quyet-dinh/qd-15')->assertStatus(302)->headers->get('Location'))->toContain('/'.$entry->ulid.'/preview');
+    expect($as(dfpAddress($file, query: '?as=download'))->assertNotFound()->headers->get('Location'))->toBeNull();
+});
 
 it('keeps each website to its own files', function (): void {
     dfpStorage();
@@ -287,6 +479,17 @@ it('draws a scanned document as a picture of known size, with no frame', functio
 
     expect((string) $page->getContent())->toMatch('/<img class="sf-legal__scan"[^>]*width="1240" height="1754" alt="[^"]+/')->not->toContain('<iframe')
         ->and(dfpFrameHosts($page))->not->toContain("'self'");
+});
+
+it('tells once what the link to the file opens: to a screen reader that it is a new tab, in Markdown one name', function (): void {
+    dfpStorage();
+    $file = dfpAttach(dfpSite());
+    $words = '<span class="sr-only"> '.__('storefront.new_tab', [], 'vi').'</span></a>';
+
+    expect((string) dfpGet('/quyet-dinh/qd-15')->assertOk()->getContent())
+        ->toMatch('~<a [^>]*href="'.preg_quote(dfpAddress($file), '~').'" target="_blank"(?:(?!</a>).)*'.preg_quote($words, '~').'~s')
+        ->and((string) dfpGet('/quyet-dinh/qd-15?format=markdown')->assertOk()->getContent())
+        ->toContain('[Xem tệp PDF (1,2 MB)](http://mau.platform.test'.dfpAddress($file).')')->not->toContain('Toàn màn hình')->not->toContain(__('storefront.new_tab', [], 'vi'));
 });
 
 it('names the files in the page\'s structured data by the website\'s own address, and lists them nowhere else', function (): void {

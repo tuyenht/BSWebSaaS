@@ -14,6 +14,22 @@ it('writes a file name that no quote, separator, line break or hidden character 
     'nothing left' => ["\u{202E}\t", 'attachment; filename=tep.pdf'],
 ]);
 
+it('ends every saved name in an extension of the file\'s own type', function (string $name, string $type, string $value): void {
+    expect(SavedFileName::header('attachment', $name, $type))->toBe($value);
+})->with([
+    'another type' => ['trang.html', 'pdf', 'attachment; filename=trang.html.pdf'],
+    'two endings, the last another type' => ['a.pdf.exe', 'pdf', 'attachment; filename=a.pdf.exe.pdf'],
+    'another type before a dot and a space' => ['a.exe. ', 'pdf', 'attachment; filename=a.exe.pdf'],
+    'none' => ['quyetdinh', 'pdf', 'attachment; filename=quyetdinh.pdf'],
+    'none, with Vietnamese letters' => ['Nội quy 2026', 'pdf', "attachment; filename=Noi-quy-2026.pdf; filename*=utf-8''N%E1%BB%99i%20quy%202026.pdf"],
+    'an ending alone' => ['.pdf', 'pdf', 'attachment; filename=tep.pdf'],
+    'no plain letter' => ['規程.pdf', 'pdf', "attachment; filename=tep.pdf; filename*=utf-8''%E8%A6%8F%E7%A8%8B.pdf"],
+    'its own in capitals' => ['A.PDF', 'pdf', 'attachment; filename=A.PDF'],
+    'another spelling of its own' => ['anh.jpeg', 'jpg', 'attachment; filename=anh.jpeg'],
+    'a type nobody names' => ['tep.pdf', 'bin', 'attachment; filename=tep.pdf.bin'],
+    'a very long name' => [str_repeat('a', 400).'.pdf', 'pdf', 'attachment; filename='.str_repeat('a', 150).'.pdf'],
+]);
+
 it('tells a file by its first bytes alone', function (string $head, ?string $kind): void {
     expect(LegalDocumentFileKind::sniff($head))->toBe($kind);
 })->with([

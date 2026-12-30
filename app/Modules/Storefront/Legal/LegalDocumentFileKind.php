@@ -6,10 +6,13 @@ namespace App\Modules\Storefront\Legal;
 
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Shared\Support\Cast;
+use Aws\Exception\AwsException;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\UnableToReadFile;
 use Psr\Http\Message\StreamInterface;
+use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
@@ -17,8 +20,12 @@ use Throwable;
  * the three kinds a document takes. The file's name and the type its row carries are not asked.
  *
  * The answer is kept by storage key and size: a key names one content (another file gets another key), so it
- * never goes stale. When storage does not answer, the kind is unknown (null) and that is remembered for a
- * few seconds only, so a fault neither lasts nor makes every visitor wait for it.
+ * never goes stale.
+ *
+ * When storage gives no answer the kind is unknown (null), and for a few seconds no file is asked for on that
+ * disk, whichever file or website it was: a silent storage costs one short wait, not one for each file. A file
+ * whose kind is already kept needs no answer and opens as before. That a file is not there is an answer too:
+ * it is remembered for that file alone, as briefly, and the others go on being asked.
  */
 final readonly class LegalDocumentFileKind
 {
@@ -29,12 +36,10 @@ final readonly class LegalDocumentFileKind
     /** Bytes that tell the kinds apart (WebP needs twelve). */
     private const int HEAD = 16;
 
-    /** Seconds one connect or read may wait: a visitor and a worker are waiting. */
-    private const int WAIT_SECONDS = 3;
+    /** Seconds the whole read may take, connecting included: a visitor and a worker are waiting. */
+    private const int WAIT_SECONDS = 1;
 
     private const string OTHER = 'other';
-
-    private const string SILENT = 'silent';
 
     public function __construct(private Repository $cache) {}
 
@@ -44,12 +49,21 @@ final readonly class LegalDocumentFileKind
         $slot = 'document-file-kind:'.hash('xxh128', MediaKey::disk()."\0".$key."\0".$size);
         $kind = $this->cache->get($slot);
         if (! is_string($kind)) {
-            $head = $this->head($key);
-            $kind = $head === null ? self::SILENT : (self::sniff($head) ?? self::OTHER);
-            $this->cache->put($slot, $kind, $head === null ? self::SILENT_SECONDS : self::KEEP_SECONDS);
+            $silent = 'document-file-silent:'.MediaKey::disk();
+            if ($this->cache->has($silent)) {
+                return null;
+            }
+            try {
+                $kind = self::sniff($this->head($key)) ?? self::OTHER;
+                $this->cache->put($slot, $kind, self::KEEP_SECONDS);
+            } catch (Throwable $e) {
+                report($e);
+                $kind = self::OTHER;
+                $this->cache->put(self::answered($e) ? $slot : $silent, $kind, self::SILENT_SECONDS);
+            }
         }
 
-        return in_array($kind, [self::OTHER, self::SILENT], true) ? null : $kind;
+        return $kind === self::OTHER ? null : $kind;
     }
 
     /** The kind $head (the first bytes of a file) opens, or null. */
@@ -64,33 +78,42 @@ final readonly class LegalDocumentFileKind
         };
     }
 
-    private function head(string $key): ?string
+    /**
+     * Whether a failed read was storage answering about this one file (it is not there, or may not be read), not
+     * storage being out of reach, failing or asking to be left alone.
+     */
+    private static function answered(Throwable $e): bool
     {
-        try {
-            $disk = Storage::disk(MediaKey::disk());
-            if ($disk instanceof AwsS3V3Adapter) {
-                $body = $disk->getClient()->getObject([
-                    'Bucket' => Cast::string($disk->getConfig()['bucket'] ?? null),
-                    'Key' => $disk->path($key),
-                    'Range' => 'bytes=0-'.(self::HEAD - 1),
-                    '@retries' => 0,
-                    '@http' => ['timeout' => self::WAIT_SECONDS, 'connect_timeout' => self::WAIT_SECONDS],
-                ])->get('Body');
-
-                return $body instanceof StreamInterface ? substr((string) $body, 0, self::HEAD) : null;
-            }
-            $stream = $disk->readStream($key);
-            if (! is_resource($stream)) {
-                return null;
-            }
-            $head = fread($stream, self::HEAD);
-            fclose($stream);
-
-            return $head === false ? null : $head;
-        } catch (Throwable $e) {
-            report($e);
-
-            return null;
+        if (! $e instanceof AwsException) {
+            return $e instanceof UnableToReadFile;
         }
+        $status = (int) $e->getStatusCode();
+
+        return $status >= 400 && $status < 500 && $status !== Response::HTTP_TOO_MANY_REQUESTS;
+    }
+
+    /** @throws Throwable the file could not be read (answered() tells why) */
+    private function head(string $key): string
+    {
+        $disk = Storage::disk(MediaKey::disk());
+        if ($disk instanceof AwsS3V3Adapter) {
+            $body = $disk->getClient()->getObject([
+                'Bucket' => Cast::string($disk->getConfig()['bucket'] ?? null),
+                'Key' => $disk->path($key),
+                'Range' => 'bytes=0-'.(self::HEAD - 1),
+                '@retries' => 0,
+                '@http' => ['timeout' => self::WAIT_SECONDS, 'connect_timeout' => self::WAIT_SECONDS],
+            ])->get('Body');
+
+            return $body instanceof StreamInterface ? substr((string) $body, 0, self::HEAD) : throw UnableToReadFile::fromLocation($key);
+        }
+        // a disk of this machine: it always answers
+        $stream = $disk->readStream($key);
+        $head = is_resource($stream) ? fread($stream, self::HEAD) : false;
+        if (is_resource($stream)) {
+            fclose($stream);
+        }
+
+        return $head === false ? throw UnableToReadFile::fromLocation($key) : $head;
     }
 }

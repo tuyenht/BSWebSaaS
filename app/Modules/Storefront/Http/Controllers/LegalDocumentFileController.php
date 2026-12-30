@@ -28,8 +28,8 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Asked anew each time: the document's page must open for a visitor now, decided by what decides the page
  * itself (RouteResolver, LegalDocumentPost::factsOf), and the file must be one of its files and not in the
- * Trash (LegalDocumentFiles::of). Anything else is handed to the storefront, which answers as it does for
- * every address with no page.
+ * Trash (LegalDocumentFiles::of). So this address stops answering when the document or the file is withdrawn:
+ * anything else is handed to the storefront, which answers as it does for every address with no page.
  *
  * A file opens in the browser only when its stored bytes are a PDF or a picture (LegalDocumentFileKind), and
  * then under that exact type; everything else, and `?as=download`, is saved as `application/octet-stream`.
