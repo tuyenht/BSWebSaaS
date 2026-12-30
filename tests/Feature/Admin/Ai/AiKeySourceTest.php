@@ -236,8 +236,9 @@ it('answers whether AI is on from one cached state that holds no key, dropped on
     DB::beginTransaction();
     AiProvider::query()->whereKey($provider->id)->update(['status' => 'paused']);
     app(StoredAiKeys::class)->changed();
-    expect($on())->toBeFalse();
-    DB::rollBack();
+    $inside = $on();
+    DB::rollBack(); // before anything is expected: a failure must not leave the row locked for the clean-up
+    expect($inside)->toBeFalse();
     app()->forgetScopedInstances();
     expect($on())->toBeTrue();
 
