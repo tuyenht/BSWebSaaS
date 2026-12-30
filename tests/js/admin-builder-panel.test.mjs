@@ -620,6 +620,11 @@ test('of several numbers of columns pressed quickly the last one counts, and a l
     await beat(5);
     await Promise.all([first, p.colsSet(0, '2'), p.colDrop(0, 0), p.itemDrop(1, 'items', 0)]);
     assert.deepEqual(calls, ['cols 4', 'cols 3', 'cols 2', 'drop items 0']);
+    // three: the last one pressed is marked, not the one in between
+    const one = p.colsSet(0, '3').then(() => assert.deepEqual(radios().map((el) => el.checked), [true, false, false]));
+    await beat(5);
+    await Promise.all([one, p.colsSet(0, '4'), p.colsSet(0, '2')]);
+    assert.deepEqual(calls.slice(4), ['cols 3', 'cols 2']);
 });
 
 test('a number of columns that did not arrive leaves the block’s own number marked', async (t) => {
@@ -639,6 +644,20 @@ test('a press still waiting is sent when the redraw before it took its button aw
     const first = press.colMove(0, 0, 'right').then(() => { drawn = false; });
     await Promise.all([first, press.colMove(0, 0, 'right'), press.colPick(0, 0, 'level', 'h2'), press.itemDrop(0, 'items', 1)]);
     assert.deepEqual([calls, words()], [['move 0 right', 'move 1 right', 'set blocks.0.props.items.1.level h2', 'drop items 0'], '3a']);
+});
+
+test('so are a number of columns and a move in any list, and the number the block has is marked', async (t) => {
+    const { p, calls, radios } = columns(t, [[1, 'a'], [1, 'b']], 3);
+    p.itemsOf();
+    let tracked = 0;
+    p.track = function () { tracked += this.$wire ? 1 : 0; };
+    p.$wire.moveItemDown = async (i, list, n) => { calls.push(`down ${n}`); };
+    const press = new Proxy(p, { get: (o, k) => (k === '$wire' ? undefined : o[k]) });
+    await press.itemMove(0, 'items', 0, 1);
+    p.$wire.setColumnCount = async () => { throw new Error('lost'); };
+    radios()[2].checked = true;
+    await press.colsSet(0, '4');
+    assert.deepEqual([calls, tracked, radios().map((el) => el.checked)], [['down 0'], 2, [false, true, false]]);
 });
 
 test('a size chosen while a part moves is written to that part', async (t) => {

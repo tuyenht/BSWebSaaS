@@ -49,6 +49,7 @@ test('a column with no part offers its place, each part counted in the column it
     assert.deepEqual(at('3', '1', '3'), ['col cols.2.add add_col:2']);
     assert.deepEqual(at('2', '1', '4'), [], 'a part past the last column stands in that one');
     assert.deepEqual(at('4', undefined), ['col cols.2.add add_col:2', 'col cols.3.add add_col:3', 'col cols.4.add add_col:4'], 'no column is the first');
+    assert.deepEqual(at(3, '1'), ['col cols.2.add add_col:2'], 'a number that is no text is not read, as on the page');
     assert.deepEqual(at(undefined), ['col cols.1.add add_col:1', 'col cols.2.add add_col:2'], 'no number is two columns');
     assert.ok(addShape({ i: 0, path: 'cols.2.add' }, 1));
 });
@@ -523,15 +524,36 @@ test('an empty column pressed on the page opens its kinds in the panel and write
     e.doc.getElementById('pb-right').innerHTML = '<section data-pb-col="0.2"><button data-pb-coladd="0.2"></button></section>';
     let narrow = false;
     globalThis.window.matchMedia = () => ({ matches: narrow });
-    Object.assign(e.b, { inspTab: 'look', item: { i: 0, list: 'items', n: 0 }, drawer: null });
+    let scrolled = 0;
+    globalThis.window.Element.prototype.scrollIntoView = function () { scrolled += this.dataset.pbCol === '0.2' ? 1 : 0; };
+    const h1fo = {};
+    Object.assign(e.b.$refs, { h1fo });
+    Object.assign(e.b, { inspTab: 'look', sub: { i: 0, prop: 'items' }, item: { i: 0, list: 'items', n: 0 }, drawer: null });
     await e.b.addPress({ i: 0, path: 'cols.1.add' });
     assert.equal(e.b.colOpen, null, 'a column with a part has no such place');
     await e.b.addPress({ i: 0, path: 'cols.2.add' });
     await until(() => e.doc.activeElement.dataset.pbColadd === '0.2', 'the focus is on the column’s button');
-    assert.deepEqual([e.b.colOpen, e.b.item, e.b.inspTab, e.b.drawer, e.sets, e.b.adding], [{ i: 0, col: 2 }, null, 'content', null, [], false]);
+    assert.deepEqual([e.b.colOpen, e.b.item, e.b.inspTab, e.b.sub, e.b.drawer, e.sets, e.b.adding, scrolled], [{ i: 0, col: 2 }, null, 'content', null, null, [], false, 1]);
     narrow = true;
     await e.b.addPress({ i: 0, path: 'cols.2.add' });
-    assert.equal(e.b.drawer, 'right');
+    assert.deepEqual([e.b.drawer, e.b._drawerFrom === h1fo], ['right', true], 'closed, the focus has a place that stays');
+    // open already: it keeps the place the focus came from
+    const from = {};
+    e.b._drawerFrom = from;
+    await e.b.addPress({ i: 0, path: 'cols.2.add' });
+    assert.equal(e.b._drawerFrom, from);
+});
+
+test('an empty column’s button is as wide as the column, which gets the button’s height; a column that was not marked empty is not marked after', (t) => {
+    const p = page(t, '<section data-pb-i="0"><section class="sf-cols"><div class="sf-cols__grid"><div class="sf-cols__col"></div></div></section></section>');
+    const box = (width, height) => ({ left: 0, top: 0, right: width, bottom: height, width, height });
+    p.doc.defaultView.Element.prototype.getBoundingClientRect = function () {
+        return this.classList.contains('pbx-add--col') ? box(200, 130) : this.classList.contains('pbx-room--col') ? box(240, 0) : box(0, 0);
+    };
+    p.set(['col', 'cols.1.add', 'Cột 1 trống']);
+    assert.deepEqual([p.own()[0].style.width, p.doc.querySelector('.pbx-room--col').style.height], ['240px', '130px']);
+    p.set();
+    assert.equal(p.doc.querySelector('.sf-cols__col').className, 'sf-cols__col');
 });
 
 test('an empty column’s button stands in it, also where the page hides such a column, and leaves it as it was', (t) => {

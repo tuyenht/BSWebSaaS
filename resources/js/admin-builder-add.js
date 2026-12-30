@@ -56,8 +56,8 @@ export function addsOf(type, props, texts, { say, max, pics }) {
         // the page has a button only where it draws an icon
         list(props.items).forEach((c, n) => out.push({ path: `items.${n}.icon`, kind: 'pic', text: say('add_icon'), name: say('add_icon_name'), ...whose(say('add_icon_name'), c?.title ?? c?.label) }));
     } else if (type === 'columns') {
-        const cols = ['3', '4'].includes(String(props.cols)) ? Number(props.cols) : 2;
-        const held = list(props.items).map((x) => Math.min(['2', '3', '4'].includes(String(x?.col)) ? Number(x.col) : 1, cols));
+        const cols = ['3', '4'].includes(props.cols) ? Number(props.cols) : 2;
+        const held = list(props.items).map((x) => Math.min(['2', '3', '4'].includes(x?.col) ? Number(x.col) : 1, cols));
         for (let n = 1; n <= cols; n++) {
             held.includes(n) || out.push({ path: `cols.${n}.add`, kind: 'col', text: say('add_col', { n }) });
         }

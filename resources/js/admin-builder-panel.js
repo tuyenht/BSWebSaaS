@@ -320,7 +320,8 @@ export function panelParts() {
             this.inspTab = 'content';
             this.colOpen = { i, col };
             if (this.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
-                this.openDrawer('right', this.$refs['frame_' + this.shown]);
+                // closed, the focus goes to the heading: the page is drawn anew in the other frame by then
+                this.openDrawer('right', this.$refs.h1fo);
             }
             await this.colFocus(`[data-pb-coladd="${i}.${col}"]`);
             // the kinds stand under the button
