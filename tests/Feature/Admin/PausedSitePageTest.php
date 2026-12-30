@@ -345,13 +345,14 @@ it('tells any other member who can open the website, a role the website itself n
 })->with(['editor', 'own role named owner']);
 
 it('stays closed to a member whose owner role is another website\'s', function (): void {
-    pzTrial();
-    pzPausedIdle();
     $member = pzMember('owner', 2, pzMember('editor'));
     $admin = DB::connection('pgsql_admin');
     $admin->table('model_has_roles')->insert(['site_id' => 1] + (array) $admin->table('model_has_roles')->where(['site_id' => 2, 'model_id' => $member->id])->first(['role_id', 'model_type', 'model_id']));
 
-    $this->actingAs($member)->get('http://a.test/admin')->assertForbidden();
+    pzSite(1, ['status' => 'paused']);
+
+    $html = (string) $this->actingAs($member)->get('http://a.test/admin')->assertForbidden()->getContent();
+    expect($html)->toContain('data-te-page="paused-member"');
     expect(pzStatus())->toBe('paused');
 });
 
