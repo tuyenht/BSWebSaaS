@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -51,6 +52,14 @@ function refreshScreen(User $user, Closure $do, int $site = 1): void
     });
 }
 
+/** The opening tag of «Làm mới ngay» (its click handler holds a ">", so a pattern over the tag would miss it). */
+function refreshButtonTag(Testable $page): string
+{
+    $before = Str::before($page->html(), 'data-adv-refresh-go');
+
+    return '<button'.Str::afterLast($before, '<button');
+}
+
 function refreshAudits(int $site = 1): int
 {
     return app(Tenancy::class)->enter($site, fn () => AuditLog::query()
@@ -77,7 +86,7 @@ it('gives a member who is not the owner a disabled button, and refuses the press
     $admin = blockLibraryUser(1, 'admin');
 
     refreshScreen($admin, function (Testable $page): void {
-        expect($page->html())->toMatch('/<button[^>]*disabled="disabled"[^>]*data-adv-refresh-go/');
+        expect(refreshButtonTag($page))->toContain('disabled="disabled"');
         $page->call('refreshWebsite')->assertForbidden();
     });
     expect(fn () => app(Tenancy::class)->enter(1, fn () => app(RefreshWebsite::class)->handle($admin)))
@@ -296,7 +305,7 @@ it('shows the section after maintenance, and the settings search describes the s
             ->assertSee('Dùng khi bạn vừa sửa nội dung mà khách chưa thấy.')
             ->assertSee('Làm mới ngay');
         // one press at a time: a click while the first is on its way does nothing
-        expect($page->html())->not->toMatch('/<button[^>]*disabled="disabled"[^>]*data-adv-refresh-go/')
+        expect(refreshButtonTag($page))->not->toContain('disabled="disabled"')
             ->toContain('if (busy) return; busy = true; $wire.refreshWebsite()');
     });
 
