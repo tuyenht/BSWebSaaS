@@ -24,7 +24,7 @@ use Throwable;
  * P0's provider and model still come from `.env` (config/bs-ai.php): no catalog channel or key row
  * stands behind the call yet, so its attempts are recorded on channel ENV_CHANNEL with no key, with
  * the tokens of every provider call (the prompt cache's read and written ones apart) and their cost at
- * the model's list prices (config bs-ai.prices, Shared\Ai\AiGateway::costMicroUsd). The console's channels replace it when routing moves to the
+ * the model's list prices (StoredModelPrices, through Shared\Ai\AiGateway::costMicroUsd). The console's channels replace it when routing moves to the
  * tables.
  *
  * A charge is settled against the larger of the allowance the hold was taken with and the allowance

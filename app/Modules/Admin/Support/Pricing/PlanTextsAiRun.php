@@ -173,7 +173,7 @@ final readonly class PlanTextsAiRun
             keyId: null,
             status: $ok ? 'ok' : 'failed',
             period: $this->ai->period(),
-            costMicroUsd: AiGateway::costMicroUsd(AiTask::Translate, $use->inputTokens(), $use->outputTokens(), $use->cacheReadTokens(), $use->cacheWriteTokens()),
+            costMicroUsd: AiGateway::costMicroUsd(AiTask::Translate, $use->inputTokens(), $use->outputTokens(), $use->cacheReadTokens(), $use->cacheWriteTokens(), $slot->startedAt()),
             errorCode: $ok ? null : 'no_answer',
             inputTokens: $use->inputTokens(),
             outputTokens: $use->outputTokens(),

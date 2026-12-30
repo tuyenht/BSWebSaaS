@@ -64,7 +64,8 @@ final readonly class AiProviderCall
         return $response instanceof StructuredAgentResponse ? $response : throw new UnexpectedValueException('The AI provider gave no structured answer.');
     }
 
-    private static function providerOf(string $task): string
+    /** The provider the job $task calls: a name of `ai.providers`. */
+    public static function providerOf(string $task): string
     {
         return Cast::string(config("bs-ai.{$task}.provider"), 'anthropic');
     }
