@@ -283,7 +283,7 @@ final class Dashboard extends Component
             'room' => $room,
             // told whom to ask: who may not take a plan; who runs the website, only while the platform invites to one
             'roomAsk' => $room !== null && ! $this->mayTake() && (! $user->can('settings.manage') || $this->invites()),
-            'roomOffer' => $room !== null && $this->mayTake() && $this->invites(),
+            'roomOffer' => $room !== null && $this->mayTake() && $this->invites() && UpgradeInvitation::way()['href'] !== '',
             // the locked cards' button: only for a member who may take a higher plan
             'planOffer' => ($stats['upsell'] || ($storage['upsell'] ?? false)) && $this->mayTake(),
             'todo' => $todo,

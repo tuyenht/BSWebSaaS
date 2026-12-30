@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Gate;
@@ -36,6 +37,27 @@ final readonly class UpgradeInvitation
     public static function mayTake(): bool
     {
         return Gate::allows('view', CustomerBilling::class);
+    }
+
+    /**
+     * Where a lock leads a member it asks to take a higher plan, and the words and the icon its button takes with it:
+     * the plans on «Gói & mức dùng» for who may open that screen (`settings.manage`, as its route asks); anyone else
+     * writes to the support mailbox, and the button says so («Liên hệ hỗ trợ»). A plan is asked for by writing to or
+     * calling the support desk, so with no way to reach it nothing leads there: an empty address, no button.
+     *
+     * @return array{href: string, label: string, icon: string|null, plans: bool} icon: null = the lock's own
+     */
+    public static function way(): array
+    {
+        $support = SupportChannels::all();
+        if (Gate::allows('settings.manage')) {
+            return [
+                'href' => $support['mailto'] === '' && $support['tel'] === '' ? '' : route('admin.settings.plan-usage').'#pu-plans',
+                'label' => Cast::string(__('admin.plan_lock.cta')), 'icon' => null, 'plans' => true,
+            ];
+        }
+
+        return ['href' => $support['mailto'], 'label' => Cast::string(__('admin.pu.contact')), 'icon' => 'ri-customer-service-2', 'plans' => false];
     }
 
     /** Whether a lock asks this member to take a higher plan: the platform invites to one, and the member may take it. */

@@ -22,7 +22,6 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
-use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 
@@ -214,11 +213,11 @@ trait PutsAiDraftIntoForm
      * What the view draws, or null for nothing: button: whether there is one (AI buttons outside the plan are
      * hidden while the website shows no invitation to upgrade and there is no text to read); reads: whether it opens the
      * box on those texts though the post takes none; edits: whether AI edits a text that is there (UpgradesTextWithAi); ai: whether the plan has the writer; why: the sentence it is off with; plan: the line
-     * about a plan without the writer on an empty post, with the way to the plans for who may buy; category: the
+     * about a plan without the writer on an empty post, with where a plan lock leads who may buy (UpgradeInvitation::way()); category: the
      * one the form files the post under anew; marks and filled: what the fields hold; undo: the fields whose AI
      * text still stands; seo: the suggestion for Google as the panel shows it (writerSeo), null before the panel is there; page: aiPageFacts(), as late. $shut: the bar offers no save. No query while nothing the offer turns on has changed.
      *
-     * @return array{button: bool, reads: bool, ai: bool, edits: bool, why: string|null, plan: array{url: string|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>, seo: array{why: string|null, pair: array{title: string, description: string}|null, at: string|null, saw: string}|null, page: array<string, mixed>}|null
+     * @return array{button: bool, reads: bool, ai: bool, edits: bool, why: string|null, plan: array{way: array{href: string, label: string, icon: string|null, plans: bool}|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>, seo: array{why: string|null, pair: array{title: string, description: string}|null, at: string|null, saw: string}|null, page: array<string, mixed>}|null
      */
     private function writerCard(bool $shut): ?array
     {
@@ -252,7 +251,7 @@ trait PutsAiDraftIntoForm
             'why' => $this->writerWhy($writer),
             'edits' => $edits,
             'plan' => $this->type === 'post' && $writer['lure'] && $marks['body'] === ''
-                ? ['url' => AiWordsShort::mayBuy() && Gate::allows('settings.manage') ? route('admin.settings.plan-usage').'#pu-plans' : null] : null,
+                ? ['way' => AiWordsShort::mayBuy() ? UpgradeInvitation::way() : null] : null,
             'on' => $writer['on'],
             'filled' => array_keys(array_filter($marks, static fn (string $mark): bool => $mark !== '')),
             'marks' => $marks,

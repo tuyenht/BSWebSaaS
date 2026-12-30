@@ -50,7 +50,7 @@
                     </x-bs-admin::button>
                 @elseif ($screen === 'plan' && $offer !== null)
                     @if ($offer['href'] !== null)
-                        <x-bs-admin::plan-lock :href="$offer['href']" :offer="true" icon="ri-vip-crown-2" tone="primary" size="md" />
+                        <x-bs-admin::plan-lock :offer="true" icon="ri-vip-crown-2" tone="primary" size="md" />
                     @endif
                 @elseif ($screen === 'plan' && $supportMail !== '')
                     <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">

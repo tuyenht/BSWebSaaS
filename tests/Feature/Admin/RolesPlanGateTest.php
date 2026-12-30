@@ -101,7 +101,7 @@ it('shows the locked card, naming the screen, in the words of the platform’s u
         ->and($card->getAttribute('data-upsell'))->toBe($invite ? '1' : '0')
         ->and(trim((string) $card->querySelector('h2')?->textContent))->toBe($title)
         ->and(trim((string) $card->querySelector('p')?->textContent))->toBe($text)
-        ->and($card->querySelector('a')?->getAttribute('href'))->toBe($invite ? 'mailto:hotro@example.test' : null);
+        ->and($card->querySelector('a')?->getAttribute('href'))->toBe($invite ? 'http://a.test/admin/settings/plan-usage#pu-plans' : null);
 })->with([
     'invitation on' => [true, 'Gói hiện tại chưa có Nhóm quyền', 'Các nhóm đang gán cho thành viên vẫn có hiệu lực; chỉ việc quản lý nhóm bị khóa.'],
     'invitation off' => [false, 'Nhóm quyền', 'Chưa bật cho website này — liên hệ hỗ trợ. Các nhóm đang gán cho thành viên vẫn có hiệu lực; chỉ việc quản lý nhóm bị khóa.'],

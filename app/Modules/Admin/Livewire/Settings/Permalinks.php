@@ -15,7 +15,6 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\Slugger;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -230,7 +229,6 @@ final class Permalinks extends Component
             'failed' => $failed,
             'locked' => $locked,
             'upsell' => $upsell,
-            'supportMail' => app(PlatformBrand::class)->supportEmail(),
             'pending' => $pending,
             'live' => $entitlement->siteIsActive(),
             'cards' => $cards,
