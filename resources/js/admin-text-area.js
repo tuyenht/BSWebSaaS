@@ -43,10 +43,12 @@ export function textArea(load = () => import('./admin-rich-editor.js')) {
                 group?.closest('[data-pb-groups]')?.dispatchEvent(new CustomEvent('pb-grp', { detail: group.dataset.pbGrp }));
                 root.closest('[data-pb-insp]')?.dispatchEvent(new CustomEvent('pb-at', { detail: { tab: 'content', item: null } }));
                 await new Promise((drawn) => requestAnimationFrame(drawn));
-                // (once the writing engine is here: unless the focus went elsewhere meanwhile)
+                // (once the writing engine is here: unless the focus went elsewhere meanwhile. From one page of the
+                // preview to the next one is no move: leftFor in admin-builder.js)
                 const at = document.activeElement;
                 const to = await start();
-                if (document.activeElement !== at && document.activeElement !== document.body) {
+                const now = document.activeElement;
+                if (now !== at && now !== document.body && ![at, now].every((el) => el?.matches('body, .pb-fr'))) {
                     return;
                 }
                 // (admin-builder-panel.js: from a press on the page in the frame)

@@ -2,6 +2,7 @@
 // (simplify in admin-rich-editor-text.js). The engine itself needs a browser, so a stand-in is loaded.
 // `node --test tests/js/admin-text-area.test.mjs`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
@@ -187,4 +188,20 @@ test('the caret does not go into an area whose engine came after the member went
     await settle();
     await settle();
     assert.deepEqual(s.log, ['start']);
+});
+
+test('the caret goes into the area when the preview changed its page while the engine came: no move of the member', async () => {
+    for (const [from, to, log] of [['a', 'b', ['start', 'focus']], ['b', 'a', ['start', 'focus']], [null, 'a', ['start', 'focus']], ['a', 'x', ['start']], ['x', 'a', ['start']]]) {
+        const s = scene();
+        doc.body.insertAdjacentHTML('beforeend', '<iframe id="a" class="pb-fr"></iframe><iframe id="b" class="pb-fr"></iframe><input id="x">');
+        doc.getElementById(from)?.focus();
+        s.root.dispatchEvent(new window.CustomEvent('bs-text-focus'));
+        await null;
+        doc.getElementById(to).focus();
+        await settle();
+        await settle();
+        assert.deepEqual(s.log, log, `${from} > ${to}`);
+    }
+    const frame = readFileSync(new URL('../../app/Modules/Admin/resources/views/livewire/entries/partials/builder/frame.blade.php', import.meta.url), 'utf8');
+    assert.equal(frame.match(/<iframe [^\n]* class="pb-fr"/g).length, 2, 'the preview’s two frames');
 });

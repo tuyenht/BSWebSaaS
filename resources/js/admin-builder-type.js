@@ -247,6 +247,16 @@ export function typeParts({ mark }) {
             return b && typeof b === 'object' ? { type: b.type, props: b.props ?? {}, texts: cfgTexts(this.typeCfg, b.type), figures: this.figCfg?.[b.type] ?? {} } : null;
         },
 
+        // whether words pressed on the page still stand in the item's field at `path` of block i, as typeAsk asks it.
+        // (A field of the block itself is that field, whatever it says; words of no field are looked for by the page)
+        typeStands(i, path, text) {
+            const { props, figures } = this.typeProps(i);
+            const [box, key] = holder(props, path);
+            const kind = kindOf(figures, props, path);
+
+            return !path.includes('.') || (kind ? shows(kind, props, path, text) : clean(box?.[key]) === text);
+        },
+
         typePanel() {
             return globalThis.document?.getElementById('pb-right') ?? null;
         },

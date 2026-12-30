@@ -36,6 +36,9 @@ const SLOW = 300;
 const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype', 'add', 'pressed', 'down'];
 // a press lasts no longer: the next page waits that long after the pointer went down on the one shown
 const PRESS = 700;
+// How long a page that took the place of another one is «just shown» (ms). It may be shorter, or have something else
+// where the pointer is: a press that soon was aimed at what stood there before, and nobody has seen the new one yet
+export const SETTLE = 300;
 const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
@@ -170,7 +173,8 @@ export function idsOf(blocks) {
 /**
  * Where what stood at `path` of a block's values `was` is in the values `now`: `items.2.title`, `slides.2`. An item
  * of a list has no id, so in a list that changed it is the one that says everything it said, if a single one did and
- * a single one does. null: not certain. A field of the block itself is the same field, whatever it says.
+ * a single one does; or the one in its place, if it alone changed. null: not certain. A field of the block itself is
+ * the same field, whatever it says.
  */
 export function pathNow(was, now, path) {
     const [list, n, ...rest] = path.split('.');
@@ -181,10 +185,13 @@ export function pathNow(was, now, path) {
     if (!Array.isArray(had) || !Array.isArray(has) || had[n] === undefined) {
         return null;
     }
-    const me = JSON.stringify(had[n]);
-    const same = (items) => items.flatMap((x, k) => (JSON.stringify(x) === me ? [k] : []));
+    const [old, all] = [had, has].map((items) => items.map((x) => JSON.stringify(x)));
+    const same = (items) => items.flatMap((x, k) => (x === old[n] ? [k] : []));
+    if (old.length === all.length && old.every((x, k) => k === Number(n) || x === all[k])) {
+        return path;
+    }
 
-    return same(had).length === 1 && same(has).length === 1 ? [list, same(has)[0], ...rest].join('.') : null;
+    return same(old).length === 1 && same(all).length === 1 ? [list, same(all)[0], ...rest].join('.') : null;
 }
 
 // the values of block i as the page of this frame was drawn with (printNow: its blocks are the last line)
@@ -730,6 +737,10 @@ export function builder(cfg) {
         // show the blocks at other places, so what is clicked on it is not acted on until it is current
         rev: 0,
         shown: null,
+        // when that page took the place of another one (performance.now()), and whether the pointer went down on the
+        // toolbar just after (barHear)
+        shownAt: null,
+        barSoon: false,
         loading: null,
         lastPrint: null,
         scroll: null,
@@ -785,6 +796,8 @@ export function builder(cfg) {
             this._open = (e) => this.start(e.detail && e.detail.opener, true, e.detail || {});
             this._placed = (e) => this.placed(e);
             window.addEventListener('message', this._msg);
+            // (asked by the page itself as the pointer goes down on it: sf-builder-bridge.js)
+            window.pbJustShown = (e) => this.justShown(e);
             this._item = (e) => this.panelItem(e);
             window.addEventListener('focusin', this._item);
             this._looks = (e) => this.lookHear(e);
@@ -1374,8 +1387,8 @@ export function builder(cfg) {
         // as the page was pressed ends first, with a choice of its own).
         // A page still on screen as it was pressed, which shows the blocks as they are, is answered as pressed. Any
         // other time (its next version waits for its turn, or came meanwhile) the press counts for the very block it
-        // was made on, by its id, wherever that is now; a slide or words of an item, by all that item said (pathNow).
-        // Not certain, or gone: nothing happens.
+        // was made on, by its id, wherever that is now; a slide or words of an item, by all that item said (pathNow),
+        // and the words only where they still stand. Not certain, or gone: nothing happens.
         // Words are typed in on a page that shows the blocks as they are: the next one makes the press again (`again`)
         pressLater() {
             const was = this.later;
@@ -1409,7 +1422,7 @@ export function builder(cfg) {
                 return;
             }
             const path = words || d.type === 'slide' ? pathNow(drawnWith(was.frame, d.i), blocks[i].props, words ? d.path : `slides.${d.n}`) : '';
-            if (path === null) {
+            if (path === null || (words && !this.typeStands(i, path, d.text))) {
                 return;
             }
             if (words) {
@@ -1597,6 +1610,7 @@ export function builder(cfg) {
                 const was = this.shown ? this.$refs['frame_' + this.shown] : null;
                 const inPage = !!was && document.activeElement === was;
                 this.shown = this.loading;
+                this.shownAt = was && performance.now();
                 this.loading = null;
                 // a page drawn anew shows the blocks as they are; a press still on its way is not among them
                 if (!this.looking?.held || this.pending === 0) {
@@ -2086,6 +2100,22 @@ export function builder(cfg) {
         barShown() {
             return this.sel !== null && !this.typing && this.view === 'frame' && typeof this.names[this.sel] === 'string'
                 && (!this.barIn() || this.box !== null || this.barFocus);
+        },
+
+        // Whether the pointer went down (`e`) while the page on screen was just shown in the place of another one. The
+        // time the browser took to say so is taken off, on the clock of the window it is from
+        justShown(e) {
+            return this.shownAt !== null && performance.now() - this.shownAt - (e.view?.performance.now() - e.timeStamp || 0) < SETTLE;
+        },
+
+        // a pointer's press on the toolbar, heard before its buttons: the toolbar follows its block, so just after the
+        // page changed another button, or it at all, may have come under the pointer
+        barHear(e) {
+            if (e.type === 'pointerdown') {
+                this.barSoon = this.justShown(e);
+            } else if (this.barSoon && e.detail > 0) {
+                e.stopPropagation();
+            }
         },
 
         barIn() {

@@ -317,6 +317,25 @@ const until = async (ok, what) => {
 const landed = (e) => until(() => !e.b.adding && e.b.loading !== null, 'the page with the words is on its way');
 const ASKED = { type: 'text', i: 0, ask: 1, text: 'Nút phụ', path: 'cta2_label', of: 1, card: false, y: 10 };
 
+test('a picture asked for on the page opens though the next page took its place meanwhile, not once the member went elsewhere', async (t) => {
+    for (const [meanwhile, want] of [[() => {}, ['image_url']], [(e) => e.ready(), ['image_url']], [(e) => e.el('other').focus(), []]]) {
+        const e = live(t, { heading: 'H', image_url: '' });
+        await wait(20); // (nothing asked for as it opens is still on its way)
+        const opened = [];
+        e.b.addPic = (i, path) => opened.push(path);
+        e.el('fa').focus();
+        Object.assign(e.b.frames.b, { win: document.defaultView, nonce: 'm', rev: 0, print: e.b.printNow(), ids: ['abc123'], at: null });
+        e.b.loading = 'b';
+        const flush = e.b.flush;
+        e.b.flush = async function () {
+            await flush.call(this);
+            await meanwhile(e);
+        };
+        await e.b.addPress({ i: 0, path: 'image_url' });
+        assert.deepEqual(opened, want);
+    }
+});
+
 test('from a press to typing: the page drawn with the words is told once, and they open', async (t) => {
     const e = live(t);
     e.press();

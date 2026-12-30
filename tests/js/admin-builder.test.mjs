@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, focusShown, fold, followSort, formsKeeper, freshFrame, history, idsOf, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, focusShown, fold, followSort, formsKeeper, freshFrame, history, idsOf, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, SETTLE, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 
 const ORIGIN = 'https://admin.example.test';
@@ -1432,6 +1432,35 @@ test('words pressed on a page out of date: the next page makes the press on the 
     assert.deepEqual(go([A], [A], 'heading', 'H'), ['heading'], 'a field of the block itself is that field, whatever it says by now');
 });
 
+test('an item changed in the panel is still the item pressed on a page out of date; its words count only where they still stand', (t) => {
+    const go = (was, now, path, text) => {
+        const { b, told, from, ask, land } = pressed(t, [{ id: 'aaaaaa', props: { items: was } }]);
+        b.sel = 0;
+        b.typeTell = () => {};
+        b.figCfg = { cta: { 'items.*.price': 'price' } };
+        land([{ id: 'aaaaaa', props: { items: now } }]);
+        from({ type: 'text', i: 0, ask: 1, text, path, of: 1, card: false, y: 0 });
+        ask()();
+
+        return told.filter((m) => m.type === 'again').map((m) => m.path);
+    };
+    const item = (title, text = title.toLowerCase(), more = {}) => ({ title, text, ...more });
+    const [A, B, C] = ['A', 'B', 'C'].map((x) => item(x));
+    const B2 = item('B2', 'b');
+    assert.deepEqual(go([A, B, C], [A, B2, C], 'items.1.text', 'b'), ['items.1.text'], 'its title was changed, its text pressed');
+    assert.deepEqual(go([A], [item('A2', 'a')], 'items.0.text', 'a'), ['items.0.text'], 'the only one of its list');
+    assert.deepEqual(go([A, B, C], [A, B2, C], 'items.1.title', 'B'), [], 'the words pressed are not there any more');
+    assert.deepEqual(go([A, B, C], [A, C, B2], 'items.1.text', 'b'), [], 'another one changed its place too');
+    assert.deepEqual(go([A, B, C], [B2, C], 'items.1.text', 'b'), [], 'one of the list is gone as well');
+    // typed over each other on the page, which was drawn before that; then the list got one more
+    assert.deepEqual(go([item('P'), item('Q')], [{ ...item('P'), title: 'Q' }, item('P', 'q'), A], 'items.0.title', 'Q'), []);
+    assert.deepEqual(go([item('P', ''), item('Q', '')], [item('Q', ''), item('P', ''), A], 'items.0.title', 'Q'), [], 'found again by what it said, but it is not what was pressed');
+    // a price as the page writes it
+    const cost = (title, price) => item(title, '', { price });
+    assert.deepEqual(go([cost('A', 1200000), B], [cost('A2', 1200000), B], 'items.0.price', '1.200.000₫'), ['items.0.price']);
+    assert.deepEqual(go([cost('A', 1200000), B], [cost('A', 1300000), B], 'items.0.price', '1.200.000₫'), []);
+});
+
 test('a slide shown on a page out of date is marked as the slide it is now, not as the one in its old place', (t) => {
     const slides = (...names) => [{ id: 'aaaaaa', props: { slides: names.map((heading) => ({ heading })) } }];
     const { b, from, land } = pressed(t, slides('A', 'B', 'C'));
@@ -1442,6 +1471,84 @@ test('a slide shown on a page out of date is marked as the slide it is now, not 
     assert.deepEqual(b.slideAt, { aaaaaa: 0 });
     from({ type: 'slide', i: 0, n: 0 });
     assert.deepEqual(b.slideAt, { aaaaaa: 0 }, 'the one that is gone marks nothing');
+});
+
+test('a slide changed in the panel is still the slide shown on a page out of date', (t) => {
+    const slides = (...names) => [{ id: 'aaaaaa', props: { slides: names.map((heading) => ({ heading })) } }];
+    for (const [now, want] of [[['A', 'B2', 'C'], { aaaaaa: 1 }], [['A', 'C', 'B2'], {}], [['A', 'B2'], {}]]) {
+        const { b, from, land } = pressed(t, slides('A', 'B', 'C'));
+        b.ids = ['aaaaaa'];
+        b.sel = 0;
+        land(slides(...now));
+        from({ type: 'slide', i: 0, n: 1 });
+        assert.deepEqual(b.slideAt, want, now.join());
+    }
+});
+
+test('a page that took the place of another one is just shown for a moment, the first one never', (t) => {
+    const { b, ask } = pressed(t);
+    const e = { type: 'pointerdown' };
+    b.shown = null;
+    b.loading = 'a';
+    b.message({ origin: ORIGIN, source: b.frames.a.win, data: { type: 'ready', n: 3, height: 900, nonce: b.frames.a.nonce } });
+    assert.equal(b.shown, 'a');
+    assert.equal(b.justShown(e), false, 'nothing was on screen before it');
+    ask()();
+    assert.equal(b.justShown(e), true);
+    b.shownAt -= SETTLE - 100;
+    assert.equal(b.justShown(e), true);
+    b.shownAt -= 100;
+    assert.equal(b.justShown(e), false);
+    // the pointer went down while the browser was busy: that moment counts, on the clock of the page it is from
+    assert.equal(b.justShown({ ...e, timeStamp: 70, view: { performance: { now: () => 90 } } }), true);
+});
+
+test('a pointer’s press on the toolbar does nothing just after the page under it changed; the keyboard’s always counts', (t) => {
+    const { b, ask } = pressed(t);
+    // the toolbar hears the press before its buttons do
+    const press = (detail = 1, swap = () => {}) => {
+        let went = true;
+        b.barHear({ type: 'pointerdown' });
+        swap();
+        b.barHear({ type: 'click', detail, preventDefault() {}, stopPropagation: () => (went = false) });
+
+        return went;
+    };
+    assert.equal(press(), true, 'no page changed');
+    assert.equal(press(1, ask()), true, 'begun on the toolbar of the page before');
+    assert.equal(press(), false);
+    b.barHear({ type: 'click', detail: 0, stopPropagation: () => assert.fail('the keyboard') });
+    b.shownAt -= SETTLE;
+    assert.equal(press(), true);
+
+    const frame = readFileSync(new URL('../../app/Modules/Admin/resources/views/livewire/entries/partials/builder/frame.blade.php', import.meta.url), 'utf8');
+    const bar = /<div class="pb-btb"[^\n]*data-pb-bar>/.exec(frame)[0];
+    assert.match(bar, / x-on:pointerdown\.capture="barHear\(\$event\)" x-on:click\.capture="barHear\(\$event\)" /);
+});
+
+test('just after a page took the place of another one a pointer’s press on it chooses a block and nothing else', async (t) => {
+    const { w, sent, tell, layer } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    tell({ type: 'select', i: 0 });
+    let soon = true;
+    w.parent.pbJustShown = (e) => e.type === 'pointerdown' && soon;
+    const add = layer().appendChild(w.document.createElement('button'));
+    add.className = 'pbx-add';
+    add.addEventListener('click', () => sent.push({ m: { type: 'add' } }));
+    const press = (el, { detail = 1, down = detail > 0 } = {}) => {
+        sent.length = 0;
+        down && el.dispatchEvent(new w.MouseEvent('pointerdown', { bubbles: true }));
+        el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail }));
+
+        return sent.map((s) => s.m).filter((m) => m.type !== 'down').map((m) => [m.type, m.i ?? m.at ?? null]);
+    };
+    const [ins, pick, own] = ['.pbx-ins[data-i="1"]', '.pbx-pick[data-i="1"]', '.pbx-pick[data-i="0"]'].map((s) => layer().querySelector(s));
+    assert.deepEqual([press(ins), press(add)], [[], []]);
+    assert.deepEqual(press(own), [], 'chosen already: neither let go nor opened');
+    assert.deepEqual(press(pick), [['select', 1]]);
+    assert.deepEqual([press(ins, { detail: 0 }), press(add, { detail: 0 }), press(own, { detail: 0 })], [[['insert', 1]], [['add', null]], [['select', 0]]], 'the keyboard’s count');
+    soon = false;
+    assert.deepEqual([press(ins), press(add)], [[['insert', 1]], [['add', null]]], 'a moment later');
 });
 
 test('the next page opens at the block the page was scrolled to, wherever that block is by then', (t) => {

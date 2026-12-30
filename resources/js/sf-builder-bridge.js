@@ -759,14 +759,21 @@ if (nonce && window.parent !== window && error) {
 
     // a pointer's click on block i says what was under it as well; on words or a card of the block already
     // chosen it asks to type there (`text`) instead of choosing it again
+    // Just after this page took the place of another one (`soon`) a press may be aimed at what stood there before: it
+    // only chooses a block, never opens anything. One carried over from the page before (`own`) knew its aim
     let presses = 0;
-    const press = (i, x, y, el = at(i, x, y)) => {
+    let soon = false;
+    const press = (i, x, y, el = at(i, x, y), own = false) => {
         const n = ++presses;
+        const held = soon && !own;
+        if (held && i === chosen) {
+            return;
+        }
         if (i === chosen && el && !type && !typeGone) {
             // the part that types is still on its way: the last press goes on once it is here
             typeLoad().then(() => {
                 if (n === presses && i === chosen) {
-                    press(i, x, y, el);
+                    press(i, x, y, el, own);
                 }
             });
 
@@ -780,7 +787,7 @@ if (nonce && window.parent !== window && error) {
             return;
         }
         // the block's formatted text (themes' about, richtext and richtext_html views): written in the panel's area
-        const area = !!el?.closest?.('.about__text, .about__signature, .richtext > :not(h2), .sf-prose:not(.sf-prose--article)');
+        const area = !held && !!el?.closest?.('.about__text, .about__signature, .richtext > :not(h2), .sf-prose:not(.sf-prose--article)');
         const say = i === chosen && el ? type?.about(i, el, x, y) : null;
         send({ ...(say?.text || say?.card ? { type: 'text', i, ...say } : { type: 'select', i, kb: false }), ...(hint && { hint }), ...(area && { area }) });
     };
@@ -900,8 +907,9 @@ if (nonce && window.parent !== window && error) {
     // It is on screen a moment before the editor's `init` builds its buttons: a press begun by then is made on the
     // button that has come under it, once the page is where the editor told it to go (`scroll`, right after)
     let early = false;
-    window.addEventListener('pointerdown', () => {
+    window.addEventListener('pointerdown', (e) => {
         early = !named;
+        soon = !!window.parent.pbJustShown?.(e);
         presses++;
         send({ type: 'down' }); // the editor puts no other page under a press that has begun
     }, true);
@@ -914,6 +922,8 @@ if (nonce && window.parent !== window && error) {
                 early = false;
                 setTimeout(() => document.elementFromPoint(e.clientX, e.clientY)?.closest('.pbx button')?.dispatchEvent(new MouseEvent('click', e)), 50);
             }
+        } else if (soon && e.detail > 0 && !e.target.closest('.pbx-pick')) {
+            e.stopPropagation(); // what adds, inserts or shows a slide: not that soon (press)
         }
     }, true);
     document.addEventListener('submit', (e) => e.preventDefault(), true);

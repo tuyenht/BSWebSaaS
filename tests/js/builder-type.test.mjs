@@ -1169,6 +1169,27 @@ test('the page makes a press again on the words of the field it was made on, or 
     assert.equal(await again({ path: 5, text: 'Gọi ngay' }), undefined);
 });
 
+test('words pressed by the pointer just after the page changed open nothing; the ones pressed on the page before do', async (t) => {
+    const p = await page(t, HTML.replace('>Khác<', '><p class="about__text" data-r="0,410,500,50">Lời</p><').replace('data-pb-i="1"', 'data-pb-i="1" class="about"'));
+    let soon = true;
+    p.w.parent.pbJustShown = () => soon;
+    const press = (x, y, i) => {
+        p.w.dispatchEvent(new p.w.Event('pointerdown'));
+
+        return p.click(x, y, i);
+    };
+    assert.equal(press(10, 10), undefined, 'words of the chosen block');
+    // the press carried over is made by the page itself, after one of the pointer that did nothing
+    p.tell({ type: 'again', i: 0, path: 'heading', text: 'Xin chào' });
+    await wait(5);
+    assert.equal(p.last('text')?.text, 'Xin chào');
+    const other = press(10, 420, 1);
+    assert.deepEqual([other.type, other.i, other.area], ['select', 1, undefined], 'its block is chosen, its text not opened for writing');
+    soon = false;
+    assert.equal(press(10, 420, 1).area, true);
+    assert.equal(press(10, 10).text, 'Xin chào');
+});
+
 test('words a failed send left behind are no longer held as unsent once another send took them', async (t) => {
     const e = editor(t);
     const commit = e.b.$wire.$commit;

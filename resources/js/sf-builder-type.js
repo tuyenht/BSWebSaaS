@@ -67,7 +67,8 @@ function read(el) {
 
 /**
  * `layer` is the bridge's layer of buttons, `send` its way up, `press(i, x, y)` what a click at that
- * point of block i does (a click that ended the typing goes on to do what it was meant for), `field` the
+ * point of block i does (a click that ended the typing goes on to do what it was meant for), or one carried over
+ * from the page before (`press(i, x, y, el, true)`), `field` the
  * name of the field a text node was drawn from ('' for words the page says by itself).
  */
 export function typing({ layer, send, press, at, field }) {
@@ -465,7 +466,7 @@ export function typing({ layer, send, press, at, field }) {
         const el = wordsOf(i).find((n) => (path === '' ? clean(n.data) === text : field(n) === path || figure(n.parentElement)?.dataset.pbF === path))?.parentElement;
         const r = el?.getBoundingClientRect();
         if (r && !on) {
-            press(i, r.left + r.width / 2, r.top + r.height / 2, el);
+            press(i, r.left + r.width / 2, r.top + r.height / 2, el, true);
         }
     };
 
