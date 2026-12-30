@@ -118,7 +118,8 @@ final class StorefrontServiceProvider extends ServiceProvider
             }
         });
 
-        // Changes made outside a tenant context that still change public pages (domains, plans).
+        // Changes outside the website's own content that still change its public pages (domains, plans,
+        // status), and the owner's press of «Làm mới website ngay».
         Event::listen(PublicSiteChanged::class, [PurgeOnPublicChange::class, 'site']);
         Event::listen(PlanGrantsChanged::class, [PurgeOnPublicChange::class, 'plan']);
         Event::listen(DomainNeedsAttention::class, [PurgeOnPublicChange::class, 'domain']);
