@@ -17,7 +17,7 @@
     $planToast = fn (string $names, string $none): string => __(($planWay['href'] ?? '') !== '' ? $names : $none, ['button' => $planWay['label'] ?? '']);
     // the lock's mark in that message: drawn here, since an icon tag written inside the button's own attribute is
     // compiled as part of the tag and breaks the button
-    $lockMark = ($aiBar['locked'] ?? false) ? \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="'.($lockUnder ? 'ri-lock' : 'ri-lock-2').'" class="size-4" />') : '';
+    $lockMark = ($aiBar['locked'] ?? false) ? \Illuminate\Support\Facades\Blade::render($lockUnder ? '<x-bs-admin::icon name="ri-lock" class="size-4" />' : '<x-bs-admin::icon name="ri-lock-2" class="size-4" />') : '';
     // why «Dịch sang N ngôn ngữ» is off (Concerns\TranslatesWithAi), or null while it may run
     $aiWhy = $aiBar['why'] ?? null;
     // the button that runs (not drawn for a member who may not edit, nor while the plan locks it)
