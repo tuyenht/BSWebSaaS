@@ -277,7 +277,10 @@ final class AdvancedSettings extends Component
 
         $minutes = $refresh->handle($user);
         if ($minutes === null) {
-            $this->notify(__('admin.adv.rf.sent'));
+            // read again: maintenance may have been switched since this page was opened
+            $closed = SiteMaintenance::shape(self::rows()->where('group_name', SiteMaintenance::GROUP)
+                ->where('key', SiteMaintenance::KEY)->first(['value'])?->value)['on'];
+            $this->notify(__($closed ? 'admin.adv.rf.sent_closed' : 'admin.adv.rf.sent'));
         } else {
             $this->notify(__('admin.adv.rf.wait', ['n' => $minutes]), 'info');
         }

@@ -4,14 +4,18 @@ use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Support\Settings\RefreshWebsite;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Storefront\EdgeCache\NullEdgeCache;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -26,6 +30,7 @@ use Livewire\Livewire;
  */
 
 beforeEach(function (): void {
+    $this->freezeSecond();
     truncateRbac();
     seedTenancy();
     $this->artisan('rbac:sync')->assertSuccessful();
@@ -89,6 +94,13 @@ it('refuses a member without the settings permission', function (): void {
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($member)->test(AdvancedSettings::class)->assertForbidden());
 
+    // a page opened while the permission was still there: the press itself is refused
+    $owner = blockLibraryUser(1, 'owner');
+    refreshScreen($owner, function (Testable $page) use ($member): void {
+        auth()->login($member);
+        $page->call('refreshWebsite')->assertForbidden();
+    });
+
     Event::assertNotDispatched(PublicSiteChanged::class);
 });
 
@@ -113,6 +125,97 @@ it('sends nothing within five minutes of a press, and says in how many minutes i
     refreshScreen($owner, fn (Testable $page) => $page->call('refreshWebsite')->assertSet('toastTone', 'success'));
     Event::assertDispatchedTimes(PublicSiteChanged::class, 2);
     expect(refreshAudits())->toBe(2);
+});
+
+it('counts one press for the whole website, whoever presses', function (): void {
+    Event::fake([PublicSiteChanged::class]);
+    $first = blockLibraryUser(1, 'owner');
+    $second = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => $second->assignRole('owner'));
+    app(TeamContext::class)->forget();
+
+    refreshScreen($first, fn (Testable $page) => $page->call('refreshWebsite')->assertSet('toastTone', 'success'));
+    refreshScreen($second->fresh(), fn (Testable $page) => $page->call('refreshWebsite')->assertSet('toastTone', 'info'));
+
+    Event::assertDispatchedTimes(PublicSiteChanged::class, 1);
+    expect(refreshAudits())->toBe(1);
+});
+
+it('sends nothing for the second of two presses at the same moment', function (): void {
+    Event::fake([PublicSiteChanged::class]);
+    $owner = blockLibraryUser(1, 'owner');
+    // both looked before either was counted: only the count itself tells them apart
+    RateLimiter::shouldReceive('tooManyAttempts')->andReturnFalse();
+    RateLimiter::shouldReceive('attempts')->andReturn(0);
+    RateLimiter::shouldReceive('availableIn')->andReturn(RefreshWebsite::EVERY);
+    RateLimiter::shouldReceive('hit')->once()->andReturn(2);
+
+    expect(app(Tenancy::class)->enter(1, fn () => app(RefreshWebsite::class)->handle($owner)))->toBe(5);
+
+    Event::assertNotDispatched(PublicSiteChanged::class);
+    expect(refreshAudits())->toBe(0);
+});
+
+it('works again at once when the request that pressed is rolled back', function (): void {
+    Event::fake([PublicSiteChanged::class]);
+    $owner = blockLibraryUser(1, 'owner');
+
+    $answer = 0;
+    try {
+        app(Tenancy::class)->enter(1, function () use ($owner, &$answer): void {
+            $answer = app(RefreshWebsite::class)->handle($owner);
+            throw new RuntimeException('broken');
+        });
+    } catch (RuntimeException) {
+        // the request failed after the press
+    }
+
+    expect($answer)->toBeNull()
+        ->and(refreshAudits())->toBe(0)
+        ->and(RateLimiter::attempts(RefreshWebsite::limiterKey(1)))->toBe(0);
+    refreshScreen($owner, fn (Testable $page) => $page->call('refreshWebsite')->assertSet('toastTone', 'success'));
+});
+
+it('lets a platform operator press, and platform staff in a support session', function (): void {
+    Event::fake([PublicSiteChanged::class]);
+    $operator = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
+    refreshScreen($operator->fresh(), fn (Testable $page) => $page->call('refreshWebsite')->assertSet('toastTone', 'success'));
+
+    RateLimiter::clear(RefreshWebsite::limiterKey(1));
+    $owner = blockLibraryUser(1, 'owner');
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($owner);
+    app(SupportSession::class)->start($operator, $owner, 1, 'Kiểm tra', now()->addMinutes(30));
+    // Livewire's test requests skip the middleware: hand each one this session, as StartSession does
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+    refreshScreen($owner, function (Testable $page): void {
+        expect(app(SupportSession::class)->active())->toBeTrue();
+        $page->call('refreshWebsite')->assertSet('toastTone', 'success');
+    });
+
+    Event::assertDispatchedTimes(PublicSiteChanged::class, 2);
+});
+
+it('says that visitors see the new content after maintenance while the website is closed', function (): void {
+    Event::fake([PublicSiteChanged::class]);
+    $owner = blockLibraryUser(1, 'owner');
+
+    // a colleague closes the website after this page was opened
+    refreshScreen($owner, function (Testable $page): void {
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'maintenance', 'value' => ['on' => true, 'messages' => [], 'reopens_at' => null]]);
+        $page->call('refreshWebsite')
+            ->assertSet('toastTone', 'success')
+            ->assertSee('khách thấy nội dung mới sau khi bạn tắt chế độ bảo trì')
+            ->assertDontSee('sau ít phút');
+    });
+
+    Event::assertDispatchedTimes(PublicSiteChanged::class, 1);
 });
 
 it('counts each website on its own', function (): void {
@@ -192,7 +295,9 @@ it('shows the section after maintenance, and the settings search describes the s
             ->assertSee('Làm mới website ngay')
             ->assertSee('Dùng khi bạn vừa sửa nội dung mà khách chưa thấy.')
             ->assertSee('Làm mới ngay');
-        expect($page->html())->not->toMatch('/<button[^>]*disabled="disabled"[^>]*data-adv-refresh-go/');
+        // one press at a time: a click while the first is on its way does nothing
+        expect($page->html())->not->toMatch('/<button[^>]*disabled="disabled"[^>]*data-adv-refresh-go/')
+            ->toContain('if (busy) return; busy = true; $wire.refreshWebsite()');
     });
 
     expect(__('admin.set.sd.advanced'))->toContain('làm mới website');

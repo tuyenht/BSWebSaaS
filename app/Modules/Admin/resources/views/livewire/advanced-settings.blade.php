@@ -9,7 +9,8 @@
     // not move, fields they cannot type in and no save bar.
     //
     // The «Làm mới website» card: one bordered row with the button, which acts at once (no switch, no
-    // field, nothing for the save bar); the toast says what happened.
+    // field, nothing for the save bar); the toast says what happened. While a press is on its way another
+    // click does nothing: a second answer would replace the first one before it is read.
     //
     // The «Mã nhúng thêm» card: the chip follows the saved code (running = on with some code), the
     // four boxes show while the drafted switch is on (or a box is in error). The first save that turns
@@ -147,7 +148,8 @@
                     <p id="adv-rf-d" class="m-0 mt-0.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.rf.note') }}</p>
                 </div>
                 <x-bs-admin::button variant="outline" color="secondary" class="max-w-full" aria-describedby="adv-rf-d" :disabled="$readOnly"
-                                    wire:click="refreshWebsite" wire:loading.attr="aria-disabled" wire:target="refreshWebsite" data-adv-refresh-go>
+                                    x-data="{ busy: false }" x-bind:aria-disabled="busy || $el.disabled ? 'true' : null"
+                                    x-on:click="if (busy) return; busy = true; $wire.refreshWebsite().catch(() => {}).finally(() => busy = false)" data-adv-refresh-go>
                     <x-bs-admin::icon name="ri-refresh" class="{{ $glyph }}" />{{ __('admin.adv.rf.button') }}
                 </x-bs-admin::button>
             </div>

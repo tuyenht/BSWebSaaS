@@ -10,6 +10,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
@@ -26,7 +27,7 @@ final class RefreshWebsite
     /**
      * @return int|null null when the refresh was sent; else the whole minutes until it may be asked again
      *
-     * @throws AuthorizationException for anyone but the owner
+     * @throws AuthorizationException for anyone but the owner or a platform operator
      */
     public function handle(User $actor): ?int
     {
@@ -41,6 +42,8 @@ final class RefreshWebsite
             return max(1, (int) ceil(RateLimiter::availableIn($key) / 60));
         }
 
+        // the announcement and the record go with the request's transaction, so the count does too
+        DB::afterRollBack(static fn () => rescue(static fn () => RateLimiter::clear($key)));
         event(new PublicSiteChanged($siteId));
         Audit::record('settings.website_refreshed');
 
