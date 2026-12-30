@@ -227,6 +227,29 @@ test('a click on words of the chosen block asks about them; elsewhere it stays t
     assert.equal(p.doc.querySelector('[contenteditable]'), null, 'nothing opens before the editor says so');
 });
 
+test('a card with nothing but its title is typed in: of boxes of one size the inner one holds the words', async (t) => {
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400"><ul data-r="0,0,1000,90">
+<li data-r="0,0,300,90"><div data-r="0,20,300,40"><h3 data-r="0,20,300,40">Một${mark('items.0.title')}</h3></div></li>
+<li data-r="400,0,300,90"><h3 data-r="400,0,300,90">Hai${mark('items.1.title')}</h3></li></ul>
+<div data-r="0,200,300,40"><p data-r="0,200,300,40">Trước</p><p data-r="0,200,300,40">Sau</p></div></section></main>`);
+    const one = p.click(10, 30);
+    assert.deepEqual([one.type, one.text, one.path], ['text', 'Một', 'items.0.title']);
+    const two = p.click(410, 30);
+    assert.deepEqual([two.type, two.text, two.path], ['text', 'Hai', 'items.1.title']);
+    const edge = p.click(10, 80);
+    assert.deepEqual([edge.type, edge.text, edge.card], ['text', '', true], 'the card beside its title is still the card');
+    assert.equal(p.click(10, 210).text, 'Trước', 'of two that lie over each other, neither in the other, the first');
+    assert.equal(p.open(10, 30).tagName, 'H3');
+});
+
+test('of the slides that lie over each other a press reaches the one shown', async (t) => {
+    const slide = (n, on, w, img) => `<div class="sf-slide${on ? ' is-active' : ''}" data-pb-slide="${n}" data-r="0,0,1000,400">${img ? `<img src="/m/photo${n}.jpg" data-r="0,0,1000,400">` : ''}<h2 data-r="0,100,${w},50">Trang ${n}${mark(`slides.${n}.title`)}</h2></div>`;
+    const p = await page(t, `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400">${slide(0, false, 200, true)}${slide(1, true, 300, true)}${slide(2, false, 100, false)}</section></main>`);
+    const words = p.click(10, 110);
+    assert.deepEqual([words.text, words.path], ['Trang 1', 'slides.1.title'], 'not the shorter words of a hidden slide');
+    assert.equal(p.click(900, 390).hint.img, 'photo1.jpg');
+});
+
 test('typing says the whole text each time; Enter ends and the page is as it was, with the new words', async (t) => {
     const p = await page(t, HTML);
     const before = p.doc.querySelector('main').outerHTML;
