@@ -43,6 +43,14 @@ it('stores a clean description on every road through the models', function (Clos
 
         return $row;
     },
+    'a copy of a row from before the cast' => function (Product $product) {
+        $old = $product->translations()->create(['locale' => 'vi', 'name' => 'Máy', 'slug' => 'may']);
+        DB::table('product_translations')->where('id', $old->getKey())->update(['description' => PDC_RAW]);
+        $copy = $old->refresh()->replicate()->fill(['locale' => 'en', 'slug' => 'machine', 'description' => PDC_RAW]);
+        $copy->save();
+
+        return $copy;
+    },
     'the waiting language version' => fn (Product $product) => ProductTranslationDraft::query()->updateOrCreate(['product_id' => $product->id, 'locale' => 'en'], ['name' => 'Machine', 'slug' => 'machine', 'description' => PDC_RAW]),
 ]);
 

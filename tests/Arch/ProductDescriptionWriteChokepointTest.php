@@ -67,6 +67,8 @@ it('catches each banned way of writing a description', function (string $source)
     'DB::table insert of mapped rows' => "DB::table('product_translations')->insert(array_map(\$row, \$rows));",
     'DB::table update of a spread' => "DB::table('product_translations')->where('id', 1)->update([...\$words]);",
     'DB::table updateOrInsert of kept values' => "DB::table('product_translations')->updateOrInsert(['id' => 1], \$words);",
+    'DB::table insert of a cast row' => "DB::table('product_translations')->insert((array) \$row);",
+    'DB::table update of a computed column' => "DB::table('product_translations')->where('id', 1)->update(['name' => 'a', \$column => \$html]);",
     'model bulk update of a spread' => 'ProductTranslation::query()->whereKey(1)->update([...$words]);',
     'model bulk update of a literal and a row' => "ProductTranslation::query()->whereKey(1)->update(['name' => 'a'] + \$words);",
     'raw attributes' => "\$translation->setRawAttributes(['description' => \$html] + \$translation->getAttributes());",
@@ -78,5 +80,6 @@ it('lets the model roads and the other columns through', function (string $sourc
     'relation create' => "\$product->translations()->create(['locale' => 'vi', 'description' => \$html]);",
     'instance update' => "\$translation->update(['description' => \$html]);",
     'updateOrCreate' => "ProductTranslationDraft::query()->updateOrCreate(['product_id' => 1], ['description' => \$html]);",
+    'two arrays written out' => "ProductTranslation::query()->whereKey(1)->update(['name' => 'a'] + (\$moved ? ['slug' => 'b'] : []));",
     'the change mark' => "ProductTranslation::query()->whereIn('product_id', \$ids)->update(['content_changed_at' => \$at]);",
 ]);

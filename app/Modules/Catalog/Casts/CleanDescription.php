@@ -14,8 +14,10 @@ use InvalidArgumentException;
  * read as stored, cleaned on every write with the set of tags the product editor offers
  * (RichTextSanitizer::full), because the product page prints it as it is. Every road that saves through the
  * model stores clean HTML without having to remember to; the roads that would skip the model are banned by
- * ProductDescriptionWriteChokepointTest. Cleaning a cleaned text changes nothing, so a caller that cleaned it
- * first stores the same. Holds no state, so it is safe under Octane.
+ * ProductDescriptionWriteChokepointTest. A row stored before the cast keeps its text until its description is
+ * set again; Model::replicate() copies such a text as it is, so whoever copies a row sets it. Cleaning a
+ * cleaned text changes nothing, so a caller that cleaned it first stores the same. Holds no state, so it is
+ * safe under Octane.
  *
  * @implements CastsAttributes<string|null, mixed>
  */
