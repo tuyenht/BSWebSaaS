@@ -4,19 +4,22 @@
 # Range (`git log 0d8d9a02..7f1d94e9`): #2567, #2571, #2572, #2574, #2576, #2578, #2579, #2580, #2581, #2585, #2587, #2588, #2590; and
 #   #2586 (tests), #2577 (the release file before this one).
 #
-# The database does not change, no settings name is added or read anew, no package changes, no scheduled command is added or taken
-#   away. PgBouncer starts again once, in step 7.
+# The database does not change and PgBouncer is not started again. No settings name is added or read anew, no package changes, no
+#   scheduled command is added or taken away.
 #
 # While the files change in step 5 and until the reload in step 7, 22 to 52 seconds, old and new code work side by side: a worker
 #   keeps the classes it has used and the parts it was put together from at its start, reads the other classes from the new files, and draws
 #   the screens already compiled. Two new parts are put together only at the reload: where the key of an AI call comes from, and which
 #   files a published document holds. On such a worker these can answer with an error:
-#   - a screen of the admin that says whether AI is on, on a worker that had drawn none since it started; an AI call begun then, which
+#   - a screen of the admin that says whether AI is on, on a worker that had not drawn that kind since it started; an AI call begun then, which
 #     charges nobody for it;
 #   - «Thư viện ảnh & tệp» and the picker of the editors, on a worker that had opened neither; a move to the Trash;
 #   - saving or publishing a document of «Thư viện tài liệu», and a run over several posts;
-#   - a page of a website, when that worker had answered only the admin, the search or the sitemap since it started, and no page yet.
-#   The other pages, and saving, work on either side. At the reload itself pages wait for about two seconds, in some cases eight or
+#   - a page of a website, when that worker had answered only the admin, the search or the sitemap since it started, and no page yet;
+#   - «Giao diện website», on a worker that had drawn a page of a website but not this screen: the likeliest of all;
+#   - setting a publishing time for any post, on a worker that had published but set no time;
+#   - the sitemap, on a worker that had drawn a document but no sitemap.
+#   Most other pages, and saving a post, work on either side. At the reload itself pages wait for about two seconds, in some cases eight or
 #   more, and work that still needs more than about five seconds may be cut off (measured on a private copy of the server, before
 #   its own software was renewed on 28/12). Should the server not take that order, its container starts again and the website is
 #   away for a few seconds. Done again when step 7 has ended, it works.
@@ -24,8 +27,9 @@
 # What visitors get:
 #   - the buttons and other fills in the brand colour (#2581): where white reads at least 3:1 but not 4.5:1 on the chosen colour, the fill is
 #     drawn a little deeper and its words are white; until now the words were a dark shade of the same hue. So a website that never
-#     chose a colour (the default blue) CHANGES ITS LOOK. A lighter colour, as an amber, keeps its fill and its dark words. The
-#     colour the website stores is not rewritten. Small brand words on a tint, and the ground under words on a photo, read better too;
+#     chose a colour (the default blue), or chose one of that middle range (many reds, greens and blues), CHANGES ITS LOOK. A lighter colour, as an amber, keeps its fill and its dark words. The
+#     colour the website stores is not rewritten. Small brand words on a tint, brand-coloured links and icons on dark grounds, and the ground under words on
+#     a photo change a little too, to read better;
 #   - a website that stores no font of its own is drawn in Inter instead of the visitor's own system font (#2574). One that stores a
 #     font keeps it. The two heading faces are loaded only where a pair was chosen;
 #   - the sitemap gives a document of «Thư viện tài liệu» the day of its file when that is later than the day of its words (#2572);
@@ -38,15 +42,16 @@
 #     block: what the file before this one says about it is corrected here;
 #   - the file of a published document of «Thư viện tài liệu» stays out of the Trash, and a publishing time asks for the file (#2572);
 #   - who does not manage the payments reads whom to ask for a higher plan, instead of a button that led nowhere for them (#2580);
-#   - a menu button says whether its menu is open, Escape closes it, and the focus of the keyboard stays where it was (#2590, #2578).
+#   - a menu button says whether its menu is open, and Escape closes it and gives the button the focus back (#2590).
 #
 # What the platform's staff get: on «Điều phối AI», tab «Nhà cung cấp», who holds the right to manage AI can try, rename, pause and resume a
 #   provider, record its two data commitments, and add, switch or delete its keys (#2571); an AI call takes its key from there (#2567).
 #   AS LONG AS NO KEY IS STORED THERE AND THE PROVIDER IN USE IS ACTIVE, EVERY CALL GOES ON WITH THE SERVER'S OWN KEY, AS BEFORE. Steps 0 and 5
 #   ask for exactly that and stop otherwise; step 8 says what it finds. After the release it is the staff's to change: a paused provider,
 #   or a stored key that can no longer be used, means no AI at all, never the server's key instead.
-#   The sentence about the free export in the services of the price list (#2588) is the text of a NEW installation only: what this server stores
-#   is changed by staff on «Giá & bán hàng».
+#   The sentence about the free export in the services of the price list (#2588) is the text of a NEW installation only. What this server stores
+#   stays as it is, and no screen edits the text of a service yet; the public price page, where it would show, is off.
+#   On «Giá & bán hàng» the focus of the keyboard stays where it was after a button is used (#2578).
 #
 # Switched off, and it stays off:
 #   - learning a website's manner of writing from its own posts, its screen «Văn phong thương hiệu» and the choice of its notice
@@ -66,7 +71,8 @@
 #     purpose must know that before going back;
 #   - a block of columns is not drawn, on the website and in the builder; the stored page keeps it, but the older builder does not save that
 #     page as it stands: leave such a page alone until the newer code is back;
-#   - a pair of fonts and the line above the header are not drawn; both stay stored. The buttons take their earlier colours;
+#   - a pair of fonts and the line above the header are not drawn; both stay stored. The buttons take their earlier colours, and a
+#     website that stores no font goes back to the visitor's system font;
 #   - the file of a published document can be moved to the Trash again.
 #   While the files change back and until the reload more can fail than on the way up, since the classes this release adds are gone
 #   from the disk: any screen of the admin, lists, posts, and any page of a website on a worker that had opened none since it
@@ -271,10 +277,10 @@ rel_counts() { # rel_counts <what rel_lists wrote>: the same as numbers, "/ 24; 
 release_guard() { # lines in the plan; then before step 5 while the old code is still there
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
-        note "Cơ sở dữ liệu không đổi. PgBouncer khởi động lại một lần ở bước 7, khoảng 3 giây; trong lúc đó một trang có thể báo lỗi, đợi vài giây rồi tải lại là được"
-        note "!! Website chưa từng chọn màu thương hiệu (đang dùng màu xanh mặc định) sẽ thấy nút đậm hơn một chút và chữ trên nút thành trắng; màu vàng như của An Vinh giữ nguyên. Website chưa chọn phông thì chữ chuyển sang Inter"
+        note "Cơ sở dữ liệu không đổi, không có gì phải khởi động lại ở phần đó"
+        note "!! Website chưa chọn màu thương hiệu (đang dùng màu xanh mặc định), hoặc đã chọn một màu tầm trung (nhiều màu đỏ, xanh lá, xanh dương), sẽ thấy nút đậm hơn một chút và chữ trên nút thành trắng; màu vàng, màu nhạt giữ nguyên. Website chưa chọn phông thì chữ chuyển sang Inter"
         note "!! Từ bản này, ở «Điều phối AI» tạm dừng nhà cung cấp hoặc lưu một khóa là có tác dụng ngay với mọi lượt gọi AI. Chưa ai lưu khóa nào thì AI vẫn dùng khóa của máy chủ"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây) mã cũ và mã mới chạy cạnh nhau: vài lượt mở một trang của website; trong quản trị là «Thư viện ảnh & tệp», ô chọn ảnh, lưu hay đăng một tài liệu, các nút AI và những màn lâu chưa ai mở, có thể báo lỗi; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây) mã cũ và mã mới chạy cạnh nhau: vài lượt mở một trang của website; trong quản trị là «Giao diện website», «Thư viện ảnh & tệp», ô chọn ảnh, hẹn giờ đăng bài, lưu hay đăng một tài liệu, các nút AI và những màn lâu chưa ai mở, có thể báo lỗi; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
         note "Nếu lùi: từ lúc tệp đổi về tới lúc nạp lại, mọi màn quản trị, trang danh sách, trang bài viết và vài trang khác có thể báo lỗi; nạp lại xong thì mở lại là được"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
@@ -446,13 +452,13 @@ EOT
     echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
     echo "       2. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại"
     echo "       3. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
-    echo "       4. trang chủ, một bài viết và trang liên hệ của từng website: nút màu thương hiệu đọc rõ chữ. Màu vàng, màu nhạt: như trước. Website chưa từng chọn màu: nút xanh đậm hơn một chút, chữ trắng (đổi ở bản này)"
+    echo "       4. trang chủ, một bài viết và trang liên hệ của từng website: nút màu thương hiệu đọc rõ chữ. Màu vàng, màu nhạt: như trước. Website chưa chọn màu, hoặc đã chọn một màu tầm trung (nhiều màu đỏ, xanh lá, xanh dương): nút đậm hơn một chút, chữ trắng (đổi ở bản này)"
     echo "       5. một người chỉ có một website mở trang quản trị: khung trang như trước, không thấy nút đổi website"
     echo "       6. mở «Thư viện ảnh & tệp», chọn một ảnh không dùng ở đâu, cho vào Thùng rác rồi lấy lại: được như mọi khi"
     echo "       7. chủ website mở Cài đặt, «Giao diện website»: phần phông đang ở lựa chọn mặc định, thanh thông báo đầu trang đang tắt; đổi thử phông thì khung xem trước đổi theo; thoát ra không lưu thì website như cũ (mới ở bản này)"
     echo "       8. trong trình dựng của một trang nháp: thêm khối cột, gõ một tiêu đề, đổi số cột, lưu, tải lại: còn đủ chữ (mới ở bản này)"
-    echo "       9. nhân sự nền tảng có quyền quản lý AI mở «Điều phối AI», thẻ «Nhà cung cấp»: nhà cung cấp đang dùng ghi là đang hoạt động, chưa có khóa nào. Đừng tạm dừng hay lưu khóa khi chưa định đổi: có tác dụng ngay với mọi website (mới ở bản này)"
-    echo "       10. dịch thử một ô ngắn bằng AI trong một bài nháp: ra bản dịch như trước (tốn một lượt nhỏ)"
+    echo "       9. nhân sự nền tảng có quyền quản lý AI mở «Điều phối AI», thẻ «Nhà cung cấp»: nhà cung cấp đang dùng ghi «Đang chạy» và «0 khoá đang dùng». Đừng tạm dừng hay lưu khóa khi chưa định đổi: có tác dụng ngay với mọi website (mới ở bản này)"
+    echo "       10. website có từ hai ngôn ngữ: một bài nháp ngắn đã lưu, mở bản ngôn ngữ còn trống, bấm «Dịch bản …»: ra bản dịch như trước (trừ từ AI theo độ dài bài)"
     echo "     Sau ít nhất một ngày, xem lượt đọc của các công cụ AI đã được đếm chưa: bảng của lệnh này nêu tên từng công cụ (đầu tháng thì đổi 1 thành 2 để thấy cả tháng trước); vẫn ghi «nothing counted» thì nhắn AI:"
     echo "       docker exec ${PREFIX}app php artisan ai-reads:report --months=1"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới; riêng dòng «$REL_DNS_MSG» thường do máy chủ tên miền không trả lời, không phải do bản này; dòng «$REL_READS_MSG» chỉ là thiếu một số đếm, trang vẫn tới người đọc):"
@@ -471,5 +477,5 @@ release_rollback() { # after the engine has put 0d8d9a02 back
     note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, vài trang hoặc lần lưu có thể đã báo lỗi: làm lại là được."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi xa hơn 0d8d9a02 thì đọc đầu các tệp khai báo của những bản đó trước."
-    note "Lên lại: chạy dòng tmux với $forward."
+    note "Lên lại: chạy dòng tmux với $forward. Nếu ở «Điều phối AI» đã lưu khóa hay đã tạm dừng nhà cung cấp thì lần lên lại sẽ dừng ở bước 0 hoặc 5: nhắn AI làm tệp khai báo cho trường hợp đó trước."
 }
