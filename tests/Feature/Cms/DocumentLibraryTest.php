@@ -1,0 +1,463 @@
+<?php
+
+use App\Modules\Admin\Livewire\Entries\Index;
+use App\Modules\Admin\Livewire\Entries\ReviewChanges;
+use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
+use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
+use App\Modules\Cms\Actions\ApproveEntryForLater;
+use App\Modules\Cms\Actions\MoveEntryToSection;
+use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Cms\Actions\SaveEntryDraft;
+use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
+use App\Modules\Cms\Actions\Taxonomies\MoveTaxonomy;
+use App\Modules\Cms\Actions\TransitionEntryStatus;
+use App\Modules\Cms\Enums\CategoryItemsOnDelete;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\LegalDocumentRejectedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
+use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\DocumentLibrary;
+use App\Modules\Cms\Support\EntryCategoryWriter;
+use App\Modules\Cms\Support\EntryStatusAudit;
+use App\Modules\Cms\Support\LegalDocumentFiles;
+use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
+use App\Modules\Media\Models\Mediable;
+use App\Modules\Notifications\Models\SiteNotification;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
+use App\Modules\Workflow\Models\WorkflowState;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
+
+/*
+ * A post of the document library carries one file, and is never put on the website without it: every road
+ * there refuses, a draft is always free, and posts of other sections are left as they were.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+});
+
+/** The library of the current website (or another section) with one group under it; returns the group. */
+function dlbGroup(string $key = DocumentLibrary::KEY): Taxonomy
+{
+    $root = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+    $root->translations()->create(['locale' => 'vi', 'name' => $key, 'slug' => $key]);
+    ContentSection::query()->create(['key' => $key, 'label' => $key, 'entry_type' => 'post', 'taxonomy_id' => $root->id, 'permission_prefix' => 'entries', 'sort_order' => 2]);
+    $group = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'parent_id' => $root->id]);
+    $group->translations()->create(['locale' => 'vi', 'name' => 'Nhóm '.$key, 'slug' => 'nhom-'.$key]);
+
+    return $group->fresh();
+}
+
+/** @param array<string, mixed> $more */
+function dlbPost(Taxonomy $group, array $more = []): Entry
+{
+    $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => [], ...$more]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => 'Catalogue', 'slug' => 'tl-'.$entry->id, 'status' => $entry->status === 'published' ? 'published' : 'draft', 'body' => ['blocks' => []]]);
+    $entry->assignCategories([$group->id]);
+
+    return $entry->fresh();
+}
+
+function dlbFile(string $slug, string $mime = 'application/pdf', int $size = 1024): Media
+{
+    $site = app(CurrentSite::class)->id();
+
+    return Media::query()->create([
+        'collection' => 'library', 'slug' => $slug, 'hash' => hash('sha256', $site.$slug), 'disk' => 'r2',
+        'storage_key' => "s{$site}/library/{$slug}-abcdef123456.bin", 'original_filename' => "{$slug}.pdf", 'mime' => $mime, 'size' => $size,
+    ]);
+}
+
+function dlbUser(string ...$rights): User
+{
+    $rights = $rights === [] ? ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'entries.submit', 'entries.review', 'entries.approve', 'entries.delete.any', 'taxonomies.manage'] : $rights;
+    $user = User::factory()->create();
+    grantRole($user, 'dlb-'.substr(md5(implode(',', $rights)), 0, 8), $rights);
+
+    return $user->fresh();
+}
+
+function dlbAttach(Entry $entry, ?Media $file, User $user): void
+{
+    app(LegalDocumentFiles::class)->attachOne($entry, $file?->ulid, $user);
+}
+
+/** @return list<string> the stored files of the post */
+function dlbFiles(Entry $entry): array
+{
+    return array_column(app(LegalDocumentFiles::class)->of([$entry->id])[$entry->id] ?? [], 'ulid');
+}
+
+/** A document on the website with its file. */
+function dlbLive(Taxonomy $group, User $user, string $slug = 'catalogue'): Entry
+{
+    $entry = dlbPost($group);
+    dlbAttach($entry, dlbFile($slug), $user);
+    app(PublishEntry::class)->handle($entry->fresh(), 'vi', $user);
+
+    return $entry->fresh();
+}
+
+/** A document that was on the website, now in the Trash, and its file with it. */
+function dlbOrphan(Taxonomy $group, User $user, string $slug = 'catalogue'): Entry
+{
+    $entry = dlbLive($group, $user, $slug);
+    $entry->delete();
+    Media::query()->where('slug', $slug)->firstOrFail()->delete();
+
+    return Entry::onlyTrashed()->findOrFail($entry->id);
+}
+
+function dlbTrash(User $user, string $section = DocumentLibrary::KEY): mixed
+{
+    return Livewire::actingAs($user)->withQueryParams(['tab' => 'trash'])->test(Index::class, ['section' => $section]);
+}
+
+/** A check that a toast says each of these sentences. */
+function dlbSays(string ...$words): Closure
+{
+    return static fn (string $name, array $toast): bool => array_filter($words, static fn (string $one): bool => ! str_contains((string) $toast['text'], $one)) === [];
+}
+
+/** Whether the change was refused for want of a file, and rolled back. */
+function dlbRefused(Closure $change): bool
+{
+    try {
+        DB::transaction($change);
+    } catch (IncompleteLegalDocumentException $refused) {
+        return $refused->lacksFile();
+    }
+
+    return false;
+}
+
+function dlbReason(Closure $change): ?string
+{
+    try {
+        DB::transaction($change);
+    } catch (LegalDocumentRejectedException|TaxonomyChangeRejectedException $refused) {
+        return $refused->reason;
+    }
+
+    return null;
+}
+
+it('holds one file: a second takes the place of the first', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup());
+        [$first, $second] = [dlbFile('mot'), dlbFile('hai', 'image/png')];
+        dlbAttach($post, $first, $user);
+        dlbAttach($post, $second, $user);
+        expect(dlbFiles($post))->toBe([$second->ulid])
+            ->and(Mediable::query()->where('mediable_type', 'entry')->where('mediable_id', $post->id)->where('collection', LegalDocumentFiles::COLLECTION)->count())->toBe(1);
+
+        dlbAttach($post, null, $user);
+        expect(dlbFiles($post))->toBe([]);
+    });
+});
+
+it('takes only a file of this website, of an accepted kind and size, on a post of the library', function (): void {
+    $foreign = app(Tenancy::class)->enter(2, fn (): string => dlbFile('nguoi-khac')->ulid);
+    app(Tenancy::class)->enter(1, function () use ($foreign): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup());
+        $news = dlbPost(dlbGroup('posts'));
+        $files = app(LegalDocumentFiles::class);
+        $trashed = dlbFile('rac');
+        $trashed->delete();
+        expect(dlbReason(fn () => $files->attachOne($post, $foreign, $user)))->toBe('file_missing')
+            ->and(dlbReason(fn () => $files->attachOne($post, $trashed->ulid, $user)))->toBe('file_missing')
+            ->and(dlbReason(fn () => dlbAttach($post, dlbFile('bang-tinh', 'application/vnd.ms-excel'), $user)))->toBe('file_type')
+            ->and(dlbReason(fn () => dlbAttach($post, dlbFile('nang', size: LegalDocumentFiles::MAX_BYTES + 1), $user)))->toBe('file_size')
+            ->and(dlbReason(fn () => dlbAttach($news, dlbFile('tin'), $user)))->toBe('not_in_section')
+            ->and(dlbReason(fn () => $files->sync($post, [dlbFile('vb')->ulid], $user)))->toBeIn(['off', 'not_in_section'])
+            ->and([...dlbFiles($post), ...dlbFiles($news)])->toBe([]);
+        expect(fn () => dlbAttach($post, dlbFile('xem'), dlbUser('entries.view')))->toThrow(AuthorizationException::class);
+    });
+});
+
+it('is only read while the plan does not give the section', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup());
+        $file = dlbFile('dong');
+        config(['tenancy.writes_by_plan' => true]);
+        DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'sections.documents', 'value' => 'false', 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
+        expect(fn () => DB::transaction(fn () => dlbAttach($post, $file, $user)))->toThrow(SectionReadOnlyException::class)
+            ->and(dlbFiles($post))->toBe([]);
+    });
+});
+
+it('does not publish a document without a file, or with one in the Trash', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup());
+        $publish = fn () => app(PublishEntry::class)->handle($post->fresh(), 'vi', $user);
+        expect(dlbRefused($publish))->toBeTrue()->and($post->fresh()->status)->toBe('draft');
+
+        $file = dlbFile('catalogue');
+        dlbAttach($post, $file, $user);
+        $file->delete();
+        expect(dlbRefused($publish))->toBeTrue();
+        $file->restore();
+        expect(dlbRefused($publish))->toBeFalse()->and($post->fresh()->status)->toBe('published');
+    });
+});
+
+it('keeps the file of a live document: it is replaced, never taken off', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $post = dlbLive(dlbGroup(), $user);
+        $kept = dlbFiles($post);
+        expect(dlbRefused(fn () => dlbAttach($post, null, $user)))->toBeTrue()->and(dlbFiles($post))->toBe($kept);
+        $other = dlbFile('ban-moi');
+        dlbAttach($post, $other, $user);
+        expect(dlbFiles($post))->toBe([$other->ulid]);
+    });
+});
+
+it('refuses to move a live post without a file into the library, itself or with its category', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $this->actingAs($user);
+        $group = dlbGroup();
+        $news = dlbGroup('posts');
+        $post = dlbPost($news, ['status' => 'published', 'published_at' => now()->subDay()]);
+        expect(dlbRefused(fn () => app(EntryCategoryWriter::class)->assign($post, [$group->id], $user)))->toBeTrue()
+            ->and($post->fresh()->primaryCategory()?->id)->toBe($news->id)
+            ->and(dlbReason(fn () => app(MoveTaxonomy::class)->handle($news->fresh(), $group, 0, true)))->toBe('documents_no_file');
+
+        $draft = dlbPost($news);
+        app(EntryCategoryWriter::class)->assign($draft, [$group->id], $user);
+        expect($draft->fresh()->primaryCategory()?->id)->toBe($group->id);
+    });
+});
+
+it('refuses a live post without a file sent to the library by a move between sections, or with the category deleted', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $this->actingAs($user);
+        $group = dlbGroup();
+        $news = dlbGroup('posts');
+        $post = dlbPost($news, ['status' => 'published', 'published_at' => now()->subDay()]);
+
+        expect(dlbRefused(fn () => app(MoveEntryToSection::class)->handle($post->fresh(), DocumentLibrary::KEY, $group, $user, 'vi')))->toBeTrue()
+            ->and(dlbReason(fn () => app(DeleteTaxonomy::class)->handle($news->fresh(), CategoryItemsOnDelete::Reassign, $group->fresh(), evenIfSectionChanges: true)))->toBe('documents_no_file')
+            ->and($post->fresh()->primaryCategory()?->id)->toBe($news->id)
+            ->and(Taxonomy::query()->whereKey($news->id)->exists())->toBeTrue();
+    });
+});
+
+it('counts the live documents without a file, each website its own', function (): void {
+    app(Tenancy::class)->enter(2, fn (): Entry => dlbPost(dlbGroup(), ['status' => 'published', 'published_at' => now()]));
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $group = dlbGroup();
+        dlbLive($group, $user);
+        $rule = app(LegalDocumentPublication::class);
+        expect($rule->unfinishedOnline())->toBe([]);
+        $bare = dlbPost($group, ['status' => 'published', 'published_at' => now()]);
+        expect($rule->unfinishedOnline())->toBe([$bare->id])
+            ->and($rule->newlyUnfinished([]))->toBe(1)->and($rule->onlyFilesLack([]))->toBeTrue()
+            ->and($rule->newlyUnfinished([$bare->id]))->toBe(0);
+    });
+});
+
+it('refuses an approval without a file, and at its time gives up a post approved for later', function (): void {
+    $author = User::factory()->create();
+    $id = app(Tenancy::class)->enter(1, function () use ($author): int {
+        $approver = dlbUser();
+        $group = dlbGroup();
+        app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
+        $post = dlbPost($group, ['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => $author->id]);
+        expect(dlbRefused(fn () => app(ApplyEntryWorkflowTransition::class)->handle($post, 'vi', $approver, 'approve')))->toBeTrue()
+            ->and($post->fresh()->status)->toBe('pending');
+        app(ApproveEntryForLater::class)->approve($post, 'vi', $approver, 'approve', now()->addHour());
+
+        return $post->id;
+    });
+    $this->travel(2)->hours();
+    $this->artisan('entries:publish-due')->assertSuccessful();
+    app(Tenancy::class)->enter(1, function () use ($id, $author): void {
+        expect(Entry::query()->findOrFail($id)->status)->toBe('pending')
+            ->and(SiteNotification::query()->where('user_id', $author->id)->get()->filter(static fn (SiteNotification $n): bool => str_contains((string) json_encode($n->getAttributes()), 'failed_file_review'))->count())->toBe(1);
+    });
+});
+
+it('does not publish a scheduled document without a file', function (): void {
+    $id = app(Tenancy::class)->enter(1, fn (): int => dlbPost(dlbGroup(), ['status' => 'scheduled', 'published_at' => now()->subMinute()])->id);
+    $this->artisan('entries:publish-due')->assertSuccessful();
+    expect(app(Tenancy::class)->enter(1, fn (): string => Entry::query()->findOrFail($id)->status))->toBe('draft');
+});
+
+it('says in the review inbox that a document waits for its file', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $approver = dlbUser();
+        $group = dlbGroup();
+        app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
+        $post = dlbPost($group, ['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => User::factory()->create()->id]);
+
+        Livewire::actingAs($approver)->test(ReviewInbox::class)->set('tab', 'queue')
+            ->call('open', $post->ulid)->call('apply', 'approve')
+            ->assertHasErrors('inbox')->assertSee(__('document_library.no_file'));
+        expect($post->fresh()->status)->toBe('pending');
+    });
+});
+
+it('says beside a change of a live document to another group that it waits for its file', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $approver = dlbUser();
+        $author = dlbUser('entries.view', 'entries.create', 'entries.edit.any', 'entries.submit');
+        $group = dlbGroup();
+        $other = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1, 'parent_id' => $group->parent_id]);
+        $other->translations()->create(['locale' => 'vi', 'name' => 'Nhóm khác', 'slug' => 'nhom-khac']);
+        $post = dlbLive($group, $approver);
+        app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
+        app(SaveEntryDraft::class)->handle($post->fresh(), $author, 'vi', ['title' => 'Tên mới'], ['primary_category_id' => $other->id]);
+        app(ApplyEntryDraftTransition::class)->handle($post->fresh(), 'vi', $author, 'submit', EntryDraft::query()->where('entry_id', $post->id)->firstOrFail()->version());
+        Media::query()->where('slug', 'catalogue')->firstOrFail()->delete();
+
+        Livewire::actingAs($approver)->test(ReviewChanges::class)
+            ->call('openChange', $post->ulid, 'approve', 'approve')->call('confirmChange')
+            ->assertHasErrors('changes')->assertSee(__('document_library.no_file'));
+        expect($post->fresh()->translationFor('vi')?->title)->toBe('Catalogue')
+            ->and(EntryDraft::query()->where('entry_id', $post->id)->exists())->toBeTrue();
+    });
+});
+
+it('brings a live document whose file is gone back from the Trash as a draft, written as any move to a draft', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $group = dlbGroup();
+        $post = dlbOrphan($group, $user);
+        $published = $post->published_at;
+        expect($group->fresh()->items_count)->toBe(0);
+
+        dlbTrash($user)->call('restore', $post->ulid)
+            ->assertDispatched('bs-toast', fn (string $name, array $toast): bool => $toast['text'] === 'Đã khôi phục thành bản nháp vì tài liệu chưa có tệp. Hãy chọn tệp rồi đăng lại.' && $toast['stay'] === true);
+
+        $back = Entry::query()->findOrFail($post->id);
+        $log = AuditLog::query()->where('action', EntryStatusAudit::ACTION)->where('auditable_id', $post->id)->latest('id')->firstOrFail();
+        expect($back->status)->toBe('draft')
+            ->and($back->published_at?->equalTo($published))->toBeTrue()
+            ->and($back->scheduled_by)->toBeNull()
+            ->and([$log->meta['from'], $log->meta['to'], $log->meta['via'], $log->actor_id])->toBe(['published', 'draft', 'restore', $user->id])
+            ->and(app(LegalDocumentPublication::class)->unfinishedOnline())->toBe([])
+            ->and($group->fresh()->items_count)->toBe(1)
+            ->and($group->translations()->where('locale', 'vi')->value('public_own_count'))->toBe(0);
+    });
+});
+
+it('brings several back at once: those without a file as drafts, and says how many', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $group = dlbGroup();
+        $bare = [dlbOrphan($group, $user, 'mot'), dlbOrphan($group, $user, 'hai')];
+        $whole = dlbLive($group, $user, 'ba');
+        $whole->delete();
+
+        dlbTrash($user)->set('selected', [$bare[0]->ulid, $bare[1]->ulid, $whole->ulid])->call('bulkRestore')
+            ->assertDispatched('bs-toast', dlbSays('Đã khôi phục 3 tài liệu.', '2 tài liệu trở về bản nháp vì chưa có tệp.'));
+        expect(array_map(static fn (Entry $one): ?string => Entry::query()->find($one->id)?->status, [...$bare, $whole]))->toBe(['draft', 'draft', 'published'])
+            ->and($group->fresh()->items_count)->toBe(3)
+            ->and($group->translations()->where('locale', 'vi')->value('public_own_count'))->toBe(1);
+    });
+});
+
+it('says the same when «Hoàn tác» brings them back', function (int $rows, string $words): void {
+    app(Tenancy::class)->enter(1, function () use ($rows, $words): void {
+        $user = dlbUser();
+        $group = dlbGroup();
+        $list = Livewire::actingAs($user)->test(Index::class, ['section' => DocumentLibrary::KEY]);
+        $posts = [];
+        for ($n = 1; $n <= $rows; $n++) {
+            $posts[] = $post = dlbLive($group, $user, 'tep-'.$n);
+            $list->call('trash', $post->ulid)->assertSet('trashUndo', array_column($posts, 'ulid'));
+        }
+        Media::query()->where('slug', 'like', 'tep-%')->get()->each(static fn (Media $file) => $file->delete());
+
+        $list->call('undoTrash')->assertSet('toastMsg', $words)->assertSet('trashUndo', null);
+        expect(Entry::query()->whereKey(array_column($posts, 'id'))->pluck('status')->all())->toBe(array_fill(0, $rows, 'draft'));
+    });
+})->with([
+    'one row' => [1, 'Đã khôi phục thành bản nháp vì tài liệu chưa có tệp. Hãy chọn tệp rồi đăng lại.'],
+    'two rows' => [2, 'Đã hoàn tác — 2 tài liệu trở lại danh sách · 2 tài liệu trở về bản nháp vì chưa có tệp.'],
+]);
+
+it('asks the right to restore alone for it, and refuses a member without that right', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $post = dlbOrphan(dlbGroup(), $user);
+        $writer = dlbUser('entries.view', 'entries.edit.any', 'entries.publish');
+        expect(fn () => DB::transaction(fn () => app(TransitionEntryStatus::class)->restore($post->fresh(), $writer)))->toThrow(AuthorizationException::class)
+            ->and(Entry::query()->find($post->id))->toBeNull();
+
+        dlbTrash(dlbUser('entries.view', 'entries.delete.any'))->call('restore', $post->ulid);
+        expect(Entry::query()->find($post->id)?->status)->toBe('draft');
+    });
+});
+
+it('folds a pending change into the document that comes back as a draft', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $post = dlbLive(dlbGroup(), $user);
+        app(SaveEntryDraft::class)->handle($post->fresh(), $user, 'vi', ['title' => 'Tên mới']);
+        $post->fresh()->delete();
+        Media::query()->where('slug', 'catalogue')->firstOrFail()->delete();
+
+        expect(app(TransitionEntryStatus::class)->restore(Entry::onlyTrashed()->findOrFail($post->id), $user))->toBeTrue()
+            ->and($post->fresh()->status)->toBe('draft')
+            ->and($post->fresh()->translationFor('vi')?->title)->toBe('Tên mới')
+            ->and(EntryDraft::query()->where('entry_id', $post->id)->exists())->toBeFalse();
+    });
+});
+
+it('puts a document under an approval flow back at the flow\'s start', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $post = dlbLive(dlbGroup(), $user);
+        app(InstantiateWorkflow::class)->handle('admin_approval', DocumentLibrary::KEY, active: true);
+        $post->forceFill(['workflow_state' => WorkflowState::query()->where('is_published', true)->value('key')])->save();
+        $post->delete();
+        Media::query()->where('slug', 'catalogue')->firstOrFail()->delete();
+
+        dlbTrash($user)->call('restore', $post->ulid);
+        $back = Entry::query()->findOrFail($post->id);
+        expect([$back->status, $back->workflow_state])->toBe(['draft', null]);
+    });
+});
+
+it('brings a document with its file, and a post of another section, back live as before', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $document = dlbLive(dlbGroup(), $user);
+        $news = dlbPost(dlbGroup('posts'), ['status' => 'published', 'published_at' => now()->subDay()]);
+        $document->delete();
+        $news->delete();
+
+        dlbTrash($user)->call('restore', $document->ulid)
+            ->assertDispatched('bs-toast', fn (string $name, array $toast): bool => $toast['text'] === 'Đã khôi phục tài liệu');
+        dlbTrash($user, 'posts')->call('restore', $news->ulid)
+            ->assertDispatched('bs-toast', dlbSays('Đã khôi phục'));
+        expect(Entry::query()->findOrFail($document->id)->status)->toBe('published')
+            ->and(Entry::query()->findOrFail($news->id)->status)->toBe('published');
+    });
+});

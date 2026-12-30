@@ -154,8 +154,9 @@ final readonly class MoveTaxonomy
                 }
                 $left = $this->documents->newlyUnfinished($unfinished);
                 if ($left > 0) {
+                    $reason = $this->documents->onlyFilesLack($unfinished) ? 'documents_no_file' : 'documents_incomplete';
                     $this->sections->flush();   // what it remembers now is the tree that rolls back
-                    throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
+                    throw new TaxonomyChangeRejectedException($reason, count: $left);
                 }
                 if ($locked) {
                     $this->sections->flush();   // as above

@@ -15,6 +15,7 @@ use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use DateTimeInterface;
@@ -48,6 +49,11 @@ use InvalidArgumentException;
  * draft or the archive (EntryDraftFolder: nobody's work is lost, and nothing unapproved is shown,
  * the entry being offline). A schedule is refused while the change is open (change_open): the
  * entry would come back at its time carrying content no one who may publish has put on the website.
+ *
+ * restore() is the road back from the Trash. An entry comes back in the status it had, but a published post
+ * of the document library whose file is gone comes back as a draft, written as any move to a draft here is.
+ * It asks the `restore` right alone: in the Trash the post is off the website already, so no publishing
+ * decision is taken.
  */
 final readonly class TransitionEntryStatus
 {
@@ -61,10 +67,14 @@ final readonly class TransitionEntryStatus
     /** The audit `via` of the one-off move of retired `private` rows (cms:retire-private-status). */
     public const string VIA_RETIRE_PRIVATE = 'retire-private';
 
+    /** The audit `via` of a post that comes back from the Trash as a draft. */
+    public const string VIA_RESTORE = 'restore';
+
     public function __construct(
         private EntryWorkflowResolver $workflows,
         private ApproveEntryForLater $later,
         private EntryDraftFolder $folder,
+        private LegalDocumentPublication $documents,
     ) {}
 
     /**
@@ -153,6 +163,35 @@ final readonly class TransitionEntryStatus
         });
     }
 
+    /**
+     * Bring an entry back from the Trash, judged as the row is once locked: in the status it had, or as a draft
+     * when it would be on the website as a document of the library without its file. The restore and the
+     * status are one save, so the post is never on the website in between.
+     *
+     * @return bool whether it came back as a draft for want of its file
+     *
+     * @throws AuthorizationException the member may not restore this entry, or the plan does not give its section
+     * @throws ModelNotFoundException the entry left the Trash meanwhile (restored or purged)
+     */
+    public function restore(Entry $entry, User $actor): bool
+    {
+        return DB::transaction(function () use ($entry, $actor): bool {
+            $locked = Entry::onlyTrashed()->whereKey($entry->id)->lockForUpdate()->first()
+                ?? throw (new ModelNotFoundException)->setModel(Entry::class, [$entry->id]);
+            $entry->setRawAttributes($locked->getAttributes(), true);
+            Gate::forUser($actor)->authorize('restore', $entry);
+
+            if (! $this->documents->lacksFileOnline($entry)) {
+                $entry->restore();
+
+                return false;
+            }
+            $this->takeOff($entry, EntryStatus::Draft, $actor, $this->workflows->forEntry($entry) !== null, self::VIA_RESTORE);
+
+            return true;
+        });
+    }
+
     private function lockAndAuthorize(Entry $entry, User $actor): void
     {
         // Take the row lock FIRST, then judge the row as it is now, like PublishEntry: the screen
@@ -216,14 +255,24 @@ final readonly class TransitionEntryStatus
             }
         }
 
+        $this->takeOff($entry, $target, $actor, $governed, 'status-menu');
+    }
+
+    /**
+     * Write a move to a draft or the archive, of a row locked and judged by the caller; one in the Trash comes
+     * back from it in the same save.
+     */
+    private function takeOff(Entry $entry, EntryStatus $target, User $actor, bool $governed, string $via): void
+    {
         $from = $entry->status;
         // Under a workflow, leaving the public site from this menu also leaves the flow's stage
         // behind: the stage is re-derived from the new status (the start), so the only road back
         // to live is approval — and the stepper never claims "Đã đăng" over a hidden post.
-        $entry->update(['status' => $target->value, 'scheduled_by' => null] + ($governed ? ['workflow_state' => null] : []));
+        $entry->fill(['status' => $target->value, 'scheduled_by' => null] + ($governed ? ['workflow_state' => null] : []));
+        $entry->trashed() ? $entry->restore() : $entry->save();
         if ($from === EntryStatus::Published->value) {
             $this->folder->fold($entry, $actor);
         }
-        EntryStatusAudit::record($entry, $from, $target->value, 'status-menu', $actor);
+        EntryStatusAudit::record($entry, $from, $target->value, $via, $actor);
     }
 }

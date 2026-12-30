@@ -158,6 +158,17 @@ it('leaves out a website whose only role is in the trash', function (): void {
         ->and(switcherPage($this, $user))->not->toContain('bsSiteSwitcher');
 });
 
+it('leaves out a website where the person holds only another website\'s role, as its admin page does', function (): void {
+    $user = switcherMember(1);
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('model_has_roles')->insert(['site_id' => 2] + (array) $admin->table('model_has_roles')->where(['site_id' => 1, 'model_id' => $user->id])->first(['role_id', 'model_type', 'model_id']));
+
+    expect(array_column(switcherRows($this, $user), 'domain'))->toBe(['a.test'])
+        ->and(switcherPage($this, $user))->not->toContain('bsSiteSwitcher');
+    app('auth')->forgetGuards();
+    $this->actingAs($user)->get('http://b.test/admin')->assertForbidden();
+});
+
 it('names the highest of two roles on a website', function (): void {
     $user = switcherMember(2, 'editor', switcherMember(1));
     switcherMember(2, 'admin', $user);
@@ -169,12 +180,14 @@ it('names the highest of two roles on a website', function (): void {
 it('lists a hundred websites at the most, the current one always first', function (): void {
     $user = switcherMember(1);
     $admin = DB::connection('pgsql_admin');
-    $held = (array) $admin->table('model_has_roles')->where(['site_id' => 1, 'model_id' => $user->id])->first(['role_id', 'model_type', 'model_id']);
+    $held = (array) $admin->table('model_has_roles')->where(['site_id' => 1, 'model_id' => $user->id])->first(['model_type', 'model_id']);
     $at = ['created_at' => now(), 'updated_at' => now()];
     $admin->table('sites')->insert(array_map(fn (int $n): array => ['ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'name' => '0 '.$n, 'status' => 'active'] + $at, range(1, 105)));
     $made = $admin->table('sites')->where('name', 'like', '0 %')->pluck('id')->all();
     $admin->table('domains')->insert(array_map(fn (int $id): array => ['site_id' => $id, 'hostname' => "nhieu-{$id}.test", 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now()] + $at, $made));
-    $admin->table('model_has_roles')->insert(array_map(fn (int $id): array => ['site_id' => $id] + $held, $made));
+    $admin->table('roles')->insert(array_map(fn (int $id): array => ['site_id' => $id, 'name' => 'editor', 'guard_name' => PermissionRegistry::GUARD, 'is_system' => true] + $at, $made));
+    $roles = $admin->table('roles')->whereIn('site_id', $made)->get(['id', 'site_id'])->all();
+    $admin->table('model_has_roles')->insert(array_map(fn (stdClass $role): array => ['site_id' => $role->site_id, 'role_id' => $role->id] + $held, $roles));
 
     $rows = switcherRows($this, $user);
     expect($rows)->toHaveCount(MemberWebsites::MAX)
