@@ -8,7 +8,7 @@
 <x-bs-admin::dropdown align="end">
     <x-slot:trigger>
         <button type="button" class="hit-area inline-flex size-control items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text-strong"
-                title="{{ __('admin.set.more_aria', ['name' => $name]) }}" aria-label="{{ __('admin.set.more_aria', ['name' => $name]) }}" data-set-more>
+                title="{{ __('admin.set.more_aria', ['name' => $name]) }}" aria-label="{{ __('admin.set.more_aria', ['name' => $name]) }}" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'" data-set-more>
             <x-bs-admin::icon name="ri-more-2-fill" :class="$glyph" />
         </button>
     </x-slot:trigger>

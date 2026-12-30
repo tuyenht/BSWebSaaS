@@ -272,7 +272,7 @@
                     @elseif (count($fields) < \App\Modules\Forms\Support\FormDraft::MAX_FIELDS)
                         <x-bs-admin::dropdown class="self-start">
                             <x-slot:trigger>
-                                <x-bs-admin::button variant="outline" color="secondary" id="bm-add" :aria-describedby="isset($shown['fields']) ? 'bm-add-err' : null">
+                                <x-bs-admin::button variant="outline" color="secondary" id="bm-add" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'" :aria-describedby="isset($shown['fields']) ? 'bm-add-err' : null">
                                     <x-bs-admin::icon name="ri-add" class="size-4" /> {{ __('form_builder.add_field') }} <x-bs-admin::icon name="chevron-down" class="size-4" />
                                 </x-bs-admin::button>
                             </x-slot:trigger>

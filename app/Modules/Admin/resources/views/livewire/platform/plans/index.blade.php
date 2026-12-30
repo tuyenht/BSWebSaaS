@@ -205,7 +205,7 @@
                                     </x-bs-admin::button>
                                     <x-bs-admin::dropdown align="end">
                                         <x-slot:trigger>
-                                            <x-bs-admin::button variant="ghost" color="secondary" size="sm" :icon="true" data-guide="row-more" title="{{ __('admin.plans_more') }}" aria-label="{{ __('admin.plans_more_aria', ['name' => $row['name']]) }}">
+                                            <x-bs-admin::button variant="ghost" color="secondary" size="sm" :icon="true" data-guide="row-more" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'" title="{{ __('admin.plans_more') }}" aria-label="{{ __('admin.plans_more_aria', ['name' => $row['name']]) }}">
                                                 <x-bs-admin::icon name="ri-more-2-fill" class="size-5" />
                                             </x-bs-admin::button>
                                         </x-slot:trigger>
