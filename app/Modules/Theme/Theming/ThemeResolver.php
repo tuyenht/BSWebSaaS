@@ -67,6 +67,15 @@ final readonly class ThemeResolver
         'round' => ['rc' => '999px', 'rb' => '14px'],
     ];
 
+    /** The font pair of a site that has chosen none ("Inter"): no heading face is printed for it. */
+    public const string DEFAULT_FONTS = 'inter';
+
+    /** The heading face of each other pair (the `fonts` token): its storefront.css family and its file in public/fonts. */
+    public const array FONT_PAIRS = [
+        'bvp' => ['family' => 'Website Heading Sans', 'file' => 'heading-bvp.woff2'],
+        'lora' => ['family' => 'Website Heading Serif', 'file' => 'heading-serif.woff2'],
+    ];
+
     /** @var array<string, string> */
     private const array DEFAULTS = [
         // #3b82f6, not the more obvious #0a66c2: storefront.css puts `ink` as TEXT on
@@ -76,7 +85,7 @@ final readonly class ThemeResolver
         // caught it live in the `cwv` CI job, 23/09). #3b82f6 clears ~5.1:1.
         'primary' => self::DEFAULT_PRIMARY,
         'surface' => '#ffffff',
-        'font' => 'system-ui, sans-serif',
+        'font' => 'Inter, Inter-Fallback, system-ui, sans-serif',
         // Storefront seeds (docs/notes/section-style-system.md §1 — persisted per site, so
         // renaming one means migrating every tenant's data; CSS roles derive from these): `ink` is the
         // near-black used for headings, dark-surface fills (header/footer), and text
@@ -125,7 +134,8 @@ final readonly class ThemeResolver
      * takes, moved away from that text so it reads at least as well. A new
      * name never points back at an old one, so a fallback is the color itself, not `var(--ink)`.
      * The corner roles `rc`, `rb` and `rl` (CORNERS) are printed only for a site that chose square or
-     * round corners.
+     * round corners, and `font-heading` (the pair's family, then the body stack) only for a site that
+     * chose a pair in FONT_PAIRS.
      *
      * @return array<string, string>
      */
@@ -178,6 +188,9 @@ final readonly class ThemeResolver
         // `corners` names a choice; the corner roles come from it alone, never from a stored key.
         $corners = self::CORNERS[$variables['corners'] ?? ''] ?? [];
         unset($variables['corners'], $variables['rc'], $variables['rb'], $variables['rl']);
+        // Likewise `fonts`: the heading face comes from it alone.
+        $pair = self::FONT_PAIRS[$variables['fonts'] ?? ''] ?? null;
+        unset($variables['fonts'], $variables['font-heading']);
 
         $variables['color-primary'] = $variables['primary'];
         $variables['color-on-primary'] = $this->textOnBrand($variables['primary'], $variables['ink']);
@@ -193,6 +206,10 @@ final readonly class ThemeResolver
         $variables['color-text-strong'] = $variables['ink'];
         $variables['color-dark'] = $variables['ink'];
         $variables['font-body'] = $variables['font'];
+        if ($pair !== null) {
+            // Unquoted: the head prints the value inside <style>, where an escaped quote stays escaped.
+            $variables['font-heading'] = $pair['family'].', '.$variables['font'];
+        }
 
         // Tints, fills and dark accents of the brand (--brand-50 … --brand-900), derived — like the
         // roles above, a same-named key in settings never wins. A non-hex brand yields no palette.

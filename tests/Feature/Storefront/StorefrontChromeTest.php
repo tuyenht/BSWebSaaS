@@ -147,7 +147,9 @@ it('renders the classic chrome of a site without storefront settings exactly as 
         ->and($html)->not->toContain('sf-header')
         ->not->toContain('sf-footer')
         ->not->toContain(StorefrontChrome::TEXT_SIZE_BOOT)
-        ->not->toContain('rel="preload" href="/fonts/');
+        ->toContain('rel="preload" href="/fonts/inter-latin-vi.woff2"')
+        // the body font of a site that chose nothing is the only font the head asks for early
+        ->and(substr_count($html, 'rel="preload" href="/fonts/'))->toBe(1);
 });
 
 it('renders the top bar with safe tel and mailto links and each item’s breakpoint classes', function (): void {

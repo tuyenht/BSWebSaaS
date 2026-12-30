@@ -101,7 +101,7 @@ Giá trị đặt thẳng ở đây, bỏ lớp `--vz-*` trung gian. Các bậc 
 | `--text-heading` | `calc(1.125rem + var(--user-text-boost))`, 1,4 | Tiêu đề mục (18px) |
 | `--text-title` | `calc(1.375rem + var(--user-text-boost))`, 1,3 | Tiêu đề màn h1 (22px) |
 | `--font-sans` | `var(--font-stack)` (Inter + dự phòng đủ dấu tiếng Việt) | Một họ chữ cho trang quản trị |
-| `--font-heading` · `--font-body` | Website khách, theo theme (ADR-04) | Tối đa 2 họ chữ |
+| `--font-heading` · `--font-body` | Website khách, theo theme (ADR-04) | Tối đa 2 họ chữ. `--font-body` mặc định Inter; `--font-heading` chỉ in khi website chọn cặp chữ có tiêu đề riêng |
 | `--font-weight-heading` | `var(--ui-heading-weight)` (700; chữ Trung / Nhật / Hàn 750 / 800 như `fonts.css`) | Độ đậm số dùng class có sẵn của Tailwind (`font-normal/medium/semibold/bold`), không định nghĩa lại |
 | `--icon-sm` · `--icon-md` | `min(1.25rem, calc(1rem + var(--user-text-boost)))` · `min(1.5rem, calc(1.125rem + var(--user-text-boost)))` | Biểu tượng to theo chữ nhưng có trần 20 / 24px, như D0-7 |
 
