@@ -113,6 +113,9 @@ final readonly class AiProviderEditor
      * Saves the dialog. A provider that runs is paused only when a commitment it had is taken back: one that
      * already ran without them keeps running. It starts running only with $turnOn and both commitments.
      *
+     * Once a key was stored, a save always leaves one that a call can use. Calls rest on this: a provider with
+     * no stored key takes the server configuration's, so deleting the last one would silently go back to it.
+     *
      * @param  Seen  $seen  the provider as the dialog opened with it
      * @param  array<string, bool>  $keys  the keys to keep, ulid → in use; the others of $seen are deleted
      * @param  list<string>  $added  those of $keys that wait to be put in use
@@ -173,6 +176,8 @@ final readonly class AiProviderEditor
             });
         } catch (UniqueConstraintViolationException) {
             return AiProviderResult::NameTaken;
+        } catch (AiProviderChanged) {
+            return AiProviderResult::Stale;
         }
         foreach ($audits as $audit) {
             $audit();
@@ -240,7 +245,7 @@ final readonly class AiProviderEditor
         return StoredAiKeys::usable(AiProviderKey::query()->where('provider_id', $provider->id))->exists() || $this->onServerKey($provider);
     }
 
-    /** Brings $key to $on (null: deleted); what was done, or null when it was so already. */
+    /** Brings $key to $on (null: deleted); what was done, or null when it was so already. AiProviderChanged when it is gone. */
     private function put(AiProviderKey $key, ?bool $on, bool $waiting): ?string
     {
         if ($on === null) {
@@ -251,8 +256,8 @@ final readonly class AiProviderEditor
         if (! $waiting && $on === ($key->status === 'active')) {
             return null;
         }
-        if ($on || $waiting) {
-            $this->vault->release($key);
+        if (($on || $waiting) && ! $this->vault->release($key)) {
+            throw new AiProviderChanged("AI key {$key->ulid} is gone or was withdrawn.");
         }
         if (! $on) {
             AiProviderKey::query()->whereKey($key->id)->update(['status' => 'off']);

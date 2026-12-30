@@ -6,6 +6,8 @@ use App\Modules\Admin\Livewire\Platform\Ai\Index;
 use App\Modules\Admin\Models\Ai\AiProvider;
 use App\Modules\Admin\Models\Ai\AiProviderKey;
 use App\Modules\Admin\Support\Ai\AiKeyVault;
+use App\Modules\Admin\Support\Ai\Console\AiProviderEditor;
+use App\Modules\Admin\Support\Ai\Console\AiProviderResult;
 use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -178,6 +180,36 @@ it('refuses to save over what somebody else changed meanwhile', function (Closur
     'a key' => [fn (AiProvider $provider) => apeKey($provider, 'test-key-third-3333')],
     'the added key' => [fn () => AiKeyVault::pending(AiProviderKey::query())->delete()],
 ]);
+
+it('writes nothing when a key goes while the dialog is being saved', function (): void {
+    $first = apeKey($this->claude, APE_FIRST);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Mới', APE_SECOND)
+        ->call('switchKey', $first->ulid, false)->set('pvName', 'Khác');
+    $gone = false;
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$gone): void {
+        // the old key is off by now, the new one is about to be put in use
+        if (! $gone && str_starts_with($query, 'update "ai_provider_keys"') && in_array('active', $bindings, true)) {
+            $gone = true;
+            DB::table('ai_provider_keys')->where('last4', '2222')->delete();
+        }
+    });
+    $screen->call('saveProvider')->assertHasErrors('pvSave')->assertSet('pvOpen', true);
+    expect($gone)->toBeTrue()->and($first->refresh()->status)->toBe('active')->and($this->claude->refresh()->name)->toBe('Anthropic')
+        ->and(array_column(apeAudit(), 'change'))->toBe(['stored']);
+});
+
+it('always leaves a key in use once one was stored, so calls never go back to the server configuration', function (string $status): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['status' => $status]);
+    $on = apeKey($this->claude, APE_FIRST);
+    $off = apeKey($this->claude, APE_SECOND, 'off');
+    $editor = app(AiProviderEditor::class);
+    foreach ([[], [$off->ulid => false], [$on->ulid => false, $off->ulid => false]] as $keys) {
+        $result = $editor->save($this->admin, $this->claude->ulid, $editor->seen($this->claude->refresh()), 'Khác', false, false, $keys, [], false, true);
+        expect($result)->toBe(AiProviderResult::NoKey);
+    }
+    expect(AiProviderKey::query()->orderBy('id')->pluck('status')->all())->toBe(['active', 'off'])
+        ->and($this->claude->refresh()->name)->toBe('Anthropic');
+})->with(['active', 'paused']);
 
 it('says when another provider has the name', function (): void {
     apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvName', ' openai ')->call('saveProvider')->assertHasErrors('pvName')
