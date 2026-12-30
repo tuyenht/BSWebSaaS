@@ -73,6 +73,14 @@ final class SupportSession
         return $this->current() !== null;
     }
 
+    /** Whether a session for this very website is running now, not merely remembered after its time. */
+    public function liveOn(int $siteId): bool
+    {
+        $session = $this->current();
+
+        return $session !== null && $session['expires_at'] > now()->getTimestamp() && $session['site_id'] === $siteId;
+    }
+
     /** Refuse an action that must never be done on someone's behalf. */
     public function forbid(): void
     {

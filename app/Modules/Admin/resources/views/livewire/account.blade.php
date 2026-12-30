@@ -82,7 +82,7 @@
         @if ($needTwoFactor)
             <div class="ac-al" data-k="warning" role="note">
                 <x-bs-admin::icon name="ri-shield-keyhole" class="mt-0.5 {{ $glyph }}" />
-                <span><strong>{{ $t('tfa_plat_need_title') }}</strong> {{ $t($noPassword ? 'tfa_plat_need_body_no_password' : 'tfa_plat_need_body') }}</span>
+                <span><strong>{{ $t($platform ? 'tfa_plat_need_title' : 'tfa_site_need_title') }}</strong> {{ $t(($platform ? 'tfa_plat_need_body' : 'tfa_site_need_body').($noPassword ? '_no_password' : '')) }}</span>
             </div>
         @endif
 
@@ -340,7 +340,7 @@
                                     <span class="ac-chip" data-t="warn"><x-bs-admin::icon name="ri-shield" class="{{ $small }}" />{{ $t('tfa_off') }}</span>
                                 @endif
                                 @if ($keepsAuthenticator)
-                                    <span class="ac-chip" data-t="brand"><x-bs-admin::icon name="ri-lock-2" class="{{ $small }}" />{{ $t('tfa_plat_chip') }}</span>
+                                    <span class="ac-chip" data-t="brand"><x-bs-admin::icon name="ri-lock-2" class="{{ $small }}" />{{ $t($staffAccount ? 'tfa_plat_chip' : 'tfa_site_chip') }}</span>
                                 @endif
                             </div>
                             <div class="ac-cb">
@@ -522,7 +522,7 @@
                                         </div>
                                     </div>
                                     @if ($keepsAuthenticator)
-                                        <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" /><span>{{ $t('tfa_plat_rule') }}</span></p>
+                                        <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" /><span>{{ $t($staffAccount ? 'tfa_plat_rule' : 'tfa_site_rule') }}</span></p>
                                     @else
                                     <div class="m-0 h-px bg-border"></div>
                                     <div class="ac-tfa">
@@ -607,7 +607,7 @@
                                     <span class="ac-hint m-0" id="ac-pk-h">{{ $passkeyLock ?? $t('pk_add_hint', ['max' => \App\Modules\Identity\Passkeys\PasskeyService::MAX_PER_HOST, 'count' => $passkeyLeft]) }}</span>
                                 </div>
                                 @if ($keepsAuthenticator)
-                                    <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" /><span>{{ $t('pk_plat_rule') }}</span></p>
+                                    <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" /><span>{{ $t($staffAccount ? 'pk_plat_rule' : 'pk_site_rule') }}</span></p>
                                 @endif
                                 @if ($readOnly)
                                     <span class="ac-why"><x-bs-admin::icon name="ri-lock" class="mt-0.5 {{ $small }}" />{{ $t('ro_body') }}</span>
