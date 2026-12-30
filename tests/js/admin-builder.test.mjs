@@ -1089,12 +1089,24 @@ test('the builder acts on a click on the page only while that page shows the blo
     assert.equal(b.rev, rev);
 
     // lost to the network: no success, only the end; the blocks are as they were, the page is current again
+    // and the last press is acted on, once
     u.respond();
-    click({ type: 'insert', at: 2 });
-    assert.deepEqual(did.at(-1), ['insert', 2]);
+    assert.deepEqual(did, [['select', 1], ['insert', 2]]);
+    b.keepRev();
+    assert.equal(did.length, 2);
+
+    // not when the member went on elsewhere meanwhile
+    u = update();
+    click({ type: 'select', i: 0 });
+    b.sel = 1;
+    u.respond();
+    b.sel = null;
+    b.keepRev();
+    assert.equal(did.length, 2, 'another block was chosen since');
 
     // an update that moves the blocks lands: the page on screen shows the old order, nothing is taken
     u = update();
+    click({ type: 'select', i: 0 });
     b.$wire.blocks = [{ type: 'hero' }, { type: 'cta' }];
     u.succeed();
     u.respond();

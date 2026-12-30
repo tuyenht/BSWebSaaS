@@ -662,6 +662,8 @@ export function builder(cfg) {
         restoring: false,
         pending: 0,
         waits: [],
+        // the last press on the page that came while an update was on its way (pressLater)
+        later: null,
         toast: null,
         toastSeq: 0,
         // what a screen reader hears after «Hoàn tác» / «Làm lại» (x-bs-admin::sr-live)
@@ -1246,7 +1248,10 @@ export function builder(cfg) {
             this.typeSent();
             this.pending++;
             let ended = false;
-            succeed(() => requestAnimationFrame(() => this.changed()));
+            succeed(() => {
+                this.unsentFor = null; // what an earlier send lost went with this one
+                requestAnimationFrame(() => this.changed());
+            });
             respond(() => {
                 if (!ended) {
                     ended = true;
@@ -1293,6 +1298,22 @@ export function builder(cfg) {
             // a page drawn while this update was on its way has its `rev` but not its blocks
             if (this.frames[this.shown]?.print === print) {
                 this.lookBack();
+            }
+            this.pressLater();
+        },
+
+        // A press on the page while an update is on its way (the draft saves itself soon after a change) is acted
+        // on once the page is known to show the blocks as they are. The newest one counts, and none does after
+        // the page was drawn anew, or once the member went on elsewhere: another block chosen, the focus moved.
+        pressLater() {
+            const was = this.later;
+            if (!was || this.pending > 0) {
+                return;
+            }
+            this.later = null;
+            const frame = this.frames[this.shown];
+            if (frame === was.frame && this.typeCurrent(frame, this.rev) && this.sel === was.sel && globalThis.document?.activeElement === was.at) {
+                this.pressed(was.d);
             }
         },
 
@@ -1431,6 +1452,7 @@ export function builder(cfg) {
             // (admin-session.js)
             if (['key', 'select', 'insert', 'add', 'text', 'typed', 'done'].includes(d.type)) {
                 window.bsPersonActed?.();
+                this.later = null;
             }
             if (d.type === 'ready') {
                 clearTimeout(this._timer);
@@ -1517,11 +1539,21 @@ export function builder(cfg) {
                 if (this.typeCurrent(this.frames[this.shown], this.rev) && typeof this.names[d.i] === 'string') {
                     this.remove(d.i, true);
                 }
-            } else if (d.type === 'text') {
-                if (this.typeHears()) {
-                    this.typeAsk(d);
+            } else if (['text', 'slide', 'select', 'insert'].includes(d.type)) {
+                const frame = this.frames[this.shown];
+                if (d.type === 'text' ? this.typeHears() : this.typeCurrent(frame, this.rev)) {
+                    this.pressed(d);
+                } else if (this.pending > 0) {
+                    this.later = { d, frame, sel: this.sel, at: globalThis.document?.activeElement };
                 }
-            } else if (d.type === 'slide' && this.typeCurrent(this.frames[this.shown], this.rev)) {
+            }
+        },
+
+        // a press on the page that counts: words, a slide's arrows or dots, a block, «Chèn khối»
+        pressed(d) {
+            if (d.type === 'text') {
+                this.typeAsk(d);
+            } else if (d.type === 'slide') {
                 // a slide shown with the page's arrows or dots: its block chosen, its card in «Nội dung» marked
                 this.keepSlide(d.i, d.n);
                 if (this.sel !== d.i) {
@@ -1531,7 +1563,7 @@ export function builder(cfg) {
                 if (panel) {
                     markItem(panel, d.i, 'slides', d.n, () => this.sel === d.i);
                 }
-            } else if ((d.type === 'select' || d.type === 'insert') && this.typeCurrent(this.frames[this.shown], this.rev)) {
+            } else {
                 this.pop = null;
                 if (d.type === 'select') {
                     this.choose(d.i, d.kb === true);

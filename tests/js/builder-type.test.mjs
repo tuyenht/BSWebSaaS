@@ -1093,6 +1093,31 @@ test('right after typing the page still takes clicks; after any other update it 
     assert.equal(await e.click('Mới'), null);
 });
 
+test('a press made while the draft is being saved is acted on once it is saved', async (t) => {
+    const e = editor(t);
+    e.b.frames.a.print = e.b.printNow(); // the page shows the blocks as they are
+    const edits = () => e.told.filter((m) => m.type === 'edit').map((m) => m.value);
+    let saving = e.b.$wire.$commit();
+    e.click('Cũ');
+    assert.deepEqual(edits(), [], 'not while the save is on its way');
+    await saving;
+    await wait(40);
+    assert.deepEqual(edits(), ['Cũ']);
+    e.from({ type: 'done', ask: e.told.at(-1).ask, text: 'Cũ', back: true });
+
+    // Escape, or another part of the editor used meanwhile: the press is given up
+    for (const elsewhere of [() => e.from({ type: 'key', key: 'Escape' }), () => e.w.document.querySelector('textarea').focus()]) {
+        e.b.sel = 0;
+        saving = e.b.$wire.$commit();
+        e.click('Cũ');
+        elsewhere();
+        await saving;
+        await wait(40);
+        assert.deepEqual(edits(), ['Cũ']);
+        e.w.document.activeElement.blur();
+    }
+});
+
 test('a card the website fills says where it comes from; the block’s own heading is still typed in', async (t) => {
     const from = { src: 'SRC', edit: 'EDIT', note: 'NOTE', url: '/admin/content?section=posts' };
     const e = editor(t, { bound: { 0: from } });
@@ -1725,7 +1750,8 @@ test('the icon dialog writes a choice once and closes, a place once and stays, a
     const box = new Function(`return (${script})`)();
     box.$wire = { setButtonIcon: (...a) => calls.push(['button', ...a]), setBlockIcon: (...a) => calls.push(['block', ...a]) };
     let watch = null;
-    new Function('$watch', 'window', 'CustomEvent', data[2])((name, f) => (watch = f), { dispatchEvent: (e) => shut.push([e.type, e.detail.i]) }, CustomEvent);
+    // Alpine reads the dialog's own fields by their names there
+    new Function('box', '$watch', 'window', 'CustomEvent', `with (box) { ${data[2]} }`)(box, (name, f) => (watch = f), { dispatchEvent: (e) => shut.push([e.type, e.detail.i, e.detail.done]) }, CustomEvent);
     const at = { set: 'buttons', button: '0.props.slides.1.cta_url', i: 0, current: 'phone', pos: 'after' };
     box.pick = { ...at };
     assert.equal(box.now(), 'Điện thoại');
@@ -1745,10 +1771,14 @@ test('the icon dialog writes a choice once and closes, a place once and stays, a
     box.place('before');
     box.choose('truck');
     assert.deepEqual(calls, [['block', 2, 'items', 1, 'truck']], 'a list’s icon has no place');
+    // $watch hands over a copy of the pick made before the choice: that one was made is said by the dialog itself
     watch(null, at);
     watch(null, { set: 'features', i: 2 });
     watch(at, null);
-    assert.deepEqual(shut, [['bs-icon-shut', 0]]);
+    box.done = false;
+    watch(null, { set: 'features', i: 2, page: true });
+    assert.deepEqual(shut, [['bs-icon-shut', 0, true], ['bs-icon-shut', 2, false]]);
+    assert.match(view, /x-on:bs-icon-pick\.window="q = ''; done = false; pick = \$event\.detail;/, 'each opening starts with none chosen');
 });
 
 test('the page draws the same fields only when it draws as many, each list in its order', () => {
