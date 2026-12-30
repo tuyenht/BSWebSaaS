@@ -10,7 +10,7 @@
  * An Vinh's current values (what you'll see if you inspect a rendered page):
  *   --ink      #111111 default → An Vinh #0f172a (slate-900) — headings, dark
  *              surface fills (header/footer)
- *   --primary  #3b82f6 default → An Vinh #f59e0b (amber-500) — the site's own
+ *   primary    #3b82f6 default → An Vinh #f59e0b (amber-500) — the site's own
  *              colour: accent, CTA, section borders (painted as `--color-primary`)
  *   --surface  #ffffff (card backgrounds; page-bg/pagination-bg are tints of it)
  *   --body     #333333 default → An Vinh #334155 (slate-700) — long-form copy;
@@ -27,7 +27,7 @@
  *   details sit straight on the page (a light brand like An Vinh's amber alone reads ≈2.1:1).
  *   Fills, borders and accents are painted `var(--color-primary)` and what is drawn on a fill is
  *   `var(--color-on-primary)`; brand-colored text and icons on the dark header/footer/bands are
- *   `var(--color-primary-on-dark)`. `--primary` is the colour the site chose.
+ *   `var(--color-primary-on-dark)`. The `primary` seed stays the colour the site chose.
  *
  * Architecture: BEM (.block__element--modifier), mobile-first, zero JS framework.
  * No @import 'tailwindcss' — passed through Vite as plain CSS.
