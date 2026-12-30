@@ -327,10 +327,11 @@ it('leaves no hidden annex behind when the file is taken off, and puts back exac
         app(LegalDocumentFiles::class)->sync($post, $all, $user);
         app(MoveEntryToSection::class)->handle($post->fresh(), DocumentLibrary::KEY, $library, $user, 'vi');
 
-        $editor = dleOpen($user, $post->fresh())->assertSet('legalFiles', $all)
+        $editor = dleOpen($user, $post->fresh())->assertSet('legalFiles', [$all[0]])
             ->assertSee('chinh.pdf')->assertDontSee('phu-luc-1.pdf')
             ->call('dropLegalFile', $all[0])->assertSet('legalFiles', [])->assertDontSee('phu-luc-1.pdf')
-            ->call('undoLegalFile')->assertSet('legalFiles', $all);
+            ->call('undoLegalFile')->assertSet('legalFiles', [$all[0]])->call('save')->assertHasNoErrors();
+        expect(dleFiles($post))->toBe($all);
 
         $editor->call('dropLegalFile', $all[0])->call('save')->assertHasNoErrors();
         expect(dleFiles($post))->toBe([]);

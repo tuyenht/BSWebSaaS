@@ -128,6 +128,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\LegalDocumentFiles;
@@ -4030,8 +4031,73 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         file_put_contents($dir.'/'.$name.'.html', $swap($html, $part, 'admin\\.entries\\.editor'));
     }
 
+    // «Thư viện tài liệu»: its list with a PDF, a picture, a long name and a draft without a file, a search
+    // that finds nothing, and the editor with the file, without it, just taken off, refused and only read.
+    [$guide, $bare] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        $root = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 90]);
+        $root->translations()->create(['locale' => 'vi', 'name' => 'Thư viện tài liệu', 'slug' => 'thu-vien-tai-lieu']);
+        ContentSection::query()->create(['key' => DocumentLibrary::KEY, 'label' => 'Thư viện tài liệu', 'entry_type' => 'post', 'taxonomy_id' => $root->id, 'permission_prefix' => 'entries', 'sort_order' => 90]);
+        $groups = [];
+        foreach (['Catalogue', 'Hồ sơ', 'Bảng kỹ thuật'] as $i => $name) {
+            $groups[$name] = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => $i, 'parent_id' => $root->id]);
+            $groups[$name]->translations()->create(['locale' => 'vi', 'name' => $name, 'slug' => 'tai-lieu-'.$i]);
+        }
+        $made = [];
+        foreach ([
+            ['Catalogue sản phẩm 2027', 'Catalogue', 'application/pdf', 8_808_038],
+            ['Hồ sơ năng lực Công ty Demo', 'Hồ sơ', 'application/pdf', 5_347_737],
+            ['Bảng dung sai gia công tiêu chuẩn cho chi tiết phay, tiện, khoan và mài bằng thép không gỉ, nhôm và đồng thau dùng trong xưởng cơ khí chính xác', 'Bảng kỹ thuật', 'image/png', 430_080],
+            ['Bảng giá phụ tùng quý I/2027', 'Catalogue', null, 0],
+        ] as $i => [$title, $group, $mime, $size]) {
+            $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id, 'meta' => []]);
+            $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'tai-lieu-mau-'.$i, 'status' => 'draft', 'body' => ['blocks' => []]]);
+            $entry->assignCategories([$groups[$group]->id]);
+            if ($mime !== null) {
+                $ending = $mime === 'image/png' ? '.png' : '.pdf';
+                $hash = hash('sha256', 'document-library-'.$i);
+                $file = Media::query()->create(['collection' => 'library', 'slug' => 'tai-lieu-mau-'.$i, 'hash' => $hash, 'original_filename' => 'tai-lieu-mau-'.$i.$ending,
+                    'storage_key' => 's/library/tai-lieu-mau-'.$i.'-'.substr($hash, 0, 12).$ending, 'disk' => 'r2', 'mime' => $mime, 'size' => $size]);
+                app(LegalDocumentFiles::class)->attachOne($entry->fresh(), $file->ulid, $owner);
+                $entry->update(['status' => 'published', 'published_at' => CarbonImmutable::parse('2026-12-10')->addDays($i)]);
+            }
+            $made[] = $entry->fresh();
+        }
+        $made[0]->translations()->create(['locale' => 'en', 'title' => 'Product catalogue 2027', 'slug' => 'product-catalogue-2027', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return [$made[0], $made[3]];
+    });
+    foreach ([
+        'document-library-list' => ['', ['Catalogue sản phẩm 2027', 'data-file', 'data-no-file']],
+        'document-library-list-none' => ['&q=khongcotailieunao', ['khongcotailieunao']],
+    ] as $name => [$query, $shown]) {
+        $this->flushSession();
+        app('livewire')->flushState();
+        $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content?section='.DocumentLibrary::KEY.$query)->assertOk()->getContent();
+        expect($html)->toContain(...$shown);
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    $html = $documentPage($guide);
+    expect($html)->toContain('tai-lieu-mau-0.pdf', 'Nhóm tài liệu');
+    file_put_contents($dir.'/document-library-editor.html', $html);
+    $readOnly = $documentPage($guide, '?locale=en');
+    expect($readOnly)->toContain('tai-lieu-mau-0.pdf')->not->toContain('id="entry-legal-add"');
+    file_put_contents($dir.'/document-library-editor-read.html', $readOnly);
+    $html = $documentPage($bare);
+    foreach ([
+        'document-library-editor-missing' => ['Chưa đăng được: tài liệu chưa có tệp', fn () => Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $bare->ulid])->call('publish')],
+        'document-library-editor-dropped' => ['id="entry-legal-undo"', function () use ($guide, $owner) {
+            $form = Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $guide->ulid]);
+
+            return $form->call('dropLegalFile', $form->get('legalFiles')[0]);
+        }],
+    ] as $name => [$shown, $state]) {
+        $part = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($state()));
+        expect($part)->toContain($shown);
+        file_put_contents($dir.'/'.$name.'.html', $swap($html, $part, 'admin\\.entries\\.editor'));
+    }
+
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line
-    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(255);
+    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(261);
 });
 
 /** «Văn phong thương hiệu» of website 1 in its states, each to its file; its posts, its row and the switch go back as they were. */
