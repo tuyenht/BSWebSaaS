@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Storefront\Markdown\AiToolReads;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
@@ -156,6 +157,20 @@ it('counts after the website’s transaction, over a connection that is soon giv
         ->and(config('database.redis.counts.max_retries'))->toBe(0)
         ->and(array_diff_key(config('database.redis.counts'), ['timeout' => 1, 'read_timeout' => 1, 'max_retries' => 1]))
         ->toBe(array_intersect_key(config('database.redis.default'), array_flip(['url', 'host', 'username', 'password', 'port', 'database'])));
+});
+
+it('names a website by the address it is served at, one that has none by its number', function (): void {
+    $siteId = aiReadsSite();
+    Domain::query()->where('site_id', $siteId)->update(['is_primary' => false]);
+    Domain::query()->create(['site_id' => $siteId, 'hostname' => 'xuongmau.example', 'kind' => 'custom', 'is_primary' => true, 'verified_at' => now(), 'ssl_status' => 'active']);
+    $this->reads->add($siteId, 'GPTBot', AiToolReads::INDEX);
+
+    Artisan::call('ai-reads:report', ['--months' => 1]);
+    expect(Artisan::output())->toContain('1 website had')->toMatch('/\|\s*xuongmau\.example\s*\|/')->not->toContain('mau.platform.test');
+
+    $this->reads->add(987654321, 'GPTBot', AiToolReads::INDEX);
+    Artisan::call('ai-reads:report', ['--months' => 1]);
+    expect(Artisan::output())->toContain('2 websites had', 'no. 987654321');
 });
 
 it('goes back whole months, also from the 31st', function (): void {

@@ -211,7 +211,8 @@ return [
         ],
 
         // The store of 'default', for numbers nobody waits for: a store that hangs is given up on at once, not
-        // after PHP's own 60 seconds, and never asked again. The limits are in seconds.
+        // after PHP's own 60 seconds, and never asked again. The limits are in seconds; looking up the name of the
+        // host is outside them.
         'counts' => [
             'url' => env('REDIS_URL'),
             'host' => env('REDIS_HOST', '127.0.0.1'),

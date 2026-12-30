@@ -49,8 +49,8 @@ final class AiToolReadsReport extends Command
                 $listed = array_slice(self::rows($websites), 0, $limit);
                 $hosts = $directory->hostsOfMany(array_map(static fn (array $row): int => (int) $row[0], $listed));
                 $this->table(['Website', 'Markdown', 'Links', 'llms.txt'], array_map(
-                    // one that has no address any more is known by its number only
-                    static fn (array $row): array => [$hosts[(int) $row[0]][0] ?? 'no. '.$row[0], $row[2], $row[3], $row[4]],
+                    // the address it is served at; one that is not open by its oldest, one with none left by its number
+                    static fn (array $row): array => [$directory->addressInService((int) $row[0])['host'] ?? $hosts[(int) $row[0]][0] ?? 'no. '.$row[0], $row[2], $row[3], $row[4]],
                     $listed,
                 ));
             }
