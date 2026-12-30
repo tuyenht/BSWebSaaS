@@ -12,6 +12,10 @@ namespace App\Modules\Storefront\Markdown;
  * The pass only estimates the depth: the parser adds elements nobody wrote (`<table><td>` nests four deep)
  * and ignores some closing tags counted here. So what it takes as closed by its spelling alone is counted
  * too (MAX_DOUBTFUL), and PageDocument measures the real depth before it copies anything.
+ *
+ * Not counted at all: a formatting tag left open (`<b>`, `<i>`), which the parser opens again in every later
+ * paragraph, so the page holds more elements than tags. What keeps those out is that text reaches a page
+ * cleaned, every tag closed (RichTextSanitizer), and that embed code is left out of a reading (SiteEmbedCode).
  */
 final class PageSize
 {
