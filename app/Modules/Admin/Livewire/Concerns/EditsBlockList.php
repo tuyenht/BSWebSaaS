@@ -52,6 +52,7 @@ use Livewire\Attributes\Locked;
  */
 trait EditsBlockList
 {
+    use EditsColumnsBlock;
     use PicksBlockContent;
 
     /** Block image picker: the target prop path inside $blocks (e.g. "0.props.image_url" or
@@ -1073,6 +1074,9 @@ trait EditsBlockList
                 'cta_label' => Cast::string(__('storefront.pricing_contact', [], $in('storefront.pricing_contact'))),
                 'cta_url' => '/lien-he',
             ]), [1, 2]);
+        }
+        if ($type === 'columns') {
+            $props['items'] = $this->newColumnsItems();
         }
 
         return $props;
