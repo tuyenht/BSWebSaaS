@@ -6468,6 +6468,7 @@
     "menus.ui_already_tip": "Đã có trong trình đơn này — thêm nữa sẽ trùng mục",
     "menus.ui_unpublished": "Chưa đăng",
     "menus.ui_no_match": "Không có mục nào khớp với từ bạn tìm.",
+    "menus.ui_none_yet": "Chưa có mục nào để thêm.",
     "menus.ui_searching": "Đang tìm…",
     "menus.ui_add_n": "Thêm :n mục đã chọn",
     "menus.ui_pick_first": "Chọn mục để thêm",

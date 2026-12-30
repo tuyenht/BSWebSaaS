@@ -859,7 +859,8 @@
                                         x-bind:aria-label="{{ \Illuminate\Support\Js::from(['page' => $u('find_page'), 'category' => $u('find_category'), 'product' => $u('find_product'), 'special' => $u('find_special')])->toHtml() }}[tab]"
                                         x-bind:placeholder="{{ \Illuminate\Support\Js::from(['page' => $u('find_page'), 'category' => $u('find_category'), 'product' => $u('find_product'), 'special' => $u('find_special')])->toHtml() }}[tab]" />
                                 </div>
-                                <div class="max-h-[300px] overflow-auto border-t border-border" :aria-busy="searching">
+                                {{-- the first list is asked for when the card comes into view, not with every opening of the screen --}}
+                                <div class="max-h-[300px] overflow-auto border-t border-border" :aria-busy="searching" x-intersect.once="listed || find()">
                                     <template x-for="s in srcRows()" :key="s.key">
                                         <button type="button" class="hit-area flex min-h-menu-row w-full items-center gap-2.5 border-t border-border-soft px-3 py-2 text-left first:border-t-0 hover:bg-surface-muted disabled:cursor-not-allowed"
                                                 x-bind:disabled="s.used" :aria-pressed="!!picked[s.key]" x-on:click="togglePick(s)" :title="s.used ? @js($u('already_tip')) : ''">
@@ -872,7 +873,7 @@
                                             <x-bs-admin::badge soft pill color="warning" x-show="s.draft">{{ $u('unpublished') }}</x-bs-admin::badge>
                                         </button>
                                     </template>
-                                    <p x-show="!srcRows().length && !searching" class="px-3.5 py-5 text-center text-caption leading-relaxed text-text-muted">{{ $u('no_match') }}</p>
+                                    <p x-show="listed && !srcRows().length && !searching" class="px-3.5 py-5 text-center text-caption leading-relaxed text-text-muted" x-text="search.trim() ? @js($u('no_match')) : @js($u('none_yet'))"></p>
                                     <p x-show="searching && !srcRows().length" role="status" class="px-3.5 py-5 text-center text-caption text-text-muted">{{ $u('searching') }}</p>
                                 </div>
                                 <div class="border-t border-border px-3 py-2.5">
