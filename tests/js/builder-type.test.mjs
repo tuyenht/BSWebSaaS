@@ -1161,6 +1161,11 @@ test('the page makes a press again on the words of the field it was made on, or 
     assert.equal((await again({ path: '', text: 'Gọi ngay' }))?.text, 'Gọi ngay');
     assert.equal(await again({ path: '', text: 'Không có' }), undefined);
     assert.equal(await again({ i: 1, path: '', text: 'Khác' }), undefined, 'only in the chosen block');
+    p.sent.length = 0;
+    p.tell({ type: 'again', i: 0, path: 'heading', text: 'Xin chào' });
+    p.w.dispatchEvent(new p.w.Event('pointerdown'));
+    await wait(5);
+    assert.equal(p.last('text'), undefined, 'nor once the member has pressed something else on this page');
     assert.equal(await again({ path: 5, text: 'Gọi ngay' }), undefined);
 });
 

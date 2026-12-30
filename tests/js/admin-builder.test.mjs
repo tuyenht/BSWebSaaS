@@ -1806,6 +1806,37 @@ test('words typed with the focus on a block\'s button neither press it nor remov
     assert.equal(keys().at(-1), 'Escape');
 });
 
+test('words typed while the next page takes the place of the one shown go on there: no key of theirs presses or removes a block', async (t) => {
+    const key = ({ w, layer }, now, kind, k, on = '.pbx-pick[data-i="0"]') => {
+        const e = new w.KeyboardEvent(kind, { key: k, bubbles: true, cancelable: true });
+        Object.defineProperty(e, 'timeStamp', { value: now });
+
+        return layer().querySelector(on).dispatchEvent(e);
+    };
+    const old = await bridge(t, [0, 1]);
+    old.tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    const parent = old.w.parent;
+    key(old, 5000, 'keydown', 'a');
+    assert.equal(key(old, 5100, 'keydown', ' '), false);
+
+    const next = await bridge(t, [0, 1]);
+    Object.defineProperty(next.w, 'parent', { value: parent, configurable: true });
+    next.tell({ type: 'init', names: ['A', 'B'], say: SAY }, { source: parent });
+    old.sent.length = 0;
+    assert.equal(key(next, 5200, 'keyup', ' '), false, 'gone down on the page before');
+    assert.equal(key(next, 5300, 'keydown', ' '), false);
+    key(next, 5300, 'keyup', ' ');
+    assert.equal(key(next, 5900, 'keydown', 'Backspace'), false);
+    assert.deepEqual([...old.sent, ...next.sent].filter((s) => s.m.type === 'key'), []);
+    assert.equal(key(next, 6000, 'keydown', 'Enter', '.pbx-ins'), true, 'another button is not held back');
+
+    // the run over, one key alone is meant, however new the page is
+    assert.equal(key(next, 6950, 'keydown', ' '), true);
+    assert.equal(key(next, 6960, 'keyup', ' '), true);
+    key(next, 6970, 'keydown', 'Backspace');
+    assert.deepEqual([...old.sent, ...next.sent].filter((s) => s.m.type === 'key').map((s) => s.m.key), ['Backspace']);
+});
+
 // a builder with an editor that counts its layout as the server does: every change one version more
 function undoRig(t) {
     globalThis.window = { location: { origin: ORIGIN } };

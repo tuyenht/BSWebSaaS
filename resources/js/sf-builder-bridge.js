@@ -874,7 +874,8 @@ if (nonce && window.parent !== window && error) {
             type?.edit(d);
         } else if ((d.type === 'start' || d.type === 'again') && whole(d.i)) {
             // words the editor put on the page, or ones pressed on the page before this one: pressed here
-            typeLoad().then(() => type?.[d.type](d.i, d.path, d.text));
+            const n = presses; // (unless another press came first)
+            typeLoad().then(() => n === presses && type?.[d.type](d.i, d.path, d.text));
         } else if (d.type === 'scroll' && (d.off >= 0 || d.i === 0)) {
             // the page before this one was scrolled while this one was drawn
             goTo(d.i, d.off);
@@ -901,6 +902,7 @@ if (nonce && window.parent !== window && error) {
     let early = false;
     window.addEventListener('pointerdown', () => {
         early = !named;
+        presses++;
         send({ type: 'down' }); // the editor puts no other page under a press that has begun
     }, true);
     document.addEventListener('click', (e) => {
@@ -924,12 +926,15 @@ if (nonce && window.parent !== window && error) {
 
     // Who presses a block once and goes on typing means words, not the builder: from a letter on a block's button
     // until RUN ms after the last key, Space and Enter press nothing there, and Backspace and Delete remove nothing.
-    // Space presses a button as it comes up, in one browser even when its way down was stopped
+    // Space presses a button as it comes up, in one browser even when its way down was stopped.
+    // The end of the run is kept on the editor's window: the page that takes the place of this one in the middle of
+    // it goes on with it (each page counts its own time from its own start)
     const RUN = 1000;
-    let runTo = 0;
     let held = false;
+    const typed = (e) => performance.timeOrigin + e.timeStamp;
+    const running = (e) => e.target.closest?.('.pbx-pick') && typed(e) < window.parent.pbRun;
     window.addEventListener('keyup', (e) => {
-        if (held && e.key === ' ') {
+        if (e.key === ' ' && (held || running(e))) {
             held = false;
             e.preventDefault();
         }
@@ -960,10 +965,10 @@ if (nonce && window.parent !== window && error) {
         } else if (!mod && !e.altKey && e.target.closest?.('.pbx-pick')) {
             const drop = k === 'Delete' || k === 'Backspace';
             const mine = drop || k === ' ' || k === 'Enter';
-            const run = e.timeStamp < runTo; // words are being typed
+            const run = running(e); // words are being typed
             // (229: a letter an input method is putting together)
             if (mine ? run : k.length === 1 || e.keyCode === 229) {
-                runTo = e.timeStamp + RUN;
+                window.parent.pbRun = typed(e) + RUN;
             }
             if (k === ' ') {
                 held = run;
