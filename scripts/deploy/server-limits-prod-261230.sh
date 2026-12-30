@@ -70,19 +70,22 @@ TEE=$!
 export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 CI=true
 
 # ---------------------------------------------------------------- stops
-rollback_lines() { # the commit is the one step 0 wrote down: what was typed for this run may be another
-    local up='docker compose up -d --no-deps --pull never' old
+rollback_script() { printf 'Lùi bằng script: bash %s rollback\n' "$SELF"; }
+rollback_lines() { # the commit is the one step 0 wrote down: what was typed for this run may be another.
+    # Each line that changes something looks at prod's commit first: a log is read again long after, when prod has moved on
+    local up='docker compose up -d --no-deps --pull never' old target at
     local left="docker ps -aq --filter label=com.docker.compose.project=$PROJECT --filter status=created --filter label=com.docker.compose.service"
-    old=$(cat "$STATE/old" 2>/dev/null || true)
-    printf 'Lùi bằng script: bash %s rollback\n' "$SELF"
-    if [ -z "$old" ]; then printf 'Không đọc được commit cũ trong %s nên không có dòng lùi tay: nhắn AI ngay.\n' "$STATE"; return 0; fi
-    printf 'Lùi tay chỉ khi script không chạy được, gõ lần lượt:\n'
+    old=$(cat "$STATE/old" 2>/dev/null || true) target=$(cat "$STATE/target" 2>/dev/null || true)
+    rollback_script
+    if [ -z "$old" ] || [ -z "$target" ]; then printf 'Không đọc được commit cũ trong %s nên không có dòng lùi tay: nhắn AI ngay.\n' "$STATE"; return 0; fi
+    at="cd $PROD && [ \"\$(git rev-parse HEAD)\" = $old ]"
+    printf 'Lùi tay chỉ khi script không chạy được, gõ lần lượt (prod đã lên bản mới hơn thì các dòng này không làm gì):\n'
     printf '  %s=caddy | xargs -r docker rm\n' "$left"   # as leftover() below
-    printf '  cd %s && git reset -q --hard %s && %s -t 5 --force-recreate caddy\n' "$PROD" "$old" "$up"
-    printf '  docker stop %sscheduler; docker stop -t %s %shorizon\n' "$P" "$HORIZON_GRACE" "$P"
+    printf "  cd %s && git rev-parse HEAD | grep -qxE '%s|%s' && git reset -q --hard %s && %s -t 5 --force-recreate caddy\n" "$PROD" "$old" "$target" "$old" "$up"
+    printf '  %s && { docker stop %sscheduler; docker stop -t %s %shorizon; }\n' "$at" "$P" "$HORIZON_GRACE" "$P"
     printf '  %s=valkey | xargs -r docker rm\n' "$left"
-    printf '  cd %s && %s -t 60 --force-recreate valkey && docker start %shorizon %sscheduler\n' "$PROD" "$up" "$P" "$P"
-    printf '  rm -f %s\n' "$HOLD"
+    printf '  %s && %s -t 60 --force-recreate valkey && docker start %shorizon %sscheduler\n' "$at" "$up" "$P" "$P"
+    printf "  grep -qs '^%s ' %s && rm -f %s\n" "$HOLD_MARK" "$HOLD" "$HOLD"
 }
 die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the full stop once
     if [ "$BASH_SUBSHELL" -gt 0 ]; then printf '!!!!! %s\n' "$*" >&2; exit 1; fi
@@ -149,7 +152,7 @@ gate_file() { # blob of the Caddyfile the running Caddy sees; empty when it does
 take_lock() { # held until this script ends
     [ -z "$LOCKED" ] || return 0
     exec 9> "$LOCKFILE"
-    flock -n 9 || die "một lần deploy khác đang chạy (khóa $LOCKFILE); lần gõ này chưa đổi gì"
+    flock -n 9 || die "một lần deploy khác đang chạy (khóa $LOCKFILE); lần gõ này chưa đổi gì. Vừa có lần chạy bị cắt ngang thì phần còn lại của nó giữ khóa thêm một lúc: thử lại sau 2 phút"
     LOCKED=1
 }
 nobody_works() { ( exec 8>> "$LOCKFILE" && flock -n 8 ) 2>/dev/null; }   # looks only: the lock is free again at once
@@ -282,6 +285,7 @@ wait_edge() { # wait_edge <date +%s%N> <since when, in words>: until a page of e
         done
         echo "OK   $p trả 200 sau $(( ($(date +%s%N) - $1) / 1000000 )) ms kể từ $2"
     done
+    HINT="Website đã trả lời lại sau lần đổi này: chưa cần lùi ngay, nhắn AI xem trước"   # in place of the order to go back at once
 }
 
 # ---------------------------------------------------------------- checks
@@ -351,12 +355,13 @@ target_ok() { # everything about OLD..TARGET that git and GitHub can say
     git -C "$DEV" merge-base --is-ancestor "$TARGET" origin/main || die "đích ${TARGET:0:8} không nằm trên origin/main"
     git -C "$DEV" merge-base --is-ancestor "$OLD" "$TARGET" || die "commit prod ${OLD:0:8} không nằm trên đường tới đích ${TARGET:0:8}"
     expect "$CF | $GF của đích là bản đã thử" "$(git -C "$DEV" rev-parse "$TARGET:$CF" "$TARGET:$GF" | tr '\n' ' ')" "$CF_NEW $GF_NEW "
+    expect "bộ khung dùng để phân loại tệp là bản trong đích" "$(git -C "$DEV" hash-object --no-filters scripts/deploy/deploy.sh)" "$(git -C "$DEV" rev-parse "$TARGET:scripts/deploy/deploy.sh")"
     expect "script đang chạy là bản trong đích" "$(git -C "$DEV" hash-object --no-filters "$SELF")" "$(git -C "$DEV" rev-parse "$TARGET:$ME")"
     x=$(bash "$DEV/scripts/deploy/deploy.sh" classify "$DEV" "$OLD" "$TARGET") || die "bộ khung không phân loại được các tệp từ prod tới đích"
     x=$(awk -F'\t' 'NF && $1 != "tooling"' <<<"$x")
     if [ "$(awk -F'\t' '{print $1, $NF}' <<<"$x" | LC_ALL=C sort)" != "$(printf 'server %s\nserver %s' "$CF" "$GF")" ]; then
         sed -n '1,30s/^/     /p' <<<"$x"
-        die "từ prod ${OLD:0:8} tới đích ${TARGET:0:8} phải đổi đúng hai tệp máy chủ, ngoài công cụ, bài thử, tài liệu (danh sách ở trên): phần khác thì phát hành bằng bộ khung trước"
+        die "từ prod ${OLD:0:8} tới đích ${TARGET:0:8} phải đổi đúng hai tệp máy chủ, ngoài công cụ, bài thử, tài liệu (danh sách ở trên): phần khác thì phát hành bằng bộ khung trước, hoặc nếu nó vào main sau đợt này thì lấy đích là commit của chính đợt này"
     fi
     echo "OK   từ prod ${OLD:0:8} tới đích ${TARGET:0:8}: chỉ hai tệp máy chủ, ngoài ra là công cụ, bài thử, tài liệu"
     x=$(timeout 60 gh run list -R "$REPO" --workflow ci.yml --commit "$TARGET" --json event,status,conclusion) || die "không đọc được CI trên GitHub (gh)"
@@ -574,4 +579,4 @@ for s in 0 1 2 3; do
 done
 trap - ERR INT TERM HUP
 printf '\n===== XONG: prod ở %s, Valkey có trần %s MB, Caddy giới hạn cỡ thân yêu cầu. Nhắn AI: "xong đợt giới hạn máy chủ, xem log %s" =====\n' "${TARGET:0:8}" "$((VK_MAX_NEW / 1048576))" "$LOG"
-rollback_lines
+rollback_script
