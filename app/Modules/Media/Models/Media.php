@@ -231,12 +231,19 @@ final class Media extends Model
      */
     public static function typeAndSize(string $mime, int $bytes): string
     {
-        $kb = max(1, (int) round($bytes / 1024));
-        $size = $kb >= 1024
-            ? number_format($bytes / 1_048_576, 1, ',', '.').' MB'
-            : number_format($kb, 0, ',', '.').' KB';
+        $size = self::sizeLabel($bytes);
         $type = strtoupper(self::MIME_EXT_LABELS[$mime] ?? Str::after($mime, '/'));
 
         return $type === '' ? $size : $type.' · '.$size;
+    }
+
+    /** The size alone, as typeAndSize() writes it: "9,0 MB", "120 KB". */
+    public static function sizeLabel(int $bytes): string
+    {
+        $kb = max(1, (int) round($bytes / 1024));
+
+        return $kb >= 1024
+            ? number_format($bytes / 1_048_576, 1, ',', '.').' MB'
+            : number_format($kb, 0, ',', '.').' KB';
     }
 }

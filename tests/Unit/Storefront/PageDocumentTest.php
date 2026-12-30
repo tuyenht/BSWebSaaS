@@ -63,6 +63,7 @@ it('writes one element as its Markdown', function (string $html, string $markdow
     'a link around a card whose name holds typed brackets' => ['<a href="/a"><h3>Thép [A](B</h3><p>Lời</p></a>', "### [Thép \\[A\\](B](https://an.test/a)\n\nLời"],
     'a link around a card that holds a link' => ['<a href="/a"><h3>Xem <iframe src="https://www.youtube.com/embed/aqz-KE-bpKQ" title="Phim"></iframe></h3></a>', '### Xem [Phim](https://www.youtube.com/watch?v=aqz-KE-bpKQ)'],
     'a link named by its label' => ['<a href="/a" aria-label="Trang A"><svg></svg></a>', '[Trang A](https://an.test/a)'],
+    'a link with other words on a wide screen than on a phone' => ['<p><a href="/tep"><svg></svg><span class="sf-legal__wide">Toàn màn hình</span> <span class="sf-legal__narrow">Xem tệp PDF (1,2 MB)</span><span class="sr-only"> (mở thẻ mới)</span></a></p>', '[Xem tệp PDF (1,2 MB)](https://an.test/tep)'],
     'a link to a place on the page' => ['<p>Xem <a href="#hai">phần hai</a></p>', 'Xem phần hai'],
     'a film of a known host' => ['<iframe src="https://www.youtube.com/embed/aqz-KE-bpKQ" title="Xưởng"></iframe><iframe src="https://evil.test/x"></iframe>', '[Xưởng](https://www.youtube.com/watch?v=aqz-KE-bpKQ)'],
     'a number drawn for the eye with a hidden copy' => ['<p><span aria-hidden="true"><span>500</span><span class="a__b">+</span></span><span class="sr-only">500+</span></p>', '500+'],

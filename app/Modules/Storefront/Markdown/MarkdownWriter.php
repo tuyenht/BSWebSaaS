@@ -23,7 +23,9 @@ final readonly class MarkdownWriter
     /** Parts no reader of the text needs, or that only work in a browser. */
     private const string DROPPED = 'script, style, template, noscript, svg, canvas, object, embed, form, input, button, select, textarea, dialog, '
         .'[hidden]:not(.sf-slide__media), [style*="display:none" i], [style*="display: none" i], [style*="visibility:hidden" i], [style*="visibility: hidden" i], '
-        .'.sf-crumbs, .post-share, .post-toc, .post-toc-phone, .product-toc, .sf-doc__toc, .sf-map__col, .product__count';
+        .'.sf-crumbs, .post-share, .post-toc, .post-toc-phone, .product-toc, .sf-doc__toc, .sf-map__col, .product__count, '
+        // the wide screen's words of a link that also holds the phone's, which name the file
+        .'.sf-legal__wide';
 
     /** Words for screen readers only. */
     private const string HELPER_TEXT = '.sr-only, .visually-hidden';

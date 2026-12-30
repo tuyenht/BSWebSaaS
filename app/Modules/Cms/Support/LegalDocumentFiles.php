@@ -97,7 +97,7 @@ final readonly class LegalDocumentFiles
      * without files has no key. The ids are the caller's own (a page of documents); no file carries one.
      *
      * @param  list<int>  $entryIds
-     * @return array<int, list<array{ulid: string, name: string, mime: string, size: int, key: string}>>
+     * @return array<int, list<array{ulid: string, name: string, mime: string, size: int, key: string, width: int|null, height: int|null, alt: array<string, string>}>>
      */
     public function of(array $entryIds): array
     {
@@ -114,7 +114,7 @@ final readonly class LegalDocumentFiles
             ->orderBy('mediables.mediable_id')
             ->orderBy('mediables.sort_order')
             ->orderBy('mediables.id')
-            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'mediables.mediable_id']);
+            ->get(['media.ulid', 'media.slug', 'media.original_filename', 'media.mime', 'media.size', 'media.storage_key', 'media.width', 'media.height', 'media.alt', 'mediables.mediable_id']);
 
         $files = [];
         foreach ($rows as $media) {
@@ -124,6 +124,9 @@ final readonly class LegalDocumentFiles
                 'mime' => $media->mime,
                 'size' => $media->size,
                 'key' => $media->storage_key,
+                'width' => $media->width,
+                'height' => $media->height,
+                'alt' => array_filter($media->alt ?? [], is_string(...)),
             ];
         }
 

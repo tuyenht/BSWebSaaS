@@ -124,6 +124,7 @@ use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
 use App\Modules\Storefront\Http\Controllers\ConsentNoticePreviewController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\IssueBotCheck;
+use App\Modules\Storefront\Http\Controllers\LegalDocumentFileController;
 use App\Modules\Storefront\Http\Controllers\LlmsTxtController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
@@ -912,6 +913,16 @@ Route::get(PathBuilder::SEARCH_PATH, SearchController::class)
 Route::get('/{locale}'.PathBuilder::SEARCH_PATH, SearchController::class)
     ->where('locale', '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?')
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
+
+// ── The files of an official document (LegalDocumentFileController): the default language unprefixed, every
+//    other public language under its prefix, then the document's own path. The storefront's own middleware,
+//    so a site that is not open shows its state page here too, and a file nobody may read answers like any
+//    address with no page. The answer is a redirect to a signed link: no cache keeps it. ─────────
+foreach (['', '/{locale}'] as $documentFilePrefix) {
+    Route::get($documentFilePrefix.PathBuilder::FILE_PREFIX.'/{file}/{path}', LegalDocumentFileController::class)
+        ->where(['locale' => '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?', 'file' => '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}', 'path' => '[^.]+'])
+        ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
+}
 
 // ── The suggestions under a search box while the visitor types (SearchSuggestController): JSON, in the
 //    same languages and addresses as the search page. A site that is not open is refused by
