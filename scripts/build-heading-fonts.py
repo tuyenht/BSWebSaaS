@@ -2,8 +2,10 @@
 Pro) and public/fonts/heading-serif.woff2 (from Lora).
 
 Both are under the SIL Open Font License (public/fonts/OFL-BeVietnamPro.txt, OFL-Lora.txt). "Lora" is a
-Reserved Font Name, so the reduced file carries another name inside and in the stylesheet. Latin and
-Vietnamese only, the same code points as inter-latin-vi; headings are bold, so one weight is enough.
+Reserved Font Name, so the reduced file carries another name inside and in the stylesheet. The
+stylesheets name the other face "Website Heading Sans", so a site's own `font` never picks it up. Latin
+and Vietnamese only: asks for the same code points as inter-latin-vi, and one the source lacks falls to
+the body font. Headings are bold, so one weight is enough.
 
 Sources: BeVietnamPro-Bold.ttf and Lora[wght].ttf (saved as Lorawght.ttf) of github.com/google/fonts.
 Needs fontTools 4.55 and brotli (see build-inter-latin-vi.py), then:
@@ -23,7 +25,7 @@ from fontTools.varLib import instancer  # noqa: E402
 
 sources, out = Path(sys.argv[2]), Path(sys.argv[3])
 
-# Keep in step with the unicode-range of the heading faces in resources/css/storefront.css.
+# Keep in step with the unicode-range of the heading faces in resources/css/storefront.css and admin-website-look.css.
 RANGES = (
     "U+0000-00FF, U+0102-0103, U+0110-0111, U+0128-0129, U+0131, U+0152-0153, U+0168-0169, "
     "U+01A0-01A1, U+01AF-01B0, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-0301, U+0303-0304, "

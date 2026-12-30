@@ -77,9 +77,10 @@
 }
 
 /* The heading faces a website can pair with Inter (OFL, public/fonts/OFL-*.txt; bold only, built by
-   scripts/build-heading-fonts.py). One downloads only when a site's --font-heading names it. */
+   scripts/build-heading-fonts.py). One downloads only when a site's --font-heading names it. Their
+   family names are private, so a site's own `font` never picks up a bold-only file by name. */
 @font-face {
-    font-family: "Be Vietnam Pro";
+    font-family: "Website Heading Sans";
     font-style: normal;
     font-weight: 400 900;
     font-display: optional;
@@ -236,7 +237,18 @@ h6,
 .lead-form__fail-title,
 .sf-ad__title,
 .sf-fc-sheet__h,
-.sf-bnr-h {
+.sf-bnr-h,
+.sf-search__t,
+.sf-search__cta-t b,
+.sf-ssug__t,
+.sf-faq__q,
+.category__item a,
+.latest-posts__item a,
+.post-toc-phone__summary,
+.sf-legal__link,
+.sf-legal__sum,
+.sf-legal__annex-n b,
+.sf-legal__sheet-h b {
     font-family: var(--font-heading, inherit);
 }
 
@@ -2748,6 +2760,8 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
 
 .sf-lang-sub__t {
     margin: 0;
+    /* A menu's title, though it is an h2: the body face, like the row that opens it. */
+    font-family: var(--font-body);
     color: var(--sf-dw-ink);
     font-size: 1.0625rem;
     font-weight: 600;

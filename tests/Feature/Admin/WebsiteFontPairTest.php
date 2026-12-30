@@ -77,17 +77,24 @@ function fontPairPreloads(string $html): array
     return $links[1];
 }
 
-/** @return array<string, list<array{selectors: list<string>, body: string}>> the storefront's sheets by name (the builder frame's own aside) */
+/** @return array<string, list<array{selectors: list<string>, body: string}>> the storefront's sheets and inline style partials by name (the builder frame's own aside) */
 function fontPairSheets(): array
 {
     $sheets = [];
-    foreach ([resource_path('css/storefront.css'), ...glob(resource_path('css/sf-*.css'))] as $path) {
-        if (basename($path, '.css') === 'sf-builder-bridge') {
+    $inline = glob(base_path('themes/default/partials/*-styles.blade.php'));
+    foreach ([resource_path('css/storefront.css'), ...glob(resource_path('css/sf-*.css')), ...$inline] as $path) {
+        $name = basename(basename($path, '.css'), '.blade.php');
+        if ($name === 'sf-builder-bridge') {
             continue;
         }
-        $css = (string) preg_replace('~/\*.*?\*/~s', '', (string) file_get_contents($path));
+        $css = (string) file_get_contents($path);
+        if (str_ends_with($path, '.blade.php')) {
+            preg_match_all('~<style[^>]*>(.*?)</style>~s', $css, $styles);
+            $css = implode("\n", $styles[1]);
+        }
+        $css = (string) preg_replace('~/\*.*?\*/~s', '', $css);
         preg_match_all('~([^{};]+)\{([^{}]*)\}~', $css, $rules, PREG_SET_ORDER);
-        $sheets[basename($path, '.css')] = array_map(fn (array $rule): array => [
+        $sheets[$name] = array_map(fn (array $rule): array => [
             'selectors' => array_map('trim', explode(',', (string) preg_replace('~\s+~', ' ', $rule[1]))),
             'body' => $rule[2],
         ], $rules);
@@ -138,7 +145,7 @@ it('saves each pair, reads it back, keeps the other tokens and asks for exactly 
     });
     expect(fontPairStored())->toEqualCanonicalizing(['density' => 'airy', 'primary' => '#0a7d33']);
 })->with([
-    'bvp' => ['bvp', 'Be Vietnam Pro', 'heading-bvp.woff2'],
+    'bvp' => ['bvp', 'Website Heading Sans', 'heading-bvp.woff2'],
     'lora' => ['lora', 'Website Heading Serif', 'heading-serif.woff2'],
 ]);
 
@@ -170,7 +177,7 @@ it('has the public page and its Link header show the new pair to a browser that 
     app(StorefrontSettings::class)->forget();
 
     $next = $this->get('http://phong-chu.platform.test/', ['If-None-Match' => (string) $first->headers->get('ETag')])->assertOk();
-    expect($next->getContent())->toContain('--font-heading:Be Vietnam Pro, ')
+    expect($next->getContent())->toContain('--font-heading:Website Heading Sans, ')
         ->and((string) $next->headers->get('Link'))->toContain('</fonts/heading-bvp.woff2>; rel="preload"; as="font"; type="font/woff2"; crossorigin');
 });
 
@@ -263,7 +270,22 @@ it('draws the preview\'s name and titles in the draft pair\'s face', function ()
             ->toMatch('~\[data-look-preview\]\[data-fonts="'.$pair.'"\] \{\s*--pv-head: "'.$family.'",~');
     }
     expect($css)->toMatch('~\.look-pv-logo,\s*\.look-pv-h,\s*\.look-pv-title \{\s*font-family: var\(--pv-head, inherit\);~')
-        ->and(substr_count($css, 'var(--pv-head'))->toBe(1);
+        ->and(substr_count($css, 'var(--pv-head'))->toBe(1)
+        // A character the face lacks is drawn as the site draws it, never in another serif.
+        ->and(preg_match_all('~--pv-head: "[^"]+", Inter, sans-serif;~', $css))->toBe(count(ThemeResolver::FONT_PAIRS));
+});
+
+it('asks for the same code points in every copy of the heading faces\' range', function (): void {
+    $ranges = [];
+    foreach (['css/storefront.css', 'css/admin-website-look.css'] as $sheet) {
+        preg_match_all('~url\("/fonts/heading-[\w-]+\.woff2"\)[^}]*?unicode-range:\s*([^;]+);~', (string) file_get_contents(resource_path($sheet)), $found);
+        $ranges = [...$ranges, ...$found[1]];
+    }
+    preg_match('~^RANGES = \((.*?)^\)~ms', (string) file_get_contents(base_path('scripts/build-heading-fonts.py')), $script);
+    preg_match_all('~"([^"]*)"~', $script[1] ?? '', $parts);
+    $ranges[] = implode('', $parts[1]);
+
+    expect($ranges)->toHaveCount(5)->and(array_unique($ranges))->toHaveCount(1);
 });
 
 it('gives the heading face to every heading-like title of the storefront stylesheets, or says why not', function (): void {
@@ -278,36 +300,12 @@ it('gives the heading face to every heading-like title of the storefront stylesh
             }
         }
     }
-    expect($followers)->toContain('h1', 'h2', 'h3', 'h4', 'h5', 'h6');
-
-    // A later `font` or `font-family` on one of them would take the face away again.
-    $last = array_map(fn (string $selector): string => preg_quote($selector, '~'), $followers);
-    $overridden = [];
-    foreach ($sheets as $sheet => $rules) {
-        foreach ($rules as ['selectors' => $selectors, 'body' => $body]) {
-            if (str_contains($body, '--font-heading') || preg_match('~(?<![\w-])font(?:-family)?\s*:~', $body) !== 1) {
-                continue;
-            }
-            foreach ($selectors as $selector) {
-                if (preg_match('~(?<![\w-])(?:'.implode('|', $last).')(?::[\w-]+(?:\([^)]*\))?)*\z~', $selector) === 1) {
-                    $overridden[] = $sheet.' '.$selector;
-                }
-            }
-        }
-    }
-    expect($overridden)->toBe([]);
-
-    $titles = [];
-    foreach ($sheets as $rules) {
-        foreach ($rules as ['selectors' => $selectors]) {
-            preg_match_all('~\.([\w-]+?(?:__|-)(?:title|name|heading|h|h1|company|brand))(?![\w-])~', implode(' ', $selectors), $classes);
-            foreach ($classes[1] as $class) {
-                if (! str_contains($class, '--')) {
-                    $titles[$class] = true;
-                }
-            }
-        }
-    }
+    expect($followers)->toContain('h1', 'h2', 'h3', 'h4', 'h5', 'h6')
+        // Titles whose class name does not say they are one.
+        ->toContain('.sf-search__t', '.sf-search__cta-t b', '.sf-ssug__t', '.sf-faq__q', '.category__item a', '.latest-posts__item a')
+        ->toContain('.post-toc-phone__summary', '.sf-legal__link', '.sf-legal__sum', '.sf-legal__annex-n b', '.sf-legal__sheet-h b')
+        // A menu-like label.
+        ->not->toContain('.sf-qlinks__label');
 
     $markup = '';
     foreach ([...File::allFiles(base_path('themes/default')), ...File::allFiles(app_path('Modules/Theme/Rendering')), ...File::allFiles(resource_path('views/errors'))] as $file) {
@@ -320,12 +318,54 @@ it('gives the heading face to every heading-like title of the storefront stylesh
         return $tags[1] !== [] && array_filter($tags[1], fn (string $tag): bool => preg_match('~\A(?:h[1-6]|\{\{ \$(?:sfLevel|level|heading|sfTitleTag|sfFactoryTag) \}\})\z~', $tag) !== 1) === [];
     };
 
+    $styled = [];
+    $titles = [];
+    foreach ($sheets as $rules) {
+        foreach ($rules as ['selectors' => $selectors]) {
+            preg_match_all('~\.([a-zA-Z][\w-]*)~', implode(' ', $selectors), $classes);
+            $styled += array_fill_keys($classes[1], true);
+            preg_match_all('~\.([\w-]+?(?:__|-)(?:title|name|heading|h|h1|company|brand))(?![\w-])~', implode(' ', $selectors), $classes);
+            foreach ($classes[1] as $class) {
+                if (! str_contains($class, '--')) {
+                    $titles[$class] = true;
+                }
+            }
+        }
+    }
+    $headingClasses = array_values(array_filter(array_keys($styled), $heading));
+    expect($headingClasses)->toContain('sf-card__title', 'hero__heading', 'sf-section-head__title');
+
+    // A later `font` or `font-family` on a follower or a heading's class would take the face away again.
+    $ends = [];
+    foreach ([...$followers, ...array_map(fn (string $class): string => '.'.$class, $headingClasses)] as $selector) {
+        // An element name must not be the tail of a longer word; a class may follow its element.
+        $ends[] = (str_starts_with($selector, '.') ? '' : '(?<![\w.#-])').preg_quote($selector, '~');
+    }
+    $overridden = [];
+    foreach ($sheets as $sheet => $rules) {
+        foreach ($rules as ['selectors' => $selectors, 'body' => $body]) {
+            if (str_contains($body, '--font-heading') || preg_match('~(?<![\w-])font(?:-family)?\s*:~', $body) !== 1) {
+                continue;
+            }
+            foreach ($selectors as $selector) {
+                if (preg_match('~(?:'.implode('|', $ends).')(?::[\w-]+(?:\([^)]*\))?)*\z~', $selector) === 1) {
+                    $overridden[] = $sheet.' '.$selector;
+                }
+            }
+        }
+    }
+    // The language panel's title in the phone menu is an h2 that keeps the body face, as menus do.
+    expect($overridden)->toBe(['storefront .sf-lang-sub__t'])
+        ->and((string) file_get_contents(resource_path('css/storefront.css')))
+        ->toMatch('~\.sf-lang-sub__t \{[^}]*font-family: var\(--font-body\);~');
+
     $exceptions = [
         'sf-bar__brand' => 'holds the logo picture',
         'site-header__brand' => 'holds the logo picture (the plain 404 writes a name there and prints no site variables)',
         'sf-footer__company' => 'the band around the legal name\'s heading',
         'sf-lang-h' => 'a button',
         'sf-lang-sub__h' => 'the row around the back button and the heading',
+        'sf-legal__sheet-h' => 'the row around the sheet\'s title and close button',
         'sf-bmap__tab-name' => 'the words of a tab button',
         'sf-cookie-dlg__name' => 'the label of a switch',
         'lead-form__row-name' => 'the name of a chosen file',

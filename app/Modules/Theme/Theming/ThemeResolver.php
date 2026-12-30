@@ -72,7 +72,7 @@ final readonly class ThemeResolver
 
     /** The heading face of each other pair (the `fonts` token): its storefront.css family and its file in public/fonts. */
     public const array FONT_PAIRS = [
-        'bvp' => ['family' => 'Be Vietnam Pro', 'file' => 'heading-bvp.woff2'],
+        'bvp' => ['family' => 'Website Heading Sans', 'file' => 'heading-bvp.woff2'],
         'lora' => ['family' => 'Website Heading Serif', 'file' => 'heading-serif.woff2'],
     ];
 
