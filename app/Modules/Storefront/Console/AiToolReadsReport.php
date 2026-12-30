@@ -6,6 +6,7 @@ namespace App\Modules\Storefront\Console;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Markdown\AiToolReads;
+use App\Modules\Tenancy\Context\SiteDirectory;
 use Illuminate\Console\Command;
 
 /**
@@ -25,7 +26,7 @@ final class AiToolReadsReport extends Command
     /** The months the numbers per website are sure to be kept for (AiToolReads::KEEP_DAYS_PER_WEBSITE). */
     private const int WEBSITE_MONTHS = 3;
 
-    public function handle(AiToolReads $reads): int
+    public function handle(AiToolReads $reads, SiteDirectory $directory): int
     {
         $months = min(13, max(1, Cast::int($this->option('months'), 3)));
         $limit = max(0, Cast::int($this->option('sites'), 20));
@@ -44,10 +45,13 @@ final class AiToolReadsReport extends Command
 
             $websites = $ago < self::WEBSITE_MONTHS && $limit > 0 ? $reads->byWebsite($month) : [];
             if ($websites !== []) {
-                $this->line(count($websites).' websites had their Markdown, links or llms.txt read; the most read:');
+                $this->line((count($websites) === 1 ? '1 website' : count($websites).' websites').' had the Markdown, links or llms.txt read; the most read:');
+                $listed = array_slice(self::rows($websites), 0, $limit);
+                $hosts = $directory->hostsOfMany(array_map(static fn (array $row): int => (int) $row[0], $listed));
                 $this->table(['Website', 'Markdown', 'Links', 'llms.txt'], array_map(
-                    static fn (array $row): array => [$row[0], $row[2], $row[3], $row[4]],
-                    array_slice(self::rows($websites), 0, $limit),
+                    // one that has no address any more is known by its number only
+                    static fn (array $row): array => [$hosts[(int) $row[0]][0] ?? 'no. '.$row[0], $row[2], $row[3], $row[4]],
+                    $listed,
                 ));
             }
         }

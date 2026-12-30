@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 use App\Modules\Storefront\Markdown\AiToolReads;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Testing\TestResponse;
 use Tests\Fixtures\StorefrontCards;
@@ -116,30 +118,68 @@ it('gives a tool the page and the caching rules everybody gets', function (strin
     expect($tool->headers->get('Cache-Control'))->toContain('s-maxage')->and($tool->getContent())->toBe($person->getContent());
 })->with(['/bao-gia', '/bao-gia?format=markdown', '/llms.txt']);
 
-it('sends the page when the store of the counts is down, and reports it', function (): void {
+it('counts the search page as a page, and the index of another language', function (): void {
+    $siteId = aiReadsSite();
+    app(Tenancy::class)->enter($siteId, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]));
+    Cache::flush();
+
+    aiReadsGet('/tim-kiem?q=mau', AI_READS_GPT)->assertOk();
+    aiReadsGet('/en/llms.txt', AI_READS_GPT)->assertOk();
+
+    expect($this->reads->byBot($this->reads->month()))->toEqualCanonicalizing(['GPTBot' => ['page' => 1, 'index' => 1]]);
+});
+
+it('sends the page when the store of the counts is down, and says so in the log', function (): void {
     aiReadsSite();
-    Exceptions::fake();
-    Redis::shouldReceive('connection')->andThrow(new RedisException('went away'));
+    Log::spy();
+    Redis::shouldReceive('connection')->with('counts')->once()->andThrow(new RedisException('went away'));
 
     aiReadsGet('/bao-gia?format=markdown', AI_READS_GPT)->assertOk()->assertSee('# Báo giá', false);
 
-    Exceptions::assertReported(RedisException::class);
+    Log::shouldHaveReceived('warning')->once()->withArgs(static fn (string $message): bool => str_contains($message, 'not counted: went away'));
+});
+
+it('counts after the website’s transaction, over a connection that is soon given up', function (): void {
+    aiReadsSite();
+    $open = DB::transactionLevel();
+    $levels = [];
+    Redis::shouldReceive('connection')->with('counts')->once()->andReturnUsing(static function () use (&$levels): never {
+        $levels[] = DB::transactionLevel();
+        throw new RedisException('went away');
+    });
+
+    aiReadsGet('/bao-gia', AI_READS_GPT)->assertOk();
+
+    expect($levels)->toBe([$open])
+        ->and(config('database.redis.counts.timeout'))->toBeGreaterThan(0)->toBeLessThanOrEqual(0.5)
+        ->and(config('database.redis.counts.read_timeout'))->toBeGreaterThan(0)->toBeLessThanOrEqual(0.5)
+        ->and(config('database.redis.counts.max_retries'))->toBe(0)
+        ->and(array_diff_key(config('database.redis.counts'), ['timeout' => 1, 'read_timeout' => 1, 'max_retries' => 1]))
+        ->toBe(array_intersect_key(config('database.redis.default'), array_flip(['url', 'host', 'username', 'password', 'port', 'database'])));
+});
+
+it('goes back whole months, also from the 31st', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2027-03-31 05:00', 'UTC'));
+
+    expect(array_map($this->reads->month(...), [0, 1, 2]))->toBe(['202703', '202702', '202701']);
 });
 
 it('prints the months with the most read first', function (): void {
     $this->travelTo(CarbonImmutable::parse('2026-12-31 18:30', 'UTC')); // already January in Vietnam
     config(['monitoring.timezone' => 'Asia/Ho_Chi_Minh']);
-    $this->reads->add(7, 'GPTBot', AiToolReads::PAGE);
-    $this->reads->add(7, 'ClaudeBot', AiToolReads::INDEX);
-    $this->reads->add(9, 'ClaudeBot', 'markdown');
-    $this->reads->add(9, 'ClaudeBot', 'markdown');
+    $most = aiReadsSite();
+    $less = aiReadsSite('khac.platform.test', 'Xưởng Khác');
+    $this->reads->add($less, 'GPTBot', AiToolReads::PAGE);
+    $this->reads->add($less, 'ClaudeBot', AiToolReads::INDEX);
+    $this->reads->add($most, 'ClaudeBot', 'markdown');
+    $this->reads->add($most, 'ClaudeBot', 'markdown');
 
     Artisan::call('ai-reads:report', ['--months' => 2, '--sites' => 1]);
     $out = Artisan::output();
 
     expect($out)->toContain('01/2027, every website:', '12/2026: nothing counted.', '2 websites had')
         ->and($out)->toMatch('/ClaudeBot\s*\|\s*0\s*\|\s*2\s*\|\s*0\s*\|\s*1\s*\|\s*\R.*GPTBot\s*\|\s*1\s*\|/')
-        ->and($out)->toMatch('/\|\s*9\s*\|\s*2\s*\|\s*0\s*\|\s*0\s*\|/')
-        ->and($out)->not->toMatch('/\|\s*7\s*\|/');
+        ->and($out)->toMatch('/\|\s*mau\.platform\.test\s*\|\s*2\s*\|\s*0\s*\|\s*0\s*\|/')
+        ->and($out)->not->toContain('khac.platform.test');
     Redis::del('ai_reads:202701', 'ai_reads:202701:sites');
 });

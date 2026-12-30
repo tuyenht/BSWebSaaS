@@ -31,6 +31,9 @@ final readonly class AiToolReads
     /** /llms.txt, in any language. */
     public const string INDEX = 'index';
 
+    /** The same store as the default connection, given up on after a fraction of a second (config/database.php). */
+    private const string CONNECTION = 'counts';
+
     /** Days the sums are kept after the last read of their month: a year can be compared with the one before. */
     public const int KEEP_DAYS = 400;
 
@@ -55,7 +58,7 @@ final readonly class AiToolReads
     /** Adds one read, in one round trip. Throws when the store does not answer. */
     public function add(int $website, string $bot, string $kind): void
     {
-        $connection = Redis::connection();
+        $connection = Redis::connection(self::CONNECTION);
         if (! $connection instanceof PhpRedisConnection) { // @phpstan-ignore instanceof.alwaysTrue (REDIS_CLIENT can change it at runtime)
             throw new RuntimeException('The counts of AI tools need the phpredis client.');
         }
