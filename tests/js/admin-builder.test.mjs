@@ -1450,6 +1450,9 @@ test('an item changed in the panel is still the item pressed on a page out of da
     assert.deepEqual(go([A, B, C], [A, B2, C], 'items.1.text', 'b'), ['items.1.text'], 'its title was changed, its text pressed');
     assert.deepEqual(go([A], [item('A2', 'a')], 'items.0.text', 'a'), ['items.0.text'], 'the only one of its list');
     assert.deepEqual(go([A, B, C], [A, B2, C], 'items.1.title', 'B'), [], 'the words pressed are not there any more');
+    const two = item('B', 'one\r\n two ');
+    assert.deepEqual(go([A, two], [item('A2'), two], 'items.1.text', 'two'), ['items.1.text'], 'a line of a field the page draws line by line');
+    assert.deepEqual(go([A, two], [item('A2'), two], 'items.1.text', 'tw'), []);
     assert.deepEqual(go([A, B, C], [A, C, B2], 'items.1.text', 'b'), [], 'another one changed its place too');
     assert.deepEqual(go([A, B, C], [B2, C], 'items.1.text', 'b'), [], 'one of the list is gone as well');
     // typed over each other on the page, which was drawn before that; then the list got one more
@@ -1518,6 +1521,16 @@ test('a pointer’s press on the toolbar does nothing just after the page under 
     assert.equal(press(1, ask()), true, 'begun on the toolbar of the page before');
     assert.equal(press(), false);
     b.barHear({ type: 'click', detail: 0, stopPropagation: () => assert.fail('the keyboard') });
+    // «Xuống» again and again: each press draws the page anew under the next one
+    const on = (name) => ({ closest: (list) => (list.includes(`[data-pb-bar-${name}]`) ? name : null) });
+    const told = (target) => {
+        let went = true;
+        b.barHear({ type: 'pointerdown', target });
+        b.barHear({ type: 'click', detail: 1, stopPropagation: () => (went = false) });
+
+        return went;
+    };
+    assert.deepEqual(['down', 'down', 'down', 'up', 'del', 'del', 'down'].map((name) => told(on(name))), [false, true, true, false, false, false, false]);
     b.shownAt -= SETTLE;
     assert.equal(press(), true);
 

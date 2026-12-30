@@ -741,6 +741,7 @@ export function builder(cfg) {
         // toolbar just after (barHear)
         shownAt: null,
         barSoon: false,
+        barMove: null, // «Lên» or «Xuống» when the press before was on it
         loading: null,
         lastPrint: null,
         scroll: null,
@@ -2109,10 +2110,16 @@ export function builder(cfg) {
         },
 
         // a pointer's press on the toolbar, heard before its buttons: the toolbar follows its block, so just after the
-        // page changed another button, or it at all, may have come under the pointer
+        // page changed another button, or it at all, may have come under the pointer. «Lên» or «Xuống» pressed again and
+        // again goes on: it is the button of the press before, and it moves the same block
         barHear(e) {
             if (e.type === 'pointerdown') {
-                this.barSoon = this.justShown(e);
+                const move = e.target?.closest('[data-pb-bar-up], [data-pb-bar-down]') ?? null;
+                this.barSoon = this.justShown(e) && (move === null || move !== this.barMove);
+                this.barMove = move;
+                if (this.barSoon) {
+                    setTimeout(() => (this.barSoon = false), 1000); // this press is over by then
+                }
             } else if (this.barSoon && e.detail > 0) {
                 e.stopPropagation();
             }

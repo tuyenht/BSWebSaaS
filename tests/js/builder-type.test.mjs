@@ -1190,6 +1190,19 @@ test('words pressed by the pointer just after the page changed open nothing; the
     assert.equal(press(10, 10).text, 'Xin chào');
 });
 
+test('a press held back just after the page changed does not take the place of the one carried over, and is soon forgotten', async (t) => {
+    const p = await page(t, HTML);
+    p.w.parent.pbJustShown = () => true;
+    p.tell({ type: 'again', i: 0, path: 'heading', text: 'Xin chào' });
+    p.w.dispatchEvent(new p.w.Event('pointerdown'));
+    p.click(10, 10);
+    await wait(5);
+    assert.equal(p.last('text')?.text, 'Xin chào');
+    // a click some browser sends with no press before it
+    await wait(1010);
+    assert.equal(p.click(10, 10)?.text, 'Xin chào');
+});
+
 test('words a failed send left behind are no longer held as unsent once another send took them', async (t) => {
     const e = editor(t);
     const commit = e.b.$wire.$commit;

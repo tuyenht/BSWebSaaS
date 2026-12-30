@@ -764,11 +764,11 @@ if (nonce && window.parent !== window && error) {
     let presses = 0;
     let soon = false;
     const press = (i, x, y, el = at(i, x, y), own = false) => {
-        const n = ++presses;
         const held = soon && !own;
         if (held && i === chosen) {
             return;
         }
+        const n = ++presses;
         if (i === chosen && el && !type && !typeGone) {
             // the part that types is still on its way: the last press goes on once it is here
             typeLoad().then(() => {
@@ -910,7 +910,11 @@ if (nonce && window.parent !== window && error) {
     window.addEventListener('pointerdown', (e) => {
         early = !named;
         soon = !!window.parent.pbJustShown?.(e);
-        presses++;
+        if (soon) {
+            setTimeout(() => (soon = false), 1000); // this press is over by then: a later click may come without one
+        } else {
+            presses++; // one held back does not take the place of the one carried over
+        }
         send({ type: 'down' }); // the editor puts no other page under a press that has begun
     }, true);
     document.addEventListener('click', (e) => {

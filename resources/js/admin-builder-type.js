@@ -248,13 +248,14 @@ export function typeParts({ mark }) {
         },
 
         // whether words pressed on the page still stand in the item's field at `path` of block i, as typeAsk asks it.
-        // (A field of the block itself is that field, whatever it says; words of no field are looked for by the page)
+        // (A field the page draws line by line says the line pressed. A field of the block itself is that field, whatever it says; words of no field are looked for by the page)
         typeStands(i, path, text) {
             const { props, figures } = this.typeProps(i);
             const [box, key] = holder(props, path);
             const kind = kindOf(figures, props, path);
+            const said = clean(box?.[key]);
 
-            return !path.includes('.') || (kind ? shows(kind, props, path, text) : clean(box?.[key]) === text);
+            return !path.includes('.') || (kind ? shows(kind, props, path, text) : [said, ...said.split('\n').map(clean)].includes(text));
         },
 
         typePanel() {
