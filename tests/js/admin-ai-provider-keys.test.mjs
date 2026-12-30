@@ -11,11 +11,11 @@ const script = /x-data="(\{[\s\S]*?\})"\s+x-effect=/.exec(blade)?.[1];
 function dialog() {
     const calls = [];
     const call = (name) => (...args) => new Promise((resolve, reject) => calls.push({ name, args, answer: resolve, fail: reject }));
-    const $wire = { addKey: call('addKey'), saveProvider: call('saveProvider'), testDraft: call('testDraft') };
+    const $wire = { pvOpen: true, addKey: call('addKey'), saveProvider: call('saveProvider'), testDraft: call('testDraft') };
     const data = new Function('$wire', 'document', `return (${script});`)($wire, { getElementById: () => null });
     data.$nextTick = (then) => then();
 
-    return { data, calls, sent: () => calls.map(({ name, args }) => [name, ...args]) };
+    return { data, calls, $wire, sent: () => calls.map(({ name, args }) => [name, ...args]) };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -78,4 +78,27 @@ test('a key that could not be sent comes back to the field, but never over a new
     calls[1].fail(new Error('offline'));
     await assert.rejects(second);
     assert.equal(data.secret, 'key-2');
+});
+
+test('nothing is added while a save runs, and a key whose request failed after the dialog closed is not kept', async () => {
+    const { data, calls, $wire, sent } = dialog();
+    const saved = data.withKey('saveProvider');
+    await settle();
+    data.secret = 'key-late';
+    data.press();
+    assert.deepEqual(sent(), [['saveProvider']]);
+    calls[0].answer();
+    await saved;
+
+    const added = data.add();
+    $wire.pvOpen = false;
+    calls[1].fail(new Error('gone'));
+    await assert.rejects(added);
+    assert.equal(data.secret, '');
+});
+
+test('both key fields take nothing new while a key or a save is on its way', () => {
+    const fields = blade.split('<x-bs-admin::input').filter((part) => /id="ai-p-(kl|key)"/.test(part));
+    assert.equal(fields.length, 2);
+    fields.forEach((field) => assert.match(field.split('/>')[0], /x-bind:readonly="busy \|\| sending !== null"/));
 });

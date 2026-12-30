@@ -1,6 +1,7 @@
 {{-- «Sửa nhà cung cấp», the question before a pause stops AI, and what a change answered. The key typed here
      stays in the browser until «Thêm khoá» sends it once; the field is emptied as it leaves. «Lưu» and «Kiểm tra
-     kết nối» send a key still in the field first, after the one on its way, and stop when one is refused. --}}
+     kết nối» send a key still in the field first, after the one on its way, and stop when one is refused; the two fields
+     take nothing new meanwhile. --}}
 @php
     $lab = 'text-body font-medium text-text-strong';
     $hint = 'm-0 text-small text-text-muted [overflow-wrap:anywhere]';
@@ -10,7 +11,8 @@
 @endphp
 <div x-data="{ label: '', secret: '', busy: false, sending: null,
         add() { if (this.sending) { return this.sending.then((ok) => ok ? this.add() : ok); } const key = this.secret, label = this.label; if (key.trim() === '') { return Promise.resolve(true); } this.secret = '';
-            return this.sending = $wire.addKey(label, key).then((ok) => { if (ok && this.label === label) { this.label = ''; } return ok; }, (e) => { this.secret ||= key; throw e; }).finally(() => { this.sending = null; }); },
+            return this.sending = $wire.addKey(label, key).then((ok) => { if (ok && this.label === label) { this.label = ''; } return ok; }, (e) => { if ($wire.pvOpen) { this.secret ||= key; } throw e; }).finally(() => { this.sending = null; }); },
+        press() { if (! this.busy && ! this.sending) { this.add().then(() => this.toKey()); } },
         toKey() { this.$nextTick(() => document.getElementById('ai-p-key')?.focus()); },
         async withKey(method) { if (this.busy) { return; } this.busy = true; try { if (await this.add()) { await $wire[method](); } else { this.toKey(); } } finally { this.busy = false; } } }"
      x-effect="if (! $wire.pvOpen) { label = ''; secret = ''; }">
@@ -54,11 +56,11 @@
         <div class="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
             <div class="flex flex-col gap-1.5">
                 <label for="ai-p-kl" class="{{ $lab }}">{{ __('admin.aic.pv_key_name') }}</label>
-                <x-bs-admin::input id="ai-p-kl" x-model="label" maxlength="80" autocomplete="off" :placeholder="__('admin.aic.pv_key_name_ph')" />
+                <x-bs-admin::input id="ai-p-kl" x-model="label" x-bind:readonly="busy || sending !== null" maxlength="80" autocomplete="off" :placeholder="__('admin.aic.pv_key_name_ph')" />
             </div>
             <div class="flex flex-col gap-1.5">
                 <label for="ai-p-key" class="{{ $lab }}">{{ __('admin.aic.pv_key_new') }}</label>
-                <x-bs-admin::input id="ai-p-key" type="password" x-model="secret" x-on:keydown.enter.prevent="add().then(() => toKey())" autocomplete="new-password" :placeholder="__('admin.aic.pv_key_ph')"
+                <x-bs-admin::input id="ai-p-key" type="password" x-model="secret" x-on:keydown.enter.prevent="press()" x-bind:readonly="busy || sending !== null" autocomplete="new-password" :placeholder="__('admin.aic.pv_key_ph')"
                     :aria-invalid="$errors->has('pvNewKey') ? 'true' : null" :aria-describedby="$errors->has('pvNewKey') ? 'ai-p-key-error' : null" />
                 @error('pvNewKey')
                     <x-bs-admin::field-error id="ai-p-key-error">{{ $message }}</x-bs-admin::field-error>
@@ -66,7 +68,7 @@
             </div>
         </div>
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="add().then(() => toKey())" x-bind:disabled="secret.trim() === ''" wire:loading.attr="aria-busy" wire:target="addKey"><x-bs-admin::icon name="ri-add" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_key_add') }}</x-bs-admin::button>
+            <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="press()" x-bind:disabled="busy || secret.trim() === ''" wire:loading.attr="aria-busy" wire:target="addKey"><x-bs-admin::icon name="ri-add" class="size-[1.15em] shrink-0" />{{ __('admin.aic.pv_key_add') }}</x-bs-admin::button>
             <span class="{{ $hint }} min-w-0 flex-[1_1_15rem]">{{ __('admin.aic.pv_key_hint') }}</span>
         </div>
         @error('pvKeys')
