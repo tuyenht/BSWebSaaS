@@ -202,8 +202,14 @@
                             <ul class="pb-kids">
                                 @foreach ($parts as $part)
                                     <li>
-                                        <button type="button" class="pb-kid" data-pb-part="{{ $i }}.{{ $part['prop'] }}" x-on:click="part({{ $i }}, '{{ $part['prop'] }}')" aria-label="{{ __('entries.pb.part_of', ['part' => $part['label'], 'name' => $rowName]) }}"
-                                                x-bind:aria-pressed="sub !== null && sub.i === {{ $i }} && sub.prop === '{{ $part['prop'] }}' ? 'true' : 'false'" aria-pressed="false">
+                                        {{-- a part of a columns block is chosen as the panel's own list chooses it --}}
+                                        <button type="button" class="pb-kid" data-pb-part="{{ $i }}.{{ $part['prop'] }}" aria-label="{{ __('entries.pb.part_of', ['part' => $part['label'], 'name' => $rowName]) }}"
+                                                @if (isset($part['item']))
+                                                    x-on:click="colPart({{ $i }}, {{ $part['item'] }})" x-bind:aria-pressed="sel === {{ $i }} && itemAt({{ $i }}, 'items') === {{ $part['item'] }} ? 'true' : 'false'"
+                                                @else
+                                                    x-on:click="part({{ $i }}, '{{ $part['prop'] }}')" x-bind:aria-pressed="sub !== null && sub.i === {{ $i }} && sub.prop === '{{ $part['prop'] }}' ? 'true' : 'false'"
+                                                @endif
+                                                aria-pressed="false">
                                             <x-bs-admin::icon :name="$part['icon']" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0 opacity-75" /><span>{{ $part['label'] }}</span>
                                         </button>
                                     </li>
