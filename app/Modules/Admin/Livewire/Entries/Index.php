@@ -1977,6 +1977,9 @@ final class Index extends Component
             'entries.bulk_skipped',
             fn (Entry $entry): bool => $this->whyNotPublish($entry, $user, $locale) === null,
             fn (Entry $entry): bool => $publish->attempt($entry, $locale, $user)['moved'],
+            beforeChunk: function (array $rows): void {
+                LegalDocumentFiles::holdAll($rows);
+            },
             skipHeld: true,
         ), $doneKey, 'entries.bulk_skipped');
     }
@@ -2143,6 +2146,7 @@ final class Index extends Component
             capped: $ulids === null,
             beforeChunk: function (array $rows) use ($user, &$moved): void {
                 $moved += $this->movedByRestore($rows, $user, lock: true);
+                LegalDocumentFiles::holdAll($rows);
             },
             first: $this->lockPageTree(...),
             waits: fn (array $rows): array => app(ScheduledSubPages::class)->trashedAbove($rows, $user),

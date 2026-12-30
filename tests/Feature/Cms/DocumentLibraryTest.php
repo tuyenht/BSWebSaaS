@@ -536,6 +536,22 @@ it('holds the one file the page of the document gives, not the annexes it kept f
     });
 });
 
+it('holds the first of two files at the same place, and a file that is an annex elsewhere but first on one document', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $group = dlbGroup();
+        $one = dlbLive($group, $user, 'mot');
+        $two = dlbLive($group, $user, 'hai');
+        $file = static fn (string $slug): Media => Media::withTrashed()->where('slug', $slug)->sole();
+        foreach ([[$one, dlbFile('cung-cho')], [$two, $file('mot')]] as [$post, $annex]) {
+            Mediable::query()->create(['media_id' => $annex->id, 'mediable_type' => 'entry', 'mediable_id' => $post->id, 'site_id' => 1, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => 0]);
+        }
+
+        expect(dlbFiles($one))->toBe([$file('mot')->ulid, $file('cung-cho')->ulid])
+            ->and(dlbSend([$file('mot'), $file('hai'), $file('cung-cho')]))->toBe(['cung-cho']);
+    });
+});
+
 it('leaves the open file\'s drawer where it is when the file stays after all', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $user = dlbUser();
@@ -616,21 +632,68 @@ it('holds the document\'s file while it is put on the website or restored, so a 
     });
 });
 
-it('holds the document\'s files in the Trash too while it is put on the website, and counts none of them', function (): void {
-    app(Tenancy::class)->enter(1, function (): void {
+it('holds the document\'s files in the Trash too while it is put on the website, and waits for none of them', function (): void {
+    $files = app(Tenancy::class)->enter(1, function (): array {
         $user = dlbUser();
-        $post = dlbPost(dlbGroup());
-        dlbAttach($post, $file = dlbFile('catalogue'), $user);
-        $file->delete();
+        $alone = dlbPost(dlbGroup());
+        dlbAttach($alone, $gone = dlbFile('mot-minh'), $user);
+        $gone->delete();
+        $both = dlbPost($alone->taxonomies()->firstOrFail());
+        dlbAttach($both, dlbFile('con-day'), $user);
+        foreach (['phu-luc-1', 'phu-luc-2'] as $place => $slug) {
+            Mediable::query()->create(['media_id' => ($annex = dlbFile($slug))->id, 'mediable_type' => 'entry', 'mediable_id' => $both->id, 'site_id' => 1, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => $place + 1]);
+            $annex->delete();
+        }
+
+        return ['alone' => $alone->id, 'both' => $both->id, 'annexes' => Media::onlyTrashed()->where('slug', 'like', 'phu-luc-%')->orderBy('id')->pluck('id')->all()];
+    });
+    $admin = DB::connection('pgsql_admin');
+    // the rows nobody holds, as a second person's delete for good would find them
+    $free = static fn (): array => $admin->table('media')->whereIn('id', $files['annexes'])->orderBy('id')->lock('for update skip locked')->pluck('id')->all();
+
+    $admin->beginTransaction();
+    try {
+        $admin->table('media')->where('id', $files['annexes'][0])->lockForUpdate()->value('id'); // one annex is being deleted for good
+        app(Tenancy::class)->enter(1, function () use ($files, $free): void {
+            DB::statement("set local lock_timeout = '3s'");
+
+            expect(LegalDocumentFiles::holdAny(Entry::query()->findOrFail($files['alone'])))->toBeFalse()
+                ->and(LegalDocumentFiles::holdAny(Entry::query()->findOrFail($files['both'])))->toBeTrue()
+                ->and($free())->toBe([$files['annexes'][0]]);
+        });
+        expect($free())->toBe($files['annexes']);
+    } finally {
+        $admin->rollBack();
+    }
+});
+
+it('locks the files of a whole run before its first document, in the order a move to the Trash takes them', function (string $run): void {
+    app(Tenancy::class)->enter(1, function () use ($run): void {
+        $user = dlbUser();
+        $group = dlbGroup();
+        [$late, $early] = [dlbFile('tep-truoc'), dlbFile('tep-sau')]; // the first document has the later file
+        dlbAttach($first = dlbPost($group), $early, $user);
+        dlbAttach($second = dlbPost($group), $late, $user);
+        $list = Livewire::actingAs($user)->test(Index::class, ['section' => DocumentLibrary::KEY]);
+        if ($run === 'bulkRestore') {
+            foreach ([$first, $second] as $post) {
+                app(PublishEntry::class)->handle($post->fresh(), 'vi', $user);
+                $post->fresh()->delete();
+            }
+            $list = dlbTrash($user);
+        }
         DB::flushQueryLog();
         DB::enableQueryLog();
-        $any = DB::transaction(static fn (): bool => LegalDocumentFiles::holdAny($post->fresh()));
+        $list->set('selected', [$first->ulid, $second->ulid])->call($run);
         DB::disableQueryLog();
-        $held = array_values(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_ends_with($sql, 'for key share')));
+        $log = DB::getQueryLog();
+        $locks = array_values(array_filter($log, static fn (array $query): bool => str_contains($query['query'], 'from "media"') && str_ends_with($query['query'], 'for key share')));
 
-        expect($any)->toBeFalse()->and($held)->toHaveCount(1)->and($held[0])->not->toContain('"deleted_at" is null');
+        expect($locks[0]['bindings'] ?? [])->toContain($first->id, $second->id)
+            ->and($locks[0]['query'])->toContain('order by "id" asc')
+            ->and(Entry::query()->whereKey([$first->id, $second->id])->pluck('status')->all())->toBe(['published', 'published']);
     });
-});
+})->with(['bulkPublish', 'bulkRestore']);
 
 it('says in the question which files stay for a published document, and moves the others', function (): void {
     app(Tenancy::class)->enter(1, function (): void {

@@ -123,14 +123,39 @@ final readonly class LegalDocumentFiles
     /**
      * Whether the post has a file visitors can be given now: one in the Trash is none. For a write that
      * holds the post's row lock: the files are read FOR KEY SHARE, as accepted() reads them, so a move to
-     * the Trash under way is waited for, and one that comes later sees what this write decided. Its files in
-     * the Trash are held too, though they do not count: one taken back out meanwhile could be sent there again.
+     * the Trash under way is waited for, and one that comes later sees what this write decided.
      */
     public static function holdAny(Entry $entry): bool
     {
-        return Media::withTrashed()->whereIn('id', self::rowsOf($entry)->select('media_id'))
-            ->orderBy('id')->lock('for key share')->get(['id', 'deleted_at'])
-            ->contains(static fn (Media $file): bool => ! $file->trashed());
+        return self::holdAll([$entry]);
+    }
+
+    /**
+     * holdAny() for several posts at once: whether one of them has such a file. A run over many posts calls it
+     * for all of them before the first, so that their files are locked in the order of the ids, as a move to
+     * the Trash locks them, and not post by post.
+     *
+     * Their files in the Trash are held too, though they do not count: one taken back out meanwhile could be
+     * sent there again. For those nothing is waited for: a delete for good holds such a file while it waits
+     * for the post that has it as its cover.
+     *
+     * @param  list<Entry>  $entries
+     */
+    public static function holdAll(array $entries): bool
+    {
+        $posts = array_values(array_map(static fn (Entry $entry): int => $entry->id, array_filter($entries, static fn (Entry $entry): bool => $entry->type === 'post')));
+        if ($posts === []) {
+            return false;
+        }
+        $live = Media::query()->whereIn('id', self::rowsOf(...$posts)->select('media_id'))
+            ->orderBy('id')->lock('for key share')->pluck('id');
+        if ($live->isEmpty()) {
+            return false;
+        }
+        Media::onlyTrashed()->whereIn('id', self::rowsOf(...$posts)->select('media_id'))
+            ->orderBy('id')->lock('for key share skip locked')->pluck('id');
+
+        return true;
     }
 
     /**
@@ -233,7 +258,7 @@ final readonly class LegalDocumentFiles
 
         $found = Media::query()->whereIn('ulid', $ulids)->orderBy('id')->lock('for key share')
             ->get(['id', 'ulid', 'mime', 'size'])->keyBy('ulid');
-        $attached = self::rowsOf($entry)->pluck('media_id')->all();
+        $attached = self::rowsOf($entry->id)->pluck('media_id')->all();
 
         $ids = [];
         foreach ($ulids as $ulid) {
@@ -256,16 +281,16 @@ final readonly class LegalDocumentFiles
     private function write(Entry $entry, array $mediaIds): void
     {
         // what of() reads now: the rows of files that are not in the Trash
-        $shown = self::rowsOf($entry)->whereIn('media_id', Media::query()->select('id'))->orderBy('sort_order')->orderBy('id')->pluck('media_id')->all();
+        $shown = self::rowsOf($entry->id)->whereIn('media_id', Media::query()->select('id'))->orderBy('sort_order')->orderBy('id')->pluck('media_id')->all();
         if (array_map(Cast::int(...), $shown) === $mediaIds) {
             return;
         }
 
-        self::rowsOf($entry)->when($mediaIds !== [], static fn (Builder $query) => $query->where(
+        self::rowsOf($entry->id)->when($mediaIds !== [], static fn (Builder $query) => $query->where(
             static fn (Builder $gone) => $gone->whereNull('media_id')->orWhereNotIn('media_id', $mediaIds),
         ))->delete();
 
-        $kept = self::rowsOf($entry)->get(['id', 'media_id', 'sort_order'])->keyBy('media_id');
+        $kept = self::rowsOf($entry->id)->get(['id', 'media_id', 'sort_order'])->keyBy('media_id');
         foreach ($mediaIds as $position => $mediaId) {
             $row = $kept->get($mediaId);
             if ($row === null) {
@@ -300,12 +325,12 @@ final readonly class LegalDocumentFiles
             then case when ({$at})::numeric between 0 and ".self::LATEST." then ({$at})::numeric end end)::bigint";
     }
 
-    /** @return Builder<Mediable> the post's stored document rows */
-    private static function rowsOf(Entry $entry): Builder
+    /** @return Builder<Mediable> the posts' stored document rows */
+    private static function rowsOf(int ...$posts): Builder
     {
         return Mediable::query()
             ->where('mediable_type', 'entry')
-            ->where('mediable_id', $entry->id)
+            ->whereIn('mediable_id', $posts)
             ->where('collection', self::COLLECTION);
     }
 }
