@@ -373,8 +373,7 @@ describe('the builder', function (): void {
         expect($registry->has('richtext_html'))->toBeTrue()
             ->and($registry->listedTypes())->not->toContain('richtext_html')
             // the formatted-text block, the four blocks only a block slot may hold and a shared block's
-            // place (chosen through the block library, not the add list) stay out of the shared list, and so
-            // does the columns block
-            ->and(count($registry->listedTypes()))->toBe(count($registry->types()) - 7);
+            // place (chosen through the block library, not the add list) stay out of the shared list
+            ->and(count($registry->listedTypes()))->toBe(count($registry->types()) - 6);
     });
 });

@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\ColumnsParts;
+use App\Modules\Admin\Support\Builder\OutlineParts;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -218,3 +219,41 @@ it('lets only a member who may edit change the parts', function (string $method,
     ['moveColumnPart', [0, 0, 'down']],
     ['setColumnCount', [0, '2']],
 ]);
+
+it('starts a new block with parts to write over', function (): void {
+    cbpRun([], function (Testable $c): void {
+        $c->call('addBlock', 'columns');
+
+        $items = $c->get('blocks')[0]['props']['items'];
+        expect(array_column($items, 'kind'))->toBe(['heading', 'text', 'button', 'image'])
+            ->and(array_column($items, 'col'))->toBe(['1', '1', '1', '2']);
+    });
+});
+
+it('lists the parts under the block column by column, and draws the panel of the chosen kind only', function (): void {
+    $items = [['kind' => 'divider', 'col' => '2'], ['kind' => 'heading', 'col' => '1', 'text' => 'Gia công', 'level' => 'h2']];
+    cbpRun([cbpBlock($items)], function (Testable $c): void {
+        $block = $c->get('blocks')[0];
+        expect(array_column(OutlineParts::of($block, []), 'label', 'item'))->toBe([1 => 'Cột 1 · Tiêu đề', 0 => 'Cột 2 · Kẻ ngang']);
+
+        $c->assertSeeHtml('data-pb-item="0.items.1"')
+            ->assertSeeHtml('wire:model="blocks.0.props.items.1.text"')
+            ->assertDontSeeHtml('wire:model="blocks.0.props.items.0.text"')
+            ->assertDontSeeHtml('wire:model="blocks.0.props.items.1.kind"')
+            ->assertSee(['Cột 1 · 1 phần tử', 'Kẻ ngang không có gì để chỉnh.']);
+    });
+});
+
+it('says why a column takes no more, and why a smaller number of columns is off', function (): void {
+    cbpRun([cbpBlock([...cbpParts(1, 12), ...cbpParts(3, 1)], '3')], function (Testable $c): void {
+        $c->assertSee([
+            'Đã đủ 12 phần tử — bỏ bớt để thêm cái khác.',
+            'Cột bên cạnh đã đủ 12 phần tử.',
+            'Cột trống. Trên website cột này để trống.',
+            'Ba và bốn cột luôn chia đều.',
+        ])->assertDontSee('Không giảm còn');
+    });
+    cbpRun([cbpBlock([...cbpParts(2, 7), ...cbpParts(3, 6)], '3')], function (Testable $c): void {
+        $c->assertSee('Không giảm còn 2 cột được: cột 2 sẽ quá 12 phần tử. Bỏ bớt phần tử trước.');
+    });
+});

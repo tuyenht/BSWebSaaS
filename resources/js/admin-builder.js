@@ -1768,6 +1768,19 @@ export function builder(cfg) {
             }
         },
 
+        // a part of a columns block under its row: its block chosen, the panel on «Nội dung» with that part's
+        // fields; at 1023px and below the drawer opens
+        colPart(i, n) {
+            this.sel = i;
+            this.sub = null;
+            this.inspTab = 'content';
+            this.colOpen = null;
+            this.item = { i, list: 'items', n };
+            if (window.matchMedia('(max-width: 1023px)').matches) {
+                this.openDrawer('right', this.$refs.h1fo);
+            }
+        },
+
         // a block chosen on the page itself: chosen as in «Bố cục» (pressed again, let go); from the keyboard
         // the focus moves on to its toolbar
         choose(i, kb) {

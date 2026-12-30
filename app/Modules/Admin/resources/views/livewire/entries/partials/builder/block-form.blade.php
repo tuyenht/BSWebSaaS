@@ -60,6 +60,11 @@
 </div>
 <div role="tabpanel" id="pb-ipane-content-{{ $i }}" aria-labelledby="pb-itab-content-{{ $i }}" data-pb-pane="content" x-show="inspTab === 'content'">
 @endif
+{{-- the panel of a columns block draws its parts column by column (builder/columns-panel); the form under a
+     block's row keeps the typed fields --}}
+@if (($grouped ?? false) && $block['type'] === 'columns')
+    @include('admin::livewire.entries.partials.builder.columns-panel')
+@else
 <div class="block-props flex min-w-0 flex-col gap-4"@if ($fgChrome) x-data="bsFieldGroups(@js($fgGroups[0]['key']))" x-on:pb-grp="only($event.detail)" data-pb-groups="{{ $i }}"@endif>
   @foreach ($fgGroups as $fg)
     @if ($fgChrome)
@@ -283,6 +288,7 @@
       <p class="m-0 text-caption text-text-muted">{{ __('entries.pb.branches_from') }}</p>
   @endif
 </div>
+@endif
 @if ($grouped ?? false)
 </div>
 <div role="tabpanel" id="pb-ipane-look-{{ $i }}" aria-labelledby="pb-itab-look-{{ $i }}" data-pb-pane="look" x-show="inspTab === 'look'" style="display: none">

@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\PageTexts;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Validation\ValidPageJson;
@@ -227,12 +228,12 @@ it('gives a linked picture without any words a general name', function (): void 
     expect(columnsDraw(['items' => [['kind' => 'image', 'image' => '/a.jpg', 'url' => '/lien-he']]]))->toContain('alt="Xem chi tiết"');
 });
 
-it('is not offered in the add list of the builder', function (): void {
-    $registry = app(ComponentRegistry::class);
+it('is offered in the add list of the builder, after the quick links', function (): void {
+    $listed = app(ComponentRegistry::class)->listedTypes();
+    $basic = BlockKinds::groups($listed)[0]['types'];
 
-    expect($registry->has('columns'))->toBeTrue()
-        ->and($registry->listedTypes())->toContain('features', 'quick_links', 'gallery')
-        ->not->toContain('columns');
+    expect($listed)->toContain('columns')
+        ->and($basic[array_search('quick_links', $basic, true) + 1])->toBe('columns');
 });
 
 it('offers only the words of its parts for translation and typing on the page', function (): void {

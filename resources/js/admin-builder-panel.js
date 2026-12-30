@@ -29,6 +29,7 @@ export function panelParts() {
         inspTab: 'content',
         item: null, // the list item opened: { i, list, n }, i = its block
         sub: null, // the part pressed under a block in «Bố cục»: { i, prop }
+        colOpen: null, // the column of a columns block whose list of kinds is open: { i, col }
 
         // a phone number or an email field: told when what it holds does not look right. While it is typed
         // the message only goes away; a value that comes from elsewhere («Hoàn tác») is judged at once.
@@ -92,6 +93,9 @@ export function panelParts() {
             if (this.sub && this.sub.i !== i) {
                 this.sub = null;
             }
+            if (this.colOpen && this.colOpen.i !== i) {
+                this.colOpen = null;
+            }
             if (this.item && this.item.i !== i) {
                 this.item = null;
             }
@@ -100,6 +104,7 @@ export function panelParts() {
         // the blocks took other places (`to` gives a block's new one, null when it is gone): the item open
         // stays with its block, and no press waits
         itemFollow(to) {
+            this.colOpen = null;
             if (this.sub) {
                 const i = to(this.sub.i);
                 this.sub = i === null ? null : { ...this.sub, i };
@@ -114,6 +119,7 @@ export function panelParts() {
         // another version of the page came back: its lists show all their items, and no press waits
         itemReset() {
             this.sub = null;
+            this.colOpen = null;
             this.item = null;
             this.itemsForget();
         },
@@ -269,6 +275,107 @@ export function panelParts() {
             const to = which.map((b) => card?.querySelector(`[data-pb-itb="${b}"]`)).find((b) => b && !b.disabled)
                 ?? globalThis.document?.querySelector(`#pb-right [data-pb-item-add="${i}.${list}"]`);
             to?.focus();
+        },
+
+        // A «Bố cục cột» block (builder/columns-panel): its parts are one list, `items`, and the part chosen
+        // is the item open in it. The presses wait their turn like any list's; the editor answers with the
+        // part's new place
+        async colFocus(selector) {
+            await this.$nextTick();
+            await frame();
+            globalThis.document?.querySelector(`#pb-right ${selector}`)?.focus();
+        },
+
+        colChoose(i, n) {
+            this.colOpen = null;
+            this.item = { i, list: 'items', n };
+
+            return this.colFocus(`[data-pb-item="${i}.items.${n}"] [data-pb-colback]`);
+        },
+
+        colBack(i) {
+            const n = this.itemAt(i, 'items');
+            this.item = null;
+
+            return this.colFocus(`[data-pb-colpart="${i}.${n}"]`);
+        },
+
+        colToggle(i, col) {
+            this.colOpen = this.colOpen?.i === i && this.colOpen?.col === col ? null : { i, col };
+        },
+
+        // another number of columns: the places of the parts may change, so none stays chosen
+        colsSet(i, cols) {
+            this.colOpen = null;
+            this.item = null;
+            this.itemsForget();
+
+            return this.$wire.setColumnCount(i, cols);
+        },
+
+        async colAsk(job, method, ...args) {
+            try {
+                return await this.$wire[method](job.i, ...args);
+            } catch {
+                await new Promise((done) => setTimeout(done, 30));
+
+                return null;
+            } finally {
+                waiting = waiting.filter((other) => other !== job);
+            }
+        },
+
+        // a second press before the part is there adds no second one
+        async colAdd(i, col, kind) {
+            if (waiting.some((job) => job.add && job.i === i && job.list === 'items')) {
+                return;
+            }
+            await this.itemTurn({ i, list: 'items', add: true }, async (job) => {
+                const n = await this.colAsk(job, 'addColumnPart', kind, col);
+                if (!Number.isInteger(n)) {
+                    return;
+                }
+                this.colOpen = null;
+                this.item = { i: job.i, list: 'items', n };
+                await this.colFocus(`[data-pb-item="${job.i}.items.${n}"] :is(input, textarea, .seg button, [aria-haspopup], .block-look__actions button)`);
+            });
+        },
+
+        colMove(i, n, way) {
+            return this.itemTurn({ i, list: 'items', n }, async (job) => {
+                const from = job.n;
+                const to = await this.colAsk(job, 'moveColumnPart', from, way);
+                if (!Number.isInteger(to)) {
+                    return;
+                }
+                // up and down change two places; a part sent beside goes to the end of the list
+                this.itemShift(job, way === 'up' || way === 'down'
+                    ? (k) => (k === from ? to : k === to ? from : k)
+                    : (k) => (k === from ? to : k > from ? k - 1 : k));
+                await this.$nextTick();
+                await frame();
+                const card = globalThis.document?.querySelector(`#pb-right [data-pb-item="${job.i}.items.${to}"]`);
+                const same = card?.querySelector(`[data-pb-colmove="${way}"]`);
+                (same && !same.disabled ? same : card?.querySelector('[data-pb-colmove]:not([disabled])') ?? card?.querySelector('[data-pb-colback]'))?.focus();
+            });
+        },
+
+        // «Xoá phần tử»: back to the block, on the part that took its place in the column, or «Thêm phần tử»
+        colDrop(i, n) {
+            return this.itemTurn({ i, list: 'items', n }, async (job) => {
+                const from = job.n;
+                const parts = (col) => [...(globalThis.document?.querySelectorAll(`#pb-right [data-pb-col="${col}"] [data-pb-colpart]`) ?? [])];
+                const col = globalThis.document?.querySelector(`#pb-right [data-pb-colpart="${job.i}.${from}"]`)?.closest('[data-pb-col]')?.dataset.pbCol;
+                const place = parts(col).findIndex((el) => el.dataset.pbColpart === `${job.i}.${from}`);
+                if (!await this.itemAsk('removeItem', job, from)) {
+                    return;
+                }
+                this.itemShift(job, (k) => (k === from ? null : k > from ? k - 1 : k));
+                await this.$nextTick();
+                await frame();
+                const left = parts(col);
+                (left[Math.min(Math.max(place, 0), left.length - 1)] ?? globalThis.document?.querySelector(`#pb-right [data-pb-coladd="${col}"]`))?.focus();
+            });
         },
 
         // a choice that only a phone shows: the page is shown at a phone's width, and the member is told
