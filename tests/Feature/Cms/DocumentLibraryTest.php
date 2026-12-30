@@ -754,7 +754,7 @@ it('locks every post of an approval or a due run in the order of the ids, one wi
     $locks = array_values(array_filter($log, static fn (array $query): bool => str_contains($query['query'], 'from "entries"') && str_ends_with($query['query'], 'for update')));
 
     expect($locks[0]['bindings'] ?? [])->toContain(...$ids)
-        ->and($locks[0]['query'])->toContain('order by "id" asc')
+        ->and($locks[0]['query'])->toContain('order by "id" asc')->not->toContain('"mediables"') // all of them, not those with a file
         ->and(app(Tenancy::class)->enter(1, static fn (): string => Entry::query()->findOrFail($ids[1])->status))->toBe('published');
 })->with(['approvePicked', 'due']);
 

@@ -161,8 +161,9 @@ final readonly class LegalDocumentFiles
 
     /**
      * holdAll() for a run in one transaction that locks its posts one by one: all of them are locked first, in
-     * the order of their ids, as the lists lock theirs, then their files. A run without a stored document needs
-     * neither, nor does one post alone. Pages are left out: a move of theirs locks the page tree first.
+     * the order of their ids, as the lists lock theirs, then their files. A run without a stored document has no
+     * files to hold: it locks its posts one by one, as they come. Pages are left out: a move of theirs locks
+     * the page tree first.
      *
      * @param  list<Entry>  $entries
      */
