@@ -89,6 +89,11 @@ Bảng website (`site_id` + RLS FORCE, fail-closed):
   Console đọc lần gọi của mọi website chỉ qua bốn hàm `ai_usage_log_page / _costs / _counts / _waits`
   (migration `2173_01_01_000000`: chủ `ai_owner`, tối đa 31 ngày và 1.000 dòng mỗi lần; giá vốn ở hàm riêng), do
   `AiCallLog` hỏi quyền trước mỗi lần gọi; index `(created_at, id)` ở `2173_01_01_000100` (tăng dần vì nhật ký chỉ ghi thêm; danh sách đọc ngược).
+  Bảng còn giữ **lần gọi của chính nền tảng** (dịch tên gói, `2204_01_01_000000`): `site_id` và `tenant_id` cùng NULL,
+  không gói, không sổ, 0 đơn vị (CHECK). Policy của website không bao giờ khớp dòng này nên không website nào đọc hay
+  ghi được. Chỉ hàm `ai_usage_settle_platform` ghi (`AiUsageLedger::settlePlatform`); hàm từ chối (`AIPLT`) khi đang ở
+  ngữ cảnh website. Giá vốn cộng vào dòng tháng không có khách của `ai_usage_monthly` và vào `ai_usage_daily`. Lỗi 5 lần
+  trong một giờ thì tạm dừng như website; người vận hành gỡ bằng `ai:unpause --platform --reason="…"`.
 - `ai_credit_ledgers` (site × tháng × sổ → `used`) + `ai_credit_lots` (mua thêm: `amount`, `remaining`,
   `expires_at`) thay `ai_word_usage` theo expand-contract.
 

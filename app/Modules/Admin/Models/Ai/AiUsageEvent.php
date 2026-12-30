@@ -9,17 +9,20 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
 /**
- * One AI attempt of a website (counts only: no prompt, answer or customer name). Tenant table (site_id
- * + RLS), one table per UTC month, kept 13 months. Read-only for the app: written only by
- * ai_usage_settle() (Admin\Support\Ai\AiUsageLedger::settle). Never addressed from outside: a list
+ * One AI attempt of a website, or of the platform itself (counts only: no prompt, answer or customer
+ * name). Tenant table (site_id + RLS), one table per UTC month, kept 13 months. An attempt of the platform
+ * has no website and no customer (both null), no plan, book or units: no website reads it, and neither does
+ * this model; the console reads it through the ai_usage_log_* functions. Read-only for the app: written only
+ * by ai_usage_settle() and, for the platform, ai_usage_settle_platform()
+ * (Admin\Support\Ai\AiUsageLedger::settle, settlePlatform). Never addressed from outside: a list
  * pages by (created_at, id). `input_tokens` counts all the input tokens; `cache_read_tokens` and
  * `cache_write_tokens` are the part of them read from and written to the prompt cache (ai_usage_daily
  * keeps only the total, in its `input_tokens`).
  *
  * @property int $id
  * @property string $ulid
- * @property int $site_id
- * @property int $tenant_id
+ * @property int|null $site_id null, with tenant_id: an attempt of the platform itself
+ * @property int|null $tenant_id
  * @property int|null $plan_id
  * @property string $request_ulid
  * @property int $attempt

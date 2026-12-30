@@ -14,8 +14,9 @@ use LogicException;
 /**
  * The subscription's AI ledger (ai_usage_monthly, pooled across the customer's websites), the running
  * parts' holds (ai_usage_holds) and the website's AI log (ai_usage_events), written only through the
- * database functions of migrations 2108_01_01_000100 / 000200. Each takes the website from the tenant
- * context (never a parameter) and refuses without one, so it must run inside Tenancy::enter.
+ * database functions of migrations 2108_01_01_000100 / 000200, and 2204_01_01_000200 for the platform's own
+ * calls. Each but that last one takes the website from the tenant context (never a parameter) and refuses
+ * without one, so it must run inside Tenancy::enter.
  *
  *  - hold(): holds units of a book for one running part, as one row that expires, only while used +
  *    live holds + units ≤ limit; the units left, or null when they do not fit (nothing held). It
@@ -29,6 +30,9 @@ use LogicException;
  *    and the day's rollup — all or nothing, in the CALLER's transaction (its own savepoint: a refusal
  *    rolls back only that call, and the request's transaction goes on); a replay of the same attempt
  *    changes nothing (`duplicate`).
+ *  - settlePlatform(): records one attempt of the platform itself, which belongs to no website and counts
+ *    against no customer's units; the database refuses it inside a website's context. The one call here
+ *    that runs outside Tenancy::enter. The caller has checked the member's right.
  *
  * Holds no state.
  */
@@ -114,6 +118,28 @@ final readonly class AiUsageLedger
         return new AiSettlement(Cast::string($row['outcome'] ?? null), Cast::int($row['used'] ?? null), Cast::int($row['held'] ?? null));
     }
 
+    /** True when recorded, false when this attempt already was (nothing is added twice). */
+    public function settlePlatform(AiAttempt $a): bool
+    {
+        if ($a->units !== 0 || $a->book !== null || $a->holdUlid !== null) {
+            throw new LogicException('An AI call of the platform charges no units.');
+        }
+
+        return $this->run(fn (): mixed => DB::scalar(
+            'select public.ai_usage_settle_platform('
+            .'p_ulid => ?, p_request_ulid => ?, p_attempt => ?::smallint, p_task => ?, p_channel_id => ?::bigint, '
+            .'p_key_id => ?::bigint, p_status => ?, p_error_code => ?, p_input_tokens => ?::integer, '
+            .'p_output_tokens => ?::integer, p_cache_read_tokens => ?::integer, p_cache_write_tokens => ?::integer, '
+            .'p_cost_micro_usd => ?::bigint, p_period => ?::date, p_latency_ms => ?::integer, p_user_id => ?::bigint)',
+            [
+                $a->ulid, $a->requestUlid, $a->attempt, $a->task, $a->channelId,
+                $a->keyId, $a->status, $a->errorCode, $a->inputTokens,
+                $a->outputTokens, $a->cacheReadTokens, $a->cacheWriteTokens,
+                $a->costMicroUsd, $a->period, $a->latencyMs, $a->userId,
+            ],
+        )) === 'settled';
+    }
+
     /** In the caller's transaction, in a savepoint of its own. */
     private function run(callable $write): mixed
     {
@@ -171,6 +197,7 @@ final readonly class AiUsageLedger
             'AIHLD' => ['held', 'More AI units released than were held.'],
             'AIEXP' => ['expired', 'The AI hold ran out before its units were charged.'],
             'AINOS' => ['context', 'AI usage is recorded only inside a website context.'],
+            'AIPLT' => ['context', 'AI usage of the platform is never recorded inside a website context.'],
             '22023', '23514' => ['input', "The AI usage values were refused ({$state})."],
             default => null,
         };

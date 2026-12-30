@@ -184,7 +184,7 @@ Mẫu `*_translations` của repo.
 - UNIQUE `(item_id, locale)`. Đúng một dòng `source` cho mỗi mặt hàng: partial UNIQUE `(item_id) WHERE status='source'`.
 - **Khách chỉ thấy** bản `source` hoặc `approved`. Ô còn lại hiện bằng bản gốc (G:478, P:158).
 - **Sửa bản gốc** thì các bản dịch đã duyệt của mặt hàng đó quay về `ai_draft`, cùng giao dịch. Việc này dùng trạng thái đã có trên bảng, không thêm giao diện.
-- **«Dịch bằng AI»** đi qua `TextTranslator`/`AiGateway`. Hàm sổ hiện đòi ngữ cảnh website (`ai_usage_context` báo AINOS nếu thiếu). Vì vậy việc dịch danh mục cần một ngữ cảnh tính tiền của nền tảng; chốt ở PR dịch, ghi ở §8.
+- **«Dịch bằng AI»** đi qua `TextTranslator`/`AiGateway`. Hàm sổ của website đòi ngữ cảnh website (`ai_usage_context` báo AINOS nếu thiếu), nên việc dịch danh mục ghi sổ bằng ngữ cảnh tính tiền riêng của nền tảng: xem §8.
 - **Trạng thái «Chưa dịch» và «Bản gốc»** suy ra được, không lưu dòng rỗng.
 
 **d) `billing_item_counters`: bộ đếm cho «Khách đang dùng» và «Đang đăng ký»** (§3.1: không đếm sống)
@@ -525,6 +525,13 @@ interface EInvoiceIssuer
   - Công tắc nền tảng `billing.checkout_enabled` (mặc định tắt) ẩn nút mua.
   - Entitlement đọc kép có lối quay về `tenants.plan_id` cho tới PR9.
   - Thanh toán lỗi thì thuê bao giữ nguyên trạng thái cũ, vì chỉ `ApplyPaidCheckout` đổi trạng thái.
+
+**Ngữ cảnh tính tiền của nền tảng (đã chốt ở PR dịch tên gói, #2540):**
+- Lần gọi AI dịch danh mục là chi phí của nền tảng: không thuộc website hay khách nào, không trừ chữ của ai.
+- Ghi qua một hàm riêng `ai_usage_settle_platform` (migration `2204_01_01_000200`); hàm từ chối (`AIPLT`) khi đang ở ngữ cảnh website. `ai_usage_settle` không đổi.
+- `ai_usage_events` giữ lần gọi với `site_id` và `tenant_id` cùng NULL, 0 đơn vị; `ai_usage_monthly` có một dòng mỗi tháng với `tenant_id` NULL, chỉ có giá vốn và số lần gọi; `ai_usage_daily` cộng như mọi lần gọi.
+- Quyền hỏi ở ứng dụng trước khi gọi: `platform.billing.manage`. Lần gọi lỗi vẫn ghi giá vốn; không ghi được sổ thì không trả bản dịch.
+- Lỗi 5 lần trong một giờ thì nút tạm dừng cho tới hết giờ đó; người vận hành gỡ sớm bằng `ai:unpause --platform --reason="…"`, có ghi nhật ký.
 
 **Danh sách test (Pest, trừ chỗ ghi khác):**
 1. Tiền là số nguyên:
