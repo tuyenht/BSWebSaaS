@@ -54,6 +54,7 @@ final readonly class LegalDocumentFileViews
             }
             $main = [
                 ...$row,
+                'attached' => $file['attached'],
                 'size' => Media::sizeLabel($file['size']),
                 'type' => strtoupper(Media::MIME_EXT_LABELS[$file['mime']] ?? ''),
                 'url' => $url,

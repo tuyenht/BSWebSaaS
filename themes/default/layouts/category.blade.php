@@ -2,8 +2,11 @@
 <html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
 <head>
 @include('theme::partials.head')
-@if (isset($legalDocuments))
+@if (isset($legalDocuments) || isset($documentLibrary))
 @include('theme::partials.legal-styles')
+@endif
+@if (isset($documentLibrary))
+@include('theme::partials.library-styles')
 @endif
 @include('theme::partials.tracking', ['trackingSlot' => 'head'])
 @include('theme::partials.embed-code', ['embedSlot' => 'head'])
@@ -16,6 +19,9 @@
 @if (isset($legalDocuments))
 {{-- the «Văn bản» section has a list of its own --}}
 @include('theme::partials.legal-documents')
+@elseif (isset($documentLibrary))
+{{-- so has the document library --}}
+@include('theme::partials.library-documents')
 @else
     <main class="category" id="noi-dung" tabindex="-1">
         @include('theme::partials.sf-breadcrumb', ['crumbs' => $crumbsShown ?? $breadcrumb ?? [], 'class' => 'category__crumbs'])
