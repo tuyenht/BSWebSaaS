@@ -1160,7 +1160,8 @@ test('the builder acts on a click on the page only while that page shows the blo
 // a builder whose page `a` is on screen, drawn from blocks named by their ids; `land` is an update that ends with
 // the blocks in another order, after which that page waits for the next one
 function pressed(t, ids = ['aaaaaa', 'bbbbbb', 'cccccc']) {
-    const blocks = (list) => list.map((id) => ({ type: 'cta', ...(id === null ? {} : { id }) }));
+    // (a block by its id alone, or as { id, props })
+    const blocks = (list) => list.map((id) => ({ type: 'cta', ...(id === null ? {} : typeof id === 'string' ? { id } : id) }));
     const { window: w } = new JSDOM('<iframe></iframe><iframe></iframe>', { url: `${ORIGIN}/admin` });
     w.matchMedia = () => ({ matches: false });
     globalThis.window = w;
@@ -1177,10 +1178,10 @@ function pressed(t, ids = ['aaaaaa', 'bbbbbb', 'cccccc']) {
     b.$nextTick = (f) => f();
     b.liveCount = () => b.$wire.blocks.length;
     b.readNames = () => {};
-    b.changed = function () {
-        this.rev++;
-        this.keepRev();
-    };
+    // (a next page is asked for, and stays on its way until `next`)
+    b.load = () => {};
+    b.track = () => {};
+    b.forms = { redrawn() {} };
     const did = [];
     b.choose = function (i, kb) {
         this.later = null;
@@ -1195,7 +1196,14 @@ function pressed(t, ids = ['aaaaaa', 'bbbbbb', 'cccccc']) {
     b.view = 'frame';
     b.shown = 'a';
     b.frames.a = page(b.rev, ids);
-    const from = (data, slot = 'a') => b.message({ origin: ORIGIN, source: b.frames[slot].win, data: { ...data, nonce: b.frames[slot].nonce } });
+    const from = (data, slot = b.shown) => b.message({ origin: ORIGIN, source: b.frames[slot].win, data: { ...data, nonce: b.frames[slot].nonce } });
+    // the next page, drawn from the blocks as they are when it is asked for, is ready
+    const ask = () => {
+        b.loading = b.shown === 'a' ? 'b' : 'a';
+        b.frames[b.loading] = { ...page(b.rev, b.$wire.blocks), nonce: b.loading.repeat(32), at: b.scroll };
+
+        return () => from({ type: 'ready', n: b.$wire.blocks.length, height: 900 }, b.loading);
+    };
     const send = () => {
         const cb = {};
         b.committing({ component: { id: 'ed' }, succeed: (f) => (cb.succeed = f), respond: (f) => (cb.respond = f) });
@@ -1207,7 +1215,7 @@ function pressed(t, ids = ['aaaaaa', 'bbbbbb', 'cccccc']) {
         };
     };
 
-    return { b, did, told, page, from, send, land: (list) => send()(list) };
+    return { b, did, told, page, from, ask, send, land: (list) => send()(list) };
 }
 
 test('a press on a page that waits for its next version counts for the very block it was made on', (t) => {
@@ -1354,6 +1362,131 @@ test('the page scrolled to its own header, above the first block: the next versi
     const say = { type: 'scroll', nonce: 'a'.repeat(32), i: 0, off: -109 };
     assert.deepEqual(trusted(msg(say), ctx), say);
     assert.equal(trusted(msg({ ...say, i: 1 }), ctx), null, 'only the first block has something above it');
+});
+
+test('a press on the last block or at the end of a page that shows more blocks than there are now counts', (t) => {
+    const { b, did, from, land } = pressed(t);
+    land(['bbbbbb', 'cccccc']);
+    assert.equal(b.count, 2, 'the count of the blocks as they are now');
+    from({ type: 'select', i: 2 });
+    from({ type: 'insert', at: 3 });
+    assert.deepEqual(did.splice(0), [['select', 1, false], ['insert', 2]]);
+    from({ type: 'select', i: 3 });
+    from({ type: 'insert', at: 4 });
+    assert.deepEqual(did, [], 'a place the page has not is none');
+});
+
+test('the newest press counts, also one on a block that is gone: the press before it is not made in its place', (t) => {
+    const { b, did, from, send } = pressed(t);
+    const land = send();
+    from({ type: 'select', i: 0 });
+    from({ type: 'select', i: 2 });
+    land(['aaaaaa', 'bbbbbb']);
+    assert.deepEqual([did, b.later], [[], null]);
+});
+
+test('a press that waits for an update goes on over the next page, to the very block it was made on', (t) => {
+    for (const [press, want] of [[{ type: 'select', i: 1 }, ['select', 2, false]], [{ type: 'insert', at: 1 }, ['insert', 2]], [{ type: 'insert', at: 3 }, ['insert', 4]]]) {
+        const { b, did, from, ask, send } = pressed(t);
+        const ready = ask();
+        const land = send();
+        from(press);
+        ready();
+        assert.deepEqual([b.shown, did], ['b', []], 'the update may still move the blocks');
+        assert.equal(document.activeElement, b.$refs.frame_b);
+        land(['dddddd', 'aaaaaa', 'bbbbbb', 'cccccc']);
+        assert.deepEqual(did, [want]);
+    }
+    // the member went on elsewhere since
+    const { b, did, from, ask, send } = pressed(t);
+    const ready = ask();
+    const land = send();
+    from({ type: 'select', i: 1 });
+    ready();
+    document.body.append(Object.assign(document.createElement('input'), { id: 'x' }));
+    document.getElementById('x').focus();
+    land(['aaaaaa', 'bbbbbb', 'cccccc']);
+    assert.deepEqual([did, b.later], [[], null]);
+});
+
+test('words pressed on a page out of date: the next page makes the press on the same item, on none when that is not sure', (t) => {
+    const item = (title, more = {}) => ({ title, ...more });
+    const go = (was, now, path, text = 'B') => {
+        const { b, told, from, ask, land } = pressed(t, [{ id: 'aaaaaa', props: { heading: 'H', items: was } }]);
+        b.sel = 0;
+        b.typeTell = () => {};
+        land([{ id: 'aaaaaa', props: { heading: 'New', items: now } }]);
+        from({ type: 'text', i: 0, ask: 1, text, path, of: 1, card: false, y: 0 });
+        ask()();
+        assert.equal(b.later, null);
+
+        return told.filter((m) => m.type === 'again').map((m) => m.path);
+    };
+    const [A, B, C] = ['A', 'B', 'C'].map((x) => item(x));
+    assert.deepEqual(go([A, B, C], [B, C], 'items.1.title'), ['items.0.title'], 'an item before it is gone');
+    assert.deepEqual(go([A, B, C], [A, C], 'items.1.title'), [], 'it is gone itself');
+    assert.deepEqual(go([A, B, C], [item('A2'), B, C], 'items.1.title'), ['items.1.title']);
+    assert.deepEqual(go([A, B, B], [B, B], 'items.1.title'), [], 'which of two that say the same is not known');
+    assert.deepEqual(go([A, item('B', { text: 1 }), item('B', { text: 2 })], [item('B', { text: 1 }), item('B', { text: 2 })], 'items.1.title'), ['items.0.title'], 'told apart by the rest of them');
+    assert.deepEqual(go([A, B, B], [A, B, B], 'items.1.title'), ['items.1.title'], 'the list is as it was');
+    assert.deepEqual(go([A], [A], 'heading', 'H'), ['heading'], 'a field of the block itself is that field, whatever it says by now');
+});
+
+test('a slide shown on a page out of date is marked as the slide it is now, not as the one in its old place', (t) => {
+    const slides = (...names) => [{ id: 'aaaaaa', props: { slides: names.map((heading) => ({ heading })) } }];
+    const { b, from, land } = pressed(t, slides('A', 'B', 'C'));
+    b.ids = ['aaaaaa'];
+    b.sel = 0;
+    land(slides('B', 'C'));
+    from({ type: 'slide', i: 0, n: 1 });
+    assert.deepEqual(b.slideAt, { aaaaaa: 0 });
+    from({ type: 'slide', i: 0, n: 0 });
+    assert.deepEqual(b.slideAt, { aaaaaa: 0 }, 'the one that is gone marks nothing');
+});
+
+test('the next page opens at the block the page was scrolled to, wherever that block is by then', (t) => {
+    const { b, told, from, ask, land } = pressed(t);
+    const at = (i, off) => {
+        from({ type: 'scroll', i, off });
+
+        return b.scrollAt(['bbbbbb', 'cccccc']);
+    };
+    assert.deepEqual(at(1, 40), { i: 0, off: 40 });
+    assert.deepEqual(at(0, 40), { i: 0, off: 0 }, 'gone: at the top of the one in its place');
+    assert.deepEqual(at(0, -30), { i: 0, off: -30 }, 'above the first block: the head of the page');
+    // scrolled while the next page was on its way
+    land(['bbbbbb', 'cccccc']);
+    const ready = ask();
+    from({ type: 'scroll', i: 2, off: 25 });
+    ready();
+    assert.deepEqual(told.filter((m) => m.type === 'scroll'), [{ type: 'scroll', i: 1, off: 25 }]);
+});
+
+test('the focus left for the next page goes to that block, wherever it is by then, and a block chosen since has it instead', (t) => {
+    const { b, told, from, ask, land } = pressed(t);
+    b.leaveFor(1);
+    land(['bbbbbb', 'cccccc']);
+    ask()();
+    assert.deepEqual(told.filter((m) => m.type === 'focus').splice(0), [{ type: 'focus', i: 0, ins: false }]);
+    told.length = 0;
+    b.leaveFor(0);
+    land(['cccccc']);
+    ask()();
+    assert.deepEqual(told.filter((m) => m.type === 'focus'), [], 'gone: nobody has it');
+    b.leaveFor(0);
+    from({ type: 'select', i: 0 });
+    assert.equal(b.refocus, null);
+});
+
+test('a page shown while the blocks have changed again names the blocks it shows', (t) => {
+    const { b, told, ask, land } = pressed(t);
+    const ready = ask();
+    b.readNames = () => {};
+    land(['cccccc', 'aaaaaa']);
+    b.names = ['C', 'A'];
+    globalThis.window.getComputedStyle = () => ({ getPropertyValue: () => '', fontSize: '16px' });
+    ready();
+    assert.deepEqual(told.find((m) => m.type === 'init').names, ['A', null, 'C']);
 });
 
 test('the veil over a page whose next version is slow to come lets a press through to that page', () => {

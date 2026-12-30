@@ -32,6 +32,16 @@ export const take = (el, options) => {
     }
 };
 
+/**
+ * Whether the member put the focus elsewhere while a call was out: on none of `mine`. A button turned off or taken
+ * away meanwhile leaves the focus on the page's body, which is nobody's.
+ */
+export const wentOn = (...mine) => {
+    const a = globalThis.document?.activeElement;
+
+    return !!a && a !== globalThis.document.body && a.isConnected !== false && !mine.includes(a);
+};
+
 // a dialog whose trap asks for the focus and loses it so ($drawn, admin-drawn-trap.js): its marked control, else the
 // first one that can take it. x-trap starts by a timer of 15 ms and calls focus() by one more: the second of these
 // runs after both. A dialog closed by then has no control that takes the focus

@@ -22,7 +22,7 @@
 // the column never scrolls sideways.
 
 import { mainParts } from './admin-builder-main.js';
-import { frame, panelParts, take } from './admin-builder-panel.js';
+import { frame, panelParts, take, wentOn } from './admin-builder-panel.js';
 import { addParts, addShape } from './admin-builder-add.js';
 import { typeParts, typeShape } from './admin-builder-type.js';
 import { guardLeave } from './admin-leave.js';
@@ -82,9 +82,10 @@ const pixels = (v, n) => Array.isArray(v) && v.length === n && v.every((x) => wh
 
 /**
  * The data of a message the editor may act on, or null. `frames.shown` / `frames.loading` are
- * { win, nonce } of the frame on screen and the one loading; `count` is the number of blocks.
+ * { win, nonce, ids } of the frame on screen and the one loading; `count` is the number of blocks. A page names
+ * places among the blocks it was drawn from (`ids`), which may be more than there are by now.
  */
-export function trusted(event, { origin, frames, count }) {
+export function trusted(event, { origin, frames, count: known }) {
     if (!event || event.origin !== origin) {
         return null;
     }
@@ -94,9 +95,11 @@ export function trusted(event, { origin, frames, count }) {
     }
     const from = (f) => !!f && !!f.win && event.source === f.win && d.nonce === f.nonce;
     // a load's answer comes from the frame loading; what a shown page reports comes from the shown frame
-    if (d.type === 'ready' || d.type === 'error' ? !from(frames.loading) : !from(frames.shown)) {
+    const page = d.type === 'ready' || d.type === 'error' ? frames.loading : frames.shown;
+    if (!from(page)) {
         return null;
     }
+    const count = Math.max(known, page.ids?.length ?? 0);
     switch (d.type) {
         case 'ready':
             return whole(d.n, 0, count) && whole(d.height, 0, MAX_PX) ? d : null;
@@ -163,6 +166,29 @@ export function idsOf(blocks) {
 
     return ids.map((id) => (id !== null && ids.indexOf(id) === ids.lastIndexOf(id) ? id : null));
 }
+
+/**
+ * Where what stood at `path` of a block's values `was` is in the values `now`: `items.2.title`, `slides.2`. An item
+ * of a list has no id, so in a list that changed it is the one that says everything it said, if a single one did and
+ * a single one does. null: not certain. A field of the block itself is the same field, whatever it says.
+ */
+export function pathNow(was, now, path) {
+    const [list, n, ...rest] = path.split('.');
+    const [had, has] = [was?.[list], now?.[list]];
+    if (n === undefined || (had && JSON.stringify(had) === JSON.stringify(has))) {
+        return path;
+    }
+    if (!Array.isArray(had) || !Array.isArray(has) || had[n] === undefined) {
+        return null;
+    }
+    const me = JSON.stringify(had[n]);
+    const same = (items) => items.flatMap((x, k) => (JSON.stringify(x) === me ? [k] : []));
+
+    return same(had).length === 1 && same(has).length === 1 ? [list, same(has)[0], ...rest].join('.') : null;
+}
+
+// the values of block i as the page of this frame was drawn with (printNow: its blocks are the last line)
+const drawnWith = ({ print }, i) => (print === null ? null : JSON.parse(print.slice(print.lastIndexOf('\n') + 1))[i]?.props);
 
 // A dialog gives the focus back to the frame it was opened from, which may have been put away meanwhile
 // (hidden, it takes none): the one on screen has it then
@@ -842,7 +868,7 @@ export function builder(cfg) {
                 return;
             }
             this.sel = Math.min(at, Math.max(0, this.count - 1));
-            this.refocus = { i: this.sel, ins: false };
+            this.leaveFor(this.sel);
         },
 
         destroy() {
@@ -996,8 +1022,12 @@ export function builder(cfg) {
             const root = window.getComputedStyle(document.documentElement);
             const boost = root.getPropertyValue('--user-text-boost').trim();
             const px = Number.parseFloat(boost) * (boost.endsWith('rem') ? Number.parseFloat(root.fontSize) : 1);
+            // a page the blocks have changed again since: the names of the blocks it shows, none for one that is gone
+            const f = this.frames[this.shown];
+            const now = f?.ids && !this.typeCurrent(f, this.rev) ? idsOf(this.blocksNow()) : null;
+            const names = now ? f.ids.map((id) => (id === null ? null : this.names[now.indexOf(id)] ?? null)) : this.names;
             this.tell('init', {
-                names: this.names.slice(0, MAX_BLOCKS),
+                names: names.slice(0, MAX_BLOCKS),
                 say: {
                     pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), pill: this.say('ins_pill'), end: this.say('end'),
                     slPrev: this.say('sl_prev'), slNext: this.say('sl_next'), slGo: this.say('sl_go'), slOf: this.say('sl_of'), slGroup: this.say('sl_group'), slTip: this.say('sl_tip'),
@@ -1339,60 +1369,73 @@ export function builder(cfg) {
         },
 
         // A press on the page while an update is on its way (the draft saves itself soon after a change) is acted
-        // on once it has landed. The newest one counts, and none does after the page was drawn anew, or once the
-        // member went on elsewhere: another block chosen, the focus moved, a step of the editor started since (it
-        // may move the blocks; one under way as the page was pressed ends first, with a choice of its own).
-        // The page on screen may still show the blocks as they were, its next version waiting for its turn
-        // (pacer): the press then counts for the very block it was made on, by its id, wherever that is now.
-        // Words are typed in on the next page only (pressKept)
+        // on once it has landed. The newest one counts, and none does once the member went on elsewhere: another
+        // block chosen, the focus moved, a step of the editor started since (it may move the blocks; one under way
+        // as the page was pressed ends first, with a choice of its own).
+        // A page still on screen as it was pressed, which shows the blocks as they are, is answered as pressed. Any
+        // other time (its next version waits for its turn, or came meanwhile) the press counts for the very block it
+        // was made on, by its id, wherever that is now; a slide or words of an item, by all that item said (pathNow).
+        // Not certain, or gone: nothing happens.
+        // Words are typed in on a page that shows the blocks as they are: the next one makes the press again (`again`)
         pressLater() {
             const was = this.later;
             if (!was || this.pending + this.stamping > 0 || (this.busy && was.busy)) {
                 return;
             }
             const frame = this.frames[this.shown];
-            if (!this.open || this.busy || frame !== was.frame || (this.sel !== was.sel && !was.busy) || globalThis.document?.activeElement !== was.at) {
+            const at = globalThis.document?.activeElement;
+            if (!this.open || this.busy || (this.sel !== was.sel && !was.busy) || (at !== was.at && !(this.nobodys(at) && this.nobodys(was.at)))) {
                 this.later = null;
 
                 return;
             }
-            if (this.typeCurrent(frame, this.rev)) {
+            const right = this.typeCurrent(frame, this.rev);
+            if (right && frame === was.frame) {
                 this.later = null;
                 this.pressed(was.d);
 
                 return;
             }
-            const now = idsOf(this.blocksNow());
-            const old = frame.ids ?? [];
-            const ins = was.d.type === 'insert';
-            const id = old[ins ? was.d.at : was.d.i] ?? null;
-            const i = ins && was.d.at === old.length && old.length > 0 ? now.length : id === null ? -1 : now.indexOf(id);
-            if (was.d.type === 'text' && i >= 0 && i === this.sel) {
-                was.id = id;
-
+            const { d, id } = was;
+            const blocks = this.blocksNow();
+            const i = was.end ? blocks.length : id === null ? -1 : idsOf(blocks).indexOf(id);
+            const words = d.type === 'text' && i >= 0 && i === this.sel;
+            if (words && !right) {
                 return;
             }
             this.later = null;
             // not on a block that is gone, nor taking back a choice the step under way made of the same block
-            if (i < 0 || (was.d.type === 'select' && was.d.kb !== true && i === this.sel && was.on !== id)) {
+            if (i < 0 || (d.type === 'select' && d.kb !== true && i === this.sel && was.on !== id)) {
+                return;
+            }
+            const path = words || d.type === 'slide' ? pathNow(drawnWith(was.frame, d.i), blocks[i].props, words ? d.path : `slides.${d.n}`) : '';
+            if (path === null) {
+                return;
+            }
+            if (words) {
+                this.tell('again', { i, path, text: d.text });
+
                 return;
             }
             this.count = this.liveCount();
             this.readNames();
-            this.pressed(ins ? { ...was.d, at: i } : was.d.type === 'text' ? { type: 'select', i, kb: false, hint: was.d.hint } : { ...was.d, i });
+            this.pressed(d.type === 'insert' ? { ...d, at: i } : d.type === 'slide' ? { ...d, i, n: Number(path.split('.')[1]) } : d.type === 'text' ? { type: 'select', i, kb: false, hint: d.hint } : { ...d, i });
         },
 
-        // the press on words of the chosen block that waited for the page now taking the place of the one shown:
-        // that page makes it again (`again`), on the same words
-        pressKept() {
-            const was = this.later;
-            this.later = null;
-            const id = was?.id ?? null;
-            if (id === null || !this.open || this.busy || was.frame !== this.frames[this.shown] || globalThis.document?.activeElement !== was.at || (idsOf(this.blocksNow())[this.sel] ?? null) !== id) {
-                return null;
-            }
+        // where the page is scrolled to, on a page drawn from the blocks `ids`: at the same block, or at the top of
+        // the one that took the place of a block that is gone; above the first block it is the page's own head
+        scrollAt(ids) {
+            const { i, off, id } = this.scroll;
+            const k = off < 0 || (id ?? null) === null ? i : ids.indexOf(id);
 
-            return { i: this.sel, path: was.d.path, text: was.d.text };
+            return k < 0 ? { i: Math.min(i, ids.length - 1), off: 0 } : { i: k, off };
+        },
+
+        // the button of block i on the page has the focus once the next page is drawn (`path`: the one put there for
+        // that field); block i goes by its id, as another change may move it before
+        leaveFor(i, path = null) {
+            const id = idsOf(this.blocksNow())[i] ?? null;
+            this.refocus = { i, ins: false, ...(id === null ? {} : { id }), ...(path ? { path } : {}) };
         },
 
         // the right panel's forms could not be drawn (formsKeeper): why, in the words the frame's refusals use
@@ -1476,7 +1519,8 @@ export function builder(cfg) {
             this.view = 'frame';
             const slot = this.shown === 'a' ? 'b' : 'a';
             const nonce = makeNonce();
-            this.frames[slot] = { win: freshFrame(this.$refs['frame_' + slot]), nonce, rev: this.rev, print, ids: idsOf(blocks), at: this.scroll };
+            const ids = idsOf(blocks);
+            this.frames[slot] = { win: freshFrame(this.$refs['frame_' + slot]), nonce, rev: this.rev, print, ids, at: this.scroll };
             this.loading = slot;
             const form = this.$refs.form;
             form.elements.locale.value = this.$wire.locale;
@@ -1485,7 +1529,8 @@ export function builder(cfg) {
             form.elements.nonce.value = nonce;
             form.target = 'pb-frame-' + slot;
             // where the page was: the frame's script scrolls back there before it says ready
-            form.action = this.preview + (this.scroll ? `#pb=${this.scroll.i}.${this.scroll.off}` : '');
+            const to = this.scroll ? this.scrollAt(ids) : null;
+            form.action = this.preview + (to ? `#pb=${to.i}.${to.off}` : '');
             form.submit();
             clearTimeout(this._timer);
             clearTimeout(this._slow);
@@ -1499,7 +1544,10 @@ export function builder(cfg) {
 
         failed(code, retry) {
             this.refocus = null;
-            this.later = null;
+            // words pressed wait for a page that shows the blocks as they are: none comes by itself now
+            if (this.later?.d.type === 'text') {
+                this.later = null;
+            }
             this.startOff();
             clearTimeout(this._timer);
             clearTimeout(this._slow);
@@ -1548,7 +1596,6 @@ export function builder(cfg) {
                 // the focus was in the page that is going: it goes on in the new one, at the same button
                 const was = this.shown ? this.$refs['frame_' + this.shown] : null;
                 const inPage = !!was && document.activeElement === was;
-                const again = this.pressKept();
                 this.shown = this.loading;
                 this.loading = null;
                 // a page drawn anew shows the blocks as they are; a press still on its way is not among them
@@ -1565,7 +1612,7 @@ export function builder(cfg) {
                 this.hello(show);
                 // scrolled since this page was asked for: it opens where the one before it is now
                 if (!show && this.scroll && this.scroll !== this.frames[this.shown].at) {
-                    this.tell('scroll', this.scroll);
+                    this.tell('scroll', this.scrollAt(this.frames[this.shown].ids));
                 }
                 if (this.looking) {
                     this.tell('look', { i: this.looking.i, set: this.looking.set });
@@ -1573,7 +1620,9 @@ export function builder(cfg) {
                 this.lookBack();
                 // a focus set when a block went in or was removed goes on only if nothing took it since
                 // (nor on an item of a block that is not the chosen one any more)
-                const kept = this.refocus !== null && (!this.refocus.path || this.refocus.i === this.sel) && this.focusFree() ? this.refocus : null;
+                const { id = null, ...left } = this.refocus ?? {};
+                const i = id === null ? left.i : idsOf(this.blocksNow()).indexOf(id);
+                const kept = i >= 0 && (!left.path || i === this.sel) && this.focusFree() ? { ...left, i } : null;
                 this.refocus = null;
                 const back = kept ?? (inPage && this.sel !== null ? { i: this.sel, ins: false } : null);
                 // «Liên kết tới…» or «Biểu tượng» on its way takes the focus where it leads: the page, which hears this
@@ -1588,16 +1637,19 @@ export function builder(cfg) {
                         if (back !== null && !link) {
                             this.tell('focus', back);
                         }
-                        if (again && !link) {
-                            this.tell('again', again);
-                        }
                     });
+                }
+                // a press that waited goes on here, if nothing more is on its way
+                if (this.later && !link) {
+                    this.$nextTick(() => this.pressLater());
+                } else {
+                    this.later = null;
                 }
                 this.addStart();
             } else if (d.type === 'error') {
                 this.failed(d.code, d.retry);
             } else if (d.type === 'scroll') {
-                this.scroll = { i: d.i, off: d.off };
+                this.scroll = { i: d.i, off: d.off, id: this.frames[this.shown].ids?.[d.i] ?? null };
             } else if (d.type === 'rects') {
                 this.box = d.rects[0] ?? null;
                 this.pill = d.pill ?? null;
@@ -1634,7 +1686,9 @@ export function builder(cfg) {
                 if (d.type === 'text' ? this.typeHears() : this.typeCurrent(frame, this.rev)) {
                     this.pressed(d);
                 } else {
-                    this.later = { d, frame, sel: this.sel, on: idsOf(this.blocksNow())[this.sel] ?? null, busy: this.busy, at: globalThis.document?.activeElement };
+                    const old = frame.ids ?? [];
+                    const end = d.type === 'insert' && old.length > 0 && d.at === old.length;
+                    this.later = { d, frame, end, id: old[d.at ?? d.i] ?? null, sel: this.sel, on: idsOf(this.blocksNow())[this.sel] ?? null, busy: this.busy, at: globalThis.document?.activeElement };
                     this.pressLater();
                 }
             }
@@ -1642,6 +1696,7 @@ export function builder(cfg) {
 
         // a press on the page that counts: words, a slide's arrows or dots, a block, «Chèn khối»
         pressed(d) {
+            this.refocus = null; // the focus goes on at what was pressed, not where the step before left it
             if (d.type === 'text') {
                 this.typeAsk(d);
             } else if (d.type === 'slide') {
@@ -1902,7 +1957,12 @@ export function builder(cfg) {
         focusFree() {
             const a = document.activeElement;
 
-            return !a || a === document.body || a === this.$refs.frame_a || a === this.$refs.frame_b || !!this.$refs.bar?.contains(a);
+            return this.nobodys(a) || !!this.$refs.bar?.contains(a);
+        },
+
+        // the focus on nothing, or on the page: one page takes the place of the other in the middle of it
+        nobodys(a) {
+            return !a || a === globalThis.document?.body || a === this.$refs?.frame_a || a === this.$refs?.frame_b;
         },
 
         // the focus went into a panel: the page drawn next does not take it back

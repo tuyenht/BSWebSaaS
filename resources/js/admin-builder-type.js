@@ -515,7 +515,7 @@ export function typeParts({ mark }) {
         // has put it elsewhere. An icon that was chosen (`done`) draws the page again: the next one has the focus there too
         iconShut(i, path, done) {
             if (done && path) {
-                this.refocus = { i, ins: false, path };
+                this.leaveFor(i, path);
             }
             this.$nextTick(() => requestAnimationFrame(() => {
                 const a = document.activeElement;
