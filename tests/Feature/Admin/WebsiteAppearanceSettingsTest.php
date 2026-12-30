@@ -102,7 +102,6 @@ it('draws the three images of the design in order, and nothing of the parts not 
         ->assertSee('Chọn từ Thư viện ảnh hoặc tải ảnh mới lên')
         ->assertSee(route('admin.settings.seo'), false)
         ->assertDontSee('Cặp phông chữ')
-        ->assertDontSee('Mật độ')
         ->assertDontSee('Chờ backend');
 });
 

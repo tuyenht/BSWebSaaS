@@ -202,6 +202,10 @@
 @endif
 {{-- Storefront stylesheet (Vite-managed; faked in tests via withoutVite()), then the block stylesheets: all of them here, narrowed to the ones the page uses once it is drawn (BlockStyles). --}}
 @vite(['resources/css/storefront.css'])@php echo \App\Modules\Theme\Rendering\BlockStyles::all(); @endphp
+@if (! empty($motionOff))
+{{-- Motion off: no fade between two pages. After storefront.css, whose own rule it takes back; a fade needs both pages' consent, so leaving this page for one that cannot know the setting (the plain 404) stands still too. --}}
+<style>@@view-transition{navigation:none}</style>
+@endif
 @if (! empty($header) || \App\Modules\Theme\Chrome\StorefrontChrome::hasSubmenus($menu ?? []) || ! empty($floatingContact))
 @vite(['resources/js/storefront.js'])
 @endif

@@ -1,11 +1,13 @@
 // The footer's factory cards below 1024px: one card at a time with arrows, dots and a sideways swipe,
 // turning by itself every 5 seconds, loaded only where the footer has two or more cards. The server prints
 // every card and the controls hidden, so without this script the cards simply stack. The turning stops
-// while the pointer, a finger or the keyboard is inside, when the visitor asks for reduced motion and when
-// the tab is hidden; a card picked by hand (arrow, dot or swipe) stays 10 seconds before it turns on, as
+// while the pointer, a finger or the keyboard is inside, when the visitor asks for reduced motion, while the
+// website has its motion switched off and when the tab is hidden; a card picked by hand (arrow, dot or swipe) stays 10 seconds before it turns on, as
 // the page's other sliders do.
 const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
 const narrow = window.matchMedia('(max-width: 1023.98px)');
+// The website has its motion switched off.
+const off = document.documentElement.dataset.motion === 'off';
 const EVERY = 5000;
 const REST = 10000;
 // A swipe: at least 40px sideways and more sideways than up or down (a page scroll is not a swipe).
@@ -32,7 +34,7 @@ for (const root of document.querySelectorAll('[data-sf-rot]')) {
     };
     const schedule = () => {
         clearTimeout(timer);
-        if (narrow.matches && !reduce.matches && !held && !resting && !document.hidden) {
+        if (narrow.matches && !reduce.matches && !off && !held && !resting && !document.hidden) {
             timer = setTimeout(() => {
                 show(current + 1);
                 schedule();

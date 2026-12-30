@@ -23,45 +23,6 @@ use Tests\Fixtures\StorefrontCards;
  */
 
 /**
- * Choices the panel offers that change nothing on the page today, each with why; `prop=*` is every
- * value of the prop.
- */
-const LOOK_SHOW_DEAD = [
-    'hero_slider' => ['width=full' => 'The slider is edge to edge already and no rule widens its words.'],
-    'cta' => [
-        'width=narrow' => 'The width rules name no class of the call to action.',
-        'width=full' => 'The width rules name no class of the call to action.',
-    ],
-    'entry_grid' => [
-        'heading_decor=*' => 'The default list look prints a plain h2 instead of the shared section head.',
-        'heading_align=*' => 'The default list look prints a plain h2 instead of the shared section head.',
-    ],
-    'product_grid' => [
-        'heading_decor=*' => 'The default grid look prints a plain h2 instead of the shared section head.',
-        'heading_align=*' => 'The default grid look prints a plain h2 instead of the shared section head.',
-    ],
-    'consult' => [
-        'scheme=*' => 'The consult box paints its own fixed ground and reads no colour role.',
-        'width=narrow' => 'The width rules name no class of the consult box.',
-        'width=full' => 'The width rules name no class of the consult box.',
-    ],
-    'recent_posts' => [
-        'width=narrow' => 'The width rules name no class of the recent posts box.',
-        'width=full' => 'The width rules name no class of the recent posts box.',
-    ],
-    'category_list' => [
-        'scheme=*' => 'The category box paints its own fixed ground and reads no colour role.',
-        'width=narrow' => 'The width rules name no class of the category box.',
-        'width=full' => 'The width rules name no class of the category box.',
-    ],
-    'file_card' => [
-        'scheme=*' => 'The file card paints its own fixed ground and reads no colour role.',
-        'width=narrow' => 'The width rules name no class of the file card.',
-        'width=full' => 'The width rules name no class of the file card.',
-    ],
-];
-
-/**
  * Classes with no rule of their own (rules scoped to an article's prose or the partners band aside):
  * each marks a default look or a kind, or wraps elements that carry the rules.
  */
@@ -191,6 +152,81 @@ function lookShowTakesSet(string $html, string $section): bool
     return ! $paints;
 }
 
+/** How strongly a selector binds: its classes, attributes and states first, then its tags. */
+function lookShowWeight(string $selector): int
+{
+    $selector = (string) preg_replace('~:where\((?:[^()]|\([^()]*\))*\)|::[a-z-]+~', '', $selector);
+    while (preg_match('~:(?:is|not)\(([^()]*)\)~', $selector, $group) === 1) {
+        // the strongest of the options counts
+        $options = explode(',', $group[1]);
+        usort($options, static fn (string $a, string $b): int => lookShowWeight($b) <=> lookShowWeight($a));
+        $selector = str_replace($group[0], ' '.$options[0].' ', $selector);
+    }
+
+    return 100 * (int) preg_match_all('~\.[A-Za-z_-]|\[|:[a-z]~', $selector) + (int) preg_match_all('~(?<![\w.:#\[="\'-])[a-z][a-z0-9]*~', $selector);
+}
+
+/** The rule that wins on an element, of those whose body matches: the strongest, then the last loaded. */
+function lookShowWinner(array $rules, DOMElement $element, string $body): ?array
+{
+    $own = static fn (DOMElement $of): array => preg_split('~\s+~', $of->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $around = [];
+    for ($outer = $element; $outer instanceof DOMElement; $outer = $outer->parentNode) {
+        $around = [...$around, ...$own($outer)];
+    }
+    $winner = null;
+    foreach ($rules as $rule) {
+        if (preg_match($body, $rule['body']) !== 1) {
+            continue;
+        }
+        $last = (string) preg_replace('~^.*[\s>+\~](?![^(]*\))~', '', $rule['selector']);
+        if (lookShowMatches($last, $own($element)) && lookShowMatches($rule['selector'], $around)
+            && (preg_match('~^([a-z][a-z0-9]*)~', $last, $tag) !== 1 || $tag[1] === $element->tagName)
+            && lookShowWeight($rule['selector']) >= ($winner['weight'] ?? 0)) {
+            $winner = $rule + ['weight' => lookShowWeight($rule['selector'])];
+        }
+    }
+
+    return $winner;
+}
+
+/**
+ * Whether some words of the block follow the alignment, or the width, that a look class of its wrapper sets:
+ * going up from the words, no element comes first that aligns them itself, or that holds them in a narrower
+ * column of its own in the middle. (An element whose winning rule is the look's own follows it.)
+ */
+function lookShowWordsFollow(string $html, string $property, string $look): bool
+{
+    $rules = lookShowApplying($html);
+    $sets = '~(?:^|;)\s*'.$property.'\s*:(?!\s*inherit)~';
+    $page = new DOMDocument;
+    @$page->loadHTML('<?xml encoding="UTF-8"><body>'.$html.'</body>');
+    foreach ((new DOMXPath($page))->query('//text()[normalize-space() and not(ancestor::script or ancestor::style or ancestor::template or ancestor::noscript or ancestor::button)]') ?: [] as $words) {
+        $follows = true;
+        for ($element = $words->parentNode; $element instanceof DOMElement && $element->tagName !== 'body'; $element = $element->parentNode) {
+            $classes = ' '.$element->getAttribute('class').' ';
+            if (str_contains($classes, ' sf-s ')) {
+                break;
+            }
+            $rule = lookShowWinner($rules, $element, $sets);
+            if ($rule !== null && lookShowNames($rule['selector'], $look)) {
+                break;
+            }
+            $free = $rule === null || ($property === 'max-width' && (preg_match('~max-width\s*:\s*none~', $rule['body']) === 1
+                || preg_match('~margin[a-z-]*\s*:[^;]*\bauto\b~', lookShowWinner($rules, $element, '~(?:^|;)\s*margin(?:-inline|-left)?\s*:~')['body'] ?? '') !== 1));
+            if (str_contains($classes, ' sr-only ') || ! $free) {
+                $follows = false;
+                break;
+            }
+        }
+        if ($follows) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /**
  * Sample content for every field of a schema: eight items in a list (or as many as it takes), every
  * other item without a picture.
@@ -289,7 +325,7 @@ function lookShowDraw(string $type, array $props, ?int $siteId): array
  * block already does left out.
  *
  * @param  array<string, mixed>  $props
- * @return array<string, array{from: array<string, mixed>, to: array<string, mixed>}>
+ * @return array<string, array{from: array<string, mixed>, to: array<string, mixed>, idle?: bool}>
  */
 function lookShowShared(string $type, array $props): array
 {
@@ -317,7 +353,7 @@ function lookShowShared(string $type, array $props): array
                 'spacing' => ['spacing_top' => $value, 'spacing_bottom' => $value],
                 default => [$prop => $value],
             };
-            $choices["{$prop}={$value}"] = ['from' => $from, 'to' => $to + $from];
+            $choices["{$prop}={$value}"] = ['from' => $from, 'to' => $to + $from, 'idle' => LookRows::idle($type, $prop, $value, $from)];
         }
     }
 
@@ -400,6 +436,12 @@ function lookShowFault(string $type, string $name, array $from, array $to, ?int 
     if (str_starts_with($name, 'scheme=') && ! lookShowTakesSet($after['html'], $after['section'])) {
         return 'no rule of the block reads a colour role and it paints its own ground';
     }
+    if ($name === 'align=center' && ! lookShowWordsFollow($after['html'], 'text-align', 'sf-s--a-center')) {
+        return 'all words of the block are aligned by its own rules';
+    }
+    if ($name === 'width=full' && ! lookShowWordsFollow($after['html'], 'max-width', 'sf-s--w-full')) {
+        return 'all words of the block keep a column of their own';
+    }
 
     return null;
 }
@@ -449,39 +491,42 @@ it('shows the visitor every choice «Trình bày» offers', function (string $ty
     $bare = array_diff_key($props, array_filter($registry->get($type)->schema(), static fn (array $spec): bool => ($spec['type'] ?? null) === 'image'));
     $faults = [];
     $reached = [];
+    $hidden = [];
     foreach ($bare === $props ? [$props] : [$props, $bare] as $sample) {
         $choices = lookShowOwn($type, $sample, $siteId);
         foreach (lookShowShared($type, $sample) as $name => $choice) {
             $choices[] = ['name' => $name] + $choice;
         }
+        // what one of the block's layouts leaves out is tried under that layout
+        $layout = LookRows::layout($type, $schema, $sample);
+        foreach ($layout['options'] ?? [] as $option) {
+            foreach (lookShowShared($type, [$layout['prop'] => $option['value']] + $sample) as $name => $choice) {
+                if ($choice['idle'] ?? false) {
+                    $choices[] = ['name' => $name] + $choice;
+                } elseif (in_array($name, ['align=center', 'width=full'], true)
+                    && ($fault = lookShowFault($type, $name, $choice['from'], $choice['to'], $siteId)) !== null) {
+                    // these two stop at what a layout sets itself: one layout does not speak for another
+                    $faults["{$name} under {$option['value']}"] = $fault;
+                }
+            }
+        }
         foreach ($choices as $choice) {
             $fault = lookShowFault($type, $choice['name'], $choice['from'], $choice['to'], $siteId);
-            if ($fault === null) {
+            if ($choice['idle'] ?? false) {
+                // the panel leaves it out: that is right only while it changes nothing
+                $hidden[$choice['name']] = ($hidden[$choice['name']] ?? true) && $fault !== null;
+            } elseif ($fault === null) {
                 $reached[$choice['name']] = true;
             } else {
                 $faults[$choice['name']] ??= $fault;
             }
         }
     }
-    $faults = array_diff_key($faults, $reached);
-    $known = LOOK_SHOW_DEAD[$type] ?? [];
 
-    $unexpected = [];
-    $found = [];
-    foreach ($faults as $name => $fault) {
-        $every = explode('=', $name)[0].'=*';
-        $listed = isset($known[$name]) ? $name : (isset($known[$every]) ? $every : null);
-        if ($listed === null) {
-            $unexpected[$name] = $fault;
-        } else {
-            $found[$listed] = true;
-        }
-    }
-
-    expect($unexpected)->toBe([], "{$type} has choices that do not reach the visitor: give the class a rule in the block's stylesheet, or list it in LOOK_SHOW_UNSTYLED (needs no rule) or the choice in LOOK_SHOW_DEAD (changes nothing), with the reason")
-        ->and(array_keys(array_diff_key($known, $found)))->toBe([], "{$type} lists choices as dead that do reach the visitor")
+    expect(array_diff_key($faults, $reached))->toBe([], "{$type} has choices that do not reach the visitor: give the class a rule in the block's stylesheet, or list it in LOOK_SHOW_UNSTYLED (needs no rule), or leave the choice out of the panel (LookRows::idle)")
+        ->and(array_keys($hidden, false, true))->toBe([], "{$type} hides choices that do reach the visitor")
         // the panel's sentence about the widths is not said where «Tràn viền» does nothing
-        ->and(isset($known['width=full']) && LookRows::widerOnly($type, []))->toBeFalse();
+        ->and(isset($hidden['width=full']) && LookRows::widerOnly($type, []))->toBeFalse();
 })->with('look choice block types');
 
 it('says the widths differ on a wider screen only for a block that really grows there', function (string $type, array $props, bool $grows): void {
@@ -492,4 +537,76 @@ it('says the widths differ on a wider screen only for a block that really grows 
     'questions shown open fill the column' => ['faq', ['style' => 'open'], true],
     'the standard player keeps its width' => ['video', [], false],
     'the wide player fills the column' => ['video', ['player_width' => 'wide'], true],
+    'a heading at the left stands at the edge' => ['faq', ['heading' => 'Hỏi đáp', 'heading_align' => 'left'], true],
+    'an alignment without a heading' => ['faq', ['heading_align' => 'left'], false],
 ]);
+
+it('widens a player and a list of questions once something in them leaves their own column', function (string $type, array $with): void {
+    $registry = app(ComponentRegistry::class);
+    app()->setLocale('vi');
+    $props = ['caption' => '', ...$with] + lookShowSample($registry->get($type)->schema());
+
+    expect(LookRows::idle($type, 'width', 'full', $props))->toBeFalse()
+        ->and(lookShowFault($type, 'width=full', $props, ['width' => 'full'] + $props, null))->toBeNull();
+})->with([
+    'questions shown open' => ['faq', ['style' => 'open']],
+    'questions under a heading at the left' => ['faq', ['heading_align' => 'left']],
+    'the wide player' => ['video', ['player_width' => 'wide']],
+    'a player under a heading at the left' => ['video', ['heading_align' => 'left']],
+    'a player over a line' => ['video', ['caption' => 'Nguồn: kênh của công ty']],
+]);
+
+it('leaves out a choice that would do nothing, and keeps one the block already holds', function (string $type, string $prop, string $value, array $props, bool $idle): void {
+    expect(LookRows::idle($type, $prop, $value, $props))->toBe($idle);
+})->with([
+    'a side box fills its column' => ['recent_posts', 'width', 'narrow', [], true],
+    'a side box takes a set' => ['recent_posts', 'scheme', 'dark', [], false],
+    'a side box with a ground of its own' => ['consult', 'scheme', 'dark', [], true],
+    'the same box, the set it already holds' => ['consult', 'scheme', 'soft', ['scheme' => 'soft'], false],
+    'the same box, the set that takes it back' => ['consult', 'scheme', 'light', ['scheme' => 'soft'], false],
+    'the same box, one more set' => ['consult', 'scheme', 'dark', ['scheme' => 'soft'], true],
+    'a photo no one would see behind the box' => ['consult', 'bg_image', '', [], true],
+    'a photo the box already holds' => ['consult', 'bg_image', '', ['bg_image' => 5], false],
+    'a photo behind another block' => ['features', 'bg_image', '', [], false],
+    'the slider is edge to edge' => ['hero_slider', 'width', 'full', [], true],
+    'the slider with a narrow text' => ['hero_slider', 'width', 'narrow', [], false],
+    'the slider with a narrow text is not offered the widest' => ['hero_slider', 'width', 'full', ['width' => 'narrow'], true],
+    'the whole width row of the slider' => ['hero_slider', 'width', '', [], false],
+    'the plain call to action' => ['cta', 'width', 'full', [], true],
+    'the call to action with numbers beside it' => ['cta', 'width', 'full', ['side' => 'stats', 'side_items' => [['value' => '15', 'label' => 'năm']]], false],
+    'the same without a number yet' => ['cta', 'width', 'full', ['side' => 'stats', 'side_items' => []], true],
+    'numbers kept from before, not shown' => ['cta', 'width', 'full', ['side_items' => [['value' => '15', 'label' => 'năm']]], true],
+    'the split call to action' => ['cta', 'width', 'full', ['variant' => 'split'], false],
+    'the card call to action' => ['cta', 'width', 'full', ['variant' => 'card'], false],
+    'any other block' => ['features', 'width', 'full', [], false],
+    'questions that fold keep their column' => ['faq', 'width', 'full', [], true],
+    'questions that fold, in a narrower one' => ['faq', 'width', 'narrow', [], false],
+    'questions shown open' => ['faq', 'width', 'full', ['style' => 'open'], false],
+    'questions with their heading at the left' => ['faq', 'width', 'full', ['heading' => 'Hỏi đáp', 'heading_align' => 'left'], false],
+    'questions with an alignment but no heading' => ['faq', 'width', 'full', ['heading_align' => 'left'], true],
+    'the standard player' => ['video', 'width', 'full', [], true],
+    'the wide player' => ['video', 'width', 'full', ['player_width' => 'wide'], false],
+    'the standard player with a line under it' => ['video', 'width', 'full', ['caption' => 'Nguồn: kênh của công ty'], false],
+    'a player with its heading at the left' => ['video', 'width', 'full', ['heading' => 'Phim', 'heading_align' => 'left'], false],
+    'words the block aligns itself' => ['page_header', 'align', '', [], true],
+    'the same, an alignment it already holds' => ['page_header', 'align', '', ['align' => 'center'], false],
+    'points with an icon above, each centred' => ['features', 'align', 'center', ['variant' => 'icon-cards'], true],
+    'points as plain cards' => ['features', 'align', 'center', [], false],
+    'posts as icon cards' => ['entry_grid', 'align', 'center', ['variant' => 'icon-cards'], true],
+    'posts as a plain list' => ['entry_grid', 'align', 'center', [], false],
+]);
+
+it('draws the alignment and the decoration chosen for the heading of a plain list', function (): void {
+    $draw = static fn (array $props): string => View::make('theme::sections.entry_grid', ['props' => ['heading' => 'Tin tức'] + $props, 'items' => [], 'variant' => 'list'])->render();
+
+    // none chosen: the heading the list always had
+    expect($draw([]))->toContain('<h2 class="entry-grid__heading">Tin tức</h2>')->not->toContain('sf-section-head')
+        ->and($draw(['heading_align' => 'center']))->toContain('<div class="sf-section-head">')->not->toContain('entry-grid__heading')
+        ->and($draw(['heading_decor' => 'inherit']))->toBe($draw([]))
+        // a decoration alone leaves the heading at the left, where it stood
+        ->and($draw(['heading_decor' => 'none']))->toContain('<div class="sf-section-head sf-section-head--left">')->not->toContain('sf-section-head__rule')
+        ->and(LookRows::headingLeft('entry_grid', [], false))->toBeTrue()
+        ->and(LookRows::headingLeft('entry_grid', [], true))->toBeFalse()
+        ->and(LookRows::headingLeft('entry_grid', ['variant' => 'news-cards'], false))->toBeFalse()
+        ->and(LookRows::headingLeft('product_grid', [], false))->toBeTrue();
+});

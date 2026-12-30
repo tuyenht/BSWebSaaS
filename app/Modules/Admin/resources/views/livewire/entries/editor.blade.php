@@ -544,6 +544,10 @@
                 </section>
 
                 <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
+                {{-- A post of the document library: its one file, above the group it is filed under. --}}
+                @if ($libraryCard !== null)
+                    @include('admin::livewire.entries.partials.document-files', ['docCard' => $libraryCard, 'one' => true])
+                @endif
                 {{-- A post filed under the «Văn bản» section draws neither «Chuyên mục» nor «Ảnh đại diện» (board 07): its
                      «Loại văn bản» is the main category; the other categories and a cover chosen before stay as stored. --}}
                 @if ($categoryCard !== null && $legalCard === null)
@@ -569,7 +573,7 @@
                                        async add() { if (this.name.trim() === '') { this.$refs.casIn?.focus(); return; } if (await $wire.addCategory(this.name)) { this.end(); } else { this.$nextTick(() => this.$refs.casIn?.focus()); } } }"
                              x-init="$nextTick(() => measure()); new MutationObserver(() => measure()).observe($refs.list, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] })"
                              x-effect="q; $nextTick(() => measure())" x-on:resize.window.debounce.150ms="measure()">
-                        <div class="{{ $cardHead }}"><h2 id="entry-cat-h" class="{{ $cardTitle }}">{{ __('entries.ed.card_category') }}</h2></div>
+                        <div class="{{ $cardHead }}"><h2 id="entry-cat-h" class="{{ $cardTitle }}">{{ \App\Modules\Admin\Support\SectionWords::text($sectionKey, 'entries.ed.card_category') }}</h2></div>
                         <div class="flex flex-col gap-2.5 p-4">
                             @if ($categoryCard['scopeNote'] !== null)
                                 <p class="m-0 flex items-start gap-1.5 text-caption text-text-muted [overflow-wrap:anywhere]">

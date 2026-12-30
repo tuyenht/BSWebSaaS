@@ -560,6 +560,21 @@ describe('the files', function (): void {
         });
     });
 
+    it('moves the caret to the name of the card while the edits of a live document wait for approval', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeLive($user);
+            ldeAttach($entry, [$file = ldeFile('chinh')], $user);
+
+            $held = ldeOpen(ldeMember('writer', ['entries.publish']), $entry->fresh())->assertViewHas('legalCard', fn (array $card): bool => $card['read'])
+                ->call('dropLegalFile', $file->ulid)->call('undoLegalFile');
+            expect(ldeScript($held))->toContain('entry-legal-files-h')->not->toContain('entry-legal-add');
+
+            $own = ldeOpen($user, $entry->fresh())->call('dropLegalFile', $file->ulid)->call('undoLegalFile');
+            expect(ldeScript($own))->toContain('entry-legal-add');
+        });
+    });
+
     it('reads the reason a file was not taken with the button that adds one', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $user = ldeMember();

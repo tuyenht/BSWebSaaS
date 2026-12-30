@@ -22,7 +22,8 @@ use Throwable;
  * move_stale (an undo of a move after the tree changed since) · version_stale (a category's band
  * changed elsewhere since the screen read it) · documents_incomplete (published posts, in the Trash
  * too, would be in the «Văn bản» section without a document's facts, or documents without a type;
- * $count says how many) · section_locked (a document type leaving «Văn bản», or another category
+ * $count says how many) · documents_no_file (they would be in the document library without a file,
+ * $count of them) · section_locked (a document type leaving «Văn bản», or another category
  * entering it) · document_kind_required (a delete would leave a document, a draft too, without a type).
  * A category's block slots add
  * slot_invalid · blocks_invalid · blocks_too_many (and locale_invalid), with the plain-language text
