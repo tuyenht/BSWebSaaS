@@ -23,45 +23,6 @@ use Tests\Fixtures\StorefrontCards;
  */
 
 /**
- * Choices the panel offers that change nothing on the page today, each with why; `prop=*` is every
- * value of the prop.
- */
-const LOOK_SHOW_DEAD = [
-    'hero_slider' => ['width=full' => 'The slider is edge to edge already and no rule widens its words.'],
-    'cta' => [
-        'width=narrow' => 'The width rules name no class of the call to action.',
-        'width=full' => 'The width rules name no class of the call to action.',
-    ],
-    'entry_grid' => [
-        'heading_decor=*' => 'The default list look prints a plain h2 instead of the shared section head.',
-        'heading_align=*' => 'The default list look prints a plain h2 instead of the shared section head.',
-    ],
-    'product_grid' => [
-        'heading_decor=*' => 'The default grid look prints a plain h2 instead of the shared section head.',
-        'heading_align=*' => 'The default grid look prints a plain h2 instead of the shared section head.',
-    ],
-    'consult' => [
-        'scheme=*' => 'The consult box paints its own fixed ground and reads no colour role.',
-        'width=narrow' => 'The width rules name no class of the consult box.',
-        'width=full' => 'The width rules name no class of the consult box.',
-    ],
-    'recent_posts' => [
-        'width=narrow' => 'The width rules name no class of the recent posts box.',
-        'width=full' => 'The width rules name no class of the recent posts box.',
-    ],
-    'category_list' => [
-        'scheme=*' => 'The category box paints its own fixed ground and reads no colour role.',
-        'width=narrow' => 'The width rules name no class of the category box.',
-        'width=full' => 'The width rules name no class of the category box.',
-    ],
-    'file_card' => [
-        'scheme=*' => 'The file card paints its own fixed ground and reads no colour role.',
-        'width=narrow' => 'The width rules name no class of the file card.',
-        'width=full' => 'The width rules name no class of the file card.',
-    ],
-];
-
-/**
  * Classes with no rule of their own (rules scoped to an article's prose or the partners band aside):
  * each marks a default look or a kind, or wraps elements that carry the rules.
  */
@@ -289,7 +250,7 @@ function lookShowDraw(string $type, array $props, ?int $siteId): array
  * block already does left out.
  *
  * @param  array<string, mixed>  $props
- * @return array<string, array{from: array<string, mixed>, to: array<string, mixed>}>
+ * @return array<string, array{from: array<string, mixed>, to: array<string, mixed>, idle?: bool}>
  */
 function lookShowShared(string $type, array $props): array
 {
@@ -317,7 +278,7 @@ function lookShowShared(string $type, array $props): array
                 'spacing' => ['spacing_top' => $value, 'spacing_bottom' => $value],
                 default => [$prop => $value],
             };
-            $choices["{$prop}={$value}"] = ['from' => $from, 'to' => $to + $from];
+            $choices["{$prop}={$value}"] = ['from' => $from, 'to' => $to + $from, 'idle' => LookRows::idle($type, $prop, $value, $from)];
         }
     }
 
@@ -449,6 +410,7 @@ it('shows the visitor every choice «Trình bày» offers', function (string $ty
     $bare = array_diff_key($props, array_filter($registry->get($type)->schema(), static fn (array $spec): bool => ($spec['type'] ?? null) === 'image'));
     $faults = [];
     $reached = [];
+    $hidden = [];
     foreach ($bare === $props ? [$props] : [$props, $bare] as $sample) {
         $choices = lookShowOwn($type, $sample, $siteId);
         foreach (lookShowShared($type, $sample) as $name => $choice) {
@@ -456,32 +418,21 @@ it('shows the visitor every choice «Trình bày» offers', function (string $ty
         }
         foreach ($choices as $choice) {
             $fault = lookShowFault($type, $choice['name'], $choice['from'], $choice['to'], $siteId);
-            if ($fault === null) {
+            if ($choice['idle'] ?? false) {
+                // the panel leaves it out: that is right only while it changes nothing
+                $hidden[$choice['name']] = $fault !== null;
+            } elseif ($fault === null) {
                 $reached[$choice['name']] = true;
             } else {
                 $faults[$choice['name']] ??= $fault;
             }
         }
     }
-    $faults = array_diff_key($faults, $reached);
-    $known = LOOK_SHOW_DEAD[$type] ?? [];
 
-    $unexpected = [];
-    $found = [];
-    foreach ($faults as $name => $fault) {
-        $every = explode('=', $name)[0].'=*';
-        $listed = isset($known[$name]) ? $name : (isset($known[$every]) ? $every : null);
-        if ($listed === null) {
-            $unexpected[$name] = $fault;
-        } else {
-            $found[$listed] = true;
-        }
-    }
-
-    expect($unexpected)->toBe([], "{$type} has choices that do not reach the visitor: give the class a rule in the block's stylesheet, or list it in LOOK_SHOW_UNSTYLED (needs no rule) or the choice in LOOK_SHOW_DEAD (changes nothing), with the reason")
-        ->and(array_keys(array_diff_key($known, $found)))->toBe([], "{$type} lists choices as dead that do reach the visitor")
+    expect(array_diff_key($faults, $reached))->toBe([], "{$type} has choices that do not reach the visitor: give the class a rule in the block's stylesheet, or list it in LOOK_SHOW_UNSTYLED (needs no rule), or leave the choice out of the panel (LookRows::idle)")
+        ->and(array_keys($hidden, false, true))->toBe([], "{$type} hides choices that do reach the visitor")
         // the panel's sentence about the widths is not said where «Tràn viền» does nothing
-        ->and(isset($known['width=full']) && LookRows::widerOnly($type, []))->toBeFalse();
+        ->and(isset($hidden['width=full']) && LookRows::widerOnly($type, []))->toBeFalse();
 })->with('look choice block types');
 
 it('says the widths differ on a wider screen only for a block that really grows there', function (string $type, array $props, bool $grows): void {
@@ -493,3 +444,34 @@ it('says the widths differ on a wider screen only for a block that really grows 
     'the standard player keeps its width' => ['video', [], false],
     'the wide player fills the column' => ['video', ['player_width' => 'wide'], true],
 ]);
+
+it('leaves out a choice that would do nothing, and keeps one the block already holds', function (string $type, string $prop, string $value, array $props, bool $idle): void {
+    expect(LookRows::idle($type, $prop, $value, $props))->toBe($idle);
+})->with([
+    'a side box fills its column' => ['recent_posts', 'width', 'narrow', [], true],
+    'a side box takes a set' => ['recent_posts', 'scheme', 'dark', [], false],
+    'a side box with a ground of its own' => ['consult', 'scheme', 'dark', [], true],
+    'the same box, a set already chosen' => ['consult', 'scheme', 'dark', ['scheme' => 'soft'], false],
+    'the slider is edge to edge' => ['hero_slider', 'width', 'full', [], true],
+    'the slider with a narrow text' => ['hero_slider', 'width', 'narrow', [], false],
+    'the whole width row of the slider' => ['hero_slider', 'width', '', [], false],
+    'the plain call to action' => ['cta', 'width', 'full', [], true],
+    'the call to action with numbers beside it' => ['cta', 'width', 'full', ['side' => 'stats'], false],
+    'the split call to action' => ['cta', 'width', 'full', ['variant' => 'split'], false],
+    'the card call to action' => ['cta', 'width', 'full', ['variant' => 'card'], true],
+    'any other block' => ['features', 'width', 'full', [], false],
+]);
+
+it('draws the alignment and the decoration chosen for the heading of a plain list', function (): void {
+    $draw = static fn (array $props): string => View::make('theme::sections.entry_grid', ['props' => ['heading' => 'Tin tức'] + $props, 'items' => [], 'variant' => 'list'])->render();
+
+    // none chosen: the heading the list always had
+    expect($draw([]))->toContain('<h2 class="entry-grid__heading">Tin tức</h2>')->not->toContain('sf-section-head')
+        ->and($draw(['heading_align' => 'center']))->toContain('<div class="sf-section-head">')->not->toContain('entry-grid__heading')
+        // a decoration alone leaves the heading at the left, where it stood
+        ->and($draw(['heading_decor' => 'none']))->toContain('<div class="sf-section-head sf-section-head--left">')->not->toContain('sf-section-head__rule')
+        ->and(LookRows::headingLeft('entry_grid', [], false))->toBeTrue()
+        ->and(LookRows::headingLeft('entry_grid', [], true))->toBeFalse()
+        ->and(LookRows::headingLeft('entry_grid', ['variant' => 'news-cards'], false))->toBeFalse()
+        ->and(LookRows::headingLeft('product_grid', [], false))->toBeTrue();
+});

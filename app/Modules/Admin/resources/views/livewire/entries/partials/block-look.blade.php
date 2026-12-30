@@ -17,7 +17,6 @@
     // board 27's order: the site's choice, none, the rule across the row, then the shapes
     $decor = ['inherit', 'none', ...\App\Modules\Theme\Theming\HeadingDecor::RULE_STYLES, ...\App\Modules\Theme\Theming\HeadingDecor::STYLES];
     $headDecor = in_array($props['heading_decor'] ?? null, $decor, true) ? $props['heading_decor'] : 'inherit';
-    $headAlign = ($props['heading_align'] ?? null) === 'left' ? 'left' : 'center';
     $hideOn = $props['hide_on'] ?? 'none';
     $motion = in_array($props['motion'] ?? null, \App\Modules\Theme\Components\StyleProps::MOTION, true) ? $props['motion'] : 'auto';
     $autoMotion = \App\Modules\Theme\Components\StyleProps::autoMotion($block['type']);
@@ -30,6 +29,9 @@
     $kindRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::choices($block['type'], $ownSchema, $props) : [];
     // the list's settings follow the tabs only where the page draws them (two sub-categories with posts)
     $tabsDrawn = $inPanel && $block['type'] === 'entry_grid' && app(\App\Modules\Admin\Support\Builder\ListCount::class)->drawsTabs($props, $fgLocale);
+    $headAlign = ($props['heading_align'] ?? (\App\Modules\Admin\Support\Builder\LookRows::headingLeft($block['type'], $props, $tabsDrawn) ? 'left' : null)) === 'left' ? 'left' : 'center';
+    // a choice that would change nothing on this block is not offered
+    $offered = static fn (string $prop, string $value = ''): bool => ! \App\Modules\Admin\Support\Builder\LookRows::idle($block['type'], $prop, $value, $props);
     // what the list is now is asked only in the panel; the count is read only when a row needs it
     $listRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::display($block['type'], $ownSchema, $props, $tabsDrawn,
         fn (): int => app(\App\Modules\Admin\Support\Builder\ListCount::class)->of($block['type'], $props, $fgLocale)) : [];
@@ -53,6 +55,7 @@
         </div>
     @endif
 
+    @if ($offered('scheme'))
     <fieldset class="block-look__group">
         <legend>@if ($inPanel)<x-bs-admin::icon name="ri-palette" :class="$legendIcon" />@endif{{ __('entries.look_scheme') }}</legend>
         <div class="block-look__schemes">
@@ -95,6 +98,7 @@
         @endif
         <p class="block-look__hint">{{ __('entries.look_scheme_note') }}</p>
     </fieldset>
+    @endif
     @unless ($photoBlock)
         <fieldset class="block-look__group" data-picker-home>
             <legend>@if ($inPanel)<x-bs-admin::icon name="ri-image" :class="$legendIcon" />@endif{{ __('entries.look_image') }}</legend>
@@ -139,10 +143,12 @@
             <p class="block-look__hint">{{ __('entries.look_spacing_unset') }}</p>
         @endif
         @foreach ($choiceRow as $prop => $values)
+            @continue(! $offered($prop))
             <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-{{ $prop }}">
                 <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-{{ $prop }}">{{ __('entries.look_'.$prop) }}</span>
                 <div class="seg seg-soft">
                     @foreach ($values as $value)
+                        @continue(! $offered($prop, $value))
                         <button type="button" wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $value }}')" aria-pressed="{{ ($props[$prop] ?? $values[$prop === 'width' ? 1 : 0]) === $value ? 'true' : 'false' }}">{{ __('entries.look_'.$prop.'_'.$value) }}</button>
                     @endforeach
                 </div>

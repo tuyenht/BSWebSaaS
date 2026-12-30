@@ -72,6 +72,51 @@ final class LookRows
     }
 
     /**
+     * Whether a choice of the look every block shares does nothing on this block, so the panel does not offer
+     * it: the boxes of a side column fill their column and paint a ground of their own, the plain and the
+     * card call to action keep their own width, the image slider is edge to edge. One the block already
+     * holds stays offered, so it can be taken back. $value '' asks about the whole row.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function idle(string $type, string $prop, string $value, array $props): bool
+    {
+        if (isset($props[$prop])) {
+            return false;
+        }
+
+        return match ($prop) {
+            'scheme' => in_array($type, ['consult', 'category_list', 'file_card'], true),
+            'width' => match ($type) {
+                'consult', 'recent_posts', 'category_list', 'file_card' => true,
+                'cta' => match (SectionProps::choice($props, 'variant', SectionProps::CTA_VARIANTS)) {
+                    'default' => SectionProps::choice($props, 'side', SectionProps::CTA_SIDES) === 'none',
+                    'card' => true,
+                    default => false,
+                },
+                'hero_slider' => $value === 'full',
+                default => false,
+            },
+            default => false,
+        };
+    }
+
+    /**
+     * Whether the block's heading stands at the left while no alignment is chosen: the plain list of posts or
+     * products, drawn without tabs.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function headingLeft(string $type, array $props, bool $tabs): bool
+    {
+        return ! $tabs && match ($type) {
+            'entry_grid' => SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS) === 'list',
+            'product_grid' => SectionProps::choice($props, 'variant', SectionProps::PRODUCT_GRID_VARIANTS) === 'grid',
+            default => false,
+        };
+    }
+
+    /**
      * Whether every colour set looks the same on this block now: its own photos lie behind all of its words.
      *
      * @param  array<array-key, mixed>  $props

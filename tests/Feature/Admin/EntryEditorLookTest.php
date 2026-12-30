@@ -120,6 +120,26 @@ it('does not count a block under its own photo as a dark band beside another', f
     });
 });
 
+it('offers the widths only where they change something, and marks where a plain list draws its heading', function (): void {
+    lookEditor([
+        ['type' => 'cta', 'props' => ['heading' => 'Một']],
+        ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Hai']]]],
+        ['type' => 'entry_grid', 'props' => ['heading' => 'Ba']],
+    ], function (Testable $test): void {
+        $test->assertDontSeeHtml("setLook(0, 'width'")
+            ->assertSeeHtml("setLook(0, 'align'")
+            ->assertSeeHtml("setLook(1, 'width', 'narrow')")
+            ->assertDontSeeHtml("setLook(1, 'width', 'full')")
+            ->assertSeeHtml("setLook(2, 'width', 'full')")
+            ->assertSeeHtml("setLook(2, 'heading_align', 'left')\" aria-pressed=\"true\"")
+            // a width kept from before can still be taken back
+            ->set('blocks.0.props.width', 'full')
+            ->assertSeeHtml("setLook(0, 'width', 'contained')")
+            ->call('setLook', 2, 'heading_align', 'center')
+            ->assertSeeHtml("setLook(2, 'heading_align', 'center')\" aria-pressed=\"true\"");
+    });
+});
+
 it('joins the top and bottom spacing unless shown apart', function (): void {
     lookEditor([['type' => 'richtext', 'props' => []]], function (Testable $test): void {
         $test->call('setLook', 0, 'spacing', 'l')
