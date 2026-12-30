@@ -82,11 +82,16 @@ if (nonce && window.parent !== window && error) {
     const top = (el) => el.getBoundingClientRect().top + window.scrollY;
     const round = (v) => Math.max(0, Math.round(v));
 
+    const goTo = (i, off) => {
+        const el = document.querySelector(`[data-pb-i="${i}"]`);
+        if (el) {
+            window.scrollTo({ top: Math.max(0, Math.round(top(el) + off)), behavior: 'instant' });
+        }
+    };
     const restore = () => {
         const at = /^#pb=(\d{1,4})\.(\d{1,8})$/.exec(window.location.hash);
-        const el = at ? document.querySelector(`[data-pb-i="${at[1]}"]`) : null;
-        if (el) {
-            window.scrollTo({ top: Math.max(0, Math.round(top(el) + Number(at[2]))), behavior: 'instant' });
+        if (at) {
+            goTo(at[1], Number(at[2]));
         }
     };
 
@@ -803,6 +808,8 @@ if (nonce && window.parent !== window && error) {
 
         return typeWait;
     };
+    // the editor puts no other page under a press that has begun
+    layer.addEventListener('pointerdown', () => send({ type: 'down' }));
     let moved = null;
     layer.addEventListener('pointermove', (e) => {
         const first = moved === null;
@@ -837,6 +844,32 @@ if (nonce && window.parent !== window && error) {
         }
     });
 
+    // A page is on screen a moment before the editor's `init` builds its buttons: a press that began in that moment
+    // is made on the button under it, once the page is where the editor told it to go (`scroll`, right after)
+    let early = false;
+    let missed = null;
+    const catchUp = () => {
+        const m = named ? missed : null;
+        if (m) {
+            missed = null;
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                const b = document.elementFromPoint(m.clientX, m.clientY)?.closest('.pbx button');
+                b?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: m.clientX, clientY: m.clientY }));
+            }));
+        }
+    };
+    window.addEventListener('pointerdown', () => {
+        early = !named;
+        missed = null;
+    }, true);
+    window.addEventListener('click', (e) => {
+        if (early && e.detail > 0) {
+            early = false;
+            missed = { clientX: e.clientX, clientY: e.clientY };
+            catchUp();
+        }
+    }, true);
+
     window.addEventListener('message', (e) => {
         const d = e.data;
         if (e.source !== window.parent || e.origin !== window.location.origin || !d || typeof d !== 'object' || d.nonce !== nonce) {
@@ -854,6 +887,7 @@ if (nonce && window.parent !== window && error) {
             keep(strips);
             build();
             choose(chosen, false);
+            catchUp();
         } else if (d.type === 'select' && (d.i === null || whole(d.i))) {
             // the editor asked: it always hears where the block is seen, nothing included (a new page)
             told = '';
@@ -888,6 +922,12 @@ if (nonce && window.parent !== window && error) {
             type?.edit(d);
         } else if (d.type === 'start' && whole(d.i) && typeof d.path === 'string') {
             typeLoad().then(() => type?.start(d.i, d.path));
+        } else if (d.type === 'again' && whole(d.i) && typeof d.path === 'string' && typeof d.text === 'string') {
+            // words pressed on the page before this one: pressed here
+            typeLoad().then(() => d.i === chosen && type?.again(d.i, d.path, d.text));
+        } else if (d.type === 'scroll' && whole(d.i) && Number.isInteger(d.off) && d.off >= 0) {
+            // the page before this one was scrolled while this one was drawn
+            goTo(d.i, d.off);
         } else if (d.type === 'adds' && Number.isInteger(d.i) && Array.isArray(d.list)) {
             adds = d;
             if (d.list.length > 0) {

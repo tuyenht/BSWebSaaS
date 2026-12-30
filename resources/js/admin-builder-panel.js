@@ -17,6 +17,9 @@ export function reachable(kind, value) {
     return /^(tel:)?[+\d\s().-]+$/i.test(v) && v.replace(/\D/g, '').length >= 3;
 }
 
+// el.focus(), from a press on the page in the frame too (admin-opener.js)
+export const take = (el, options) => (globalThis.window?.bsTakeFocus ? window.bsTakeFocus(el, options) : el?.focus(options));
+
 export const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
 
 export function panelParts() {
@@ -292,7 +295,7 @@ export function panelParts() {
         async colFocus(selector) {
             await this.$nextTick();
             await frame();
-            globalThis.document?.querySelector(`#pb-right ${selector}`)?.focus();
+            take(globalThis.document?.querySelector(`#pb-right ${selector}`));
         },
 
         colChoose(i, n) {

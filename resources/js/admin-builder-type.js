@@ -18,6 +18,7 @@
 // stands there when the typing ends is read into the block's own values (builder-figures.js), sent once too.
 
 import { figuresOf, kindOf, SAYS, shows, writesOf } from './builder-figures.js';
+import { take } from './admin-builder-panel.js';
 import { CAP, clean, sameFields, TWINS } from './builder-words.js';
 
 const WAIT = 500; // the page's last word on a text it was told to end
@@ -558,7 +559,7 @@ export function typeParts({ mark }) {
                 const to = still() ? find() : null;
                 if (mark.shown(to)) {
                     to.scrollIntoView({ block: 'nearest' });
-                    to.focus({ preventScroll: true });
+                    take(to, { preventScroll: true });
 
                     return;
                 }
@@ -728,7 +729,7 @@ export function typeParts({ mark }) {
                 const box = this.$refs.pop;
                 if (this.pop && box) {
                     this.pop.top = Math.round(Math.max(4, Math.min(top, (room?.height ?? 0) - box.offsetHeight - 8)));
-                    box.querySelector('[data-pb-pop-x]')?.focus({ preventScroll: true });
+                    take(box.querySelector('[data-pb-pop-x]'), { preventScroll: true });
                 }
             });
         },

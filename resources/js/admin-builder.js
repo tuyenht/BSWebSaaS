@@ -22,7 +22,7 @@
 // the column never scrolls sideways.
 
 import { mainParts } from './admin-builder-main.js';
-import { frame, panelParts } from './admin-builder-panel.js';
+import { frame, panelParts, take } from './admin-builder-panel.js';
 import { addParts, addShape } from './admin-builder-add.js';
 import { typeParts, typeShape } from './admin-builder-type.js';
 import { guardLeave } from './admin-leave.js';
@@ -33,7 +33,9 @@ export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
 const SLOW = 300;
-const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype', 'add', 'pressed'];
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype', 'add', 'pressed', 'down'];
+// a press lasts no longer: the next page waits that long after the pointer went down on the one shown
+const PRESS = 700;
 const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
@@ -121,6 +123,7 @@ export function trusted(event, { origin, frames, count }) {
             return typeShape(d, count) ? d : null;
         case 'notype':
         case 'pressed':
+        case 'down':
             return d;
         case 'add':
             return addShape(d, count) ? d : null;
@@ -151,6 +154,13 @@ export function trusted(event, { origin, frames, count }) {
 // page counts only from a frame at the current `rev`.
 export function current(frame, rev) {
     return !!frame && frame.rev === rev;
+}
+
+/** The ids of a list of blocks (BlockIds' shape), by place: null for one that has none, or whose id another has too. */
+export function idsOf(blocks) {
+    const ids = blocks.map((b) => (typeof b?.id === 'string' && /^[a-z0-9][a-z0-9_-]{5,39}$/.test(b.id) ? b.id : null));
+
+    return ids.map((id) => (id !== null && ids.indexOf(id) === ids.lastIndexOf(id) ? id : null));
 }
 
 // An update that left the blocks as they were: the frame on screen and the one on its way, each drawn
@@ -759,6 +769,7 @@ export function builder(cfg) {
                 this._clip = new window.BroadcastChannel(CLIP);
                 this._clip.onmessage = () => this.clipMoved();
             }
+            this.$watch('busy', () => this.pressLater());
             this.$watch('drawer', () => this.lookOff());
             this.$watch('sel', (i) => {
                 this.lookOff();
@@ -956,10 +967,16 @@ export function builder(cfg) {
             }
         },
 
-        // a message to the page on screen, which drops anything without its nonce
+        // a message to the page on screen, which drops anything without its nonce. One drawn before the blocks
+        // changed is told of a block where it shows it, of none when it does not
         tell(type, data = {}) {
             const f = this.shown ? this.frames[this.shown] : null;
             if (f && f.win && this.view === 'frame') {
+                if (Number.isInteger(data.i) && data.ins !== true && type !== 'scroll' && f.ids && !this.typeCurrent(f, this.rev)) {
+                    const id = idsOf(this.blocksNow())[data.i] ?? null;
+                    const i = id === null ? -1 : f.ids.indexOf(id);
+                    data = { ...data, i: i < 0 && type === 'select' ? null : i };
+                }
                 f.win.postMessage({ ...data, type, nonce: f.nonce }, window.location.origin);
             }
         },
@@ -1300,7 +1317,10 @@ export function builder(cfg) {
         // shows them where they are
         keepRev() {
             const print = this.printNow();
-            stamp(this.frames, [this.shown, this.loading], print, this.rev);
+            // (while an update is on its way the blocks may still move)
+            if (this.pending === 0) {
+                stamp(this.frames, [this.shown, this.loading], print, this.rev);
+            }
             // a page drawn while this update was on its way has its `rev` but not its blocks
             if (this.frames[this.shown]?.print === print) {
                 this.lookBack();
@@ -1309,19 +1329,60 @@ export function builder(cfg) {
         },
 
         // A press on the page while an update is on its way (the draft saves itself soon after a change) is acted
-        // on once the page is known to show the blocks as they are. The newest one counts, and none does after
-        // the page was drawn anew, or once the member went on elsewhere: another block chosen, the focus moved,
-        // a step of the editor under way (it may move the blocks).
+        // on once it has landed. The newest one counts, and none does after the page was drawn anew, or once the
+        // member went on elsewhere: another block chosen, the focus moved, a step of the editor started since (it
+        // may move the blocks; one under way as the page was pressed ends first, with a choice of its own).
+        // The page on screen may still show the blocks as they were, its next version waiting for its turn
+        // (pacer): the press then counts for the very block it was made on, by its id, wherever that is now.
+        // Words are typed in on the next page only (pressKept)
         pressLater() {
             const was = this.later;
-            if (!was || this.pending + this.stamping > 0) {
+            if (!was || this.pending + this.stamping > 0 || (this.busy && was.busy)) {
+                return;
+            }
+            const frame = this.frames[this.shown];
+            if (!this.open || this.busy || frame !== was.frame || (this.sel !== was.sel && !was.busy) || globalThis.document?.activeElement !== was.at) {
+                this.later = null;
+
+                return;
+            }
+            if (this.typeCurrent(frame, this.rev)) {
+                this.later = null;
+                this.pressed(was.d);
+
+                return;
+            }
+            const now = idsOf(this.blocksNow());
+            const old = frame.ids ?? [];
+            const ins = was.d.type === 'insert';
+            const id = old[ins ? was.d.at : was.d.i] ?? null;
+            const i = ins && was.d.at === old.length && old.length > 0 ? now.length : id === null ? -1 : now.indexOf(id);
+            if (was.d.type === 'text' && i >= 0 && i === this.sel) {
+                was.id = id;
+
                 return;
             }
             this.later = null;
-            const frame = this.frames[this.shown];
-            if (this.open && !this.busy && frame === was.frame && this.typeCurrent(frame, this.rev) && this.sel === was.sel && globalThis.document?.activeElement === was.at) {
-                this.pressed(was.d);
+            // not on a block that is gone, nor taking back a choice the step under way made of the same block
+            if (i < 0 || (was.d.type === 'select' && was.d.kb !== true && i === this.sel && was.on !== id)) {
+                return;
             }
+            this.count = this.liveCount();
+            this.readNames();
+            this.pressed(ins ? { ...was.d, at: i } : was.d.type === 'text' ? { type: 'select', i, kb: false, hint: was.d.hint } : { ...was.d, i });
+        },
+
+        // the press on words of the chosen block that waited for the page now taking the place of the one shown:
+        // that page makes it again (`again`), on the same words
+        pressKept() {
+            const was = this.later;
+            this.later = null;
+            const id = was?.id ?? null;
+            if (id === null || !this.open || this.busy || was.frame !== this.frames[this.shown] || globalThis.document?.activeElement !== was.at || (idsOf(this.blocksNow())[this.sel] ?? null) !== id) {
+                return null;
+            }
+
+            return { i: this.sel, path: was.d.path, text: was.d.text };
         },
 
         // the right panel's forms could not be drawn (formsKeeper): why, in the words the frame's refusals use
@@ -1405,7 +1466,7 @@ export function builder(cfg) {
             this.view = 'frame';
             const slot = this.shown === 'a' ? 'b' : 'a';
             const nonce = makeNonce();
-            this.frames[slot] = { win: freshFrame(this.$refs['frame_' + slot]), nonce, rev: this.rev, print };
+            this.frames[slot] = { win: freshFrame(this.$refs['frame_' + slot]), nonce, rev: this.rev, print, ids: idsOf(blocks), at: this.scroll };
             this.loading = slot;
             const form = this.$refs.form;
             form.elements.locale.value = this.$wire.locale;
@@ -1428,6 +1489,7 @@ export function builder(cfg) {
 
         failed(code, retry) {
             this.refocus = null;
+            this.later = null;
             this.startOff();
             clearTimeout(this._timer);
             clearTimeout(this._slow);
@@ -1476,6 +1538,7 @@ export function builder(cfg) {
                 // the focus was in the page that is going: it goes on in the new one, at the same button
                 const was = this.shown ? this.$refs['frame_' + this.shown] : null;
                 const inPage = !!was && document.activeElement === was;
+                const again = this.pressKept();
                 this.shown = this.loading;
                 this.loading = null;
                 // a page drawn anew shows the blocks as they are; a press still on its way is not among them
@@ -1490,6 +1553,10 @@ export function builder(cfg) {
                     this.showNext = false;
                 }
                 this.hello(show);
+                // scrolled since this page was asked for: it opens where the one before it is now
+                if (!show && this.scroll && this.scroll !== this.frames[this.shown].at) {
+                    this.tell('scroll', this.scroll);
+                }
                 if (this.looking) {
                     this.tell('look', { i: this.looking.i, set: this.looking.set });
                 }
@@ -1510,6 +1577,9 @@ export function builder(cfg) {
                         this.$refs['frame_' + this.shown]?.focus();
                         if (back !== null && !link) {
                             this.tell('focus', back);
+                        }
+                        if (again && !link) {
+                            this.tell('again', again);
                         }
                     });
                 }
@@ -1533,6 +1603,9 @@ export function builder(cfg) {
                 this.addPress(d);
             } else if (d.type === 'pressed') {
                 this.barOff?.more();
+            } else if (d.type === 'down') {
+                // a page that took its place before the pointer is up would get half the press, and none a click
+                this.barUntil = Math.max(this.barUntil, Date.now() + PRESS);
             } else if (d.type === 'notype') {
                 this.typeOff();
             } else if (d.type === 'key' && d.key === 'Escape') {
@@ -1550,8 +1623,9 @@ export function builder(cfg) {
                 const frame = this.frames[this.shown];
                 if (d.type === 'text' ? this.typeHears() : this.typeCurrent(frame, this.rev)) {
                     this.pressed(d);
-                } else if (this.pending + this.stamping > 0) {
-                    this.later = { d, frame, sel: this.sel, at: globalThis.document?.activeElement };
+                } else {
+                    this.later = { d, frame, sel: this.sel, on: idsOf(this.blocksNow())[this.sel] ?? null, busy: this.busy, at: globalThis.document?.activeElement };
+                    this.pressLater();
                 }
             }
         },
@@ -1631,7 +1705,7 @@ export function builder(cfg) {
             this._drawerFrom = from || document.activeElement;
             this.drawer = side;
             this.menu = false;
-            this.$nextTick(() => this.$refs[side === 'left' ? 'leftClose' : 'rightClose']?.focus());
+            this.$nextTick(() => take(this.$refs[side === 'left' ? 'leftClose' : 'rightClose']));
         },
 
         closeDrawer() {
@@ -1643,7 +1717,7 @@ export function builder(cfg) {
             this._drawerFrom = null;
             this.$nextTick(() => {
                 if (shownEl(o)) {
-                    o.focus();
+                    take(o);
                 }
             });
         },
@@ -1674,7 +1748,7 @@ export function builder(cfg) {
             this.code = false;
             this.$nextTick(() => {
                 if (shownEl(this.$refs.more)) {
-                    this.$refs.more.focus();
+                    take(this.$refs.more);
                 }
             });
         },
@@ -1785,6 +1859,7 @@ export function builder(cfg) {
         // a block chosen on the page itself: chosen as in «Bố cục» (pressed again, let go); from the keyboard
         // the focus moves on to its toolbar
         choose(i, kb) {
+            this.later = null;
             this.sub = null;
             this.sel = this.sel === i && !kb ? null : i;
             // chosen from the keyboard: the focus goes to its toolbar once it shows (at full size, once the
@@ -1800,7 +1875,7 @@ export function builder(cfg) {
             const first = this.$refs.bar?.querySelector('button:not([disabled])');
             if (first && first.getClientRects().length > 0) {
                 this.barWant = false;
-                first.focus();
+                take(first);
             } else if (never) {
                 this.barWant = false;
             }
@@ -2229,6 +2304,7 @@ export function builder(cfg) {
 
         deselect() {
             const was = this.sel;
+            this.later = null;
             this.sel = null;
             // in the drawer of a narrow screen the block's row is out of sight: the focus stays in the drawer
             this.$nextTick(() => (this.drawer === 'right' ? this.$refs.rightClose : this.$root.querySelector(`[data-pb-pick="${was}"]`))?.focus());
@@ -2608,7 +2684,7 @@ export function builder(cfg) {
                     // on the page: the block that took its place (the next drawn page), or «Thêm khối vào cuối trang»
                     this.refocus = n > 0 ? { i: Math.min(i, n - 1), ins: false } : null;
                     const f = this.shown ? this.$refs['frame_' + this.shown] : null;
-                    (n > 0 && f ? f : this.$refs.tabLib)?.focus();
+                    take(n > 0 && f ? f : this.$refs.tabLib);
 
                     return;
                 }
@@ -2657,7 +2733,7 @@ export function builder(cfg) {
                 this.closeCode();
             } else if (this.menu) {
                 this.menu = false;
-                this.$refs.more?.focus();
+                take(this.$refs.more);
             } else if (this.drawer) {
                 this.closeDrawer();
             } else if (this.writing) {

@@ -1,7 +1,7 @@
 // What a dialog gives the focus back to (resources/js/admin-opener.js). `node --test tests/js/admin-opener.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { focusBack, openerKeeper } from '../../resources/js/admin-opener.js';
+import { emptyFrame, focusBack, focusTaker, openerKeeper } from '../../resources/js/admin-opener.js';
 
 const el = (inside = []) => {
     const e = { isConnected: true, contains: (o) => o === e || inside.includes(o) };
@@ -155,4 +155,47 @@ test('nothing is focused on the page wire:navigate put in place of the dialog’
     const p = closing();
     const next = el();
     assert.equal(await p.close(p.doc.body, () => (p.doc.body = p.doc.activeElement = next)), next);
+});
+
+// a page whose frame has the focus; `slow` is Firefox: the first focus() called here only takes it from the frame
+function framed(slow) {
+    const inner = { held: true, hasFocus: () => inner.held };
+    const frame = { tagName: 'IFRAME', contentDocument: inner };
+    const doc = { activeElement: frame, hasFocus: () => true };
+    const calls = [];
+    const control = {
+        focus(options) {
+            calls.push(options);
+            if (!slow || !inner.held) {
+                doc.activeElement = control;
+            }
+            inner.held = false;
+        },
+    };
+
+    return { doc, frame, inner, control, calls };
+}
+
+test('a control takes the focus from a frame’s page, also where the first call only takes it away from there', () => {
+    for (const slow of [true, false]) {
+        const p = framed(slow);
+        focusTaker(p.doc)(p.control, { preventScroll: true });
+        assert.equal(p.doc.activeElement, p.control);
+        assert.deepEqual(p.calls, Array(slow ? 2 : 1).fill({ preventScroll: true }), 'asked again only when the first call was lost');
+    }
+    assert.doesNotThrow(() => focusTaker(framed(true).doc)(null));
+});
+
+test('a frame is empty only when its page could be asked and holds no focus while this window has it', () => {
+    const p = framed(true);
+    assert.equal(emptyFrame(p.doc), null, 'its page has the focus');
+    p.inner.held = false;
+    assert.equal(emptyFrame(p.doc), p.frame);
+    p.doc.hasFocus = () => false;
+    assert.equal(emptyFrame(p.doc), null, 'the member is in another window');
+    p.doc.hasFocus = () => true;
+    p.frame.contentDocument = null;
+    assert.equal(emptyFrame(p.doc), null, 'the page of another site');
+    p.doc.activeElement = null;
+    assert.equal(emptyFrame(p.doc), null);
 });

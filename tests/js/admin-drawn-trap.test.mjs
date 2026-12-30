@@ -196,6 +196,69 @@ test('the wait goes with the element', (t) => {
     assert.equal(p.timers(), 0);
 });
 
+// a box opened by a press in a frame's page, which has the focus. The trap starts 15 ms after it is told and
+// asks for the focus a timer later: `lost` is Firefox, where that call only takes the focus away from the frame's page
+function overFrame(p, { auto = false, lost = true } = {}) {
+    const inner = { held: true, hasFocus: () => inner.held };
+    const frame = { tagName: 'IFRAME', contentDocument: inner };
+    const doc = { activeElement: frame, hasFocus: () => true };
+    const box = p.element();
+    const control = (off, drawn) => ({ matches: () => off, getClientRects: () => (drawn ? [1] : []), focus() {
+        doc.activeElement = this;
+    } });
+    const [off, hidden, first, marked] = [control(true, true), control(false, false), control(false, true), control(false, true)];
+    Object.assign(box.el, { ownerDocument: doc, contains: () => false, querySelectorAll: () => [off, hidden, first, marked], querySelector: () => (auto ? marked : null) });
+    const trap = () => {
+        p.pass(15);
+        setTimeout(() => {
+            inner.held = false;
+            if (!lost) {
+                doc.activeElement = marked;
+            }
+        }, 0);
+        p.pass(10); // a slow page: both due at once
+        assert.equal(inner.held, false);
+    };
+
+    return { box, doc, frame, first, marked, trap };
+}
+
+test('the focus the trap asked for and a frame’s page only let go of goes to the box', (t) => {
+    const p = page(t);
+    for (const auto of [false, true]) {
+        const o = overFrame(p, { auto });
+        open(o.box, p);
+        o.trap();
+        p.pass(25);
+        assert.equal(o.doc.activeElement, auto ? o.marked : o.first, 'its marked control, else the first one that can be used');
+    }
+});
+
+test('the box takes no focus the trap has got, none a frame’s page still holds, and none once it is closed or gone', (t) => {
+    const p = page(t);
+    const got = overFrame(p, { lost: false });
+    open(got.box, p);
+    got.trap();
+    p.pass(25);
+    assert.equal(got.doc.activeElement, got.marked);
+
+    // a trap that takes no focus by itself (noautofocus)
+    const held = overFrame(p);
+    open(held.box, p);
+    p.pass(25);
+    p.pass(25);
+    assert.equal(held.doc.activeElement, held.frame);
+
+    for (const end of [(box) => box.ask(false), (box) => box.remove()]) {
+        const o = overFrame(p);
+        open(o.box, p);
+        o.trap();
+        end(o.box);
+        p.pass(30);
+        assert.equal(o.doc.activeElement, o.frame);
+    }
+});
+
 test('registered at once where Alpine already runs, else when it starts', () => {
     const names = [];
     const Alpine = { magic: (name) => names.push(name) };

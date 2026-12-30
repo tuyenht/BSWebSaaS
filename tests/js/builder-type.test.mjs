@@ -1118,6 +1118,52 @@ test('a press made while the draft is being saved is acted on once it is saved',
     }
 });
 
+test('words pressed on a page that waits for its next version are pressed again on that one, once, while the block stays chosen', async (t) => {
+    for (const [meanwhile, again] of [
+        [() => {}, [{ i: 0, path: 'heading', text: 'Cũ' }]],
+        [(e) => e.w.document.querySelector('textarea').focus(), []],
+        [(e) => e.from({ type: 'key', key: 'Tab' }), []],
+        [(e) => (e.b.sel = 1), []],
+    ]) {
+        const e = editor(t);
+        const id = (k) => 'abcdef'.replace('f', k);
+        e.b.$wire.blocks.forEach((b, k) => (b.id = id(k)));
+        e.b.$refs.frame_a.dataset.old = '1';
+        e.w.document.body.append(e.b.$refs.frame_a);
+        e.b.$refs.frame_a.focus();
+        Object.assign(e.b.frames.a, { rev: -1, print: null, ids: [id(0), id(1)] });
+        assert.equal(await e.click('Cũ'), null, 'the page shows the blocks as they were: nothing opens on it');
+        meanwhile(e);
+        const told = nextPage(e);
+        assert.deepEqual(told.filter((m) => m.type === 'again').map(({ i, path, text }) => ({ i, path, text })), again);
+        assert.equal(e.b.later, null);
+    }
+});
+
+test('words of another block than the one chosen, pressed on a page that waits, choose their block', async (t) => {
+    const e = editor(t);
+    e.b.$wire.blocks.forEach((b, k) => (b.id = 'block-' + k));
+    Object.assign(e.b.frames.a, { rev: -1, print: null, ids: ['block-1', 'block-0'] });
+    await e.click('Cũ');
+    assert.deepEqual([e.b.sel, e.b.later], [1, null], 'the page shows it first, it is the second one now');
+});
+
+test('the page makes a press again on the words of the field it was made on, or on the same words where no field is known', async (t) => {
+    const p = await page(t, HTML);
+    const again = async (m) => {
+        p.sent.length = 0;
+        p.tell({ type: 'again', i: 0, ...m });
+        await wait(5);
+
+        return p.last('text');
+    };
+    assert.deepEqual([(await again({ path: 'heading', text: 'Chữ cũ' }))?.text, p.last('text').path], ['Xin chào', 'heading'], 'by its field, whatever it says by now');
+    assert.equal((await again({ path: '', text: 'Gọi ngay' }))?.text, 'Gọi ngay');
+    assert.equal(await again({ path: '', text: 'Không có' }), undefined);
+    assert.equal(await again({ i: 1, path: '', text: 'Khác' }), undefined, 'only in the chosen block');
+    assert.equal(await again({ path: 5, text: 'Gọi ngay' }), undefined);
+});
+
 test('words a failed send left behind are no longer held as unsent once another send took them', async (t) => {
     const e = editor(t);
     const commit = e.b.$wire.$commit;
@@ -1141,6 +1187,16 @@ test('a card the website fills says where it comes from; the block’s own headi
     assert.equal(e.b.pop, null);
     assert.equal(e.b.sel, 0, 'Escape closes it and keeps the block chosen');
     assert.notEqual(await e.click('Cũ'), null);
+});
+
+test('the box a press on a card opens takes the focus from the page’s frame', async (t) => {
+    const e = editor(t, { bound: { 0: { src: 'S', edit: 'E', note: 'N', url: null } } });
+    const taken = [];
+    e.w.bsTakeFocus = (el, options) => taken.push([el, options]);
+    e.b.$refs.pop = e.w.document.createElement('div');
+    e.b.$refs.pop.innerHTML = '<button data-pb-pop-x></button>';
+    await e.click('Cũ', { card: true });
+    assert.deepEqual(taken, [[e.b.$refs.pop.firstChild, { preventScroll: true }]]);
 });
 
 test('only an input the member may type in counts as the field', () => {

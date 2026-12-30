@@ -43,7 +43,10 @@ export function textArea(load = () => import('./admin-rich-editor.js')) {
                 group?.closest('[data-pb-groups]')?.dispatchEvent(new CustomEvent('pb-grp', { detail: group.dataset.pbGrp }));
                 root.closest('[data-pb-insp]')?.dispatchEvent(new CustomEvent('pb-at', { detail: { tab: 'content', item: null } }));
                 await new Promise((drawn) => requestAnimationFrame(drawn));
-                (await start())?.focus();
+                const to = await start();
+                if (to) {
+                    (window.bsTakeFocus ?? ((el) => el.focus()))(to);
+                }
             };
             root.addEventListener('bs-text-focus', focus);
             // shown or hidden with its block's form; one only scrolled out of sight goes on

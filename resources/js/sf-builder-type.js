@@ -460,6 +460,16 @@ export function typing({ layer, send, press, field }) {
         send({ type: 'text', i, ask: asked, text, path, of: Math.max(1, alike(i, text).length), card: false, own: true, y: Math.round(node.parentElement.getBoundingClientRect().top) });
     };
 
+    // the words of field `path` (of no field: that say `text`), pressed on the page before this one: pressed here
+    const again = (i, path, text) => {
+        const el = Array.from(document.querySelectorAll(`[data-pb-i="${i}"]`)).flatMap(words)
+            .find((n) => (path === '' ? clean(n.data) === text : field(n) === path || figure(n.parentElement)?.dataset.pbF === path))?.parentElement;
+        if (el && !on) {
+            const r = el.getBoundingClientRect();
+            press(i, r.left + r.width / 2, r.top + r.height / 2, el);
+        }
+    };
+
     // the editor's answer: these words may be typed in. Checked again here; what cannot be opened is said
     // at once, so the editor never waits for a text box that is not there
     const edit = (d) => {
@@ -575,6 +585,7 @@ export function typing({ layer, send, press, field }) {
     return {
         about,
         start,
+        again,
         edit,
         hover,
         stop: (d) => {
