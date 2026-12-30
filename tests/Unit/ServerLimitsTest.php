@@ -86,11 +86,12 @@ it('puts every request under exactly one ceiling', function (): void {
         ->and($limits)->toContain("\n@not_form not path /forms/*\n");
 });
 
-it('takes a website form with files up to what PHP takes, no less and no more', function (): void {
+it('lets a website form with files a little over what PHP takes through to the app, which answers it itself', function (): void {
     $php = array_values(preg_grep('/^post_max_size\s*=/', limitLines('docker/frankenphp/conf.d/app.ini')) ?: []);
 
     expect($php)->toHaveCount(1)
-        ->and(gatewayCeilings()['@form_files'])->toBe(binaryBytes(trim(explode('=', $php[0])[1])));
+        ->and(gatewayCeilings()['@form_files'])->toBe(96 * 1024 * 1024)
+        ->toBeGreaterThan(binaryBytes(trim(explode('=', $php[0])[1])));
 });
 
 it('keeps a website form without files small', function (): void {
@@ -111,10 +112,10 @@ it('gives Valkey a ceiling at which it refuses writes and drops nothing', functi
         ->and($command)->toContain(' --appendonly yes ');
 });
 
-it('gives the Valkey container twice the ceiling, and no swap', function (): void {
+it('gives the Valkey container three times the ceiling, and no swap', function (): void {
     $valkey = valkeyService();
     preg_match('/--maxmemory (\S+)/', $valkey['command'], $ceiling);
 
-    expect(binaryBytes($valkey['mem_limit']))->toBeGreaterThanOrEqual(2 * binaryBytes($ceiling[1]))
+    expect(binaryBytes($valkey['mem_limit']))->toBeGreaterThanOrEqual(3 * binaryBytes($ceiling[1]))
         ->and($valkey['memswap_limit'])->toBe($valkey['mem_limit']);
 });

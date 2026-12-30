@@ -171,10 +171,10 @@ services:
     # Every eviction policy would make room by removing keys, and the queue, sessions and locks live in this same
     # server: a dropped job, sign-in or lock is lost without a word, a refused write is an error that shows.
     command: valkey-server --save 60 1 --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction
-    # The container's own limit stays above that ceiling: rewriting the log and the snapshot need room beside the data.
-    # Both values are equal, so the container gets no swap.
-    mem_limit: 1g
-    memswap_limit: 1g
+    # The container's own limit is three times that ceiling: while a snapshot is written or the log rewritten, values that
+    # change are held twice, beside the server's own needs. Both values are equal, so the container gets no swap.
+    mem_limit: 1536m
+    memswap_limit: 1536m
     expose:
       - "6379"
     volumes:

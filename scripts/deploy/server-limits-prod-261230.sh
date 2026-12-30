@@ -24,11 +24,11 @@ set -Eeuo pipefail
 CF=docker-compose.prod.yml
 GF=docker/caddy/Caddyfile
 ME=scripts/deploy/server-limits-prod-261230.sh
-CF_NEW=e635e4ce8c063c5d9a6d963f5c104a6d57885a1c   # blob of the tested compose file
-GF_NEW=fac48022188111a085eabfb0d4152cdb0a709bbd   # blob of the tested Caddyfile
+CF_NEW=bbee7d18057cdab12ae877c2517fad12beb239e0   # blob of the tested compose file
+GF_NEW=13ab02b4537b346a0de39e68d7c4b739372f6096   # blob of the tested Caddyfile
 # running | memory | memory with swap | command, as Docker keeps them
 VK_CTR_OLD='true 0 0 ["valkey-server","--save","60","1","--appendonly","yes"]'
-VK_CTR_NEW='true 1073741824 1073741824 ["valkey-server","--save","60","1","--appendonly","yes","--maxmemory","512mb","--maxmemory-policy","noeviction"]'
+VK_CTR_NEW='true 1610612736 1610612736 ["valkey-server","--save","60","1","--appendonly","yes","--maxmemory","512mb","--maxmemory-policy","noeviction"]'
 VK_MAX_NEW=536870912
 VK_USED_MAX=134217728   # a quarter of the ceiling: with more than this in use the ceiling needs another look first
 PROD=/opt/bswebsaas/prod

@@ -42,14 +42,15 @@
 # Cỡ thân yêu cầu lớn nhất mà cổng nhận cho các host của app; lớn hơn thì cổng tự trả 413.
 # Ba nhóm không chồng nhau, mỗi yêu cầu chỉ thuộc một nhóm. MB là 1.000.000 byte, MiB là 1.048.576 byte.
 (body_limits) {
-	# Form của website có kèm tệp: bằng post_max_size của PHP (docker/frankenphp/conf.d/app.ini).
-	# PHP viết 64M là 64 MiB. Đổi một bên thì đổi cả bên kia.
+	# Form của website có kèm tệp: cao hơn post_max_size của PHP (64M, tức 64 MiB, trong
+	# docker/frankenphp/conf.d/app.ini). Lần gửi quá mức của PHP một ít vẫn tới app, để app đưa khách
+	# về lại form với một câu dễ hiểu; chỉ lần gửi lớn hơn hẳn mới dừng ở cổng.
 	@form_files {
 		path /forms/*
 		header Content-Type multipart/form-data*
 	}
 	request_body @form_files {
-		max_size 64MiB
+		max_size 96MiB
 	}
 	# Form không kèm tệp: chỉ có chữ.
 	@form_text {
