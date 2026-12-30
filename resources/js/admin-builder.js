@@ -720,6 +720,7 @@ export function builder(cfg) {
 
         init() {
             this.device = keptDevice();
+            this.itemsOf();
             this.forms = formsKeeper({
                 drawn: () => this.$refs.live?.dataset.pbForms === '1',
                 call: (open) => (open ? this.$wire.openBuilder() : this.$wire.closeBuilder()),
