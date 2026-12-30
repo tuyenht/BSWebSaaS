@@ -274,11 +274,11 @@ it('marks the storefront page only while motion is off and prints the spacing of
 
     densityMotionOnPage($admin, function ($page): void {
         $before = densityMotionHome();
-        expect($before)->not->toContain('data-motion')->toContain('--space-m:16px;')->toContain('--motion-duration:250ms;');
+        expect($before)->not->toContain('data-motion')->not->toContain('@view-transition')->toContain('--space-m:16px;')->toContain('--motion-duration:250ms;');
 
         $page->set('density', 'airy')->call('toggleMotion')->call('save')->assertHasNoErrors();
         $off = densityMotionHome();
-        expect($off)->toContain('<html lang="vi" data-motion="off">')->toContain('--space-m:20px;')
+        expect($off)->toContain('<html lang="vi" data-motion="off">')->toContain('<style>@view-transition{navigation:none}</style>')->toContain('--space-m:20px;')
             ->toContain('--motion-duration:250ms;')->toContain('--motion-distance:24px;')->not->toContain('--motion:');
 
         $page->set('density', 'normal')->call('toggleMotion')->call('save')->assertHasNoErrors();
