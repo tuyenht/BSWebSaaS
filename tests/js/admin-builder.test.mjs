@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, focusShown, fold, followSort, formsKeeper, freshFrame, history, idsOf, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, SETTLE, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 
 const ORIGIN = 'https://admin.example.test';
@@ -1157,6 +1157,540 @@ test('the builder acts on a click on the page only while that page shows the blo
     assert.deepEqual(did.at(-1), ['select', 1]);
 });
 
+// a builder whose page `a` is on screen, drawn from blocks named by their ids; `land` is an update that ends with
+// the blocks in another order, after which that page waits for the next one
+function pressed(t, ids = ['aaaaaa', 'bbbbbb', 'cccccc']) {
+    // (a block by its id alone, or as { id, props })
+    const blocks = (list) => list.map((id) => ({ type: 'cta', ...(id === null ? {} : typeof id === 'string' ? { id } : id) }));
+    const { window: w } = new JSDOM('<iframe></iframe><iframe></iframe>', { url: `${ORIGIN}/admin` });
+    w.matchMedia = () => ({ matches: false });
+    globalThis.window = w;
+    globalThis.document = w.document;
+    globalThis.requestAnimationFrame = (f) => f();
+    t.after(() => {
+        ['window', 'document', 'requestAnimationFrame'].forEach((n) => delete globalThis[n]);
+        w.close();
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    [b.$root, b.$refs] = [w.document.body, { frame_a: w.document.querySelectorAll('iframe')[0], frame_b: w.document.querySelectorAll('iframe')[1] }];
+    b.$refs.frame_a.focus();
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: blocks(ids) };
+    b.$nextTick = (f) => f();
+    b.liveCount = () => b.$wire.blocks.length;
+    b.readNames = () => {};
+    // (a next page is asked for, and stays on its way until `next`)
+    b.load = () => {};
+    b.track = () => {};
+    b.forms = { redrawn() {} };
+    const did = [];
+    b.choose = function (i, kb) {
+        this.later = null;
+        did.push(['select', i, !!kb]);
+        this.sel = i;
+    };
+    b.insertAt = (at) => did.push(['insert', at]);
+    const told = [];
+    const page = (rev, list) => ({ win: { postMessage: ({ nonce, ...m }) => told.push(m) }, nonce: 'n'.repeat(32), rev, print: b.printNow(), typed: null, ids: idsOf(blocks(list)), at: null });
+    b.count = ids.length;
+    b.open = true;
+    b.view = 'frame';
+    b.shown = 'a';
+    b.frames.a = page(b.rev, ids);
+    const from = (data, slot = b.shown) => b.message({ origin: ORIGIN, source: b.frames[slot].win, data: { ...data, nonce: b.frames[slot].nonce } });
+    // the next page, drawn from the blocks as they are when it is asked for, is ready
+    const ask = () => {
+        b.loading = b.shown === 'a' ? 'b' : 'a';
+        b.frames[b.loading] = { ...page(b.rev, b.$wire.blocks), nonce: b.loading.repeat(32), at: b.scroll };
+
+        return () => from({ type: 'ready', n: b.$wire.blocks.length, height: 900 }, b.loading);
+    };
+    const send = () => {
+        const cb = {};
+        b.committing({ component: { id: 'ed' }, succeed: (f) => (cb.succeed = f), respond: (f) => (cb.respond = f) });
+
+        return (list) => {
+            b.$wire.blocks = blocks(list);
+            cb.succeed();
+            cb.respond();
+        };
+    };
+
+    return { b, did, told, page, from, ask, send, land: (list) => send()(list) };
+}
+
+test('a press on a page that waits for its next version counts for the very block it was made on', (t) => {
+    const { b, did, from, land } = pressed(t);
+    land(['cccccc', 'aaaaaa', 'bbbbbb', 'dddddd']);
+    assert.equal(current(b.frames.a, b.rev), false, 'the page shows the blocks as they were');
+    from({ type: 'select', i: 1 });
+    from({ type: 'insert', at: 0 });
+    from({ type: 'insert', at: 3 });
+    assert.deepEqual(did.splice(0), [['select', 2, false], ['insert', 1], ['insert', 4]], 'by its id; the end of the page stays the end');
+    assert.equal(b.later, null, 'each once');
+
+    // a block that is gone takes nothing, nor does a neighbour in its place
+    land(['bbbbbb']);
+    from({ type: 'select', i: 0 });
+    from({ type: 'insert', at: 2 });
+    assert.deepEqual(did, []);
+});
+
+test('a press on a page that waits for its next version does nothing where the block cannot be told for sure', (t) => {
+    const { did, from, land } = pressed(t, [null, 'bbbbbb', 'cccccc', 'cccccc']);
+    land(['bbbbbb', null, 'cccccc', 'cccccc']);
+    [0, 2, 3].forEach((i) => from({ type: 'select', i }));
+    assert.deepEqual(did, [], 'without an id, or with one that two blocks have');
+    from({ type: 'select', i: 1 });
+    assert.deepEqual(did, [['select', 0, false]]);
+});
+
+test('a press made while a step is under way waits for it, and is not undone by the choice the step makes', (t) => {
+    const { b, did, from, send } = pressed(t);
+    let land = send();
+    b.busy = true;
+    from({ type: 'select', i: 1 });
+    land(['bbbbbb', 'aaaaaa', 'cccccc']);
+    assert.deepEqual(did, [], 'the step has a choice of its own to make first');
+    b.sel = 2;
+    b.busy = false;
+    b.pressLater();
+    assert.deepEqual(did, [['select', 0, false]]);
+
+    // the step chose that same block: it stays chosen
+    b.sel = null;
+    land = send();
+    b.busy = true;
+    from({ type: 'select', i: 1 });
+    land(['bbbbbb', 'aaaaaa', 'cccccc']);
+    b.sel = 0;
+    b.busy = false;
+    b.pressLater();
+    assert.deepEqual([did.length, b.sel, b.later], [1, 0, null]);
+});
+
+test('a page that waits for its next version is told of a block where it shows it, of none when it does not', (t) => {
+    const { b, told, land } = pressed(t);
+    b.tell('select', { i: 1 });
+    land(['cccccc', 'dddddd', 'aaaaaa']);
+    b.tell('select', { i: 0 });
+    b.tell('select', { i: 1 });
+    b.tell('look', { i: 1, set: null });
+    b.tell('select', { i: null });
+    assert.deepEqual(told, [{ i: 1, type: 'select' }, { i: 2, type: 'select' }, { i: null, type: 'select' }, { i: -1, set: null, type: 'look' }, { i: null, type: 'select' }]);
+});
+
+test('a page is not taken as current again while an update is still on its way', (t) => {
+    const { b, send } = pressed(t);
+    const land = send();
+    b.rev++;
+    b.keepRev();
+    assert.equal(current(b.frames.a, b.rev), false, 'the blocks may still move');
+    land(['aaaaaa', 'bbbbbb', 'cccccc']);
+    assert.equal(current(b.frames.a, b.rev), true);
+});
+
+test('the page scrolled while its next version was on its way: that one opens where it was scrolled to', (t) => {
+    const { b, told, page, from } = pressed(t);
+    const next = (at) => {
+        const [now, slot] = b.shown === 'a' ? ['a', 'b'] : ['b', 'a'];
+        b.frames[slot] = { ...page(b.rev, ['aaaaaa', 'bbbbbb', 'cccccc']), nonce: slot.repeat(32), at: b.scroll };
+        b.loading = slot;
+        if (at) {
+            from({ type: 'scroll', ...at }, now);
+        }
+        told.length = 0;
+        from({ type: 'ready', n: 3, height: 900 }, slot);
+        assert.equal(b.shown, slot);
+
+        return told.filter((m) => m.type === 'scroll');
+    };
+    assert.deepEqual(next({ i: 2, off: 40 }), [{ i: 2, off: 40, type: 'scroll' }]);
+    assert.deepEqual(next(null), [], 'not scrolled since: it opened there by itself');
+});
+
+test('a page that is ready while a press on the one shown is under way takes its place after it', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const { b, page, from } = pressed(t);
+    b.frames.b = { ...page(b.rev, ['aaaaaa', 'bbbbbb', 'cccccc']), nonce: 'b'.repeat(32) };
+    b.loading = 'b';
+    from({ type: 'down' });
+    from({ type: 'ready', n: 3, height: 900 }, 'b');
+    assert.equal(b.shown, 'a', 'the pointer is still down there');
+    from({ type: 'select', i: 1 });
+    assert.equal(b.sel, 1);
+    t.mock.timers.tick(1500);
+    assert.deepEqual([b.shown, b.sel], ['b', 1]);
+});
+
+test('the page says a press has begun, goes where the editor says, and drops a place that is none', async (t) => {
+    const { w, sent, tell, layer } = await bridge(t, [0, 1, 2]);
+    tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    layer().querySelector('.pbx-pick').dispatchEvent(new w.MouseEvent('pointerdown', { bubbles: true }));
+    assert.equal(sent.filter((s) => s.m.type === 'down').length, 1);
+    const went = [];
+    w.scrollTo = (o) => went.push(o.top);
+    const top = Math.round(w.document.querySelector('[data-pb-i="2"]').getBoundingClientRect().top);
+    tell({ type: 'scroll', i: 2, off: 40 });
+    [{ i: 2, off: -1 }, { i: 9, off: 0 }, { i: 1.5, off: 0 }, { i: 1 }].forEach((m) => tell({ type: 'scroll', ...m }));
+    assert.deepEqual(went, [top + 40]);
+});
+
+test('the page scrolled to its own header, above the first block: the next version opens there', async (t) => {
+    const { w, doc, sent, tell } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    let y = 0;
+    Object.defineProperty(w, 'scrollY', { get: () => y, configurable: true });
+    doc.querySelectorAll('[data-pb-i]').forEach((el, k) => {
+        el.getBoundingClientRect = () => ({ top: 120 + k * 100 - y, left: 0, right: 1000, bottom: 220 + k * 100 - y, width: 1000, height: 100 });
+    });
+    const at = async (to) => {
+        y = to;
+        sent.length = 0;
+        w.dispatchEvent(new w.Event('scroll'));
+        await new Promise((r) => setTimeout(r, 40));
+        const { i, off } = sent.map((s) => s.m).find((m) => m.type === 'scroll') ?? {};
+
+        return [i, off];
+    };
+    assert.deepEqual(await at(11), [0, -109]);
+    assert.deepEqual(await at(130), [0, 10]);
+    assert.deepEqual(await at(225), [1, 5]);
+    const went = [];
+    w.scrollTo = (o) => went.push(o.top);
+    tell({ type: 'scroll', i: 0, off: -109 });
+    assert.deepEqual(went, [11]);
+    const say = { type: 'scroll', nonce: 'a'.repeat(32), i: 0, off: -109 };
+    assert.deepEqual(trusted(msg(say), ctx), say);
+    assert.equal(trusted(msg({ ...say, i: 1 }), ctx), null, 'only the first block has something above it');
+});
+
+test('a press on the last block or at the end of a page that shows more blocks than there are now counts', (t) => {
+    const { b, did, from, land } = pressed(t);
+    land(['bbbbbb', 'cccccc']);
+    assert.equal(b.count, 2, 'the count of the blocks as they are now');
+    from({ type: 'select', i: 2 });
+    from({ type: 'insert', at: 3 });
+    assert.deepEqual(did.splice(0), [['select', 1, false], ['insert', 2]]);
+    from({ type: 'select', i: 3 });
+    from({ type: 'insert', at: 4 });
+    assert.deepEqual(did, [], 'a place the page has not is none');
+});
+
+test('the newest press counts, also one on a block that is gone: the press before it is not made in its place', (t) => {
+    const { b, did, from, send } = pressed(t);
+    const land = send();
+    from({ type: 'select', i: 0 });
+    from({ type: 'select', i: 2 });
+    land(['aaaaaa', 'bbbbbb']);
+    assert.deepEqual([did, b.later], [[], null]);
+});
+
+test('a press that waits for an update goes on over the next page, to the very block it was made on', (t) => {
+    for (const [press, want] of [[{ type: 'select', i: 1 }, ['select', 2, false]], [{ type: 'insert', at: 1 }, ['insert', 2]], [{ type: 'insert', at: 3 }, ['insert', 4]]]) {
+        const { b, did, from, ask, send } = pressed(t);
+        const ready = ask();
+        const land = send();
+        from(press);
+        ready();
+        assert.deepEqual([b.shown, did], ['b', []], 'the update may still move the blocks');
+        assert.equal(document.activeElement, b.$refs.frame_b);
+        land(['dddddd', 'aaaaaa', 'bbbbbb', 'cccccc']);
+        assert.deepEqual(did, [want]);
+    }
+    // the member went on elsewhere since
+    const { b, did, from, ask, send } = pressed(t);
+    const ready = ask();
+    const land = send();
+    from({ type: 'select', i: 1 });
+    ready();
+    document.body.append(Object.assign(document.createElement('input'), { id: 'x' }));
+    document.getElementById('x').focus();
+    land(['aaaaaa', 'bbbbbb', 'cccccc']);
+    assert.deepEqual([did, b.later], [[], null]);
+});
+
+test('words pressed on a page out of date: the next page makes the press on the same item, on none when that is not sure', (t) => {
+    const item = (title, more = {}) => ({ title, ...more });
+    const go = (was, now, path, text = 'B') => {
+        const { b, told, from, ask, land } = pressed(t, [{ id: 'aaaaaa', props: { heading: 'H', items: was } }]);
+        b.sel = 0;
+        b.typeTell = () => {};
+        land([{ id: 'aaaaaa', props: { heading: 'New', items: now } }]);
+        from({ type: 'text', i: 0, ask: 1, text, path, of: 1, card: false, y: 0 });
+        ask()();
+        assert.equal(b.later, null);
+
+        return told.filter((m) => m.type === 'again').map((m) => m.path);
+    };
+    const [A, B, C] = ['A', 'B', 'C'].map((x) => item(x));
+    assert.deepEqual(go([A, B, C], [B, C], 'items.1.title'), ['items.0.title'], 'an item before it is gone');
+    assert.deepEqual(go([A, B, C], [A, C], 'items.1.title'), [], 'it is gone itself');
+    assert.deepEqual(go([A, B, C], [item('A2'), B, C], 'items.1.title'), ['items.1.title']);
+    assert.deepEqual(go([A, B, B], [B, B], 'items.1.title'), [], 'which of two that say the same is not known');
+    assert.deepEqual(go([A, item('B', { text: 1 }), item('B', { text: 2 })], [item('B', { text: 1 }), item('B', { text: 2 })], 'items.1.title'), ['items.0.title'], 'told apart by the rest of them');
+    assert.deepEqual(go([A, B, B], [A, B, B], 'items.1.title'), ['items.1.title'], 'the list is as it was');
+    assert.deepEqual(go([A], [A], 'heading', 'H'), ['heading'], 'a field of the block itself is that field, whatever it says by now');
+});
+
+test('an item changed in the panel is still the item pressed on a page out of date; its words count only where they still stand', (t) => {
+    const go = (was, now, path, text) => {
+        const { b, told, from, ask, land } = pressed(t, [{ id: 'aaaaaa', props: { items: was } }]);
+        b.sel = 0;
+        b.typeTell = () => {};
+        b.figCfg = { cta: { 'items.*.price': 'price' } };
+        land([{ id: 'aaaaaa', props: { items: now } }]);
+        from({ type: 'text', i: 0, ask: 1, text, path, of: 1, card: false, y: 0 });
+        ask()();
+
+        return told.filter((m) => m.type === 'again').map((m) => m.path);
+    };
+    const item = (title, text = title.toLowerCase(), more = {}) => ({ title, text, ...more });
+    const [A, B, C] = ['A', 'B', 'C'].map((x) => item(x));
+    const B2 = item('B2', 'b');
+    assert.deepEqual(go([A, B, C], [A, B2, C], 'items.1.text', 'b'), ['items.1.text'], 'its title was changed, its text pressed');
+    assert.deepEqual(go([A], [item('A2', 'a')], 'items.0.text', 'a'), ['items.0.text'], 'the only one of its list');
+    assert.deepEqual(go([A, B, C], [A, B2, C], 'items.1.title', 'B'), [], 'the words pressed are not there any more');
+    const two = item('B', 'one\r\n two ');
+    assert.deepEqual(go([A, two], [item('A2'), two], 'items.1.text', 'two'), ['items.1.text'], 'a line of a field the page draws line by line');
+    assert.deepEqual(go([A, two], [item('A2'), two], 'items.1.text', 'tw'), []);
+    assert.deepEqual(go([A, B, C], [A, C, B2], 'items.1.text', 'b'), [], 'another one changed its place too');
+    assert.deepEqual(go([A, B, C], [B2, C], 'items.1.text', 'b'), [], 'one of the list is gone as well');
+    // typed over each other on the page, which was drawn before that; then the list got one more
+    assert.deepEqual(go([item('P'), item('Q')], [{ ...item('P'), title: 'Q' }, item('P', 'q'), A], 'items.0.title', 'Q'), []);
+    assert.deepEqual(go([item('P', ''), item('Q', '')], [item('Q', ''), item('P', ''), A], 'items.0.title', 'Q'), [], 'found again by what it said, but it is not what was pressed');
+    // a price as the page writes it
+    const cost = (title, price) => item(title, '', { price });
+    assert.deepEqual(go([cost('A', 1200000), B], [cost('A2', 1200000), B], 'items.0.price', '1.200.000₫'), ['items.0.price']);
+    assert.deepEqual(go([cost('A', 1200000), B], [cost('A', 1300000), B], 'items.0.price', '1.200.000₫'), []);
+});
+
+test('a slide shown on a page out of date is marked as the slide it is now, not as the one in its old place', (t) => {
+    const slides = (...names) => [{ id: 'aaaaaa', props: { slides: names.map((heading) => ({ heading })) } }];
+    const { b, from, land } = pressed(t, slides('A', 'B', 'C'));
+    b.ids = ['aaaaaa'];
+    b.sel = 0;
+    land(slides('B', 'C'));
+    from({ type: 'slide', i: 0, n: 1 });
+    assert.deepEqual(b.slideAt, { aaaaaa: 0 });
+    from({ type: 'slide', i: 0, n: 0 });
+    assert.deepEqual(b.slideAt, { aaaaaa: 0 }, 'the one that is gone marks nothing');
+});
+
+test('a slide changed in the panel is still the slide shown on a page out of date', (t) => {
+    const slides = (...names) => [{ id: 'aaaaaa', props: { slides: names.map((heading) => ({ heading })) } }];
+    for (const [now, want] of [[['A', 'B2', 'C'], { aaaaaa: 1 }], [['A', 'C', 'B2'], {}], [['A', 'B2'], {}]]) {
+        const { b, from, land } = pressed(t, slides('A', 'B', 'C'));
+        b.ids = ['aaaaaa'];
+        b.sel = 0;
+        land(slides(...now));
+        from({ type: 'slide', i: 0, n: 1 });
+        assert.deepEqual(b.slideAt, want, now.join());
+    }
+});
+
+test('a page that took the place of another one is just shown for a moment, the first one never', (t) => {
+    const { b, ask } = pressed(t);
+    const e = { type: 'pointerdown' };
+    b.shown = null;
+    b.loading = 'a';
+    b.message({ origin: ORIGIN, source: b.frames.a.win, data: { type: 'ready', n: 3, height: 900, nonce: b.frames.a.nonce } });
+    assert.equal(b.shown, 'a');
+    assert.equal(b.justShown(e), false, 'nothing was on screen before it');
+    ask()();
+    assert.equal(b.justShown(e), true);
+    b.shownAt -= SETTLE - 100;
+    assert.equal(b.justShown(e), true);
+    b.shownAt -= 100;
+    assert.equal(b.justShown(e), false);
+    // the pointer went down while the browser was busy: that moment counts, on the clock of the page it is from
+    assert.equal(b.justShown({ ...e, timeStamp: 70, view: { performance: { now: () => 90 } } }), true);
+});
+
+test('a pointer’s press on the toolbar does nothing just after the page under it changed; the keyboard’s always counts', (t) => {
+    const { b, ask } = pressed(t);
+    // the toolbar hears the press before its buttons do
+    const press = (detail = 1, swap = () => {}) => {
+        let went = true;
+        b.barHear({ type: 'pointerdown' });
+        swap();
+        b.barHear({ type: 'click', detail, preventDefault() {}, stopPropagation: () => (went = false) });
+
+        return went;
+    };
+    assert.equal(press(), true, 'no page changed');
+    assert.equal(press(1, ask()), true, 'begun on the toolbar of the page before');
+    assert.equal(press(), false);
+    b.barHear({ type: 'click', detail: 0, stopPropagation: () => assert.fail('the keyboard') });
+    // «Xuống» again and again: each press draws the page anew under the next one
+    const on = (name) => ({ closest: (list) => (list.includes(`[data-pb-bar-${name}]`) ? name : null) });
+    const told = (target) => {
+        let went = true;
+        b.barHear({ type: 'pointerdown', target });
+        b.barHear({ type: 'click', detail: 1, stopPropagation: () => (went = false) });
+
+        return went;
+    };
+    assert.deepEqual(['down', 'down', 'down', 'up', 'del', 'del', 'down'].map((name) => told(on(name))), [false, true, true, false, false, false, false]);
+    b.shownAt -= SETTLE;
+    assert.equal(press(), true);
+
+    const frame = readFileSync(new URL('../../app/Modules/Admin/resources/views/livewire/entries/partials/builder/frame.blade.php', import.meta.url), 'utf8');
+    const bar = /<div class="pb-btb"[^\n]*data-pb-bar>/.exec(frame)[0];
+    assert.match(bar, / x-on:pointerdown\.capture="barHear\(\$event\)" x-on:click\.capture="barHear\(\$event\)" /);
+});
+
+test('just after a page took the place of another one a pointer’s press on it chooses a block and nothing else', async (t) => {
+    const { w, sent, tell, layer } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    tell({ type: 'select', i: 0 });
+    let soon = true;
+    w.parent.pbJustShown = (e) => e.type === 'pointerdown' && soon;
+    const add = layer().appendChild(w.document.createElement('button'));
+    add.className = 'pbx-add';
+    add.addEventListener('click', () => sent.push({ m: { type: 'add' } }));
+    const press = (el, { detail = 1, down = detail > 0 } = {}) => {
+        sent.length = 0;
+        down && el.dispatchEvent(new w.MouseEvent('pointerdown', { bubbles: true }));
+        el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail }));
+
+        return sent.map((s) => s.m).filter((m) => m.type !== 'down').map((m) => [m.type, m.i ?? m.at ?? null]);
+    };
+    const [ins, pick, own] = ['.pbx-ins[data-i="1"]', '.pbx-pick[data-i="1"]', '.pbx-pick[data-i="0"]'].map((s) => layer().querySelector(s));
+    assert.deepEqual([press(ins), press(add)], [[], []]);
+    assert.deepEqual(press(own), [], 'chosen already: neither let go nor opened');
+    assert.deepEqual(press(pick), [['select', 1]]);
+    assert.deepEqual([press(ins, { detail: 0 }), press(add, { detail: 0 }), press(own, { detail: 0 })], [[['insert', 1]], [['add', null]], [['select', 0]]], 'the keyboard’s count');
+    soon = false;
+    assert.deepEqual([press(ins), press(add)], [[['insert', 1]], [['add', null]]], 'a moment later');
+});
+
+test('the next page opens at the block the page was scrolled to, wherever that block is by then', (t) => {
+    const { b, told, from, ask, land } = pressed(t);
+    const at = (i, off) => {
+        from({ type: 'scroll', i, off });
+
+        return b.scrollAt(['bbbbbb', 'cccccc']);
+    };
+    assert.deepEqual(at(1, 40), { i: 0, off: 40 });
+    assert.deepEqual(at(0, 40), { i: 0, off: 0 }, 'gone: at the top of the one in its place');
+    assert.deepEqual(at(0, -30), { i: 0, off: -30 }, 'above the first block: the head of the page');
+    // scrolled while the next page was on its way
+    land(['bbbbbb', 'cccccc']);
+    const ready = ask();
+    from({ type: 'scroll', i: 2, off: 25 });
+    ready();
+    assert.deepEqual(told.filter((m) => m.type === 'scroll'), [{ type: 'scroll', i: 1, off: 25 }]);
+});
+
+test('the focus left for the next page goes to that block, wherever it is by then, and a block chosen since has it instead', (t) => {
+    const { b, told, from, ask, land } = pressed(t);
+    b.leaveFor(1);
+    land(['bbbbbb', 'cccccc']);
+    ask()();
+    assert.deepEqual(told.filter((m) => m.type === 'focus').splice(0), [{ type: 'focus', i: 0, ins: false }]);
+    told.length = 0;
+    b.leaveFor(0);
+    land(['cccccc']);
+    ask()();
+    assert.deepEqual(told.filter((m) => m.type === 'focus'), [], 'gone: nobody has it');
+    b.leaveFor(0);
+    from({ type: 'select', i: 0 });
+    assert.equal(b.refocus, null);
+});
+
+test('a page shown while the blocks have changed again names the blocks it shows', (t) => {
+    const { b, told, ask, land } = pressed(t);
+    const ready = ask();
+    b.readNames = () => {};
+    land(['cccccc', 'aaaaaa']);
+    b.names = ['C', 'A'];
+    globalThis.window.getComputedStyle = () => ({ getPropertyValue: () => '', fontSize: '16px' });
+    ready();
+    assert.deepEqual(told.find((m) => m.type === 'init').names, ['A', null, 'C']);
+});
+
+test('the veil over a page whose next version is slow to come lets a press through to that page', () => {
+    const css = readFileSync(new URL('../../resources/css/admin-builder.css', import.meta.url), 'utf8');
+    assert.match(css, /\n\.pb-veil \{[^}&]*pointer-events: none;/);
+});
+
+test('a press begun before the page has its buttons is made on the one under it, once', async (t) => {
+    const { w, doc, sent, tell, layer } = await bridge(t, [0, 1]);
+    globalThis.MouseEvent = w.MouseEvent;
+    t.after(() => delete globalThis.MouseEvent);
+    const at = (type) => doc.body.dispatchEvent(new w.MouseEvent(type, { bubbles: true, detail: 1, clientX: 7, clientY: 150 }));
+    const said = async () => {
+        await new Promise((r) => setTimeout(r, 60));
+
+        return sent.splice(0).filter((s) => ['select', 'insert'].includes(s.m.type)).map((s) => [s.m.type, s.m.i, s.m.kb]);
+    };
+    doc.elementFromPoint = (x, y) => (x === 7 && y === 150 ? layer().querySelector('.pbx-pick[data-i="1"]') : null);
+    const init = () => tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    // over before the buttons are there: made once they are
+    at('pointerdown');
+    at('click');
+    init();
+    assert.deepEqual(await said(), [['select', 1, false]]);
+    // a press beside the buttons later on is none of theirs
+    at('pointerdown');
+    at('click');
+    assert.deepEqual(await said(), []);
+});
+
+test('the buttons that come while the pointer is down take its press', async (t) => {
+    const { w, doc, sent, tell, layer } = await bridge(t, [0, 1]);
+    globalThis.MouseEvent = w.MouseEvent;
+    t.after(() => delete globalThis.MouseEvent);
+    doc.elementFromPoint = () => layer().querySelector('.pbx-ins[data-i="1"]');
+    const at = (type) => doc.body.dispatchEvent(new w.MouseEvent(type, { bubbles: true, detail: 1, clientX: 7, clientY: 150 }));
+    at('pointerdown');
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    at('click'); // of no button: the pointer went down on the page itself
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(sent.filter((s) => s.m.type === 'insert').map((s) => s.m.at), [1]);
+});
+
+test('a frame put away gives the focus handed back to it to the one on screen', () => {
+    const doc = new JSDOM('<iframe></iframe><iframe></iframe><button></button>').window.document;
+    const [a, b] = doc.querySelectorAll('iframe');
+    let shown = b;
+    focusShown([a, b], () => shown);
+    a.focus();
+    assert.equal(doc.activeElement, b);
+    shown = a;
+    b.focus({ preventScroll: true });
+    assert.equal(doc.activeElement, a);
+    doc.querySelector('button').focus();
+    shown = undefined;
+    b.focus();
+    assert.equal(doc.activeElement, b, 'none on screen yet: the frame itself');
+});
+
+test('what a press or a key on the page opens or closes takes the focus from the page’s frame', (t) => {
+    const { b } = pressed(t);
+    const taken = [];
+    window.HTMLElement.prototype.focus = function () {
+        taken.push(this.id);
+    };
+    // the first call of each two is lost
+    const empty = { activeElement: { contentDocument: { hasFocus: () => taken.length % 2 === 0 } }, hasFocus: () => true };
+    ['activeElement', 'hasFocus'].forEach((k) => Object.defineProperty(document, k, { value: empty[k], configurable: true }));
+    window.Element.prototype.getClientRects = () => [1];
+    const add = (tag, id) => document.body.appendChild(Object.assign(document.createElement(tag), { id }));
+    Object.assign(b.$refs, { leftClose: add('button', 'left'), rightClose: add('button', 'right'), more: add('button', 'more'), bar: add('div', 'bar') });
+    b.$refs.bar.append(Object.assign(document.createElement('button'), { id: 'first' }));
+    b.openDrawer('left', b.$refs.more);
+    b.escape(true);
+    b.openDrawer('right', b.$refs.more);
+    b.menu = true;
+    b.escape(true);
+    b.openCode();
+    b.escape(true);
+    b.barWant = true;
+    b.barFocusNow(false);
+    assert.deepEqual(taken, ['left', 'more', 'right', 'more', 'more', 'first'].flatMap((id) => [id, id]));
+});
+
 test('a new page says no box until it is told the chosen block; a box is cut to the page\'s view', async (t) => {
     const { w, sent, tell } = await bridge(t, [0, 1, 2]);
     tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
@@ -1320,6 +1854,107 @@ test('the frame sends the builder\'s keys up: Ctrl/⌘ + Z, Y, D, and Delete onl
     for (const k of sent.filter((s) => s.m.type === 'key')) {
         assert.notEqual(trusted({ origin: ORIGIN, source: shownWin, data: { ...k.m, nonce: 'a'.repeat(32) } }, ctx), null, 'the editor believes what the frame sends');
     }
+});
+
+test('words typed with the focus on a block\'s button neither press it nor remove the block; the keys alone do', async (t) => {
+    const { w, sent, tell, layer, doc } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    let now = 5000;
+    const pick = layer().querySelector('.pbx-pick[data-i="0"]');
+    // whether the browser goes on with the key: Enter presses the button on its way down, Space on its way up
+    const goes = (kind, key, { on = pick, ...mods } = {}) => {
+        const e = new w.KeyboardEvent(kind, { key, bubbles: true, cancelable: true, ...mods });
+        Object.defineProperty(e, 'timeStamp', { value: now });
+
+        return on.dispatchEvent(e);
+    };
+    const hit = (key, mods) => {
+        const down = goes('keydown', key, mods);
+        const up = goes('keyup', key, mods);
+
+        return down && up;
+    };
+    const keys = () => sent.filter((s) => s.m.type === 'key').map((s) => s.m.key);
+
+    // no letter before: Space and Enter press, Delete and Backspace remove
+    assert.deepEqual([' ', 'Enter'].map((k) => hit(k)), [true, true]);
+    ['Delete', 'Backspace'].forEach((k) => hit(k));
+    assert.deepEqual(keys().splice(0), ['Delete', 'Backspace']);
+    sent.length = 0;
+
+    for (const k of ['L', 'ư', 'u', ' ', 't', 'ừ', 'Backspace', ' ', 'Enter', 'Delete', ' ']) {
+        now += 900; // each key counts as part of the run
+        assert.equal(hit(k), !['Backspace', ' ', 'Enter', 'Delete'].includes(k), k);
+    }
+    assert.deepEqual(keys(), []);
+
+    // Space held past the run: its way up presses nothing either
+    now += 500;
+    assert.equal(goes('keydown', ' '), false);
+    now += 1500;
+    assert.equal(goes('keyup', ' '), false);
+
+    // which is all it holds back: Space on another button, right after, presses it
+    hit('a');
+    assert.equal(hit(' '), false);
+    assert.equal(hit(' ', { on: layer().querySelector('.pbx-ins[data-i="1"]') }), true);
+
+    // Space let go after the next letter went down, as in fast typing
+    hit('a');
+    goes('keydown', ' ');
+    goes('keydown', 'b');
+    assert.equal(goes('keyup', ' '), false);
+
+    // the run is over: the keys are the builder's again
+    now += 1000;
+    assert.equal(hit(' '), true);
+    hit('Backspace');
+    assert.deepEqual(keys().splice(0), ['Backspace']);
+    sent.length = 0;
+
+    // letters an input method puts together open a run, a key of the builder does not
+    goes('keydown', 'Process', { keyCode: 229 });
+    assert.equal(hit(' '), false);
+    now += 1000;
+    hit('d', { ctrlKey: true });
+    assert.equal(hit(' '), true);
+    // and only a block's button is held back
+    hit('a');
+    assert.equal(hit(' ', { on: layer().querySelector('.pbx-ins[data-i="1"]') }), true);
+    assert.equal(hit('Enter', { on: doc.body }), true);
+    hit('Escape');
+    assert.equal(keys().at(-1), 'Escape');
+});
+
+test('words typed while the next page takes the place of the one shown go on there: no key of theirs presses or removes a block', async (t) => {
+    const key = ({ w, layer }, now, kind, k, on = '.pbx-pick[data-i="0"]') => {
+        const e = new w.KeyboardEvent(kind, { key: k, bubbles: true, cancelable: true });
+        Object.defineProperty(e, 'timeStamp', { value: now });
+
+        return layer().querySelector(on).dispatchEvent(e);
+    };
+    const old = await bridge(t, [0, 1]);
+    old.tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    const parent = old.w.parent;
+    key(old, 5000, 'keydown', 'a');
+    assert.equal(key(old, 5100, 'keydown', ' '), false);
+
+    const next = await bridge(t, [0, 1]);
+    Object.defineProperty(next.w, 'parent', { value: parent, configurable: true });
+    next.tell({ type: 'init', names: ['A', 'B'], say: SAY }, { source: parent });
+    old.sent.length = 0;
+    assert.equal(key(next, 5200, 'keyup', ' '), false, 'gone down on the page before');
+    assert.equal(key(next, 5300, 'keydown', ' '), false);
+    key(next, 5300, 'keyup', ' ');
+    assert.equal(key(next, 5900, 'keydown', 'Backspace'), false);
+    assert.deepEqual([...old.sent, ...next.sent].filter((s) => s.m.type === 'key'), []);
+    assert.equal(key(next, 6000, 'keydown', 'Enter', '.pbx-ins'), true, 'another button is not held back');
+
+    // the run over, one key alone is meant, however new the page is
+    assert.equal(key(next, 6950, 'keydown', ' '), true);
+    assert.equal(key(next, 6960, 'keyup', ' '), true);
+    key(next, 6970, 'keydown', 'Backspace');
+    assert.deepEqual([...old.sent, ...next.sent].filter((s) => s.m.type === 'key').map((s) => s.m.key), ['Backspace']);
 });
 
 // a builder with an editor that counts its layout as the server does: every change one version more
@@ -3986,4 +4621,78 @@ test('the save state is read from the editor’s own pill: its state, the whole 
     dom.window.document.querySelector('[data-s="dirty"]').style.display = '';
     redrawn();
     assert.deepEqual([b.st, b.stText, b.stShort], ['dirty', '3 thay đổi chưa lưu', 'Chưa lưu']);
+});
+
+test('what a step does with the focus once its call came back is left out when the member went elsewhere meanwhile', async (t) => {
+    const V = { layoutVersion: 2, layoutEpoch: 0, blocks: [{}, {}] };
+    // [what, its call, the control it was pressed on, where the focus goes when nobody moved it]
+    for (const [name, act, call, from, to] of [
+        ['down, on the toolbar', (b) => b.move(0, 1, true), 'moveDown', 'barDown', 'barDown'],
+        ['down, on the row', (b) => b.move(0, 1), 'moveDown', 'rowDown', 'rowDown'],
+        ['delete, on the row', (b) => b.remove(1), 'removeBlock', 'rowDrop', 'pick'],
+        ['delete, on the toolbar', (b) => b.remove(1, true), 'removeBlock', 'barDrop', 'frame_a'],
+        ['the only step undone', (b) => b.step(-1), 'restoreLayout', 'undo', 'redo'],
+        ['«Hoàn tác» of a delete', (b) => { b.toast = { at: 2 }; return b.toastUndo(); }, 'restoreLayout', 'toast', 'undo'],
+    ]) {
+        for (const away of [false, true]) {
+            const { b, doc, el } = liveBuilder(t);
+            const its = Object.fromEntries(['barDown', 'rowDown', 'rowDrop', 'barDrop', 'pick', 'undo', 'redo', 'toast', 'other'].map((n) => [n, el(n)]));
+            Object.assign(b.$refs, { undo: its.undo, redo: its.redo, bar: { querySelector: () => its.barDown, contains: () => false } });
+            b.$root = { querySelector: (s) => (s.startsWith('[data-pb-move') ? its.rowDown : s.startsWith('[data-pb-pick') && call !== 'restoreLayout' ? its.pick : null) };
+            b.$wire = { ...V, [call]: async () => { doc.activeElement = away ? its.other : doc.body; return 3; } };
+            b.hist = history({ json: '[]', v: 1, sel: null }, 0);
+            record(b.hist, { json: '[{}]', v: 2, sel: null });
+            doc.activeElement = its[from];
+            await act(b);
+            await new Promise((r) => setTimeout(r));
+            assert.equal(doc.activeElement.name, away ? 'other' : to, `${name}, ${away ? 'the member elsewhere' : 'nobody moved it'}`);
+        }
+    }
+});
+
+test('a block pressed on the page while «Chuyển xuống» is on its way is chosen once it landed', async (t) => {
+    const { b, did, from, send } = pressed(t);
+    const bar = document.body.appendChild(document.createElement('div'));
+    bar.innerHTML = '<button data-pb-bar-down></button>';
+    b.$refs.bar = bar;
+    b.sel = 0;
+    bar.firstChild.focus();
+    let done;
+    b.$wire.moveDown = () => new Promise((r) => (done = r));
+    const moving = b.move(0, 1, true);
+    await new Promise((r) => setTimeout(r));
+    const land = send();
+    b.$refs.frame_a.focus();
+    from({ type: 'select', i: 2 });
+    land(['bbbbbb', 'aaaaaa', 'cccccc']);
+    done();
+    await moving;
+    assert.equal(document.activeElement, b.$refs.frame_a);
+    b.pressLater(); // (as `busy` ends)
+    assert.deepEqual(did, [['select', 2, false]]);
+});
+
+test('«Soạn thảo» and what it opens leave the focus where the member put it while they were on their way', async (t) => {
+    for (const [act, away] of [['open', true], ['close', true], ['add', true], ['add', false]]) {
+        const { b, log } = proseRig(t);
+        const other = { focus() {}, isConnected: true };
+        const was = document.activeElement;
+        if (act !== 'open') {
+            await b.openProse(1);
+            await new Promise((r) => setTimeout(r));
+        }
+        log.length = 0;
+        const taken = [];
+        b.$refs.h1fo = { focus: () => taken.push('h1fo'), getClientRects: () => [{}] };
+        b.flush = async () => {
+            if (away) {
+                document.activeElement = other;
+            }
+        };
+        b.$wire = { ...b.$wire, addBlock: async () => 1 };
+        await (act === 'open' ? b.openProse(1) : act === 'close' ? b.closeProse(2) : b.addProse());
+        await new Promise((r) => setTimeout(r));
+        assert.deepEqual([log.filter((x) => Array.isArray(x)), taken], [away ? [] : [['focus', 1]], []], act);
+        document.activeElement = was;
+    }
 });

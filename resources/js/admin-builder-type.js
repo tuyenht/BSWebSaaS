@@ -18,6 +18,7 @@
 // stands there when the typing ends is read into the block's own values (builder-figures.js), sent once too.
 
 import { figuresOf, kindOf, SAYS, shows, writesOf } from './builder-figures.js';
+import { take, wentOn } from './admin-builder-panel.js';
 import { CAP, clean, sameFields, TWINS } from './builder-words.js';
 
 const WAIT = 500; // the page's last word on a text it was told to end
@@ -246,6 +247,17 @@ export function typeParts({ mark }) {
             return b && typeof b === 'object' ? { type: b.type, props: b.props ?? {}, texts: cfgTexts(this.typeCfg, b.type), figures: this.figCfg?.[b.type] ?? {} } : null;
         },
 
+        // whether words pressed on the page still stand in the item's field at `path` of block i, as typeAsk asks it.
+        // (A field the page draws line by line says the line pressed. A field of the block itself is that field, whatever it says; words of no field are looked for by the page)
+        typeStands(i, path, text) {
+            const { props, figures } = this.typeProps(i);
+            const [box, key] = holder(props, path);
+            const kind = kindOf(figures, props, path);
+            const said = clean(box?.[key]);
+
+            return !path.includes('.') || (kind ? shows(kind, props, path, text) : [said, ...said.split('\n').map(clean)].includes(text));
+        },
+
         typePanel() {
             return globalThis.document?.getElementById('pb-right') ?? null;
         },
@@ -311,6 +323,7 @@ export function typeParts({ mark }) {
             const as = twin ? JSON.stringify(b?.props) : '';
             const moved = () => twin && JSON.stringify(this.typeProps(d.i)?.props) !== as;
             const input = kind ? figureInput : inputOf;
+            const at = globalThis.document?.activeElement;
             const fits = () => !kind || shows(kind, this.typeProps(d.i)?.props, d.path, d.text);
             const path = kind ? (!this.busy && this.typeCurrent(frame, this.rev) && fits() ? d.path : null) : b && !this.busy && (!twin || this.typeCurrent(frame, this.rev)) ? (own ? d.path : fieldOf(b.props, b.texts, d)) : null;
             const still = () => this.sel === d.i;
@@ -328,7 +341,8 @@ export function typeParts({ mark }) {
             } finally {
                 this.asking = this.asking && turn !== this.asks;
             }
-            if (turn !== this.asks) {
+            // (nor is the focus taken from a field the member went to meanwhile)
+            if (turn !== this.asks || wentOn(at)) {
                 return;
             }
             const el = input(panel, d.i, path);
@@ -514,7 +528,7 @@ export function typeParts({ mark }) {
         // has put it elsewhere. An icon that was chosen (`done`) draws the page again: the next one has the focus there too
         iconShut(i, path, done) {
             if (done && path) {
-                this.refocus = { i, ins: false, path };
+                this.leaveFor(i, path);
             }
             this.$nextTick(() => requestAnimationFrame(() => {
                 const a = document.activeElement;
@@ -558,7 +572,7 @@ export function typeParts({ mark }) {
                 const to = still() ? find() : null;
                 if (mark.shown(to)) {
                     to.scrollIntoView({ block: 'nearest' });
-                    to.focus({ preventScroll: true });
+                    take(to, { preventScroll: true });
 
                     return;
                 }
@@ -728,7 +742,7 @@ export function typeParts({ mark }) {
                 const box = this.$refs.pop;
                 if (this.pop && box) {
                     this.pop.top = Math.round(Math.max(4, Math.min(top, (room?.height ?? 0) - box.offsetHeight - 8)));
-                    box.querySelector('[data-pb-pop-x]')?.focus({ preventScroll: true });
+                    take(box.querySelector('[data-pb-pop-x]'), { preventScroll: true });
                 }
             });
         },

@@ -121,6 +121,7 @@ export function addParts({ on, pics, max }) {
                 return;
             }
             const id = this.ids[d.i] ?? null;
+            const at = globalThis.document?.activeElement;
             this.adding = true;
             this.pop = null;
             this.startOff();
@@ -128,7 +129,8 @@ export function addParts({ on, pics, max }) {
                 // what was typed before goes first, a step of its own (the page then still shows this block here)
                 await this.flush();
                 const add = this.sel === d.i && !this.busy && (this.ids[d.i] ?? null) === id ? this.addsNow().find((a) => a.path === d.path) : undefined;
-                if (!add) {
+                // (what only opens something does not take the focus from where the member went meanwhile)
+                if (!add || (['pic', 'bg', 'col'].includes(add.kind) && this.leftFor(at))) {
                     return;
                 }
                 if (add.kind === 'pic' || add.kind === 'bg') {
