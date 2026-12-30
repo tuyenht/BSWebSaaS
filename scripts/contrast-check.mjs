@@ -443,7 +443,11 @@ const ROWS = [
 // it: the brand seed darkened (hue kept) until it reads on the card surface AND the page background.
 // Sample brands only (no tenant data): the default seed, a light amber, a very light yellow.
 const themeResolver = read('app/Modules/Theme/Theming/ThemeResolver.php');
-const defaultSeed = (key) => themeResolver.match(new RegExp(`'${key}'\\s*=>\\s*'(#[0-9a-fA-F]{3,6})'`))?.[1];
+// A seed is written in place, or named by one of the class's own constants (`self::DEFAULT_PRIMARY`).
+const defaultSeed = (key) => {
+    const [, value, constant] = themeResolver.match(new RegExp(`'${key}'\\s*=>\\s*(?:'(#[0-9a-fA-F]{3,6})'|self::([A-Z_]+))`)) ?? [];
+    return value ?? themeResolver.match(new RegExp(` ${constant} = '(#[0-9a-fA-F]{3,6})';`))?.[1];
+};
 const pageShare = Number(themeResolver.match(/PAGE_SURFACE_SHARE = ([\d.]+);/)?.[1]);
 const SEEDS = [
     { name: 'mặc định (ThemeResolver::DEFAULTS)', primary: defaultSeed('primary'), surface: defaultSeed('surface'), ink: defaultSeed('ink'), body: defaultSeed('body') ?? '#333333' },

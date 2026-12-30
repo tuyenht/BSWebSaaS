@@ -30,6 +30,10 @@
 <x-bs-admin::settings-shell active="appearance" :unsaved="$changes" :invalid="$errorCount" live-errors first-error="look-first-error">
     <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.website_look')" /></x-slot:more>
 
+    @assets
+        @vite('resources/css/admin-website-look.css')
+    @endassets
+
     <div class="@container/look flex flex-col gap-4" data-set-form
          x-data="{ open: 'color', info: null }"
          x-on:look-first-error.window="open = {{ Js::from($errors->has('brand') ? 'color' : ($errors->has('tone') || $errors->has('accent') ? 'menu' : 'brand')) }}; $nextTick(() => $el.querySelector('[data-ferr-focus]')?.focus())">

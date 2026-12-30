@@ -290,3 +290,11 @@ it('draws the code box and the pin of the chosen step as the other fields and th
             ->assertSeeHtml('M18.364 17.364L12 23.7279L5.63604 17.364C2.12132');
     });
 });
+
+it('links the preview\'s styles on this page only', function (): void {
+    $view = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/website-appearance-settings.blade.php'));
+
+    expect($view)->toMatch("~@assets\\s+@vite\\('resources/css/admin-website-look\\.css'\\)\\s+@endassets~")
+        ->and((string) file_get_contents(resource_path('css/app.css')).file_get_contents(resource_path('css/admin-look.css')))->not->toContain('look-pv')
+        ->and((string) file_get_contents(base_path('vite.config.js')))->toContain("'resources/css/admin-website-look.css'");
+});
