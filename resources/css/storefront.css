@@ -1763,7 +1763,7 @@ html:has(.sf-header--sticky) {
 :where(.sf-nav--desk) .sf-nav__sublink:hover,
 :where(.sf-nav--desk) .sf-nav__sublink:focus-visible,
 :where(.sf-nav--desk) .sf-nav__sublink[aria-current="page"] {
-    background: var(--color-dark-line, color-mix(in srgb, var(--color-dark) 75%, white));
+    background: var(--color-dark-line, var(--color-dark)); /* as .sf-factory__chip: the line mix is too light under brand text */
     color: var(--color-primary-on-dark, var(--color-primary));
 }
 
@@ -3404,7 +3404,7 @@ html:not(.sf-js) :is(.sf-lang-h, .sf-lang-back, .sf-lang-search, .sf-lang-none) 
 .sf-factory__icon {
     display: inline-flex;
     padding: 0.75rem;
-    background: var(--color-dark-line, color-mix(in srgb, var(--color-dark) 75%, white));
+    background: var(--color-dark-line, var(--color-dark)); /* as .sf-factory__chip: the line mix is too light under the brand colour */
     border-radius: var(--rb, 0.375rem);
     color: var(--color-primary-on-dark);
 }

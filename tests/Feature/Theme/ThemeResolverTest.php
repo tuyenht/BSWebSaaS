@@ -182,6 +182,42 @@ it('draws brand text and icons on dark grounds in the color derived for them, no
     'project card title on a dark band' => ['sf-cards', '.sf-band--dark .sf-card--project .sf-card__title'],
 ]);
 
+it('puts brand text and icons only on dark grounds they read 4.5:1 on, a line colour of the site included', function (string $selector, string $primary, ?string $line): void {
+    // Without a line colour of the site the ground is the dark fill itself: the 75% line mix is lighter than what the role is fitted on.
+    expect(stylesheetRule('storefront', $selector))->toContain('background: var(--color-dark-line, var(--color-dark));')
+        ->toContain('color: var(--color-primary-on-dark');
+
+    app(Tenancy::class)->enter(1, function () use ($primary, $line): void {
+        SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => array_filter(['primary' => $primary, 'color-dark-line' => $line])]);
+        $v = app(ThemeResolver::class)->cssVariables();
+
+        expect(ReadableColor::ratio($v['color-primary-on-dark'], $line ?? $v['color-dark']))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
+    });
+})->with([
+    'factory icon' => ['.sf-factory__icon'],
+    'factory chip' => ['.sf-factory__chip'],
+    'sub-menu line, hovered or current' => [':where(.sf-nav--desk) .sf-nav__sublink[aria-current="page"]'],
+])->with(['#3b82f6', '#16a34a', '#ec4899', '#2050a0'])->with(['no line colour' => [null], 'a line colour of the site' => ['#334155']]);
+
+it('leaves a line colour out when no brand shade reads on it and on the dark fills alike', function (?string $line): void {
+    app(Tenancy::class)->enter(1, function () use ($line): void {
+        SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => array_filter(['primary' => '#3b82f6', 'color-dark-line' => $line])]);
+
+        expect(app(ThemeResolver::class)->cssVariables()['color-primary-on-dark'])->toBe('#5895f7');
+    });
+})->with(['none set' => [null], 'a middle grey' => ['#94a3b8'], 'not a hex colour' => ['var(--x)']]);
+
+it('gives the outline button of a plan its own dark text with the pale hover fill, on a dark band too', function (string $primary): void {
+    $rule = stylesheetRule('sf-blocks', '.sf-plan__cta.sf-plan__cta--outline:hover');
+    preg_match('~background: color-mix\(in srgb, var\(--color-primary\) (\d+)%, transparent\);~', $rule, $tint);
+    expect($tint)->not->toBe([])
+        ->and($rule)->toContain(' color: var(--color-text-strong);');
+
+    $v = buttonVariables($primary);
+    $ground = (string) ReadableColor::mix($v['color-primary'], $v['color-surface'], (int) $tint[1] / 100);
+    expect(ReadableColor::ratio($v['color-text-strong'], $ground))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
+})->with(['#3b82f6', '#16a34a', '#ea580c', '#ec4899', '#2050a0']);
+
 it('draws the mark of a page band in the text colour of its disc', function (): void {
     expect(stylesheetRule('storefront', '.page-band__mark .icon'))->toContain('color: inherit;')
         ->and(stylesheetRule('storefront', '.page-band__mark'))->toContain('color: var(--color-on-primary);');
@@ -197,23 +233,24 @@ it('never washes a brand fill out with white or black in the stylesheet: a hover
         ->and(stylesheetRule('sf-post', '.slot-consult__button:hover'))->toContain('background: var(--color-primary-hover, var(--color-primary));');
 });
 
-it('keeps small brand words on a brand tint at 4.5:1, whatever the brand and the body colour', function (string $sheet, string $selector, float $tint, string $primary): void {
+it('keeps small brand words on a brand tint at 4.5:1, whatever the brand and the body colour', function (string $sheet, string $selector, string $grounded, string $primary): void {
     preg_match('~color-mix\(in srgb, var\(--color-primary-text\) (\d+)%, var\(--color-text-strong\)\)~', stylesheetRule($sheet, $selector), $mix);
-    expect($mix)->not->toBe([]);
+    preg_match('~background: color-mix\(in srgb, var\(--color-primary\) (\d+)%, var\(--color-surface\)\);~', stylesheetRule($sheet, $grounded), $tint);
+    expect($mix)->not->toBe([])->and($tint)->not->toBe([]);
 
     app(Tenancy::class)->enter(1, function () use ($primary, $tint, $mix): void {
         SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['primary' => $primary, 'body' => '#64748b']]);
         $v = app(ThemeResolver::class)->cssVariables();
 
         $text = ReadableColor::mix($v['color-primary-text'], $v['color-text-strong'], (int) $mix[1] / 100);
-        $ground = ReadableColor::mix($v['color-primary'], $v['color-surface'], $tint);
+        $ground = ReadableColor::mix($v['color-primary'], $v['color-surface'], (int) $tint[1] / 100);
 
         expect(ReadableColor::ratio((string) $text, (string) $ground))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
     });
 })->with([
-    "a quote's initial" => ['sf-blocks', '.sf-quote__avatar--initial', 0.10],
-    'a dragged-over file field' => ['sf-form', '.lead-form__pick--over :is(.lead-form__drop strong, .lead-form__swap)', 0.08],
-    "a card's accented fact" => ['sf-cards', '.sf-card__fact--accent', 0.12],
+    "a quote's initial" => ['sf-blocks', '.sf-quote__avatar--initial', '.sf-member__photo--initial'],
+    'a dragged-over file field' => ['sf-form', '.lead-form__pick--over :is(.lead-form__drop strong, .lead-form__swap)', '.lead-form__pick--over :is(.lead-form__drop, .lead-form__chosen)'],
+    "a card's accented fact" => ['sf-cards', '.sf-card__fact--accent', '.sf-card__fact--accent'],
 ])->with(['#3b82f6', '#387a68', '#df001d']);
 
 it('leaves a light brand unchanged on the ink surface', function (): void {

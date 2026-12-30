@@ -124,8 +124,10 @@
         background: var(--color-primary-hover);
     }
 
+    /* With its text: on a dark band the button is filled, and that fill's white would not show on the tint. */
     .sf-plan__cta.sf-plan__cta--outline:hover {
         background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+        color: var(--color-text-strong);
     }
 }
 

@@ -186,7 +186,13 @@ final readonly class ThemeResolver
         // footer links + hover, factory card area and map hover, sub-menu, secondary hero
         // CTA. Lightened (hue kept) until >=4.5 on each — a light brand (amber) is unchanged, a dark brand
         // is lifted. Companion to --primary-text (light bg).
-        $primaryOnDark = ReadableColor::onAll($variables['primary'], $this->darkSurfaces($variables));
+        // A site's own line colour (`color-dark-line`) is the ground of the open sub-menu line and the factory
+        // icon and chip: it counts too, unless no shade of the brand reads on it and on the dark fills alike.
+        $dark = $this->darkSurfaces($variables);
+        $line = $variables['color-dark-line'] ?? null;
+        $onLine = $line === null ? null : ReadableColor::onAll($variables['primary'], [...$dark, $line]);
+        $readsOnLine = $onLine !== null && ReadableColor::ratio($onLine, $line) >= ReadableColor::AA_NORMAL_TEXT;
+        $primaryOnDark = $readsOnLine ? $onLine : ReadableColor::onAll($variables['primary'], $dark);
         $variables['primary-on-ink'] = $primaryOnDark ?? 'var(--surface)';
         // `motion` is a switch, not a value the stylesheet can use (motionOff()).
         unset($variables['motion']);
