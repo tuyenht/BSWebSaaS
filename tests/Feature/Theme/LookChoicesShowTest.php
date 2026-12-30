@@ -181,7 +181,8 @@ function lookShowWinner(array $rules, DOMElement $element, string $body): ?array
         }
         $last = (string) preg_replace('~^.*[\s>+\~](?![^(]*\))~', '', $rule['selector']);
         if (lookShowMatches($last, $own($element)) && lookShowMatches($rule['selector'], $around)
-            && (preg_match('~^([a-z][a-z0-9]*)~', $last, $tag) !== 1 || $tag[1] === $element->tagName)
+            && (preg_match('~^(?::(?:is|where)\()?([a-z][a-z0-9]*(?:\s*,\s*[a-z][a-z0-9]*)*)(?=$|[).:\[])~', $last, $tags) !== 1
+                || in_array($element->tagName, preg_split('~\s*,\s*~', $tags[1]) ?: [], true))
             && lookShowWeight($rule['selector']) >= ($winner['weight'] ?? 0)) {
             $winner = $rule + ['weight' => lookShowWeight($rule['selector'])];
         }
@@ -554,6 +555,43 @@ it('widens a player and a list of questions once something in them leaves their 
     'the wide player' => ['video', ['player_width' => 'wide']],
     'a player under a heading at the left' => ['video', ['heading_align' => 'left']],
     'a player over a line' => ['video', ['caption' => 'Nguồn: kênh của công ty']],
+]);
+
+it('keeps the widest column away from a player and questions that stay in their own', function (string $type, array $with): void {
+    app()->setLocale('vi');
+    $props = [...lookShowSample(app(ComponentRegistry::class)->get($type)->schema()), ...$with];
+
+    expect(LookRows::idle($type, 'width', 'full', $props))->toBeTrue()
+        ->and(lookShowFault($type, 'width=full', $props, ['width' => 'full'] + $props, null))->not->toBeNull();
+})->with([
+    'questions that fold, under a heading in the middle' => ['faq', ['style' => 'accordion', 'heading_align' => 'center']],
+    'the standard player with no line under it' => ['video', ['player_width' => 'standard', 'heading_align' => 'center', 'caption' => '']],
+]);
+
+it('knows a rule that names only tags from one that reaches every element', function (): void {
+    $page = new DOMDocument;
+    $page->loadHTML('<div class="box"><p>a</p><span>b</span></div>');
+    $rule = ['selector' => '.box :is(p, ul)', 'body' => 'max-width: 10rem'];
+    $find = static fn (string $tag): ?array => lookShowWinner([$rule], $page->getElementsByTagName($tag)->item(0), '~max-width~');
+
+    expect($find('p'))->not->toBeNull()->and($find('span'))->toBeNull();
+});
+
+it('knows whether soft corners are seen on a block now', function (string $type, array $props, bool $seen): void {
+    expect(LookRows::cornersShow($type, $props))->toBe($seen);
+})->with([
+    'words on the bare page' => ['richtext', [], false],
+    'the page\'s own colour' => ['richtext', ['bg' => 'scheme', 'scheme' => 'light'], false],
+    'a colour set' => ['richtext', ['bg' => 'scheme', 'scheme' => 'soft'], true],
+    'a photo' => ['richtext', ['bg' => 'image', 'bg_image' => 5], true],
+    'a photo band without its photo' => ['richtext', ['bg' => 'image', 'bg_image' => null], false],
+    'a shadow' => ['richtext', ['shadow' => 'soft'], true],
+    'a band with a ground of its own' => ['hero', [], true],
+    'a box of the side column' => ['consult', [], true],
+    'the plain call to action' => ['cta', [], true],
+    'the card call to action' => ['cta', ['variant' => 'card'], false],
+    'the call to action beside its numbers' => ['cta', ['side' => 'stats', 'side_items' => [['value' => '15', 'label' => 'năm']]], false],
+    'the same without a number yet' => ['cta', ['side' => 'stats', 'side_items' => []], true],
 ]);
 
 it('leaves out a choice that would do nothing, and keeps one the block already holds', function (string $type, string $prop, string $value, array $props, bool $idle): void {

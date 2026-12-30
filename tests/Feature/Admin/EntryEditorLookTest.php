@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\StyleProps;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
@@ -383,3 +384,24 @@ it('says what a colour set is like in words under its name in a shared block\'s 
         }
     });
 });
+
+it('says why soft corners do not show yet, until the block has a ground or a shadow', function (): void {
+    lookEditor([['type' => 'richtext', 'props' => ['heading' => 'Một']]], function (Testable $test): void {
+        $note = __('entries.look_corner_note');
+        $test->assertDontSee($note)
+            ->call('setLook', 0, 'corner', 'soft')->assertSee($note)
+            ->call('setLook', 0, 'shadow', 'soft')->assertDontSee($note)
+            ->call('setLook', 0, 'shadow', 'none')->assertSee($note)
+            ->call('setLook', 0, 'scheme', 'soft')->assertDontSee($note);
+    });
+});
+
+it('says that the website\'s motion is switched off beside the effect of a block', function (string $motion, bool $said): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'tokens'], ['value' => ['motion' => $motion]]));
+
+    lookEditor([['type' => 'richtext', 'props' => ['heading' => 'Một']], ['type' => 'richtext', 'props' => ['heading' => 'Hai', 'motion' => 'rise']]], function (Testable $test) use ($said): void {
+        // the first block keeps its own reason
+        $test->assertSee(__('entries.look_motion_first'));
+        $said ? $test->assertSee(__('entries.look_motion_site_off')) : $test->assertDontSee(__('entries.look_motion_site_off'));
+    });
+})->with(['switched off' => ['off', true], 'left on' => ['on', false]]);

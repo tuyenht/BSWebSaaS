@@ -198,6 +198,9 @@
             @foreach (['corner', 'shadow'] as $prop)
                 @php $on = ($props[$prop] ?? 'none') === 'soft'; @endphp
                 <x-bs-admin::switch row wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $on ? 'none' : 'soft' }}')" :checked="$on">{{ __('entries.look_'.$prop) }}</x-bs-admin::switch>
+                @if ($prop === 'corner' && $on && ! \App\Modules\Admin\Support\Builder\LookRows::cornersShow($block['type'], $props))
+                    <p class="block-look__hint">{{ __('entries.look_corner_note') }}</p>
+                @endif
             @endforeach
         </div>
     </fieldset>
@@ -222,6 +225,8 @@
             </div>
             @if ($look['first'])
                 <p class="block-look__hint">{{ __('entries.look_motion_first') }}</p>
+            @elseif (app(\App\Modules\Theme\Theming\ThemeResolver::class)->motionOff())
+                <p class="block-look__hint">{{ __('entries.look_motion_site_off') }}</p>
             @elseif ($motion === 'auto')
                 <p class="block-look__hint">{{ __('entries.look_motion_auto_hint', ['effect' => __('entries.look_summary_motion_'.$autoMotion)]) }}</p>
             @endif
