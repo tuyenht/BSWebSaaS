@@ -6,9 +6,11 @@ namespace App\Modules\Storefront\Support;
 
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
-use App\Modules\Storefront\Legal\LegalDocumentPages;
+use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 
 /**
@@ -29,7 +31,8 @@ final readonly class CategoryContent
         private ProductIndexLink $shop,
         private HiddenSections $hidden,
         private LegalDocumentSection $legal,
-        private LegalDocumentPages $documents,
+        private SectionResolver $sections,
+        private ContentSections $own,
     ) {}
 
     /** Asked for a page whose list came out empty, so the posts of a shop without products are not looked for again. */
@@ -72,15 +75,16 @@ final readonly class CategoryContent
         }
 
         $root = $this->shop->catalogRoot();
-        $documents = $this->documents->categories();
+        $sections = $this->sections->categoriesIn([LegalDocumentSection::KEY, DocumentLibrary::KEY]);
         [$branch, $branchBindings] = $this->listsBranch();
         $any[] = "({$words}.public_tree_count > 0 and (taxonomies.id = any(?::bigint[]) or {$branch}))";
-        array_push($bindings, self::ids([...$documents, ...($root === null ? [] : [$root])]), ...$branchBindings);
-        if ($documents !== []) {
+        array_push($bindings, self::ids([...array_keys($sections), ...($root === null ? [] : [$root])]), ...$branchBindings);
+        foreach (array_unique($sections) as $key) {
+            $held = array_keys($sections, $key, true);
             // the section's own page lists the documents of all its categories, one beside it too
             $any[] = "(taxonomies.id = ? and exists (select 1 from taxonomy_translations filed where filed.site_id = taxonomies.site_id
                 and filed.taxonomy_id = any(?::bigint[]) and filed.locale = {$words}.locale and filed.public_own_count > 0))";
-            array_push($bindings, $this->documents->root() ?? 0, self::ids($documents));
+            array_push($bindings, $this->own->taxonomyIdOf($key) ?? $held[0], self::ids($held));
         }
 
         if ($posts && $root !== null && ! $this->shop->hasPublishedProducts()) {

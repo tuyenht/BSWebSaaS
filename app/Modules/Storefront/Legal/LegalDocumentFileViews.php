@@ -54,6 +54,7 @@ final readonly class LegalDocumentFileViews
             }
             $main = [
                 ...$row,
+                'changed' => $file['changed'],
                 'size' => Media::sizeLabel($file['size']),
                 'type' => strtoupper(Media::MIME_EXT_LABELS[$file['mime']] ?? ''),
                 'url' => $url,

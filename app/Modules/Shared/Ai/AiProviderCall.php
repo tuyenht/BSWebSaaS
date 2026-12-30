@@ -6,7 +6,7 @@ namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Contracts\AiKeySource;
 use App\Modules\Shared\Support\Cast;
-use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Support\Str;
 use Laravel\Ai\AiManager;
 use Laravel\Ai\Contracts\Agent;
@@ -85,9 +85,10 @@ final readonly class AiProviderCall
             return $provider->prompt(new AgentPrompt($agent, $prompt, [], $provider, $model, $timeout, invocationId: (string) Str::uuid7()));
         } catch (Throwable $e) {
             // an answer that repeats the key is not passed on, neither its message nor the exception that holds it;
-            // an HTTP error quotes the start of the answer, where a key may be cut in two, so it never is
+            // an HTTP error quotes the start of the answer, where a key may be cut in two, and a lost connection
+            // holds the request with its key, so neither ever is
             for ($at = $e; $at !== null; $at = $at->getPrevious()) {
-                $failure = $at instanceof RequestException || str_contains($at->getMessage(), $key->secret->reveal())
+                $failure = $at instanceof HttpClientException || str_contains($at->getMessage(), $key->secret->reveal())
                     ? new RuntimeException('The AI provider failed ('.$e::class.', code '.$e->getCode().').', (int) $e->getCode())
                     : $failure;
             }

@@ -65,7 +65,7 @@ final readonly class LegalDocumentSection
             return ['true', []];   // no website: the caller reads no row
         }
         [$off, $offBindings] = $this->off();
-        [$held, $heldBindings] = $this->held();
+        [$held, $heldBindings] = self::held(self::KEY);
 
         return [
             "(not {$off} or not exists (select 1 from entry_taxonomies filed where filed.site_id = ? and filed.entry_id = {$entry} and filed.position = 0 and filed.taxonomy_id = any ({$held})))",
@@ -86,7 +86,7 @@ final readonly class LegalDocumentSection
             return ['true', []];
         }
         [$off, $offBindings] = $this->off();
-        [$held, $heldBindings] = $this->held();
+        [$held, $heldBindings] = self::held(self::KEY);
 
         return ["(not {$off} or {$category} <> all ({$held}))", [...$offBindings, ...$heldBindings]];
     }
@@ -105,7 +105,7 @@ final readonly class LegalDocumentSection
             return ['false', []];
         }
         [$off, $offBindings] = $this->off();
-        [$held, $heldBindings] = $this->held();
+        [$held, $heldBindings] = self::held(self::KEY);
 
         return [
             "({$off} and exists (select 1 from taxonomies below where below.site_id = ? and below.id = any ({$held}) and below.path <@ {$path}))",
@@ -139,7 +139,7 @@ final readonly class LegalDocumentSection
             return ['null::text as '.self::STATE, []];
         }
         [$off, $offBindings] = $this->off();
-        [$held, $heldBindings] = $this->held();
+        [$held, $heldBindings] = self::held(self::KEY);
 
         return [
             "(select case when {$off} then 'off' else 'on' end from entry_taxonomies filed where filed.site_id = ? and filed.entry_id = {$entry} and filed.position = 0 and filed.taxonomy_id = any ({$held}) limit 1) as ".self::STATE,
@@ -160,7 +160,7 @@ final readonly class LegalDocumentSection
             return ['null::text as '.self::STATE, []];
         }
         [$off, $offBindings] = $this->off();
-        [$held, $heldBindings] = $this->held();
+        [$held, $heldBindings] = self::held(self::KEY);
 
         return [
             "case when {$category} = any ({$held}) then case when {$off} then 'off' else 'on' end end as ".self::STATE,
@@ -188,12 +188,12 @@ final readonly class LegalDocumentSection
     }
 
     /**
-     * SQL: the ids of the section's categories, as an array: the ones it covers and those under them, less
+     * SQL: the ids of the categories of the current website's section with $key, as an array: the ones it covers and those under them, less
      * what another section takes below (SectionResolver::categoriesOf(), read once per statement).
      *
      * @return array{0: literal-string, 1: list<int|string>}
      */
-    private function held(): array
+    public static function held(string $key): array
     {
         return [
             'array(with recursive held (id) as (
@@ -204,7 +204,7 @@ final readonly class LegalDocumentSection
                 select c.id from held h join taxonomies c on c.site_id = ? and c.parent_id = h.id
                     where not exists (select 1 from content_section_categories o where o.site_id = c.site_id and o.taxonomy_id = c.id)
             ) select held.id from held)',
-            [app(CurrentSite::class)->id(), self::KEY, app(CurrentSite::class)->id()],
+            [app(CurrentSite::class)->id(), $key, app(CurrentSite::class)->id()],
         ];
     }
 }

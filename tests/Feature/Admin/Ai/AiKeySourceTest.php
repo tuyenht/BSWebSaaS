@@ -9,9 +9,12 @@ use App\Modules\Admin\Support\Ai\AiKeyVault;
 use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiKeyUnavailable;
+use App\Modules\Shared\Ai\AiProviderCall;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
+use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Shared\Contracts\AiKeySource;
+use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
@@ -291,6 +294,34 @@ it('uses a new key from the next call of the same process and keeps none after a
         ->and(count($held))->toBeGreaterThan(2)
         ->and(array_filter($held, fn (WeakReference $at): bool => $at->get() !== null))->toBe([])
         ->and(config('ai.providers.anthropic.key'))->toBe(AKS_SERVER);
+});
+
+it('passes on no request that holds the key when the provider cannot be reached', function (): void {
+    aksKey(aksProvider(), 'test-key-unreached-1234');
+    Http::swap(new Factory);
+    $sent = [];
+    Http::fake(function (Request $request) use (&$sent): mixed {
+        $sent[] = $request->header('x-api-key')[0] ?? '';
+
+        return Http::failedConnection()($request);
+    });
+
+    $thrown = null;
+    try {
+        AiProviderCall::send(new TextTranslationAgent('vi', 'en'), 'Liên hệ', 'translate', 'claude-haiku-4-5', 5);
+    } catch (Throwable $e) {
+        $thrown = $e;
+    }
+
+    $held = [];
+    for ($at = $thrown; $at !== null; $at = $at->getPrevious()) {
+        if ($at instanceof ConnectException) {
+            $held[] = $at->getRequest()->getHeaderLine('x-api-key');
+        }
+    }
+    expect($sent)->toContain('test-key-unreached-1234')
+        ->and($held)->toBe([])
+        ->and($thrown?->getMessage())->toContain('ProviderConnectionException')->not->toContain('test-key');
 });
 
 it('keeps the prompt cache on with a stored key', function (): void {
