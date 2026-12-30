@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai\Console;
 
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiProviderCall;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AnthropicPostWriter;
 use App\Modules\Shared\Ai\AnthropicTextEditor;
@@ -23,7 +24,7 @@ use Throwable;
  * `php artisan ai:eval translate [--model=…]* [--fixtures=dir]`: runs a job's fixed samples
  * (tests/Fixtures/ai-eval/<job>/*.json, e.g. An Vinh's pages vi → en/ja/zh) through each model and
  * prints, per model and language, the quality score (TranslationScore, 0–100), the cost from the
- * tokens used (config bs-ai.eval.prices, USD) and the time the call took. It is how a model earns the
+ * tokens used (AiGateway::modelCostMicroUsd, USD) and the time the call took. It is how a model earns the
  * place of a job's main model (docs/notes/ai-platform.md §2.4): quality first, then cost.
  *
  * Calls the provider for real (one call per model and language, through AiGateway::probe: no website,
@@ -280,15 +281,10 @@ final class AiEvalCommand extends Command
         return array_values(array_unique(array_filter(array_map(trim(...), $named), static fn (string $m): bool => $m !== '')));
     }
 
-    /** USD for the tokens of one call at the model's price (micro-USD per million tokens), 0 when unknown. */
+    /** USD for the tokens of one translate call, priced as the ledger prices it; for the printed table only. */
     private static function cost(string $model, int $input, int $output): float
     {
-        $price = config('bs-ai.eval.prices.'.$model);
-        if (! is_array($price)) {
-            return 0.0;
-        }
-
-        return ($input * Cast::int($price['input'] ?? 0) + $output * Cast::int($price['output'] ?? 0)) / 1_000_000 / 1_000_000;
+        return AiGateway::modelCostMicroUsd($model, $input, $output, provider: AiProviderCall::providerOf(AiTask::Translate->value)) / 1_000_000;
     }
 
     /**

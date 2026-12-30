@@ -11,9 +11,10 @@
  * key is ever shown again, logged or put in an issue.
  */
 
-// Each model's list price in micro-USD per million tokens: the cost the ledger records for every
-// provider call of a website's job (Shared\Ai\AiGateway::costMicroUsd) and the estimate `ai:eval`
-// prints. P1 reads them from the console's dated price table instead.
+// Each model's list price in micro-USD per million tokens. The cost of a call, in the ledger and in what
+// `ai:eval` prints (Shared\Ai\AiGateway::modelCostMicroUsd), comes from the platform console's dated price
+// table (`ai_model_prices`); these stand in for a model the table does not price, and for the prompt cache
+// prices it has not been given while its input price is the one here.
 //  - input / output: plain input and output tokens.
 //  - cache_write / cache_read: input tokens written to or read from Anthropic's prompt cache (the
 //    house writing guide's system block). Anthropic bills a write to the 5-minute cache at 1.25× the
@@ -259,10 +260,9 @@ return [
     'prices' => $prices,
 
     // `php artisan ai:eval <task>`: the models compared when no --model is named (comma-separated;
-    // the job's own model is always one), and the prices it prints a cost with ($prices above).
+    // the job's own model is always one).
     'eval' => [
         'models' => env('AI_EVAL_MODELS', ''),
-        'prices' => $prices,
     ],
 
 ];

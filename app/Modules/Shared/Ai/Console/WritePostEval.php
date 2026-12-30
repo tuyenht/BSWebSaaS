@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai\Console;
 
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiProviderCall;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\AnthropicPostWriter;
 use App\Modules\Shared\Ai\Writing\PostAudience;
@@ -72,7 +74,7 @@ final class WritePostEval
         } catch (PostWriterException $e) {
             $failed[] = ($steps === 1 ? 'outline ' : 'titles ').$e->failure->value.($e->problem === null ? '' : ' ('.$e->problem->field.' '.$e->problem->fault->value.')');
         }
-        $cost = AiGateway::modelCostMicroUsd($model, $meter->inputTokens(), $meter->outputTokens(), $meter->cacheReadTokens(), $meter->cacheWriteTokens());
+        $cost = AiGateway::modelCostMicroUsd($model, $meter->inputTokens(), $meter->outputTokens(), $meter->cacheReadTokens(), $meter->cacheWriteTokens(), AiProviderCall::providerOf(AiTask::WritePost->value));
 
         return [
             $model, $name, $words.' / '.$brief->words(), (string) $meter->calls(), (string) max(0, $meter->calls() - $steps),

@@ -120,6 +120,7 @@ use App\Modules\Admin\Support\AdminSignedInSession;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Ai\StoredAiKeys;
+use App\Modules\Admin\Support\Ai\StoredModelPrices;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
 use App\Modules\Admin\Support\Builder\EntryPicker;
 use App\Modules\Admin\Support\Builder\FormPicker;
@@ -163,6 +164,7 @@ use App\Modules\Shared\Contracts\AdminAddressRule;
 use App\Modules\Shared\Contracts\AiKeySource;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
+use App\Modules\Shared\Contracts\ModelPrices;
 use App\Modules\Shared\Contracts\OriginalPublicationDate;
 use App\Modules\Shared\Contracts\PriceFloor;
 use App\Modules\Shared\Contracts\SecretBox;
@@ -231,6 +233,8 @@ final class AdminServiceProvider extends ServiceProvider
         // The key of an AI call: the console's stored keys; scoped, it keeps the providers' state for one request
         $this->app->scoped(StoredAiKeys::class);
         $this->app->bind(AiKeySource::class, StoredAiKeys::class);
+        // What an AI call costs: the console's dated prices; scoped, it keeps the prices it read for one request or job
+        $this->app->scoped(ModelPrices::class, StoredModelPrices::class);
 
         // Per request (Octane-safe): where the website's admin may be opened from, read once.
         $this->app->scoped(AdminAddressLimit::class);

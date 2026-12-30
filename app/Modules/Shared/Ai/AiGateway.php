@@ -18,12 +18,14 @@ use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenOutline;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Contracts\AiUsageBook;
+use App\Modules\Shared\Contracts\ModelPrices;
 use App\Modules\Shared\Contracts\PostWriter;
 use App\Modules\Shared\Contracts\SeoSuggester;
 use App\Modules\Shared\Contracts\TextEditor;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Contracts\VoiceLearner;
 use App\Modules\Shared\Support\Cast;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
@@ -68,8 +70,8 @@ use Throwable;
  *  - The cost (settle()): every provider call of the part (the first, a retry, a repair) is added to
  *    the slot's AiUsageMeter by the translator; settle() records their tokens (all input tokens, and
  *    of them the ones written to and read from the prompt cache) and their cost at the model's list
- *    prices (`bs-ai.prices`, micro-USD per million tokens, each kind of token at its own price, rounded
- *    up), on every attempt it records — charged, failed or skipped. The customer's units never depend
+ *    prices in force when the part began (ModelPrices, else `bs-ai.prices`; micro-USD per million tokens,
+ *    each kind of token at its own price, rounded up), on every attempt it records — charged, failed or skipped. The customer's units never depend
  *    on how many calls it took nor on the tokens: they are the words.
  *  - An edit of a text (editText(), AiTask::Rewrite): what its caller does.
  *    1. Refuse a request whose fault() is not null. acquire() a slot, reserve() editWords($request) for it,
@@ -312,7 +314,7 @@ final readonly class AiGateway
         $cacheWrite = $slot->usage->cacheWriteTokens();
         $used = $this->book->settle(
             $hold, $slot->attempt(), $status, $units, $errorCode, $slot->latencyMs(),
-            $input, $output, self::costMicroUsd($slot->task, $input, $output, $cacheRead, $cacheWrite),
+            $input, $output, self::costMicroUsd($slot->task, $input, $output, $cacheRead, $cacheWrite, $slot->startedAt()),
             $cacheRead, $cacheWrite,
         );
         if ($used !== null) {
@@ -469,25 +471,27 @@ final readonly class AiGateway
     }
 
     /**
-     * The cost in micro-USD of the job's tokens at its model's list prices (config
-     * `bs-ai.prices.<model>`, micro-USD per million tokens), rounded up once so a cost is never
-     * understated; 0 when the model has no price (reported, so the gap is seen).
+     * The cost in micro-USD of the job's tokens at its model's list prices (listPrice(), micro-USD per
+     * million tokens) in force at $at, the moment of the call (null: now), rounded up once so a cost is
+     * never understated; 0 when the model has no price (reported, so the gap is seen).
      *
      * $input counts ALL input tokens, as laravel/ai's TextUsage::$inputTokens does; $cacheRead and
      * $cacheWrite are the part of them read from and written to the prompt cache. The plain part
      * ($input less both) is priced at `input`, a cache write at `cache_write`, a cache read at
-     * `cache_read`. A model without a cache price has its writes priced at 1.25× `input` (rounded up)
-     * and its reads at `input`. Cache counts that pass $input are priced in full, with no plain part:
+     * `cache_read`. Cache counts that pass $input are priced in full, with no plain part:
      * never less than they say. With no cache tokens the cost is exactly $input × `input` + $output ×
      * `output`, rounded up.
      */
-    public static function costMicroUsd(AiTask $task, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0): int
+    public static function costMicroUsd(AiTask $task, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0, ?CarbonInterface $at = null): int
     {
-        return self::modelCostMicroUsd(Cast::string(config("bs-ai.{$task->value}.model")), $input, $output, $cacheRead, $cacheWrite);
+        return self::modelCostMicroUsd(Cast::string(config("bs-ai.{$task->value}.model")), $input, $output, $cacheRead, $cacheWrite, AiProviderCall::providerOf($task->value), $at);
     }
 
-    /** costMicroUsd() for a model by name: `ai:eval` compares models no job is set to. */
-    public static function modelCostMicroUsd(string $model, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0): int
+    /**
+     * costMicroUsd() for a model by name, whatever job it is set to: `ai:eval` compares models no job uses.
+     * $provider: the one that was called; null, not known: the server configuration's price.
+     */
+    public static function modelCostMicroUsd(string $model, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0, ?string $provider = null, ?CarbonInterface $at = null): int
     {
         $input = max(0, $input);
         $output = max(0, $output);
@@ -496,22 +500,42 @@ final readonly class AiGateway
         if ($input === 0 && $output === 0 && $cacheRead === 0 && $cacheWrite === 0) {
             return 0;
         }
-        $price = config('bs-ai.prices.'.$model);
-        if (! is_array($price)) {
+        $price = self::listPrice($provider, $model, $at ?? now());
+        if ($price === null) {
             report(new RuntimeException("AI model {$model} has no list price (bs-ai.prices): its cost is recorded as 0."));
 
             return 0;
         }
-        $inputPrice = max(0, Cast::int($price['input'] ?? null));
-        $writePrice = isset($price['cache_write']) ? max(0, Cast::int($price['cache_write'])) : intdiv($inputPrice * 5 + 3, 4);
-        $readPrice = isset($price['cache_read']) ? max(0, Cast::int($price['cache_read'])) : $inputPrice;
         $plain = max(0, $input - $cacheRead - $cacheWrite);
-        $micro = $plain * $inputPrice
-            + $cacheWrite * $writePrice
-            + $cacheRead * $readPrice
-            + $output * max(0, Cast::int($price['output'] ?? null));
+        $micro = $plain * $price->input
+            + $cacheWrite * ($price->cacheWrite ?? intdiv($price->input * 5 + 3, 4))
+            + $cacheRead * ($price->cacheRead ?? $price->input)
+            + $output * $price->output;
 
         return intdiv($micro + 999_999, 1_000_000);
+    }
+
+    /**
+     * The model's price in force at $at: the bound ModelPrices', else the server configuration's
+     * (`bs-ai.prices.<model>`), else null. A prompt cache price the first does not know is the configuration's
+     * only while both name the same input price, so it belongs to the same list; otherwise it stays unknown, and
+     * a write is priced at 1.25× the input (rounded up) and a read at the input price: never less than it cost.
+     */
+    private static function listPrice(?string $provider, string $model, CarbonInterface $at): ?ModelPrice
+    {
+        $entry = config('bs-ai.prices.'.$model);
+        $configured = is_array($entry) ? new ModelPrice(
+            max(0, Cast::int($entry['input'] ?? null)),
+            max(0, Cast::int($entry['output'] ?? null)),
+            isset($entry['cache_write']) ? max(0, Cast::int($entry['cache_write'])) : null,
+            isset($entry['cache_read']) ? max(0, Cast::int($entry['cache_read'])) : null,
+        ) : null;
+        $listed = $provider !== null && app()->bound(ModelPrices::class) ? app(ModelPrices::class)->inForce($provider, $model, $at) : null;
+        if ($listed === null || $configured === null || $listed->input !== $configured->input) {
+            return $listed ?? $configured;
+        }
+
+        return new ModelPrice($listed->input, $listed->output, $listed->cacheWrite ?? $configured->cacheWrite, $listed->cacheRead ?? $configured->cacheRead);
     }
 
     /**
