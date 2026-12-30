@@ -188,6 +188,12 @@ final class MemberDirectory
         return preg_match('/[\p{L}\p{Nd}@._-]/u', $search) === 1;
     }
 
+    /** How many members other than $reader have no authenticator app on (User::hasAuthenticatorApp()). */
+    public function othersWithoutAuthenticator(User $reader): int
+    {
+        return $this->filtered('', [])->whereKeyNot($reader->getKey())->whereNull('two_factor_confirmed_at')->count();
+    }
+
     /**
      * @param  list<string>  $roles
      * @return Builder<User>

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Middleware;
 
+use App\Modules\Admin\Errors\MemberAuthenticatorNeeded;
 use App\Modules\Admin\Livewire\AcceptInvitation;
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Support\AccountRecoveryPages;
@@ -21,9 +22,10 @@ use Symfony\Component\HttpFoundation\Response;
  * While a website asks its members for the authenticator app (MemberAuthenticatorSwitch), a signed-in
  * person without the app reaches only their own account page in its admin, where the app is turned on,
  * and what that page itself uses (OPEN_ROUTES, and its Livewire updates: the Account component alone,
- * every component of the batch). Everything else is refused: a page opened in the browser goes to the
+ * every component of the batch), and the list behind the website switcher, so that they can leave for
+ * another website of theirs. Everything else is refused: a page opened in the browser goes to the
  * account page's «Bảo mật» tab, anything else (another screen's update, a form post, a JSON caller)
- * gets 403. It counts from a person's next sign-in, the
+ * gets 403, whose page says why (MemberAuthenticatorNeeded). It counts from a person's next sign-in, the
  * owner included: a session signed in before the website asked (its own sign-in time, kept by
  * TrackSignedInDevice) works on until it ends, so nothing being written in it is lost.
  *
@@ -40,13 +42,14 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final readonly class RequireWebsiteAuthenticator
 {
-    /** Routes of the signed-in admin still open without the app: the account page and what it uses. */
+    /** Routes of the signed-in admin still open without the app: the account page, what it uses, and the list of the person's own websites. */
     public const array OPEN_ROUTES = [
         'admin.account',
         'admin.session.ping',
         'admin.theme.save',
         'admin.theme.reset',
         'admin.hint.dismiss',
+        'admin.websites.mine',
     ];
 
     /**
@@ -79,7 +82,7 @@ final readonly class RequireWebsiteAuthenticator
             return self::toAccount();
         }
 
-        abort(403);
+        throw new MemberAuthenticatorNeeded;
     }
 
     /** Whether the person behind $request must turn the app on before working in this website. Reads only. */
@@ -98,7 +101,13 @@ final readonly class RequireWebsiteAuthenticator
     /** Where the app is turned on. */
     public static function toAccount(): RedirectResponse
     {
-        return redirect()->to(route('admin.account', ['tab' => 'security']).'#ac-h-tfa');
+        return redirect()->to(self::accountUrl());
+    }
+
+    /** The «Xác thực 2 lớp» card of the person's own account page. */
+    public static function accountUrl(): string
+    {
+        return route('admin.account', ['tab' => 'security']).'#ac-h-tfa';
     }
 
     private function open(Request $request): bool

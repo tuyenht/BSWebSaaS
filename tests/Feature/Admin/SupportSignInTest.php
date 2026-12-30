@@ -759,11 +759,12 @@ it('locks the support switch and the passkey switch on «Bảo mật & Nâng cao
         ->assertSeeHtml('data-adv-support-locked')
         ->assertDontSeeHtml('wire:click="toggleSupport"')
         ->assertSeeHtml('data-passkey-switch')->assertDontSeeHtml('wire:click="togglePasskey"')
+        ->assertSeeHtml('data-adv-app-locked')->assertDontSeeHtml('wire:click="toggleAuthenticator"')->assertDontSeeHtml('data-adv-app-own')
         ->getContent();
 
     // the action itself is refused too, whatever the page draws
     expect(preg_match('/wire:snapshot="([^"]*advanced-settings[^"]*)"/', $page, $m))->toBe(1);
-    foreach (['toggleSupport', 'togglePasskey', 'allowPasskey'] as $method) {
+    foreach (['toggleSupport', 'togglePasskey', 'allowPasskey', 'toggleAuthenticator', 'requireAuthenticator'] as $method) {
         $refused = $this->withHeader('User-Agent', SUPPORT_UA)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
             'snapshot' => html_entity_decode($m[1]), 'updates' => [],
             'calls' => [['method' => $method, 'params' => [], 'metadata' => []]],
