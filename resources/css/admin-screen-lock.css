@@ -1,0 +1,29 @@
+/* The lock box (partials/screen-lock.blade.php, admin-screen-lock.js). Its field and buttons are 44px at every
+   text size. While it covers the page, nothing behind it is seen, focused, read aloud, scrolled or printed: the
+   box is a child of <body>, and every other child is hidden, with its layout and scroll kept. */
+[data-lock-cover] {
+    --field-height: var(--spacing-hit);
+
+    /* it holds the focus itself while its field waits: no ring around the whole window */
+    &:focus {
+        outline: none !important;
+    }
+
+    & button {
+        min-height: var(--spacing-hit);
+    }
+}
+
+html[data-bs-covered] {
+    overflow: hidden;
+
+    & body > :not([data-lock-cover]) {
+        visibility: hidden !important;
+    }
+}
+
+@media print {
+    html[data-bs-covered] body > :not([data-lock-cover]) {
+        display: none !important;
+    }
+}

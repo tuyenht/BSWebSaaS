@@ -1,0 +1,492 @@
+// «Khóa màn hình» (board 01): the browser's half of a locked session. The server is the lock (ScreenLock,
+// RequireUnlockedScreen); this covers every open tab of the same admin and asks for the unlock.
+//
+//  - lock() covers this tab first, then tells the server; a request that fails is sent again (when the
+//    connection returns, and every RETRY_MS) while the cover stays. window.bsLockScreen is the menu's call.
+//  - The lock is kept in localStorage as { key, locked }: `key` names the session it is about. Other tabs, a page
+//    restored by Back and a page loaded before the server knew are covered by it. A tab opens again only for the
+//    key it was covered for, so a later sign-in on this device never uncovers the page of an earlier one; signing out
+//    leaves the lock kept for the same reason, and a page of another session replaces it.
+//  - Any answer 423 with the header X-Bs-Screen-Locked covers the tab.
+//  - The cover is a native modal dialog, over whatever else is open, and the rest of the page is hidden and out of
+//    reach (admin-screen-lock.css). Keys and focus events never get past the window while it is up, so no dialog's own
+//    trap, shortcut or «close on Esc» behind it acts. What is typed and open stays as it is.
+//
+// The state is the tab's, not the component's: wire:navigate changes the body, and the new page's box takes it over.
+
+import { hasAny as hasKept } from './admin-kept-keys.js';
+import { EXIT_WAIT_MS, expiredUrl, takeFocus } from './admin-session.js';
+
+export const MARK = 'bs-admin-lock';
+export const HEADER = 'X-Bs-Screen-Locked';
+export const RETRY_MS = 15_000;
+const COVERED = 'data-bs-covered';
+const SHOWN_MS = 50;
+
+let box = null; // the box of the page on show; none on a page without one
+let boxes = 0;
+let covered = false;
+let coveredFor = null; // the key it was covered for
+let back = null; // where the focus was
+let scrolled = [0, 0]; // and the page
+let unlocks = 0; // an answer to a request sent before the last unlock covers nothing
+let pending = false; // the server has not taken the lock yet
+let sending = null;
+let retry = null;
+
+// Alpine hands each call a `this` of its own, so two of them are compared by their element.
+function onShow(one) {
+    return box !== null && box.$root === one.$root;
+}
+
+function readMark() {
+    try {
+        const mark = JSON.parse(window.localStorage.getItem(MARK));
+
+        return typeof mark?.key === 'string' ? { key: mark.key, locked: mark.locked === true } : null;
+    } catch {
+        return null;
+    }
+}
+
+function writeMark(key, locked) {
+    try {
+        window.localStorage.setItem(MARK, JSON.stringify({ key, locked }));
+    } catch {
+        // storage blocked: the other tabs are covered by their next answer from the server
+    }
+}
+
+function cover(key) {
+    if (!box) {
+        return;
+    }
+    const first = !covered;
+    if (first) {
+        covered = true;
+        coveredFor = key;
+        back = document.activeElement;
+        scrolled = [window.scrollX, window.scrollY];
+    }
+    document.documentElement.setAttribute(COVERED, '');
+    box.raise(first);
+}
+
+function uncover() {
+    if (!covered) {
+        return;
+    }
+    unlocks += 1;
+    pending = false;
+    window.clearTimeout(retry);
+    if (box.alone) {
+        window.location.reload(); // the page asked for; the box stays until it is there
+
+        return;
+    }
+    covered = false;
+    document.documentElement.removeAttribute(COVERED);
+    box.lower();
+    window.scrollTo(...scrolled);
+    const to = back;
+    back = null;
+    if (to?.isConnected && to !== document.body) {
+        // the page stays where it is: a plain focus() scrolls, even to a button in the sticky topbar
+        const give = () => to.focus({ preventScroll: true });
+        give();
+        // a part of the page that fades its changes takes the focus only once it has begun to show again
+        window.setTimeout(() => !covered && document.activeElement === document.body && give(), SHOWN_MS);
+    }
+}
+
+// `restored`: the page comes from the back/forward cache, as it was left.
+function follow(restored = false) {
+    const mark = readMark();
+    if (!box || !mark) {
+        return;
+    }
+    if (mark.locked) {
+        cover(mark.key);
+    } else if (covered) {
+        if (mark.key === coveredFor) {
+            uncover();
+        }
+    } else if (restored && mark.key !== box.key) {
+        // another session since: only the server says what it may see
+        document.documentElement.setAttribute(COVERED, '');
+        window.location.reload();
+    }
+}
+
+function post(url, body = null) {
+    return window.fetch(url, {
+        method: 'POST',
+        headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content ?? '',
+        },
+        body: JSON.stringify(body ?? {}),
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(EXIT_WAIT_MS),
+    });
+}
+
+function send(url) {
+    pending = true;
+    window.clearTimeout(retry);
+    sending ??= post(url)
+        .then((answer) => answer.ok, () => false)
+        .then((ok) => {
+            sending = null;
+            if (ok) {
+                pending = false;
+            } else if (pending && covered) {
+                retry = window.setTimeout(() => pending && covered && send(url), RETRY_MS);
+            }
+        });
+}
+
+/** Covers every tab of this admin and locks the session on the server. */
+export function lock() {
+    if (box) {
+        cover(box.key);
+        writeMark(box.key, true);
+        send(box.urls.lock);
+    }
+}
+
+/** Covers the tab when `answer` (a Response, or an XMLHttpRequest) says that the session is locked. */
+export function refused(answer, sentAfter = unlocks) {
+    const header = answer?.status === 423 ? (answer.headers?.get?.(HEADER) ?? answer.getResponseHeader?.(HEADER)) : null;
+    if (header !== '1') {
+        return false;
+    }
+    if (box && sentAfter === unlocks) {
+        cover(box.key);
+        writeMark(coveredFor, true);
+    }
+
+    return true;
+}
+
+export function screenLock({ page, key, lock: lockUrl, unlock: unlockUrl, password, app, words }) {
+    return {
+        alone: page,
+        key,
+        urls: { lock: lockUrl, unlock: unlockUrl },
+        hasPassword: password,
+        hasApp: app,
+        chosenCode: false,
+        value: '',
+        show: false,
+        wipe: false,
+        // '' | missing | wrong | throttled | busy | offline
+        state: '',
+        seconds: 0,
+        _until: 0,
+        _timer: null,
+        _off: [],
+
+        get byCode() {
+            return this.hasApp && (this.chosenCode || !this.hasPassword);
+        },
+        get noWay() {
+            return !this.hasApp && !this.hasPassword;
+        },
+        get off() {
+            return this.state === 'throttled' || this.state === 'busy';
+        },
+        get message() {
+            if (this.state === 'missing' || this.state === 'wrong') {
+                return words[this.byCode ? (this.state === 'missing' ? 'codeMissing' : 'codeWrong') : this.state];
+            }
+            if (this.state === 'throttled') {
+                return words.throttled.replace(':seconds', this.seconds);
+            }
+
+            return this.state === 'offline' ? words.offline : '';
+        },
+
+        init() {
+            box = this;
+            boxes += 1;
+            this.listen();
+            if (page && boxes > 1) {
+                // shown by wire:navigate, perhaps from an answer fetched earlier: ask the server for the page itself
+                document.documentElement.setAttribute(COVERED, '');
+                window.location.reload();
+
+                return;
+            }
+            const mark = readMark();
+            if (page || covered) {
+                cover(key);
+            } else if (mark?.locked && mark.key === key) {
+                // the page came before the server knew of the lock
+                cover(key);
+                send(lockUrl);
+            }
+            if (page || (mark && mark.key !== key && !covered)) {
+                writeMark(key, page);
+            }
+        },
+
+        destroy() {
+            window.clearInterval(this._timer);
+            this._off.splice(0).forEach((off) => off());
+            if (onShow(this)) {
+                box = null;
+            }
+        },
+
+        listen() {
+            const dialog = this.$root;
+            const on = (type, run) => {
+                dialog.addEventListener(type, run);
+                this._off.push(() => dialog.removeEventListener(type, run));
+            };
+            // What is open behind closes on a press outside it, and a paste or a drop belongs to the box alone.
+            ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'input', 'change', 'paste', 'copy', 'cut', 'dragover', 'drop', 'contextmenu']
+                .forEach((type) => on(type, (event) => event.stopPropagation()));
+            // the browser's own ways to close a dialog (Esc, the phone's Back) never uncover the page
+            on('cancel', (event) => event.preventDefault());
+            on('close', () => covered && onShow(this) && this.raise(false));
+            // a dialog's trap behind marks everything beside it as hidden from screen readers
+            const seen = new window.MutationObserver(() => covered && dialog.hasAttribute('aria-hidden') && dialog.removeAttribute('aria-hidden'));
+            seen.observe(dialog, { attributes: true, attributeFilter: ['aria-hidden'] });
+            this._off.push(() => seen.disconnect());
+        },
+
+        raise(fresh) {
+            const dialog = this.$root;
+            if (fresh) {
+                Object.assign(this, { chosenCode: false, value: '', show: false, wipe: false, state: '' });
+            }
+            dialog.removeAttribute('aria-hidden');
+            if (!dialog.open) {
+                if (typeof dialog.showModal === 'function') {
+                    dialog.showModal();
+                } else {
+                    dialog.setAttribute('open', '');
+                }
+            }
+            this.focusFirst();
+        },
+
+        lower() {
+            window.clearInterval(this._timer);
+            Object.assign(this, { value: '', show: false, wipe: false, state: '' });
+            const dialog = this.$root;
+            if (typeof dialog.close === 'function') {
+                dialog.close();
+            } else {
+                dialog.removeAttribute('open');
+            }
+        },
+
+        // The field, else the main button; the box itself while both are off.
+        focusFirst() {
+            this.$nextTick(() => {
+                const first = ['[data-lock-first]', '[data-lock-go]'].map((name) => this.$root.querySelector(`${name}:not([disabled])`)).find(Boolean);
+                if (covered && onShow(this)) {
+                    takeFocus(first ?? this.$root);
+                }
+            });
+        },
+
+        // Tab goes round inside the box.
+        tab(event) {
+            event.preventDefault();
+            const stops = Array.from(this.$root.querySelectorAll('button:not([disabled]), input:not([disabled]):not([type=hidden])'))
+                .filter((el) => el.style.display !== 'none');
+            const at = stops.indexOf(document.activeElement);
+            const next = event.shiftKey ? (at <= 0 ? stops.length : at) - 1 : (at + 1) % stops.length;
+            stops[next]?.focus();
+        },
+
+        typed() {
+            if (!this.off) {
+                this.state = '';
+            }
+        },
+
+        other() {
+            Object.assign(this, { chosenCode: !this.chosenCode, value: '', show: false, state: '' });
+            this.focusFirst();
+        },
+
+        say(state) {
+            this.state = state;
+            this.focusFirst();
+        },
+
+        async unlock() {
+            if (this.off) {
+                return;
+            }
+            if (this.noWay) {
+                this.leave();
+
+                return;
+            }
+            const value = this.byCode ? this.value.replace(/\s+/g, '') : this.value;
+            if (this.byCode ? !/^\d{6}$/.test(value) : value === '') {
+                this.say('missing');
+
+                return;
+            }
+            if (navigator.onLine === false) {
+                this.say('offline');
+
+                return;
+            }
+            this.state = 'busy';
+            await sending; // a lock on its way must not arrive after the unlock
+            if (!covered) {
+                return;
+            }
+            pending = false;
+            window.clearTimeout(retry);
+            let answer = null;
+            let body = null;
+            try {
+                answer = await post(unlockUrl, { way: this.byCode ? 'code' : 'password', value });
+                body = await answer.json();
+            } catch {
+                // no answer, or one without a result: told apart by its status below
+            }
+            if (covered && onShow(this)) {
+                this.answered(answer?.status ?? 0, body);
+            }
+        },
+
+        answered(status, body) {
+            if (status === 200 && body?.result === 'confirmed') {
+                window.bsSessionTouch?.({ status });
+                writeMark(coveredFor, false);
+                uncover();
+            } else if (status === 401 || status === 419) {
+                window.location.assign(expiredUrl(document.querySelector('meta[name="bs-session-expired"]')?.content ?? ''));
+            } else if (status === 422 && body?.result === 'throttled') {
+                this.wait(body.seconds);
+            } else if (status === 422 && body?.result === 'no_password') {
+                this.hasPassword = false;
+                this.other();
+            } else if (status === 422 && body?.result === 'no_two_factor') {
+                this.hasApp = false;
+                this.other();
+            } else if (status === 422) {
+                this.say(body?.result === 'missing' ? 'missing' : 'wrong');
+            } else if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+                window.location.reload(); // no longer let in here: the server's own page says why
+            } else {
+                this.say('offline');
+            }
+        },
+
+        wait(seconds) {
+            this._until = Date.now() + Math.max(1, Number(seconds) || 1) * 1000;
+            const tick = () => {
+                this.seconds = Math.ceil((this._until - Date.now()) / 1000);
+                if (this.seconds <= 0) {
+                    window.clearInterval(this._timer);
+                    if (this.state === 'throttled') {
+                        this.say('');
+                    }
+                }
+            };
+            window.clearInterval(this._timer);
+            tick();
+            this._timer = window.setInterval(tick, 1000);
+            this.say('throttled');
+        },
+
+        // «Đăng xuất» and «Đăng nhập lại»: text kept on this device goes with the sign-out, so that is asked first.
+        leave() {
+            if (hasKept()) {
+                this.wipe = true;
+                this.focusFirst();
+            } else {
+                this.signOut();
+            }
+        },
+
+        stay() {
+            this.wipe = false;
+            this.focusFirst();
+        },
+
+        signOut() {
+            this.$refs.out.requestSubmit();
+        },
+    };
+}
+
+// Before anything else on the page hears them.
+['keydown', 'keypress', 'keyup', 'focusin', 'focusout'].forEach((type) => window.addEventListener(type, (event) => {
+    if (!covered || !box) {
+        return;
+    }
+    event.stopImmediatePropagation();
+    if (type === 'keydown' && event.key === 'Escape') {
+        event.preventDefault();
+    } else if (type === 'keydown' && event.key === 'Tab') {
+        box.tab(event);
+    } else if (type === 'focusin' && !box.$root.contains(event.target)) {
+        box.focusFirst();
+    }
+}, true));
+
+window.addEventListener('storage', (event) => {
+    if (event.key === MARK) {
+        follow();
+    }
+});
+window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+        follow(true);
+    }
+});
+window.addEventListener('online', () => {
+    if (covered && pending && box) {
+        send(box.urls.lock);
+    }
+});
+
+// wire:navigate puts another body and its <html> attributes in place: hidden again before it is painted.
+new window.MutationObserver(() => {
+    if (covered && !document.documentElement.hasAttribute(COVERED)) {
+        document.documentElement.setAttribute(COVERED, '');
+    }
+}).observe(document.documentElement, { attributes: true, attributeFilter: [COVERED], childList: true });
+document.addEventListener('livewire:navigated', () => {
+    if (covered && !box) {
+        window.location.reload(); // a page without the box
+    }
+});
+
+const fetched = window.fetch;
+window.fetch = async function (...request) {
+    const sentAfter = unlocks;
+    const answer = await fetched.apply(this, request);
+    refused(answer, sentAfter);
+
+    return answer;
+};
+window.bsScreenRefused = refused; // for requests that are not a fetch (bsSessionTouch)
+window.bsLockScreen = lock;
+
+document.addEventListener('alpine:init', () => window.Alpine.data('bsScreenLock', screenLock));
+document.addEventListener('livewire:init', () => {
+    window.Livewire.interceptRequest(({ onError }) => {
+        onError(({ response, preventDefault }) => {
+            // Livewire's own box would open over the cover
+            if (covered || (response.status === 423 && response.headers?.get(HEADER) === '1')) {
+                preventDefault();
+            }
+        });
+    });
+});

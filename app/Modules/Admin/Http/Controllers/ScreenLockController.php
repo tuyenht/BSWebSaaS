@@ -1,0 +1,71 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Http\Controllers;
+
+use App\Modules\Admin\Support\ScreenLock;
+use App\Modules\Identity\Actions\ConfirmIdentity;
+use App\Modules\Identity\Actions\IdentityCheck;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Validator;
+
+/**
+ * «Khóa màn hình» and «Mở khóa» of the member's own session (ScreenLock). Unlocking always checks the proof,
+ * also when no lock is there: the page may be covered while its lock request never arrived. Never in a
+ * support session: the member's password is not the staff member's to be asked for.
+ */
+final readonly class ScreenLockController
+{
+    public function __construct(private ScreenLock $lock, private SupportSession $support) {}
+
+    public function lock(Request $request): Response
+    {
+        $this->lock->lock($this->member($request), $request->session()->getId());
+
+        return response()->noContent();
+    }
+
+    /**
+     * {way: password|code, value} → {result: an IdentityCheck}, with `seconds` when throttled; «invalid» for a
+     * body of another shape, never counted as a try. What was typed is never sent back.
+     */
+    public function unlock(Request $request, ConfirmIdentity $confirm): JsonResponse
+    {
+        $user = $this->member($request);
+        // the body as sent: the framework trims the request's own input, and a password may end in a space
+        $sent = json_decode($request->getContent(), true);
+        $sent = is_array($sent) ? $sent : [];
+        $way = $sent['way'] ?? null;
+        $value = $sent['value'] ?? null;
+        if (Validator::make($sent, ['way' => ['required', 'string', 'in:password,code'], 'value' => ['present', 'string', 'max:1000']])->fails() || ! is_string($value)) {
+            return self::answer(['result' => 'invalid'], 422);
+        }
+
+        $check = $way === 'code' ? $confirm->code($user, $value) : $confirm->password($user, $value);
+        if ($check !== IdentityCheck::Confirmed) {
+            return self::answer(['result' => $check->value] + ($check === IdentityCheck::Throttled ? ['seconds' => $confirm->retryIn($user)] : []), 422);
+        }
+        $this->lock->unlock($user, $request->session()->getId());
+
+        return self::answer(['result' => $check->value], 200);
+    }
+
+    private function member(Request $request): User
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User && ! $this->support->active(), 403);
+
+        return $user;
+    }
+
+    /** @param array<string, string|int> $body */
+    private static function answer(array $body, int $status): JsonResponse
+    {
+        return response()->json($body, $status, ['Cache-Control' => 'no-store, private']);
+    }
+}

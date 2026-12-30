@@ -15,6 +15,7 @@ use App\Modules\Admin\Http\Controllers\MemberWebsitesController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
 use App\Modules\Admin\Http\Controllers\PricePageController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
+use App\Modules\Admin\Http\Controllers\ScreenLockController;
 use App\Modules\Admin\Http\Controllers\SessionController;
 use App\Modules\Admin\Http\Controllers\SupportBackController;
 use App\Modules\Admin\Http\Controllers\SupportSignInController;
@@ -26,6 +27,7 @@ use App\Modules\Admin\Http\Middleware\KeepFlashOnNavWarm;
 use App\Modules\Admin\Http\Middleware\OwnSpeculationRules;
 use App\Modules\Admin\Http\Middleware\RecordAdminVisit;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
+use App\Modules\Admin\Http\Middleware\RequireUnlockedScreen;
 use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
@@ -447,7 +449,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // decides the road (join · sign in · create the account). The token is 64 random chars.
         Route::get('/invitations/{token}', AcceptInvitation::class)
             ->where('token', '[A-Za-z0-9]{64}')
-            ->middleware(['site.active', 'throttle:30,1'])
+            ->middleware(['site.active', 'throttle:30,1', RequireUnlockedScreen::class])
             ->name('admin.invitations.accept');
 
         // OAuth2 redirect endpoints (social login + email-sender connect). Guest-reachable
@@ -455,7 +457,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // OAuthController. A signed-in session passes the same checks as on the admin pages first
         // (password changed elsewhere, signed out from another device): both act on the account.
         Route::get('/oauth/{provider}/start', [OAuthController::class, 'start'])
-            ->middleware(['auth.session', TrackSignedInDevice::class])
+            ->middleware(['auth.session', TrackSignedInDevice::class, RequireUnlockedScreen::class])
             ->name('admin.oauth.start');
         // Social-login session completes here (origin host) via a single-use token from the
         // centralized callback — see the global oauth.callback route below.
@@ -465,7 +467,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // host, after the same checks of the signed-in session as its start: the controller stores the
         // provider's answer only for the member and the browser that began.
         Route::get('/oauth/return', [OAuthController::class, 'finishOnSite'])
-            ->middleware(['auth.session', TrackSignedInDevice::class, 'throttle:30,1,oauth-return'])
+            ->middleware(['auth.session', TrackSignedInDevice::class, RequireUnlockedScreen::class, 'throttle:30,1,oauth-return'])
             ->name('admin.oauth.return');
 
         // Support sign-in: the console's single-use link lands here (a GET — CSP form-action 'self'
@@ -514,9 +516,10 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    idle is let through site.active:paused to ResumePausedSite, which opens it for its owner or an admin
 //    and refuses everyone else; RecordAdminVisit notes a member's visit (at most once a day).
 //    While the website asks its members for the authenticator app, one without it reaches only the account
-//    page, what it uses and the list of their own websites (RequireWebsiteAuthenticator, also on /livewire/update). ─────
+//    page, what it uses and the list of their own websites (RequireWebsiteAuthenticator, also on /livewire/update).
+//    A session whose screen is locked gets only the lock box (RequireUnlockedScreen, there too). ─────
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, RecordAdminVisit::class, SetLocale::class, TrackSignedInDevice::class, RequireWebsiteAuthenticator::class])
+    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, RecordAdminVisit::class, SetLocale::class, TrackSignedInDevice::class, RequireUnlockedScreen::class, RequireWebsiteAuthenticator::class])
     ->group(function (): void {
         Route::get('/', Dashboard::class)->name('admin.dashboard');
         // "Thông báo": the reader's own notifications on this site (the bell's "Xem tất cả thông báo").
@@ -589,6 +592,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/hint-preference', [HintPreferenceController::class, 'store'])->name('admin.hint.dismiss');
         // "Tiếp tục làm việc" in the session-ending dialog: a signed-in request keeps the session.
         Route::post('/session/ping', [SessionController::class, 'ping'])->name('admin.session.ping');
+        // «Khóa màn hình» and «Mở khóa»: what a locked session may still ask for.
+        Route::post('/session/lock', [ScreenLockController::class, 'lock'])->name('admin.session.lock');
+        Route::post('/session/unlock', [ScreenLockController::class, 'unlock'])->name('admin.session.unlock');
         // The top-bar search's quick results (JSON): any member; each group asks its own right and module.
         Route::get('/search/quick', [QuickSearchController::class, 'quick'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('admin.search.quick');
         // «Kết quả tìm kiếm», the full results of the same search: any member; each group asks its own right and module.
@@ -903,7 +909,7 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/{any}', [SessionController::class, 'unknownOnPlatform'])->where('any', '.*')->fallback()->name('platform.unknown');
     });
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware(['web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active', 'auth.session', SetLocale::class])
+    ->middleware(['web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active', 'auth.session', SetLocale::class, RequireUnlockedScreen::class])
     ->group(function (): void {
         Route::get('/{any}', [SessionController::class, 'unknownOnSite'])->where('any', '.*')->fallback()->name('admin.unknown');
     });

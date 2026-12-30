@@ -61,7 +61,7 @@ const WARN_SECONDS = 120;
 const TRAP_STARTS_MS = 30;
 // A dialog may open while the page in the builder's preview frame has the focus, where a browser loses the first
 // call (bsTake, admin-builder-panel.js, there while the builder's script is).
-const takeFocus = (el) => (globalThis.bsTake ?? ((to) => to?.focus()))(el);
+export const takeFocus = (el) => (globalThis.bsTake ?? ((to) => to?.focus()))(el);
 // How long the live region holds the strip's sentence: long enough to be announced.
 const SAID_MS = 5000;
 
@@ -69,16 +69,17 @@ const SAID_MS = 5000;
 // sign-in alive, so it must not close another tab's ended dialog.
 let signedIn = false;
 
-// An answer the server gave under this session, except "not signed in" (401) and "the page's form
-// token expired with the session" (419).
+// An answer the server gave under this session, except "not signed in" (401), "the page's form token
+// expired with the session" (419) and "the screen is locked" (423): a locked screen keeps no session alive.
 function keptAlive(status) {
-    return status > 0 && status !== 401 && status !== 419;
+    return status > 0 && status !== 401 && status !== 419 && status !== 423;
 }
 
 // Another script's request reached the server (quick search, theme, uploads, a page loaded ahead):
 // it calls window.bsSessionTouch?.(answer) with the answer (or { status }). A redirected answer does
 // not count: an admin address answers with a redirect to the sign-in once the session is gone.
 window.bsSessionTouch = (answer) => {
+    window.bsScreenRefused?.(answer); // an upload's answer never passes fetch (admin-screen-lock.js)
     if (signedIn && !answer?.redirected && keptAlive(answer?.status)) {
         markActivity();
     }
@@ -149,7 +150,7 @@ function returnPath() {
     return window.location.pathname + window.location.search;
 }
 
-function expiredUrl(base, signIn = false) {
+export function expiredUrl(base, signIn = false) {
     return `${base}?to=${encodeURIComponent(returnPath())}${signIn ? '&signin=1' : ''}`;
 }
 

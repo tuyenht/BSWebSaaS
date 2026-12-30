@@ -138,6 +138,17 @@
         </button>
 
         <div class="my-1 border-t border-border"></div>
+        {{-- «Khóa màn hình» (partials/screen-lock): only on a website's admin, never while staff are signed in as the member.
+             The focus goes to the avatar first, so unlocking brings the keyboard back there,
+             and the page does not scroll for it. --}}
+        @if (! \App\Modules\Admin\Support\AdminPlane::isPlatform() && ! app(\App\Modules\Identity\Support\SupportSession::class)->active())
+            <button type="button" role="menuitem" data-lock-menu
+                    @click="userOpen = false; $refs.userButton.focus({ preventScroll: true }); window.bsLockScreen?.()"
+                    class="flex min-h-menu-row w-full items-center gap-2.5 px-4 py-2 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
+                <x-bs-admin::icon name="ri-lock-2" class="size-4 text-text-muted" />
+                {{ __('admin.lock.menu') }}
+            </button>
+        @endif
         {{-- Asks first (a slip of the finger would cost a sign-in); a dialog that cannot load signs out as before.
              The menu closes and focus moves to the avatar first, so «Hủy» brings the keyboard back there.
              The session dialog submits this form itself, without asking. --}}
