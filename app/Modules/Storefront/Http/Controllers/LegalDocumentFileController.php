@@ -71,12 +71,15 @@ final readonly class LegalDocumentFileController
         $default = $locales->default();
         $prefix = $request->route('locale');
         $locale = is_string($prefix) ? strtolower($prefix) : $default;
-        if ($prefix !== null && ($locale === $default || ! $locales->isPublic($locale))) {
+        $mode = $request->query(self::MODE);
+        if ($prefix !== null && $locale === $default) {
             return $this->missing($request);   // the default language has no prefix
+        }
+        if ($prefix !== null && ! $locales->isPublic($locale)) {
+            return $mode === self::FRAME ? $this->nothing() : $this->missing($request);
         }
 
         $wait = VisitorLimit::wait($request, 'document-file:'.app(CurrentSite::class)->id().'|', self::MAX_PER_MINUTE);
-        $mode = $request->query(self::MODE);
         if ($wait > 0 && $mode === self::FRAME) {
             return $this->nothing();
         }

@@ -142,6 +142,9 @@ it('opens a PDF of the library in the page\'s frame as what its bytes are, and s
     parse_str((string) parse_url((string) $answer->headers->get('Location'), PHP_URL_QUERY), $signed);
     expect($signed['response-content-type'])->toBe('application/pdf')->and($signed['response-content-disposition'])->toStartWith('inline;');
     dlpGet('/_file/'.$other.'/catalogue/bang-gia?as=frame')->assertNoContent();
+    // a page still open in a language the website no longer shows
+    dlpGet('/en/_file/'.$pdf.'/catalogue/catalogue-2027?as=frame')->assertNoContent();
+    dlpGet('/en/_file/'.$pdf.'/catalogue/catalogue-2027?as=download')->assertNotFound();
 });
 
 it('answers like any address with no page once a document of the library cannot be read', function (Closure $change): void {
@@ -259,11 +262,14 @@ it('looks for words in a bounded number of the newest posts at a time, and goes 
     [$second, $fourth] = app(Tenancy::class)->enter(dlpSite(), function (): array {
         dlpDocument('Bản vẽ mới', 'ban-ve-moi', day: '2026-10-09');
         dlpDocument('Bản vẽ chưa đăng', 'chua-dang', day: '2026-10-08')->update(['status' => 'draft']);
+        // one past its end time is not looked at, so the address of the next page never names it
+        dlpDocument('Bản vẽ hết hạn', 'ban-ve-het-han', day: '2026-10-08')->update(['expires_at' => now()->subDay()]);
         // a post outside the library takes its place among those looked at
         $second = StorefrontCards::post(StorefrontCards::news(), 'Tin mới', 'tin-moi', CarbonImmutable::parse('2026-10-07 08:00:00', 'UTC'));
         dlpDocument('Bảng giá', 'bang-gia', day: '2026-10-06');
         $fourth = dlpDocument('Chứng nhận', 'chung-nhan', day: '2026-10-05');
         dlpDocument('Bản vẽ cũ', 'ban-ve-cu', day: '2026-10-04');
+        dlpDocument('Bảng màu', 'bang-mau', day: '2026-10-03');   // the last two fill the bound exactly: no page after them
 
         return [$second->ulid, $fourth->ulid];
     });
@@ -274,7 +280,22 @@ it('looks for words in a bounded number of the newest posts at a time, and goes 
     dlpGet('/tai-lieu?q=ban+ve&sau='.$fourth)->assertOk()->assertSee('Bản vẽ cũ')->assertDontSee('Bản vẽ mới')->assertDontSee('rel="next"', false);
     dlpGet('/tai-lieu?q=ban+ve&sau='.strtoupper((string) Str::ulid()))->assertNotFound();
     // the plain list is always whole
-    dlpGet('/tai-lieu')->assertOk()->assertSeeInOrder(['Bản vẽ mới', 'Bảng giá', 'Chứng nhận', 'Bản vẽ cũ'])->assertDontSee('rel="next"', false);
+    dlpGet('/tai-lieu')->assertOk()->assertSeeInOrder(['Bản vẽ mới', 'Bảng giá', 'Chứng nhận', 'Bản vẽ cũ', 'Bảng màu'])->assertDontSee('rel="next"', false);
+});
+
+it('goes on among documents without a date, and never after a post taken back to draft', function (): void {
+    app()->when(LibraryReader::class)->needs('$examine')->give(1);
+    [, $second, $draft] = app(Tenancy::class)->enter(dlpSite(), function (): array {
+        $entries = [dlpDocument('Bản vẽ một', 'ban-ve-mot'), dlpDocument('Bản vẽ hai', 'ban-ve-hai'), dlpDocument('Bản vẽ ba', 'ban-ve-ba')];
+        Entry::query()->whereKey(array_column($entries, 'id'))->toBase()->update(['published_at' => null]);
+        Entry::query()->whereKey($entries[2]->id)->toBase()->update(['status' => 'draft']);
+
+        return array_column($entries, 'ulid');
+    });
+
+    dlpGet('/tai-lieu?q=ban+ve')->assertOk()->assertSee('Bản vẽ hai')->assertDontSee('Bản vẽ một')->assertSee('sau='.$second.'"', false);
+    dlpGet('/tai-lieu?q=ban+ve&sau='.$second)->assertOk()->assertSee('Bản vẽ một')->assertDontSee('Bản vẽ hai')->assertDontSee('rel="next"', false);
+    dlpGet('/tai-lieu?q=ban+ve&sau='.$draft)->assertNotFound();
 });
 
 it('shows documents of one same time once each across a page break', function (string $query): void {

@@ -8,7 +8,9 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentFiles;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SiteSearchWords;
@@ -61,8 +63,9 @@ final readonly class LibraryReader
     {
         $anchor = null;
         if ($text !== '' && $after !== null) {
-            $anchor = Entry::query()->where('ulid', $after)->first(['id', 'published_at']);
-            abort_if($anchor === null, 404);
+            $anchor = Entry::query()->where('ulid', $after)->first(['id', 'status', 'published_at']);
+            // a post taken back to draft has lost its date, and with it its place in the list
+            abort_if($anchor === null || ($anchor->published_at === null && $anchor->status !== 'published'), 404);
         }
         $words = SiteSearchWords::sequence($text);
         if ($within === [] || ($text !== '' && $words === [])) {
@@ -127,14 +130,17 @@ final readonly class LibraryReader
     }
 
     /**
-     * The published posts of the website a search looks at, of any section, in the order of the list: those after
-     * $anchor (undated ones last). The caller says how many.
+     * The published posts of the website a search looks at, of any section a visitor may read and not past their end
+     * time, in the order of the list: those after $anchor (undated ones last). The caller says how many.
      *
      * @return Builder<Entry>
      */
     private function examined(?Entry $anchor): Builder
     {
         $posts = Entry::query()->where('entries.type', 'post')->where('entries.status', 'published')
+            ->where(static fn (Builder $open) => $open->whereNull('entries.expires_at')->orWhere('entries.expires_at', '>', now()))
+            ->tap(static fn (Builder $shown) => app(HiddenSections::class)->exceptPosts($shown))
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC');
         if ($anchor === null) {
             return $posts;
