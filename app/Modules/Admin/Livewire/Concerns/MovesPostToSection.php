@@ -199,7 +199,7 @@ trait MovesPostToSection
 
             return;
         } catch (IncompleteLegalDocumentException $e) {
-            // the file is chosen in the library's own editor, so a live post cannot be given one before the move
+            // a post of an ordinary section has no place to choose a file, so a live one cannot be given it before the move
             // a live post into the «Văn bản» section without a document's facts says which ones
             $this->refuseMove($e->lacksFile() ? Cast::string(__('entries.move.err_no_file')) : Cast::string($e->validator->errors()->first()));
 
