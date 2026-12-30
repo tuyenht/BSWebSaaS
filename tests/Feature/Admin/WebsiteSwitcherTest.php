@@ -143,7 +143,7 @@ it('offers a further website only to who may order one', function (): void {
 });
 
 it('answers nobody but a member of the website', function (): void {
-    $this->getJson('http://a.test/admin/websites/mine')->assertUnauthorized();
+    $this->get('http://a.test/admin/websites/mine')->assertRedirect('http://a.test/admin/login');
 
     $this->actingAs(switcherMember(2))->getJson('http://a.test/admin/websites/mine')->assertForbidden();
 });
@@ -153,7 +153,7 @@ it('has no place on the platform console', function (): void {
     app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     switcherMember(2, 'editor', switcherMember(1, 'editor', $staff));
-    $console = 'http://'.config('tenancy.platform_host').'/platform';
+    $console = 'http://'.config('tenancy.platform_host');
 
     $this->actingAs($staff->fresh())->get($console.'/account')->assertOk()->assertDontSee('bsSiteSwitcher')->assertDontSee('bsSiteButton');
     $this->getJson($console.'/websites/mine')->assertNotFound();
@@ -172,7 +172,7 @@ it('is not there in a support session', function (): void {
     $this->getJson('http://a.test/admin/websites/mine')->assertForbidden();
 });
 
-it('costs a page one statement, and the list the same few whatever the number of websites', function (): void {
+it('adds no statement to a page, and the list the same few whatever the number of websites', function (): void {
     $one = switcherMember(1);
     $two = switcherMember(2, 'editor', switcherMember(1));
     $about = fn (): int => count(array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], '"sites" as "s"') && str_contains($query['query'], '"model_has_roles" as "m"')));
@@ -180,7 +180,10 @@ it('costs a page one statement, and the list the same few whatever the number of
         DB::flushQueryLog();
         DB::enableQueryLog();
         switcherPage($this, $user);
-        expect($about())->toBe(1);
+        // read with the passkey the account menu asks about, so the switcher adds no statement of its own
+        $passkeys = array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], '"passkeys"'));
+        expect($about())->toBe(1)->and($passkeys)->toHaveCount(1)
+            ->and(array_values($passkeys)[0]['query'])->toContain('"model_has_roles" as "m"');
     }
 
     $count = function () use ($two): int {

@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Sites;
 
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Query\Builder;
@@ -36,23 +37,30 @@ final class MemberWebsites
     private const int TONES = 6;
 
     /**
-     * What the switcher's button shows, in one statement; null when there is nothing to switch to: the current
-     * website is not one of the person's, or it is the only one.
+     * What every page of a website's admin asks about its reader, in one statement: whether they hold a passkey
+     * for $host (the account menu's reminder), and what the switcher's button shows. `switch` is null when there is
+     * nothing to switch to: the current website is not one of theirs, or it is the only one.
      *
-     * @return array{name: string, domain: string, tone: int}|null
+     * @return array{passkey: bool, switch: array{name: string, domain: string, tone: int}|null}
      */
-    public static function button(User $user, int $current, string $host): ?array
+    public static function frame(User $user, int $current, string $host): array
     {
-        $row = self::of($user)->where('s.id', $current)
+        $passkeys = PasskeyService::heldAt($user, $host)->toBase()->selectRaw('1');
+        $button = self::of($user)->where('s.id', $current)
             ->whereExists(self::of($user)->where('s.id', '<>', $current)
                 ->whereExists(self::address()->selectRaw('1'))->selectRaw('1'))
-            ->select(['s.name', 's.ulid'])->selectSub(self::address()->select('d.hostname')->limit(1), 'host')
-            ->first();
+            ->select(['s.name', 's.ulid'])->selectSub(self::address()->select('d.hostname')->limit(1), 'host');
+        $row = DB::query()->fromRaw('(select 1) as reader')->leftJoinLateral($button, 'site')
+            ->selectRaw('exists ('.$passkeys->toSql().') as passkey', $passkeys->getBindings())
+            ->addSelect(['site.name', 'site.ulid', 'site.host'])->first();
 
-        return $row === null ? null : [
-            'name' => Cast::string($row->name),
-            'domain' => is_string($row->host) ? $row->host : $host,
-            'tone' => self::tone(Cast::string($row->ulid)),
+        return [
+            'passkey' => (bool) $row?->passkey,
+            'switch' => $row?->ulid === null ? null : [
+                'name' => Cast::string($row->name),
+                'domain' => is_string($row->host) ? $row->host : $host,
+                'tone' => self::tone(Cast::string($row->ulid)),
+            ],
         ];
     }
 

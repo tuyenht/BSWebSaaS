@@ -525,10 +525,12 @@ final class AdminServiceProvider extends ServiceProvider
         // The dynamic menu (content_sections ∩ permissions) for every admin layout render.
         View::composer('admin::layouts.app', function (ViewContract $view): void {
             $view->with('navSections', app(AdminNav::class)->sections(Auth::user()));
-            // The website switcher's button: null, and nothing is drawn, for who has one website or acts in a support session.
+            // The website switcher's button: null, and nothing is drawn, for who has one website or acts in a support
+            // session. Read with the passkey the security reminder asks about, which the composer below takes from here.
             $user = Auth::user();
-            $view->with('siteSwitch', $user instanceof User && ! app(SupportSession::class)->active()
-                ? MemberWebsites::button($user, app(CurrentSite::class)->id(), request()->getHost()) : null);
+            $frame = $user instanceof User && ! app(SupportSession::class)->active()
+                ? MemberWebsites::frame($user, app(CurrentSite::class)->id(), request()->getHost()) : null;
+            $view->with('siteSwitch', $frame['switch'] ?? null)->with('hasPasskey', $frame['passkey'] ?? null);
         });
 
         // Operator console nav (platform plane) — data-driven by platform permissions.
@@ -565,8 +567,10 @@ final class AdminServiceProvider extends ServiceProvider
             // warmed by the nav build.
             $view->with('roleLabel', $user ? RoleLabel::topOf($user) : null);
 
-            // The account menu's security reminder (one indexed passkey lookup; the rest is on the user row).
-            $view->with('securityReminder', $user ? app(SecurityReminder::class)->forShell($user) : null);
+            // The account menu's security reminder (one indexed passkey lookup, already read for a website's
+            // admin; the rest is on the user row).
+            $hasPasskey = $view->getData()['hasPasskey'] ?? null;
+            $view->with('securityReminder', $user ? app(SecurityReminder::class)->forShell($user, is_bool($hasPasskey) ? $hasPasskey : null) : null);
         });
 
         // Livewire's AJAX update endpoint must run inside the tenant context so component
