@@ -6468,6 +6468,7 @@
     "menus.ui_already_tip": "已在此菜单中 — 再次添加会重复",
     "menus.ui_unpublished": "未发布",
     "menus.ui_no_match": "没有与您搜索的内容匹配的项。",
+    "menus.ui_none_yet": "还没有可添加的项。",
     "menus.ui_searching": "正在搜索…",
     "menus.ui_add_n": "添加已选的 :n 项",
     "menus.ui_pick_first": "选择要添加的项",

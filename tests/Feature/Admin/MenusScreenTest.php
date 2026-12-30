@@ -466,6 +466,13 @@ it('marks a menu no area shows with a warning sign, and keeps its words readable
     expect($page)->toContain('<span :class="m.on && ! m.use.length && \'text-text\'" x-text="m.use.length ?');
 });
 
+it('asks for the pages to add when the panel comes into view, and never blames a search nobody made', function (): void {
+    $page = html_entity_decode((string) $this->actingAs($this->editor->fresh())->get('http://a.test/admin/menus')->assertOk()->getContent(), ENT_QUOTES);
+
+    expect($page)->toContain('x-intersect.once="listed || find()"')
+        ->toMatch('/x-show="listed && !srcRows\(\)\.length && !searching"[^>]*x-text="search\.trim\(\) \? /');
+});
+
 it('refuses the product tab switch to someone who may not manage menus', function (): void {
     msShop();
     $member = User::factory()->create();

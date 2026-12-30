@@ -296,3 +296,35 @@ test('the date field of a badge shows the last day it is on, on the website\'s c
     assert.equal(badgeDay(null, zone), '');
     assert.equal(badgeDay('not a date', zone), '');
 });
+
+test('the add panel is called empty only after its list has answered, and a list that fails says so', async () => {
+    let made;
+    globalThis.window = { Alpine: { data: (name, make) => { made = make; } } };
+    try {
+        await import('../../resources/js/admin-menus.js?component');
+    } finally {
+        delete globalThis.window;
+    }
+    const asked = [];
+    let answer = async () => ({ ok: true, results: [{ key: 'entry:1', link: { type: 'entry', ref: '1' }, title: 'Giới thiệu', kind: 'page', published: true }] });
+    const said = [];
+    const screen = Object.assign(made({ texts: { netErr: 'net', kinds: {} } }), {
+        $wire: { search: (...args) => { asked.push(args); return answer(); } },
+        fail: (text) => said.push(text),
+    });
+    assert.equal(screen.listed, false);
+
+    await screen.find();
+    assert.deepEqual(asked, [['', 'page', null]]);
+    assert.equal(screen.listed, true);
+    assert.deepEqual(screen.srcRows().map((r) => r.title), ['Giới thiệu']);
+
+    answer = async () => { throw new Error('offline'); };
+    screen.setTab('category');
+    assert.equal(screen.listed, false);
+    await new Promise((done) => setTimeout(done, 0));
+    assert.deepEqual([screen.listed, screen.searching, said], [false, false, ['net']]);
+
+    screen.setTab('special');
+    assert.equal(screen.listed, true);
+});
