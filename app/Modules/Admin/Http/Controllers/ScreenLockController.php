@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Support\ScreenLock;
+use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\User;
@@ -17,7 +18,9 @@ use Illuminate\Support\Facades\Validator;
 /**
  * «Khóa màn hình» and «Mở khóa» of the member's own session (ScreenLock). Unlocking always checks the proof,
  * also when no lock is there: the page may be covered while its lock request never arrived. Never in a
- * support session: the member's password is not the staff member's to be asked for.
+ * support session: the member's password is not the staff member's to be asked for. Both requests name the member
+ * the box was drawn for (`member`): once someone else has signed in on this browser it is refused as an ended
+ * session (419), before any proof is looked at, so a covered page opens for its own member alone.
  */
 final readonly class ScreenLockController
 {
@@ -31,7 +34,7 @@ final readonly class ScreenLockController
     }
 
     /**
-     * {way: password|code, value} → {result: an IdentityCheck}, with `seconds` when throttled; «invalid» for a
+     * {member, way: password|code, value} → {result: an IdentityCheck}, with `seconds` when throttled; «invalid» for a
      * body of another shape, never counted as a try. What was typed is never sent back.
      */
     public function unlock(Request $request, ConfirmIdentity $confirm): JsonResponse
@@ -59,6 +62,8 @@ final readonly class ScreenLockController
     {
         $user = $request->user();
         abort_unless($user instanceof User && ! $this->support->active(), 403);
+        $drawnFor = $request->input('member');
+        abort_unless(is_string($drawnFor) && hash_equals(SignedInDevices::memberTag($user), $drawnFor), 419);
 
         return $user;
     }

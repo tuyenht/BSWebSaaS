@@ -70,12 +70,12 @@ function slockMember(bool $password = true, ?string $secret = null, int $site = 
 
 function slockLock(TestCase $test, User $user, string $host = 'a.test'): TestResponse
 {
-    return $test->actingAs($user)->postJson('http://'.$host.'/admin/session/lock');
+    return $test->actingAs($user)->postJson('http://'.$host.'/admin/session/lock', ['member' => SignedInDevices::memberTag($user)]);
 }
 
 function slockUnlock(TestCase $test, User $user, mixed $value, mixed $way = 'password', string $host = 'a.test'): TestResponse
 {
-    return $test->actingAs($user)->postJson('http://'.$host.'/admin/session/unlock', ['way' => $way, 'value' => $value]);
+    return $test->actingAs($user)->postJson('http://'.$host.'/admin/session/unlock', ['member' => SignedInDevices::memberTag($user), 'way' => $way, 'value' => $value]);
 }
 
 function slockLocked(User $user): bool
@@ -377,6 +377,26 @@ it('gives the box the ways the account has, and no other', function (bool $passw
         slockUnlock($this, $member, 'x')->assertStatus(422)->assertExactJson(['result' => 'no_password']);
     }
 })->with(['neither' => [false, false], 'the code alone' => [false, true], 'the password alone' => [true, false], 'both' => [true, true]]);
+
+it('takes a lock and an unlock only from a page drawn for the member who is signed in', function (): void {
+    $member = slockMember();
+    $other = slockMember();
+    $this->actingAs($member)->get('http://a.test/admin/account')->assertOk()
+        ->assertSee('\\u0022member\\u0022:\\u0022'.SignedInDevices::memberTag($member).'\\u0022', false);
+
+    foreach ([['member' => SignedInDevices::memberTag($other)], ['member' => [SignedInDevices::memberTag($member)]], ['member' => ''], []] as $page) {
+        $this->actingAs($member)->postJson('http://a.test/admin/session/lock', $page)->assertStatus(419);
+    }
+    expect(slockLocked($member))->toBeFalse();
+
+    slockLock($this, $member)->assertNoContent();
+    foreach (range(1, ConfirmIdentity::ATTEMPTS + 1) as $try) {   // none of them counts as a try
+        $this->actingAs($member)->postJson('http://a.test/admin/session/unlock', ['member' => SignedInDevices::memberTag($other), 'way' => 'password', 'value' => $try % 2 === 0 ? SLOCK_PASSWORD : 'sai'])->assertStatus(419);
+    }
+    $this->actingAs($member)->postJson('http://a.test/admin/session/unlock', ['way' => 'password', 'value' => SLOCK_PASSWORD])->assertStatus(419);
+    expect(slockLocked($member))->toBeTrue();
+    slockUnlock($this, $member, SLOCK_PASSWORD)->assertOk();
+});
 
 it('checks the proof also when no lock reached the server', function (): void {
     $member = slockMember();

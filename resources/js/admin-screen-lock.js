@@ -3,14 +3,17 @@
 // page without the admin's frame (a preview) has no box: it stays as it is, and is refused when it is loaded again.
 //
 //  - lock() covers this tab first, then tells the server; a request that fails is sent again (when the
-//    connection returns, and every RETRY_MS) while the cover stays. window.bsLockScreen is the menu's call.
+//    connection returns, every RETRY_MS, and after an unlock that did not succeed) while the cover stays, until the
+//    session it was about is over. window.bsLockScreen is the menu's call.
 //  - The lock is kept in localStorage as { key, locked, opened }: `key` names the session it is about, `opened`
 //    counts the unlocks of this browser. Other tabs, a page
 //    restored by Back and a page loaded before the server knew are covered by it. A tab opens again only for the
 //    key it was covered for, so a later sign-in on this device never uncovers the page of an earlier one; signing out
-//    leaves the lock kept for the same reason, and a page of another session replaces it.
+//    leaves the lock kept for the same reason, and a page of another session replaces it. Each request names the
+//    member the page was drawn for, and the server refuses it for anyone else signed in since.
 //  - An answer 423 with the header X-Bs-Screen-Locked covers the tab, unless a tab unlocked since the request was
-//    sent: it then tells of a lock that is over.
+//    sent: it then tells of a lock that is over. A page without the box (a sign-in page opened before the lock) is
+//    loaded again and gets it. A lock page that arrives after an unlock covers the tabs once more.
 //  - The cover is a native modal dialog, over whatever else is open, and the rest of the page is hidden and out of
 //    reach (admin-screen-lock.css). Keys and focus events never get past the window while it is up, so no dialog's own
 //    trap, shortcut or «close on Esc» behind it acts. What is typed and open stays as it is.
@@ -135,7 +138,7 @@ function post(url, body = null) {
             'Content-Type': 'application/json',
             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content ?? '',
         },
-        body: JSON.stringify(body ?? {}),
+        body: JSON.stringify({ member: box?.member, ...body }),
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'manual',
@@ -143,11 +146,16 @@ function post(url, body = null) {
     });
 }
 
+// The session the page belongs to is over, or another member's is there now.
+function ended(status) {
+    return status === 401 || status === 419;
+}
+
 function send(url) {
     pending = true;
     window.clearTimeout(retry);
     sending ??= post(url)
-        .then((answer) => answer.ok, () => false)
+        .then((answer) => answer.ok || ended(answer.status), () => false)
         .then((ok) => {
             sending = null;
             if (ok) {
@@ -182,10 +190,11 @@ export function refused(answer) {
     return true;
 }
 
-export function screenLock({ page, key, lock: lockUrl, unlock: unlockUrl, password, app, words }) {
+export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unlockUrl, password, app, words }) {
     return {
         alone: page,
         key,
+        member,
         urls: { lock: lockUrl, unlock: unlockUrl },
         hasPassword: password,
         hasApp: app,
@@ -365,6 +374,7 @@ export function screenLock({ page, key, lock: lockUrl, unlock: unlockUrl, passwo
 
                 return;
             }
+            const untold = pending; // the server has not taken the lock: it is sent again unless this opens the page
             pending = false;
             window.clearTimeout(retry);
             let answer = null;
@@ -375,8 +385,12 @@ export function screenLock({ page, key, lock: lockUrl, unlock: unlockUrl, passwo
             } catch {
                 // no answer, or one without a result: told apart by its status below
             }
-            if (covered && onShow(this)) {
-                this.answered(answer?.status ?? 0, body);
+            if (!covered || !onShow(this)) {
+                return;
+            }
+            this.answered(answer?.status ?? 0, body);
+            if (untold && body?.result !== 'confirmed' && !ended(answer?.status)) {
+                send(lockUrl);
             }
         },
 
@@ -385,7 +399,7 @@ export function screenLock({ page, key, lock: lockUrl, unlock: unlockUrl, passwo
                 window.bsSessionTouch?.({ status });
                 writeMark(coveredFor, false, 1);
                 uncover();
-            } else if (status === 401 || status === 419) {
+            } else if (ended(status)) {
                 window.location.assign(expiredUrl(document.querySelector('meta[name="bs-session-expired"]')?.content ?? ''));
             } else if (status === 422 && body?.result === 'throttled') {
                 this.wait(body.seconds);
@@ -398,7 +412,12 @@ export function screenLock({ page, key, lock: lockUrl, unlock: unlockUrl, passwo
             } else if (status === 422) {
                 this.say(body?.result === 'missing' ? 'missing' : 'wrong');
             } else if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
-                window.location.reload(); // no longer let in here: the server's own page says why
+                // no longer let in here: the server's own page says why. A sign-in page would only show the box again
+                if (page) {
+                    window.location.assign(home);
+                } else {
+                    window.location.reload();
+                }
             } else {
                 this.say('offline');
             }
@@ -508,9 +527,13 @@ document.addEventListener('alpine:init', () => window.Alpine.data('bsScreenLock'
 document.addEventListener('livewire:init', () => {
     window.Livewire.interceptRequest(({ onError }) => {
         onError(({ response, preventDefault }) => {
+            const locked = response.status === 423 && response.headers?.get(HEADER) === '1';
             // Livewire's own box would open over the cover
-            if (covered || (response.status === 423 && response.headers?.get(HEADER) === '1')) {
+            if (covered || locked) {
                 preventDefault();
+            }
+            if (locked && !box) {
+                window.location.reload();
             }
         });
     });

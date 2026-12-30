@@ -4,7 +4,8 @@
     every other child (admin-screen-lock.css); a native dialog, so it lies over whatever is open.
     Driven by Alpine.data('bsScreenLock') in resources/js/admin-screen-lock.js. The server alone unlocks
     (ScreenLockController): the box only asks. `key` names the session (SignedInDevices::keyOf), so a lock kept
-    in this browser for an earlier sign-in never covers a new one.
+    in this browser for an earlier sign-in never covers a new one; `member` names whose page it is, and only
+    that member's own proof opens it.
 --}}
 @php
     $page ??= false;
@@ -13,6 +14,8 @@
     $lockData = \Illuminate\Support\Js::from([
         'page' => $page,
         'key' => \App\Modules\Admin\Support\SignedInDevices::keyOf(session()->getId()),
+        'member' => $member === null ? '' : \App\Modules\Admin\Support\SignedInDevices::memberTag($member),
+        'home' => route('admin.dashboard'),
         'lock' => route('admin.session.lock'),
         'unlock' => route('admin.session.unlock'),
         'password' => \App\Modules\Shared\Support\Cast::string($member?->getAuthPassword()) !== '',

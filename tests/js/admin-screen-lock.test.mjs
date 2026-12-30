@@ -62,7 +62,7 @@ let box = null;
 function open(config = {}) {
     // Alpine gives every call a `this` of its own over the same data
     const data = screenLock({
-        page: false, key: 'k1', lock: '/lock', unlock: '/unlock', password: true, app: true,
+        page: false, key: 'k1', member: 'm1', home: '/admin', lock: '/lock', unlock: '/unlock', password: true, app: true,
         words: { missing: 'pw?', wrong: 'pw!', codeMissing: 'code?', codeWrong: 'code!', throttled: 'wait :seconds s', offline: 'offline' }, ...config,
     });
     Object.assign(data, { $root: dialog, $nextTick: (fn) => fn(), $refs: { out: $('form') } });
@@ -110,12 +110,12 @@ test('covers first, then tells the server, and gives the focus and the text back
     assert.equal(document.activeElement, $('pw'));
     assert.deepEqual(mark(), { key: 'k1', locked: true, opened: 0 });
     await settle();
-    assert.deepEqual(sent, [{ url: '/lock', body: {}, covered: true }]);
+    assert.deepEqual(sent, [{ url: '/lock', body: { member: 'm1' }, covered: true }]);
 
     answer = () => json({ result: 'confirmed' }, 200);
     box.value = 'right ';
     await box.unlock();
-    assert.deepEqual(sent.at(-1).body, { way: 'password', value: 'right ' });
+    assert.deepEqual(sent.at(-1).body, { member: 'm1', way: 'password', value: 'right ' });
     assert.equal(covered(), false);
     assert.equal(dialog.open, false);
     assert.equal(document.activeElement, $('text'));
@@ -139,6 +139,51 @@ test('keeps the cover when the lock request is lost, and sends it again when the
     window.dispatchEvent(new window.Event('online'));
     await settle();
     assert.equal(sent.length, 2);
+});
+
+test('a lock the server did not take is sent again after an unlock that did not open the page, and not after one that did', async () => {
+    open();
+    answer = () => new Response('', { status: 500 });
+    lock();
+    await settle();
+    answer = (url) => (url === '/lock' ? new Response(null, { status: 204 }) : json({ result: 'wrong' }));
+    box.value = 'x';
+    await box.unlock();
+    await settle();
+    assert.deepEqual(sent.map((one) => one.url), ['/lock', '/unlock', '/lock']);
+    assert.equal(box.state, 'wrong');
+    await box.unlock();
+    await settle();
+    assert.equal(sent.length, 4, 'the server has it now');
+
+    box.state = '';
+    answer = () => json({ result: 'confirmed' }, 200);
+    await box.unlock();
+    answer = () => new Response('', { status: 500 });
+    lock();
+    await settle();
+    answer = () => json({ result: 'confirmed' }, 200);
+    box.value = 'right';
+    await box.unlock();
+    await settle();
+    assert.deepEqual(sent.slice(-2).map((one) => one.url), ['/lock', '/unlock']);
+    assert.equal(covered(), false);
+});
+
+test('a lock refused because the session is over is not sent again', async () => {
+    for (const status of [401, 419]) {
+        open();
+        sent.length = 0;
+        answer = () => new Response('', { status });
+        lock();
+        await settle();
+        window.dispatchEvent(new window.Event('online'));
+        await settle();
+        assert.equal(sent.length, 1, String(status));
+        assert.equal(covered(), true);
+        fromOtherTab({ key: 'k1', locked: false });
+        box.destroy();
+    }
 });
 
 test('the lock on its way is answered before the unlock is sent', async () => {
@@ -204,6 +249,25 @@ test('Livewire opens no box of its own for a locked answer', () => {
     assert.equal(held(423, '1'), true);
     assert.equal(held(423, null), false);
     assert.equal(held(500, null), false);
+    assert.deepEqual(moves, []);
+
+    // a sign-in page opened before the lock has no box: the server gives it one
+    box.destroy();
+    assert.equal(held(500, null), false);
+    assert.equal(held(423, null), false);
+    assert.deepEqual(moves, []);
+    assert.equal(held(423, '1'), true);
+    assert.deepEqual(moves, ['reload']);
+});
+
+test('on the lock page a refusal goes to the admin’s own page, which says why', async () => {
+    window.scrollTo(0, 0);
+    open(); // the first box of a visit is the one a reload would draw
+    lock();
+    await settle();
+    const alone = screenLock({ page: true, key: 'k1', member: 'm1', home: '/admin', lock: '/lock', unlock: '/unlock', password: true, app: true, words: {} });
+    alone.answered(403, null);
+    assert.deepEqual(moves, ['/admin']);
 });
 
 test('a page restored by Back is covered while locked, and stays so after a sign-out and another sign-in', () => {
@@ -291,7 +355,7 @@ test('says what is wrong: empty, wrong, too often, offline, and what the server 
     answer = () => json({ result: 'wrong' });
     box.value = '123 456';
     await box.unlock();
-    assert.deepEqual(sent.at(-1).body, { way: 'code', value: '123456' });
+    assert.deepEqual(sent.at(-1).body, { member: 'm1', way: 'code', value: '123456' });
     assert.equal(box.message, 'code!');
     online = false;
     await box.unlock();
