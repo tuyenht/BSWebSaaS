@@ -7,6 +7,7 @@ namespace App\Modules\Shared\Ai;
 use App\Modules\Shared\Contracts\AiKeySource;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Http\Client\HttpClientException;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Laravel\Ai\AiManager;
 use Laravel\Ai\Contracts\Agent;
@@ -91,6 +92,10 @@ final readonly class AiProviderCall
                 $failure = $at instanceof HttpClientException || str_contains($at->getMessage(), $key->secret->reveal())
                     ? new RuntimeException('The AI provider failed ('.$e::class.', code '.$e->getCode().').', (int) $e->getCode())
                     : $failure;
+            }
+            if ($failure !== null) {
+                // the jobs log the class of what they catch, which is no longer the one that says what went wrong
+                Log::warning('AI provider call failed', ['provider' => $name, 'error' => $e::class, 'code' => $e->getCode()]);
             }
             $failure ??= $e;
         }
