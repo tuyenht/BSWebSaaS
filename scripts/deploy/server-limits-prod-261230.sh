@@ -78,13 +78,13 @@ rollback_lines() { # the commit is the one step 0 wrote down: what was typed for
     old=$(cat "$STATE/old" 2>/dev/null || true) target=$(cat "$STATE/target" 2>/dev/null || true)
     rollback_script
     if [ -z "$old" ] || [ -z "$target" ]; then printf 'Không đọc được commit cũ trong %s nên không có dòng lùi tay: nhắn AI ngay.\n' "$STATE"; return 0; fi
-    at="cd $PROD && git rev-parse HEAD | grep -qxE '$old|$target'"   # target too: Valkey must come back even when git cannot write
-    printf 'Lùi tay chỉ khi script không chạy được, gõ lần lượt (prod đã lên bản mới hơn thì các dòng này không đổi gì đang chạy):\n'
+    at="cd $PROD && git rev-parse HEAD | grep -qxE '$old|$target'"   # target too: the containers must come back even when git cannot write
+    printf 'Lùi tay chỉ khi script không chạy được, gõ lần lượt (prod đã lên bản mới hơn thì các dòng này không đổi gì đang chạy). Dòng nào báo lỗi thì vẫn gõ tiếp, trừ dòng cuối, rồi nhắn AI:\n'
     printf '  %s=caddy | xargs -r docker rm\n' "$left"   # as leftover() below
-    printf '  %s && git reset -q --hard %s && %s -t 5 --force-recreate caddy\n' "$at" "$old" "$up"
+    printf '  %s && { git reset -q --hard %s && %s -t 5 --force-recreate caddy || %s caddy; }\n' "$at" "$old" "$up" "$up"
     printf '  %s && { docker stop %sscheduler; docker stop -t %s %shorizon; }\n' "$at" "$P" "$HORIZON_GRACE" "$P"
     printf '  %s=valkey | xargs -r docker rm\n' "$left"
-    printf '  %s && %s -t 60 --force-recreate valkey && docker start %shorizon %sscheduler\n' "$at" "$up" "$P" "$P"
+    printf '  %s && { %s -t 60 --force-recreate valkey || docker start %svalkey; } && docker start %shorizon %sscheduler\n' "$at" "$up" "$P" "$P" "$P"
     printf '  cd %s && [ "$(git rev-parse HEAD)" = %s ] && grep -qs "^%s " %s && rm -f %s\n' "$PROD" "$old" "$HOLD_MARK" "$HOLD" "$HOLD"
 }
 die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the full stop once
@@ -98,7 +98,7 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
         if [ -n "$LOCKED" ] || nobody_works; then
             background_told
             [ ! -e "$STATE/back" ] || { NEXT=rollback; printf '!!!!! Prod đang LÙI dở: các bước 1-3 và run không dùng được nữa, chỉ còn chạy lại lệnh lùi.\n' >&2; }
-            rollback_lines | sed 's/^/!!!!! /' >&2
+            rollback_lines | sed '/^  /!s/^/!!!!! /' >&2   # the lines to type stay as they are: they get copied
         else printf '!!!!! Có thể một lần chạy khác đang làm việc này (tmux ls): ĐỪNG gõ lệnh lùi nào, chờ nó xong hoặc nhắn AI.\n' >&2; fi
     fi
     [ -z "$HINT" ] || printf '!!!!! %s\n' "$HINT" >&2
@@ -117,7 +117,7 @@ need() { [ -s "$STATE/$1" ] || { NEXT=$2; die "thiếu $STATE/$1 (bước $2 ch�
 compose() { ( cd "$PROD" && docker compose "$@" ); }   # project bsweb-prod (COMPOSE_FILE comes from prod's .env)
 up() { compose up -d --no-deps --pull never "$@"; }
 site_may_be_down() { HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"; }
-site_look_first() { HINT="Nếu website đang lỗi trang (mở thử https://$HOST/): lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"; }
+site_look_first() { HINT="Nếu website đang lỗi trang (mở thử https://$HOST/admin/login): lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"; }
 leftover() { # leftover <service>: true when a cut-off recreate of it left a container that was made and never started, which is removed.
     # Found by compose's own labels; without -f, so Docker refuses one that runs
     local ids
