@@ -488,7 +488,8 @@ it('says the widths differ on a wider screen only for a block that really grows 
     expect(LookRows::widerOnly($type, $props))->toBe($grows);
 })->with([
     'words' => ['richtext', [], true],
-    'questions keep a reading column' => ['faq', [], false],
+    'questions that fold keep a reading column' => ['faq', [], false],
+    'questions shown open fill the column' => ['faq', ['style' => 'open'], true],
     'the standard player keeps its width' => ['video', [], false],
     'the wide player fills the column' => ['video', ['player_width' => 'wide'], true],
 ]);

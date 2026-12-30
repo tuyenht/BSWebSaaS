@@ -48,7 +48,7 @@ final class LookRows
     ];
 
     /** Kinds that «Tràn viền» does not make wider, or whose words keep a narrower column than «Chuẩn» gives. */
-    private const array OWN_WIDTH = ['hero_slider', 'cta', 'consult', 'recent_posts', 'category_list', 'faq', 'file_card', 'form', 'richtext_html'];
+    private const array OWN_WIDTH = ['hero_slider', 'cta', 'consult', 'recent_posts', 'category_list', 'file_card', 'form', 'richtext_html'];
 
     /** The settings of a row that scrolls. */
     private const array SCROLLING = ['autoplay', 'arrows', 'advance', 'loop'];
@@ -63,12 +63,12 @@ final class LookRows
      */
     public static function widerOnly(string $type, array $props): bool
     {
-        // The standard player keeps its own width; only the wide one fills the page's column.
-        if ($type === 'video') {
-            return ($props['player_width'] ?? null) === 'wide';
-        }
-
-        return ! in_array($type, self::OWN_WIDTH, true);
+        return match ($type) {
+            // The standard player and the list that folds keep their own width.
+            'video' => ($props['player_width'] ?? null) === 'wide',
+            'faq' => ($props['style'] ?? null) === 'open',
+            default => ! in_array($type, self::OWN_WIDTH, true),
+        };
     }
 
     /**
