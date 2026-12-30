@@ -90,6 +90,14 @@ function websiteCornersDeclared(): array
     return $found;
 }
 
+/** The corner a selector ends up with: its last declaration in the sheet wins over the earlier ones. */
+function websiteCornersLast(string $at): ?string
+{
+    $values = array_column(array_filter(websiteCornersDeclared(), fn (array $corner): bool => $corner['at'] === $at), 'value');
+
+    return $values === [] ? null : $values[count($values) - 1];
+}
+
 it('shows "Bo nhẹ" for a site with nothing stored, not counted as changed, not written and not printed', function (): void {
     websiteCornersOnPage(websiteCornersAdmin(), function ($page): void {
         $page->assertSet('corners', 'soft')->assertSeeHtml('data-corners="soft"')->assertSee('Kiểu bo góc')->assertSee('Trẻ trung, thân thiện')
@@ -276,15 +284,16 @@ it('has every storefront corner follow the choice, or says why it does not', fun
 });
 
 it('gives each shape of control or box the corner that suits it', function (string $at, string $value): void {
-    $declared = array_column(array_filter(websiteCornersDeclared(), fn (array $corner): bool => $corner['at'] === $at), 'value');
-
-    expect($declared)->toContain($value);
+    expect(websiteCornersLast($at))->toBe($value);
 })->with([
     'a tile with its icon over the label' => ['sf-about .about__link', 'var(--rb, 0.5rem)'],
     'the menu button, an icon over a word' => ['storefront .sf-burger', 'var(--rb, 10px)'],
     'the menu\'s button item, which wraps' => ['storefront .sf-nav--mob .sf-nav__link--cta', 'var(--rb, 12px)'],
     'the menu\'s "all" link, which wraps' => ['storefront .sf-drawer__all', 'var(--rb, 10px)'],
     'the menu\'s call and Zalo buttons, which wrap' => ['storefront .sf-drawer__call, .sf-drawer__zalo', 'var(--rb, 12px)'],
+    'the language and text size control, whose labels wrap' => ['storefront .sf-seg', 'var(--rb, 10px)'],
+    'a choice of that control' => ['storefront .sf-seg__s', 'var(--rb, 10px)'],
+    'a slide\'s button, a pill in every style but the square one' => ['sf-slider .sf-slide__cta', 'var(--rc, 9999px)'],
     'a fact of the post band, which wraps' => ['sf-post .post-band__fact', 'var(--rb, 0.25rem)'],
     'the footer\'s map link' => ['storefront .sf-factory__map', 'min(var(--rc, 0.375rem), 1.75rem)'],
     'the chat panel\'s buttons' => ['sf-chat .sf-chat__b', 'min(var(--rc, var(--radius-soft, 0.5rem)), 1.75rem)'],
@@ -292,10 +301,7 @@ it('gives each shape of control or box the corner that suits it', function (stri
 ]);
 
 it('caps the corner of a control with a label of any length', function (string $at): void {
-    $declared = array_column(array_filter(websiteCornersDeclared(), fn (array $corner): bool => $corner['at'] === $at), 'value');
-
-    expect($declared)->not->toBeEmpty()
-        ->and($declared[0])->toMatch('~\Amin\(var\(--rc, .+\), (?:1\.75|2)rem\)\z~');
+    expect(websiteCornersLast($at))->toMatch('~\Amin\(var\(--rc, .+\), (?:1\.75|2)rem\)\z~');
 })->with([
     'sf-hero .hero__cta', 'sf-cta .cta__button', 'sf-about .about__cta', 'sf-cards .sf-view-all__link',
     'sf-cards .sf-card__chip', 'sf-cards .sf-card__tag', 'sf-cards .sf-card__fact', 'sf-post .post-band__chip',
@@ -303,7 +309,7 @@ it('caps the corner of a control with a label of any length', function (string $
     'sf-lists .sf-zigzag__more', 'sf-lists .sf-cap__more', 'sf-lists .sf-tabs__tab', 'sf-404 .error-page__cta',
     'sf-404 .sf-404__btn', 'sf-form .lead-form__submit', 'sf-form .lead-form__fail-retry', 'sf-form .sf-map__btn',
     'sf-consent .sf-cookie__btn', 'sf-search .sf-search__more', 'sf-search .sf-search__btn',
-    'sf-search .sf-search .sf-bnr .sf-btn', 'sf-search .sf-ssug__all', 'sf-slider .sf-slide__cta',
+    'sf-search .sf-search .sf-bnr .sf-btn', 'sf-search .sf-ssug__all', 'sf-blocks .sf-branch__chip',
     'sf-trial .sf-ad__link', 'storefront .sf-bar__quote',
 ]);
 

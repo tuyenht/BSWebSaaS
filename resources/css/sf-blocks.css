@@ -79,7 +79,7 @@
     top: 0.75rem;
     left: 0.75rem;
     padding: 0.25rem 0.625rem;
-    border-radius: var(--rc, 0.25rem);
+    border-radius: min(var(--rc, 0.25rem), 1.75rem);
     background: var(--color-primary);
     color: var(--color-on-primary);
     font-size: 0.75rem;

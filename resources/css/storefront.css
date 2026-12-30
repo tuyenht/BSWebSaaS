@@ -2417,7 +2417,7 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
     margin: 4px 0 0;
     padding: 0;
     border: 1px solid var(--sf-dw-ctl);
-    border-radius: var(--rc, 10px);
+    border-radius: var(--rb, 10px);
     list-style: none;
 }
 
@@ -2437,7 +2437,7 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
     min-height: 44px;
     margin: -1px;
     padding: 0 8px;
-    border-radius: var(--rc, 10px);
+    border-radius: var(--rb, 10px);
     color: var(--sf-dw-ink);
     font-size: 0.9375rem;
     font-weight: 500;
