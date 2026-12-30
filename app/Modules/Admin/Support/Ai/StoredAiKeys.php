@@ -134,10 +134,13 @@ final class StoredAiKeys implements AiKeySource
     private function read(): array
     {
         $states = $active = [];
-        $rows = AiProvider::query()->orderBy('id')->select(['id', 'driver', 'status'])->withExists([
-            'keys as has_stored' => static fn (Builder $q): Builder => AiKeyVault::stored($q),
-            'keys as has_usable' => static fn (Builder $q): Builder => self::usable($q),
-        ])->toBase()->get();
+        // the subqueries name their column: the database refuses the app a `select *` of the keys
+        $keys = static fn (): Builder => AiProviderKey::query()->select('ai_provider_keys.id')
+            ->whereColumn('ai_provider_keys.provider_id', 'ai_providers.id')->limit(1);
+        $rows = AiProvider::query()->orderBy('id')->select(['id', 'driver', 'status'])
+            ->selectSub(AiKeyVault::stored($keys()), 'stored_key')
+            ->selectSub(self::usable($keys()), 'usable_key')
+            ->toBase()->get();
         foreach ($rows as $row) {
             $driver = Cast::string($row->driver);
             if ($row->status !== 'active') {
@@ -145,8 +148,8 @@ final class StoredAiKeys implements AiKeySource
             } elseif (! isset($active[$driver])) {
                 $active[$driver] = true;
                 $states[$driver] = match (true) {
-                    (bool) $row->has_usable => self::STORED,
-                    (bool) $row->has_stored => self::OFF,
+                    $row->usable_key !== null => self::STORED,
+                    $row->stored_key !== null => self::OFF,
                     default => self::SERVER,
                 };
             }
