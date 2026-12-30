@@ -2,13 +2,19 @@
 
 use App\Modules\Admin\Errors\OwnAuthenticatorNeeded;
 use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
+use App\Modules\Admin\Livewire\AcceptInvitation;
+use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
 use App\Modules\Admin\Support\OAuthRoundTrip;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Actions\InviteMember;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -19,6 +25,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
 use PragmaRX\Google2FA\Google2FA;
@@ -28,7 +35,8 @@ use Tests\TestCase;
  * A website may ask its members to have the authenticator app on. While it does, a signed-in member
  * without the app reaches only their own account page in its admin, where the app is turned on, and what
  * that page itself uses; every other page goes to that page's «Bảo mật» tab and every other request is
- * refused. It counts from a member's next sign-in: a session from before works on until it ends. Off until turned on; other websites, the console, guests and a live support session are untouched.
+ * refused. It counts from a member's next sign-in: a session from before works on until it ends. Off until
+ * turned on; other websites, the console, guests and a live support session are untouched.
  */
 
 const WAG_ACCOUNT = 'http://a.test/admin/account?tab=security#ac-h-tfa';
@@ -377,6 +385,73 @@ it('leaves a session from before the switch free until it ends, and asks at the 
     wagSignIn($this, $member);
     $this->get('http://a.test/admin')->assertRedirect(WAG_ACCOUNT);
     wagUpdate($this, $member, [$dashboard], [], [['$refresh']])->assertForbidden();
+});
+
+it('takes a member who came in by the emailed code straight to the account page, with no reminder whose buttons would be refused', function (bool $asks, bool $passkeys): void {
+    Notification::fake();
+    $member = wagMember();
+    if ($asks) {
+        wagStore();
+    }
+    stageSecondStep($member, 'a.test');
+    app(Tenancy::class)->enter(1, fn () => app(EmailOtp::class)->send($member));
+    $note = Notification::sent($member, EmailOtpNotification::class)->last();
+    $code = (string) (new ReflectionProperty($note, 'code'))->getValue($note);
+    $page = (string) $this->get('http://a.test/admin/otp/challenge')->assertOk()->getContent();
+
+    $passed = $this->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+        'snapshot' => wagSnapshot($page, 'admin.otp-challenge'), 'updates' => ['pkSupported' => $passkeys, 'code' => $code],
+        'calls' => [['method' => 'verify', 'params' => [], 'metadata' => []]],
+    ]]])->assertOk();
+    $this->flushHeaders();
+    $this->assertAuthenticatedAs($member);
+
+    if (! $asks) {
+        // the reminder a website that asks for nothing shows here
+        expect($passed->json('components.0.effects.redirect'))->toBeNull()
+            ->and(json_decode((string) $passed->json('components.0.snapshot'), true)['data']['phase'])->toBe('offer');
+
+        return;
+    }
+    $to = (string) $passed->json('components.0.effects.redirect');
+    expect($to)->toStartWith('http://a.test/admin');
+    $this->get($to)->assertRedirect(WAG_ACCOUNT);
+    $this->get(WAG_ACCOUNT)->assertOk()->assertSee(__('admin.account.tfa_site_need_title'));
+})->with(['the website asks' => true, 'it does not' => false])->with(['a browser with passkeys' => true, 'one without' => false]);
+
+it('lets a signed-in person without the app accept an invitation to a website that asks for it', function (): void {
+    Notification::fake();
+    $owner = wagMember(app: true);
+    $person = User::factory()->create(['email' => 'khach-moi@example.test']);
+    $token = app(Tenancy::class)->enter(1, function () use ($owner): string {
+        $roles = PermissionRegistry::tenantRoleTemplates('corporate');
+        grantRole(User::factory()->create(), 'viewer', $roles['viewer']['permissions']);
+        foreach (['owner', 'viewer'] as $name) {
+            Role::findByName($name, PermissionRegistry::GUARD)->forceFill(['level' => $roles[$name]['level']])->save();
+        }
+
+        return app(InviteMember::class)->handle($owner->fresh(), 'khach-moi@example.test', [Role::findByName('viewer', PermissionRegistry::GUARD)])->token;
+    });
+    app(TeamContext::class)->forget();
+    wagStore();
+
+    $page = (string) $this->actingAs($person)->get('http://a.test/admin/invitations/'.$token)->assertOk()->getContent();
+    $joined = wagUpdate($this, $person, [wagSnapshot($page, app('livewire.finder')->normalizeName(AcceptInvitation::class))], [], [['join']])->assertOk();
+    expect($joined->json('components.0.effects.redirect'))->toBe('http://a.test/admin');
+    $this->actingAs($person->fresh())->get('http://a.test/admin')->assertRedirect(WAG_ACCOUNT);
+});
+
+it('asks a member whose app was removed elsewhere at their next request, unless they signed in before the switch', function (): void {
+    $this->freezeSecond();
+    $member = wagMember(app: true);
+    $remove = fn () => $member->forceFill(['two_factor_confirmed_at' => null])->save();
+    wagStore(['enabled' => true, 'since' => now()->utc()->format('Y-m-d\TH:i:s\Z')]);
+    wagSignIn($this, $member);
+    $this->get('http://a.test/admin')->assertOk();
+    $remove();
+    $this->get('http://a.test/admin')->assertRedirect(WAG_ACCOUNT);
+
+    $this->withSession([SignedInDevices::SIGNED_IN_AT => now()->subMinute()->getTimestamp()])->get('http://a.test/admin')->assertOk();
 });
 
 it('asks by the second, and asks whenever either time cannot be read', function (): void {

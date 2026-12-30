@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
+use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailChange;
@@ -54,8 +55,8 @@ use Livewire\Attributes\Locked;
  * last one, none). What is missing comes from AccountSecurity, the source the account menu's
  * reminder and «Tài khoản của tôi › Bảo mật» read too. The last two open «Tài khoản của tôi ›
  * Bảo mật», whose own dialogs ask for the password. Never in a support session, never after a
- * passkey sign-in, never to console staff without the app (the console sends them to «Bảo mật»),
- * and not while the member's «Để sau» holds (LATER_DAYS, kept in their own preferences, so it
+ * passkey sign-in, never to console staff without the app nor to a member whose website asks for it
+ * (either is sent to «Bảo mật» as it is), and not while the member's «Để sau» holds (LATER_DAYS, kept in their own preferences, so it
  * follows them to every browser). The reminder's state is the member's own, already signed in:
  * leaving the page loses nothing.
  */
@@ -382,9 +383,10 @@ trait PasskeySecondStep
     {
         // On the console, staff without the authenticator app reach only «Tài khoản của tôi › Bảo mật»
         // (RequireConsoleAuthenticator, which also refuses this screen's updates): no reminder, the
-        // console takes them there itself.
+        // console takes them there itself. A website that asks its members for the app does the same
+        // (RequireWebsiteAuthenticator).
         $consoleWithoutApp = AdminPlane::isPlatform() && $user->two_factor_confirmed_at === null;
-        if ($consoleWithoutApp || app(SupportSession::class)->active() || self::laterHolds($user)) {
+        if ($consoleWithoutApp || app(RequireWebsiteAuthenticator::class)->holds(request()) || app(SupportSession::class)->active() || self::laterHolds($user)) {
             return $this->continueSignedIn();
         }
 
