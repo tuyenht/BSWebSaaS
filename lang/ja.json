@@ -6468,6 +6468,7 @@
     "menus.ui_already_tip": "このメニューにすでにあります — もう一度追加すると重複します",
     "menus.ui_unpublished": "未公開",
     "menus.ui_no_match": "検索した言葉に一致するものはありません。",
+    "menus.ui_none_yet": "追加できる項目はまだありません。",
     "menus.ui_searching": "検索しています…",
     "menus.ui_add_n": "選んだ :n 項目を追加",
     "menus.ui_pick_first": "追加する項目を選ぶ",
