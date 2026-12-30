@@ -305,6 +305,10 @@ it('passes on no request that holds the key when the provider cannot be reached'
 
         return Http::failedConnection()($request);
     });
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $e) use (&$logged): void {
+        $logged[] = $e->message.json_encode($e->context);
+    });
 
     $thrown = null;
     try {
@@ -321,7 +325,10 @@ it('passes on no request that holds the key when the provider cannot be reached'
     }
     expect($sent)->toContain('test-key-unreached-1234')
         ->and($held)->toBe([])
-        ->and($thrown?->getMessage())->toContain('ProviderConnectionException')->not->toContain('test-key');
+        ->and($thrown)->toBeInstanceOf(RuntimeException::class)
+        ->and($thrown?->getPrevious())->toBeNull()
+        ->and($thrown?->getMessage())->toContain('ProviderConnectionException')->not->toContain('test-key')
+        ->and(implode("\n", $logged))->toContain('AI provider call failed')->toContain('ProviderConnectionException')->not->toContain('test-key');
 });
 
 it('keeps the prompt cache on with a stored key', function (): void {

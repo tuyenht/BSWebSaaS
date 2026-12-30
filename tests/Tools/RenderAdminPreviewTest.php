@@ -38,6 +38,7 @@ use App\Modules\Admin\Livewire\Forms\Inbox;
 use App\Modules\Admin\Livewire\LanguageSettings;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
+use App\Modules\Admin\Livewire\Platform\Ai\Index as AiConsoleIndex;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Payments\Index as PaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Payments\Invoices as PaymentsInvoices;
@@ -1295,6 +1296,36 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     }
     $aiConsoleShot('ai-console', AiConsoleAccess::OVERVIEW, 'admin.aic.split_rest');
     $aiConsoleShot('ai-console-providers', AiConsoleAccess::PROVIDERS, 'admin.aic.keys_note');
+    // the dialog open on a provider that runs without its commitments, then the question before a pause
+    $aiConsoleProvider = $aiConsoleChannel->provider;
+    $aiConsoleDraft = [
+        'pvOpen' => true, 'pvUlid' => $aiConsoleProvider->ulid, 'pvName' => $aiConsoleProvider->name, 'pvOrg' => '',
+        'pvSeen' => ['name' => $aiConsoleProvider->name, 'no_training' => false, 'dpa' => false, 'status' => 'active', 'base_url' => null, 'keys' => []],
+        'pvKeys' => [
+            ['ulid' => str_repeat('A', 26), 'label' => 'Website — khách đang chờ', 'last4' => 'a1f3', 'on' => true, 'added' => false, 'checked' => true],
+            ['ulid' => str_repeat('B', 26), 'label' => 'Khoá cũ', 'last4' => '71dd', 'on' => false, 'added' => false, 'checked' => false],
+        ],
+    ];
+    $aiConsoleStates = [
+        'ai-console-provider-edit' => $aiConsoleDraft,
+        'ai-console-provider-first-key' => ['pvKeys' => [], 'pvServerKey' => true] + $aiConsoleDraft,
+        'ai-console-provider-pause' => ['pauseOpen' => true, 'pauseUlid' => $aiConsoleProvider->ulid, 'pauseName' => $aiConsoleProvider->name, 'pauseJobs' => ['translate', 'post']],
+        'ai-console-provider-undo' => ['toast' => __('admin.aic.pv_paused_toast', ['name' => $aiConsoleProvider->name]), 'toastSeq' => 1, 'undo' => []],
+    ];
+    foreach ($aiConsoleStates as $name => $state) {
+        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/ai-console-providers.html'), LIBXML_NOERROR);
+        $now = HTMLDocument::createFromString('<!doctype html><body>'.Livewire::withQueryParams(['tab' => AiConsoleAccess::PROVIDERS])->actingAs($top)->test(AiConsoleIndex::class, $state)->html(), LIBXML_NOERROR)->body?->firstElementChild;
+        $was = null;
+        foreach ($page->getElementsByTagName('div') as $div) {
+            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.ai.index"')) {
+                $was = $div;
+                break;
+            }
+        }
+        expect($was)->not->toBeNull()->and($now?->querySelector('#ai-p-name'))->not->toBeNull();
+        $was?->replaceWith($page->importNode($now, true));
+        file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    }
     $aiConsoleShot('ai-console-models', AiConsoleAccess::MODELS, 'admin.aic.price_note');
     $aiConsoleShot('ai-console-routes', AiConsoleAccess::ROUTES, 'admin.aic.no_eval');
     $aiConsoleShot('ai-console-log-empty', AiConsoleAccess::LOG, 'admin.aic.log_none');
