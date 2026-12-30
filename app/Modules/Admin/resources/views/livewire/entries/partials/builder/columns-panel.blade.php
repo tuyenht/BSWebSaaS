@@ -41,11 +41,9 @@
                 @endforeach
             </div>
             <p class="{{ $cpNote }}">{{ __('entries.pb.col_merge_hint') }}</p>
-            <div role="status">
-                @foreach ($cpBlocked as $cpN => $cpWhy)
-                    <p class="{{ $cpNote }} flex items-start gap-1.5" id="{{ $cpId }}-why-{{ $cpN }}"><x-bs-admin::icon name="ri-information" class="size-ic shrink-0" />{{ $cpWhy }}</p>
-                @endforeach
-            </div>
+            @foreach ($cpBlocked as $cpN => $cpWhy)
+                <p class="{{ $cpNote }} flex items-start gap-1.5" id="{{ $cpId }}-why-{{ $cpN }}"><x-bs-admin::icon name="ri-information" class="size-ic shrink-0" />{{ $cpWhy }}</p>
+            @endforeach
         </fieldset>
 
         @foreach ($cpView as $cpCol => $cpPlaces)
