@@ -79,3 +79,18 @@ test('a press answered in the browser alone names where the focus goes', () => {
     const feats = readFileSync(new URL('../../app/Modules/Admin/resources/views/livewire/platform/pricing/partials/feats.blade.php', import.meta.url), 'utf8');
     for (const source of [view, feats]) assert.match(source, /x-on:click="[^"]*focus\(/);
 });
+
+test('the focus moves without scrolling the person away from where they are', async () => {
+    const p = page();
+    const to = p.document.getElementById('to');
+    let asked;
+    const focus = to.focus.bind(to);
+    to.focus = (options) => {
+        asked = options;
+        focus();
+    };
+    p.drop();
+    p.press.remove();
+    await p.answer({ id: 'to', keep: false });
+    assert.equal(asked?.preventScroll, true);
+});

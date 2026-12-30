@@ -42,7 +42,7 @@ export function openerKeeper(doc) {
  * @param {Document} doc
  */
 export function focusBack(doc) {
-    return (root, pick) => {
+    return (root, pick, options) => {
         const page = doc.body;
         setTimeout(() => setTimeout(() => {
             if (doc.body !== page) {
@@ -57,7 +57,7 @@ export function focusBack(doc) {
             if (moved && !at.closest('[aria-modal=true]')?.contains(to)) {
                 return;
             }
-            to.focus();
+            to.focus(options);
         }));
     };
 }
