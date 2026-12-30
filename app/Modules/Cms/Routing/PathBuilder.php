@@ -33,6 +33,12 @@ final readonly class PathBuilder
     /** The suggestions under a search box while the visitor types (JSON, its own route). */
     public const string SUGGEST_PATH = self::SEARCH_PATH.'/goi-y';
 
+    /**
+     * The files of an official document: `/_file/{ulid of the file}{the document's own path}`, a route of its
+     * own. No page, language or stored address can start with it: a slug never holds an underscore.
+     */
+    public const string FILE_PREFIX = '/_file';
+
     /** The segment every tag page sits under (forTag()). */
     public const string TAG_PREFIX = '/the';
 
@@ -81,6 +87,12 @@ final readonly class PathBuilder
     public function suggestUrl(string $locale): string
     {
         return $this->publicUrl(self::SUGGEST_PATH, $locale);
+    }
+
+    /** The address on the website itself of the file $ulid of the document at $path (unprefixed) in $locale. */
+    public function documentFileUrl(string $ulid, string $path, string $locale): string
+    {
+        return $this->publicUrl(self::FILE_PREFIX.'/'.$ulid.'/'.ltrim($path, '/'), $locale);
     }
 
     /**

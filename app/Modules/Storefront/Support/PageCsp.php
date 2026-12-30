@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support;
 
 use App\Modules\Storefront\Http\Controllers\RecordCspReport;
+use App\Modules\Storefront\Legal\LegalDocumentFrame;
 use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\ChatWidget;
 use App\Modules\Storefront\Tracking\GoogleTag;
@@ -32,6 +33,8 @@ use App\Modules\Theme\Chrome\StorefrontCsp;
  *    the pixels are not printed there at all.
  *  - It printed the website's «Chat» button (ChatWidget): the provider's own hosts, exactly as listed, join
  *    whichever of these policies the page sends; alone, they join the strict one and nothing opens wider.
+ *  - It printed the frame of an official document's PDF (LegalDocumentFrame): the website itself and the one
+ *    storage host its address leads to join frame-src, the same way.
  *  - Anything else, and any answer that is not the page as drawn (200, or its 304): the strict policy.
  */
 final readonly class PageCsp
@@ -43,7 +46,7 @@ final readonly class PageCsp
     /** Where a browser sends the Report-Only policy's violations (RecordCspReport). */
     public const string REPORT_PATH = RecordCspReport::PATH;
 
-    public function __construct(private SiteEmbedCode $embed, private GoogleTag $google, private AdPixels $pixels, private ChatWidget $chat) {}
+    public function __construct(private SiteEmbedCode $embed, private GoogleTag $google, private AdPixels $pixels, private ChatWidget $chat, private LegalDocumentFrame $frame) {}
 
     /**
      * @return array<string, string> header name → value, for a response with $status
@@ -55,12 +58,12 @@ final readonly class PageCsp
         if ($drawn && $this->embed->printed()) {
             return [self::HEADER => StorefrontCsp::withEmbedCode()];
         }
-        $chat = $drawn ? $this->chat->sources() : [];
+        $own = $drawn ? TrackingProviders::mergeSources($this->chat->sources(), $this->frame->sources()) : [];
         if ($drawn && ($this->google->printed() || $this->pixels->printed())) {
             $pixels = $this->pixels->sources();
             $allowed = TrackingProviders::mergeSources($this->google->sources(enforced: true), $pixels);
             if (config('storefront.tracking_csp.enforce_exact') === true) {
-                return [self::HEADER => StorefrontCsp::header(TrackingProviders::mergeSources($allowed, $chat))];
+                return [self::HEADER => StorefrontCsp::header(TrackingProviders::mergeSources($allowed, $own))];
             }
             $proved = TrackingProviders::mergeSources($this->google->sources(), $pixels);
             $open = [
@@ -70,12 +73,12 @@ final readonly class PageCsp
             ];
 
             return [
-                self::HEADER => StorefrontCsp::header(TrackingProviders::mergeSources($open, $chat)),
-                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header(TrackingProviders::mergeSources($proved, $chat)), self::REPORT_PATH),
+                self::HEADER => StorefrontCsp::header(TrackingProviders::mergeSources($open, $own)),
+                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header(TrackingProviders::mergeSources($proved, $own)), self::REPORT_PATH),
             ];
         }
 
-        return [self::HEADER => StorefrontCsp::header($chat)];
+        return [self::HEADER => StorefrontCsp::header($own)];
     }
 
     /** The headers as one string, for the page's ETag. */
