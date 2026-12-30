@@ -8,6 +8,9 @@
     // member who may only read gets the «Chỉ xem» line (phones) or note (wider), a switch that does
     // not move, fields they cannot type in and no save bar.
     //
+    // The «Làm mới website» card: one bordered row with the button, which acts at once (no switch, no
+    // field, nothing for the save bar); the toast says what happened.
+    //
     // The «Mã nhúng thêm» card: the chip follows the saved code (running = on with some code), the
     // four boxes show while the drafted switch is on (or a box is in error). The first save that turns
     // code on opens the «Bật mã nhúng thêm cho website?» dialog, whose «Bật và lưu» stays unavailable
@@ -130,6 +133,22 @@
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <x-bs-admin::button variant="outline" color="secondary" :href="route('admin.settings.advanced.preview')" :navigate="false" target="_blank" rel="noopener">
                     <x-bs-admin::icon name="ri-external-link" class="{{ $glyph }}" />{{ __('admin.adv.mt.preview') }}
+                </x-bs-admin::button>
+            </div>
+        </section>
+
+        <section class="@container/adv flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-[1.375rem] shadow-card max-md:rounded-none max-md:border-0 max-md:border-t max-md:border-border max-md:bg-transparent max-md:px-0 max-md:pt-5 max-md:pb-5 max-md:shadow-none"
+                 aria-labelledby="adv-rf-h" id="adv-rf" data-adv-refresh>
+            <h2 id="adv-rf-h" class="m-0 text-[min(1.375rem,calc(1rem+var(--user-text-boost)))] leading-[1.4] font-semibold break-words text-text-strong">{{ __('admin.adv.rf.title') }}</h2>
+
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-border px-4 py-3">
+                <div class="min-w-0 flex-[1_1_16em]">
+                    <p class="m-0 font-semibold break-words text-text-strong">{{ __('admin.adv.rf.name') }}</p>
+                    <p id="adv-rf-d" class="m-0 mt-0.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.rf.note') }}</p>
+                </div>
+                <x-bs-admin::button variant="outline" color="secondary" class="max-w-full" aria-describedby="adv-rf-d" :disabled="$readOnly"
+                                    wire:click="refreshWebsite" wire:loading.attr="aria-disabled" wire:target="refreshWebsite" data-adv-refresh-go>
+                    <x-bs-admin::icon name="ri-refresh" class="{{ $glyph }}" />{{ __('admin.adv.rf.button') }}
                 </x-bs-admin::button>
             </div>
         </section>

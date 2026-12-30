@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\PasskeyFirstSwitch;
+use App\Modules\Admin\Support\Settings\RefreshWebsite;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Admin\Support\Settings\SettingsStamp;
 use App\Modules\Admin\Support\Settings\SettingsWrite;
@@ -46,6 +47,10 @@ use Livewire\Component;
  * the owner's words per website language, and an optional time the website is expected back, set in
  * the website's time zone and stored in UTC. The website never opens by itself at that time; it only
  * tells visitors when to come back.
+ *
+ * Then «Làm mới website» (RefreshWebsite): one button that has the website's pages refreshed. It is
+ * no part of the draft: it saves nothing, asks nothing first and leaves unsaved edits as they are,
+ * and works once in a few minutes for each website.
  *
  * And the extra embed code (SiteEmbedCode): one switch and four boxes of code pasted from a provider,
  * printed raw in the website's pages for visitors without a session. The first save that turns code
@@ -260,6 +265,22 @@ final class AdvancedSettings extends Component
 
         $this->passkeyOn = true;
         $this->askPasskey = false;
+    }
+
+    /** «Làm mới ngay»: acts at once; the draft and the save bar stay as they are. */
+    #[Authorize('settings.manage')]
+    public function refreshWebsite(RefreshWebsite $refresh): void
+    {
+        abort_unless(self::mayChange(), 403);
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        $minutes = $refresh->handle($user);
+        if ($minutes === null) {
+            $this->notify(__('admin.adv.rf.sent'));
+        } else {
+            $this->notify(__('admin.adv.rf.wait', ['n' => $minutes]), 'info');
+        }
     }
 
     /** Only the owner opens or closes the passkey dialog (opening it changes nothing by itself). */
