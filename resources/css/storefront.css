@@ -120,6 +120,48 @@ html {
     }
 }
 
+/* The website has its motion switched off (data-motion="off" on <html>): every page behaves as for a
+   visitor who asked for less motion, whatever stylesheet the moving part is in. Nothing animates or
+   glides, a hover does not lift or zoom, and a number waiting to be counted up shows at once. */
+html[data-motion="off"] {
+    scroll-behavior: auto;
+}
+
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after {
+    animation: none !important;
+    transition: none !important;
+}
+
+html[data-motion="off"]::view-transition-group(*),
+html[data-motion="off"]::view-transition-old(*),
+html[data-motion="off"]::view-transition-new(*) {
+    animation: none !important;
+}
+
+html[data-motion="off"] :is(
+    .sf-card:hover, .sf-card:hover :is(.sf-card__img, .sf-card__icon, .sf-card__arrow),
+    :is(.sf-feature--link, .sf-fcard--link, .sf-hcard--link):hover .sf-card__arrow,
+    .sf-feature:hover, .sf-hcard:hover, .sf-qlinks__tile:hover, .cta__button.cta__button--pill:hover,
+    .sf-slide__cta:hover, .sf-fc__btn:hover, .sf-fc__dial:hover,
+    .sf-video__play:is(:hover, :focus-visible) .sf-video__icon
+) {
+    transform: none !important;
+}
+
+html[data-motion="off"] .sf-gallery__img {
+    scale: none !important;
+}
+
+html[data-motion="off"] .sf-factory:hover {
+    box-shadow: none;
+}
+
+html[data-motion="off"] .sf-stat__value [data-count] {
+    opacity: 1;
+}
+
 @media (max-width: 639.98px) {
     html {
         --sf-root: clamp(0.9375rem, var(--text-base, 1rem), 1rem);

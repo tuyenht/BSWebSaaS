@@ -9,6 +9,7 @@ use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\Settings\SetBrandColor;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
+use App\Modules\Admin\Support\Settings\SetDensityMotion;
 use App\Modules\Admin\Support\Settings\SetPhoneMenuStyle;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Media\Models\Media;
@@ -36,6 +37,11 @@ use Livewire\Component;
  * colour, a picture only; its colours and the ten steps come from ThemeResolver, the storefront's own
  * code. The card "Màu & phông chữ" sets the brand colour ("Màu thương hiệu": a colour picker or a
  * typed code, checked when the field is left; saved through SetBrandColor only when it was changed).
+ *
+ * The card "Bố cục & chuyển động" sets the density ("Mật độ": Thoáng, Vừa, Gọn; the preview's spacing
+ * follows the draft) and switches the storefront's motion ("Hiệu ứng chuyển động"): two seeds of
+ * `theme.tokens`, saved through SetDensityMotion, each only when it was changed. A stored value outside
+ * the choices shows as the default and stays as stored until that field is changed.
  *
  * The next card holds the website's logo, its logo on a dark background and its favicon, each one
  * picture from the shared Image library (WithMediaLibraryPicker, which re-checks media.view and only
@@ -70,6 +76,9 @@ final class WebsiteAppearanceSettings extends Component
 
     /** The slots of this page, in the page's order (SiteProfile::IMAGE_COLUMNS keys). */
     public const array SLOTS = ['logo', 'logo_dark', 'favicon'];
+
+    /** The density of a site that has chosen none. */
+    private const string DEFAULT_DENSITY = 'normal';
 
     /** The code shown in the empty code box. */
     public const string EXAMPLE_COLOR = '#1a7f5a';
@@ -115,6 +124,20 @@ final class WebsiteAppearanceSettings extends Component
     /** The last good `#rrggbb` of the draft: what the picker, the preview and the swatch show. */
     #[Locked]
     public string $shownBrand = ThemeResolver::DEFAULT_PRIMARY;
+
+    /** The density in the draft. Untyped like the brand colour: what the browser sends is checked. */
+    public mixed $density = self::DEFAULT_DENSITY;
+
+    /** "Hiệu ứng chuyển động" in the draft: the storefront's motion is on. Untyped, as above. */
+    public mixed $motion = true;
+
+    /** The density as loaded or last saved. */
+    #[Locked]
+    public string $savedDensity = self::DEFAULT_DENSITY;
+
+    /** The motion switch as loaded or last saved. */
+    #[Locked]
+    public bool $savedMotion = true;
 
     /** The slot the Image library was opened for (set on the server only). */
     #[Locked]
@@ -182,6 +205,14 @@ final class WebsiteAppearanceSettings extends Component
         }
     }
 
+    /** "Hiệu ứng chuyển động": the switch flips in the draft; nothing is saved until "Lưu thay đổi". */
+    #[Authorize('settings.manage')]
+    public function toggleMotion(): void
+    {
+        $this->resetErrorBag('motion');
+        $this->motion = $this->motion !== true;
+    }
+
     /** The brand colour's field was left, or the picker chose: a good code is tidied and shown. */
     public function updatedBrand(): void
     {
@@ -235,6 +266,17 @@ final class WebsiteAppearanceSettings extends Component
             return false;
         }
 
+        $densityChosen = is_string($this->density) && array_key_exists($this->density, ThemeResolver::DENSITY);
+        if (! $densityChosen || ! is_bool($this->motion)) {
+            $this->addError($densityChosen ? 'motion' : 'density', __('admin.look.err_choice'));
+            $this->notify(__('admin.gs.toast_invalid', ['count' => 1]), 'error');
+            $this->dispatch('look-first-error');
+
+            return false;
+        }
+        $density = $this->density !== $this->savedDensity ? $this->density : null;
+        $motion = $this->motion !== $this->savedMotion ? $this->motion : null;
+
         $color = null;
         if ($this->brandChanged()) {
             $color = self::typedColor($this->brand);
@@ -260,11 +302,14 @@ final class WebsiteAppearanceSettings extends Component
         try {
             // One step: a key the library refuses (another site's, in the trash, not a picture) writes
             // no slot at all.
-            // The colour and the phone menu's keys go in the same transaction: either everything is saved or nothing.
-            DB::transaction(function () use ($picks, $color): void {
+            // The colour, the density, the motion switch and the phone menu's keys go in the same transaction: either everything is saved or nothing.
+            DB::transaction(function () use ($picks, $color, $density, $motion): void {
                 app(SetBrandImages::class)->handle($picks);
                 if ($color !== null) {
                     app(SetBrandColor::class)->handle($color);
+                }
+                if ($density !== null || $motion !== null) {
+                    app(SetDensityMotion::class)->handle($density, $motion);
                 }
                 $tone = $this->tone !== $this->savedMenu['tone'] ? $this->tone : null;
                 $accent = $this->accent !== $this->savedMenu['accent'] ? $this->accent : null;
@@ -350,6 +395,9 @@ final class WebsiteAppearanceSettings extends Component
             'changes' => $this->changeCount(),
             'canPick' => Gate::allows('media.view'),
             'preview' => $this->preview(),
+            // What the preview shows of the draft's density and motion switch.
+            'shownDensity' => is_string($this->density) && array_key_exists($this->density, ThemeResolver::DENSITY) ? $this->density : $this->savedDensity,
+            'shownMotion' => is_bool($this->motion) ? $this->motion : $this->savedMotion,
             'stamp' => $this->stampText(),
         ]);
         $view->title(__('admin.website_look'));
@@ -384,7 +432,7 @@ final class WebsiteAppearanceSettings extends Component
     /**
      * The saved images by their media keys (only a live picture of the site counts).
      *
-     * @return array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string}
+     * @return array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string, density: string, motion: bool}
      */
     private function load(): array
     {
@@ -425,10 +473,20 @@ final class WebsiteAppearanceSettings extends Component
             ];
         }
 
-        return ['images' => $images, 'stale' => $stale, 'menu' => $menu, 'brand' => app(ThemeResolver::class)->tokens()['primary']];
+        $tokens = app(ThemeResolver::class)->tokens();
+        $density = $tokens['density'] ?? '';
+
+        return [
+            'images' => $images,
+            'stale' => $stale,
+            'menu' => $menu,
+            'brand' => $tokens['primary'],
+            'density' => array_key_exists($density, ThemeResolver::DENSITY) ? $density : self::DEFAULT_DENSITY,
+            'motion' => ($tokens['motion'] ?? null) !== 'off',
+        ];
     }
 
-    /** @param  array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string}  $loaded */
+    /** @param  array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null, brand: string, density: string, motion: bool}  $loaded */
     private function apply(array $loaded): void
     {
         $this->images = $loaded['images'];
@@ -442,6 +500,10 @@ final class WebsiteAppearanceSettings extends Component
         $this->brand = $loaded['brand'];
         $this->savedBrand = $loaded['brand'];
         $this->shownBrand = self::shownFor($loaded['brand']);
+        $this->density = $loaded['density'];
+        $this->savedDensity = $loaded['density'];
+        $this->motion = $loaded['motion'];
+        $this->savedMotion = $loaded['motion'];
         $this->pickerFor = '';
         $this->undo = null;
     }
@@ -470,12 +532,12 @@ final class WebsiteAppearanceSettings extends Component
         return $draft;
     }
 
-    /** How many fields differ from what is saved (the brand colour, the image slots and the header card's keys). */
+    /** How many fields differ from what is saved (the brand colour, density, motion, the image slots and the header card's keys). */
     private function changeCount(): int
     {
         $menu = $this->hasMenu ? (int) ($this->tone !== $this->savedMenu['tone']) + (int) ($this->accent !== $this->savedMenu['accent'])
             + (int) ($this->search !== $this->savedMenu['search']) : 0;
-        $other = $menu + (int) $this->brandChanged();
+        $other = $menu + (int) $this->brandChanged() + (int) ($this->density !== $this->savedDensity) + (int) ($this->motion !== $this->savedMotion);
         $draft = $this->draft();
         if ($draft === null) {
             return count(self::SLOTS) + $other;
