@@ -5,6 +5,8 @@
 // 15 ms after it is told true and does not call that off, so a value that turns false inside that wait is
 // held true until the wait is over, else the trap stays on a box that is gone.
 // Every element that asks has a state of its own, kept across a Livewire morph.
+// x-trap calls focus() once, and in Firefox that call is lost when the page of the builder's preview frame had
+// the focus: the builder looks once x-trap has had its turn (admin-builder-panel.js, bsTakeBack).
 
 // longer than the 15 ms of x-trap, so its own timer has run first
 const TRAP_STARTS_IN = 25;
@@ -58,8 +60,9 @@ export function drawnMagic(Alpine) {
             });
         }
         const yes = state.drawn.yes;
-        if (yes) {
-            state.toldAt ??= performance.now();
+        if (yes && state.toldAt === null) {
+            state.toldAt = performance.now();
+            globalThis.bsTakeBack?.(el);
         }
 
         return yes;

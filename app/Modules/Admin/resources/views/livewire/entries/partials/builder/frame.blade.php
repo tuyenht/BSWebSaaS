@@ -22,7 +22,7 @@
     {{-- the band itself is always laid out (no height): showing the toolbar never shifts the frame,
          and where the frame sits can be measured before the toolbar shows --}}
     <div class="pb-btbw" x-ref="barw" x-show="! writing">
-        <div class="pb-btb" x-show="barShown()" x-on:focusin="barFocus = true" x-on:focusout="barFocus = $el.contains($event.relatedTarget) || ! document.hasFocus()" style="display: none" x-bind:class="barIn() && 'pb-btb--in'" x-bind:style="barAt()" role="toolbar" x-bind:aria-label="names[sel] ?? ''" x-on:keydown="barKey($event)" x-ref="bar" data-pb-bar>
+        <div class="pb-btb" x-show="barShown()" x-on:focusin="barFocus = true" x-on:focusout="barFocus = $el.contains($event.relatedTarget) || ! document.hasFocus()" style="display: none" x-bind:class="barIn() && 'pb-btb--in'" x-bind:style="barAt()" role="toolbar" x-bind:aria-label="names[sel] ?? ''" x-on:keydown="barKey($event)" x-on:pointerdown.capture="barHear($event)" x-on:click.capture="barHear($event)" x-ref="bar" data-pb-bar>
             <span class="pb-btb__n">
                 @foreach (array_unique(array_filter($pbIcons)) as $pbIcon)
                     <x-bs-admin::icon :name="$pbIcon" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0" x-show="icons[sel] === {{ Js::from($pbIcon) }}" style="display: none" />
