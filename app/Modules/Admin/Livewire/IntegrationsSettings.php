@@ -66,8 +66,8 @@ use Livewire\Component;
  * (SiteIntegrations::FEATURE_INTEGRATIONS); a tool may still be switched off, and what was stored while
  * the plan had it stays. The ownership codes and the consent mode stay open on every plan. While the
  * plan lacks it the page says so above the tools, shows each saved tool as paused and leaves them all
- * out of the summary; «Xem gói nâng cấp» is for the website's owner while the platform invites
- * upgrades, any other member is told to ask the owner. A plan that has the tools but not
+ * out of the summary; while the platform invites upgrades, «Xem gói nâng cấp» is for who handles the
+ * website's payments and any other member is told whom to ask. A plan that has the tools but not
  * `tracking.server_side` locks the server switch in the same way, with the reason under it; one that is
  * still on may be switched off.
  *
