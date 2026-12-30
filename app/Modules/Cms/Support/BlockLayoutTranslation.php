@@ -13,6 +13,7 @@ use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\ItemFields;
 use App\Modules\Theme\Components\SectionText;
 
 /**
@@ -387,7 +388,7 @@ final readonly class BlockLayoutTranslation
                         $value[$i] = $fn($item, $path.'.'.$i, Cast::string($of['type']));
                     }
                 } elseif (is_array($item)) {
-                    $value[$i] = self::mapText($item, $of, $fn, $path.'.'.$i.'.');
+                    $value[$i] = self::mapText($item, ItemFields::of($spec, $item), $fn, $path.'.'.$i.'.');
                 }
             }
             $props[$prop] = $value;
@@ -447,7 +448,7 @@ final readonly class BlockLayoutTranslation
             }
             foreach ($value as $item) {
                 if (is_array($item)) {
-                    $count += self::countLinks($item, $of);
+                    $count += self::countLinks($item, ItemFields::of($spec, $item));
                 }
             }
         }
