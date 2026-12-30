@@ -930,6 +930,12 @@ if (nonce && window.parent !== window && error) {
 
             return;
         }
+        // the focus moves on in the page: a press waiting in the editor is given up
+        if (e.key === 'Tab') {
+            send({ type: 'key', key: 'Tab' });
+
+            return;
+        }
         const k = typeof e.key === 'string' && e.key.length === 1 ? e.key.toLowerCase() : e.key;
         // a field of the page keeps its own Ctrl+Z
         const typing = e.target instanceof Element && (e.target.closest('input,textarea,select') || e.target.isContentEditable);

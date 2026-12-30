@@ -1118,6 +1118,20 @@ test('a press made while the draft is being saved is acted on once it is saved',
     }
 });
 
+test('words a failed send left behind are no longer held as unsent once another send took them', async (t) => {
+    const e = editor(t);
+    const commit = e.b.$wire.$commit;
+    e.b.$wire.$commit = async () => {
+        throw new Error('offline');
+    };
+    e.b.dirty = true;
+    await e.b.flush();
+    assert.ok(e.b.unsentFor, 'lost on its way');
+    e.b.$wire.$commit = commit;
+    await e.b.$wire.$commit(); // the draft saves itself, not through flush()
+    assert.equal(e.b.unsentFor, null);
+});
+
 test('a card the website fills says where it comes from; the block’s own heading is still typed in', async (t) => {
     const from = { src: 'SRC', edit: 'EDIT', note: 'NOTE', url: '/admin/content?section=posts' };
     const e = editor(t, { bound: { 0: from } });

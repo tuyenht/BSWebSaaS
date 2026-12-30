@@ -664,6 +664,7 @@ export function builder(cfg) {
         waits: [],
         // the last press on the page that came while an update was on its way (pressLater)
         later: null,
+        stamping: 0,
         toast: null,
         toastSeq: 0,
         // what a screen reader hears after «Hoàn tác» / «Làm lại» (x-bs-admin::sr-live)
@@ -1260,7 +1261,11 @@ export function builder(cfg) {
                         this.waits.splice(0).forEach((go) => go());
                     }
                 }
-                requestAnimationFrame(() => this.keepRev());
+                this.stamping++;
+                requestAnimationFrame(() => {
+                    this.stamping--;
+                    this.keepRev();
+                });
             });
         },
 
@@ -1304,15 +1309,16 @@ export function builder(cfg) {
 
         // A press on the page while an update is on its way (the draft saves itself soon after a change) is acted
         // on once the page is known to show the blocks as they are. The newest one counts, and none does after
-        // the page was drawn anew, or once the member went on elsewhere: another block chosen, the focus moved.
+        // the page was drawn anew, or once the member went on elsewhere: another block chosen, the focus moved,
+        // a step of the editor under way (it may move the blocks).
         pressLater() {
             const was = this.later;
-            if (!was || this.pending > 0) {
+            if (!was || this.pending + this.stamping > 0) {
                 return;
             }
             this.later = null;
             const frame = this.frames[this.shown];
-            if (frame === was.frame && this.typeCurrent(frame, this.rev) && this.sel === was.sel && globalThis.document?.activeElement === was.at) {
+            if (this.open && !this.busy && frame === was.frame && this.typeCurrent(frame, this.rev) && this.sel === was.sel && globalThis.document?.activeElement === was.at) {
                 this.pressed(was.d);
             }
         },
@@ -1543,7 +1549,7 @@ export function builder(cfg) {
                 const frame = this.frames[this.shown];
                 if (d.type === 'text' ? this.typeHears() : this.typeCurrent(frame, this.rev)) {
                     this.pressed(d);
-                } else if (this.pending > 0) {
+                } else if (this.pending + this.stamping > 0) {
                     this.later = { d, frame, sel: this.sel, at: globalThis.document?.activeElement };
                 }
             }
