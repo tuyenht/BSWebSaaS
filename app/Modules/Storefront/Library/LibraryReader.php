@@ -23,6 +23,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The documents of the library a visitor of the current website may see: posts whose main category is one
@@ -72,8 +73,9 @@ final readonly class LibraryReader
             return ['rows' => [], 'next' => null];
         }
         $query = $this->documents($locale, $within);
+        $closed = $text !== '' && $this->hasClosedSection();
         if ($text !== '') {
-            $query->whereIn('entries.id', $this->examined($anchor)->select('entries.id')->limit($this->examine)->toBase());
+            $query->whereIn('entries.id', $this->examined($anchor, $closed)->select('entries.id')->limit($this->examine)->toBase());
         }
         foreach (array_slice($words, 0, self::MAX_WORDS) as $i => $word) {
             // the last word, from two letters on, may be the start of one
@@ -84,7 +86,7 @@ final readonly class LibraryReader
         ['rows' => $rows, 'more' => $more] = $this->lists->window($query, Entry::class, ['page' => 1, 'after' => $text === '' ? $after : null]);
         $next = match (true) {
             $more => ListPage::ulidOf($rows->last()),
-            $text !== '' => $this->lastExamined($anchor),
+            $text !== '' => $this->lastExamined($anchor, $closed),
             default => null,
         };
 
@@ -133,14 +135,18 @@ final readonly class LibraryReader
      * The published posts of the website a search looks at, of any section a visitor may read and not past their end
      * time, in the order of the list: those after $anchor (undated ones last). The caller says how many.
      *
+     * The condition on official documents stands here only while the website has some to leave out ($closed): on a
+     * large website it alone lifts the statement's estimated cost so far that the planner picks a plan of many
+     * seconds.
+     *
      * @return Builder<Entry>
      */
-    private function examined(?Entry $anchor): Builder
+    private function examined(?Entry $anchor, bool $closed): Builder
     {
         $posts = Entry::query()->where('entries.type', 'post')->where('entries.status', 'published')
             ->where(static fn (Builder $open) => $open->whereNull('entries.expires_at')->orWhere('entries.expires_at', '>', now()))
             ->tap(static fn (Builder $shown) => app(HiddenSections::class)->exceptPosts($shown))
-            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
+            ->when($closed, static fn (Builder $shown) => $shown->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id')))
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC');
         if ($anchor === null) {
             return $posts;
@@ -153,10 +159,18 @@ final readonly class LibraryReader
                 ->whereRaw('(entries.published_at, entries.id) < (?::timestamptz, ?)', [$publishedAt, $anchor->id])->orWhereNull('entries.published_at'));
     }
 
-    /** The public id of the last post a search after $anchor looked at, or null when none is left after it. */
-    private function lastExamined(?Entry $anchor): ?string
+    /** Whether the website has official documents it may not show now. */
+    private function hasClosedSection(): bool
     {
-        $edge = $this->examined($anchor)->offset($this->examine - 1)->limit(2)->get(['entries.id', 'entries.ulid']);
+        [$hidden, $bindings] = app(LegalDocumentSection::class)->hiddenNow();
+
+        return (bool) DB::scalar("select {$hidden}", $bindings);
+    }
+
+    /** The public id of the last post a search after $anchor looked at, or null when none is left after it. */
+    private function lastExamined(?Entry $anchor, bool $closed): ?string
+    {
+        $edge = $this->examined($anchor, $closed)->offset($this->examine - 1)->limit(2)->get(['entries.id', 'entries.ulid']);
 
         return $edge->count() > 1 ? ListPage::ulidOf($edge->first()) : null;
     }

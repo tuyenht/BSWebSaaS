@@ -5,6 +5,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\LegalDocumentFiles;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Rbac\Context\TeamContext;
@@ -87,11 +88,11 @@ function dlpFile(Entry $entry): string
 }
 
 /** The plan gives the section or not, on a server where plans decide what a website shows. */
-function dlpPlan(int $siteId, bool $given): void
+function dlpPlan(int $siteId, bool $given, string $feature = 'sections.documents'): void
 {
     config(['tenancy.writes_by_plan' => true]);
     DB::connection('pgsql_admin')->table('site_features')->upsert(
-        [['site_id' => $siteId, 'feature_key' => 'sections.documents', 'value' => $given ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]],
+        [['site_id' => $siteId, 'feature_key' => $feature, 'value' => $given ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]],
         ['site_id', 'feature_key'],
         ['value', 'updated_at'],
     );
@@ -282,6 +283,27 @@ it('looks for words in a bounded number of the newest posts at a time, and goes 
     // the plain list is always whole
     dlpGet('/tai-lieu')->assertOk()->assertSeeInOrder(['Bản vẽ mới', 'Bảng giá', 'Chứng nhận', 'Bản vẽ cũ', 'Bảng màu'])->assertDontSee('rel="next"', false);
 });
+
+it('steps over the posts of a section the website may not show, and never names one as the last looked at', function (string $key): void {
+    app()->when(LibraryReader::class)->needs('$examine')->give(1);
+    $siteId = dlpSite();
+    $first = app(Tenancy::class)->enter($siteId, function () use ($key): string {
+        $closed = StorefrontCards::category('Mục khác', 'muc-khac');
+        ContentSection::query()->create(['key' => $key, 'label' => 'Mục khác', 'entry_type' => 'post', 'taxonomy_id' => $closed->id, 'permission_prefix' => 'entries', 'sort_order' => 3]);
+        StorefrontCards::post($closed, 'Bản vẽ kín một', 'kin-mot', CarbonImmutable::parse('2026-10-09 08:00:00', 'UTC'));
+        $first = dlpDocument('Bản vẽ mới', 'ban-ve-moi', day: '2026-10-08');
+        StorefrontCards::post($closed, 'Bản vẽ kín hai', 'kin-hai', CarbonImmutable::parse('2026-10-07 08:00:00', 'UTC'));
+        dlpDocument('Bản vẽ cũ', 'ban-ve-cu', day: '2026-10-06');
+
+        return $first->ulid;
+    });
+    dlpPlan($siteId, true);
+    dlpPlan($siteId, false, 'sections.'.$key);
+    config(['tenancy.writes_by_plan' => $key === 'news']);   // the official documents are closed by their own switch, plans aside
+
+    dlpGet('/tai-lieu?q=ban+ve')->assertOk()->assertSee('Bản vẽ mới')->assertDontSee('Bản vẽ cũ')->assertSee('sau='.$first.'"', false);
+    dlpGet('/tai-lieu?q=ban+ve&sau='.$first)->assertOk()->assertSee('Bản vẽ cũ')->assertDontSee('rel="next"', false);
+})->with(['one the plan leaves out' => ['news'], 'the official documents, switched off' => [LegalDocumentSection::KEY]]);
 
 it('goes on among documents without a date, and never after a post taken back to draft', function (): void {
     app()->when(LibraryReader::class)->needs('$examine')->give(1);
