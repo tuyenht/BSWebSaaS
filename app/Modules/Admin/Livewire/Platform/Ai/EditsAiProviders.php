@@ -181,13 +181,13 @@ trait EditsAiProviders
         $label = trim($label);
         $label = $label === '' ? __('admin.aic.pv_key_default', ['n' => count($this->pvKeys) + 1]) : $label;
         if (mb_strlen($label) > self::KEY_NAME_MAX) {
-            $this->addError('pvNewKey', __('validation.regex', ['Attribute' => __('admin.aic.pv_key_name')]));
+            $this->addError('pvNewKey', __('validation.regex', ['attribute' => __('admin.aic.pv_key_name')]));
 
             return;
         }
         // a key goes into a header: printable characters without a space
         if (preg_match('/\A[\x21-\x7E]{8,500}\z/', trim($secret)) !== 1) {
-            $this->addError('pvNewKey', __('validation.regex', ['Attribute' => __('admin.aic.pv_key_new')]));
+            $this->addError('pvNewKey', __('validation.regex', ['attribute' => __('admin.aic.pv_key_new')]));
 
             return;
         }
@@ -257,7 +257,7 @@ trait EditsAiProviders
         $name = ['name' => $this->pvName];
         switch ($result) {
             case AiProviderResult::NameTaken:
-                $this->addError('pvName', __('validation.unique', ['Attribute' => __('admin.aic.pv_name')]));
+                $this->addError('pvName', __('validation.unique', ['attribute' => __('admin.aic.pv_name')]));
 
                 return;
             case AiProviderResult::NoKey:

@@ -1,0 +1,307 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Livewire\Platform\Ai\Index;
+use App\Modules\Admin\Models\Ai\AiProvider;
+use App\Modules\Admin\Models\Ai\AiProviderKey;
+use App\Modules\Admin\Support\Ai\AiKeyVault;
+use App\Modules\Admin\Support\Ai\StoredAiKeys;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Shared\Ai\AiKeyUnavailable;
+use Database\Seeders\AiCatalogSeeder;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+
+/*
+ * The «Nhà cung cấp» tab of the AI console: trying, changing, pausing and resuming a provider and its keys.
+ * No provider is ever called: every request is faked.
+ */
+
+const APE_FIRST = 'test-key-first-1111';
+const APE_SECOND = 'test-key-second-2222';
+
+beforeEach(function (): void {
+    seedTenancy();
+    apeWipe();
+    DB::connection('pgsql_admin')->statement('truncate users restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    config(['ai.providers.anthropic.key' => 'test-server-key-0000', 'ai.providers.openai.key' => '', 'ai.providers.gemini.key' => '']);
+    Http::preventStrayRequests();
+    $this->seed(AiCatalogSeeder::class);
+    $this->admin = apePerson('super_admin');
+    $this->claude = AiProvider::query()->where('driver', 'anthropic')->sole();
+});
+
+afterEach(function (): void {
+    apeWipe();
+});
+
+function apeWipe(): void
+{
+    DB::connection('pgsql_admin')->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily, ai_eval_runs, ai_task_routes, ai_model_prices, ai_model_channels, ai_models, ai_provider_keys, ai_providers restart identity cascade');
+}
+
+function apePerson(string $role): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformStaffRoster::class)->setRole($user, $role);
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user;
+}
+
+function apeScreen(User $as): Testable
+{
+    return Livewire::actingAs($as)->withQueryParams(['tab' => 'providers'])->test(Index::class);
+}
+
+function apeKey(AiProvider $provider, string $secret, string $status = 'active'): AiProviderKey
+{
+    $key = app(AiKeyVault::class)->store($provider, 'Khoá '.substr($secret, -4), $secret);
+    AiProviderKey::query()->whereKey($key->id)->update(['status' => $status]);
+
+    return $key->refresh();
+}
+
+function apeCommit(AiProvider $provider, string $status = 'active'): void
+{
+    AiProvider::query()->whereKey($provider->id)->update(['no_training' => true, 'dpa_signed_at' => '2026-12-01', 'status' => $status]);
+}
+
+/** @return array<int, array<string, mixed>> what was audited about the AI providers, oldest first */
+function apeAudit(): array
+{
+    return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'like', 'platform.ai_provider.%')->orderBy('id')->get()
+        ->map(fn (object $row): array => ['action' => $row->action, 'actor' => $row->actor_id] + (array) json_decode((string) $row->meta, true))->all();
+}
+
+it('lets only the administrators change a provider, whatever is asked', function (string $method, array $args, string $role): void {
+    $args = array_map(fn (string|bool $arg): string|bool => $arg === 'ULID' ? $this->claude->ulid : $arg, $args);
+    apeScreen(apePerson($role))->call($method, ...$args)->assertForbidden();
+    expect($this->claude->refresh()->status)->toBe('active')->and(AiProviderKey::query()->count())->toBe(0);
+})->with([
+    ['testProvider', ['ULID']], ['testDraft', []], ['editProvider', ['ULID']], ['resumeProvider', ['ULID']], ['pauseProvider', ['ULID']],
+    ['confirmPause', []], ['cancelPause', []], ['undoPause', []], ['addKey', ['x', APE_FIRST]], ['switchKey', ['x', true]], ['dropKey', ['x']],
+    ['saveProvider', []], ['dropDraft', []],
+])->with(['billing', 'support']);
+
+it('offers the buttons to the administrators, on the providers it can change', function (): void {
+    apeScreen($this->admin)->assertSeeHtml("editProvider('{$this->claude->ulid}')")->assertSeeHtml("pauseProvider('{$this->claude->ulid}')")
+        ->assertDontSeeHtml("editProvider('".AiProvider::query()->where('driver', 'bedrock')->value('ulid')."')");
+    apeScreen($this->admin)->call('editProvider', AiProvider::query()->where('driver', 'bedrock')->value('ulid'))->assertNotFound();
+});
+
+it('stores a new key at once but uses it only after saving, and shows its last four characters alone', function (): void {
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvOpen', true)->assertSee(__('admin.aic.pv_server_key'))
+        ->call('addKey', '', APE_FIRST)->assertHasNoErrors()->assertSee(__('admin.aic.pv_key_default', ['n' => 1]))->assertSee('…1111');
+    expect(json_encode($screen->snapshot).$screen->html())->not->toContain(APE_FIRST)
+        ->and(app(StoredAiKeys::class)->keyFor('anthropic'))->toBeNull();
+
+    $screen->call('saveProvider')->assertHasNoErrors()->assertSet('pvOpen', false)->assertSet('toast', __('admin.aic.pv_saved', ['name' => 'Anthropic']));
+    expect(app(StoredAiKeys::class)->keyFor('anthropic')?->secret->reveal())->toBe(APE_FIRST)
+        // it ran without its commitments and still does
+        ->and($this->claude->refresh()->status)->toBe('active');
+    expect(apeAudit())->toBe([
+        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'last4' => '1111', 'change' => 'stored', 'provider' => 'Anthropic'],
+        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'last4' => '1111', 'change' => 'on', 'provider' => 'Anthropic'],
+    ]);
+});
+
+it('forgets the keys added in a dialog that is cancelled, and nothing else', function (): void {
+    $kept = apeKey($this->claude, APE_FIRST);
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Mới', APE_SECOND)
+        ->call('switchKey', $kept->ulid, false)->set('pvName', 'Khác')->call('dropDraft');
+    expect(AiProviderKey::query()->pluck('status', 'ulid')->all())->toBe([$kept->ulid => 'active'])
+        ->and($this->claude->refresh()->name)->toBe('Anthropic');
+});
+
+it('turns keys on and off and deletes them when the dialog is saved', function (): void {
+    $first = apeKey($this->claude, APE_FIRST);
+    $second = apeKey($this->claude, APE_SECOND, 'off');
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('switchKey', $second->ulid, true)->call('switchKey', $first->ulid, false);
+    expect($first->refresh()->status)->toBe('active');
+    $screen->call('saveProvider')->assertHasNoErrors();
+    expect([$first->refresh()->status, $second->refresh()->status])->toBe(['off', 'active']);
+
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('dropKey', $first->ulid)->call('saveProvider')->assertHasNoErrors();
+    expect(AiProviderKey::query()->pluck('ulid')->all())->toBe([$second->ulid])
+        ->and(array_column(apeAudit(), 'change'))->toBe(['off', 'on', 'deleted']);
+});
+
+it('keeps the last key in use', function (): void {
+    $only = apeKey($this->claude, APE_FIRST);
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('switchKey', $only->ulid, false)->call('dropKey', $only->ulid)
+        ->assertSet('pvKeys.0.on', true)->call('saveProvider')->assertHasNoErrors();
+    expect($only->refresh()->status)->toBe('active');
+});
+
+it('refuses to save a provider with no key a call could use', function (): void {
+    $openai = AiProvider::query()->where('driver', 'openai')->sole();
+    apeScreen($this->admin)->call('editProvider', $openai->ulid)->set('pvName', 'Khác')->call('saveProvider')->assertHasErrors('pvKeys');
+    // an expired key is no key, also beside the server configuration's
+    $old = apeKey($this->claude, APE_FIRST);
+    AiProviderKey::query()->whereKey($old->id)->update(['expires_at' => now()->subDay()]);
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvName', 'Khác')->call('saveProvider')->assertHasErrors('pvKeys');
+    expect(AiProvider::query()->where('name', 'Khác')->exists())->toBeFalse();
+});
+
+it('refuses a key that is stored already, or is no key', function (): void {
+    apeKey($this->claude, APE_FIRST);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid);
+    $screen->call('addKey', '', APE_FIRST)->assertHasErrors('pvNewKey')->assertSee(__('admin.aic.pv_key_twice'));
+    foreach (['short', "two words here\nand a line", 'khoá-có-dấu-1234'] as $wrong) {
+        $screen->call('addKey', '', $wrong)->assertHasErrors('pvNewKey')->assertDontSee($wrong);
+    }
+    // the same key twice in one dialog waits once
+    $screen->call('addKey', 'A', APE_SECOND)->call('addKey', 'B', APE_SECOND)->assertHasNoErrors()->assertCount('pvKeys', 2);
+    expect(AiProviderKey::query()->count())->toBe(2);
+});
+
+it('refuses to save over what somebody else changed meanwhile', function (Closure $change): void {
+    apeKey($this->claude, APE_FIRST);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Mới', APE_SECOND)->set('pvName', 'Khác');
+    $change($this->claude);
+    $screen->call('saveProvider')->assertHasErrors('pvSave')->assertSee(__('admin.aic.pv_stale'))->assertSet('pvOpen', true);
+    expect(AiProvider::query()->where('name', 'Khác')->exists())->toBeFalse();
+})->with([
+    'a field' => [fn (AiProvider $provider) => AiProvider::query()->whereKey($provider->id)->update(['no_training' => true])],
+    'a key' => [fn (AiProvider $provider) => apeKey($provider, 'test-key-third-3333')],
+    'the added key' => [fn () => AiKeyVault::pending(AiProviderKey::query())->delete()],
+]);
+
+it('says when another provider has the name', function (): void {
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvName', ' openai ')->call('saveProvider')->assertHasErrors('pvName')
+        ->set('pvName', ' ')->call('saveProvider')->assertHasErrors('pvName')
+        ->set('pvName', 'Claude')->call('saveProvider')->assertHasNoErrors();
+    expect($this->claude->refresh()->name)->toBe('Claude');
+});
+
+it('asks before a pause stops the AI, then pauses and can take it back', function (): void {
+    // it runs without its commitments: taking the pause back lets it run as before
+    $screen = apeScreen($this->admin)->call('pauseProvider', $this->claude->ulid)->assertSet('pauseOpen', true)->assertSee(__('admin.aic.pv_pause_stops', ['name' => 'Anthropic']));
+    expect($this->claude->refresh()->status)->toBe('active');
+    $screen->call('cancelPause')->assertSet('pauseOpen', false)->call('confirmPause')->assertNotFound();
+
+    $screen = apeScreen($this->admin)->call('pauseProvider', $this->claude->ulid)->call('confirmPause')->assertSet('toast', __('admin.aic.pv_paused_toast', ['name' => 'Anthropic']));
+    expect($this->claude->refresh()->status)->toBe('paused')
+        ->and(fn () => app(StoredAiKeys::class)->keyFor('anthropic'))->toThrow(AiKeyUnavailable::class);
+    $screen->call('undoPause');
+    expect($this->claude->refresh()->status)->toBe('active')->and(array_column(apeAudit(), 'to'))->toBe(['paused', 'active']);
+    $screen->call('undoPause')->assertNotFound();
+});
+
+it('does not take a pause back once the provider was changed', function (): void {
+    $screen = apeScreen($this->admin)->call('pauseProvider', $this->claude->ulid)->call('confirmPause');
+    AiProvider::query()->whereKey($this->claude->id)->update(['name' => 'Khác']);
+    $screen->call('undoPause')->assertSet('toast', __('admin.aic.pv_stale'));
+    expect($this->claude->refresh()->status)->toBe('paused');
+});
+
+it('pauses a provider no call uses without asking', function (): void {
+    $openai = AiProvider::query()->where('driver', 'openai')->sole();
+    apeKey($openai, APE_FIRST);
+    apeCommit($openai);
+    apeScreen($this->admin)->call('pauseProvider', $openai->ulid)->assertSet('pauseOpen', false);
+    expect($openai->refresh()->status)->toBe('paused');
+});
+
+it('pauses a running provider when a commitment is taken back, after asking', function (): void {
+    apeCommit($this->claude);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvDpa', false)->call('saveProvider')->assertSet('pauseOpen', true)->assertSet('pvOpen', true);
+    expect($this->claude->refresh()->status)->toBe('active')->and($this->claude->dpa_signed_at)->not->toBeNull();
+    $screen->call('confirmPause')->assertSet('pvOpen', false)->assertSet('toast', __('admin.aic.pv_saved_missing', ['name' => 'Anthropic']));
+    expect($this->claude->refresh()->status)->toBe('paused')->and($this->claude->dpa_signed_at)->toBeNull();
+});
+
+it('lets a paused provider run only with both commitments, through the dialog when one is missing', function (): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['status' => 'paused', 'no_training' => true]);
+    $screen = apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->assertSet('pvOpen', true)->assertSet('toast', __('admin.aic.pv_commit_toast', ['name' => 'Anthropic']));
+    $screen->call('saveProvider')->assertSet('toast', __('admin.aic.pv_saved_missing', ['name' => 'Anthropic']));
+    expect($this->claude->refresh()->status)->toBe('paused');
+
+    // no key was ever stored: it runs on the server configuration's
+    apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->set('pvDpa', true)->call('saveProvider')->assertSet('toast', __('admin.aic.pv_on_toast', ['name' => 'Anthropic']));
+    expect($this->claude->refresh()->status)->toBe('active');
+});
+
+it('turns a provider on at once when nothing is missing, and never without a key', function (): void {
+    apeCommit($this->claude, 'paused');
+    apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->assertSet('pvOpen', false);
+    expect($this->claude->refresh()->status)->toBe('active');
+
+    $openai = AiProvider::query()->where('driver', 'openai')->sole();
+    apeCommit($openai, 'paused');
+    apeScreen($this->admin)->call('resumeProvider', $openai->ulid)->assertSet('pvOpen', true)->assertHasErrors('pvKeys');
+    expect($openai->refresh()->status)->toBe('paused');
+});
+
+it('tries a key at the vendor\'s own address, with the key in a header', function (string $driver, string $url, string $header, string $prefix): void {
+    Http::fake([$url => Http::response(['data' => []])]);
+    $provider = AiProvider::query()->where('driver', $driver)->sole();
+    $key = apeKey($provider, APE_FIRST);
+    $screen = apeScreen($this->admin)->call('testProvider', $provider->ulid)->assertSet('toastTone', 'success');
+    Http::assertSentCount(1);
+    Http::assertSent(fn (Request $request): bool => $request->url() === $url && $request->header($header) === [$prefix.APE_FIRST]);
+    expect($key->refresh()->last_verified_at)->not->toBeNull()->and(json_encode($screen->snapshot))->not->toContain(APE_FIRST);
+})->with([
+    ['anthropic', 'https://api.anthropic.com/v1/models', 'x-api-key', ''],
+    ['openai', 'https://api.openai.com/v1/models', 'Authorization', 'Bearer '],
+    ['gemini', 'https://generativelanguage.googleapis.com/v1beta/models', 'x-goog-api-key', ''],
+]);
+
+it('tries the draft, a key not saved yet too, which still waits afterwards', function (): void {
+    Http::fake(['*' => Http::response(['data' => []])]);
+    $old = apeKey($this->claude, APE_FIRST);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Mới', APE_SECOND)->call('switchKey', $old->ulid, false)->call('testDraft');
+    Http::assertSentCount(1);
+    Http::assertSent(fn (Request $request): bool => $request->header('x-api-key') === [APE_SECOND]);
+    $screen->assertSet('pvKeys.1.checked', true)->assertSet('pvKeys.0.checked', false);
+    expect(AiKeyVault::pending(AiProviderKey::query())->count())->toBe(1);
+});
+
+it('says a key does not work without the vendor\'s words', function (Closure $answer): void {
+    Http::fake(['*' => $answer]);
+    $key = apeKey($this->claude, APE_FIRST);
+    apeScreen($this->admin)->call('testProvider', $this->claude->ulid)->assertSet('toast', __('admin.aic.pv_test_failed', ['name' => 'Anthropic']))->assertDontSee('vendor-words');
+    Http::assertSentCount(1);
+    expect($key->refresh()->last_verified_at)->toBeNull();
+})->with([
+    'refused' => [fn () => Http::response(['error' => 'vendor-words'], 401)],
+    'a redirect, not followed' => [fn () => Http::response('', 302, ['Location' => 'https://example.com/'])],
+]);
+
+it('says a vendor that cannot be reached does not answer', function (): void {
+    Http::fake(['*' => fn () => throw new ConnectionException('vendor-words')]);
+    apeKey($this->claude, APE_FIRST);
+    apeScreen($this->admin)->call('testProvider', $this->claude->ulid)->assertSet('toast', __('admin.aic.pv_test_failed', ['name' => 'Anthropic']));
+});
+
+it('sends no key for a provider with another address', function (string $address): void {
+    Http::fake(['*' => Http::response(['data' => []])]);
+    AiProvider::query()->whereKey($this->claude->id)->update(['base_url' => $address]);
+    apeKey($this->claude->refresh(), APE_FIRST);
+    apeScreen($this->admin)->call('testProvider', $this->claude->ulid)->assertSet('toastTone', 'error');
+    Http::assertNothingSent();
+})->with(['https://example.com/v1', 'https://api.anthropic.com.example.com/v1', 'https://api.anthropic.com:8443/v1']);
+
+it('tries no more than a few times a minute, and nothing without a key', function (): void {
+    Http::fake(['*' => Http::response(['data' => []])]);
+    apeScreen($this->admin)->call('testProvider', $this->claude->ulid)->assertSet('toast', __('admin.aic.pv_test_no_key'));
+    apeKey($this->claude, APE_FIRST);
+    $screen = apeScreen($this->admin);
+    foreach (range(1, 7) as $ignored) {
+        $screen->call('testProvider', $this->claude->ulid);
+    }
+    Http::assertSentCount(6);
+    $screen->assertSet('toastTone', 'error');
+});

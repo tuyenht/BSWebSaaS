@@ -4,6 +4,7 @@
     use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess as Access;
     use App\Modules\Admin\Support\Ai\Console\AiConsoleData as Data;
     use App\Modules\Admin\Support\Ai\Console\AiMoney;
+    use App\Modules\Admin\Support\Ai\Console\AiProviderProbe as Probe;
     use Illuminate\Support\Js;
     use Illuminate\Support\Number;
 
@@ -278,16 +279,16 @@
                     </div>
                 </section>
             @elseif ($tab === Access::PROVIDERS)
-                @php $cols = '@min-[64rem]/ai:grid @min-[64rem]/ai:grid-cols-[minmax(12.5rem,1fr)_14.375rem_9.375rem_9rem]'; @endphp
+                @php $cols = '@min-[64rem]/ai:grid @min-[64rem]/ai:grid-cols-[minmax(12.5rem,1fr)_11rem_8rem_9rem_19rem]'; @endphp
                 <div class="{{ $card }}">
                     <div class="hidden {{ $cols }} gap-3 rounded-t-md border-b border-border bg-surface-muted px-4 py-2 text-small font-semibold text-text-muted" aria-hidden="true">
-                        @foreach (['provider', 'does', 'activity', 'data'] as $key)
+                        @foreach (['provider', 'does', 'activity', 'data', 'actions'] as $key)
                             <div>{{ __('admin.aic.col_'.$key) }}</div>
                         @endforeach
                     </div>
                     @foreach ($catalog->providers as $provider)
                         @php $paused = $provider->status !== 'active'; $ok = $catalog->dataCommitted($provider); @endphp
-                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-3 last:border-b-0 {{ $cols }}" wire:key="provider-{{ $provider->id }}">
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-3 last:border-b-0 {{ $cols }}" wire:key="provider-{{ $provider->ulid }}">
                             <div class="min-w-0 basis-full">
                                 <div class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $provider->name }}</div>
                                 <p class="{{ $sub }}">{{ __('admin.aic.kind_'.str_replace('-', '_', $provider->driver)) }} · {{ __('admin.aic.models_keys', ['models' => $catalog->channelsOf($provider)->count(), 'keys' => $catalog->keys[$provider->id] ?? 0]) }}</p>
@@ -301,6 +302,13 @@
                                 <x-bs-admin::badge :color="$paused ? 'secondary' : 'success'" soft pill><x-bs-admin::icon :name="$paused ? 'ri-pause-circle' : 'ri-checkbox-circle'" />{{ __($paused ? 'admin.aic.paused' : 'admin.aic.running') }}</x-bs-admin::badge>
                             </div>
                             <div><x-bs-admin::badge :color="$ok ? 'success' : 'warning'" soft pill><x-bs-admin::icon :name="$ok ? 'ri-shield-check' : 'ri-shield-keyhole'" />{{ __($ok ? 'admin.aic.data_ok' : 'admin.aic.data_missing') }}</x-bs-admin::badge></div>
+                            <div class="flex flex-wrap gap-1.5">
+                                @if ($provider->status !== 'retired' && in_array($provider->driver, Probe::drivers(), true))
+                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="testProvider('{{ $provider->ulid }}')" :aria-label="__('admin.aic.pv_test').' '.$provider->name"><x-bs-admin::icon name="ri-plug" :class="$glyph" />{{ __('admin.aic.pv_test') }}</x-bs-admin::button>
+                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="editProvider('{{ $provider->ulid }}')" :aria-label="__('admin.aic.pv_edit').' '.$provider->name"><x-bs-admin::icon name="ri-pencil" :class="$glyph" />{{ __('admin.aic.pv_edit') }}</x-bs-admin::button>
+                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="{{ $paused ? 'resumeProvider' : 'pauseProvider' }}('{{ $provider->ulid }}')" :aria-label="__($paused ? 'admin.aic.pv_turn_on' : 'admin.aic.paused').' '.$provider->name"><x-bs-admin::icon :name="$paused ? 'ri-play-circle' : 'ri-pause-circle'" :class="$glyph" />{{ __($paused ? 'admin.aic.pv_turn_on' : 'admin.aic.paused') }}</x-bs-admin::button>
+                                @endif
+                            </div>
                         </div>
                     @endforeach
                 </div>
@@ -376,5 +384,8 @@
                 </div>
             @endif
         </div>
+    @endif
+    @if ($manages)
+        @include('admin::livewire.platform.ai.partials.provider-dialog')
     @endif
 </div>
