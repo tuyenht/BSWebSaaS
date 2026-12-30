@@ -120,7 +120,7 @@ it('refuses a look that is not in its list and accepts a listed one or none', fu
     foreach ([['entry_grid', 'variant', 'carousel'], ['product_grid', 'bg', 'neon'], ['contact', 'variant', 'Cards'], ['cta', 'variant', 1]] as [$type, $prop, $value]) {
         $validator = validateBlocks([['type' => $type, 'props' => [$prop => $value]]]);
         expect($validator->fails())->toBeTrue("{$type}.{$prop}={$value} should fail")
-            ->and($validator->errors()->first('blocks'))->toBe(__('entries.err_block_option_invalid', ['type' => $type]));
+            ->and($validator->errors()->first('blocks'))->toBe(__('entries.err_block_option_invalid', ['type' => __('entries.block.'.$type)]));
     }
 });
 

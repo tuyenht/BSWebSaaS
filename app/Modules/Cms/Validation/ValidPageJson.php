@@ -177,7 +177,7 @@ final readonly class ValidPageJson implements ValidationRule
             }
 
             if (! is_array($block['props'])) {
-                $fail(__('entries.err_block_props_invalid', ['type' => $type]));
+                $fail(__('entries.err_block_props_invalid', ['type' => self::named($type)]));
 
                 return;
             }
@@ -191,7 +191,7 @@ final readonly class ValidPageJson implements ValidationRule
 
             $schema = $this->registry->schemaFor($type);
             if (! BlockLists::ordered($block['props'], $schema)) {
-                $fail(__('entries.err_block_props_invalid', ['type' => $type]));
+                $fail(__('entries.err_block_props_invalid', ['type' => self::named($type)]));
 
                 return;
             }
@@ -210,13 +210,13 @@ final readonly class ValidPageJson implements ValidationRule
             }
 
             if (! $this->urlPropsSafe($block['props'], $schema)) {
-                $fail(__('entries.err_block_link_invalid', ['type' => $type]));
+                $fail(__('entries.err_block_link_invalid', ['type' => self::named($type)]));
 
                 return;
             }
 
             if (! $this->choicesValid($block['props'], $schema) || ! BlockIcons::buttonsValid($block['props'], $schema)) {
-                $fail(__('entries.err_block_option_invalid', ['type' => $type]));
+                $fail(__('entries.err_block_option_invalid', ['type' => self::named($type)]));
 
                 return;
             }
@@ -533,13 +533,18 @@ final readonly class ValidPageJson implements ValidationRule
             if ($kind === 'list' && is_array($value)) {
                 $count = count($value);
                 if (is_int($spec['max'] ?? null) && $count > $spec['max']) {
-                    return __('entries.err_block_list_max', ['type' => $type, 'max' => $spec['max']]);
+                    return __('entries.err_block_list_max', ['type' => self::named($type), 'max' => $spec['max']]);
+                }
+                // A list that names `max_each` holds at most that many items per value of one field.
+                $each = $spec['max_each'] ?? null;
+                if (is_array($each) && $this->mostAlike($value, Cast::string($each[0] ?? ''), $spec['of'] ?? null) > Cast::int($each[1] ?? 0)) {
+                    return __('entries.err_block_column_max', ['type' => self::named($type), 'max' => Cast::int($each[1] ?? 0)]);
                 }
                 // A list that names `min_of` counts only the items whose field of that name is not
                 // blank — the ones the storefront can actually draw.
                 $usable = is_string($spec['min_of'] ?? null) ? $this->usableItems($value, $spec['min_of']) : $count;
                 if (is_int($spec['min'] ?? null) && $count > 0 && $usable < $spec['min']) {
-                    return __('entries.err_block_list_min', ['type' => $type, 'min' => $spec['min']]);
+                    return __('entries.err_block_list_min', ['type' => self::named($type), 'min' => $spec['min']]);
                 }
                 $of = $spec['of'] ?? null;
                 if (is_array($of) && ! (isset($of['type']) && is_string($of['type']))) {
@@ -558,16 +563,16 @@ final readonly class ValidPageJson implements ValidationRule
                 $number = is_int($value) ? $value : (is_string($value) && preg_match('/\A-?\d{1,15}\z/', $value) === 1 ? (int) $value : null);
                 if ($number !== null && is_int($spec['min'] ?? null) && is_int($spec['max'] ?? null)
                     && ($number < $spec['min'] || $number > $spec['max'])) {
-                    return __('entries.err_block_number_range', ['type' => $type, 'min' => $spec['min'], 'max' => $spec['max']]);
+                    return __('entries.err_block_number_range', ['type' => self::named($type), 'min' => $spec['min'], 'max' => $spec['max']]);
                 }
                 if ($number === null || $number < ($spec['min'] ?? PHP_INT_MIN) || $number > ($spec['max'] ?? PHP_INT_MAX)) {
-                    return __('entries.err_block_number_invalid', ['type' => $type]);
+                    return __('entries.err_block_number_invalid', ['type' => self::named($type)]);
                 }
             }
 
             if ($kind === 'textarea' && is_int($spec['max_lines'] ?? null) && is_string($value)
                 && count(array_filter(preg_split('/\R/u', $value) ?: [], static fn (string $line): bool => trim($line) !== '')) > $spec['max_lines']) {
-                return __('entries.err_block_lines_max', ['type' => $type, 'max' => $spec['max_lines']]);
+                return __('entries.err_block_lines_max', ['type' => self::named($type), 'max' => $spec['max_lines']]);
             }
         }
 
@@ -615,6 +620,33 @@ final readonly class ValidPageJson implements ValidationRule
         }
 
         return null;
+    }
+
+    /**
+     * How many items share one value of $field, at most; an item without it counts with the field's default.
+     *
+     * @param  array<array-key, mixed>  $items
+     */
+    private function mostAlike(array $items, string $field, mixed $of): int
+    {
+        $spec = is_array($of) ? ($of[$field] ?? null) : null;
+        $default = is_array($spec) ? Cast::string($spec['default'] ?? '') : '';
+        $alike = [];
+        foreach ($items as $item) {
+            $held = is_array($item) ? ($item[$field] ?? null) : null;
+            $held = is_scalar($held) && (string) $held !== '' ? (string) $held : $default;
+            $alike[$held] = ($alike[$held] ?? 0) + 1;
+        }
+
+        return $alike === [] ? 0 : max($alike);
+    }
+
+    /** The block's name as the builder shows it; its type when it has none. */
+    private static function named(string $type): string
+    {
+        $name = __('entries.block.'.$type);
+
+        return is_string($name) && $name !== 'entries.block.'.$type ? $name : $type;
     }
 
     /**

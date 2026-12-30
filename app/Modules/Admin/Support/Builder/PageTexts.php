@@ -60,8 +60,9 @@ final class PageTexts
         }
         $fields = [];
         foreach ($of as $field => $inner) {
-            // the unit of a figure is drawn beside its number, never as words of its own
-            if (is_array($inner) && ! ($field === 'suffix' && $of === SectionProps::STAT_ITEM)) {
+            // the unit of a figure is drawn beside its number, never as words of its own, and what a picture
+            // shows is read out, never seen
+            if (is_array($inner) && $field !== 'alt' && ! ($field === 'suffix' && $of === SectionProps::STAT_ITEM)) {
                 array_push($fields, ...self::fields($path.'.*.'.$field, $inner));
             }
         }

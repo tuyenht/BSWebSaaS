@@ -25,6 +25,7 @@ use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\DrawsPickedList;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\ItemFields;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\MapLink;
 use App\Modules\Theme\Components\SectionProps;
@@ -194,10 +195,10 @@ final readonly class PublishChecklist
             $lost = $warn ? $this->lostLinks($locale, $blocks, $host) : [];
             foreach ($blocks as $index => $block) {
                 $type = is_string($block['type'] ?? null) ? $block['type'] : '';
-                $props = is_array($block['props'] ?? null) ? $block['props'] : [];
                 if (! $this->components->has($type)) {
                     continue;
                 }
+                $props = $this->drawn($type, $block);
                 $name = self::blockName($type);
                 $this->content($out, $locale, $index, $name, $props, $warn);
                 $this->links($out, $locale, $index, $name, $type, $props, $refs, $warn);
@@ -214,6 +215,35 @@ final readonly class PublishChecklist
         }
 
         return $out;
+    }
+
+    /**
+     * The props of a block as every check reads them: without what an item of its lists keeps and does not
+     * draw. An item that draws a picture and nothing else draws nothing, its link neither, while no picture is chosen.
+     *
+     * @param  array<array-key, mixed>  $block
+     * @return array<array-key, mixed>
+     */
+    private function drawn(string $type, array $block): array
+    {
+        $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+        if (! $this->components->has($type)) {
+            return $props;
+        }
+        $schema = $this->components->schemaFor($type);
+        $props = ItemFields::used($schema, $props);
+        foreach ($schema as $key => $spec) {
+            if (isset($spec['uses']) && is_array($props[$key] ?? null)) {
+                // an empty item, so the others keep their number
+                $props[$key] = array_map(static function (mixed $item) use ($spec): mixed {
+                    $fields = is_array($item) ? ItemFields::of($spec, $item) : [];
+
+                    return isset($fields['image'], $fields['alt']) && ($item['image'] ?? null) === null ? [] : $item;
+                }, $props[$key]);
+            }
+        }
+
+        return $props;
     }
 
     /**
@@ -470,8 +500,9 @@ final readonly class PublishChecklist
     }
 
     /**
-     * The pictures of a block a visitor sees (its background, a style, is decoration): a top-level
-     * image prop, and each item's of a list.
+     * The pictures of a block a visitor sees and the library has to describe (its background, a style, is
+     * decoration): a top-level image prop, and each item's of a list. An item with a field for its own
+     * words is left out when it has them, or when it has none and is no link: then it only decorates.
      *
      * @param  array<string, mixed>  $schema
      * @param  array<array-key, mixed>  $props
@@ -489,8 +520,15 @@ final readonly class PublishChecklist
             }
             if (($spec['type'] ?? null) === 'list' && is_array($spec['of'] ?? null) && is_array($props[$key] ?? null)) {
                 foreach (array_values($props[$key]) as $n => $item) {
-                    foreach ($spec['of'] as $sub => $subSpec) {
-                        if (is_array($subSpec) && ($subSpec['type'] ?? null) === 'image' && is_array($item) && is_int($item[$sub] ?? null)) {
+                    if (! is_array($item)) {
+                        continue;
+                    }
+                    $fields = ItemFields::of($spec, $item);
+                    if (isset($fields['alt']) && (trim(Cast::string($item['alt'] ?? '')) !== '' || ! self::hasTarget($item, 'url'))) {
+                        continue;
+                    }
+                    foreach ($fields as $sub => $subSpec) {
+                        if (is_array($subSpec) && ($subSpec['type'] ?? null) === 'image' && is_int($item[$sub] ?? null)) {
                             $found[] = [$item[$sub], $n, $key];
                         }
                     }
@@ -523,7 +561,7 @@ final readonly class PublishChecklist
         foreach ($bodies as $locale => $blocks) {
             foreach ($blocks as $block) {
                 $type = Cast::string($block['type'] ?? '');
-                $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+                $props = $this->drawn($type, $block);
                 if ($type === 'form') {
                     $forms[self::formKey($props)] = true;
                 } elseif ($type === 'entry_grid' && ! EntryGridComponent::picked($props)) {
@@ -670,8 +708,8 @@ final readonly class PublishChecklist
         $links = [];
         foreach ($blocks as $index => $block) {
             $type = is_string($block['type'] ?? null) ? $block['type'] : '';
-            $props = is_array($block['props'] ?? null) ? $block['props'] : [];
             if ($this->components->has($type)) {
+                $props = $this->drawn($type, $block);
                 // a slider's older band buttons are drawn on the slides that have none of their own
                 $links[$index] = $this->anchorLinks($this->components->schemaFor($type), $type === SlideButtons::TYPE ? SlideButtons::move($props) : $props);
             }
@@ -704,6 +742,8 @@ final readonly class PublishChecklist
                 continue;
             }
             $labelProp = ButtonLink::labelProp($spec);
+            // the link of a picture has no words of its own: its item does not use the label
+            $labelProp = isset($schema[$labelProp ?? '']) ? $labelProp : null;
             if ($labelProp !== null || ($spec['type'] ?? null) === 'url') {
                 $do = $props[$key.ButtonLink::SUFFIX] ?? null;
                 $plain = trim(Cast::string($props[$key] ?? ''));
@@ -723,7 +763,7 @@ final readonly class PublishChecklist
             if (is_array($of) && ! isset($of['type']) && is_array($props[$key] ?? null)) {
                 foreach ($props[$key] as $item) {
                     if (is_array($item)) {
-                        array_push($found, ...$this->anchorLinks($of, $item));
+                        array_push($found, ...$this->anchorLinks(ItemFields::of($spec, $item), $item));
                     }
                 }
             }
