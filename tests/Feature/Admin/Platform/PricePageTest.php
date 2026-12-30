@@ -9,6 +9,7 @@ use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutSwitch;
+use App\Modules\Billing\Support\IncludedFeatureStates;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Billing\Support\PublicPriceList;
 use App\Modules\Shared\Support\Cast;
@@ -282,6 +283,23 @@ it('gives a plan not open yet no price, no offer and no way to buy it', function
         ->and([$shop['monthly'], $shop['yearly'], $shop['separately']])->toBe([null, null, null]);
     $page->assertSee($shop['name'])->assertSee(__('price_page.soon_badge'))->assertDontSee('goi=plan.shop')->assertDontSee('649.000');
     expect(array_column(pricePageProducts($page), 'name'))->not->toContain($shop['name']);
+});
+
+it('says «sắp có» of a feature in every plan that does not run yet, as of one the catalog marks as coming', function (): void {
+    pricePageItem('feature.mail', ['is_coming_soon' => true]);
+    $page = pricePageText(pricePageGet()->assertOk());
+    $included = array_filter(pricePageList()->features, static fn (array $feature): bool => $feature['everywhere']);
+
+    expect(array_column($included, 'code'))->toContain('feature.export', 'feature.mail', 'feature.float');
+    foreach ($included as $feature) {
+        $soon = $feature['code'] === 'feature.mail' || IncludedFeatureStates::runs($feature['code']) === false;
+        $marked = $feature['name'].' ('.__('price_page.soon').')';
+
+        expect($feature['state'])->toBe($soon ? 'soon' : 'held', $feature['code'])
+            ->and($feature['price'])->toBeNull()
+            ->and($page)->toContain($feature['name']);
+        $soon ? expect($page)->toContain($marked) : expect($page)->not->toContain($marked);
+    }
 });
 
 it('shows a scheduled price once it starts and keeps no page past that moment', function (): void {
