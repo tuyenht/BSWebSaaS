@@ -205,7 +205,7 @@
                                             </span>
                                         @enderror
                                     </div>
-                                    <x-bs-admin::switch :checked="$key === 'search' ? $search : $shownMotion" aria-labelledby="{{ $fid }}-l" wire:click="{{ $key === 'search' ? 'toggleSearch' : 'toggleMotion' }}" :data-ferr-focus="$bad" />
+                                    <x-bs-admin::switch :checked="$key === 'search' ? $search : $shownMotion" aria-labelledby="{{ $fid }}-l" wire:click="{{ $key === 'search' ? 'toggleSearch' : 'toggleMotion' }}" :data-ferr-focus="$bad" :aria-describedby="$bad ? $errId : null" />
                                 </div>
                                 @continue
                             @endif
@@ -217,8 +217,9 @@
                                     // The design gives the density's choice no line under it.
                                     $hinted = $key !== 'density';
                                     $bad = $errors->has($key);
+                                    $described = trim(($bad ? $errId.' ' : '').($hinted ? $fid.'-hint' : ''));
                                 @endphp
-                                <div role="radiogroup" aria-labelledby="{{ $fid }}-l" aria-describedby="{{ trim(($bad ? $errId.' ' : '').($hinted ? $fid.'-hint' : '')) }}" class="flex min-w-0 flex-col gap-2" wire:key="look-f-{{ $key }}" data-look-choice="{{ $key }}">
+                                <div role="radiogroup" aria-labelledby="{{ $fid }}-l" @if ($described !== '') aria-describedby="{{ $described }}" @endif class="flex min-w-0 flex-col gap-2" wire:key="look-f-{{ $key }}" data-look-choice="{{ $key }}">
                                     <span id="{{ $fid }}-l" class="{{ $label }}">{{ __('admin.look.f.'.$key) }}</span>
                                     <div class="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,10.5rem),1fr))]">
                                         @foreach ($choices[$key] as $value => $swatch)

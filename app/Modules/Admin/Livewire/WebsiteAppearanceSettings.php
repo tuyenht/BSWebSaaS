@@ -202,6 +202,7 @@ final class WebsiteAppearanceSettings extends Component
     {
         if ($this->hasMenu) {
             $this->search = ! $this->search;
+            $this->undo = null;
         }
     }
 
@@ -211,6 +212,23 @@ final class WebsiteAppearanceSettings extends Component
     {
         $this->resetErrorBag('motion');
         $this->motion = $this->motion !== true;
+        $this->undo = null;
+    }
+
+    /** A choice made after "Khôi phục mặc định" takes the offer away: "Hoàn tác" reloads the draft. */
+    public function updatedDensity(): void
+    {
+        $this->undo = null;
+    }
+
+    public function updatedTone(): void
+    {
+        $this->undo = null;
+    }
+
+    public function updatedAccent(): void
+    {
+        $this->undo = null;
     }
 
     /** The brand colour's field was left, or the picker chose: a good code is tidied and shown. */

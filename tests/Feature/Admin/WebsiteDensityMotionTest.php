@@ -10,7 +10,9 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\File;
 use Livewire\Livewire;
+use Tests\Fixtures\StorefrontCss;
 
 /*
  * "Giao diện website", "Bố cục & chuyển động": the density and the motion switch are the seeds
@@ -62,6 +64,80 @@ function densityMotionHome(): string
     app(StorefrontSettings::class)->forget();
 
     return app(PageRenderer::class)->render('page', null, 'X', ['blocks' => []]);
+}
+
+/**
+ * The plain selectors a selector list stands for, every :is() written out.
+ *
+ * @return list<string>
+ */
+function densityMotionSelectors(string $list): array
+{
+    $parts = [];
+    $depth = 0;
+    $part = '';
+    foreach (str_split($list) as $char) {
+        $depth += $char === '(' ? 1 : ($char === ')' ? -1 : 0);
+        if ($char === ',' && $depth === 0) {
+            $parts[] = $part;
+            $part = '';
+
+            continue;
+        }
+        $part .= $char;
+    }
+    $parts[] = $part;
+
+    $plain = [];
+    foreach ($parts as $selector) {
+        $selector = trim((string) preg_replace('~\s+~', ' ', $selector));
+        if (preg_match('~:is(\(((?:[^()]++|(?1))*)\))~', $selector, $is, PREG_OFFSET_CAPTURE) !== 1) {
+            $plain[] = $selector;
+
+            continue;
+        }
+        foreach (densityMotionSelectors($is[2][0]) as $choice) {
+            array_push($plain, ...densityMotionSelectors(substr_replace($selector, $choice, $is[0][1], strlen($is[0][0]))));
+        }
+    }
+
+    return $plain;
+}
+
+/**
+ * Each compound of a selector as its classes and pseudo-classes; an element with a modifier class
+ * ("sf-card--news") carries the base class too.
+ *
+ * @return list<list<string>>
+ */
+function densityMotionCompounds(string $selector): array
+{
+    return array_map(function (string $compound): array {
+        preg_match_all('~[.:][\w-]+~', $compound, $found);
+        $names = $found[0];
+        foreach ($found[0] as $name) {
+            $names[] = explode('--', $name)[0];
+        }
+
+        return array_values(array_unique($names));
+    }, preg_split('~\s*[>+\~]\s*|\s+~', $selector) ?: []);
+}
+
+/** Whether every element matched by $selector is matched by $covering too. */
+function densityMotionCovers(string $covering, string $selector): bool
+{
+    $wanted = densityMotionCompounds($covering);
+    $given = densityMotionCompounds($selector);
+    if (array_diff(array_pop($wanted) ?? [], array_pop($given) ?? []) !== []) {
+        return false;
+    }
+    foreach ($given as $compound) {
+        if ($wanted !== [] && array_diff($wanted[0], $compound) === []) {
+            array_shift($wanted);
+        }
+    }
+
+    return $wanted === [];
 }
 
 it('shows "Vừa" and motion on for a site with nothing stored, not counted as changed and not written', function (): void {
@@ -191,5 +267,121 @@ it('marks the storefront page only while motion is off and prints the spacing of
 
         $page->set('density', 'normal')->call('toggleMotion')->call('save')->assertHasNoErrors();
         expect(densityMotionHome())->not->toContain('data-motion')->toContain('<html lang="vi">')->toContain('--space-m:16px;');
+    });
+});
+
+it('marks every page the theme draws, and the category grids, while motion is off', function (): void {
+    $shells = [];
+    foreach (File::allFiles(base_path('themes/default')) as $file) {
+        preg_match_all('~<html\b.*$~m', $file->getContents(), $tags);
+        foreach ($tags[0] as $tag) {
+            $shells[$file->getRelativePathname()] = str_contains($tag, 'empty($motionOff)');
+        }
+    }
+    expect(count($shells))->toBeGreaterThan(9)
+        ->and(array_keys($shells, false, true))->toBe([]);
+
+    densityMotionStore(['motion' => 'off']);
+    app(Tenancy::class)->enter(1, function (): void {
+        app(StorefrontSettings::class)->forget();
+        foreach (['grid-product', 'grid-project', 'grid-news', 'grid-job'] as $layout) {
+            expect(app(PageRenderer::class)->render($layout, null, 'X', ['blocks' => []]))->toContain('<html lang="vi" data-motion="off">');
+        }
+    });
+});
+
+it('stops every animation, transition and hover movement of the storefront while motion is off', function (): void {
+    $css = (string) preg_replace('~/\*.*?\*/~s', '', (string) StorefrontCss::all());
+    preg_match_all('~([^{};]+)\{([^{}]*)\}~', $css, $rules, PREG_SET_ORDER);
+
+    $off = [];
+    $moving = ['transform' => [], 'scale' => []];
+    foreach ($rules as [, $list, $body]) {
+        // translate(-50%, 0) is where an opened menu panel rests (centred under its item), not a lift.
+        preg_match_all('~(?<![\w-])(transform|scale|translate):(?!\s*(?:none|translate\(-50%, 0\)))~', $body, $moves);
+        foreach (densityMotionSelectors($list) as $selector) {
+            if (str_starts_with($selector, 'html[data-motion="off"]')) {
+                $off[trim(substr($selector, strlen('html[data-motion="off"]')))][] = trim((string) preg_replace('~\s+~', ' ', $body));
+            } elseif (preg_match('~:(?:hover|focus)~', $selector) === 1) {
+                foreach ($moves[1] as $property) {
+                    $moving[$property][] = $selector;
+                }
+            }
+        }
+    }
+
+    expect($off[''] ?? [])->toContain('scroll-behavior: auto;')
+        ->and($off['*'] ?? [])->toContain('animation: none !important; transition: none !important;')
+        ->and($off['*::before'] ?? [])->toContain('animation: none !important; transition: none !important;')
+        ->and($off['*::after'] ?? [])->toContain('animation: none !important; transition: none !important;')
+        ->and($off['::view-transition-group(*)'] ?? [])->toContain('animation: none !important;')
+        ->and($off['.sf-gallery__img'] ?? [])->toContain('scale: none !important;')
+        ->and($off['.sf-stat__value [data-count]'] ?? [])->toContain('opacity: 1;');
+
+    // A hover rule that moves by a property is met by a motion-off rule that takes the same one back.
+    $left = [];
+    foreach ($moving as $property => $selectors) {
+        $still = array_keys(array_filter($off, fn (array $bodies): bool => in_array("{$property}: none !important;", $bodies, true)));
+        foreach ($selectors as $selector) {
+            if (array_filter($still, fn (string $cover): bool => densityMotionCovers($cover, $selector)) === []) {
+                $left[] = $selector;
+            }
+        }
+    }
+
+    expect(count($moving['transform']))->toBeGreaterThan(10)
+        ->and($moving['scale'])->not->toBe([])
+        ->and($left)->toBe([]);
+});
+
+it('keeps the entry grid card still for a visitor who asked for less motion', function (): void {
+    $css = (string) file_get_contents(resource_path('css/sf-cards.css'));
+    preg_match_all('~@media \(prefers-reduced-motion: reduce\) \{(.*?)\n\}~s', $css, $blocks);
+    $reduced = implode("\n", $blocks[1]);
+
+    expect($reduced)->toContain('.entry-grid__card:hover,')
+        ->and($reduced)->toMatch('~\.entry-grid__card \{\s*transition: none;~');
+});
+
+it('takes the "Hoàn tác" offer away when a choice is made after "Khôi phục mặc định"', function (string $action, array $args, string $property, mixed $chosen): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(
+        ['group_name' => 'storefront', 'key' => 'header'],
+        ['value' => ['drawer_tone' => 'dark', 'drawer_accent' => 'brand']],
+    ));
+
+    densityMotionOnPage(densityMotionAdmin(), function ($page) use ($action, $args, $property, $chosen): void {
+        $page->call('restoreDefaults')->assertNotSet('undo', null)
+            ->{$action}(...$args)->assertSet('undo', null)
+            ->call('undoRestore')->assertSet($property, $chosen);
+    });
+})->with([
+    'the density' => ['set', ['density', 'compact'], 'density', 'compact'],
+    'the motion switch' => ['call', ['toggleMotion'], 'motion', false],
+    'the search switch' => ['call', ['toggleSearch'], 'search', false],
+    'the menu tone' => ['set', ['tone', 'dark'], 'tone', 'dark'],
+    'the menu accent' => ['set', ['accent', 'brand'], 'accent', 'brand'],
+]);
+
+it('spaces the preview by the board\'s numbers, rounded to whole pixels', function (): void {
+    $css = (string) file_get_contents(resource_path('css/admin-website-look.css'));
+
+    foreach (['[data-look-preview]' => [15, 10], '[data-look-preview][data-density="airy"]' => [22, 14], '[data-look-preview][data-density="compact"]' => [10, 7]] as $selector => [$pad, $gap]) {
+        preg_match('~^'.preg_quote($selector, '~').' \{(.*?)\}~ms', $css, $block);
+        $numbers = [
+            'pad' => $pad, 'gap' => $gap, 'hdr-y' => round($pad * 0.7), 'btn-y' => round($pad * 0.45),
+            'btn-x' => round($pad * 0.9), 'hero-y' => round($pad * 1.4), 'card' => round($pad * 0.8),
+        ];
+        foreach ($numbers as $name => $px) {
+            expect($block[1] ?? '')->toContain("--pv-{$name}: ".($px / 16).'rem;');
+        }
+    }
+    expect($css)->not->toContain('calc(var(--pv-pad)');
+});
+
+it('links the motion switch to its error and prints no empty description', function (): void {
+    densityMotionOnPage(densityMotionAdmin(), function ($page): void {
+        $page->assertDontSeeHtml('aria-describedby=""')->assertDontSeeHtml('look-motion-err')
+            ->set('motion', 'off')->call('save')->assertHasErrors('motion')
+            ->assertSeeHtml('aria-describedby="look-motion-err"')->assertDontSeeHtml('aria-describedby=""');
     });
 });

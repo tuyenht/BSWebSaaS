@@ -141,7 +141,7 @@ html[data-motion="off"]::view-transition-new(*) {
 }
 
 html[data-motion="off"] :is(
-    .sf-card:hover, .sf-card:hover :is(.sf-card__img, .sf-card__icon, .sf-card__arrow),
+    .entry-grid__card:hover, .sf-card:hover, .sf-card:hover :is(.sf-card__img, .sf-card__icon, .sf-card__arrow),
     :is(.sf-feature--link, .sf-fcard--link, .sf-hcard--link):hover .sf-card__arrow,
     .sf-feature:hover, .sf-hcard:hover, .sf-qlinks__tile:hover, .cta__button.cta__button--pill:hover,
     .sf-slide__cta:hover, .sf-fc__btn:hover, .sf-fc__dial:hover,

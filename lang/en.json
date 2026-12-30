@@ -8074,7 +8074,7 @@
     "admin.look.f.motion": "Motion effects",
     "admin.look.density.airy": "Airy",
     "admin.look.density.airy_d": "Lots of white space, suits introduction pages",
-    "admin.look.density.normal": "Balanced",
+    "admin.look.density.normal": "Medium",
     "admin.look.density.normal_d": "Balanced — recommended",
     "admin.look.density.compact": "Compact",
     "admin.look.density.compact_d": "More content on one screen",
