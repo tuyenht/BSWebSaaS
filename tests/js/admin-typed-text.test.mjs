@@ -257,7 +257,7 @@ test('another row\'s value, a cleared field and a row that is gone take the serv
     }
 });
 
-test('a tidied value is known through case, accents, spaces and separators', () => {
+test('a tidied value is known through case, spaces, thousands separators and the web address made of it', () => {
     for (const [sent, typedOn, value] of [['Đồ gỗ', 'Đồ gỗ Đức', 'do-go'], ['90000', '900000', '90.000'], [' ab ', ' ab c', 'ab']]) {
         const f = field();
         f.type(sent);
@@ -281,4 +281,28 @@ test('a composition left open puts nothing into the model again, so no request f
     }
     assert.deepEqual([f.el.value, f.sets], ['Shop', 0]);
     f.el.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true }));
+});
+
+test('a sign, a decimal mark, an accent or a symbol makes it another row\'s value', () => {
+    for (const [sent, value] of [['1.5', '15'], ['15', '1,5'], ['5', '-5'], ['-5', '5'], ['C++', 'C#'], ['Bàn', 'Ban'], ['+', '']]) {
+        const f = field('wire:model.live.blur');
+        f.type(sent);
+        f.el.blur();
+        const m = message();
+        m.send();
+        f.type(`${sent}7`);
+        m.draw(f, value);
+        assert.deepEqual([f.el.value, f.sets], [value, 0], `${sent} → ${value}`);
+    }
+});
+
+test('a field taken off the page meanwhile puts nothing into the model', () => {
+    const f = field();
+    f.type('ab');
+    const m = message();
+    m.send();
+    f.type('abc');
+    f.el.remove();
+    m.draw(f, 'AB');
+    assert.equal(f.sets, 0);
 });

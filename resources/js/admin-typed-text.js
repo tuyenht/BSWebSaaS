@@ -22,8 +22,18 @@ const owner = (el) => {
     }
 };
 
-const plain = (v) => String(v ?? '').normalize('NFD').toLowerCase().replace(/đ/g, 'd').replace(/[^\p{L}\p{N}]/gu, '');
-const tidied = (value, text) => value !== undefined && plain(value) === plain(text);
+const words = (v) => String(v ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, '');
+const grouped = (v) => (/^-?\d{1,3}([.,]\d{3})+$/.test(v) ? v.replace(/[.,]/g, '') : v); // 90.000 and 90000
+const slug = (v) => String(v ?? '').normalize('NFD').toLowerCase().replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+// The ways the server tidies a text: case, spaces, thousands separators, or a web address made of it. A sign, a
+// decimal mark, an accent or a symbol that differs is another text: 1.5 and 15 may stand in two rows of one list.
+function tidied(value, text) {
+    if (value === undefined) {
+        return false; // the row is gone
+    }
+    return grouped(words(value)) === grouped(words(text)) || (/[a-z]/.test(value ?? '') && slug(text) === value);
+}
 
 // true when every key typed goes into the model: no .blur, .change… ahead of .live (a .lazy without .live
 // still fills the model at each key)
@@ -74,6 +84,9 @@ function onInput(event) {
 // that whatever else shows it (a counter) is drawn from it too.
 function putBack(message) {
     typed.get(message)?.forEach((sent, el) => {
+        if (!el.isConnected) {
+            return;
+        }
         const value = el._x_model?.get();
         // in a field sent when it is left, half-typed text waits for that
         if (tidied(value, sent) && String(value ?? '') !== el.value && (eachKey(el) || el !== document.activeElement)) {
