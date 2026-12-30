@@ -11,6 +11,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Storefront\EdgeCache\NullEdgeCache;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
+use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -227,6 +228,15 @@ it('says that visitors see the new content after maintenance while the website i
     Event::assertDispatchedTimes(PublicSiteChanged::class, 1);
 });
 
+it('does not take another switch of the website for maintenance', function (): void {
+    $owner = blockLibraryUser(1, 'owner');
+
+    refreshScreen($owner, function (Testable $page): void {
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => SiteEmbedCode::KEY, 'value' => ['on' => true]]);
+        $page->call('refreshWebsite')->assertSee('Khách thấy nội dung mới sau ít phút.');
+    });
+});
+
 it('counts each website on its own', function (): void {
     Event::fake([PublicSiteChanged::class]);
     $owner = blockLibraryUser(1, 'owner');
@@ -306,7 +316,7 @@ it('shows the section after maintenance, and the settings search describes the s
             ->assertSee('Làm mới ngay');
         // one press at a time: a click while the first is on its way does nothing
         expect(refreshButtonTag($page))->not->toContain('disabled="disabled"')
-            ->toContain('if (busy) return; busy = true; $wire.refreshWebsite()');
+            ->toContain('if (busy) return; busy = true; $wire.refreshWebsite().catch(() => {}).finally(() => busy = false)');
     });
 
     expect(__('admin.set.sd.advanced'))->toContain('làm mới website');
