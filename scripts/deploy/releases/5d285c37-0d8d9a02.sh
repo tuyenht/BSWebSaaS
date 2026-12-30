@@ -8,8 +8,8 @@
 #   customer (#2540). Three files, each only adds or loosens; no stored row is rewritten:
 #   - 2204_01_01_000000: ai_usage_events.site_id and .tenant_id and ai_usage_monthly.tenant_id may be empty; one CHECK on each of
 #     the two tables says when, not validated yet; one policy, for INSERT by ai_owner alone. ai_usage_events has a part for each
-#     month (UTC), and all of them take the change. Short locks on both tables, five seconds of waiting at most, tried up to three
-#     times. PgBouncer starts again after each try, about three seconds, while Horizon stands still.
+#     month (UTC), and all of them take the change. Short locks on both tables, five seconds of waiting at most for each lock, tried up to
+#     three times. PgBouncer starts again after each try, about three seconds, while Horizon stands still.
 #   - 2204_01_01_000100: one partial unique index, built while the table is in use, and the two CHECKs validated. No column
 #     changes, so PgBouncer is left alone. Run again after a stop, it drops its own half-built index first.
 #   - 2204_01_01_000200: the function ai_usage_settle_platform, the one way to write such a call. No column changes either.
@@ -30,12 +30,13 @@
 #
 # What visitors get:
 #   - a website with the section «Thư viện tài liệu»: the section and each of its groups list their published documents, newest
-#     first, with kind, size and last change of the file, a search by name and a button that saves the file; the page of a document
+#     first, with kind, size and last change of the file, a search by name and short description, and a button that saves the file; the page of a document
 #     shows its file in the page (a PDF in a frame, a picture as it is) and a few of the same group. The file's address is the
 #     website's own (/_file/…), and says «not found» as the page does (#2558). Such a section listed its posts as ordinary ones until now, and a
 #     post published there without a file stays open. A website without the section answers as before;
 #   - a slider or a title band with a colour set («Bộ màu»): a slide without a photo now takes the set, one with a photo keeps its
-#     white words; the words of a title band over a photo are white in every set (#2553). Without a set nothing changes. So a set
+#     white words; the words of a title band over a photo are white in every set, and in one
+#     without a photo the breadcrumb and the thin lines take the set too (#2553). Without a set nothing changes. So a set
 #     that somebody chose earlier can show now for the first time;
 #   - the heading of a plain list of posts or products: an alignment or a decoration chosen for it is drawn (#2565). With neither the
 #     page stays as it was;
@@ -43,7 +44,7 @@
 #     corner of the stylesheets falls back to the value it had (#2563, #2569).
 #
 # What the people of a website get:
-#   - who has two websites or more sees the website's name in the frame of the admin; a press opens the list of their own websites, and a
+#   - who has two websites or more that open for them sees the website's name in the frame of the admin; a press opens the list of their own websites, and a
 #     row leads to that website's admin, where its own sign-in decides. Who has one website sees no such button. The list holds no
 #     other website, and a support visit gets none; a paused website is not opened by asking for it (#2544, #2557);
 #   - text typed while the server still answers stays in its field (#2545);
@@ -51,12 +52,15 @@
 #   - in the page builder, figures, prices, phone numbers and email addresses are typed on the page itself (#2549), and «Trình bày» no
 #     longer offers a choice that changes nothing (#2565);
 #   - a document of the library carries one file, a PDF or a picture up to 10 MB, and is not published without it, nor saved
-#     while it is on the website without one; put back from the Trash without its file it is a draft (#2554).
+#     while it is on the website without one; put back from the Trash without its file it is a draft. One already
+#     scheduled without a file is not published at its time, and its people are told; moving or deleting a category is refused when
+#     published documents would be left without a file (#2554).
 #
-# What the platform's staff get: in «Giá & bán hàng», the names of the plans in another language can be translated by AI, one cell or all
-#   the empty ones. The answers fill the cells, «Lưu» stores them as waiting for approval, and customers do not see them until somebody
+# What the platform's staff get: in «Giá & bán hàng», the texts of the plans in another language (the name, «Phù hợp với» and the benefits) can
+#   be translated by AI, one cell or all the empty ones. The answers fill the cells, «Lưu» stores them as waiting for approval, and customers do not see them until somebody
 #   approves (#2540). It has no switch of its own: it works wherever the server holds a key for AI translation, for staff who may edit prices, and
-#   EVERY PRESS COSTS MONEY AT ONCE on the platform's own key. It counts against no customer; the cost is in the AI ledger. At most
+#   EVERY PRESS COSTS MONEY AT ONCE on the platform's own key: a press for all the empty cells makes at least one paid call for each
+#   language, and what is not stored with «Lưu» is lost although it was paid for. It counts against no customer; the cost is in the AI ledger. At most
 #   200 calls an hour for a person, and a pause after repeated failures, which `ai:unpause --platform --reason=…` ends.
 #
 # Switched off, and it stays off:
@@ -73,11 +77,12 @@
 #
 # Rollback to 5d285c37 (code), possible at any time while ordering is off; the three migrations stay, and the rollback itself removes
 #   nothing. The older code runs with them: its functions write both ids on every row, it joins the months by customer, which an empty
-#   one never matches, and what a website reads of the ledger is of its own id. Had staff translated a plan's name meanwhile, that call stays
+#   one never matches, and what a website reads of the ledger is of its own id. Had staff translated a plan's texts meanwhile, that call stays
 #   recorded: the staff's AI log shows it with «—» for the website, in the exported file too, and its cost is part of the month's total. The
-#   code of this release shows it the same way. The names themselves wait for approval as before.
+#   code of this release shows it the same way. The texts themselves wait for approval as before.
 #   What is not there any more: a document library lists its posts as ordinary ones, without their files, and a kept link to such a file is
-#   «not found»; the files stay stored. A motion or corner choice is not drawn, a density is; all are stored.
+#   «not found»; the files stay stored. A notice written meanwhile, that a document without a file was not published, shows its raw key
+#   instead of a sentence. A motion or corner choice is not drawn, a density is; all are stored.
 #   While the files change back and until the reload more can fail than on the way up, since the classes this release adds are gone
 #   from the disk: any screen of the admin, lists, posts, the links of files, and any page of a website on a worker that had
 #   opened none since it started. After the reload it works. The pages kept at the edge are dropped, as at every
@@ -318,7 +323,7 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
         note "Bước 4 có ba migration, đều của sổ ghi lượt gọi AI: ba cột được phép trống, một chỉ mục, một hàm; không sửa hay xoá dòng nào. PgBouncer khởi động lại sau tệp đầu (bảng đang bận thì thử lại, nhiều nhất ba lần) và thêm một lần ở bước 7. Mỗi lần khoảng 3 giây, trong lúc đó một trang có thể báo lỗi, đợi vài giây rồi tải lại là được"
-        note "!! Từ bản này, nhân sự nền tảng bấm «Dịch bằng AI» ở «Giá & bán hàng», thẻ «Tên theo ngôn ngữ» là tốn tiền ngay, tính vào khóa AI của nền tảng. Phần này không có công tắc riêng: máy chủ có khóa AI dịch thì nút chạy. Bản dịch chờ duyệt, khách chưa thấy"
+        note "!! Từ bản này, nhân sự nền tảng bấm «Dịch bằng AI» ở «Giá & bán hàng», thẻ «Tên theo ngôn ngữ» là tốn tiền ngay, tính vào khóa AI của nền tảng. Nút dịch tên, phần «Phù hợp với» và lợi ích của gói; bấm dịch mọi ô còn trống thì mỗi ngôn ngữ là ít nhất một lượt gọi tính tiền; chưa bấm «Lưu» mà rời trang thì mất bản dịch, tiền vẫn tính. Phần này không có công tắc riêng: máy chủ có khóa AI dịch thì nút chạy. Bản dịch chờ duyệt, khách chưa thấy"
         note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây) mã cũ và mã mới chạy cạnh nhau: vài lượt mở một trang của website, trang hay đường dẫn tệp của một văn bản; trong quản trị là «Giao diện website», lấy bài lại từ Thùng rác và những màn lâu chưa ai mở, có thể báo lỗi; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
         note "Nếu lùi: từ lúc tệp đổi về tới lúc nạp lại, mọi màn quản trị, trang danh sách, trang bài viết, đường dẫn tệp và vài trang khác có thể báo lỗi; nạp lại xong thì mở lại là được"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
@@ -501,14 +506,14 @@ EOT
     echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
     echo "       2. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại"
     echo "       3. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
-    echo "       4. người chỉ có một website mở trang quản trị: không thấy nút đổi website, khung trang như trước. Người có từ hai website: thấy tên website ở đầu thanh bên (điện thoại: mở trình đơn), bấm vào thì mở «Chuyển website», chỉ có đúng các website của mình; bấm một website khác thì tới trang quản trị của nó, có thể phải đăng nhập (mới ở bản này)"
+    echo "       4. người chỉ có một website mở trang quản trị: không thấy nút đổi website, khung trang như trước. Người có từ hai website đang mở được: thấy tên website ở đầu thanh bên (thanh bên thu gọn: ô chữ viết tắt; trình đơn nằm ngang: ở thanh trên cùng; điện thoại: mở trình đơn), bấm vào thì mở «Chuyển website», chỉ có đúng các website của mình; bấm một website khác thì tới trang quản trị của nó, có thể phải đăng nhập (mới ở bản này)"
     echo "       5. một website không có mục «Thư viện tài liệu»: trang chủ, một bài viết, ô tìm kiếm và /sitemap.xml ra như trước"
     echo "       6. website có mục «Thư viện tài liệu» (chưa có website nào thì bỏ qua): trang của mục liệt kê tài liệu mới nhất trước, tìm theo tên được, bấm «Tải về» thì lưu được tệp, bấm tên thì mở trang tài liệu có tệp trong trang (mới ở bản này)"
     echo "       7. ở website có mục «Văn bản», mở một văn bản đã đăng có tệp. Trên máy tính: tệp PDF hiện trong khung ngay trong trang; tệp là ảnh quét thì hiện thẳng tấm ảnh, không có khung, như vậy là đúng. «Toàn màn hình» (điện thoại: «Xem tệp …», kèm loại và cỡ) mở tệp ở thẻ mới; «Tải về» lưu tệp về máy, trang đang xem vẫn ở đó. Vừa sửa văn bản xong thì trang có thể còn hiện bản cũ tới năm phút: đợi rồi tải lại. Chưa có văn bản nào kèm tệp thì bỏ qua"
     echo "       8. trang nào có băng chuyển ảnh, băng tiêu đề đầu trang hay danh sách bài đơn giản: xem lại màu và chữ. Màu đã chọn ở «Bộ màu» từ trước nay mới hiện trên tấm không có ảnh, kiểu căn và trang trí của tiêu đề danh sách cũng vậy; không ưng thì chọn lại trong trình dựng. Khối chưa chọn gì thì như cũ (đổi ở bản này)"
     echo "       9. chủ website mở Cài đặt, «Giao diện website»: màu thương hiệu đúng màu đang dùng, mật độ «Vừa», góc «Bo nhẹ», hiệu ứng chuyển động đang bật; đổi thử thì khung xem trước đổi theo; thoát ra không lưu thì website như cũ (mới ở bản này)"
     echo "       10. trong trình dựng của một trang nháp có khối số liệu hoặc bảng giá: bấm vào con số ngay trên trang, gõ số khác, Enter: số mới còn đó sau khi lưu và tải lại (mới ở bản này)"
-    echo "       11. nhân sự nền tảng mở «Giá & bán hàng», thẻ «Tên theo ngôn ngữ»: trang mở được, có nút «Dịch bằng AI … ô còn trống» hoặc «Không còn ô trống». Đừng bấm thử nếu chưa muốn dùng: mỗi lần bấm là tốn tiền ngay (mới ở bản này)"
+    echo "       11. nhân sự nền tảng có quyền sửa giá mở «Giá & bán hàng», thẻ «Tên theo ngôn ngữ»: trang mở được, có nút «Dịch bằng AI … ô còn trống» hoặc «Không còn ô trống». Đừng bấm thử nếu chưa muốn dùng: mỗi lần bấm là tốn tiền ngay (mới ở bản này)"
     echo "     Sau ít nhất một ngày, xem lượt đọc của các công cụ AI đã được đếm chưa: bảng của lệnh này nêu tên từng công cụ (đầu tháng thì đổi 1 thành 2 để thấy cả tháng trước); vẫn ghi «nothing counted» thì nhắn AI:"
     echo "       docker exec ${PREFIX}app php artisan ai-reads:report --months=1"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới; riêng dòng «$REL_DNS_MSG» thường do máy chủ tên miền không trả lời, không phải do bản này; dòng «$REL_READS_MSG» chỉ là thiếu một số đếm, trang vẫn tới người đọc):"
@@ -522,8 +527,8 @@ EOT
 release_rollback() { # after the engine has put 5d285c37 back
     local forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
-    note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; ba migration của sổ AI ở lại. Lượt dịch tên gói đã gọi vẫn còn trong sổ: nhật ký AI của nhân sự ghi «—» ở cột website, chi phí vẫn nằm trong tổng của tháng."
-    note "Mục «Thư viện tài liệu» lại hiện như mục bài viết thường, không có tệp; tệp, màu, mật độ, góc và lựa chọn chuyển động đã lưu vẫn còn nguyên."
+    note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; ba migration của sổ AI ở lại. Lượt dịch nội dung gói đã gọi vẫn còn trong sổ: nhật ký AI của nhân sự ghi «—» ở cột website, chi phí vẫn nằm trong tổng của tháng."
+    note "Mục «Thư viện tài liệu» lại hiện như mục bài viết thường, không có tệp; tệp, màu, mật độ, góc và lựa chọn chuyển động đã lưu vẫn còn nguyên. Thông báo «chưa đăng vì chưa có tệp» viết trong lúc chạy bản mới sẽ hiện một mã chữ thay cho câu."
     note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, vài trang hoặc lần lưu có thể đã báo lỗi: làm lại là được."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi xa hơn 5d285c37 thì đọc đầu các tệp khai báo của những bản đó trước."
