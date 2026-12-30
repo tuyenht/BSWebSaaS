@@ -11,7 +11,9 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
+use App\Modules\Theme\Theming\DrawerTones;
 use App\Modules\Theme\Theming\StorefrontSettings;
+use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\StorefrontCards;
 use Tests\Fixtures\StorefrontCss;
@@ -315,6 +317,23 @@ it('draws the phone menu light by default and dark when the site asks for dark o
     'an unknown word' => ['purple', false],
     'a list' => [['dark'], false],
 ]);
+
+it('derives the phone menu’s brand colours from the fill the website paints', function (): void {
+    $siteId = drawerSite([]);
+    app(Tenancy::class)->enter($siteId, fn () => SiteSetting::query()->where('key', 'header')
+        ->update(['value' => ['top_bar' => ['items' => []], 'text_size' => true, 'drawer_accent' => 'brand']]));
+
+    $html = $this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent();
+    // the default blue, deepened under white
+    expect($html)->toContain('--color-primary:#2b72e5;');
+    $printed = app(Tenancy::class)->enter($siteId, function (): string {
+        app(StorefrontSettings::class)->forget();
+        $tokens = app(ThemeResolver::class)->cssVariables();
+
+        return (string) DrawerTones::css($tokens['surface'], $tokens['ink'], $tokens['color-primary'], false, true);
+    });
+    expect(drawerOf($html))->toContain($printed);
+});
 
 it('puts the brand accent on the phone menu only when the site asks for it, a readable shade of the brand', function (mixed $accent, bool $printed): void {
     $siteId = drawerSite([]);

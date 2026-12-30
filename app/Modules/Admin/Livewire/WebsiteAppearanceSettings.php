@@ -692,12 +692,15 @@ final class WebsiteAppearanceSettings extends Component
         $surface = $hex($variables['surface'], '#ffffff');
         $ink = $hex($variables['ink'], '#111111');
         $colors = [
-            'brand' => $this->shownBrand,
+            // The fill the website paints, which white may have deepened; the field keeps the chosen colour.
+            'brand' => $hex($variables['color-primary'], $this->shownBrand),
             'on-brand' => $hex($variables['color-on-primary'], '#ffffff'),
             'text' => $hex($variables['primary-text'], $ink),
             'on-ink' => $hex($variables['primary-on-ink'], $surface),
             'tint' => $hex($variables['brand-50'] ?? null, $surface),
             'line' => $hex($variables['brand-100'] ?? null, $surface),
+            // The chip: brand text on the `line` step, fitted there.
+            'chip' => ReadableColor::on($hex($variables['primary-text'], $ink), $hex($variables['brand-100'] ?? null, $surface)) ?? $ink,
             'surface' => $surface,
             'page' => $hex($variables['page'] ?? ReadableColor::mix($surface, $ink, ThemeResolver::PAGE_SURFACE_SHARE), $surface),
             'ink' => $ink,
