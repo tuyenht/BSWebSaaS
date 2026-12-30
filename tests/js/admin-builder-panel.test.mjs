@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { builder, markHint } from '../../resources/js/admin-builder.js';
-import { panelParts, reachable } from '../../resources/js/admin-builder-panel.js';
+import { frameEmpty, panelParts, reachable } from '../../resources/js/admin-builder-panel.js';
 
 const row = (n, last) => `<div class="prop-list__item" data-pb-item="0.items.${n}"><div class="pb-it">
     <button data-pb-itb="open"></button><button data-pb-itb="up"${n === 0 ? ' disabled' : ''}></button>
@@ -664,4 +664,50 @@ test('a size chosen while a part moves is written to that part', async (t) => {
     const { p, calls } = columns(t, [[1, 'a'], [1, 'b']]);
     await Promise.all([p.colMove(0, 1, 'up'), p.colPick(0, 1, 'level', 'h2')]);
     assert.deepEqual([calls, p.$wire.blocks[0].props.items.map((x) => x.level)], [['move 1 up', 'set blocks.0.props.items.0.level h2'], ['h2', undefined]]);
+});
+
+test('a frame is empty only when its page could be asked and holds no focus while this window has it', () => {
+    const inner = { held: true, hasFocus: () => inner.held };
+    const frame = { contentDocument: inner };
+    const doc = { activeElement: frame, hasFocus: () => true };
+    assert.equal(frameEmpty(doc), false, 'its page has the focus');
+    inner.held = false;
+    assert.equal(frameEmpty(doc), true);
+    doc.hasFocus = () => false;
+    assert.equal(frameEmpty(doc), false, 'the member is in another window');
+    doc.hasFocus = () => true;
+    frame.contentDocument = null;
+    assert.equal(frameEmpty(doc), false, 'the page of another site');
+    for (const at of [{}, null]) {
+        doc.activeElement = at;
+        assert.equal(frameEmpty(doc), false, 'on a control, or nowhere');
+    }
+});
+
+test('a change of a list that landed leaves the focus where the member put it meanwhile; presses in a row keep theirs', async (t) => {
+    const { p, w, focused } = panel(t, 4);
+    const other = w.document.body.appendChild(w.document.createElement('input'));
+    const btn = (n, b) => w.document.querySelector(`[data-pb-item="0.items.${n}"] [data-pb-itb="${b}"]`);
+    for (const act of [() => p.itemMove(0, 'items', 2, -1), () => p.itemDrop(0, 'items', 1), () => p.itemAdd(0, 'items')]) {
+        btn(2, 'up').focus();
+        const done = act();
+        other.focus();
+        await done;
+        assert.equal(w.document.activeElement, other);
+        other.blur();
+    }
+    btn(2, 'up').focus();
+    p.itemMove(0, 'items', 2, -1);
+    await p.itemMove(0, 'items', 2, -1);
+    assert.deepEqual(focused(), ['0.items.0', 'down']);
+});
+
+test('the slide the page shows stays the same one when the list of slides changes', async (t) => {
+    const { p } = panel(t, 4);
+    p.ids = ['aaaaaa'];
+    p.slideAt = { aaaaaa: 2, bbbbbb: 1 };
+    const shift = (to, list = 'slides') => p.itemShift({ i: 0, list }, to) ?? p.slideAt;
+    assert.deepEqual(shift((k) => (k === 0 ? null : k - 1)), { aaaaaa: 1, bbbbbb: 1 });
+    assert.deepEqual(shift((k) => k + 1, 'items'), { aaaaaa: 1, bbbbbb: 1 });
+    assert.deepEqual(shift((k) => (k === 1 ? null : k)), { bbbbbb: 1 });
 });
