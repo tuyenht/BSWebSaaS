@@ -16,10 +16,11 @@ use Illuminate\Support\HtmlString;
 /**
  * The storefront header, footer and notice bar settings (`storefront.header`, `storefront.footer`,
  * `storefront.notice`) turned into the plain shape the theme prints: each text picked in the page's
- * language, trimmed and capped, every link validated (SafeLink), unknown keys dropped. A header or
- * footer text falls back to the site's default language; the notice bar's never does. Views never
- * read the raw JSON. A setting that is absent stays null, and the theme then renders the classic
- * header or footer unchanged, and no notice bar. Pure: no query, no request state.
+ * language and trimmed, every link validated (SafeLink), unknown keys dropped. A header or footer
+ * text is capped here and falls back to the site's default language; the notice bar's is not capped
+ * here (one that is too long is refused when it is saved) and never falls back. Views never read the
+ * raw JSON. A setting that is absent stays null, and the theme then renders the classic header or
+ * footer unchanged, and no notice bar. Pure: no query, no request state.
  */
 final class StorefrontChrome
 {
