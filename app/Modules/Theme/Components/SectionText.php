@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Theme\Components;
 
 use App\Modules\Shared\Support\RichTextSanitizer;
+use Illuminate\Support\HtmlString;
 
 /**
  * The text of the «Giới thiệu» (`about`) and «Văn bản» (`richtext`) blocks: one formatted text in the
@@ -20,6 +21,31 @@ final class SectionText
 
     /** A tag of cleaned text: a closing slash, its name, ` /` of one that holds nothing. */
     private const string TAG = '~<(/?)([a-z][a-z0-9]*)\b[^>]*?( /)?>~';
+
+    /**
+     * A plain text as it is printed: a line break stays a line break and text between two pairs of asterisks
+     * is bold when the pair closes in the same line; every piece is escaped, nothing else is read as markup.
+     */
+    public static function marked(string $text): HtmlString
+    {
+        $lines = [];
+        foreach (preg_split('/\R/u', $text) ?: [] as $line) {
+            // Only a pair closed inside the line is bold; a lone ** stays as typed.
+            $parts = explode('**', $line);
+            $closed = count($parts) - (count($parts) % 2 === 0 ? 1 : 0);
+            $pieces = '';
+            foreach ($parts as $index => $part) {
+                if ($index >= $closed && $index > 0) {
+                    $pieces .= '**'.e($part);
+                } else {
+                    $pieces .= $index % 2 === 1 ? '<strong>'.e($part).'</strong>' : e($part);
+                }
+            }
+            $lines[] = $pieces;
+        }
+
+        return new HtmlString(implode('<br>', $lines));
+    }
 
     public static function has(mixed $type): bool
     {

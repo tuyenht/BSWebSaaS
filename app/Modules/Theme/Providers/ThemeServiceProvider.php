@@ -223,6 +223,25 @@ final class ThemeServiceProvider extends ServiceProvider
             'columns' => ['type' => 'enum', 'options' => SectionProps::GALLERY_COLUMNS, 'default' => '3'],
             'caption_style' => ['type' => 'enum', 'options' => SectionProps::GALLERY_CAPTIONS, 'default' => 'below'],
         ],
+        // Columns side by side, each holding small parts: one flat list, each part naming its column, so
+        // fewer columns lose nothing. A part uses the fields of its kind and keeps the others.
+        'columns' => [
+            'cols' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_COUNTS, 'default' => '2'],
+            'items' => ['type' => 'list', 'max' => SectionProps::COLUMNS_MAX_ITEMS, 'of' => [
+                'kind' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_KINDS, 'default' => 'text'],
+                'col' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_PLACES, 'default' => '1'],
+                'text' => ['type' => 'textarea'],
+                'level' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_LEVELS, 'default' => 'h3'],
+                'title' => ['type' => 'text'],
+                'label' => ['type' => 'text'],
+                'url' => ['type' => 'url', 'action' => 'label'],
+                'style' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_STYLES, 'default' => 'solid'],
+                'image' => ['type' => 'image'],
+                // A glyph key of theme::partials.icon, as a features card's.
+                'icon' => ['type' => 'text', 'translate' => false],
+                'size' => ['type' => 'enum', 'options' => SectionProps::COLUMNS_SIZES, 'default' => 'm'],
+            ]],
+        ],
         'faq' => [
             'heading' => ['type' => 'text'],
             'items' => ['type' => 'list', 'max' => SectionProps::MAX_ITEMS, 'of' => [
@@ -290,7 +309,7 @@ final class ThemeServiceProvider extends ServiceProvider
     ];
 
     /** Types that render and validate but stay out of the builder's add list until their editor field exists. */
-    private const array UNLISTED = ['richtext_html'];
+    private const array UNLISTED = ['richtext_html', 'columns'];
 
     /** Types only a block slot may hold (a page body is refused them): they draw data of the page they sit on. */
     private const array SLOT_ONLY = ['recent_posts', 'category_list', 'consult', 'file_card'];

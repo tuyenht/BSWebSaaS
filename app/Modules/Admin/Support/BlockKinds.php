@@ -53,6 +53,7 @@ final class BlockKinds
         'pricing' => ['ri-price-tag-3', 'primary', 'pricing'],
         'stats' => ['ri-bar-chart-box', 'primary', 'stats'],
         'quick_links' => ['ri-apps', 'primary', 'links'],
+        'columns' => ['ri-layout-column', 'warning', 'other'],
         'reusable_ref' => ['ri-shapes', 'muted', 'other'],
     ];
 
@@ -61,7 +62,7 @@ final class BlockKinds
      * group names (one registered later) joins the last group, so nothing listed is ever left out.
      */
     private const array GROUPS = [
-        'basic' => ['hero', 'hero_slider', 'page_header', 'about', 'features', 'quick_links', 'richtext_html', 'richtext', 'gallery', 'video', 'faq'],
+        'basic' => ['hero', 'hero_slider', 'page_header', 'about', 'features', 'quick_links', 'columns', 'richtext_html', 'richtext', 'gallery', 'video', 'faq'],
         'trust' => ['testimonial', 'team', 'stats', 'process', 'pricing', 'cta'],
         'data' => ['entry_grid', 'latest_posts', 'product_grid', 'recent_posts', 'category_list'],
         'other' => ['contact', 'form', 'partners', 'branches', 'consult', 'file_card'],
