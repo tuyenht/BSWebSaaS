@@ -109,7 +109,7 @@
 @endif
         </div>
         <ul class="sf-stats__list cta__stats">
-@include('theme::partials.sf-stat-items', ['stats' => $side])
+@include('theme::partials.sf-stat-items', ['stats' => $side, 'field' => 'side_items'])
         </ul>
     </div>
 </section>

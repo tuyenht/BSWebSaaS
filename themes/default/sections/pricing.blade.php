@@ -8,10 +8,12 @@
 @php
     $heading = \App\Modules\Theme\Components\SectionProps::text($props, 'heading');
     $level = $heading !== '' ? 'h3' : 'h2';
-    $plans = array_slice(array_values(array_filter(
+    $kept = array_filter(
         \App\Modules\Theme\Components\SectionProps::items($props, 'plans', 4),
         static fn (array $item): bool => \App\Modules\Theme\Components\SectionProps::text($item, 'name') !== '',
-    )), 0, 4);
+    );
+    $plans = array_slice(array_values($kept), 0, 4);
+    $places = array_keys($kept);
 @endphp
 @if (count($plans) >= 2)
 @component('theme::partials.sf-band', ['bg' => \App\Modules\Theme\Components\SectionProps::choice($props, 'bg', \App\Modules\Theme\Components\SectionProps::BG), 'class' => 'sf-pricing'])
@@ -28,7 +30,7 @@
 @endphp
 <li class="sf-plan{{ $featured ? ' sf-plan--featured' : '' }}">
 <{{ $level }} class="sf-plan__name">{{ $item['name'] }}</{{ $level }}>
-<p class="sf-plan__price"><span class="sf-plan__amount">{{ $price ?? __('storefront.pricing_contact') }}</span>@if ($price !== null && $unit !== '') <span class="sf-plan__unit">{{ $unit }}</span>@endif</p>
+<p class="sf-plan__price"><span class="sf-plan__amount"{{ \App\Modules\Shared\Support\BuilderPreview::field('plans.'.$places[$index].'.price') }}>{{ $price ?? __('storefront.pricing_contact') }}</span>@if ($price !== null && $unit !== '') <span class="sf-plan__unit">{{ $unit }}</span>@endif</p>
 @if ($features !== [])
 <ul class="sf-plan__features">
 @foreach ($features as $feature)

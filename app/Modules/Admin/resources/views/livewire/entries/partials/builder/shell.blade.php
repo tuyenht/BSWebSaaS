@@ -26,18 +26,18 @@
     $pbSay['pick'] = __('entries.pb.pick');
     $pbSay['float_over'] = __('entries.pb.float_over');
     // typing on the page itself: the words of an emptied text and which fields are plain words
-    foreach (['ie_title', 'ie_sub', 'ie_desc', 'ie_cta', 'ie_cta2', 'ie_para', 'ie_label', 'ie_all', 'ie_any', 'ie_kept', 'ie_lost', 'ie_off', 'ie_link', 'ie_done_tip', 'tx_tools'] as $pbKey) {
+    foreach (['ie_title', 'ie_sub', 'ie_desc', 'ie_cta', 'ie_cta2', 'ie_para', 'ie_label', 'ie_all', 'ie_any', 'ie_kept', 'ie_lost', 'ie_off', 'ie_link', 'ie_done_tip', 'tx_tools', 'fig_num', 'fig_price', 'fig_whole', 'fig_unit', 'ph_num', 'ph_price', 'bad_phone', 'bad_email'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
     $pbSay['ie_done'] = __('entries.filter_done');
     $pbSay['ie_icon'] = __('entries.prop.icon');
     // adding on the page itself: the words on its buttons and what a press puts in; none for a member who
     // may not save here, no picture for one who may not open the library
-    foreach (['add_btn', 'add_btn2', 'add_line', 'add_bg', 'add_bg_on', 'add_slide', 'add_pic', 'add_photo', 'add_avatar', 'new_btn', 'new_btn2', 'new_line'] as $pbKey) {
+    foreach (['add_btn', 'add_btn2', 'add_line', 'add_bg', 'add_bg_on', 'add_slide', 'add_pic', 'add_photo', 'add_avatar', 'add_photo_on', 'add_avatar_on', 'add_icon', 'add_icon_name', 'new_btn', 'new_btn2', 'new_line'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
     $pbAdds = ['on' => $builder['save'] !== null, 'pics' => \Illuminate\Support\Facades\Gate::allows('media.view'), 'max' => \App\Modules\Theme\Components\SectionProps::MAX_ITEMS];
-    $pbCfg = ['adds' => $pbAdds, 'preview' => $builder['preview'], 'say' => $pbSay, 'lib' => $pbLib, 'texts' => \App\Modules\Admin\Support\Builder\PageTexts::of($schemas)];
+    $pbCfg = ['adds' => $pbAdds, 'preview' => $builder['preview'], 'say' => $pbSay, 'lib' => $pbLib, 'texts' => \App\Modules\Admin\Support\Builder\PageTexts::of($schemas), 'figures' => \App\Modules\Admin\Support\Builder\PageFigures::of($schemas)];
     // where the cards of the blocks the website fills come from (only while the builder is open)
     $pbBound = $builderOpen && ! $prose ? app(\App\Modules\Admin\Support\Builder\BoundSources::class)->of($blocks, $locale) : [];
     // each block's name, as «Bố cục» and the page's own buttons say it: its kind, or a shared block's own
