@@ -520,19 +520,19 @@ it('keeps the file of a published document out of the Trash, and lets every othe
 it('holds the one file the page of the document gives, not the annexes it kept from another section', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $live = dlbLive(dlbGroup(), dlbUser(), 'tep-chinh');
-        foreach (['phu-luc-1', 'phu-luc-2'] as $n => $slug) {
-            Mediable::query()->create(['media_id' => dlbFile($slug)->id, 'mediable_type' => 'entry', 'mediable_id' => $live->id, 'site_id' => 1, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => $n + 1]);
+        foreach (['phu-luc-2' => 2, 'phu-luc-1' => 1, 'phu-luc-3' => 3] as $slug => $place) { // not in the order they were made
+            Mediable::query()->create(['media_id' => dlbFile($slug)->id, 'mediable_type' => 'entry', 'mediable_id' => $live->id, 'site_id' => 1, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => $place]);
         }
         $file = static fn (string $slug): Media => Media::withTrashed()->where('slug', $slug)->sole();
 
         expect(app(PublishedFiles::class)->only(Media::query())->pluck('slug')->all())->toBe(['tep-chinh'])
-            ->and(dlbSend([$file('tep-chinh'), $file('phu-luc-1')]))->toBe(['phu-luc-1'])
+            ->and(dlbSend([$file('tep-chinh'), $file('phu-luc-3')]))->toBe(['phu-luc-3'])
             ->and(dlbFiles($live)[0])->toBe($file('tep-chinh')->ulid);
 
         // with the first one gone, as before this rule, the page gives the next: that one stays
         Media::query()->where('slug', 'tep-chinh')->update(['deleted_at' => now()]);
-        expect(dlbFiles($live)[0])->toBe($file('phu-luc-2')->ulid)
-            ->and(dlbSend([$file('phu-luc-2')]))->toBe([]);
+        expect(dlbFiles($live)[0])->toBe($file('phu-luc-1')->ulid)
+            ->and(dlbSend([$file('phu-luc-1'), $file('phu-luc-2')]))->toBe(['phu-luc-2']);
     });
 });
 
@@ -616,6 +616,22 @@ it('holds the document\'s file while it is put on the website or restored, so a 
     });
 });
 
+it('holds the document\'s files in the Trash too while it is put on the website, and counts none of them', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup());
+        dlbAttach($post, $file = dlbFile('catalogue'), $user);
+        $file->delete();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $any = DB::transaction(static fn (): bool => LegalDocumentFiles::holdAny($post->fresh()));
+        DB::disableQueryLog();
+        $held = array_values(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_ends_with($sql, 'for key share')));
+
+        expect($any)->toBeFalse()->and($held)->toHaveCount(1)->and($held[0])->not->toContain('"deleted_at" is null');
+    });
+});
+
 it('says in the question which files stay for a published document, and moves the others', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         dlbLive(dlbGroup(), dlbUser(), 'dang-hien');
@@ -653,11 +669,11 @@ it('counts the files and their documents in the words, also in a language withou
         $plain = dlbFile('thuong');
 
         $library = Livewire::actingAs(dlbMediaUser())->test(Library::class)->set('picked', [$held[0]])->call('trashPicked');
-        expect($library->get('toast'))->toStartWith('Tệp đã chọn đang được một tài liệu đã đăng dùng');
+        expect($library->get('toast'))->toStartWith('Tệp đã chọn đang dùng trong một tài liệu đã đăng');
         $library->set('picked', $held)->call('trashPicked');
-        expect($library->get('toast'))->toStartWith('2 tệp đã chọn đang được các tài liệu đã đăng dùng');
-        $library->set('picked', [$held[0], $plain->ulid])->call('trashPicked')->assertSee('1 tệp đang được tài liệu đã đăng dùng')->call('cancelTrash')
-            ->set('picked', [...$held, $plain->ulid])->call('trashPicked')->assertSee('2 tệp đang được các tài liệu đã đăng dùng');
+        expect($library->get('toast'))->toStartWith('2 tệp đã chọn đang dùng trong các tài liệu đã đăng');
+        $library->set('picked', [$held[0], $plain->ulid])->call('trashPicked')->assertSee('1 tệp đang dùng trong tài liệu đã đăng')->call('cancelTrash')
+            ->set('picked', [...$held, $plain->ulid])->call('trashPicked')->assertSee('2 tệp đang dùng trong các tài liệu đã đăng');
     });
 });
 
@@ -675,7 +691,7 @@ it('sends a member who may not replace the file to somebody who can', function (
         $plain = dlbFile('thuong');
         $own = dlbMediaUser('media.delete.own');
         Media::query()->update(['created_by' => $own->id]);
-        $says = '1 tệp đang được tài liệu đã đăng dùng nên giữ nguyên. Muốn thay tệp này, hãy nhờ người quản lý website.';
+        $says = '1 tệp đang dùng trong tài liệu đã đăng nên giữ nguyên. Muốn thay tệp này, hãy nhờ người quản lý website.';
 
         $library = Livewire::actingAs($own)->test(Library::class)->set('picked', [$held->ulid])->call('trashPicked')->assertSet('toast', $says)
             ->set('picked', [$held->ulid, $plain->ulid])->call('trashPicked')->assertSet('askTrashOpen', true)
@@ -714,7 +730,7 @@ it('keeps the file in the picker too, and shows why', function (string $right, s
 
         Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')
             ->set('pickerSelected', [$held->id, $plain->id])->call('pickerBulkDelete')
-            ->assertSee('1 tệp đang được tài liệu đã đăng dùng nên giữ nguyên. '.$says);
+            ->assertSee('1 tệp đang dùng trong tài liệu đã đăng nên giữ nguyên. '.$says);
         expect(Media::onlyTrashed()->pluck('slug')->all())->toBe(['thuong']);
     });
 })->with([

@@ -123,12 +123,14 @@ final readonly class LegalDocumentFiles
     /**
      * Whether the post has a file visitors can be given now: one in the Trash is none. For a write that
      * holds the post's row lock: the files are read FOR KEY SHARE, as accepted() reads them, so a move to
-     * the Trash under way is waited for, and one that comes later sees what this write decided.
+     * the Trash under way is waited for, and one that comes later sees what this write decided. Its files in
+     * the Trash are held too, though they do not count: one taken back out meanwhile could be sent there again.
      */
     public static function holdAny(Entry $entry): bool
     {
-        return Media::query()->whereIn('id', self::rowsOf($entry)->select('media_id'))
-            ->orderBy('id')->lock('for key share')->pluck('id')->all() !== [];
+        return Media::withTrashed()->whereIn('id', self::rowsOf($entry)->select('media_id'))
+            ->orderBy('id')->lock('for key share')->get(['id', 'deleted_at'])
+            ->contains(static fn (Media $file): bool => ! $file->trashed());
     }
 
     /**
