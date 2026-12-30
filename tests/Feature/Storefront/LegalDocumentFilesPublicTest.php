@@ -439,7 +439,7 @@ it('leads to the file under the prefix of a second public language', function ()
     expect(dfpSigned(dfpGet('/en'.$address))['response-content-type'])->toBe('application/octet-stream');
     dfpGet($address)->assertNotFound();                                             // no page there in the default language
     // the default language has no prefix: its address leads to the one without it, like every page's
-    dfpGet('/vi'.dfpAddress($file, query: '?as=download'))->assertStatus(301)->assertRedirect(dfpAddress($file, query: '?as=download'));
+    dfpGet('/vi'.dfpAddress($file, query: '?as=download'))->assertStatus(301)->assertRedirect(strtolower(dfpAddress($file)).'?as=download');
 });
 
 it('gives the page\'s frame nothing when the file or the document is gone', function (Closure $change): void {
