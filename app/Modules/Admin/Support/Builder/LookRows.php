@@ -38,6 +38,7 @@ final class LookRows
         'faq' => ['style'],
         'video' => ['player_width'],
         'page_header' => ['overlay', 'pattern', 'mark'],
+        'columns' => ['ratio'],
     ];
 
     /** How dark the layer over a page title band's photo can be made, in percent (board 27). */
@@ -139,6 +140,23 @@ final class LookRows
             'product_grid' => SectionProps::choice($props, 'variant', SectionProps::PRODUCT_GRID_VARIANTS) === 'grid',
             default => false,
         };
+    }
+
+    /**
+     * Whether a member gave this block an edge that shows its corners: a colour set other than the page's own,
+     * a photo or a shadow. A ground the block's kind or an older layout paints is not looked at, so the panel's
+     * line about corners has to be true on those blocks too.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function edgeChosen(array $props): bool
+    {
+        return SectionProps::choice($props, 'shadow', StyleProps::SHADOW) === 'soft'
+            || match (SectionProps::choice($props, 'bg', StyleProps::BG)) {
+                'image' => ! in_array($props['bg_image'] ?? null, [null, ''], true),
+                'scheme' => SectionProps::choice($props, 'scheme', StyleProps::SCHEMES) !== 'light',
+                default => false,
+            };
     }
 
     /**
@@ -309,6 +327,9 @@ final class LookRows
      */
     public static function choices(string $type, array $schema, array $props): array
     {
+        if ($type === 'columns') {
+            return self::columns($schema, $props);
+        }
         $rows = [];
         foreach (self::LOOKS[$type] ?? [] as $prop) {
             $spec = $schema[$prop] ?? null;
@@ -328,6 +349,23 @@ final class LookRows
         }
 
         return $rows;
+    }
+
+    /**
+     * «Bố cục cột»: the share of two columns (three and four always share evenly), and how they stack.
+     *
+     * @param  array<array-key, mixed>  $schema
+     * @param  array<array-key, mixed>  $props
+     * @return list<Row>
+     */
+    private static function columns(array $schema, array $props): array
+    {
+        $spec = $schema['ratio'] ?? null;
+        $share = ColumnsParts::count($props) === 2 && is_array($spec)
+            ? self::row('ratio', $spec, $props)
+            : self::line('ratio', 'entries.prop.ratio', Cast::string(__('entries.pb.col_even')));
+
+        return [$share, self::line('phone', 'entries.pb.col_phone_label', Cast::string(__('entries.pb.col_phone')))];
     }
 
     /**

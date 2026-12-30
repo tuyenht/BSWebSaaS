@@ -131,7 +131,7 @@ it('refuses a block the admin would refuse, with the plain message', function (a
         ['post_aside' => ['vi' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'Hi', 'button_label' => 'Go', 'button_url' => 'javascript:alert(1)']]]]]],
         [
             "setting:storefront.layout_blocks: 'post_aside.vi.blocks.0.props.button_url' must be a site path (/…, never //host, a backslash or a space) or an http(s) link.",
-            "setting:storefront.layout_blocks: 'post_aside' (vi): A link in the \"cta\" block is not valid.",
+            "setting:storefront.layout_blocks: 'post_aside' (vi): A link in the \"Call to action\" block is not valid.",
             "setting:storefront.layout_blocks: 'post_aside' (vi): block 1 (cta): button_url must be a site path (/…, never //host, a backslash or a space) or an http(s) link.",
         ],
     ],
@@ -146,7 +146,7 @@ it('refuses a block the admin would refuse, with the plain message', function (a
         ['post_aside' => ['vi' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'Hi', 'button_label' => 'Go', 'button_url_do' => ['k' => 'file', 'file' => 'docs/brochure.pdf']]]]]]],
         [
             // a key is refused by its shape now, before any file is looked for
-            "setting:storefront.layout_blocks: 'post_aside' (vi): A link in the \"cta\" block is not valid.",
+            "setting:storefront.layout_blocks: 'post_aside' (vi): A link in the \"Call to action\" block is not valid.",
             "setting:storefront.layout_blocks: 'post_aside' (vi): block 1 (cta) names a library picture or file by id or key; a block slot of a pack cannot reference media.",
         ],
     ],
@@ -394,7 +394,7 @@ it('refuses a page button that names a library file by its row or its key instea
 })->with([
     'by its row' => [['k' => 'file', 'media' => '01JD6Q5Z8R3W4X2Y1V0T9S8R7Q'], 'A button points to a file that is not in this website’s library.'],
     // refused by its shape now, whether or not the library has the file
-    'by its key' => [['k' => 'file', 'file' => 's/library/brochure.pdf'], 'A link in the "cta" block is not valid.'],
+    'by its key' => [['k' => 'file', 'file' => 's/library/brochure.pdf'], 'A link in the "Call to action" block is not valid.'],
 ]);
 
 it('refuses a download button outside a page or post body', function (): void {

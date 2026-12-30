@@ -14,11 +14,11 @@
     },
     "resources/css/admin-website-look.css": {
       "js": 0,
-      "css": 878
+      "css": 1267
     },
     "resources/css/storefront.css": {
       "js": 0,
-      "css": 11656
+      "css": 12006
     },
     "resources/css/sf-hero.css": {
       "js": 0,
@@ -51,6 +51,10 @@
     "resources/css/sf-blocks.css": {
       "js": 0,
       "css": 2373
+    },
+    "resources/css/sf-columns.css": {
+      "js": 0,
+      "css": 897
     },
     "resources/css/sf-rail.css": {
       "js": 0,
@@ -106,7 +110,7 @@
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
-      "css": 3079
+      "css": 3151
     },
     "resources/js/app.js": {
       "js": 41495,
@@ -299,11 +303,11 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 25140,
+      "js": 26219,
       "css": 0
     },
     "resources/js/sf-builder-add.js": {
-      "js": 2728,
+      "js": 2843,
       "css": 0
     },
     "resources/js/sf-builder-type.js": {

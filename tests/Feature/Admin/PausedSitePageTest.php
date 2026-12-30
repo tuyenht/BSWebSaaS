@@ -236,11 +236,12 @@ it('tells an owner or admin who is not the customer\'s owner only that the trial
 
     $card = pzCard($html, 'paused-trial');
     expect($card)->toContain(pzIdle('Website này chưa mở lại được ở gói dùng thử.'))
-        // a paid plan is offered to who may pay for it; the admin reads whom to ask
-        ->and(str_contains($card, e(__('errors.paused.plan'))))->toBe($role === 'owner')
+        // both read what a paid plan does; it is offered to who may pay for it, and the admin reads whom to ask
+        ->and($card)->toContain(e(__('errors.paused.plan')))
         ->and(str_contains($card, 'data-plan-lock-cta'))->toBe($role === 'owner')
         ->and(str_contains($card, 'mailto:'))->toBe($role === 'owner')
-        ->and(str_contains($card, e(__('errors.paused.plan_ask_billing'))))->toBe($role === 'admin')
+        ->and(str_contains($card, 'data-plan-lock-ask'))->toBe($role === 'admin')
+        ->and(str_contains($card, '>Nhờ người quản lý thanh toán của website chọn gói trả phí.</p>'))->toBe($role === 'admin')
         ->and($card)->not->toContain('Bạn')->not->toContain('hủ website')->not->toContain('website khác')
         ->and(pzStatus())->toBe('paused');
 })->with(['owner', 'admin'])->with(['another website takes the place' => false, 'trial used elsewhere' => true]);
@@ -265,7 +266,7 @@ it('offers no plan while the platform invites no upgrade, and names the support 
     $card = pzCard((string) $this->actingAs(pzMember('owner'))->get('http://a.test/admin')->assertForbidden()->getContent(), 'paused-trial');
 
     expect($card)->toContain(e(__('errors.paused.plan_ask')), 'href="tel:0900000111"')
-        ->not->toContain('data-plan-lock-cta')->not->toContain(e(__('errors.paused.plan')));
+        ->not->toContain('data-plan-lock-cta')->not->toContain('data-plan-lock-ask')->not->toContain(e(__('errors.paused.plan')));
 });
 
 it('leaves the sixty days out when the website was paused for another reason, or none is on record', function (string $case): void {

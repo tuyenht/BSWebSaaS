@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\StyleProps;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
@@ -383,3 +384,32 @@ it('says what a colour set is like in words under its name in a shared block\'s 
         }
     });
 });
+
+it('says when soft corners show best, until the block is given a colour or a shadow', function (): void {
+    lookEditor([['type' => 'richtext', 'props' => ['heading' => 'Một']], ['type' => 'richtext', 'props' => ['heading' => 'Hai']]], function (Testable $test): void {
+        $note = __('entries.look_corner_note');
+        $test->assertDontSee($note)->assertDontSeeHtml('look-corner-note')
+            // read out with the switch it belongs to
+            ->call('setLook', 1, 'corner', 'soft')->assertSee($note)
+            ->assertSeeHtml('aria-describedby="pb-look-corner-note-1"')->assertSeeHtml('id="pb-look-corner-note-1"')
+            ->assertDontSeeHtml('look-corner-note-0')
+            ->call('setLook', 1, 'shadow', 'soft')->assertDontSee($note)->assertDontSeeHtml('look-corner-note')
+            ->call('setLook', 1, 'shadow', 'none')->assertSee($note)
+            ->call('setLook', 1, 'scheme', 'soft')->assertDontSee($note);
+    });
+});
+
+it('says that the website\'s motion is switched off beside the effect of a block', function (string $motion, bool $said): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'tokens'], ['value' => ['motion' => $motion]]));
+
+    // one block with an effect chosen, one left on the automatic choice, which has a line of its own
+    $blocks = [['type' => 'richtext', 'props' => ['heading' => 'Một']], ['type' => 'richtext', 'props' => ['heading' => 'Hai', 'motion' => 'rise']], ['type' => 'richtext', 'props' => ['heading' => 'Ba']]];
+    lookEditor($blocks, function (Testable $test) use ($said): void {
+        $html = $test->html();
+        $times = static fn (string $text): int => substr_count($html, e($text));
+        // the first block keeps its own reason
+        expect($times(__('entries.look_motion_first')))->toBe(1)
+            ->and($times(__('entries.look_motion_site_off')))->toBe($said ? 2 : 0)
+            ->and($times(strstr(__('entries.look_motion_auto_hint'), ':effect', true) ?: '?'))->toBe($said ? 0 : 1);
+    });
+})->with(['switched off' => ['off', true], 'left on' => ['on', false]]);

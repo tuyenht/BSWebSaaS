@@ -24,11 +24,16 @@ export function panelParts() {
     // blocks changed place, or another version came back, since it was pressed: it is not sent
     let waiting = [];
     let last = Promise.resolve();
+    // the builder itself (itemsOf). A press is run in the name of the button pressed, and Alpine finds `$wire`
+    // from that button: once a redraw took the button away, a press still waiting would find no editor
+    let own = null;
+    const wire = (me) => (own ?? me).$wire;
 
     return {
         inspTab: 'content',
         item: null, // the list item opened: { i, list, n }, i = its block
         sub: null, // the part pressed under a block in «Bố cục»: { i, prop }
+        colOpen: null, // the column of a columns block whose list of kinds is open: { i, col }
 
         // a phone number or an email field: told when what it holds does not look right. While it is typed
         // the message only goes away; a value that comes from elsewhere («Hoàn tác») is judged at once.
@@ -92,6 +97,9 @@ export function panelParts() {
             if (this.sub && this.sub.i !== i) {
                 this.sub = null;
             }
+            if (this.colOpen && this.colOpen.i !== i) {
+                this.colOpen = null;
+            }
             if (this.item && this.item.i !== i) {
                 this.item = null;
             }
@@ -100,6 +108,7 @@ export function panelParts() {
         // the blocks took other places (`to` gives a block's new one, null when it is gone): the item open
         // stays with its block, and no press waits
         itemFollow(to) {
+            this.colOpen = null;
             if (this.sub) {
                 const i = to(this.sub.i);
                 this.sub = i === null ? null : { ...this.sub, i };
@@ -114,6 +123,7 @@ export function panelParts() {
         // another version of the page came back: its lists show all their items, and no press waits
         itemReset() {
             this.sub = null;
+            this.colOpen = null;
             this.item = null;
             this.itemsForget();
         },
@@ -195,6 +205,11 @@ export function panelParts() {
             });
         },
 
+        // told by the builder as it starts
+        itemsOf() {
+            own = this;
+        },
+
         // one change of a list at a time, in the order they were pressed; none is dropped for being quick.
         // An undo or a change of the blocks on its way (`busy`; `pending`: also one sent by a dialog, as
         // «Chọn khối để chèn» does) lands first: only then is it known whether the press still means the same item
@@ -206,7 +221,7 @@ export function panelParts() {
                         await new Promise((done) => setTimeout(done, 30));
                     }
                     // the answer may have loaded another layout, which drops the presses waiting
-                    this.track?.();
+                    (own ?? this).track?.();
                     if (!job.gone) {
                         await run(job);
                     }
@@ -223,7 +238,7 @@ export function panelParts() {
         // a refused change is told by the editor as any other
         async itemAsk(method, job, ...args) {
             try {
-                await this.$wire[method](job.i, job.list, ...args);
+                await wire(this)[method](job.i, job.list, ...args);
 
                 return true;
             } catch {
@@ -252,7 +267,7 @@ export function panelParts() {
         },
 
         itemCount(i, list) {
-            return Object.keys(this.$wire?.blocks?.[i]?.props?.[list] ?? {}).length;
+            return Object.keys(wire(this)?.blocks?.[i]?.props?.[list] ?? {}).length;
         },
 
         itemCards(i, list) {
@@ -269,6 +284,156 @@ export function panelParts() {
             const to = which.map((b) => card?.querySelector(`[data-pb-itb="${b}"]`)).find((b) => b && !b.disabled)
                 ?? globalThis.document?.querySelector(`#pb-right [data-pb-item-add="${i}.${list}"]`);
             to?.focus();
+        },
+
+        // A «Bố cục cột» block (builder/columns-panel): its parts are one list, `items`, and the part chosen
+        // is the item open in it. The presses wait their turn like any list's; the editor answers with the
+        // part's new place
+        async colFocus(selector) {
+            await this.$nextTick();
+            await frame();
+            globalThis.document?.querySelector(`#pb-right ${selector}`)?.focus();
+        },
+
+        colChoose(i, n) {
+            this.colOpen = null;
+            this.item = { i, list: 'items', n };
+
+            return this.colFocus(`[data-pb-item="${i}.items.${n}"] [data-pb-colback]`);
+        },
+
+        colBack(i) {
+            const n = this.itemAt(i, 'items');
+            this.item = null;
+
+            return this.colFocus(`[data-pb-colpart="${i}.${n}"]`);
+        },
+
+        colToggle(i, col) {
+            this.colOpen = this.colOpen?.i === i && this.colOpen?.col === col ? null : { i, col };
+        },
+
+        // an empty column pressed on the page: the panel shows its kinds; at 1023px and below in its drawer
+        async colKinds(i, col) {
+            this.sub = null;
+            this.item = null;
+            this.inspTab = 'content';
+            this.colOpen = { i, col };
+            if (this.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+                // closed, the focus goes to the heading: the page is drawn anew in the other frame by then
+                this.openDrawer('right', this.$refs.h1fo);
+            }
+            await this.colFocus(`[data-pb-coladd="${i}.${col}"]`);
+            // the kinds stand under the button
+            globalThis.document?.querySelector(`#pb-right [data-pb-col="${i}.${col}"]`)?.scrollIntoView?.({ block: 'nearest' });
+        },
+
+        // another number of columns: the places of the parts may change, so none stays chosen and no press on
+        // a part or a column of this block made after it, on what is still drawn, is sent. Of several numbers
+        // pressed one after another only the last is sent: one on the way may be smaller and move parts
+        async colsSet(i, cols) {
+            this.colOpen = null;
+            this.item = null;
+            const job = { i, list: 'items', cols };
+            const newer = () => waiting.filter((other) => other !== job && other.cols && other.i === job.i && !other.gone).at(-1);
+            try {
+                await this.itemTurn(job, async () => {
+                    if (newer()) {
+                        return;
+                    }
+                    await this.colAsk(job, 'setColumnCount', cols);
+                    if (this.item?.i === job.i) {
+                        this.item = null;
+                    }
+                    waiting.forEach((other) => {
+                        other.gone ||= other.i === job.i && other.list === 'items' && !other.cols;
+                    });
+                });
+            } finally {
+                // the browser marked the number pressed: refused, lost or taken back, the block's own is marked
+                // again; while a newer one is on its way, that one
+                await this.$nextTick();
+                const now = String(newer()?.cols ?? wire(this)?.blocks?.[job.i]?.props?.cols ?? '2');
+                globalThis.document?.querySelectorAll(`#pb-right [data-pb-cols="${job.i}"] input`).forEach((el) => {
+                    el.checked = el.value === now;
+                });
+            }
+        },
+
+        // a size, a style or a level of a part: it waits its turn, so it is written to the same part after a move
+        colPick(i, n, field, value) {
+            return this.itemTurn({ i, list: 'items', n }, (job) => this.colAsk(job, 'pick', field, value));
+        },
+
+        async colAsk(job, method, ...args) {
+            try {
+                return method === 'pick'
+                    ? await wire(this).$set(`blocks.${job.i}.props.items.${job.n}.${args[0]}`, args[1])
+                    : await wire(this)[method](job.i, ...args);
+            } catch {
+                await new Promise((done) => setTimeout(done, 30));
+
+                return null;
+            } finally {
+                waiting = waiting.filter((other) => other !== job);
+            }
+        },
+
+        // a second press before the part is there adds no second one
+        async colAdd(i, col, kind) {
+            if (waiting.some((job) => job.add && job.i === i && job.list === 'items')) {
+                return;
+            }
+            await this.itemTurn({ i, list: 'items', add: true }, async (job) => {
+                const n = await this.colAsk(job, 'addColumnPart', kind, col);
+                if (!Number.isInteger(n)) {
+                    return;
+                }
+                this.colOpen = null;
+                this.item = { i: job.i, list: 'items', n };
+                await this.$nextTick();
+                await frame();
+                const card = globalThis.document?.querySelector(`#pb-right [data-pb-item="${job.i}.items.${n}"]`);
+                // a divider has no field: the way back then
+                (card?.querySelector('input, textarea, .seg button, [aria-haspopup], .block-look__actions button') ?? card?.querySelector('[data-pb-colback]'))?.focus();
+            });
+        },
+
+        colMove(i, n, way) {
+            return this.itemTurn({ i, list: 'items', n }, async (job) => {
+                const from = job.n;
+                const to = await this.colAsk(job, 'moveColumnPart', from, way);
+                if (!Number.isInteger(to)) {
+                    return;
+                }
+                // up and down change two places; a part sent beside goes to the end of the list
+                this.itemShift(job, way === 'up' || way === 'down'
+                    ? (k) => (k === from ? to : k === to ? from : k)
+                    : (k) => (k === from ? to : k > from ? k - 1 : k));
+                await this.$nextTick();
+                await frame();
+                const card = globalThis.document?.querySelector(`#pb-right [data-pb-item="${job.i}.items.${to}"]`);
+                const same = card?.querySelector(`[data-pb-colmove="${way}"]`);
+                (same && !same.disabled ? same : card?.querySelector('[data-pb-colmove]:not([disabled])') ?? card?.querySelector('[data-pb-colback]'))?.focus();
+            });
+        },
+
+        // «Xoá phần tử»: back to the block, on the part that took its place in the column, or «Thêm phần tử»
+        colDrop(i, n) {
+            return this.itemTurn({ i, list: 'items', n }, async (job) => {
+                const from = job.n;
+                const parts = (col) => [...(globalThis.document?.querySelectorAll(`#pb-right [data-pb-col="${col}"] [data-pb-colpart]`) ?? [])];
+                const col = globalThis.document?.querySelector(`#pb-right [data-pb-colpart="${job.i}.${from}"]`)?.closest('[data-pb-col]')?.dataset.pbCol;
+                const place = parts(col).findIndex((el) => el.dataset.pbColpart === `${job.i}.${from}`);
+                if (!await this.itemAsk('removeItem', job, from)) {
+                    return;
+                }
+                this.itemShift(job, (k) => (k === from ? null : k > from ? k - 1 : k));
+                await this.$nextTick();
+                await frame();
+                const left = parts(col);
+                (left[Math.min(Math.max(place, 0), left.length - 1)] ?? globalThis.document?.querySelector(`#pb-right [data-pb-coladd="${col}"]`))?.focus();
+            });
         },
 
         // a choice that only a phone shows: the page is shown at a phone's width, and the member is told

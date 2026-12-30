@@ -64,8 +64,8 @@ Luật:
 | `--color-border` · `--color-border-strong` · `--color-border-soft` | Vạch chia (trang trí) | miễn |
 | `--color-border-input` | Viền ô nhập, nút viền | ≥ 3:1 |
 | `--color-track` | Nền trung tính dạng mảng: rãnh thanh tiến độ, vạch đo, nút đang khóa. Tương phản cao giữ nó sáng | phần tô trên nó ≥ 3:1 |
-| `--color-primary` | Nền màu thương hiệu (nút chính, huy hiệu) | `on-primary` trên nó ≥ 4,5:1 |
-| `--color-on-primary` | Chữ / biểu tượng trên `primary` | PHP chọn trắng hay `--color-dark`, cái nào đọc được. Website khách màu sáng (vàng hổ phách của An Vinh) thì là chữ tối. Màu thương hiệu tông giữa (cả hai dưới 4,5:1) thì chữ tối được đậm thêm; nền thương hiệu không bị đổi. |
+| `--color-primary` | Nền màu thương hiệu (nút chính, huy hiệu) | `on-primary` trên nó ≥ 4,5:1. Website khách: màu được TÔ. Chữ trắng đạt 3:1 mà chưa đạt 4,5:1 trên màu đã chọn thì PHP làm đậm màu đó (OKLCH, giữ sắc) vừa đủ để trắng đạt 4,5:1; `--primary` vẫn giữ màu đã chọn (`theme-color`, thư, thang `--color-brand-*` theo màu đã chọn). |
+| `--color-on-primary` | Chữ / biểu tượng trên `primary` | Trang quản trị: PHP chọn trắng hay `--color-dark`, cái nào đọc được. Website khách: trắng khi trắng đạt 3:1 trên màu đã chọn (nền được làm đậm, dòng trên); dưới 3:1 (vàng hổ phách, vàng, xanh trời) là sắc đậm cùng màu, nền giữ nguyên. Các bộ màu (`--sch-*`) theo cùng quy tắc. |
 | `--color-primary-hover` (website khách) | Nền nút thương hiệu khi trỏ chuột | PHP dời nền ra xa màu chữ (chữ tối → nền sáng lên, chữ trắng → nền tối đi), nên chữ vẫn ≥ 4,5:1. Mỗi bộ màu có `--sch-{bộ}-pri-hover` riêng. |
 | `--color-primary-text` | Màu thương hiệu làm CHỮ, viền, liên kết | ≥ 4,5:1, có giá trị riêng cho chế độ tối |
 | `--color-primary-soft` | Nền nhạt màu thương hiệu (mục đang chọn) | `primary-text` trên nó ≥ 4,5:1 |
@@ -101,7 +101,7 @@ Giá trị đặt thẳng ở đây, bỏ lớp `--vz-*` trung gian. Các bậc 
 | `--text-heading` | `calc(1.125rem + var(--user-text-boost))`, 1,4 | Tiêu đề mục (18px) |
 | `--text-title` | `calc(1.375rem + var(--user-text-boost))`, 1,3 | Tiêu đề màn h1 (22px) |
 | `--font-sans` | `var(--font-stack)` (Inter + dự phòng đủ dấu tiếng Việt) | Một họ chữ cho trang quản trị |
-| `--font-heading` · `--font-body` | Website khách, theo theme (ADR-04) | Tối đa 2 họ chữ |
+| `--font-heading` · `--font-body` | Website khách, theo theme (ADR-04) | Tối đa 2 họ chữ. `--font-body` mặc định Inter; `--font-heading` chỉ in khi website chọn cặp chữ có tiêu đề riêng |
 | `--font-weight-heading` | `var(--ui-heading-weight)` (700; chữ Trung / Nhật / Hàn 750 / 800 như `fonts.css`) | Độ đậm số dùng class có sẵn của Tailwind (`font-normal/medium/semibold/bold`), không định nghĩa lại |
 | `--icon-sm` · `--icon-md` | `min(1.25rem, calc(1rem + var(--user-text-boost)))` · `min(1.5rem, calc(1.125rem + var(--user-text-boost)))` | Biểu tượng to theo chữ nhưng có trần 20 / 24px, như D0-7 |
 
@@ -115,7 +115,7 @@ Cách khai báo:
 | Tên | Giá trị |
 |---|---|
 | Khoảng cách | Dùng đơn vị có sẵn của Tailwind (`--spacing` = 0.25rem = 4px; `p-2` = 8px…), KHÔNG định nghĩa lại. Mọi khoảng cách trang quản trị là bội số 4. Website khách: `--space-s/m/l/xl` × `--space-unit` của ADR-04 (§9). |
-| Bo góc | Dùng thang có sẵn của Tailwind: `rounded-sm` 4 · `rounded-md` 6 · `rounded-lg` 8 · `rounded-xl` 12 · `rounded-full`. Website khách: `--radius-soft/round` (ADR-04). |
+| Bo góc | Dùng thang có sẵn của Tailwind: `rounded-sm` 4 · `rounded-md` 6 · `rounded-lg` 8 · `rounded-xl` 12 · `rounded-full`. Website khách: `--radius-soft/round` (ADR-04); góc theo «Kiểu bo góc» đọc `var(--rc/rb/rl, <giá trị Bo nhẹ>)` (`ThemeResolver::CORNERS`). |
 | Bóng | `--shadow-card` (giữ tên đang có) cho thẻ trang quản trị. Menu thả, hộp thoại dùng `shadow-md` / `shadow-lg` có sẵn của Tailwind. Website khách: `--shadow-soft/medium` (ADR-04). |
 | Chuyển động | `--duration-fast` 150ms · `--duration-base` 200ms · `--ease-standard` `cubic-bezier(.2,0,0,1)`; giảm chuyển động thì về 0. Website khách: `--motion-duration` (ADR-04, §9). |
 | Lớp chồng | `--z-sticky` 10 · `--z-dropdown` 20 · `--z-overlay` 30 · `--z-modal` 40 · `--z-toast` 50 |

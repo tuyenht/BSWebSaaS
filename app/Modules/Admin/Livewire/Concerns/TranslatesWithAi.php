@@ -314,7 +314,7 @@ trait TranslatesWithAi
             ['quota' => $quota, 'quotaTip' => $quotaTip, 'low' => $low] = self::aiQuotaWords($state);
             if ($state['left'] <= 0) {
                 $out = $this->aiWordsOut();
-                $why = AiWordsShort::out($out['may']);
+                $why = $this->aiOutWords($out['may']);
             }
         }
         if ($why === null && $targets === []) {
@@ -427,7 +427,7 @@ trait TranslatesWithAi
         }
         $this->aiBar = ['left' => $state['left'], 'out' => $out, ...self::aiQuotaWords($state)] + $this->aiBar;
         if ($out !== null) {
-            $this->aiBar['why'] = AiWordsShort::out($out['may']);
+            $this->aiBar['why'] = $this->aiOutWords($out['may']);
         }
     }
 
@@ -445,6 +445,12 @@ trait TranslatesWithAi
         }
 
         return $this->aiOutFacts;
+    }
+
+    /** No word left, as the bar's line and its button say it; an editor whose board has its own sentence says that one. */
+    private function aiOutWords(bool $may): string
+    {
+        return AiWordsShort::out($may);
     }
 
     /**

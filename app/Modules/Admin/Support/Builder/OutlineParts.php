@@ -10,6 +10,7 @@ use App\Modules\Shared\Support\Cast;
  * The parts of a block listed under its row in «Bố cục» of the page builder (board 27 `outline.kids`): its
  * titles, its text, its video, its lists (with how many items they hold), in the order of its schema. A part
  * is listed whether it is filled in or not; buttons, links, forms and settings are not parts.
+ * A columns block is listed part by part, each with its column, column after column.
  */
 final class OutlineParts
 {
@@ -31,11 +32,14 @@ final class OutlineParts
     /**
      * @param  array<array-key, mixed>  $block
      * @param  array<array-key, mixed>  $schema
-     * @return list<array{prop: string, label: string, icon: string}>
+     * @return list<array{prop: string, label: string, icon: string, item?: int}> `item`: the part's place in the list
      */
     public static function of(array $block, array $schema): array
     {
         $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+        if (($block['type'] ?? null) === 'columns') {
+            return self::columns($props);
+        }
         $parts = [];
         foreach ($schema as $prop => $spec) {
             $prop = (string) $prop;
@@ -48,6 +52,29 @@ final class OutlineParts
                 $label .= ' ('.count($props[$prop]).')';
             }
             $parts[] = ['prop' => $prop, 'label' => $label, 'icon' => $icon];
+        }
+
+        return $parts;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $props
+     * @return list<array{prop: string, label: string, icon: string, item: int}>
+     */
+    private static function columns(array $props): array
+    {
+        $items = is_array($props['items'] ?? null) ? array_values($props['items']) : [];
+        $parts = [];
+        foreach (ColumnsParts::view($items, ColumnsParts::count($props)) as $col => $places) {
+            foreach ($places as $n) {
+                $kind = ColumnsParts::kind($items[$n]);
+                $parts[] = [
+                    'prop' => 'items.'.$n,
+                    'label' => Cast::string(__('entries.pb.col_part', ['n' => $col, 'kind' => Cast::string(__('entries.opt_kind_'.$kind))])),
+                    'icon' => ColumnsParts::glyph($kind),
+                    'item' => $n,
+                ];
+            }
         }
 
         return $parts;

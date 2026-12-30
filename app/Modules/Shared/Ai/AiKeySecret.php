@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Modules\Admin\Support\Ai;
+namespace App\Modules\Shared\Ai;
 
 use Closure;
 use JsonSerializable;

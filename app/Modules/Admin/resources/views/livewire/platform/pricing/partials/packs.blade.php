@@ -53,7 +53,7 @@
         <section class="{{ $card }}" aria-labelledby="gb-pk-h" wire:key="pk-ed-{{ $pkSel }}">
             <div class="flex items-start gap-3 border-b border-border px-4 py-3">
                 <div class="min-w-0 flex-1">
-                    <h2 id="gb-pk-h" class="{{ $h2 }}">{{ $cur['name'] !== '' ? $cur['name'] : __('admin.pricing_pk_new') }}</h2>
+                    <h2 id="gb-pk-h" tabindex="-1" class="{{ $h2 }}">{{ $cur['name'] !== '' ? $cur['name'] : __('admin.pricing_pk_new') }}</h2>
                     <p class="{{ $sub }}">{{ $cur['fit'] !== '' ? $cur['fit'] : __('admin.pricing_pk_no_fit') }}</p>
                 </div>
                 <x-bs-admin::badge soft :color="$tone[$stK]">{{ $stL }}</x-bs-admin::badge>

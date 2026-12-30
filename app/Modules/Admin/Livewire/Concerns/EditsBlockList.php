@@ -52,6 +52,7 @@ use Livewire\Attributes\Locked;
  */
 trait EditsBlockList
 {
+    use EditsColumnsBlock;
     use PicksBlockContent;
 
     /** Block image picker: the target prop path inside $blocks (e.g. "0.props.image_url" or
@@ -931,7 +932,7 @@ trait EditsBlockList
         $variables = app(ThemeResolver::class)->cssVariables();
         $colours = ['light' => [
             'bg' => $variables['surface'], 'head' => $variables['ink'], 'body' => $variables['body'],
-            'button' => $variables['primary'], 'button_text' => $variables['color-on-primary'],
+            'button' => $variables['color-primary'], 'button_text' => $variables['color-on-primary'],
             // storefront.css .sf-s--sch-light: the page's strong text colour
             'secondary' => $variables['color-text-strong'],
         ]];
@@ -1073,6 +1074,9 @@ trait EditsBlockList
                 'cta_label' => Cast::string(__('storefront.pricing_contact', [], $in('storefront.pricing_contact'))),
                 'cta_url' => '/lien-he',
             ]), [1, 2]);
+        }
+        if ($type === 'columns') {
+            $props['items'] = $this->newColumnsItems();
         }
 
         return $props;

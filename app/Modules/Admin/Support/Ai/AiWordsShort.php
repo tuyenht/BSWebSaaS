@@ -38,15 +38,20 @@ final class AiWordsShort
 
     /**
      * Fewer words left than a job needs. Paid words are named only while some are left: without them what
-     * is left is the month's alone.
+     * is left is the month's alone. $askKey: the sentence of an editor that also says whom to ask for more
+     * (AiTranslatable::words, `short`), said to who may not buy while the platform invites to a higher plan.
      *
      * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
      */
-    public static function tooFew(int $words, array $state): string
+    public static function tooFew(int $words, array $state, string $askKey = ''): string
     {
-        return Cast::string(__($state['lots_left'] > 0 ? 'entries.ai.err_quota' : 'entries.ai.err_quota_month', [
+        $short = Cast::string(__($state['lots_left'] > 0 ? 'entries.ai.err_quota' : 'entries.ai.err_quota_month', [
             'words' => AiSeoRun::number($words),
             'left' => AiSeoRun::number($state['left']),
         ]));
+
+        return $askKey === '' || self::mayBuy() || ! app(UpgradeInvitation::class)->isOn()
+            ? $short
+            : Cast::string(__($askKey, ['short' => $short]));
     }
 }
