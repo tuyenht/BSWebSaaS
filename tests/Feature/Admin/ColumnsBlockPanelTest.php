@@ -1,12 +1,15 @@
 <?php
 
+use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\ColumnsParts;
 use App\Modules\Admin\Support\Builder\OutlineParts;
+use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -255,5 +258,29 @@ it('says why a column takes no more, and why a smaller number of columns is off'
     });
     cbpRun([cbpBlock([...cbpParts(2, 7), ...cbpParts(3, 6)], '3')], function (Testable $c): void {
         $c->assertSee('Không giảm còn 2 cột được: cột 2 sẽ quá 12 phần tử. Bỏ bớt phần tử trước.');
+    });
+});
+
+it('says why a column with room takes no more once the block holds all it can', function (): void {
+    cbpRun([cbpBlock([...cbpParts(1, 5), ...cbpParts(2, 43)])], function (Testable $c): void {
+        $c->assertSee(__('entries.list_full', ['max' => 48]));
+    });
+});
+
+it('draws in the form of a shared block only the fields of each part\'s kind, and those of another kind once it is chosen', function (): void {
+    DB::connection('pgsql_admin')->table('site_modules')->insert(['site_id' => 1, 'module_key' => 'blocks', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    $user = blockLibraryUser(1, 'editor');
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $shared = ContentBlock::query()->create(['key' => 'cbp-khoi', 'name' => 'Khối', 'region' => 'inline', 'status' => 'draft']);
+        $part = 'blocks.0.props.items.0.';
+        Livewire::actingAs($user)->test(BlockEditor::class, ['ulid' => $shared->ulid])
+            ->set('blocks', [cbpBlock([['kind' => 'heading', 'col' => '1', 'text' => 'Chữ lớn', 'level' => 'h3']])])
+            ->assertSeeHtml('wire:model.live="'.$part.'kind"')
+            ->assertSeeHtml($part.'level')
+            ->assertDontSeeHtml($part.'label')
+            ->assertDontSeeHtml($part.'size')
+            ->set($part.'kind', 'spacer')
+            ->assertSeeHtml($part.'size')
+            ->assertDontSeeHtml($part.'level');
     });
 });

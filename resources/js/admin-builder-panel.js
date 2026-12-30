@@ -304,13 +304,17 @@ export function panelParts() {
             this.colOpen = this.colOpen?.i === i && this.colOpen?.col === col ? null : { i, col };
         },
 
-        // another number of columns: the places of the parts may change, so none stays chosen
+        // another number of columns: the places of the parts may change, so none stays chosen and no press
+        // made after it, on what is still drawn, is sent
         colsSet(i, cols) {
             this.colOpen = null;
             this.item = null;
-            this.itemsForget();
 
-            return this.$wire.setColumnCount(i, cols);
+            return this.itemTurn({ i, list: 'items' }, async (job) => {
+                await this.colAsk(job, 'setColumnCount', cols);
+                this.item = null;
+                this.itemsForget();
+            });
         },
 
         async colAsk(job, method, ...args) {

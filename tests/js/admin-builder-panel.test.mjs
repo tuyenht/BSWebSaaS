@@ -485,3 +485,122 @@ test('a phone number and an email are told apart from what is not one', () => {
         assert.ok(!reachable('email', v), v);
     }
 });
+
+// «Bố cục cột»: the parts are one list, each naming its column; the fake editor answers as EditsColumnsBlock
+function columns(t, places, cols = 2) {
+    const dom = new JSDOM('<div id="pb-right"></div>', { pretendToBeVisual: true });
+    const w = dom.window;
+    const names = { window: w, document: w.document, requestAnimationFrame: (fn) => setTimeout(fn, 0) };
+    const saved = Object.fromEntries(Object.keys(names).map((k) => [k, globalThis[k]]));
+    Object.assign(globalThis, names);
+    t.after(() => {
+        Object.assign(globalThis, saved);
+        w.close();
+    });
+    const props = { cols: String(cols), items: places.map(([col, text]) => ({ col: String(col), text })) };
+    const calls = [];
+    const inCol = (col) => props.items.map((x, n) => (x.col === String(col) ? n : -1)).filter((n) => n >= 0);
+    const draw = () => {
+        const columnsNow = Array.from({ length: Number(props.cols) }, (_, k) => k + 1);
+        w.document.getElementById('pb-right').innerHTML = columnsNow.map((c) => `<section data-pb-col="0.${c}">${inCol(c).map((n) => `<button data-pb-colpart="0.${n}"></button>`).join('')}<button data-pb-coladd="0.${c}"></button></section>`).join('')
+            + props.items.map((x, n) => {
+                const at = inCol(x.col);
+                const off = { up: at[0] === n, down: at.at(-1) === n, left: x.col === '1', right: x.col === props.cols };
+
+                return `<div data-pb-item="0.items.${n}"><button data-pb-colback></button>${x.text === 'line' ? '' : '<input>'}${Object.entries(off).map(([way, no]) => `<button data-pb-colmove="${way}"${no ? ' disabled' : ''}></button>`).join('')}</div>`;
+            }).join('');
+    };
+    const answer = (name, change) => async (...a) => {
+        calls.push([name, ...a.slice(1)].join(' '));
+        await beat(10);
+        const out = change(...a.slice(1));
+        draw();
+
+        return out;
+    };
+    const p = panelParts();
+    p.$nextTick = () => Promise.resolve();
+    p.$wire = {
+        blocks: [{ props }],
+        addColumnPart: answer('add', (kind, col) => (inCol(col).length >= 3 ? null : props.items.push({ col: String(col), text: kind }) - 1)),
+        moveColumnPart: answer('move', (n, way) => {
+            const [part] = props.items.slice(n, n + 1);
+            if (way === 'left' || way === 'right') {
+                props.items.splice(n, 1);
+
+                return props.items.push({ ...part, col: String(Number(part.col) + (way === 'left' ? -1 : 1)) }) - 1;
+            }
+            const at = inCol(part.col);
+            const to = at[at.indexOf(n) + (way === 'up' ? -1 : 1)];
+            if (to === undefined) {
+                return null;
+            }
+            [props.items[n], props.items[to]] = [props.items[to], props.items[n]];
+
+            return to;
+        }),
+        removeItem: answer('drop', (list, n) => { props.items.splice(n, 1); }),
+        setColumnCount: answer('cols', (cols) => { props.cols = cols; }),
+    };
+    draw();
+    const at = () => {
+        const el = w.document.activeElement;
+        const [name, value] = Object.entries({ ...el?.dataset })[0] ?? [];
+
+        return [el?.closest('[data-pb-item]')?.dataset.pbItem ?? null, name ? `${name} ${value}`.trim() : el?.tagName];
+    };
+
+    return { p, calls, at, words: () => props.items.map((x) => x.col + x.text).join(' ') };
+}
+
+test('a part is opened with the focus on the way back, which gives it back to the part', async (t) => {
+    const { p, at } = columns(t, [[1, 'a'], [1, 'b']]);
+    p.colToggle(0, 1);
+    await p.colChoose(0, 1);
+    assert.deepEqual([p.itemAt(0, 'items'), p.colOpen, at()], [1, null, ['0.items.1', 'pbColback']]);
+    await p.colBack(0);
+    assert.deepEqual([p.itemAt(0, 'items'), at()], [-1, [null, 'pbColpart 0.1']]);
+});
+
+test('a double press adds one part, opened with the focus in its first field', async (t) => {
+    const { p, calls, at, words } = columns(t, [[1, 'a'], [2, 'b']]);
+    p.colToggle(0, 1);
+    await Promise.all([p.colAdd(0, 1, 'text'), p.colAdd(0, 1, 'text')]);
+    assert.deepEqual([calls, words(), p.itemAt(0, 'items'), p.colOpen, at()], [['add text 1'], '1a 2b 1text', 2, null, ['0.items.2', 'INPUT']]);
+    // a kind without fields: the way back
+    await p.colAdd(0, 2, 'line');
+    assert.deepEqual(at(), ['0.items.3', 'pbColback']);
+});
+
+test('a refused part leaves the list of kinds open and nothing chosen', async (t) => {
+    const { p, words } = columns(t, [[1, 'a'], [1, 'b'], [1, 'c']]);
+    p.colToggle(0, 1);
+    await p.colAdd(0, 1, 'text');
+    assert.deepEqual([words(), p.itemAt(0, 'items'), p.colOpen], ['1a 1b 1c', -1, { i: 0, col: 1 }]);
+});
+
+test('a moved part stays the one open, and quick presses all move that same part', async (t) => {
+    const { p, at, words } = columns(t, [[1, 'a'], [2, 'x'], [1, 'b'], [1, 'c']]);
+    await p.colChoose(0, 3);
+    await Promise.all([p.colMove(0, 3, 'up'), p.colMove(0, 3, 'up')]);
+    assert.deepEqual([words(), p.itemAt(0, 'items')], ['1c 2x 1a 1b', 0]);
+    assert.deepEqual(at(), ['0.items.0', 'pbColmove down'], 'at the top the focus takes the first move left');
+    // beside: last of the list, and the ones after it close up
+    await Promise.all([p.colMove(0, 0, 'right'), p.colMove(0, 0, 'up')]);
+    assert.deepEqual([words(), p.itemAt(0, 'items')], ['2c 1a 1b 2x', 0]);
+});
+
+test('a removed part closes, the focus on the one that took its place in the column, or on «Thêm phần tử»', async (t) => {
+    const { p, at, words } = columns(t, [[1, 'a'], [2, 'x'], [1, 'b']]);
+    await p.colChoose(0, 0);
+    await p.colDrop(0, 0);
+    assert.deepEqual([words(), p.itemAt(0, 'items'), at()], ['2x 1b', -1, [null, 'pbColpart 0.1']]);
+    await p.colDrop(0, 1);
+    assert.deepEqual([words(), at()], ['2x', [null, 'pbColadd 0.1']]);
+});
+
+test('another number of columns waits for the presses before it and drops the ones after it', async (t) => {
+    const { p, calls } = columns(t, [[1, 'a'], [2, 'b'], [1, 'c']]);
+    await Promise.all([p.colAdd(0, 1, 'text'), p.colsSet(0, '3'), p.colDrop(0, 0)]);
+    assert.deepEqual([calls, p.itemAt(0, 'items')], [['add text 1', 'cols 3'], -1]);
+});

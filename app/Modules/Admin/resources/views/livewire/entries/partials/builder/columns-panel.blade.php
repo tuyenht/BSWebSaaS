@@ -22,7 +22,8 @@
         }
     }
     $cpKindName = static fn (string $kind): string => __('entries.opt_kind_'.$kind);
-    $cpBtn = 'inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded border border-border-input bg-surface px-3 text-start text-body text-text hover:bg-surface-muted disabled:opacity-40';
+    $cpBox = 'inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded border bg-surface px-3 text-start text-body hover:bg-surface-muted disabled:opacity-40';
+    $cpBtn = $cpBox.' border-border-input text-text';
     $cpNote = 'm-0 text-caption text-text-muted';
 @endphp
 <div class="flex min-w-0 flex-col gap-3" wire:key="{{ $cpId }}">
@@ -59,7 +60,7 @@
                 @endif
                 @foreach ($cpPlaces as $cpN)
                     @php $cpKind = \App\Modules\Admin\Support\Builder\ColumnsParts::kind($cpItems[$cpN]); @endphp
-                    <button type="button" class="{{ $cpBtn }} w-full" wire:key="{{ $cpHead }}-p{{ $cpN }}" data-pb-colpart="{{ $i }}.{{ $cpN }}" x-on:click="colChoose({{ $i }}, {{ $cpN }})">
+                    <button type="button" class="{{ $cpBox }} w-full border-border text-text" wire:key="{{ $cpHead }}-p{{ $cpN }}" data-pb-colpart="{{ $i }}.{{ $cpN }}" x-on:click="colChoose({{ $i }}, {{ $cpN }})">
                         <x-bs-admin::icon :name="\App\Modules\Admin\Support\Builder\ColumnsParts::glyph($cpKind)" class="size-ic shrink-0 text-text-muted" />
                         <span class="flex min-w-0 flex-1 flex-col">
                             <span class="font-semibold [overflow-wrap:anywhere]">{{ $cpKindName($cpKind) }}</span>
@@ -70,12 +71,14 @@
                 @endforeach
                 <button type="button" class="{{ $cpBtn }}" data-pb-coladd="{{ $i }}.{{ $cpCol }}" aria-controls="{{ $cpHead }}-kinds" aria-expanded="false"
                         x-bind:aria-expanded="{{ $cpOpen }} ? 'true' : 'false'" x-on:click="colToggle({{ $i }}, {{ $cpCol }})"
-                        @if ($cpFull) aria-describedby="{{ $cpHead }}-full" @endif @disabled($cpFull || $cpTotal)>
+                        @if ($cpFull || $cpTotal) aria-describedby="{{ $cpHead }}-full" @endif @disabled($cpFull || $cpTotal)>
                     <x-bs-admin::icon name="ri-add" class="size-ic shrink-0" />{{ __('entries.pb.col_add') }}
                 </button>
                 @if ($cpFull)
                     <p class="{{ $cpNote }}" id="{{ $cpHead }}-full">{{ __('entries.pb.col_full', ['max' => $cpMax]) }}</p>
-                @elseif (! $cpTotal)
+                @elseif ($cpTotal)
+                    <p class="{{ $cpNote }}" id="{{ $cpHead }}-full">{{ __('entries.list_full', ['max' => \App\Modules\Theme\Components\SectionProps::COLUMNS_MAX_ITEMS]) }}</p>
+                @else
                     <div class="grid grid-cols-[repeat(auto-fill,minmax(110px,1fr))] gap-1.5" id="{{ $cpHead }}-kinds" x-show="{{ $cpOpen }}" style="display: none">
                         @foreach (\App\Modules\Theme\Components\SectionProps::COLUMNS_KINDS as $cpKind)
                             <button type="button" class="{{ $cpBtn }}" x-on:click="colAdd({{ $i }}, {{ $cpCol }}, '{{ $cpKind }}')">
@@ -154,7 +157,7 @@
                             <x-bs-admin::icon :name="$cpGlyph" class="size-ic shrink-0" />{{ __('entries.pb.col_'.$cpWay) }}
                         </button>
                     @endforeach
-                    <button type="button" class="{{ $cpBtn }} text-danger-text" x-on:click="colDrop({{ $i }}, {{ $cpN }})">
+                    <button type="button" class="{{ $cpBox }} border-current text-danger-text" x-on:click="colDrop({{ $i }}, {{ $cpN }})">
                         <x-bs-admin::icon name="ri-delete-bin" class="size-ic shrink-0" />{{ __('entries.pb.col_remove') }}
                     </button>
                 </div>
