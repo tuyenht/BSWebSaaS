@@ -728,7 +728,8 @@ if (nonce && window.parent !== window && error) {
     // what lies under the pointer in block i, for the editor to find the field that holds it (board
     // 27): the smallest element of the block there with words or a picture, read from its box (the
     // page is inert under the layer, so nothing is hit-tested): its words (at most 300 characters)
-    // or the picture's file name
+    // or the picture's file name. Of boxes of one size, one within the other (a card with nothing but
+    // its title), the inner one: it is what holds the words
     const at = (i, x, y) => {
         let best = null;
         let area = Infinity;
@@ -736,7 +737,7 @@ if (nonce && window.parent !== window && error) {
             for (const el of [root, ...root.querySelectorAll('*')]) {
                 const r = el.getBoundingClientRect();
                 const a = r.width * r.height;
-                if (a > 0 && a < area && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+                if (a > 0 && (a < area || (a === area && best.contains(el))) && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
                     && (el.tagName === 'IMG' || el.textContent.trim() !== '')) {
                     best = el;
                     area = a;
