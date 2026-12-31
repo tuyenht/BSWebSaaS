@@ -691,7 +691,13 @@ final class AdvancedSettings extends Component
                     if ($this->ipOn && ! self::addressKnown() && ! AdminAddressLimit::shape($savedIp)['on']) {
                         throw new SettingsChangeRejected('address_unknown', 'ip');
                     }
+                    $checked = $this->storedIps();
+                    $this->savedLimit = AdminAddressLimit::shape($savedIp);
                     $ip = ['on' => $this->ipOn, 'entries' => $this->storedIps()];
+                    // an address of Cloudflare's removed in another tab while this save waited: asked again, never dropped unseen
+                    if ($this->ipOn && $ip['entries'] !== $checked) {
+                        throw new SettingsChangeRejected('busy', 'ip');
+                    }
                     if ($ip != ($savedIp ?? ['on' => false, 'entries' => []])) {
                         app(EdgeCachePause::class)->during(fn () => $repository->put(AdminAddressLimit::GROUP, AdminAddressLimit::KEY, $ip));
                         $ipWritten = ['value' => $ip, 'was' => AdminAddressLimit::shape($savedIp)];
@@ -733,7 +739,8 @@ final class AdvancedSettings extends Component
             if ($e->reason === 'address_unknown') {
                 $this->askCode = false;
                 $this->codeAsked = false;
-                $this->addError('ip.list', __('admin.adv.ip.unknown').' '.__('admin.adv.ip.unknown_off'));
+                $this->ipSavedOn = false;   // as it is stored: the chip and the box above say the same as the error
+                $this->addError('ip.list', Cast::string(__('admin.adv.ip.unknown_undo')));
                 $this->notify(__('admin.adv.toast_invalid'), 'error');
                 $this->dispatch('adv-first-error');
 
@@ -896,8 +903,8 @@ final class AdvancedSettings extends Component
     private static function edgeFault(string $address): ?string
     {
         return match (true) {
-            ClientAddress::isCloudflareEdge(explode('/', $address)[0]) => 'edge',
-            ClientAddress::takesInCloudflareEdge($address) => 'edge_wide',
+            ClientAddress::insideCloudflareEdge($address) => 'edge',
+            ClientAddress::isCloudflareEdge(explode('/', $address)[0]), ClientAddress::takesInCloudflareEdge($address) => 'edge_wide',
             default => null,
         };
     }
@@ -1011,10 +1018,12 @@ final class AdvancedSettings extends Component
         }
 
         $ok = true;
+        // a list left as it was loaded is not written: what another tab removed since is no fault of this one
+        $changed = array_intersect(['ip.on', 'ip.rows'], $this->unsavedFields()) !== [];
         foreach ($this->ips as $i => $row) {
             $text = trim($row['address']);
             $result = AdminAddressLimit::normalize($text);
-            $edge = $result['ok'] ? $this->newEdgeFault($result['address']) : null;
+            $edge = $result['ok'] && $changed ? $this->newEdgeFault($result['address']) : null;
             if ($result['ok'] && $edge === null) {
                 continue;
             }

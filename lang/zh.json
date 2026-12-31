@@ -11923,6 +11923,7 @@
     "admin.adv.ip.unknown_on": "所以此限制在这个域名上无法区分访问者。",
     "admin.adv.ip.unknown_advice": "建议将其关闭。",
     "admin.adv.ip.unknown_back": "关闭并保存后，只有域名在 Cloudflare 中切换为“DNS only”，才能在这里重新开启。",
+    "admin.adv.ip.unknown_undo": "未保存：此限制目前已关闭，在这个域名上无法重新开启。请关闭此部分的开关，然后再次保存，以保留其他更改。",
     "admin.adv.ip.add_me": "添加此地址",
     "admin.adv.ip.me_in": "已在列表中",
     "admin.adv.ip.me_support": "您是通过支持登录进入的，因此此地址无需在列表中。",

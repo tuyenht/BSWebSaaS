@@ -11923,6 +11923,7 @@
     "admin.adv.ip.unknown_on": "That is why this limit cannot tell people apart on this domain.",
     "admin.adv.ip.unknown_advice": "We suggest turning it off.",
     "admin.adv.ip.unknown_back": "Once it is off and saved, it can only be turned on again here after the domain is switched to “DNS only” in Cloudflare.",
+    "admin.adv.ip.unknown_undo": "Not saved: this limit is off now and cannot be turned on again on this domain. Turn off this part’s switch and save again to keep your other changes.",
     "admin.adv.ip.add_me": "Add this address",
     "admin.adv.ip.me_in": "Already in the list",
     "admin.adv.ip.me_support": "You came in through support sign-in, so this address does not need to be in the list.",

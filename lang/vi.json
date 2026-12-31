@@ -11923,6 +11923,7 @@
     "admin.adv.ip.unknown_on": "Vì vậy giới hạn này không phân biệt được ai đang vào ở tên miền này.",
     "admin.adv.ip.unknown_advice": "Bạn nên tắt nó.",
     "admin.adv.ip.unknown_back": "Tắt và lưu rồi thì chỉ bật lại được ở đây sau khi tên miền chuyển sang chế độ «DNS only» trong Cloudflare.",
+    "admin.adv.ip.unknown_undo": "Chưa lưu: giới hạn này đang tắt và chưa bật lại được ở tên miền này. Tắt công tắc của phần này rồi lưu lại để giữ các thay đổi khác.",
     "admin.adv.ip.add_me": "Thêm địa chỉ này",
     "admin.adv.ip.me_in": "Đã có trong danh sách",
     "admin.adv.ip.me_support": "Bạn đang vào bằng Đăng nhập hỗ trợ, nên địa chỉ này không cần có trong danh sách.",

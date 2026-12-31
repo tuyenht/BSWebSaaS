@@ -11923,6 +11923,7 @@
     "admin.adv.ip.unknown_on": "そのため、この制限はこのドメインでは誰がアクセスしているかを区別できません。",
     "admin.adv.ip.unknown_advice": "オフにすることをおすすめします。",
     "admin.adv.ip.unknown_back": "オフにして保存すると、ドメインが Cloudflare で「DNS only」に切り替わるまで、ここでは再びオンにできません。",
+    "admin.adv.ip.unknown_undo": "保存されていません：この制限は現在オフで、このドメインでは再びオンにできません。ほかの変更を残すには、この項目のスイッチをオフにして、もう一度保存してください。",
     "admin.adv.ip.add_me": "このアドレスを追加",
     "admin.adv.ip.me_in": "リストに含まれています",
     "admin.adv.ip.me_support": "サポートログインで入っているため、このアドレスをリストに入れる必要はありません。",
