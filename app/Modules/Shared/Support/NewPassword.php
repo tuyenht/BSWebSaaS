@@ -9,8 +9,8 @@ use Illuminate\Validation\Rules\Password;
 use SensitiveParameter;
 
 /**
- * A new password typed on the server (a console command), held to the rule every form asks: the platform's
- * shortest length and the check against known leaked passwords (Password::defaults()).
+ * A new password given on the server (a console command, the first account's), held to Password::defaults()
+ * like the admin's own forms: the platform's shortest length and the check against known leaked passwords.
  */
 final class NewPassword
 {
