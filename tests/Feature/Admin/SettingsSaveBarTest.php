@@ -106,6 +106,14 @@ function sbOperator(): User
     return $operator->fresh();
 }
 
+/** A platform super admin on a website whose header is already the rich one, so a save asks nothing first. */
+function sbHeaderOperator(): User
+{
+    sbHeaderAdmin();
+
+    return sbOperator();
+}
+
 /** An admin of a site with the rich header (so "Có tìm kiếm" on Giao diện website), its search saved on. */
 function sbHeaderAdmin(): User
 {
@@ -154,7 +162,7 @@ it('shows exactly one bar on every settings section that saves, with the shared 
     'catalog' => ['/admin/settings/catalog'],
     'brand writing style' => ['/admin/settings/ai-voice', fn () => sbVoiceAdmin()],
     'floating contact' => ['/admin/settings/floating-contact'],
-    'header and footer' => ['/admin/settings/header-footer'],
+    'header and footer' => ['/admin/settings/header-footer', fn () => sbOperator()],
     'integrations' => ['/admin/settings/integrations'],
 ]);
 
@@ -181,7 +189,7 @@ it('turns the bar on after one change, and "Bỏ thay đổi" puts the saved val
     'catalog' => [CatalogSettings::class, fn (Testable $lw) => $lw->set('mode', 'commerce'), 'mode', 'brochure'],
     'brand writing style' => [AiVoice::class, fn (Testable $lw) => $lw->call('toggle'), 'on', true, fn () => sbVoiceAdmin()],
     'floating contact' => [FloatingContactSettings::class, fn (Testable $lw) => $lw->call('toggleEnabled'), 'enabled', false],
-    'header and footer' => [SiteChromeSettings::class, fn (Testable $lw) => $lw->set('header.text_size', true), 'header.text_size', false],
+    'header and footer' => [SiteChromeSettings::class, fn (Testable $lw) => $lw->set('header.text_size', true), 'header.text_size', false, fn () => sbOperator()],
     'integrations' => [IntegrationsSettings::class, fn (Testable $lw) => $lw->set('tokens.google', 'abcdefghijklmnopqrstuvwxyz'), 'tokens.google', ''],
     'login security' => [LoginSecuritySettings::class, fn (Testable $lw) => $lw->set('turnstileLogin', false), 'turnstileLogin', true, fn () => sbOperator()],
     'website appearance: "Có tìm kiếm"' => [WebsiteAppearanceSettings::class, fn (Testable $lw) => $lw->call('toggleSearch'), 'search', true, fn () => sbHeaderAdmin()],
@@ -267,8 +275,8 @@ it('still refuses the save and the discard once the settings permission is gone'
     'brand writing style discard' => [AiVoice::class, 'resetChanges', false, true],
     'floating contact save' => [FloatingContactSettings::class, 'save'],
     'floating contact discard' => [FloatingContactSettings::class, 'resetChanges'],
-    'header and footer save' => [SiteChromeSettings::class, 'save'],
-    'header and footer discard' => [SiteChromeSettings::class, 'resetChanges'],
+    'header and footer save (no longer super admin)' => [SiteChromeSettings::class, 'save', true],
+    'header and footer discard (no longer super admin)' => [SiteChromeSettings::class, 'resetChanges', true],
     'login security save (no longer super admin)' => [LoginSecuritySettings::class, 'save', true],
     'login security discard (no longer super admin)' => [LoginSecuritySettings::class, 'resetChanges', true],
 ]);
@@ -338,7 +346,7 @@ it('answers the bar with true only when a section really saved', function (strin
     'catalog' => [CatalogSettings::class, fn (Testable $lw) => $lw->set('mode', 'commerce')],
     'brand writing style' => [AiVoice::class, fn (Testable $lw) => $lw->call('addNote', 'Câu ngắn.'), fn () => sbVoiceAdmin()],
     'floating contact' => [FloatingContactSettings::class, fn (Testable $lw) => $lw->call('toggleEnabled')],
-    'header and footer' => [SiteChromeSettings::class, fn (Testable $lw) => $lw->set('header.text_size', true), fn () => sbHeaderAdmin()],
+    'header and footer' => [SiteChromeSettings::class, fn (Testable $lw) => $lw->set('header.text_size', true), fn () => sbHeaderOperator()],
     'integrations' => [IntegrationsSettings::class, fn (Testable $lw) => $lw->set('tokens.google', 'abcdefghijklmnopqrstuvwxyz')],
     'login security' => [LoginSecuritySettings::class, fn (Testable $lw) => $lw->set('turnstileLogin', false), fn () => sbOperator()],
     'website appearance: "Có tìm kiếm"' => [WebsiteAppearanceSettings::class, fn (Testable $lw) => $lw->call('toggleSearch'), fn () => sbHeaderAdmin()],

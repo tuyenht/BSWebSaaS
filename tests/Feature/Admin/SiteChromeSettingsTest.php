@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Livewire\SiteChromeSettings;
+use App\Modules\Admin\Support\SiteOwner;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
@@ -19,6 +21,8 @@ use Livewire\Livewire;
 /*
  * «Đầu trang & chân trang»: the form over storefront.header and storefront.footer. An untouched save
  * changes nothing, one edit changes one value, and whatever the form cannot show stays as stored.
+ * The screen is for the platform's super admins alone: a website's own members, its owner included,
+ * neither see it nor reach anything behind it.
  */
 
 beforeEach(function (): void {
@@ -38,6 +42,23 @@ function chromeScreenMember(array $permissions = ['settings.manage'], int $site 
 {
     $user = User::factory()->create();
     app(Tenancy::class)->enter($site, fn () => grantRole($user, 'site-admin', $permissions));
+
+    return $user->fresh();
+}
+
+/** The website's owner, with every right the screen's actions ask for. */
+function chromeScreenOwner(): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, SiteOwner::ROLE, ['settings.manage', 'media.view', 'menus.manage']));
+
+    return $user->fresh();
+}
+
+function chromeScreenSuperAdmin(): User
+{
+    $user = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
 
     return $user->fresh();
 }
@@ -103,9 +124,14 @@ function chromeScreenAwkward(): array
 /** @param  Closure(Testable): void  $do */
 function chromeScreenOn(Closure $do, ?User $who = null, int $site = 1): void
 {
-    $who ??= chromeScreenMember(site: $site);
+    $who ??= chromeScreenSuperAdmin();
     app(Tenancy::class)->enter($site, fn () => $do(Livewire::actingAs($who)->test(SiteChromeSettings::class)));
 }
+
+dataset('chrome screen outsiders', [
+    'a member without settings.manage' => [fn () => chromeScreenMember(['entries.view'])],
+    'the website owner, with settings.manage' => [fn () => chromeScreenOwner()],
+]);
 
 it('leaves everything as stored on an untouched save, whatever shape it is in', function (): void {
     chromeScreenEnglish();
@@ -298,7 +324,7 @@ it('puts a picture of the library on a branch by its key, never its row id', fun
         expect(json_encode([$lw->instance()->branches, $lw->instance()->loaded, $lw->instance()->images]))->not->toContain('image_media_id');
         $lw->call('chooseImage', $id)->assertSet('showImagePicker', true)->call('pickImage', $new->id)
             ->assertSet("images.{$id}", $new->storage_key)->call('save')->assertHasNoErrors();
-    }, chromeScreenMember(['settings.manage', 'media.view']));
+    });
 
     $stored = chromeScreenGet('footer')['factories'];
     expect($stored[1]['image_media_id'])->toBe($new->id)->and($stored[0])->toEqual($footer['factories'][0]);
@@ -306,28 +332,44 @@ it('puts a picture of the library on a branch by its key, never its row id', fun
 
 it('opens the library only for who may see it', function (): void {
     chromeScreenAwkward();
-    chromeScreenOn(fn (Testable $lw) => $lw->call('chooseImage', $lw->instance()->order['branches'][0])->assertForbidden());
+    chromeScreenOn(fn (Testable $lw) => $lw->call('chooseImage', $lw->instance()->order['branches'][0])->assertSet('showImagePicker', true));
+    chromeScreenOn(fn (Testable $lw) => $lw->call('chooseImage', 'b0')->assertForbidden(), chromeScreenMember());
 });
 
-it('shows a member without the right the card, and reads nothing', function (): void {
+it('shows anyone but a super admin the card, and reads nothing', function (Closure $member): void {
     chromeScreenAwkward();
-    $who = chromeScreenMember(['entries.view']);
+    $who = $member();
     $this->actingAs($who)->get('http://a.test/admin/settings/header-footer')->assertOk()
         ->assertSee('Bạn chưa có quyền sửa cài đặt')->assertDontSee('NHÀ MÁY 1')->assertDontSee('Hotline: 0912 000 111');
     chromeScreenOn(fn (Testable $lw) => $lw->assertSet('loaded', [])->assertSet('branches', []), $who);
-});
+})->with('chrome screen outsiders');
 
-it('refuses every action to a member without the right', function (string $action, array $with): void {
+it('refuses every action to anyone but a super admin, and writes nothing', function (Closure $member, string $action, array $with): void {
     [$header, $footer] = chromeScreenAwkward();
-    chromeScreenOn(fn (Testable $lw) => $lw->call($action, ...$with)->assertForbidden(), chromeScreenMember(['entries.view']));
-    expect(chromeScreenGet('header'))->toEqual($header)->and(chromeScreenGet('footer'))->toEqual($footer);
-})->with([
+    chromeScreenOn(fn (Testable $lw) => $lw->call($action, ...$with)->assertForbidden(), $member());
+    expect(chromeScreenGet('header'))->toEqual($header)->and(chromeScreenGet('footer'))->toEqual($footer)->and(chromeScreenAudits())->toBe(0);
+})->with('chrome screen outsiders')->with([
     ['save', []], ['resetChanges', []], ['retry', []], ['setLocale', ['vi']], ['addTop', []], ['addBranch', []],
     ['move', ['top', 't0', 1]], ['remove', ['top', 't0']], ['undoRemove', []], ['chooseImage', ['b0']],
+    ['confirmFirst', []], ['cancelFirst', []], ['dismissToast', []], ['openImagePicker', ['single']], ['closeImagePicker', []], ['pickImage', [1]],
 ]);
 
-it('refuses a field sent by a member without the right', function (): void {
-    chromeScreenOn(fn (Testable $lw) => $lw->set('header.sticky', false)->assertForbidden(), chromeScreenMember(['entries.view']));
+it('refuses a field sent by anyone but a super admin', function (Closure $member, string $field, mixed $value): void {
+    chromeScreenOn(fn (Testable $lw) => $lw->set($field, $value)->assertForbidden(), $member());
+})->with('chrome screen outsiders')->with([['header.sticky', false], ['askFirst', true], ['pickerSearch', 'a']]);
+
+it('refuses a super admin who lost the role while the page was open, whatever they may do on the website', function (): void {
+    [$header, $footer] = chromeScreenAwkward();
+    $who = chromeScreenSuperAdmin();
+    app(Tenancy::class)->enter(1, fn () => grantRole($who, SiteOwner::ROLE, ['settings.manage']));
+    chromeScreenOn(function (Testable $lw) use ($who): void {
+        $lw->set('header.sticky', false)->assertOk();
+        app(PlatformAccess::class)->onPlatform(fn () => $who->removeRole('super_admin'));
+        app(PlatformAccess::class)->forgetMemo();   // a new request asks again
+        auth()->setUser($who->fresh());
+        $lw->call('save')->assertForbidden();
+    }, $who->fresh());
+    expect(chromeScreenGet('header'))->toEqual($header)->and(chromeScreenGet('footer'))->toEqual($footer)->and(chromeScreenAudits())->toBe(0);
 });
 
 it('reads and writes the website it is on, and no other', function (): void {
@@ -345,10 +387,23 @@ it('reads and writes the website it is on, and no other', function (): void {
         ->and(chromeScreenGet('footer', 2)['about'])->toBe('Site hai')->and(chromeScreenGet('footer', 2)['factories'])->toHaveCount(1);
 });
 
-it('is in the settings menu right after the general information', function (): void {
-    $html = (string) $this->actingAs(chromeScreenMember())->get('http://a.test/admin/settings/general')->assertOk()->getContent();
+it('is in the settings menu right after the general information, for a super admin', function (): void {
+    $html = (string) $this->actingAs(chromeScreenSuperAdmin())->get('http://a.test/admin/settings/general')->assertOk()->getContent();
     expect(strpos($html, '/admin/settings/header-footer'))->toBeGreaterThan(0)
         ->toBeLessThan(strrpos($html, '/admin/settings/appearance'));
+});
+
+it('is named to no member of the website, its owner included: not in the menu, not in the search', function (): void {
+    DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore(['site_id' => 1, 'module_key' => 'settings', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    $owner = chromeScreenOwner();
+    $search = 'http://a.test/admin/search/quick?q='.urlencode('chân trang');
+
+    $this->actingAs($owner)->get('http://a.test/admin/settings/general')->assertOk()
+        ->assertSee('/admin/settings/appearance', false)->assertDontSee('/admin/settings/header-footer', false);
+    expect(json_encode($this->actingAs($owner)->getJson($search)->assertOk()->json(), JSON_UNESCAPED_SLASHES))->not->toContain('/admin/settings/header-footer');
+
+    $super = chromeScreenSuperAdmin();
+    expect(json_encode($this->actingAs($super)->getJson($search)->assertOk()->json(), JSON_UNESCAPED_SLASHES))->toContain('/admin/settings/header-footer');
 });
 
 it('asks before the first save turns a classic header or footer into the rich one', function (string $field, mixed $value, string $row): void {
@@ -430,7 +485,7 @@ it('opens with the same few reads however long the lists are', function (): void
         $pictures = array_map(fn (int $i): int => chromeScreenPicture("anh-{$items}-{$i}")->id, range(1, $branches));
         chromeScreenPut('header', ['top_bar' => ['items' => array_fill(0, $items, ['kind' => 'address', 'text' => 'Xuân Sơn', 'sync' => false])]]);
         chromeScreenPut('footer', ['factories' => array_map(static fn (int $id): array => ['key' => "k{$id}", 'title' => "N{$id}", 'image_media_id' => $id], $pictures)]);
-        $member = chromeScreenMember(['settings.manage', 'media.view']);
+        $member = chromeScreenSuperAdmin();
         app()->forgetScopedInstances();
         DB::flushQueryLog();
         DB::enableQueryLog();
