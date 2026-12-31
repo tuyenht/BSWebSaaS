@@ -73,8 +73,7 @@ final readonly class ApplyEntryDraftTransition
         ?int $assignTo = null,
     ): string {
         try {
-            /** @var array{0: WorkflowState, 1: EntryDraft} $moved */
-            $moved = DB::transaction(function () use ($entry, $locale, $actor, $transitionKey, $seenVersion, $note, $assignTo): array {
+            return DB::transaction(function () use ($entry, $locale, $actor, $transitionKey, $seenVersion, $note, $assignTo): string {
                 // Lock the entry FIRST, then read the change: two reviewers acting on the same
                 // change queue here, and the second one reads the first one's result.
                 Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
@@ -126,16 +125,14 @@ final readonly class ApplyEntryDraftTransition
                     ]);
                 }
 
-                return [$destination, $change];
+                // part of the same move: a clash here takes both back
+                $this->notify($entry, $locale, $actor, $destination, $change, $note, $assignTo);
+
+                return $destination->key;
             });
         } catch (RouteConflictException $e) {
             throw EntryDraftRejectedException::fromRouteConflict($e, $entry->id);
         }
-
-        [$destination, $change] = $moved;
-        $this->notify($entry, $locale, $actor, $destination, $change, $note, $assignTo);
-
-        return $destination->key;
     }
 
     /**

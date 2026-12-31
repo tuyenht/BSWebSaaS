@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -29,6 +31,12 @@ use Illuminate\Support\Facades\Gate;
  * of the «Văn bản» section needs a document's facts there (LegalDocumentPublication): without them the
  * write is refused, and so is a post filed into a section the website's plan does not give (SectionWrites),
  * whoever acts. Runs inside the caller's transaction and tenant context.
+ *
+ * A post that gets another main category takes the lock that rule is asked under
+ * (LegalDocumentPublication::holdSections()) before it changes the categories' totals: a change of the sections
+ * holds that lock while it waits for the categories. For a live post the rule itself takes it, before the totals
+ * are written; for any other it is taken here, as the same transaction may go on to publish the post. A save that
+ * leaves the main category as it is writes no total and takes no lock.
  */
 final class EntryCategoryWriter
 {
@@ -42,12 +50,16 @@ final class EntryCategoryWriter
      * @throws AuthorizationException the primary category, or an added or removed one, lies outside the actor's limits
      * @throws SectionReadOnlyException the post would go into a section the plan does not give
      * @throws IncompleteLegalDocumentException a live post moved into the «Văn bản» section without a document's facts
+     * @throws SectionChangedMeanwhileException a live post, its new category came into another section meanwhile: try again
      */
     public function assign(Entry $entry, array $categoryIds, ?User $actor): array
     {
         $written = $this->resolve($entry, $categoryIds, $actor);
         app(SectionWrites::class)->guardFiling($entry, $written);
         if ($entry->status !== 'published') {
+            if ($entry->type === 'post' && $this->mainCategory($entry) !== ($written[0] ?? null)) {
+                LegalDocumentPublication::holdSections();
+            }
             $entry->assignCategories($written);
             $entry->unsetRelation('taxonomies');
 
@@ -60,7 +72,7 @@ final class EntryCategoryWriter
             DB::transaction(fn () => app(CategoryItemCounts::class)->batch(function () use ($entry, $written): void {
                 if ($entry->assignCategories($written)) {
                     $entry->unsetRelation('taxonomies');
-                    app(LegalDocumentPublication::class)->guardLive($entry);
+                    app(LegalDocumentPublication::class)->guardLive($entry, refiled: true);
                 }
             }));
         } finally {
@@ -110,6 +122,18 @@ final class EntryCategoryWriter
         }
 
         return [...$categoryIds, ...$kept];
+    }
+
+    /** The entry's main category: of the categories in hand when they are loaded, else as stored. */
+    private function mainCategory(Entry $entry): ?int
+    {
+        if ($entry->relationLoaded('taxonomies')) {
+            return $entry->primaryCategory()?->id;
+        }
+        $id = DB::table('entry_taxonomies')->where('site_id', app(CurrentSite::class)->id())
+            ->where('entry_id', $entry->id)->where('position', 0)->value('taxonomy_id');
+
+        return $id === null ? null : Cast::int($id);
     }
 
     /**

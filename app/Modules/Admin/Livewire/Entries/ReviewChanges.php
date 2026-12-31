@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Entries;
 
+use App\Modules\Admin\Livewire\Concerns\SaysTryAgain;
 use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Admin\Support\Entries\SubPageTakenText;
 use App\Modules\Admin\Support\Locales;
@@ -50,6 +51,7 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use PDOException;
+use Throwable;
 
 /**
  * «Thay đổi của bài đang đăng» — board 17's card in the review inbox: the pending changes to posts
@@ -69,7 +71,7 @@ use PDOException;
  */
 final class ReviewChanges extends Component
 {
-    use AuthorizesRequests;
+    use AuthorizesRequests, SaysTryAgain;
 
     /** Rows added per «Tải thêm» (the inbox's own page). */
     private const int PAGE = 5;
@@ -654,6 +656,9 @@ final class ReviewChanges extends Component
             $error = 'admin.wfb.err_forbidden';
         } catch (EntryNotGovernedException) {
             $error = 'admin.wfb.err_not_governed';
+        } catch (Throwable $e) {
+            $said = $this->conflict($e);
+            $error = 'entries.conflict_again';
         }
         if ($error !== null) {
             $this->addError('changes', $said ?? Cast::string(__($error, ['path' => $path])));
