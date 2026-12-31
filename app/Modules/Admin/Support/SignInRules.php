@@ -40,10 +40,13 @@ final readonly class SignInRules
         self::TRIES => ['min' => 3, 'max' => 10, 'default' => 5],
     ];
 
-    /** The length in force, as the sign-up form last found it. */
+    /** The length in force, as the sign-up form or the account page last found it. */
     private const string SHARED_CACHE = 'security:password-min';
 
-    /** Seconds the form may go on that copy when a change could not drop it. */
+    /**
+     * Seconds an old copy may go on when a change could not drop it, or when a page that had read the row
+     * before the change stored its number after it.
+     */
     private const int SHARED_SECONDS = 60;
 
     public function __construct(private PlatformSettings $platform) {}
@@ -54,7 +57,8 @@ final readonly class SignInRules
     }
 
     /**
-     * passwordMin() without reading a table, for a form anyone may open and send. A copy that holds no number
+     * passwordMin() without reading a table, for a form anyone may open and send and for a number a page only
+     * shows; never what decides on the account page, where passwordMin() is asked again. A copy that holds no number
      * the length may be is read anew, and the default a failed read leaves is never kept as the copy. A store
      * that fails is reported and does without the copy.
      */
