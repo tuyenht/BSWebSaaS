@@ -25,7 +25,9 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\EdgeCachePause;
+use App\Modules\Shared\Support\NetworkAddress;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Support\SiteMaintenance;
@@ -51,7 +53,8 @@ use Livewire\Component;
  * (or a platform operator) changes it. It holds the maintenance mode (SiteMaintenance): one switch,
  * the owner's words per website language, and an optional time the website is expected back, set in
  * the website's time zone and stored in UTC. The website never opens by itself at that time; it only
- * tells visitors when to come back.
+ * tells visitors when to come back. The network addresses that still see the website meanwhile are
+ * typed one per line (NetworkAddress, as the admin's own list below); switched off, they are kept.
  *
  * Then «Làm mới website» (RefreshWebsite): one button that has the website's pages refreshed. It is
  * no part of the draft: it saves nothing, asks nothing first and leaves unsaved edits as they are,
@@ -101,6 +104,9 @@ final class AdvancedSettings extends Component
 {
     use TracksSavedState;
 
+    /** The longest text read as addresses, in bytes: well past the most addresses a list may hold. */
+    private const int MAX_ADDRESS_TEXT = 8000;
+
     /** @var array<string, string> locale → the owner's words, for each website language */
     public array $messages = [];
 
@@ -109,6 +115,13 @@ final class AdvancedSettings extends Component
 
     /** The hour the website is expected back (H:i, the website's time zone), or empty. */
     public string $reopenTime = '';
+
+    /** The network addresses that still see the website under maintenance, one per line as typed. */
+    public string $addresses = '';
+
+    /** @var list<string> the addresses as this tab loaded them: a save writes what it added and took off, not the whole box */
+    #[Locked]
+    public array $loadedAddresses = [];
 
     /** The switch as drafted; changed only through toggleMaintenance(). */
     #[Locked]
@@ -512,8 +525,10 @@ final class AdvancedSettings extends Component
 
         $known = $this->locales();
         if ($locale === null || str_contains($locale, '.') || ! in_array($locale, $known, true)) {
+            // words shown for a language switched off since then stay with this tab: it may be switched on again
+            $shown = array_filter(array_keys($this->messages), fn (int|string $lc): bool => isset($this->savedState['messages.'.$lc]));
             $kept = [];
-            foreach ($known as $lc) {
+            foreach (array_unique([...$known, ...$shown]) as $lc) {
                 $kept[$lc] = is_string($this->messages[$lc] ?? null) ? $this->messages[$lc] : '';
             }
             $this->messages = $kept;
@@ -542,6 +557,21 @@ final class AdvancedSettings extends Component
         $this->checkWhen(true);
     }
 
+    /** The list is one text, set whole: anything else the browser may send is refused. */
+    public function updatingAddresses(mixed $value, ?string $key = null): void
+    {
+        abort_unless(self::mayChange(), 403);
+        abort_unless($key === null && is_string($value), 422);
+    }
+
+    /** The addresses were left: each line that holds no address is told. */
+    public function updatedAddresses(): void
+    {
+        abort_unless(self::mayChange(), 403);
+
+        $this->checkAddresses();
+    }
+
     /**
      * Save both parts. The first save that turns embed code on opens the confirm dialog instead and
      * answers false; its «Bật và lưu» calls save(true) once «Tôi hiểu…» is ticked.
@@ -556,6 +586,7 @@ final class AdvancedSettings extends Component
         foreach ($this->locales() as $lc) {
             $ok = $this->checkMessage($lc) && $ok;
         }
+        $ok = $this->checkAddresses() && $ok;
         foreach (SiteEmbedCode::SLOTS as $slot) {
             $ok = $this->checkCode($slot) && $ok;
         }
@@ -601,7 +632,7 @@ final class AdvancedSettings extends Component
         try {
             // read what is saved under the lock: another tab's save is neither lost (the words of a
             // language not shown here) nor miscounted (each switch's audit compares with its row)
-            $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart, $idlePart): array {
+            $written = SettingsWrite::run('advanced', function () use ($changed, $confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart, $idlePart): array {
                 $repository = app(SettingsRepository::class);
                 // before any part is written: a refused code part saves nothing
                 if ($codeTouched && $this->codeRefused(SiteEmbedCode::shape($repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY)))) {
@@ -621,12 +652,17 @@ final class AdvancedSettings extends Component
                 // a touched part is written only when it differs from its row (a part never saved
                 // compares as its empty value), so saving one part leaves the other's row, stamp and audit alone
                 $mtChanged = false;
-                $wasOn = false;
+                $wasMt = SiteMaintenance::shape(null);
                 $mt = null;
+                $seen = [];
                 if ($mtTouched) {
                     $savedMt = $repository->get(SiteMaintenance::GROUP, SiteMaintenance::KEY);
-                    $wasOn = SiteMaintenance::shape($savedMt)['on'];
-                    $mt = $this->stored(SiteMaintenance::shape($savedMt)['messages']);
+                    $wasMt = SiteMaintenance::shape($savedMt);
+                    $mt = $this->stored($wasMt, $changed);
+                    $seen = $mt['addresses'] ?? [];
+                    if (count($seen) > SiteMaintenance::MAX_ADDRESSES) {
+                        throw new SettingsChangeRejected('many', 'addresses'); // with those another tab added since
+                    }
                     $mtChanged = $mt != ($savedMt ?? ['on' => false, 'messages' => [], 'reopens_at' => null]);
                     if ($mtChanged) {
                         $repository->put(SiteMaintenance::GROUP, SiteMaintenance::KEY, $mt);
@@ -674,7 +710,9 @@ final class AdvancedSettings extends Component
                 }
 
                 return [
-                    'mt' => $mtChanged && $mt['on'] !== $wasOn ? $mt['on'] : null,
+                    'mt' => $mtChanged && $mt['on'] !== $wasMt['on'] ? $mt['on'] : null,
+                    // how many addresses came and went, never which
+                    'seen' => ['count' => count($seen), 'added' => count(array_diff($seen, $wasMt['addresses'])), 'removed' => count(array_diff($wasMt['addresses'], $seen))],
                     'code' => $codeChanged ? ['value' => $code, 'was' => $was] : null,
                     'ip' => $ipWritten,
                 ];
@@ -687,6 +725,15 @@ final class AdvancedSettings extends Component
 
                 return false;
             }
+            if ($e->reason === 'many') {
+                $this->askCode = false; // the confirm dialog would lie over the fault
+                $this->codeAsked = false;
+                $this->addError('addresses', __('admin.adv.mt.seen_many_since', ['max' => SiteMaintenance::MAX_ADDRESSES]));
+                $this->notify(__('admin.adv.toast_invalid'), 'error');
+                $this->dispatch('adv-first-error');
+
+                return false;
+            }
             if ($e->reason !== 'busy') {
                 throw $e;
             }
@@ -696,6 +743,9 @@ final class AdvancedSettings extends Component
         }
         if ($written['mt'] !== null) {
             Audit::record($written['mt'] ? 'settings.maintenance.on' : 'settings.maintenance.off');
+        }
+        if ($written['seen']['added'] + $written['seen']['removed'] > 0) {
+            Audit::record('settings.maintenance.addresses_changed', ['meta' => $written['seen']]);
         }
         if ($written['code'] !== null) {
             $this->auditCode($written['code']['value'], $written['code']['was']);
@@ -977,6 +1027,67 @@ final class AdvancedSettings extends Component
         return true;
     }
 
+    /** The list may be saved: at most as many addresses as it may hold, and every line right; else each fault is told with its line. */
+    private function checkAddresses(): bool
+    {
+        $this->resetErrorBag('addresses');
+        $read = $this->readAddresses();
+        if ($read['stop'] !== null) {
+            $this->addError('addresses', __($read['stop'] === 'long' ? 'admin.adv.mt.seen_long' : 'admin.adv.ip.err_many', ['max' => SiteMaintenance::MAX_ADDRESSES]));
+
+            return false;
+        }
+        foreach ($read['faults'] as $line => $fault) {
+            $why = match ($fault['error']) {
+                // what such a line would do here: strangers would see the closed website, or no one would
+                'everywhere', 'wide', 'edge' => 'admin.adv.mt.seen_'.$fault['error'],
+                // characters that show nothing: this box has no row to remove
+                'empty' => 'admin.adv.ip.err_invalid',
+                default => 'admin.adv.ip.err_'.$fault['error'],
+            };
+            $this->addError('addresses', __('admin.adv.mt.seen_line', ['n' => $line, 'why' => __($why, ['value' => $fault['text']])]));
+        }
+
+        return $read['faults'] === [];
+    }
+
+    /**
+     * The typed list: each address once, as NetworkAddress keeps it, and the first fault of each line
+     * (by its number in the box). Addresses on one line may stand apart by spaces, commas or semicolons.
+     * An address of Cloudflare's own is a fault (`edge`): on a customer's domain behind their own
+     * Cloudflare it is what the app sees in place of the visitor's (ClientAddress::known). Reading
+     * stops at too much text (`long`), or too many addresses or lines with a fault (`many`).
+     *
+     * @return array{kept: list<string>, faults: array<int, array{text: string, error: string}>, stop: 'long'|'many'|null}
+     */
+    private function readAddresses(): array
+    {
+        $kept = [];
+        $faults = [];
+        if (strlen($this->addresses) > self::MAX_ADDRESS_TEXT) {
+            return ['kept' => [], 'faults' => [], 'stop' => 'long'];
+        }
+        foreach (preg_split('/\r\n|\r|\n/', $this->addresses) ?: [] as $i => $line) {
+            $parts = preg_split('/[\s,;]+/u', $line, -1, PREG_SPLIT_NO_EMPTY);
+            // a line that cannot be split (broken text) is read whole, so it is told as no address
+            foreach ($parts === false ? [$line] : $parts as $text) {
+                $address = NetworkAddress::normalize($text);
+                if (! $address['ok']) {
+                    $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => $address['error']];
+                } elseif (ClientAddress::isCloudflareEdge(explode('/', $address['address'])[0])) {
+                    $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => 'edge'];
+                } elseif (! in_array($address['address'], $kept, true)) {
+                    $kept[] = $address['address'];
+                }
+                if (count($kept) > SiteMaintenance::MAX_ADDRESSES || count($faults) > SiteMaintenance::MAX_ADDRESSES) {
+                    return ['kept' => [], 'faults' => [], 'stop' => 'many'];
+                }
+            }
+        }
+
+        return ['kept' => $kept, 'faults' => $faults, 'stop' => null];
+    }
+
     private function checkCode(string $slot): bool
     {
         $key = 'code.'.$slot;
@@ -1143,28 +1254,49 @@ final class AdvancedSettings extends Component
 
     /**
      * What is saved: the switch, the words of each language (those of a language switched off since
-     * are kept, for when it comes back) and the reopen time in UTC.
+     * are kept, for when it comes back), the reopen time in UTC and the addresses, when there are any.
+     * A field this tab left as it was loaded keeps what is saved now: a website another tab closed or
+     * opened since is never switched back from here. Of the addresses, what this tab added and took off
+     * is applied to what is saved now: one another tab took off since never comes back with the box.
      *
-     * @param  array<string, string>  $messages  the words saved now, per language
-     * @return array{on: bool, messages: array<string, string>, reopens_at: string|null}
+     * @param  array{on: bool, messages: array<string, string>, reopens_at: CarbonImmutable|null, addresses: list<string>}  $was  what is saved now
+     * @param  list<string>  $changed  the fields this tab changed
+     * @return array{on: bool, messages: array<string, string>, reopens_at: string|null, addresses?: list<string>}
      */
-    private function stored(array $messages): array
+    private function stored(array $was, array $changed): array
     {
+        $messages = $was['messages'];
         foreach ($this->locales() as $lc) {
-            $text = trim($this->messages[$lc] ?? '');
+            if (! array_key_exists($lc, $this->messages) || ! in_array('messages.'.$lc, $changed, true)) {
+                continue;
+            }
+            $text = trim($this->messages[$lc]);
             if ($text === '') {
                 unset($messages[$lc]);
             } else {
                 $messages[$lc] = $text;
             }
         }
-        $date = trim($this->reopenDate);
-        $time = trim($this->reopenTime);
+        $reopens = $was['reopens_at'];
+        if (in_array('reopen', $changed, true)) {
+            $date = trim($this->reopenDate);
+            $time = trim($this->reopenTime);
+            $reopens = $date !== '' && $time !== '' ? $this->instant($date.' '.$time) : null;
+        }
+        $addresses = $was['addresses'];
+        if (in_array('addresses', $changed, true)) {
+            $box = $this->readAddresses()['kept'];
+            $addresses = array_values(array_unique([
+                ...array_diff($box, array_diff($this->loadedAddresses, $was['addresses'])),
+                ...array_diff($was['addresses'], $this->loadedAddresses),
+            ]));
+        }
 
         return [
-            'on' => $this->maintenanceOn,
+            'on' => in_array('on', $changed, true) ? $this->maintenanceOn : $was['on'],
             'messages' => $messages,
-            'reopens_at' => $date !== '' && $time !== '' ? $this->instant($date.' '.$time)->toIso8601ZuluString() : null,
+            'reopens_at' => $reopens?->toIso8601ZuluString(),
+            ...($addresses === [] ? [] : ['addresses' => $addresses]),
         ];
     }
 
@@ -1183,6 +1315,8 @@ final class AdvancedSettings extends Component
         $this->reopenDate = $local?->format('Y-m-d') ?? '';
         $this->reopenTime = $local?->format('H:i') ?? '';
         $this->savedReopen = $local?->format('Y-m-d H:i') ?? '';
+        $this->addresses = implode("\n", $shape['addresses']);
+        $this->loadedAddresses = $shape['addresses'];
 
         $code = SiteEmbedCode::shape($rows->first(static fn (SiteSetting $row): bool => $row->group_name === SiteEmbedCode::GROUP && $row->key === SiteEmbedCode::KEY)?->value);
         $this->codeOn = $code['on'];
@@ -1266,8 +1400,8 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * Every switch and choice, each language's words, the reopen time, each place's code and the address rows as
-     * they would be kept, for the save bar.
+     * Every switch and choice, each language's words, the reopen time, the lines of the addresses that see the
+     * website under maintenance, each place's code and the address rows as they would be kept, for the save bar.
      *
      * @return array<string, bool|string|list<array{0: string, 1: string}>>
      */
@@ -1275,9 +1409,16 @@ final class AdvancedSettings extends Component
     {
         $state = ['on' => $this->maintenanceOn];
         foreach ($this->locales() as $lc) {
-            $state['messages.'.$lc] = trim($this->messages[$lc] ?? '');
+            // an empty box is a change only where words were shown: a language switched on since this page
+            // was opened may have words this tab never showed
+            $text = trim($this->messages[$lc] ?? '');
+            if ($text !== '' || isset($this->savedState['messages.'.$lc])) {
+                $state['messages.'.$lc] = $text;
+            }
         }
         $state['reopen'] = trim($this->reopenDate).' '.trim($this->reopenTime);
+        // line endings, blank lines and spaces around a line change nothing that would be kept
+        $state['addresses'] = implode("\n", array_filter(array_map(trim(...), explode("\n", str_replace("\r", "\n", $this->addresses))), static fn (string $line): bool => $line !== ''));
         $state['code.on'] = $this->codeOn;
         foreach ($this->draftCode() as $slot => $text) {
             $state['code.'.$slot] = $text;
