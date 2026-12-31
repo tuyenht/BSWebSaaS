@@ -11,6 +11,7 @@ use App\Modules\Admin\Models\Ai\AiProvider;
 use App\Modules\Admin\Models\Ai\AiTaskRoute;
 use App\Modules\Admin\Models\Ai\AiUsageDaily;
 use App\Modules\Admin\Models\Ai\AiUsageMonthly;
+use App\Modules\Admin\Support\Ai\AiProviderSpend;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
@@ -58,7 +59,7 @@ final readonly class AiConsoleData
     /** What the month's total holds beyond the lines above it. */
     public const string REST = 'rest';
 
-    public function __construct(private BoundedRead $bounded) {}
+    public function __construct(private BoundedRead $bounded, private AiProviderSpend $spend) {}
 
     /** @param  bool  $forRoutes  read the routes' model names and eval scores too */
     public function catalog(bool $forRoutes = false): AiConsoleCatalog
@@ -120,6 +121,30 @@ final readonly class AiConsoleData
         }
 
         return $split;
+    }
+
+    /**
+     * What each provider of $catalog has cost this UTC day and how it stands to its daily ceiling: null while it has
+     * none or is below 80% of it. One query.
+     *
+     * @return array<int, array{spent: int, state: 'near'|'reached'|null}> by provider id
+     */
+    public function today(AiConsoleCatalog $catalog): array
+    {
+        $spent = $this->spend->today(array_values($catalog->providers->map(static fn (AiProvider $provider): int => $provider->id)->all()));
+        $today = [];
+        foreach ($catalog->providers as $provider) {
+            $cost = $spent[$provider->id] ?? 0;
+            $ceiling = $provider->daily_budget_micro_usd;
+            $today[$provider->id] = ['spent' => $cost, 'state' => match (true) {
+                $ceiling === null => null,
+                AiProviderSpend::reached($cost, $ceiling) => 'reached',
+                AiProviderSpend::near($cost, $ceiling) => 'near',
+                default => null,
+            }];
+        }
+
+        return $today;
     }
 
     /** The day of the month it is, where the month is metered. */

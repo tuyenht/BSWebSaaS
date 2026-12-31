@@ -472,3 +472,55 @@ it('reads each tab in a fixed number of queries, however much is stored', functi
 
     expect($count())->toBe($before)->toBeLessThanOrEqual(10);
 })->with(['overview', 'providers', 'models', 'routes']);
+
+it('tells each provider\'s cost of today and how it stands to its ceiling, and what needs attention for it', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+    $claude = aicChannel('anthropic', 'claude-haiku-4-5-20251001');
+    $image = aicChannel('openai', 'gpt-image-2');
+    $today = now('UTC')->toDateString();
+    aicDaily($claude->id, 'label', $today, 500_000);
+    aicDaily($claude->id, 'rewrite', $today, 299_999, 3);
+    aicDaily($claude->id, 'label', now('UTC')->subDay()->toDateString(), 9_000_000);
+    aicDaily(0, 'label', $today, 9_000_000);
+    $of = function (?int $ceiling, string $status = 'active') use ($claude): array {
+        AiProvider::query()->whereKey($claude->provider_id)->update(['daily_budget_micro_usd' => $ceiling, 'status' => $status, 'name' => 'Claude']);
+        $catalog = app(AiConsoleData::class)->catalog();
+        $day = app(AiConsoleData::class)->today($catalog);
+
+        return [$day[$claude->provider_id], $catalog->ceilingAttention($day), $day];
+    };
+
+    [$own, $items, $day] = $of(null);
+    expect($own)->toBe(['spent' => 799_999, 'state' => null])->and($items)->toBe([])
+        ->and($day[$image->provider_id])->toBe(['spent' => 0, 'state' => null]);
+    expect(array_slice($of(1_000_000), 0, 2))->toBe([['spent' => 799_999, 'state' => null], []]);
+    aicDaily($claude->id, 'translate', $today, 1);
+    expect(array_slice($of(1_000_000), 0, 2))->toBe([['spent' => 800_000, 'state' => 'near'], [['kind' => 'ceiling_near', 'subject' => 'Claude', 'channel' => null]]]);
+    expect(array_slice($of(800_000), 0, 2))->toBe([['spent' => 800_000, 'state' => 'reached'], [['kind' => 'ceiling_reached', 'subject' => 'Claude', 'channel' => null]]]);
+    // a paused provider is not stopped by its ceiling
+    expect($of(800_000, 'paused')[1])->toBe([]);
+});
+
+it('reads an amount a person types as whole micro-dollars, and refuses one that could be another amount', function (string $typed, int|false|null $micro): void {
+    expect(AiMoney::micro($typed))->toBe($micro);
+})->with([
+    ['', null], ['   ', null], ['0', 0], ['10', 10_000_000], ['10.5', 10_500_000], ['10,5', 10_500_000], [" 10,50\u{A0}", 10_500_000],
+    ['0.000001', 1], ['1.123456', 1_123_456], ['0,125', 125_000], ['1234.567', 1_234_567_000], ['1.0000', 1_000_000], ['1.1250', 1_125_000],
+    ['100000', 100_000_000_000], ['100000.00', 100_000_000_000],
+    // three digits after one mark: a thousand, or one with three decimals
+    ['1.000', false], ['1,000', false], ['12.500', false], ['100,000', false], ['10.125', false],
+    ['1.000,50', false], ['1,000.50', false], ['1.000.000', false], ['1 000', false], ['10..5', false],
+    ['-1', false], ['+1', false], ['1e3', false], ['10 USD', false], ['$10', false], ['0x1A', false], ['١٠', false],
+    ['.5', false], ['10.', false], ['1.1234567', false], ["10\n5", false],
+    ['100000.000001', false], ['100001', false], ['99999999999999999999999999', false],
+]);
+
+it('writes a stored amount for the field so that it is read back as the same amount', function (int $micro, string $vi, string $en): void {
+    foreach (['vi' => $vi, 'en' => $en] as $locale => $written) {
+        app()->setLocale($locale);
+        expect(AiMoney::typed($micro))->toBe($written)->and(AiMoney::micro($written))->toBe($micro);
+    }
+})->with([
+    [0, '0', '0'], [1, '0,000001', '0.000001'], [10_000_000, '10', '10'], [10_500_000, '10,5', '10.5'],
+    [1_125_000, '1,1250', '1.1250'], [125_000, '0,1250', '0.1250'], [1_000_000_000, '1000', '1000'], [100_000_000_000, '100000', '100000'],
+]);

@@ -27,6 +27,7 @@ use App\Modules\Shared\Ai\Writing\PostKind;
 use App\Modules\Shared\Ai\Writing\PostLength;
 use App\Modules\Shared\Ai\Writing\PostTone;
 use App\Modules\Shared\Contracts\ModelPrices;
+use App\Modules\Shared\Events\AiDailyCeilingReached;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AiCatalogSeeder;
@@ -35,6 +36,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -858,4 +860,129 @@ it('counts a call under its provider\'s name in the console\'s month, not under 
 
     expect(app(AiConsoleData::class)->monthSplit(AiConsoleData::BY_PROVIDER, 1_500))
         ->toBe([['kind' => AiConsoleData::NAMED, 'key' => $provider->name, 'micro' => 1_500]]);
+});
+
+/** A provider with the daily ceiling $ceiling and one channel, in a website ready to call; each call costs 1,500. */
+function alpCapped(?int $ceiling): AiProvider
+{
+    seedTenancy();
+    resetAiLedger();
+    $provider = alpProvider();
+    $provider->forceFill(['daily_budget_micro_usd' => $ceiling])->save();
+    alpChannel($provider);
+    alpAnswers();
+
+    return $provider;
+}
+
+/** One part in a request of its own, called and settled: the words its customer has used. */
+function alpPart(): ?int
+{
+    app()->forgetScopedInstances();
+    $slot = alpBegun();
+    alpAsk($slot);
+
+    return alpEnd($slot);
+}
+
+/** @return list<array{string, string, int, int}> what was told, oldest first: threshold, provider, spent, ceiling */
+function alpTold(): array
+{
+    return Event::dispatched(AiDailyCeilingReached::class)
+        ->map(fn (array $args): array => [$args[0]->threshold, $args[0]->provider, $args[0]->spentMicroUsd, $args[0]->ceilingMicroUsd])->values()->all();
+}
+
+it('tells once a UTC day that a provider is near its ceiling and once that it reached it, and again the next day', function (): void {
+    $provider = alpCapped(5_500);
+    Event::fake([AiDailyCeilingReached::class]);
+    alpPart();
+    alpPart();
+    expect(alpTold())->toBe([]);
+    alpPart();
+    expect(alpTold())->toBe([['near', $provider->name, 4_500, 5_500]]);
+    alpPart();
+    expect(alpTold())->toBe([['near', $provider->name, 4_500, 5_500], ['reached', $provider->name, 6_000, 5_500]]);
+
+    // raised and reached again on the same day: told already
+    AiProvider::query()->whereKey($provider->id)->update(['daily_budget_micro_usd' => 7_500]);
+    alpPart();
+    expect(alpTold())->toHaveCount(2);
+
+    // the next day one step takes it past both: only the second is told, and once
+    foreach ([1, 2] as $part) {
+        app()->forgetScopedInstances();
+        $slot = alpBegun();
+        AiProvider::query()->whereKey($provider->id)->update(['daily_budget_micro_usd' => 90_000]);
+        alpAsk($slot);
+        $this->travelTo(now('UTC')->addDay()->startOfDay());
+        DB::connection('pgsql_admin')->table('ai_usage_daily')->insert([
+            'day' => now('UTC')->toDateString(), 'channel_id' => AiModelChannel::query()->sole()->id, 'task' => 'translate', 'stripe' => $part, 'cost_micro_usd' => 95_000,
+        ]);
+        alpEnd($slot);
+        $this->travelBack();
+    }
+    expect(array_slice(alpTold(), 2))->toBe([['reached', $provider->name, 95_000, 90_000]]);
+});
+
+it('tells nothing, and settles without another query, while no ceiling is entered', function (): void {
+    alpCapped(null);
+    Event::fake([AiDailyCeilingReached::class]);
+    $slot = alpBegun();
+    alpAsk($slot);
+    $asked = [];
+    DB::listen(static function ($query) use (&$asked): void {
+        $asked[] = $query->sql;
+    });
+
+    expect(alpEnd($slot))->toBe(10)->and($asked)->not->toBe([])
+        ->and(implode("\n", $asked))->not->toContain('daily_budget')->not->toContain('ai_usage_daily')->and(alpTold())->toBe([]);
+});
+
+it('tells nothing of a settle that was rolled back', function (): void {
+    alpCapped(1_000);
+    Event::fake([AiDailyCeilingReached::class]);
+    $slot = alpBegun();
+    alpAsk($slot);
+    DB::beginTransaction();
+    app(Tenancy::class)->enter(1, fn (): ?int => app(AiGateway::class)->settle($slot, 'ok', 10));
+    DB::rollBack();
+    expect(alpTold())->toBe([]);
+
+    $slot->unsettled();
+    expect(alpEnd($slot))->toBe(10)->and(alpTold())->toHaveCount(1);
+});
+
+it('settles as ever when nobody can be told', function (string $broken): void {
+    alpCapped(1_000);
+    Exceptions::fake();
+    match ($broken) {
+        'mail' => Event::listen(AiDailyCeilingReached::class, fn () => throw new RuntimeException('no mail')),
+        'cost' => DB::connection()->beforeExecuting(static function (string $query, array $bindings, Connection $connection): void {
+            if (str_contains($query, 'from "ai_usage_daily"') || str_contains($query, 'join "ai_usage_daily"')) {
+                $connection->statement('set local search_path to pg_catalog');
+            }
+        }),
+    };
+
+    expect(alpPart())->toBe(10)->and(alpCosts())->toBe([1_500])->and((int) DB::scalar('select 7'))->toBe(7);
+    Exceptions::assertReported($broken === 'mail' ? RuntimeException::class : QueryException::class);
+})->with(['mail', 'cost']);
+
+it('makes no call at the ceiling, charges no words, leaves no hold and does not count toward the website\'s pause', function (): void {
+    alpCapped(1_500);
+    expect(alpPart())->toBe(10);
+    $gateway = app(AiGateway::class);
+    $gateway->clearPause(AiTask::Translate, 1);
+
+    for ($part = 1; $part <= 5; $part++) {
+        app()->forgetScopedInstances();
+        $slot = alpBegun();
+        expect($gateway->translate(['Liên hệ'], 'vi', 'en', null, $slot))->toBe([null]);
+        $gateway->failed(AiTask::Translate, 1);
+        expect(alpEnd($slot, 'failed', 0))->toBe(10);
+    }
+
+    Http::assertSentCount(1);
+    expect($gateway->pausedFor(AiTask::Translate, 1))->toBe(0)->and(alpCosts())->toBe([1_500, 0, 0, 0, 0, 0])
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
 });

@@ -250,7 +250,7 @@ trait EditsAiProviders
             return;
         }
         $result = $this->editor()->save($user, $this->pvUlid, $this->pvSeen, $this->pvName, $this->pvNoTrain, $this->pvDpa,
-            array_column($this->pvKeys, 'on', 'ulid'), $this->addedKeys(), $this->pvTurnOn);
+            array_column($this->pvKeys, 'on', 'ulid'), $this->addedKeys(), $this->pvTurnOn, $this->pvSeen['ceiling'] ?? null);
         $name = ['name' => $this->pvName];
         switch ($result) {
             case AiProviderResult::NameTaken:

@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
  * provider's row and is refused when the provider is no longer what the person saw, so two people never undo
  * each other's work. Every change is audited, with a key's name and last four characters only.
  *
- * @phpstan-type Seen array{name: string, no_training: bool, dpa: bool, status: string, base_url: string|null, keys: array<string, bool>}
+ * @phpstan-type Seen array{name: string, no_training: bool, dpa: bool, status: string, base_url: string|null, ceiling: int|null, keys: array<string, bool>}
  */
 final readonly class AiProviderEditor
 {
@@ -62,7 +62,8 @@ final readonly class AiProviderEditor
 
         return [
             'name' => $provider->name, 'no_training' => $provider->no_training, 'dpa' => $provider->dpa_signed_at !== null,
-            'status' => $provider->status, 'base_url' => $provider->base_url, 'keys' => $on,
+            'status' => $provider->status, 'base_url' => $provider->base_url,
+            'ceiling' => $provider->daily_budget_micro_usd, 'keys' => $on,
         ];
     }
 
@@ -155,12 +156,13 @@ final readonly class AiProviderEditor
      * @param  Seen  $seen  the provider as the dialog opened with it
      * @param  array<string, bool>  $keys  the keys to keep, ulid → in use; the others of $seen are deleted
      * @param  list<string>  $added  those of $keys that wait to be put in use
+     * @param  int|null  $ceiling  the most a UTC day may cost, in micro-USD (AiMoney::micro()); null: no ceiling
      */
-    public function save(User $actor, string $ulid, array $seen, string $name, bool $noTraining, bool $dpa, array $keys, array $added, bool $turnOn): AiProviderResult
+    public function save(User $actor, string $ulid, array $seen, string $name, bool $noTraining, bool $dpa, array $keys, array $added, bool $turnOn, ?int $ceiling): AiProviderResult
     {
         $audits = [];
         try {
-            $result = DB::transaction(function () use ($actor, $ulid, $seen, $name, $noTraining, $dpa, $keys, $added, $turnOn, &$audits): AiProviderResult {
+            $result = DB::transaction(function () use ($actor, $ulid, $seen, $name, $noTraining, $dpa, $keys, $added, $turnOn, $ceiling, &$audits): AiProviderResult {
                 $provider = $this->find($ulid, lock: true);
                 $stored = $this->keys($provider);
                 $new = AiKeyVault::pending(AiProviderKey::query()->where('provider_id', $provider->id)->whereIn('ulid', $added))->get();
@@ -180,15 +182,19 @@ final readonly class AiProviderEditor
                         $audits[] = fn () => $this->auditKey($actor, $name, $key, $change);
                     }
                 }
-                [$before, $signed] = [$provider->status, $provider->dpa_signed_at];
+                [$before, $signed, $capped] = [$provider->status, $provider->dpa_signed_at, $provider->daily_budget_micro_usd];
                 $provider->forceFill([
                     'name' => $name, 'no_training' => $noTraining, 'status' => $status,
                     'dpa_signed_at' => $dpa ? ($provider->dpa_signed_at ?? now()) : null,
+                    'daily_budget_micro_usd' => $ceiling,
                 ]);
                 $fields = array_values(array_diff(array_keys($provider->getDirty()), ['status']));
                 // what was committed to, and since when, is told from the log also after it was taken back
                 $data = array_intersect(['no_training', 'dpa_signed_at'], $fields) === [] ? []
                     : ['no_training' => $noTraining, 'dpa' => $dpa, 'dpa_before' => $signed?->toIso8601String()];
+                if (in_array('daily_budget_micro_usd', $fields, true)) {
+                    $data += ['ceiling_micro_usd' => $ceiling, 'ceiling_micro_usd_before' => $capped];
+                }
                 $provider->save();
                 $this->source->changed();
                 if ($fields !== []) {

@@ -229,7 +229,7 @@ it('always leaves a key in use once one was stored, so calls never go back to th
     $off = apeKey($this->claude, APE_SECOND, 'off');
     $editor = app(AiProviderEditor::class);
     foreach ([[], [$off->ulid => false], [$on->ulid => false, $off->ulid => false]] as $keys) {
-        $result = $editor->save($this->admin, $this->claude->ulid, $editor->seen($this->claude->refresh()), 'Khác', false, false, $keys, [], false);
+        $result = $editor->save($this->admin, $this->claude->ulid, $editor->seen($this->claude->refresh()), 'Khác', false, false, $keys, [], false, null);
         expect($result)->toBe(AiProviderResult::NoKey);
     }
     expect(AiProviderKey::query()->orderBy('id')->pluck('status')->all())->toBe(['active', 'off'])
@@ -507,4 +507,45 @@ it('tries no more than a few times a minute, and nothing without a key', functio
     }
     Http::assertSentCount(6);
     $screen->assertSet('toast', __('admin.aic.pv_test_often'))->assertSet('toastTone', 'error');
+});
+
+/** Saves $provider as it is stored, with the ceiling $ceiling. */
+function apeCeiling(User $as, AiProvider $provider, ?int $ceiling, ?array $seen = null): AiProviderResult
+{
+    $editor = app(AiProviderEditor::class);
+
+    return $editor->save($as, $provider->ulid, $seen ?? $editor->seen($provider->refresh()), $provider->name, $provider->no_training, $provider->dpa_signed_at !== null, [], [], false, $ceiling);
+}
+
+it('stores the daily ceiling, says in the log what it was and is, and lets calls through again at once', function (): void {
+    expect(apeCeiling($this->admin, $this->claude, 0))->toBe(AiProviderResult::Saved)
+        ->and($this->claude->refresh()->daily_budget_micro_usd)->toBe(0);
+    warmAiProviderStates();
+    expect(app(StoredAiKeys::class)->mayCall('anthropic'))->toBeFalse();
+
+    apeCeiling($this->admin, $this->claude, 5_500_000);
+    app()->forgetInstance(StoredAiKeys::class);
+    expect(app(StoredAiKeys::class)->mayCall('anthropic'))->toBeTrue()->and(app(StoredAiKeys::class)->keyFor('anthropic'))->toBeNull();
+
+    apeCeiling($this->admin, $this->claude, null);
+    apeCeiling($this->admin, $this->claude, null);
+    $of = fn (?int $before, ?int $after): array => ['action' => 'platform.ai_provider.updated', 'actor' => $this->admin->id, 'provider' => 'Anthropic',
+        'fields' => ['daily_budget_micro_usd'], 'ceiling_micro_usd' => $after, 'ceiling_micro_usd_before' => $before];
+    expect(apeAudit())->toEqual([$of(null, 0), $of(0, 5_500_000), $of(5_500_000, null)]);
+});
+
+it('refuses a save by a person who saw another ceiling', function (): void {
+    $seen = app(AiProviderEditor::class)->seen($this->claude);
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => 3_000_000]);
+
+    expect(apeCeiling($this->admin, $this->claude, 9_000_000, $seen))->toBe(AiProviderResult::Stale)
+        ->and($this->claude->refresh()->daily_budget_micro_usd)->toBe(3_000_000)->and(apeAudit())->toBe([]);
+});
+
+it('leaves the ceiling as it is when the dialog, which does not show it, is saved', function (): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => 3_000_000]);
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvName', 'Claude')->call('saveProvider')->assertHasNoErrors();
+
+    expect($this->claude->refresh())->name->toBe('Claude')->daily_budget_micro_usd->toBe(3_000_000)
+        ->and(apeAudit()[0]['fields'])->toBe(['name']);
 });

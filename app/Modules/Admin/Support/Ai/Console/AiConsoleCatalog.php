@@ -169,6 +169,26 @@ final readonly class AiConsoleCatalog
         return $items;
     }
 
+    /**
+     * The running providers near their daily ceiling or at it, in the shape of attention(), which does not hold them:
+     * it is asked without the day's cost.
+     *
+     * @param  array<int, array{spent: int, state: 'near'|'reached'|null}>  $today  AiConsoleData::today()
+     * @return list<array{kind: 'ceiling_near'|'ceiling_reached', subject: string, channel: null}>
+     */
+    public function ceilingAttention(array $today): array
+    {
+        $items = [];
+        foreach ($this->providers->where('status', 'active') as $provider) {
+            $state = $today[$provider->id]['state'] ?? null;
+            if ($state !== null) {
+                $items[] = ['kind' => $state === 'near' ? 'ceiling_near' : 'ceiling_reached', 'subject' => $provider->name, 'channel' => null];
+            }
+        }
+
+        return $items;
+    }
+
     /** How many providers can run a task; null when it has no route. */
     private function providersOfTask(string $task): ?int
     {

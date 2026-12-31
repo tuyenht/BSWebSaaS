@@ -38,7 +38,10 @@ use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 
 /*
  * What AI does in the background to a text that is there already (AiTextRuns, EditTextStep, ai_text_runs): one
@@ -776,6 +779,23 @@ it('asks nothing while the website is paused, and gives up after half an hour wi
     atxrJob(Queue::pushed(EditTextStep::class)->last());
     expect(atxrRow())->status->toBe('failed')->error_code->toBe('paused')
         ->and($this->editor->asked)->toBe([])->and(atxrUsed())->toBe(0);
+});
+
+it('ends a queued job without a call, a charge or a hold once the provider has reached its daily ceiling', function (): void {
+    app()->forgetInstance(TextEditor::class);
+    Http::preventStrayRequests();
+    Http::fake();
+    atxrStart($this->user, $this->entry, [EditInstruction::Intro]);
+    DB::connection('pgsql_admin')->table('ai_providers')->insert(['name' => 'Anthropic', 'vendor' => 'anthropic', 'driver' => 'anthropic', 'org_ref' => 'default',
+        'data_region' => 'us', 'status' => 'active', 'daily_budget_micro_usd' => 0, 'ulid' => (string) Str::ulid()]);
+    app()->forgetScopedInstances();
+    atxrWork();
+
+    Http::assertNothingSent();
+    $holds = DB::connection('pgsql_admin')->table('ai_usage_holds')->count();
+    $failures = RateLimiter::attempts('ai-rewrite-fail:1');
+    DB::connection('pgsql_admin')->statement('truncate ai_providers restart identity cascade');
+    expect(atxrRow()->status)->toBe('failed')->and(atxrUsed())->toBe(0)->and($holds)->toBe(0)->and($failures)->toBe(0);
 });
 
 it('edits the text of a layout in its block', function (): void {

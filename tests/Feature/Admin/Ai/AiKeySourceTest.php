@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Models\Ai\AiModel;
+use App\Modules\Admin\Models\Ai\AiModelChannel;
 use App\Modules\Admin\Models\Ai\AiProvider;
 use App\Modules\Admin\Models\Ai\AiProviderKey;
 use App\Modules\Admin\Support\Ai\AiKeyUnreadable;
@@ -15,6 +17,8 @@ use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Shared\Contracts\AiKeySource;
 use GuzzleHttp\Exception\ConnectException;
+use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
@@ -46,7 +50,7 @@ afterEach(function (): void {
 
 function aksWipe(): void
 {
-    DB::connection('pgsql_admin')->statement('truncate ai_providers, platform_settings restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate ai_providers, ai_models, ai_usage_daily, platform_settings restart identity cascade');
 }
 
 function aksAnswers(): void
@@ -101,6 +105,33 @@ function aksKeptBySdk(): string
     }
 
     return implode("\n", $kept);
+}
+
+/** Records that $provider cost $micro on $day (UTC, today by default), on a channel of its own. */
+function aksSpent(AiProvider $provider, int $micro, ?string $day = null, string $status = 'active'): void
+{
+    $model = AiModel::query()->create(['model_key' => fake()->unique()->numerify('model-######'), 'display_name' => 'A model', 'lab' => 'anthropic', 'capabilities' => '{text}']);
+    $channel = AiModelChannel::query()->create(['model_id' => $model->id, 'provider_id' => $provider->id, 'model_ref' => $model->model_key, 'status' => $status]);
+    aksSpentOn($channel->id, $micro, $day);
+}
+
+function aksSpentOn(int $channel, int $micro, ?string $day = null): void
+{
+    // two rows, as the ledger splits a day
+    foreach ([intdiv($micro, 2), $micro - intdiv($micro, 2)] as $stripe => $part) {
+        DB::connection('pgsql_admin')->table('ai_usage_daily')->insert([
+            'day' => $day ?? now('UTC')->toDateString(), 'channel_id' => $channel, 'task' => 'translate', 'stripe' => $stripe, 'calls' => 1, 'cost_micro_usd' => $part,
+        ]);
+    }
+}
+
+/** Another request, or another queued job; the shared state of the last minute stays unless $cold. */
+function aksNext(bool $cold = true): void
+{
+    app()->forgetScopedInstances();
+    if ($cold) {
+        Cache::forget('ai-provider-states:v1');
+    }
 }
 
 it('calls with the server configuration while the provider is not entered', function (): void {
@@ -398,3 +429,145 @@ it('never puts back a key that was withdrawn later in its life', function (): vo
         ->and($key->revoked_at)->not->toBeNull()
         ->and(fn () => app(AiKeyVault::class)->secret($key))->toThrow(AiKeyUnreadable::class);
 });
+
+it('stops calling a provider once its cost of the day has reached its ceiling', function (int $spent, int $ceiling, bool $calls): void {
+    $provider = aksProvider(['daily_budget_micro_usd' => $ceiling]);
+    aksKey($provider, 'test-key-stored-1234');
+    aksSpent($provider, $spent);
+    aksSpent($provider, 90_000_000, now('UTC')->subDay()->toDateString());
+    aksNext();
+
+    expect(AiGateway::enabled(AiTask::Translate))->toBe($calls)->and(aksCall())->toBe($calls ? 'Contact us' : null)
+        ->and(aksSent())->toBe($calls ? ['test-key-stored-1234'] : [])
+        ->and(app(AiKeySource::class)->refused('anthropic'))->toBe(! $calls);
+})->with([
+    'below' => [999_999, 1_000_000, true], 'at it' => [1_000_000, 1_000_000, false], 'above' => [1_000_001, 1_000_000, false],
+    'a ceiling of nothing' => [0, 0, false], 'nothing spent' => [0, 1, true],
+]);
+
+it('says that the ceiling was reached and by which driver, without an amount or a key', function (): void {
+    $provider = aksProvider(['daily_budget_micro_usd' => 7_654_321]);
+    aksKey($provider, 'test-key-stored-1234');
+    aksSpent($provider, 8_765_432);
+
+    expect(fn () => app(AiKeySource::class)->keyFor('anthropic'))->toThrow(function (AiKeyUnavailable $e): void {
+        expect($e->getMessage())->toContain('anthropic')->toContain('ceiling')->not->toMatch('/\d/')->not->toContain('test-key')->not->toContain('paused');
+    });
+});
+
+it('stops the server configuration\'s key at the ceiling too', function (): void {
+    $provider = aksProvider(['daily_budget_micro_usd' => 1_000]);
+    expect(aksCall())->toBe('Contact us');
+    aksSpent($provider, 1_000);
+    aksNext();
+
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(aksCall())->toBeNull()->and(aksSent())->toBe([AKS_SERVER]);
+});
+
+it('reads no cost while no ceiling is entered, and asks as many queries as ever', function (): void {
+    $provider = aksProvider();
+    aksKey($provider, 'test-key-stored-1234');
+    aksSpent($provider, 90_000_000);
+    aksNext();
+    $asked = [];
+    DB::listen(function ($query) use (&$asked): void {
+        $asked[] = $query->sql;
+    });
+
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()->and($asked)->toHaveCount(1);
+    $asked = [];
+    expect(app(AiKeySource::class)->keyFor('anthropic'))->not->toBeNull()
+        ->and($asked)->toHaveCount(4)->and(implode("\n", $asked))->not->toContain('ai_usage_daily');
+});
+
+it('counts what a retired channel cost, not the shared connection\'s nor another provider\'s', function (): void {
+    $provider = aksProvider(['daily_budget_micro_usd' => 1_000]);
+    aksKey($provider, 'test-key-stored-1234');
+    aksSpentOn(0, 50_000);
+    aksSpent(aksProvider(['vendor' => 'openai', 'driver' => 'openai']), 50_000);
+    aksSpent($provider, 600);
+    aksNext();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()->and(aksCall())->toBe('Contact us');
+
+    aksSpent($provider, 400, status: 'retired');
+    aksNext();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(aksCall())->toBeNull();
+});
+
+it('uses the key of another organisation of the provider when one is at its ceiling, never the server\'s', function (): void {
+    $full = aksProvider(['daily_budget_micro_usd' => 1_000]);
+    $other = aksProvider(['daily_budget_micro_usd' => 9_000]);
+    aksSpent($full, 1_000);
+    aksNext();
+    // neither has a key: the server configuration's speaks for all of them or for none
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(aksCall())->toBeNull();
+
+    aksKey($full, 'test-key-full-1111');
+    aksNext();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(aksCall())->toBeNull();
+
+    $key = aksKey($other, 'test-key-other-2222');
+    aksNext();
+    // the second call of a part does not go to the one that was left out for the first
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()->and(aksCall())->toBe('Contact us')->and(aksCall())->toBe('Contact us')
+        ->and(aksSent())->toBe(['test-key-other-2222', 'test-key-other-2222']);
+
+    AiProviderKey::query()->whereKey($key->id)->update(['status' => 'off']);
+    aksNext();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(aksCall())->toBeNull();
+});
+
+it('calls again from the next UTC day, at most the life of the shared state later', function (): void {
+    $this->travelTo('2027-03-10 23:59:30');
+    $provider = aksProvider(['daily_budget_micro_usd' => 1_000]);
+    aksKey($provider, 'test-key-stored-1234');
+    aksSpent($provider, 1_000);
+    aksNext();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse();
+
+    $this->travelTo('2027-03-10 23:59:59');
+    aksNext(cold: false);
+    expect(aksCall())->toBeNull();
+
+    $this->travelTo('2027-03-11 00:00:00');
+    aksNext(cold: false);
+    expect(aksCall())->toBe('Contact us');
+
+    $this->travelTo('2027-03-11 00:00:31');
+    aksNext(cold: false);
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue();
+});
+
+it('lets a part that has begun go on past the ceiling, but not past a pause, and no new one', function (): void {
+    $provider = aksProvider(['daily_budget_micro_usd' => 1_000]);
+    aksKey($provider, 'test-key-stored-1234');
+    aksNext();
+    expect(aksCall())->toBe('Contact us');
+    aksSpent($provider, 5_000);
+    expect(aksCall())->toBe('Contact us');
+
+    AiProvider::query()->whereKey($provider->id)->update(['status' => 'paused']);
+    expect(aksCall())->toBeNull();
+    AiProvider::query()->whereKey($provider->id)->update(['status' => 'active']);
+
+    aksNext();
+    expect(aksCall())->toBeNull()->and(aksSent())->toHaveCount(2);
+});
+
+it('lets the call through when the cost cannot be read, reports it once, and leaves an open transaction usable', function (bool $open): void {
+    $provider = aksProvider(['daily_budget_micro_usd' => 1_000]);
+    aksKey($provider, 'test-key-stored-1234');
+    aksSpent($provider, 5_000);
+    aksNext();
+    DB::connection()->beforeExecuting(static function (string $query, array $bindings, Connection $connection): void {
+        if (str_contains($query, 'ai_usage_daily')) {
+            $connection->statement('set local search_path to pg_catalog');
+        }
+    });
+    Exceptions::fake();
+    $do = fn (): array => [AiGateway::enabled(AiTask::Translate), aksCall(), aksCall(), (int) DB::scalar('select 7')];
+
+    expect($open ? DB::transaction($do) : $do())->toBe([true, 'Contact us', 'Contact us', 7]);
+    Exceptions::assertReportedCount(1);
+    Exceptions::assertReported(fn (QueryException $e): bool => ! str_contains($e->getMessage(), 'test-key'));
+})->with(['in a transaction' => true, 'in none' => false]);
