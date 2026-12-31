@@ -41,7 +41,8 @@ final class EntryRefusal
     }
 
     /**
-     * What a step of an approval that was refused says: the section the plan does not give, the categories
+     * What a step of an approval that was refused says: that the post is not there any more (a colleague
+     * put it in the Trash, or deleted it, meanwhile), the section the plan does not give, the categories
      * the member may write in when the post is outside them, or is to go outside them with its pending
      * change, or that their role may not take the step. The post's category is read again: the screen may
      * have loaded it before somebody filed the post elsewhere.
@@ -51,6 +52,9 @@ final class EntryRefusal
         $said = SectionReadOnlyException::said($refused);
         if ($said !== null) {
             return $said;
+        }
+        if (Entry::query()->whereKey($entry->id)->doesntExist()) {
+            return Cast::string(__('entries.lang_err_gone'));
         }
         $scopes = app(CategoryScopes::class);
         $limits = $scopes->refusal($user);

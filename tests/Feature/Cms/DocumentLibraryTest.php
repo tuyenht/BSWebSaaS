@@ -9,6 +9,7 @@ use App\Modules\Admin\Livewire\Entries\ReviewInbox;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Support\Ai\AiTranslationRun;
 use App\Modules\Admin\Support\Entries\EntryAiTranslation;
+use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\PostCategoryChoices;
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Audit\Models\AuditLog;
@@ -2542,6 +2543,41 @@ it('names the categories a member may write in when a post of the review inbox w
             ->and([$post->status, $post->translationFor('vi')?->seo_title])->toBe(['pending', null]);
     });
 })->with(['Google texts' => ['seo'], 'approve' => ['inbox']]);
+
+it('says the post is not there any more, not that the role is too low, when a colleague put it in the Trash while an approval waited', function (string $who, bool $later): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbInLimits(false);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        app(ApplyEntryWorkflowTransition::class)->handle($made['post']->fresh(), 'vi', $made['user'], 'submit');
+
+        return $made;
+    });
+    $this->actingAs($made[$who]);
+    app(Tenancy::class)->enter(1, function () use ($made, $who, $later): void {
+        $page = Livewire::actingAs($made[$who])->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $made['post']->ulid);
+        $met = false;
+        $goes = static function () use ($made, &$met): void {
+            $met = true;
+            dlbBeside(static fn () => DB::table('entries')->where('id', $made['post']->id)->update(['deleted_at' => now()]));
+        };
+        dlbOnce('from "taxonomy_translations"', $goes);   // the inbox has read the post, and the step has not yet asked for its row
+        $time = app(SiteTime::class)->forDisplay(now()->addDays(2))?->format('Y-m-d\TH:i') ?? '';
+        $later ? $page->call('approveLater', 'approve', $time) : $page->call('apply', 'approve');
+
+        expect($met)->toBeTrue()
+            ->and($page->errors()->first('inbox'))->toBe(__('entries.lang_err_gone'))
+            ->and(Entry::withTrashed()->findOrFail($made['post']->id)->status)->toBe('pending');
+    });
+})->with(['limited', 'user'])->with(['now' => [false], 'for later' => [true]]);
+
+it('says the role is too low, and names no categories, when only a right is missing for a step', function (string $who): void {
+    app(Tenancy::class)->enter(1, function () use ($who): void {
+        $made = dlbInLimits(false);
+        $said = EntryRefusal::ofStep($made[$who], $made['post']->fresh(), new AuthorizationException(__('workflow.err_transition_forbidden')));
+
+        expect($said)->toBe(__('admin.wfb.err_forbidden'));
+    });
+})->with(['limited', 'user']);
 
 it('names the categories a member may write in when the pending change files the post outside them', function (string $screen): void {
     $governed = $screen !== 'the editor without an approval';
