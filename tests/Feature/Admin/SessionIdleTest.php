@@ -281,6 +281,7 @@ it('opens a locked screen for its member until the session is over, then no more
     $member = sessIdleMember();
     $sid = sessIdleSignIn($member);
     app(ScreenLock::class)->lock($member, $sid);
+    sessIdleSend($this, $sid, 'http://a.test/admin/account')->assertStatus(423);
 
     $this->travel($after)->seconds();
     sessIdleForget();

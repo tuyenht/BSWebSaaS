@@ -12,8 +12,8 @@
         goes back where it was when it closes. Activity in any tab of this admin counts. The time is the
         one in force as the page is drawn (SignInRules::idleMinutes). Lowered later, a page already open keeps
         counting the old one: the server ends the session first, with no box, and the page's next request opens
-        "Phiên làm việc đã hết". Only what the entry editor keeps on this device for a published
-        entry is still there then; the settings card says to lower the number outside working hours. Never shown
+        "Phiên làm việc đã hết". Text typed there is then gone, except what the entry
+        editor keeps on this device for a published entry; the settings card says to lower the number outside working hours. Never shown
         while a support person is signed in as the member (the support bar reminds them).
       - offline: a strip at the top of the content, not over the save bar, with "Kiểm tra lại";
         back online, "Đã kết nối lại." for three seconds.
