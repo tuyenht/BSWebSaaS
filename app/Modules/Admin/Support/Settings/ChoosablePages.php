@@ -15,12 +15,17 @@ final class ChoosablePages
     /** The most pages a list offers. */
     public const int LIMIT = 100;
 
-    /** Slugs that look like a legal page's, in the languages of the admin. */
-    private const string LEGAL_SLUGS = '(chinh-sach|dieu-khoan|dieu-kien|quy-dinh|quy-che|bao-mat|rieng-tu|phap-ly|privacy|terms|policy|policies|legal|conditions)';
+    /**
+     * Slugs that look like a legal page's: Vietnamese and English words, Chinese titles as Slugger reads
+     * them out, and Japanese ones as people type them (Slugger makes no slug of a title with kanji).
+     */
+    private const string LEGAL_SLUGS = '(chinh-sach|dieu-khoan|dieu-kien|quy-dinh|quy-che|bao-mat|rieng-tu|phap-ly|privacy|terms|policy|policies|legal|conditions'
+        .'|yin-si|tiao-kuan|yong-hu-xie-yi|fa-lu|puraibashi|riyo-kiyaku|riyou-kiyaku|kojin-jo|tokusho)';
 
     /**
-     * By title, at most LIMIT of them: the chosen ones while they can be chosen, then those whose slug
-     * looks like a legal page's (usually among the oldest of a large website), then the newest.
+     * At most LIMIT of them, listed by title. Kept first: the chosen ones while they can be chosen, then
+     * those whose slug looks like a legal page's (usually among the oldest of a large website), then the
+     * newest.
      *
      * @param  string  $locale  the site's default language
      * @param  list<string>  $chosen

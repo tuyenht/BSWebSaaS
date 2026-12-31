@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\AdvancedSettings;
+use App\Modules\Admin\Livewire\ConsentNoticeSettings;
 use App\Modules\Admin\Support\Settings\ChoosablePages;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
@@ -9,6 +10,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\Slugger;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -18,7 +20,6 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Livewire\Attributes\Authorize;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -863,7 +864,7 @@ function advPage(string $title, string $status = 'published'): string
 {
     return app(Tenancy::class)->enter(1, function () use ($title, $status): string {
         $entry = Entry::query()->create(['type' => 'page', 'status' => $status, 'published_at' => now()]);
-        $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => Str::slug($title), 'status' => $status, 'body' => ['blocks' => []]]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => Slugger::make($title), 'status' => $status, 'body' => ['blocks' => []]]);
 
         return (string) $entry->ulid;
     });
@@ -927,8 +928,9 @@ it('takes the refusal away once another page is chosen, and leaves a choice anot
     expect(advChosen('tracking', 'consent_policy_page'))->toBe($privacy)->and(advChosen('storefront', 'terms_page'))->toBe($terms);
 });
 
-it('offers an old legal page on a website with more pages than the list holds, and says the list is cut', function (): void {
+it('offers old legal pages on a website with more pages than the list holds, and says on both screens that the list is cut', function (): void {
     advPage('Điều khoản sử dụng');
+    advPage('隐私政策');
     advPage('Trang cũ nhất');
     foreach (range(1, ChoosablePages::LIMIT) as $n) {
         advPage('Trang số '.$n);
@@ -937,7 +939,8 @@ it('offers an old legal page on a website with more pages than the list holds, a
 
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertSeeHtml('data-adv-lg-many')
-            ->assertSee('Điều khoản sử dụng · /dieu-khoan-su-dung')->assertDontSee('Trang cũ nhất');
+            ->assertSee('Điều khoản sử dụng · /dieu-khoan-su-dung')->assertSee('隐私政策 · /yin-si-zheng-ce')->assertDontSee('Trang cũ nhất');
+        Livewire::actingAs($owner)->test(ConsentNoticeSettings::class)->assertSeeHtml('data-cn-policy-many')->assertDontSee('Trang cũ nhất');
         expect(app(ChoosablePages::class)->all('vi', []))->toHaveCount(ChoosablePages::LIMIT);
     });
 });

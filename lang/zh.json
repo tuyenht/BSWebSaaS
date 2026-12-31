@@ -11804,7 +11804,7 @@
     "admin.adv.lg.none": "— 未选择 —",
     "admin.adv.lg.gone": "并非所有访客都能打开所选页面",
     "admin.adv.lg.no_pages": "还没有以网站主要语言发布的页面。请先在“页面”中撰写并发布，再回到这里选择。",
-    "admin.adv.lg.many": "列表最多显示 :max 个页面：先是网址像法律页面的页面，然后是最新的页面。",
+    "admin.adv.lg.many": "列表最多显示 :max 个页面，按名称排列：已选择的页面、网址像法律页面的页面，以及最新的页面。",
     "admin.adv.idle.title": "不使用时自动锁定管理后台屏幕",
     "admin.adv.idle.off": "关闭",
     "admin.adv.idle.after": ":n 分钟后",

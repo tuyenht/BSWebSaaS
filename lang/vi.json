@@ -11804,7 +11804,7 @@
     "admin.adv.lg.none": "— Chưa chọn —",
     "admin.adv.lg.gone": "Trang đã chọn không còn mở được cho mọi khách",
     "admin.adv.lg.no_pages": "Chưa có trang nào đang đăng bằng ngôn ngữ chính của website. Vào mục Trang để viết và đăng trang trước, rồi quay lại đây chọn.",
-    "admin.adv.lg.many": "Danh sách có nhiều nhất :max trang: các trang có đường dẫn giống trang pháp lý trước, rồi đến các trang mới nhất.",
+    "admin.adv.lg.many": "Danh sách có nhiều nhất :max trang, xếp theo tên: trang đang chọn, các trang có đường dẫn giống trang pháp lý và các trang mới nhất.",
     "admin.adv.idle.title": "Tự khóa màn hình quản trị khi không dùng",
     "admin.adv.idle.off": "Tắt",
     "admin.adv.idle.after": "Sau :n phút",

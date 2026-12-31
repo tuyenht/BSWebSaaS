@@ -136,10 +136,11 @@ it('takes the link away once visitors can no longer open the page', function (st
     app(Tenancy::class)->enter(1, fn () => match ($how) {
         'unpublished' => $terms->update(['status' => 'draft']),
         'past its end time' => $terms->update(['published_at' => now()->subDay(), 'expires_at' => now()->subMinute()]),
+        'deleted for good' => $terms->forceDelete(),
         default => $terms->delete(),
     });
     expect(lpfTerms('vi'))->toBeNull();
-})->with(['unpublished', 'past its end time', 'in the trash']);
+})->with(['unpublished', 'past its end time', 'in the trash', 'deleted for good']);
 
 it('links no other privacy page in place of a chosen one visitors can no longer open', function (): void {
     lpfPage(['vi' => 'chinh-sach-bao-mat']);

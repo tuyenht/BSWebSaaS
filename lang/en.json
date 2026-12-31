@@ -11804,7 +11804,7 @@
     "admin.adv.lg.none": "— Not chosen —",
     "admin.adv.lg.gone": "Not every visitor can open the chosen page any more",
     "admin.adv.lg.no_pages": "No page is published in the website's main language yet. Write and publish the page under Pages first, then come back here to choose it.",
-    "admin.adv.lg.many": "The list holds at most :max pages: first those whose address looks like a legal page, then the newest.",
+    "admin.adv.lg.many": "The list holds at most :max pages, by name: the chosen pages, those whose address looks like a legal page, and the newest.",
     "admin.adv.idle.title": "Lock the admin screen when it is not used",
     "admin.adv.idle.off": "Off",
     "admin.adv.idle.after": "After :n minutes",
