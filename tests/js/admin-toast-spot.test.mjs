@@ -529,17 +529,19 @@ test('a toast drawn inside the open dialog (the page builder): the page\'s bar b
 test('two toasts on the page, one with nothing to show: the bars stay followed, not observed anew each frame', async () => {
     const seen = { observe: 0 };
     globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb; } observe() { seen.observe++; window.queueMicrotask(this.cb); } disconnect() {} };
+    let s = null;
     try {
-        const s = await scene({ ...phone, html: BAR + '<div id="t2" data-toast-spot></div>', rects: { bar: R(690, 780, 0, 390) } });
+        s = await scene({ ...phone, html: BAR + '<div id="t2" data-toast-spot></div>', rects: { bar: R(690, 780, 0, 390) } });
         watch(doc.getElementById('t2'));
         for (let i = 0; i < 6; i++) {
+            window.dispatchEvent(new window.Event('resize')); // places both toasts again
             await frame();
         }
         assert.equal(s.spot(), 'up');
         assert.equal(seen.observe, 2, 'the page and its bar, once each');
-        unwatch(doc.getElementById('t2'));
-        await s.done();
     } finally {
+        unwatch(doc.getElementById('t2'));
+        await s?.done();
         delete globalThis.ResizeObserver;
     }
 });
