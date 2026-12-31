@@ -89,12 +89,6 @@ final class StoredAiKeys implements AiKeySource
         };
     }
 
-    /** Whether a call to the provider would be made with the server configuration's key. */
-    public function onServerKey(string $provider): bool
-    {
-        return ($this->states()[$provider] ?? self::SERVER) === self::SERVER && $this->configured->mayCall($provider);
-    }
-
     public function keyFor(string $provider): ?AiStoredKey
     {
         $this->refused[$provider] ??= true;

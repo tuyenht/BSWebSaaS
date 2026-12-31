@@ -95,8 +95,11 @@
         <p id="ai-p-cap-hint" class="{{ $hint }}">{{ __('admin.aic.pv_cap_hint', ['then' => $atCeiling($catalog->providers->firstWhere('ulid', $pvUlid))]) }}</p>
         {{-- a key added in the dialog ends it: the calls then say whose they are --}}
         @if ($pvCeilingMisses && $pvKeys === [])
-            <div id="ai-p-cap-misses" x-show="$wire.pvCeiling.trim() !== ''" x-cloak aria-hidden="true"><x-bs-admin::alert color="warning" icon="ri-alert" role="note"><b class="font-semibold">{{ __('admin.aic.pv_cap_misses') }}</b> {{ __('admin.aic.pv_cap_misses_why') }}</x-bs-admin::alert></div>
-            <x-bs-admin::sr-live x-text="$wire.pvCeiling.trim() === '' ? '' : {{ Js::from(__('admin.aic.pv_cap_misses').' '.__('admin.aic.pv_cap_misses_why')) }}" />
+            {{-- `typed` changes only as the field is filled or emptied, so the line is not read out at every digit --}}
+            <div id="ai-p-cap-misses" x-data="{ typed: false }" x-effect="typed = $wire.pvCeiling.trim() !== ''">
+            <div x-show="typed" x-cloak aria-hidden="true"><x-bs-admin::alert color="warning" icon="ri-alert" role="note"><b class="font-semibold">{{ __('admin.aic.pv_cap_misses') }}</b> {{ __('admin.aic.pv_cap_misses_why') }}</x-bs-admin::alert></div>
+            <x-bs-admin::sr-live x-text="typed ? {{ Js::from(__('admin.aic.pv_cap_misses').' '.__('admin.aic.pv_cap_misses_why')) }} : ''" />
+            </div>
         @endif
     </div>
 

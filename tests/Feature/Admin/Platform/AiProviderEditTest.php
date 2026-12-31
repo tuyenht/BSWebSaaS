@@ -619,9 +619,10 @@ it('warns at the ceiling while it would miss calls made with the server configur
     $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvCeilingMisses', $warns);
     expect(str_contains($screen->html(), 'id="ai-p-cap-misses"'))->toBe($warns);
     if ($warns) {
-        // it is there for a ceiling alone, and goes as a key is added
-        $screen->assertSeeHtml('x-show="$wire.pvCeiling.trim() !== \'\'"')->assertSee(__('admin.aic.pv_cap_misses_why'));
-        expect($screen->call('addKey', 'Khoá mới', APE_FIRST)->html())->not->toContain('id="ai-p-cap-misses"');
+        // it is there for a ceiling alone, goes as a key is added and is back once that key is taken out again
+        $screen->assertSeeHtml('x-effect="typed = $wire.pvCeiling.trim() !== \'\'"')->assertSee(__('admin.aic.pv_cap_misses_why'));
+        expect($screen->call('addKey', 'Khoá mới', APE_FIRST)->html())->not->toContain('id="ai-p-cap-misses"')
+            ->and($screen->call('dropKey', $screen->get('pvKeys')[0]['ulid'])->html())->toContain('id="ai-p-cap-misses"');
     }
 })->with([
     'one account, each model entered once' => [fn () => null, false],
@@ -632,9 +633,20 @@ it('warns at the ceiling while it would miss calls made with the server configur
     'paused' => [function (AiProvider $provider): void {
         $provider->update(['status' => 'paused', 'base_url' => 'https://gateway.example']);
     }, false],
+    'at its ceiling, which is to be raised' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example', 'daily_budget_micro_usd' => 0]), true],
+    'another account is paused, so nothing is called' => [fn (AiProvider $provider) => $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second', 'status' => 'paused'])->save(), false],
+    'the server has no key' => [function (AiProvider $provider): void {
+        $provider->update(['base_url' => 'https://gateway.example']);
+        config(['ai.providers.anthropic.key' => '']);
+    }, false],
     'the other account has a key, which the calls use' => [function (AiProvider $provider): void {
         $other = $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second']);
         $other->save();
         apeKey($other, APE_SECOND);
     }, false],
 ]);
+
+it('warns at the ceiling of a paused provider that saving the dialog turns on', function (): void {
+    $this->claude->update(['status' => 'paused', 'base_url' => 'https://gateway.example']);
+    apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->assertSet('pvOpen', true)->assertSet('pvTurnOn', true)->assertSet('pvCeilingMisses', true);
+});

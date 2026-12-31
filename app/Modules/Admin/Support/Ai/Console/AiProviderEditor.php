@@ -12,7 +12,6 @@ use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\AiGateway;
-use App\Modules\Shared\Ai\AiProviderCall;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\ConfiguredAiKeys;
 use Illuminate\Database\Eloquent\Builder;
@@ -114,14 +113,27 @@ final readonly class AiProviderEditor
     }
 
     /**
-     * Whether a daily ceiling of the provider would stop nothing it should: it runs, on the server configuration's key,
-     * and the calls of a job that goes to it name no channel, so their cost counts toward no ceiling (AiProviderSpend).
+     * Whether a daily ceiling of the provider would miss calls: a job that goes to it is switched on, its calls are made
+     * with the server configuration's key and name no channel, so their cost counts toward no ceiling (AiProviderSpend).
+     * When that key is used, StoredAiKeys tells: every account at the vendor runs and none ever had a key in use. The
+     * tables are read, not its kept answer, in which a provider stopped by its ceiling would look like a paused one.
+     *
+     * @param  bool  $running  the provider runs, or will once the dialog is saved
      */
-    public function ceilingMissesCalls(AiProvider $provider): bool
+    public function ceilingMissesCalls(AiProvider $provider, bool $running): bool
     {
-        return $provider->status === 'active' && $this->source->onServerKey($provider->driver)
-            && array_any(AiTask::cases(), static fn (AiTask $task): bool => AiProviderCall::providerOf($task->value) === $provider->driver
-                && AiGateway::enabled($task) && ! AiGateway::channelKnownOnServerKey($task));
+        if (! $running || ! $this->server->mayCall($provider->driver)) {
+            return false;
+        }
+        $accounts = AiProvider::query()->where('driver', $provider->driver)->get(['id', 'status']);
+        if ($accounts->where('id', '<>', $provider->id)->where('status', '<>', 'active')->isNotEmpty()
+            || AiKeyVault::stored(AiProviderKey::query()->whereIn('provider_id', $accounts->modelKeys()))->exists()) {
+            return false;
+        }
+
+        // a job that is not wired has no provider in the configuration, and one that has no switch is always on
+        return array_any(AiTask::cases(), static fn (AiTask $task): bool => config("bs-ai.{$task->value}.provider") === $provider->driver
+            && config("bs-ai.{$task->value}.enabled", true) === true && ! AiGateway::channelKnownOnServerKey($task));
     }
 
     /** Stores a key that waits for save(); null when it is stored already. */

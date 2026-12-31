@@ -339,7 +339,7 @@ trait EditsAiProviders
         $this->pvTurnOn = $turnOn;
         $this->pvOrg = $provider->org_ref === 'default' ? '' : $provider->org_ref;
         $this->pvServerKey = $keys->isEmpty() && $this->editor()->onServerKey($provider);
-        $this->pvCeilingMisses = $this->editor()->ceilingMissesCalls($provider);
+        $this->pvCeilingMisses = $this->editor()->ceilingMissesCalls($provider, $turnOn || $provider->status === 'active');
         $this->pvName = $provider->name;
         $this->pvCeiling = $this->pvSeen['ceiling'] === null ? '' : AiMoney::typed($this->pvSeen['ceiling']);
         $this->pvNoTrain = $this->pvSeen['no_training'];
