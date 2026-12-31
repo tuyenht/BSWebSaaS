@@ -184,6 +184,24 @@ Rollback: the old code ignores the table; `down()` drops it and no source data i
   - A production app process that loads the password anyway logs a critical line on boot: `grep -a 'superuser database password' /opt/bswebsaas/prod/storage/logs/laravel.log | tail -1` should show nothing newer than the last reload (the file's times are UTC).
   - Postgres reads the file only to initialise an empty data directory, so a host without it keeps running; only `migrate` fails (it cannot sign in).
 
+### Limits of the server: Valkey's memory, the size of a request
+
+| Limit | Value | Where |
+|---|---|---|
+| Valkey's data | 512 MB, then new writes are refused (`noeviction`) | `docker-compose.prod.yml`, `command` of `valkey` |
+| Valkey's container | 1536 MB, no swap | same service, `mem_limit` and `memswap_limit` |
+| A website form with files (`/forms/*`, multipart) | 128 MiB, above PHP's `post_max_size` (64 MiB) and above one file field with all its files at their largest (5 × 20 MB) | `docker/caddy/Caddyfile`, snippet `body_limits` |
+| A website form without files | 1 MB | same snippet |
+| Every other request to the app | 12 MB, above the media library's 10 MB per file (`UploadMedia::MAX_KB`) | same snippet |
+
+`tests/Unit/ServerLimitsTest.php` keeps these in step with each other and with the app.
+
+- **When Valkey is full.** Nothing stored is dropped, reads work and the healthcheck stays green, but whatever has to store something is refused until there is room: sessions, jobs, counters, website forms. Make room first: `docker exec bsweb_prod_valkey valkey-cli CONFIG SET maxmemory 768mb` works at once (the owner's step; for a short time only, half of the container's limit at most, and gone at the next restart). Then find out what grew: `docker exec bsweb_prod_valkey valkey-cli --bigkeys` only reads. How much is in use: `docker exec bsweb_prod_valkey valkey-cli INFO memory | grep -E '^(used_memory_human|maxmemory_human|maxmemory_policy)'`. How often something was refused, counted without printing a line: `grep -ac 'OOM command not allowed' /opt/bswebsaas/prod/storage/logs/laravel.log`. Afterwards look at `failed_jobs`.
+- **Raising Valkey's ceiling.** Change `--maxmemory` in the compose file, and the container's limit with it: at least three times the ceiling, since a snapshot or a rewrite of the log needs room beside the data. The next `up` of the service recreates it, which means a few seconds of errors: stop Horizon and the scheduler around it. The `CONFIG SET` above only bridges the time until the file is changed.
+- **When a request is too large.** A form with files between PHP's limit and the gateway's reaches the app, which sends the visitor back to the form with a sentence about the size. Above the gateway's limit the gateway answers 413 with an empty body; over HTTP/3 it closes the request instead, and the browser shows its own error page.
+- **Raising a request limit.** Change the snippet (what a form with files may really send is `post_max_size` in `docker/frankenphp/conf.d/app.ini`, which needs a new image; the gateway's ceiling stays above it) and recreate Caddy as described above for the Caddyfile. In the snippet `MB` is 1,000,000 bytes and `MiB` 1,048,576; PHP's `M` is the latter.
+- Both files stop the deploy engine (class `server`). `scripts/deploy/server-limits-prod-261230.sh` takes the first version of these limits to prod, with its own `check`, `run` and `rollback`.
+
 ### MCP connections: on, off, withdraw, clear up
 
 Claude Code reads a website's content through `/mcp/sites/{ulid}` on the console host, for platform staff who may manage websites (`platform.sites.manage`; among the shipped groups only super admin), while the website's owner leaves «Cho nhân viên hỗ trợ đăng nhập» on. A role on the website itself plays no part. Off unless `MCP_CONNECTIONS_ENABLED=true` **and** the two signing keys exist (`storage/oauth-private.key`, `storage/oauth-public.key`); otherwise every address of it answers 404.

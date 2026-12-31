@@ -69,6 +69,9 @@ final readonly class PageChrome
         $brand = $this->brandImages->apply($this->identity->for($locale));
         // The blocks of the page (the branch map's call button) read the hotline from here, with no read of their own.
         request()->attributes->set('sf_brand', $brand);
+        if ($header !== null) {
+            $header = StorefrontChrome::withBusiness($header, $brand);
+        }
 
         // Header nav (active-state matches the prefixed request path; a missing per-locale
         // assignment falls back to the default-locale menu), the phone menu panel and, for the rich

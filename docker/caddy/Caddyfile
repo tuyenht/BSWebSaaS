@@ -39,10 +39,47 @@
 	header -X-Powered-By
 }
 
+# Cỡ thân yêu cầu lớn nhất mà cổng nhận cho các host của app; lớn hơn thì cổng từ chối.
+# Ba nhóm không chồng nhau, mỗi yêu cầu chỉ thuộc một nhóm. MB là 1.000.000 byte, MiB là 1.048.576 byte.
+(body_limits) {
+	# Form của website có kèm tệp: cao hơn post_max_size của PHP (64M, tức 64 MiB, trong
+	# docker/frankenphp/conf.d/app.ini) và cao hơn một ô tệp chọn đủ số tệp, mỗi tệp đúng cỡ lớn nhất
+	# (5 tệp 20 MB, tức 100 MiB). Lần gửi quá mức của PHP như vậy vẫn tới app, để app đưa khách về lại
+	# form với một câu dễ hiểu; chỉ lần gửi lớn hơn hẳn mới dừng ở cổng.
+	@form_files {
+		path /forms/*
+		header Content-Type multipart/form-data*
+	}
+	request_body @form_files {
+		max_size 128MiB
+	}
+	# Form không kèm tệp: chỉ có chữ.
+	@form_text {
+		path /forms/*
+		not header Content-Type multipart/form-data*
+	}
+	request_body @form_text {
+		max_size 1MB
+	}
+	# Mọi địa chỉ khác: trên mức 10 MB một tệp của thư viện ảnh (UploadMedia::MAX_KB), tính cả phần vỏ
+	# của biểu mẫu.
+	@not_form not path /forms/*
+	request_body @not_form {
+		max_size 12MB
+	}
+}
+
 # Platform console — cert MANAGED riêng, KHÔNG phụ thuộc ask-endpoint (fail-safe).
 website.baoson.net {
 	encode zstd gzip
 	import static_cache
+	import body_limits
+	# Yêu cầu quá cỡ: qua HTTP/1.1 và HTTP/2 cổng trả 413; qua HTTP/3 cổng đóng yêu cầu, để trình duyệt
+	# báo lỗi ngay.
+	handle_errors 413 {
+		@h3 protocol http/3
+		abort @h3
+	}
 	# Host này chỉ trỏ DNS thẳng về máy chủ (đám mây xám), không đi qua Cloudflare của ta. Một
 	# Cloudflare Worker của bất kỳ ai gọi tới nó vẫn ra từ dải Cloudflare và tự đặt được
 	# CF-Connecting-IP, nên ở đây không tin header đó: đẩy địa chỉ TCP thật ({remote_host}).
@@ -58,6 +95,13 @@ website.baoson.net {
 	}
 	encode zstd gzip
 	import static_cache
+	import body_limits
+	# Yêu cầu quá cỡ: qua HTTP/1.1 và HTTP/2 cổng trả 413; qua HTTP/3 cổng đóng yêu cầu, để trình duyệt
+	# báo lỗi ngay.
+	handle_errors 413 {
+		@h3 protocol http/3
+		abort @h3
+	}
 	# Tên miền con của nền tảng đi qua Cloudflare của ta (đám mây cam): {client_ip} lấy khách thật
 	# từ CF-Connecting-IP (chỉ khi peer thuộc dải Cloudflare, xem trusted_proxies ở trên).
 	# Host phải là tên miền con nền tảng VÀ trùng SNI: một peer thuộc dải Cloudflare mở TLS với SNI
