@@ -13,6 +13,7 @@ use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\MoveEntryToSection;
+use App\Modules\Cms\Actions\Permalinks\ReflowSitePermalinks;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\PublishScheduledEntry;
 use App\Modules\Cms\Actions\SaveEntryDraft;
@@ -29,10 +30,12 @@ use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryDraftAudit;
@@ -40,6 +43,7 @@ use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Actions\PresignMediaUpload;
@@ -1861,11 +1865,13 @@ it('says «try again» to an approval whose category went to another place in it
         $page = match ($road) {
             'action' => null,
             'inbox' => Livewire::actingAs($made['user'])->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $made['draft']->ulid),
+            'editor' => Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $made['draft']->ulid]),
             default => Livewire::actingAs($made['user'])->test(Index::class, ['section' => 'posts']),
         };
         $approve = static fn () => match ($road) {
             'action' => DB::transaction(static fn () => app(ApplyEntryWorkflowTransition::class)->handle($made['draft']->fresh(), 'vi', $made['user'], 'approve')),
             'inbox' => $page->call('apply', 'approve'),
+            'editor' => $page->call('applyTransition', 'approve'),
             'list' => $page->call('applyTransition', $made['draft']->ulid, 'approve'),
             'bulk' => $page->set('selected', [$made['draft']->ulid])->call('bulkTransition', 'approve'),
         };
@@ -1885,6 +1891,7 @@ it('says «try again» to an approval whose category went to another place in it
         match ($road) {
             'action' => null,
             'inbox' => $page->assertHasErrors('inbox')->assertSee(__('entries.conflict_again')),
+            'editor' => $page->assertHasErrors('workflow')->assertSee(__('entries.conflict_again')),
             default => $page->assertDispatched('bs-toast', text: __($road === 'bulk' ? 'entries.bulk_conflict' : 'entries.conflict_again')),
         };
         expect($stored())->toBe($before)
@@ -1895,7 +1902,7 @@ it('says «try again» to an approval whose category went to another place in it
         expect($made['draft']->fresh()->status)->toBe('published')
             ->and(dlbAddress($made['draft'], $made['was']))->toBe([$made['becomes'], null]);
     });
-})->with(['action', 'inbox', 'list', 'bulk']);
+})->with(['action', 'inbox', 'editor', 'list', 'bulk']);
 
 it('puts a post live at the address of now when a category higher up than its own moved meanwhile', function (string $moved, string $road): void {
     $made = app(Tenancy::class)->enter(1, static function () use ($moved, $road): array {
@@ -2052,6 +2059,179 @@ it('puts a change of a live post on the website by the section its category is i
             ->and(dlbAddress($post, "/tin-khac/tl-{$post->id}"))->toBe(['/tin-khac/moi', '/tin-khac/moi']);
     });
 })->with(['without an approval there' => false, 'with an approval there' => true]);
+
+/**
+ * A live post in a category of «posts», with a second category beside it and another section to go to; the addresses
+ * of both sections begin with the section's own word.
+ *
+ * @return array{user: User, category: Taxonomy, beside: Taxonomy, to: Taxonomy, post: Entry}
+ */
+function dlbEdited(bool $governed): array
+{
+    $made = ['user' => dlbUser(), 'category' => dlbGroup('posts'), 'to' => dlbGroup('tin-khac')];
+    $made['beside'] = dlbUnder(Taxonomy::query()->findOrFail($made['category']->parent_id), 'ben-canh');
+    dlbPatterns(['posts' => 'base', 'tin-khac' => 'base']);
+    $made['post'] = dlbPost($made['category']);
+    app(PublishEntry::class)->handle($made['post']->fresh(), 'vi', $made['user']);
+    $governed && app(InstantiateWorkflow::class)->handle('admin_approval', 'tin-khac', active: true);
+
+    return $made;
+}
+
+it('puts nothing on the website from a save that waited while the post\'s category went to another section, and keeps what was typed', function (bool $governed, string $button): void {
+    $made = app(Tenancy::class)->enter(1, static fn (): array => dlbEdited($governed));
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made, $governed, $button): void {
+        $id = $made['post']->id;
+        $page = Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $made['post']->ulid])->set('title', 'Tên mới')->set('slug', 'moi');
+        app(SectionResolver::class)->flush();   // the click is a request of its own
+        // the save has asked which approval holds, and so the post's section; the post is not locked yet
+        dlbOnce('from "workflows"', static fn () => dlbBeside(static fn () => dlbMove($made)));
+        $page->call($button);
+
+        $post = $made['post']->fresh();
+        expect($made['category']->fresh()->parent_id)->toBe($made['to']->id)
+            ->and([$post->translationFor('vi')?->title, $post->translationFor('vi')?->slug])->toBe(['Catalogue', "tl-{$id}"])
+            ->and(dlbAddress($post, "/tin-khac/tl-{$id}"))->toBe(["/tin-khac/tl-{$id}", null])
+            ->and(EntryDraft::query()->where('entry_id', $id)->exists())->toBeFalse();
+        $page->assertHasErrors('categoryId')->assertSee(__('entries.move.err_moved_elsewhere'))
+            ->assertSet('title', 'Tên mới')->assertSet('slug', 'moi');
+
+        // opened again, the same text goes where its section sends it
+        app(SectionResolver::class)->flush();
+        Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $made['post']->ulid])
+            ->set('title', 'Tên mới')->set('slug', 'moi')->call('publish')->assertHasNoErrors();
+        $live = $made['post']->fresh()->translationFor('vi')?->title;
+        if ($governed) {
+            expect($live)->toBe('Catalogue')
+                ->and(EntryDraft::query()->where('entry_id', $id)->sole()->content['locales']['vi']['title'] ?? null)->toBe('Tên mới');
+
+            return;
+        }
+        expect($live)->toBe('Tên mới')
+            ->and(dlbAddress($post, "/tin-khac/tl-{$id}"))->toBe(['/tin-khac/moi', '/tin-khac/moi']);
+    });
+})->with(['without an approval there' => false, 'with an approval there' => true])->with(['publish', 'save']);
+
+it('does not file a live post under a category that went to another section while the save waited', function (bool $governed): void {
+    $made = app(Tenancy::class)->enter(1, static fn (): array => dlbEdited($governed));
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        $page = Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $made['post']->ulid])
+            ->set('title', 'Tên mới')->set('categoryId', $made['beside']->id);
+        app(SectionResolver::class)->flush();
+        dlbOnce('from "workflows"', static fn () => dlbBeside(static fn () => dlbMove([...$made, 'category' => $made['beside']])));
+        $page->call('publish');
+
+        $post = $made['post']->fresh();
+        expect($made['beside']->fresh()->parent_id)->toBe($made['to']->id)
+            ->and($post->translationFor('vi')?->title)->toBe('Catalogue')
+            ->and($post->primaryCategory()?->id)->toBe($made['category']->id)
+            ->and(dlbAddress($post, '')[0])->toBe("/posts/tl-{$post->id}");
+        $page->assertHasErrors('categoryId')->assertSet('title', 'Tên mới')->assertSet('categoryId', $made['beside']->id);
+    });
+})->with(['without an approval there' => false, 'with an approval there' => true]);
+
+it('gives a changed link the place its category has now when that moved inside its section while the save waited', function (): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbMoving('to another place in its section');
+        app(PublishEntry::class)->handle($made['draft']->fresh(), 'vi', $made['user']);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        $page = Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $made['draft']->ulid])->set('title', 'Tên mới')->set('slug', 'moi');
+        app(SectionResolver::class)->flush();
+        dlbOnce('from "workflows"', static fn () => dlbBeside(static fn () => dlbMove($made)));
+        $page->call('publish')->assertHasNoErrors();
+
+        expect($made['category']->fresh()->parent_id)->toBe($made['to']->id)
+            ->and($made['draft']->fresh()->translationFor('vi')?->title)->toBe('Tên mới')
+            ->and(dlbAddress($made['draft'], $made['becomes']))->toBe(['/posts/nhom-khac/nhom-posts/moi', '/posts/nhom-khac/nhom-posts/moi']);
+    });
+});
+
+it('writes nothing for a member whose categories the post left while the save waited, and says which they are', function (): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbEdited(false);
+        $made['sub'] = dlbUnder($made['category'], 'con');
+        $made['post']->assignCategories([$made['sub']->id]);
+        app(TaxonomyPaths::class)->rebuild();   // the member's reach is read from the stored paths
+        MemberCategoryScope::query()->create(['user_id' => $made['user']->id, 'taxonomy_id' => $made['category']->id]);
+        app(CategoryScopes::class)->forget();
+        $made['lead'] = User::factory()->create();
+        grantRole($made['lead'], 'dlb-lead', ['taxonomies.manage', 'users.manage']);
+        $made['lead']->roles()->update(['level' => 90]);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        $page = Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $made['post']->ulid])->set('title', 'Tên mới');
+        app(SectionResolver::class)->flush();
+        app(CategoryScopes::class)->forget();
+        $move = static function () use ($made): void {
+            [$limits, $me] = [app(CategoryScopes::class), auth()->user()];
+            app()->forgetInstance(CategoryScopes::class);
+            auth()->setUser($made['lead']->fresh());
+            try {
+                dlbBeside(static fn () => dlbMove(['category' => $made['sub'], 'to' => $made['beside']]));
+            } finally {
+                auth()->setUser($me);
+                app()->instance(CategoryScopes::class, $limits);
+            }
+        };
+        // the save has read the member's limits, and now the post; that is not locked yet
+        dlbOnce('FROM member_category_scopes', static fn () => dlbOnce('from "entries"', $move));
+        $page->call('publish')->assertOk();
+
+        expect($made['sub']->fresh()->parent_id)->toBe($made['beside']->id)
+            ->and($made['post']->fresh()->translationFor('vi')?->title)->toBe('Catalogue');
+        $page->assertHasErrors('categoryId')->assertSee(__('entries.category_scope_only', ['categories' => 'Nhóm posts']))->assertSet('title', 'Tên mới');
+    });
+});
+
+it('sends a change on by the approval of the section its category is in now', function (): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbEdited(true);
+        app(SaveEntryDraft::class)->handle($made['post']->fresh(), $made['user'], 'vi', ['title' => 'Tên mới']);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        $post = $made['post']->fresh();
+        $change = EntryDraft::query()->where('entry_id', $post->id)->sole();
+        expect(app(SectionResolver::class)->forEntry($post)['key'] ?? null)->toBe('posts');   // what the screen asked
+        dlbBeside(static fn () => dlbMove($made));
+
+        expect(app(ApplyEntryDraftTransition::class)->handle($post, 'vi', $made['user'], 'submit', $change->version()))->toBe('pending')
+            ->and($change->fresh()?->workflow_state)->toBe('pending')
+            ->and($post->fresh()->translationFor('vi')?->title)->toBe('Catalogue');
+    });
+});
+
+it('leaves a post at its new address when its category moves between two parts of a run over the addresses', function (): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbEdited(false);
+        $made['second'] = dlbPost($made['category']);
+        app(PublishEntry::class)->handle($made['second']->fresh(), 'vi', $made['user']);
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    $run = app(ReflowSitePermalinks::class);
+    $last = app(Tenancy::class)->enter(1, static fn (): ?int => $run->chunk(ReflowSitePermalinks::ENTRIES, null, [], 0, 1)['last']);
+    expect($last)->toBe($made['post']->id);
+    app(Tenancy::class)->enter(1, static fn () => dlbBeside(static fn () => dlbMove($made)));
+
+    app(Tenancy::class)->enter(1, function () use ($made, $run, $last): void {
+        $rows = $run->chunk(ReflowSitePermalinks::ENTRIES, null, [], (int) $last, 1)['rows'];
+        expect(array_column($rows, 'status'))->toBe(['unchanged'])
+            ->and(dlbAddress($made['second'], '')[0])->toBe("/tin-khac/tl-{$made['second']->id}");
+    });
+});
 
 it('locks the live posts of a category that moves, then the sections, then writes the category', function (string $move): void {
     app(Tenancy::class)->enter(1, function () use ($move): void {

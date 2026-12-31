@@ -719,14 +719,14 @@ it('approves a two-language change within its query budget', function (): void {
         $fresh = $entry->fresh();
         $queries = countQueries(fn () => $move->handle($fresh, 'vi', $reviewer, 'approve', $version));
 
-        // The workflow lookup, lock + read, the engine's guard and log (~9); per
+        // The workflow lookup, lock + read, the post's section read again under the lock, the engine's guard and log (~10); per
         // language the translation read/write and block-usage rebuild (~6), plus the route move and
         // 301 for the one new address (~9); a revision per language (2 each); the storefront search
         // words of each language whose title changed (delete + insert, 2 each); delete, audit and the
         // author's notice with one read of what the reviewer is on the website; and, on a website with
         // several languages, one read of when the default language last changed, for a change that does
-        // not name whose share picture it holds. Measured 46 with all of them. It grows with the languages in the change, never with the site's size.
-        expect($queries)->toBeLessThanOrEqual(46);
+        // not name whose share picture it holds. Measured 47 with all of them. It grows with the languages in the change, never with the site's size.
+        expect($queries)->toBeLessThanOrEqual(47);
     });
 });
 
