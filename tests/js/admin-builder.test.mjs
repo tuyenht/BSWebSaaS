@@ -4650,6 +4650,119 @@ test('what a step does with the focus once its call came back is left out when t
     }
 });
 
+test('«Lên» and «Xuống» pressed again while the block is on its way move it as many places', async (t) => {
+    const rig = (n, sel) => {
+        const { b } = liveBuilder(t, { count: n });
+        const calls = [];
+        const land = [];
+        const go = (name) => (i) => new Promise((ok, no) => {
+            calls.push([name, i]);
+            land.push({ ok, no });
+        });
+        b.$wire = { layoutVersion: 2, layoutEpoch: 0, blocks: Array.from({ length: n }, () => ({})), moveUp: go('up'), moveDown: go('down') };
+        b.$root = { querySelector: () => null };
+        b.hist = history({ json: '[]', v: 1, sel: null }, 0);
+        b.sel = sel;
+        const tick = () => new Promise((r) => setTimeout(r));
+
+        return { b, calls, tick, next: async () => { while (!land.length) { await tick(); } land.shift().ok(); await tick(); await tick(); } };
+    };
+
+    const one = rig(6, 1);
+    const all = one.b.move(1, 1);
+    await one.tick();
+    assert.deepEqual([one.b.moveOff(1), one.b.moveOff(2)], [false, true], 'the buttons of that block alone stay on');
+    one.b.move(1, 1);
+    one.b.move(1, 1);
+    one.b.move(3, 1);
+    await one.next();
+    assert.deepEqual([one.b.sel, one.b.busy, one.b.moveOff(2), one.b.moveOff(1)], [2, true, false, true], 'they are where the block is now');
+    await one.next();
+    await one.next();
+    await all;
+    assert.deepEqual([one.calls, one.b.sel, one.b.busy, one.b.moving], [[['down', 1], ['down', 2], ['down', 3]], 4, false, null]);
+
+    const back = rig(4, 1);
+    const undone = back.b.move(1, 1);
+    await back.tick();
+    back.b.move(1, 1);
+    back.b.move(1, -1);
+    await back.next();
+    await undone;
+    assert.deepEqual([back.calls, back.b.sel], [[['down', 1]], 2], 'up and down take each other away');
+
+    const end = rig(3, 1);
+    const last = end.b.move(1, 1);
+    await end.tick();
+    for (let k = 0; k < 4; k++) {
+        end.b.move(1, 1);
+    }
+    await end.next();
+    await last;
+    assert.deepEqual([end.calls.length, end.b.sel, end.b.busy], [1, 2, false], 'nothing past the end of the page');
+
+    const past = rig(3, 1);
+    const over = past.b.move(1, -1);
+    await past.tick();
+    past.b.move(1, -1);
+    past.b.move(1, 1);
+    await past.next();
+    await past.next();
+    await over;
+    assert.deepEqual([past.calls, past.b.sel], [[['up', 1], ['down', 0]], 1], 'a press past the end takes nothing from the next one');
+
+    const short = rig(4, 1);
+    const gone = short.b.move(1, 1);
+    await short.tick();
+    short.b.move(1, 1);
+    short.b.liveCount = () => 3;
+    await short.next();
+    await Promise.race([gone, short.tick().then(short.tick)]);
+    assert.deepEqual([short.calls, short.b.sel, short.b.busy], [[['down', 1]], 2, false], 'a page that got shorter meanwhile ends the move');
+
+    const other = rig(3, 0);
+    const mine = other.b.move(0, 1);
+    await other.tick();
+    other.b.sel = 1;
+    await other.next();
+    await mine;
+    assert.equal(other.b.sel, 0, 'the neighbour chosen meanwhile stays the chosen one, where it is now');
+
+    const keys = rig(5, 1);
+    const focused = [];
+    keys.b.rowFocus = (at, step) => focused.push([at, step]);
+    const held = keys.b.move(1, 1);
+    await keys.tick();
+    keys.b.move(1, 1);
+    await keys.next();
+    assert.deepEqual(focused, [[2, 1]], 'on its way still, the focus is already on the row where the block is');
+    await keys.next();
+    await held;
+    await keys.tick();
+    assert.deepEqual(focused, [[2, 1], [3, 1]]);
+
+    const lost = rig(6, 1);
+    const cut = lost.b.move(1, 1);
+    await lost.tick();
+    lost.b.move(1, 1);
+    lost.b.$wire.moveDown = () => Promise.reject(new Error('gone'));
+    await lost.next();
+    await cut;
+    assert.deepEqual([lost.b.sel, lost.b.busy, lost.b.moving], [2, false, null], 'a call that is lost leaves the block where the last one put it');
+});
+
+test('a panel field that says late that it changed does not close the words open on the page', (t) => {
+    const { b } = liveBuilder(t);
+    const sent = [];
+    b.flush = async () => sent.push('flush');
+    for (const [typing, dirty, want] of [[{ i: 0 }, false, 0], [{ i: 0 }, true, 1], [null, false, 1], [null, true, 1]]) {
+        sent.length = 0;
+        Object.assign(b, { typing, dirty });
+        b.fieldLeft();
+        assert.equal(sent.length, want, `typing ${!!typing}, unsent ${dirty}`);
+    }
+});
+
 test('a block pressed on the page while «Chuyển xuống» is on its way is chosen once it landed', async (t) => {
     const { b, did, from, send } = pressed(t);
     const bar = document.body.appendChild(document.createElement('div'));

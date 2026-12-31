@@ -680,6 +680,8 @@ export function builder(cfg) {
         // «Mã trang» (bsPageCode below): its drawer is open
         code: false,
         busy: false,
+        // the block «Lên» / «Xuống» is moving: { at: where it is now, to: where the presses so far take it }
+        moving: null,
         // «Lưu & thu nhỏ» alone is on its way: its button says «Đang lưu…»
         saving: false,
         count: 0,
@@ -2274,6 +2276,12 @@ export function builder(cfg) {
             this.track();
         },
 
+        // A field of a panel changed. Firefox says so late when the member goes from the field to words on the page: what
+        // the field holds was sent as those words opened, and with nothing left to send they stay open
+        fieldLeft() {
+            return this.typing && !this.dirty ? null : this.flush();
+        },
+
         settle() {
             return this.pending === 0 ? Promise.resolve() : new Promise((go) => this.waits.push(go));
         },
@@ -2715,26 +2723,60 @@ export function builder(cfg) {
             this.$nextTick(() => this.focusBack(was));
         },
 
+        // «Lên» and «Xuống» are off while something else is on its way; those of the block being moved stay on, so
+        // pressing one again and again moves it as many places
+        moveOff(i) {
+            return this.busy && this.moving?.at !== i;
+        },
+
         async move(i, step, fromBar = false) {
-            if (this.busy || !Number.isInteger(i)) {
+            if (!Number.isInteger(i)) {
                 return;
             }
-            const was = document.activeElement;
+            // (a press past either end of the page has nowhere to go)
+            const there = (k) => Math.max(0, Math.min(this.liveCount() - 1, k));
+            if (this.busy) {
+                if (this.moving?.at === i) {
+                    this.moving.to = there(this.moving.to + step);
+                }
+
+                return;
+            }
+            let was = document.activeElement;
             this.busy = true;
+            this.moving = { at: i, to: there(i + step) };
             let done = false;
+            let at = i;
             try {
-                await this.flush();
-                await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](i);
-                done = true;
-                this.track();
-                const to = Math.max(0, Math.min(this.liveCount() - 1, i + step));
-                this.itemFollow((k) => followSort(k, i, to));
-                if (this.sel === i) {
-                    this.sel = to;
+                while (!done || at !== this.moving.to) {
+                    await this.flush();
+                    step = Math.sign(this.moving.to - at) || step;
+                    const from = at;
+                    const to = there(from + step);
+                    if (done && to === from) {
+                        break; // the page got shorter meanwhile: the place asked for is gone
+                    }
+                    await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](from);
+                    done = true;
+                    this.track();
+                    this.itemFollow((k) => followSort(k, from, to));
+                    this.sel = followSort(this.sel, from, to);
+                    at = to;
+                    this.moving.at = at;
+                    if (!fromBar && at !== this.moving.to) {
+                        // the row's buttons went along: the focus too, so the next Enter counts as well
+                        this.$nextTick(() => {
+                            if (!this.leftFor(was)) {
+                                this.rowFocus(at, step);
+                                was = document.activeElement;
+                            }
+                        });
+                    }
                 }
             } catch (err) {
                 this.lost(err);
             } finally {
+                this.moving = null;
                 this.busy = false;
             }
             this.$nextTick(() => {
@@ -2754,9 +2796,14 @@ export function builder(cfg) {
 
                     return;
                 }
-                const to = this.$root.querySelector(`[data-pb-move="${i + step}:${step}"]`);
-                (shownEl(to) && !to.disabled ? to : this.$root.querySelector(`[data-pb-pick="${i + step}"]`))?.focus();
+                this.rowFocus(at, step);
             });
+        },
+
+        // the focus on «Lên» / «Xuống» of the block at `at` in the list, or on its name when that button is off or not shown
+        rowFocus(at, step) {
+            const to = this.$root.querySelector(`[data-pb-move="${at}:${step}"]`);
+            (shownEl(to) && !to.disabled ? to : this.$root.querySelector(`[data-pb-pick="${at}"]`))?.focus();
         },
 
         // «Xóa» (board 27, L13): no question in the builder; «Đã xóa khối “…”» with «Hoàn tác» instead.

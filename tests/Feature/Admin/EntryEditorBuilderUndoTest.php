@@ -385,7 +385,7 @@ it('deletes in the builder without asking, «Hoàn tác» and «Làm lại» on 
             ->toContain('aria-label="'.e(__('entries.pb.redo')).'"')
             ->toContain('data-toast-undo')
             // a field's typing goes as a step of its own: on leaving it, and as any press in the builder starts
-            ->toContain('x-on:input="typed($event)" x-on:change="flush()" x-on:pointerdown.capture="flush()"')
+            ->toContain('x-on:input="typed($event)" x-on:change="fieldLeft()" x-on:pointerdown.capture="flush()"')
             ->and(__('entries.pb.undo'))->toBe('Hoàn tác (Ctrl+Z)')
             ->and(__('entries.pb.redo'))->toBe('Làm lại (Ctrl+Shift+Z)');
         expect(substr_count($builder, e(__('entries.ed.del_block_text', ['lang' => 'Tiếng Việt', 'unit' => 'trang']))))->toBe(0);
