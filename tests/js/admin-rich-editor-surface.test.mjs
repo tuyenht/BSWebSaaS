@@ -45,8 +45,11 @@ test('a rule that takes the engine\'s white page away outranks it, in each of th
     }
 });
 
-test('a rule that sets the room around the words outranks the engine\'s 8px', () => {
-    const words = all.filter((r) => /\.jodit-wysiwyg$/.test(r.sel) && /padding|(min|max)-height/.test(r.body));
-    assert.ok(words.length >= 4, String(words.length));
+test('a rule on the room around the words, their height or their size outranks the sheet of the engine', () => {
+    const words = all.filter((r) => /\.jodit-wysiwyg$/.test(r.sel) && /padding|(min|max)-height|font-size/.test(r.body));
     assert.deepEqual(words.filter((r) => weight(r.sel) <= 3).map((r) => r.sel), []);
+    for (const area of ['.rte ', '.tx__area ', '.pb-pv__area ']) {
+        assert.ok(words.some((r) => r.sel.startsWith(area) && /padding/.test(r.body)), area);
+    }
+    assert.ok(words.some((r) => r.sel.startsWith('.rte ') && /font-size: max\(16px/.test(r.body)), 'the 16px floor for a finger');
 });
