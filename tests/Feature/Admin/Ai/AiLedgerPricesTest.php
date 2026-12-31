@@ -173,8 +173,8 @@ function alpKeyOff(AiProviderKey $key): void
 /** Rows no call uses, so that a channel, its provider and a key never have the same number by chance. */
 function alpOthers(): void
 {
-    alpChannel(model: 'claude-other-1');
-    alpChannel(model: 'claude-other-2');
+    alpChannel(alpProvider('openai'), 'other-1');
+    alpChannel(alpProvider('openai'), 'other-2');
 }
 
 /**
@@ -524,10 +524,16 @@ it('records the channel and the key a call used, each only when known for certai
 })->with([
     'the server\'s key' => [fn (): array => [alpChannel()->id, null]],
     'the server\'s key, a retired channel and another provider\'s beside' => [function (): array {
-        alpChannel(status: 'retired');
+        alpChannel($provider = alpProvider(), status: 'retired');
         alpChannel(alpProvider('bedrock'));
 
-        return [alpChannel()->id, null];
+        return [alpChannel($provider)->id, null];
+    }],
+    'the server\'s key, a second organisation without a channel' => [function (): array {
+        alpChannel();
+        alpProvider();
+
+        return [0, null];
     }],
     'the server\'s key, only a retired channel' => [function (): array {
         alpChannel(status: 'retired');
@@ -536,8 +542,8 @@ it('records the channel and the key a call used, each only when known for certai
     }],
     'the server\'s key, a model not in the catalog' => [fn (): array => [0, null]],
     'the server\'s key, two channels' => [function (): array {
-        alpChannel();
-        alpChannel();
+        alpChannel($provider = alpProvider());
+        alpChannel($provider);
 
         return [0, null];
     }],
@@ -560,9 +566,15 @@ it('records the channel and the key a call used, each only when known for certai
     'a stored key, a model not in the catalog' => [fn (): array => [0, alpKey(alpProvider())->id]],
     'a stored key, two channels' => [function (): array {
         alpChannel($provider = alpProvider());
-        alpChannel();
+        alpChannel($provider);
 
         return [0, alpKey($provider)->id];
+    }],
+    'a stored key, a channel of another organisation beside' => [function (): array {
+        $channel = alpChannel($provider = alpProvider());
+        alpChannel();
+
+        return [$channel->id, alpKey($provider)->id];
     }],
     'a stored key of another organisation than the channel\'s' => [function (): array {
         alpChannel();
@@ -603,6 +615,14 @@ it('names the key of an attempt of several calls only when all used the same one
         $channel = alpChannel($provider = alpProvider());
 
         return [[$channel->id, null], fn () => alpKey($provider)];
+    }],
+    'the server\'s key, then a stored one, of two organisations entered since' => [function (): array {
+        alpChannel($provider = alpProvider());
+
+        return [[0, null], function () use ($provider): void {
+            alpProvider();
+            alpKey($provider);
+        }];
     }],
     'the server\'s key, then a stored one of another organisation' => [function (): array {
         alpChannel();

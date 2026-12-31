@@ -542,7 +542,8 @@ final readonly class AiGateway
     /**
      * The catalog channel (ModelPrices) the calls of $usage went through, for the job's provider and model; null
      * when it is not known for certain, and when no call was sent, without asking. The channel of a call made with a
-     * stored key belongs to that key's provider, so calls made with the keys of two providers have none in common.
+     * stored key belongs to that key's provider, so calls made with the keys of two providers have none in common;
+     * one made with the server configuration's key is held to what is known of such a key, whatever came beside it.
      * Asked with the provider and model of costMicroUsd(), so the two share one read.
      */
     public static function channelOf(AiTask $task, AiUsageMeter $usage): ?int
@@ -552,7 +553,7 @@ final readonly class AiGateway
             return null;
         }
 
-        return app(ModelPrices::class)->channel(AiProviderCall::providerOf($task->value), Cast::string(config("bs-ai.{$task->value}.model")), $owners[0] ?? null);
+        return app(ModelPrices::class)->channel(AiProviderCall::providerOf($task->value), Cast::string(config("bs-ai.{$task->value}.model")), $usage->usedServerKey() ? null : $owners[0] ?? null);
     }
 
     /**

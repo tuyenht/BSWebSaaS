@@ -24,7 +24,8 @@ use Throwable;
  * names of one model), and a call does not say which was its own: their price counts only when all of them have
  * the same one in force. A column of 0 is a price nobody entered (the table's default): a row without its input
  * or its output price prices no text. A price that was entered and does not count is reported, once a request.
- * For the same reason only a channel alone in its rows is a call's own (channel()).
+ * A stored key names its provider, so the call's channel is that provider's; the server configuration's key names
+ * none, so it says whose the channel is only while the driver has one provider entered (channel()).
  *
  * One query for each provider and model asked, kept for one request or queued job (scoped): the whole dated list,
  * a row for each price change, so that calls made at different moments each find their own; a price and a channel
@@ -39,7 +40,7 @@ final class StoredModelPrices implements ModelPrices
     /** 1,000 USD per million tokens: a price above it is a slip, and the cost of a large call would pass an integer. */
     private const int MOST = 1_000_000_000;
 
-    /** @var array<string, array<string, list<array{id: int, owner: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}>>> provider → model → each channel, its provider's row and its prices, newest first */
+    /** @var array<string, array<string, list<array{id: int, owner: int, owners: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}>>> provider → model → each channel, its provider's row, how many providers the driver has, and its prices, newest first */
     private array $channels = [];
 
     /** @var array<string, true> */
@@ -70,12 +71,15 @@ final class StoredModelPrices implements ModelPrices
 
     public function channel(string $provider, string $model, ?int $owner): ?int
     {
-        $channels = $this->channels($provider, $model);
+        $own = array_values(array_filter(
+            $this->channels($provider, $model),
+            static fn (array $channel): bool => $owner === null ? $channel['owners'] === 1 : $channel['owner'] === $owner,
+        ));
 
-        return count($channels) === 1 && ($owner === null || $owner === $channels[0]['owner']) ? $channels[0]['id'] : null;
+        return count($own) === 1 ? $own[0]['id'] : null;
     }
 
-    /** @return list<array{id: int, owner: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}> */
+    /** @return list<array{id: int, owner: int, owners: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}> */
     private function channels(string $provider, string $model): array
     {
         return $this->channels[$provider][$model] ??= $this->read($provider, $model);
@@ -90,7 +94,7 @@ final class StoredModelPrices implements ModelPrices
         }
     }
 
-    /** @return list<array{id: int, owner: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}> */
+    /** @return list<array{id: int, owner: int, owners: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}> */
     private function read(string $provider, string $model): array
     {
         // a left join: a channel without a price is known to have none
@@ -101,13 +105,15 @@ final class StoredModelPrices implements ModelPrices
             ->where('m.model_key', $model)->where('p.driver', $provider)
             ->where('c.status', '<>', 'retired')->where('p.status', '<>', 'retired')
             ->orderBy('c.id')->orderByDesc('r.effective_from')
-            ->get(['c.id as channel', 'c.provider_id as owner', 'r.effective_from', 'r.input_micro_usd_per_mtok', 'r.output_micro_usd_per_mtok', 'r.cache_write_micro_usd_per_mtok', 'r.cache_read_micro_usd_per_mtok']);
+            ->selectSub(DB::table('ai_providers as o')->whereColumn('o.driver', 'p.driver')->where('o.status', '<>', 'retired')->selectRaw('count(*)'), 'owners')
+            ->addSelect(['c.id as channel', 'c.provider_id as owner', 'r.effective_from', 'r.input_micro_usd_per_mtok', 'r.output_micro_usd_per_mtok', 'r.cache_write_micro_usd_per_mtok', 'r.cache_read_micro_usd_per_mtok'])
+            ->get();
         try {
             $read = DB::transactionLevel() > 0 ? $this->bounded->within($rows, self::READ_MILLISECONDS) : $this->bounded->run($rows, self::READ_MILLISECONDS);
             $channels = [];
             foreach ($read as $row) {
                 $channel = Cast::int($row->channel);
-                $channels[$channel] ??= ['id' => $channel, 'owner' => Cast::int($row->owner), 'prices' => []];
+                $channels[$channel] ??= ['id' => $channel, 'owner' => Cast::int($row->owner), 'owners' => Cast::int($row->owners), 'prices' => []];
                 if ($row->effective_from !== null) {
                     // the text carries its UTC offset
                     $channels[$channel]['prices'][] = ['from' => CarbonImmutable::parse(Cast::string($row->effective_from)), 'price' => self::price($row)];

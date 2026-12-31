@@ -22,9 +22,11 @@ interface ModelPrices
     public function inForce(string $provider, string $model, CarbonInterface $at): ?ModelPrice;
 
     /**
-     * The one catalog channel of $model through $provider (a name of `ai.providers`), or null when there is none,
-     * or more than one: a call does not say which was its own. $owner: the entered provider the call's stored key
-     * belongs to (null: no stored key); a channel of another one is not the call's. Never throws, as inForce().
+     * The one catalog channel a call of $model through $provider (a name of `ai.providers`) can have gone through,
+     * or null when there is none, or more than one. $owner: the entered provider the call's stored key belongs to;
+     * only a channel of that one is the call's. Null: the server configuration's key, which says of no entered
+     * provider that it is its own, so there is a channel only while no more than one is entered. Never throws, as
+     * inForce().
      */
     public function channel(string $provider, string $model, ?int $owner): ?int;
 }

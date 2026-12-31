@@ -52,6 +52,12 @@ final class AiUsageMeter
         return $this->keys !== [];
     }
 
+    /** Whether a call was sent with the server configuration's key. */
+    public function usedServerKey(): bool
+    {
+        return isset($this->keys[0]);
+    }
+
     /** The stored key every call was sent with; null when they differ, or the server configuration's was used. */
     public function keyId(): ?int
     {
