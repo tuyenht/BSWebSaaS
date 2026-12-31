@@ -884,6 +884,40 @@ it('closes the reason dialog with its post gone, and shows why on the page', fun
     });
 });
 
+it('never turns a reason typed for one post into a return of the next one', function (): void {
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+    $colleague = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer, $colleague): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        grantRole($colleague, 'reviewer', ['entries.review', 'entries.approve']);
+        $category = inboxCollection();
+        $post = submittedPost($category, $author);
+        $next = submittedPost($category, $author, 'Bài kế tiếp', 'bai-ke-tiep');
+
+        $inbox = Livewire::actingAs($reviewer->fresh())
+            ->test(ReviewInbox::class)->set('tab', 'queue')
+            ->call('open', $post->ulid)
+            ->call('askNote', 'reject');
+        expect(html_entity_decode($inbox->html(), ENT_QUOTES))->toMatch('/data-inbox-note-ok.*?\$wire\.apply\(\'reject\', \''.$post->ulid.'\'\)/s');
+
+        app(ApplyEntryWorkflowTransition::class)->handle($post->fresh(), 'vi', $colleague->fresh(), 'approve');
+
+        // the page is drawn again with the next post in the reader: the dialog goes with the post it was for
+        $inbox->set('note', 'Thiếu ảnh')
+            ->assertSet('current', $next->ulid)
+            ->assertSet('noteOpen', false)
+            ->assertSet('note', '')
+            ->assertSee(__('admin.inbox.err_gone'));
+        // and a button drawn before that names the post it was for
+        $inbox->set('note', 'Thiếu ảnh')->call('apply', 'reject', $post->ulid)
+            ->assertHasErrors('inbox');
+        expect($next->fresh()->workflow_state)->toBe('pending');
+    });
+});
+
 it('forgets the dialog when the browser closes it (Esc, ✕ or the backdrop)', function (): void {
     $author = User::factory()->create();
     $reviewer = User::factory()->create();

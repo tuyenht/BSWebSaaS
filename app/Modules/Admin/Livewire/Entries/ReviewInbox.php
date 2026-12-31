@@ -809,12 +809,14 @@ final class ReviewInbox extends Component
         } catch (IncompleteLegalDocumentException $refused) {
             return $refused->getMessage();   // names what the document still lacks
         } catch (RouteConflictException) {
+            $this->waitingMemo = null;   // found after the post in hand took its new stage: read it anew
+
             return Cast::string(__('admin.inbox.err_slug'));
         } catch (EntryNotGovernedException) {
             return Cast::string(__('admin.wfb.err_not_governed'));
         } catch (Throwable $e) {
             $said = $this->conflict($e);
-            $this->waitingMemo = null;   // the post in hand carries the move that was taken back: read it anew
+            $this->waitingMemo = null;   // as above: that move was taken back
 
             return $said;
         }
@@ -989,6 +991,13 @@ final class ReviewInbox extends Component
         if ($this->current === null || ! $visible->contains('ulid', $this->current)) {
             if ($this->current !== null) {
                 $this->showList();
+                // A reason being typed was for the post that left, never for the one that takes its place.
+                if ($this->noteOpen) {
+                    $this->closeNote();
+                    if ($this->getErrorBag()->isEmpty()) {
+                        $this->addError('inbox', __('admin.inbox.err_gone'));
+                    }
+                }
             }
             $this->current = $visible->first()?->ulid;
             $this->trailShown = self::TRAIL_PAGE;
