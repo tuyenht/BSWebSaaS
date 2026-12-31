@@ -18,6 +18,8 @@ use Livewire\Attributes\Locked;
  * was not loaded with. Such a field is read from storage before anything the browser sent is applied: it
  * shows what is stored, a save leaves it alone, and a change made to it from then on is saved. For that the
  * section names its fields (storedFields) and how they are read (loadStored).
+ * A new part added inside an existing key (a list or an array value) is not seen as missing: a release that
+ * adds one gives it a key of its own.
  */
 trait TracksSavedState
 {

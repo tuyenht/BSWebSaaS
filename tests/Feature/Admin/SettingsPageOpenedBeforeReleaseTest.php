@@ -174,6 +174,20 @@ it('saves such a field when it is the first thing changed after the release', fu
     });
 });
 
+it('takes an address off the list when that is the first thing changed after the release', function (): void {
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $tab = Livewire::actingAs($owner)->test(AdvancedSettings::class);
+        sorAgeAdvanced($tab);
+        app(SettingsRepository::class)->put('storefront', 'maintenance', ['on' => false, 'messages' => [], 'reopens_at' => null, 'addresses' => ['203.0.113.7', '203.0.113.8']]);
+
+        $tab->set('addresses', '203.0.113.8')->call('save')->assertReturned(true)->assertHasNoErrors();
+        expect(sorRow('storefront', 'maintenance')['addresses'])->toBe(['203.0.113.8'])
+            ->and(sorAudits())->toContain('settings.maintenance.addresses_changed');
+    });
+});
+
 it('shows the stored value with nothing to save, and goes back to it when such a tab drops its changes', function (): void {
     $owner = blockLibraryUser(1, 'owner');
 
