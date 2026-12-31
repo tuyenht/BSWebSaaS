@@ -68,4 +68,7 @@ it('replaces the whole number and keeps a label that holds a time', function (st
     'digits in pairs' => ['Hotline: 09 00 00 00 00', 'Hotline: 0988 888 888'],
     'full-width colon' => ['电话：0900000000', '电话：0988 888 888'],
     'no number of its own' => ['Hỗ trợ 24/7', 'Hỗ trợ 24/7'],
+    'label ending in a digit' => ['CS1:0900000000', 'CS1:0988 888 888'],
+    'dotted hours only' => ['Hỗ trợ 08.00 - 17.30', 'Hỗ trợ 08.00 - 17.30'],
+    'short code' => ['Tổng đài 1022', '0988 888 888'],
 ]);

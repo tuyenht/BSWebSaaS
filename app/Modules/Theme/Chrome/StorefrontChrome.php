@@ -214,13 +214,13 @@ final class StorefrontChrome
 
         $text = Cast::string($item['text'] ?? null);
         $holdsValue = $text === '' || match ($kind) {
-            // A number however it is grouped ("09 00 00 00 00"); "24/7" and opening hours are not one.
-            'phone' => preg_match('/\d(?:[\s.\-()]*\d){5,}/', $text) === 1,
+            // A number however it is grouped ("09 00 00 00 00", "1022"), opening hours set aside; "24/7" is not one.
+            'phone' => preg_match('/\d(?:[\s.\-()]*\d){3,}/', (string) preg_replace('/\b\d{1,2}[:.h]\d{2}\b/u', '', $text)) === 1,
             'email' => str_contains($text, '@'),
             default => true,
         };
         if ($holdsValue) {
-            $label = preg_match('/\A(?:[^:：]|(?<=\d):(?=\d)){1,60}(?:(?<!\d)[:：]|[:：](?!\d))\s*/u', $text, $found) === 1 ? $found[0] : '';
+            $label = preg_match('/\A(?:[^:：]|(?<=\d):(?=\d\d(?!\d))){1,60}(?:(?<!\d)[:：]|[:：](?!\d\d(?!\d)))\s*/u', $text, $found) === 1 ? $found[0] : '';
             $item['text'] = $label.$value;
         }
 
