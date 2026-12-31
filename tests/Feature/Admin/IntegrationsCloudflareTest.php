@@ -27,6 +27,7 @@ const ICF_OTHER = 'fedcba9876543210fedcba9876543210';
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -37,7 +38,7 @@ beforeEach(function (): void {
 function icfMember(array $permissions = ['settings.manage'], int $siteId = 1): User
 {
     $member = User::factory()->create();
-    app(Tenancy::class)->enter($siteId, fn () => grantRole($member, 'icf-member', $permissions));
+    app(Tenancy::class)->enter($siteId, fn () => grantRole($member, 'icf-'.str_replace('.', '-', $permissions[0]), $permissions));
 
     return $member->fresh();
 }
@@ -154,11 +155,11 @@ it('removes the token when switched off, and keeps what else the setting holds',
     $admin = icfMember();
     icfStore(['cloudflare_token' => ICF_TOKEN, 'kept' => ['a' => 1]]);
 
-    app(Tenancy::class)->enter(1, function () use ($admin): void {
-        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)
-            ->set('cloudflareToken', ICF_OTHER)->call('save')->assertHasNoErrors();
-        expect(icfStored())->toEqual(['cloudflare_token' => ICF_OTHER, 'kept' => ['a' => 1]]);
+    $page = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+        ->set('cloudflareToken', ICF_OTHER)->call('save')->assertHasNoErrors());
+    expect(icfStored())->toEqual(['cloudflare_token' => ICF_OTHER, 'kept' => ['a' => 1]]);
 
+    app(Tenancy::class)->enter(1, function () use ($page): void {
         $page->call('toggleCloudflare')->assertViewHas('changes', 1)->call('save')->assertHasNoErrors()
             ->assertSet('cloudflareOn', false)->assertSet('cloudflareToken', '');
     });
@@ -169,11 +170,9 @@ it('removes the token when switched off, and keeps what else the setting holds',
 it('leaves the setting alone when only something else is saved', function (): void {
     $admin = icfMember();
 
-    app(Tenancy::class)->enter(1, function () use ($admin): void {
-        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->set('consentMode', 'strict');
-        icfStore(['cloudflare_token' => ICF_OTHER]);   // saved elsewhere while this page is open
-        $page->call('save')->assertHasNoErrors()->assertSet('cloudflareToken', ICF_OTHER);
-    });
+    $page = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(IntegrationsSettings::class)->set('consentMode', 'strict'));
+    icfStore(['cloudflare_token' => ICF_OTHER]);   // saved elsewhere while this page is open
+    app(Tenancy::class)->enter(1, fn () => $page->call('save')->assertHasNoErrors()->assertSet('cloudflareToken', ICF_OTHER));
 
     expect(icfStored())->toBe(['cloudflare_token' => ICF_OTHER]);
 });
@@ -208,23 +207,25 @@ it('records whether it is on, never the token', function (): void {
         ->and((string) json_encode(array_map(fn (AuditLog $row): array => $row->getAttributes(), $audits)))->not->toContain(ICF_TOKEN);
 });
 
-it('is closed to a member without the right, on every step', function (): void {
+it('is closed to a member without the right', function (): void {
+    $member = icfMember(['entries.view']);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($member)->test(IntegrationsSettings::class)->assertForbidden());
+});
+
+it('refuses each step to a member who has lost the right', function (string $action): void {
     icfStore(['cloudflare_token' => ICF_TOKEN]);
     $admin = icfMember();
     $member = icfMember(['entries.view']);
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $member): void {
-        Livewire::actingAs($member)->test(IntegrationsSettings::class)->assertForbidden();
-
-        foreach (['toggleCloudflare', 'save'] as $action) {
-            $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class);
-            Livewire::actingAs($member);
-            $page->call($action)->assertForbidden();
-        }
+    app(Tenancy::class)->enter(1, function () use ($admin, $member, $action): void {
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertOk();
+        Livewire::actingAs($member);
+        $page->call($action)->assertForbidden();
     });
 
     expect(icfStored())->toBe(['cloudflare_token' => ICF_TOKEN]);
-});
+})->with(['toggleCloudflare', 'save', 'resetChanges']);
 
 it('switches on only through its action', function (): void {
     $admin = icfMember();
@@ -254,12 +255,16 @@ it('without the plan’s tracking tools is not switched on or changed, and may b
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->call('toggleCloudflare')->assertSet('cloudflareOn', false)->assertSet('toast', __('admin.int.tools_locked'));
+    });
+    icfStore(['cloudflare_token' => ICF_TOKEN]);
 
-        icfStore(['cloudflare_token' => ICF_TOKEN]);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->set('cloudflareToken', ICF_OTHER)->call('save')->assertSet('toast', __('admin.int.tools_locked'));
-        expect(icfStored())->toBe(['cloudflare_token' => ICF_TOKEN]);
+    });
+    expect(icfStored())->toBe(['cloudflare_token' => ICF_TOKEN]);
 
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->call('toggleCloudflare')->call('save')->assertHasNoErrors();
     });
