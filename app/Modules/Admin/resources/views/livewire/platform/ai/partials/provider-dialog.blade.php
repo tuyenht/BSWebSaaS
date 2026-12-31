@@ -1,4 +1,4 @@
-{{-- «Sửa nhà cung cấp», the question before a pause stops AI, and what a change answered. The key typed here
+{{-- «Sửa nhà cung cấp» and the question before a pause stops AI. The key typed here
      stays in the browser until «Thêm khoá» sends it once; the field is emptied as it leaves
      and gets the key back when it was refused or never arrived. «Lưu» and «Kiểm tra
      kết nối» send a key still in the field first, after the one on its way, and stop when one is refused; the two fields
@@ -130,5 +130,3 @@
 <x-bs-admin::confirm-dialog model="pauseOpen" :title="__('admin.aic.pv_pause_title', ['name' => $pauseName])" icon="ri-pause-circle" danger ok-icon="ri-pause-circle" :ok="__('admin.aic.paused')" confirm="confirmPause" cancel="cancelPause">
     <x-bs-admin::alert color="danger" role="note">{{ trans_choice('admin.aic.pv_pause_stops', max(1, count($pauseJobs)), ['name' => $pauseName, 'n' => count($pauseJobs), 'jobs' => implode(', ', array_map(fn (string $job): string => __('admin.aic.job_'.$job), $pauseJobs))]) }}</x-bs-admin::alert>
 </x-bs-admin::confirm-dialog>
-
-<x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$undo !== null ? 'undoPause' : null" :seq="$toastSeq" />

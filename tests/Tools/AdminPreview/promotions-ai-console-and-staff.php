@@ -148,6 +148,22 @@ return function (Preview $preview): void {
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }
     $aiConsoleShot('ai-console-models', AiConsoleAccess::MODELS, 'admin.aic.price_note');
+    // «Giá vốn» with both prompt cache prices left empty, then with every amount to correct and no day
+    foreach (['ai-console-price' => null, 'ai-console-price-error' => '0'] as $name => $typed) {
+        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/ai-console-models.html'), LIBXML_NOERROR);
+        $screen = Livewire::withQueryParams(['tab' => AiConsoleAccess::MODELS])->actingAs($top)->test(AiConsoleIndex::class)->call('openPrice', $aiConsoleChannel->ulid);
+        if ($typed !== null) {
+            $screen->set('prTyped', ['in' => $typed, 'out' => $typed, 'write' => $typed, 'read' => ''])->call('savePrice')->assertHasErrors(['prTyped.in', 'prTyped.write', 'prFrom']);
+        }
+        $now = HTMLDocument::createFromString('<!doctype html><body>'.$screen->html(), LIBXML_NOERROR)->body?->firstElementChild;
+        $was = $page->querySelector('[wire\\:snapshot*="admin.platform.ai.index"]');
+        expect($was)->not->toBeNull()->and($now?->querySelector('#ai-g-in'))->not->toBeNull();
+        // the answer to a call leaves the component's data out, and without it nothing on the page starts
+        $now?->setAttribute('wire:snapshot', (string) json_encode($screen->snapshot));
+        $now?->setAttribute('wire:effects', '[]');
+        $was?->replaceWith($page->importNode($now, true));
+        file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    }
     $aiConsoleShot('ai-console-routes', AiConsoleAccess::ROUTES, 'admin.aic.no_eval');
     $aiConsoleShot('ai-console-log-empty', AiConsoleAccess::LOG, 'admin.aic.log_none');
     DB::connection('pgsql_admin')->statement('select public.ai_usage_months_ensure()');

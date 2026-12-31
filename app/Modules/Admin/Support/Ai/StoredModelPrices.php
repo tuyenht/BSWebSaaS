@@ -41,7 +41,7 @@ final class StoredModelPrices implements ModelPrices
     private const int READ_MILLISECONDS = 500;
 
     /** 1,000 USD per million tokens: a price above it is a slip, and the cost of a large call would pass an integer. */
-    private const int MOST = 1_000_000_000;
+    public const int MOST = 1_000_000_000;
 
     /** @var array<string, array<string, list<array{id: int, owner: int, owners: int, address: bool, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}>>> provider → model → each channel, its provider's row, how many providers the driver has (retired ones too: a call may have been made before), whether its provider has an address of its own, and its prices, newest first */
     private array $channels = [];
