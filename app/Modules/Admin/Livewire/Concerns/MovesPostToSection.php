@@ -21,6 +21,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Js;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 /**
  * «Chuyển sang mục khác…» in the post editor's ⋮ (board 07): one saved post moves to another content
@@ -210,6 +211,10 @@ trait MovesPostToSection
             return;
         } catch (ModelNotFoundException) {
             $this->staleRow();
+
+            return;
+        } catch (Throwable $e) {
+            $this->refuseMove($this->conflict($e));
 
             return;
         }

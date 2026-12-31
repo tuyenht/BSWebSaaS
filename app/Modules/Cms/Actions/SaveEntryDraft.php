@@ -119,8 +119,7 @@ final readonly class SaveEntryDraft
             throw new EntryDraftRejectedException('locale_disabled');
         }
 
-        /** @var array{0: EntryDraft, 1: bool} $saved */
-        $saved = DB::transaction(function () use ($entry, $actor, $locale, $text, $shared): array {
+        return DB::transaction(function () use ($entry, $actor, $locale, $text, $shared): EntryDraft {
             // Lock first, then read: a change read before the lock could be sent for review, or
             // applied, by the caller ahead in the queue and still be written over here.
             Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
@@ -215,18 +214,14 @@ final readonly class SaveEntryDraft
 
             $change->save();
 
-            return [$change, $created && $workflow === null];
+            // Without a workflow there is no "send for review" step: the publishers learn of a change
+            // when it first appears, and the one who applies it tells its author. Part of the same save.
+            if ($created && $workflow === null) {
+                $this->notifier->awaitingPublisher($entry, $locale, $actor, $change);
+            }
+
+            return $change;
         });
-
-        [$change, $tellPublishers] = $saved;
-
-        // Without a workflow there is no "send for review" step: the publishers learn of a change
-        // when it first appears, and the one who applies it tells its author.
-        if ($tellPublishers) {
-            $this->notifier->awaitingPublisher($entry, $locale, $actor, $change);
-        }
-
-        return $change;
     }
 
     /**

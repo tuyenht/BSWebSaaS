@@ -13,6 +13,7 @@ use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\DeadlockException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -424,17 +425,17 @@ it('rolls back the rows a site already published in its batch when a later row h
     }
 });
 
-it('defers the site instead of claiming success when its audit line hits a lock conflict', function (): void {
+it('defers the site instead of claiming success when its audit line hits a lock conflict', function (string $state, string $message, string $reported): void {
     // The audit trail is best-effort, but a lock conflict on it is handed to the sweep: the site is
     // rolled back and published by a later run, with its audit lines. A trigger raises the real
     // SQLSTATE for site 1's audit lines only.
     $admin = DB::connection('pgsql_admin');
-    $admin->unprepared(<<<'SQL'
-        create or replace function test_publish_due_audit_conflict() returns trigger language plpgsql as $fn$
+    $admin->unprepared(<<<SQL
+        create or replace function test_publish_due_audit_conflict() returns trigger language plpgsql as \$fn\$
         begin
-            raise exception 'could not serialize access due to concurrent update' using errcode = '40001';
+            raise exception '{$message}' using errcode = '{$state}';
         end
-        $fn$;
+        \$fn\$;
         drop trigger if exists test_publish_due_audit_conflict on audit_logs;
         create trigger test_publish_due_audit_conflict before insert on audit_logs
             for each row when (new.site_id = 1)
@@ -459,7 +460,7 @@ it('defers the site instead of claiming success when its audit line hits a lock 
             ->expectsOutputToContain('Published 1 scheduled entr(y/ies), skipped 0 governed by an approval workflow, 0 failed, 1 site(s) left for the next run after a lock conflict.')
             ->assertSuccessful();
 
-        Exceptions::assertReported(DeadlockException::class);
+        Exceptions::assertReported($reported);
         Exceptions::assertReportedCount(1);
 
         $tenancy->enter(1, function () use ($ids): void {
@@ -479,4 +480,7 @@ it('defers the site instead of claiming success when its audit line hits a lock 
     $this->artisan('entries:publish-due')
         ->expectsOutputToContain('Published 2 scheduled entr(y/ies)')
         ->assertSuccessful();
-});
+})->with([
+    'a serialization failure' => ['40001', 'could not serialize access due to concurrent update', DeadlockException::class],
+    'a lock not free in time' => ['55P03', 'canceling statement due to lock timeout', QueryException::class],
+]);

@@ -8,6 +8,7 @@ use App\Modules\Admin\Errors\OwnAuthenticatorNeeded;
 use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Support\AdminAddressLimit;
+use App\Modules\Admin\Support\IdleLock;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
 use App\Modules\Admin\Support\Members\MemberDirectory;
@@ -70,6 +71,9 @@ use Livewire\Component;
  * lock him out (a member in a support session is let in by support itself and is not checked).
  * Switched off, the valid addresses are kept for later. Saving it purges nothing on the edge: the
  * admin is never cached there.
+ *
+ * And after how many minutes without use the admin locks its screen (IdleLock): one choice for every member, off
+ * by default, saved through IdleLock::set() and locked like support's.
  *
  * And whether its members must have the authenticator app on before they work in its admin
  * (MemberAuthenticatorSwitch): one switch, off by default. Only an owner whose own app is on may turn it
@@ -167,6 +171,13 @@ final class AdvancedSettings extends Component
     #[Locked]
     public bool $ipTried = false;
 
+    /** The minutes without use before the screen locks, as drafted: the select's value, one of IdleLock::MINUTES (updatingIdle()). */
+    public string $idle = '0';
+
+    /** A member has nothing to open a locked screen with, so the screen never locks by itself for them: the hint says it. */
+    #[Locked]
+    public bool $idleExempt = false;
+
     /** The authenticator-app switch as drafted; changed only through toggleAuthenticator() and requireAuthenticator(). */
     #[Locked]
     public bool $authenticatorOn = false;
@@ -258,6 +269,14 @@ final class AdvancedSettings extends Component
             $this->ips[] = ['id' => ++$this->ipSeq, 'address' => $me, 'note' => Cast::string(__('admin.adv.ip.me_note'))];
         }
         $this->checkIps();
+    }
+
+    /** Only the owner moves the select, never inside a support session, and only to a value it offers. */
+    public function updatingIdle(mixed $value): void
+    {
+        abort_unless(self::mayChange(), 403);
+        app(SupportSession::class)->forbid();
+        abort_unless(in_array($value, array_map(strval(...), IdleLock::MINUTES), true), 422);
     }
 
     /**
@@ -559,7 +578,8 @@ final class AdvancedSettings extends Component
         $supportPart = array_filter($changed, static fn (string $f): bool => str_starts_with($f, 'support.')) !== [];
         $passkeyPart = in_array('passkey.on', $changed, true);
         $authenticatorPart = in_array('authenticator.on', $changed, true);
-        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.') && ! str_starts_with($f, 'passkey.') && ! str_starts_with($f, 'authenticator.')) !== [];
+        $idlePart = in_array('idle.minutes', $changed, true);
+        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.') && ! str_starts_with($f, 'passkey.') && ! str_starts_with($f, 'authenticator.') && ! str_starts_with($f, 'idle.')) !== [];
 
         $confirmed = $confirmed && $this->codeAsked;
         // asked before the confirm dialog, and again under the lock below
@@ -581,7 +601,7 @@ final class AdvancedSettings extends Component
         try {
             // read what is saved under the lock: another tab's save is neither lost (the words of a
             // language not shown here) nor miscounted (each switch's audit compares with its row)
-            $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart): array {
+            $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart, $idlePart): array {
                 $repository = app(SettingsRepository::class);
                 // before any part is written: a refused code part saves nothing
                 if ($codeTouched && $this->codeRefused(SiteEmbedCode::shape($repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY)))) {
@@ -639,7 +659,7 @@ final class AdvancedSettings extends Component
 
                 // the owner only, never inside a support session; each reads its row under its lock and
                 // writes (and records) only a change
-                if ($supportPart || $passkeyPart) {
+                if ($supportPart || $passkeyPart || $idlePart) {
                     $user = Auth::user();
                     abort_unless($user instanceof User, 403);
                     if ($supportPart) {
@@ -647,6 +667,9 @@ final class AdvancedSettings extends Component
                     }
                     if ($passkeyPart) {
                         app(PasskeyFirstSwitch::class)->setWebsite($user, $this->passkeyOn);
+                    }
+                    if ($idlePart) {
+                        app(IdleLock::class)->set($user, (int) $this->idle);
                     }
                 }
 
@@ -743,6 +766,7 @@ final class AdvancedSettings extends Component
             'myIp' => self::myAddress(),
             'meIn' => AdminAddressLimit::covers($this->validIps(), self::myAddress()),
             'inSupport' => self::inSupport(),
+            'idleForPage' => app(IdleLock::class)->forPage($user instanceof User ? $user : null),
             'ipRows' => $this->ipRows(),
             'ipMax' => AdminAddressLimit::MAX_ENTRIES,
             'ownAppFirst' => ! $this->readOnly && $this->ownAppFirst(),
@@ -1177,6 +1201,9 @@ final class AdvancedSettings extends Component
         $this->ipTouched = [];
         $this->ipTried = false;
 
+        $this->idle = (string) IdleLock::minutesIn($rows->first(static fn (SiteSetting $row): bool => $row->group_name === IdleLock::GROUP && $row->key === IdleLock::KEY)?->value);
+        $this->idleExempt = ! $this->readOnly && ! self::inSupport() && app(MemberDirectory::class)->someCannotUnlock();
+
         $this->authenticatorOn = MemberAuthenticatorSwitch::enabledIn($rows->first(static fn (SiteSetting $row): bool => $row->group_name === MemberAuthenticatorSwitch::GROUP && $row->key === MemberAuthenticatorSwitch::KEY)?->value);
         $this->authenticatorSavedOn = $this->authenticatorOn;
         $this->askAuthenticator = false;
@@ -1193,8 +1220,8 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * The rows this page edits: maintenance, the embed code, the address limit, support sign-in, and the
-     * authenticator and passkey switches (kept in the address limit's group).
+     * The rows this page edits: maintenance, the embed code, the address limit, support sign-in, and the lock
+     * without use, the authenticator and the passkey switches (kept in the address limit's group).
      *
      * @return Builder<SiteSetting>
      */
@@ -1202,7 +1229,7 @@ final class AdvancedSettings extends Component
     {
         return SiteSetting::query()->where(static fn (Builder $q): Builder => $q
             ->where(static fn (Builder $m): Builder => $m->where('group_name', SiteMaintenance::GROUP)->whereIn('key', [SiteMaintenance::KEY, SiteEmbedCode::KEY]))
-            ->orWhere(static fn (Builder $a): Builder => $a->where('group_name', AdminAddressLimit::GROUP)->whereIn('key', [AdminAddressLimit::KEY, MemberAuthenticatorSwitch::KEY, PasskeyFirstSwitch::KEY]))
+            ->orWhere(static fn (Builder $a): Builder => $a->where('group_name', AdminAddressLimit::GROUP)->whereIn('key', [AdminAddressLimit::KEY, IdleLock::KEY, MemberAuthenticatorSwitch::KEY, PasskeyFirstSwitch::KEY]))
             ->orWhere(static fn (Builder $s): Builder => $s->where('group_name', SupportAccess::GROUP)->where('key', SupportAccess::KEY)));
     }
 
@@ -1239,7 +1266,7 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * Every switch, each language's words, the reopen time, each place's code and the address rows as
+     * Every switch and choice, each language's words, the reopen time, each place's code and the address rows as
      * they would be kept, for the save bar.
      *
      * @return array<string, bool|string|list<array{0: string, 1: string}>>
@@ -1257,6 +1284,7 @@ final class AdvancedSettings extends Component
         }
         $state['ip.on'] = $this->ipOn;
         $state['ip.rows'] = array_map(static fn (array $row): array => [trim($row['address']), trim($row['note'])], $this->ips);
+        $state['idle.minutes'] = $this->idle;
         $state['authenticator.on'] = $this->authenticatorOn;
         $state['support.on'] = $this->supportOn;
         $state['passkey.on'] = $this->passkeyOn;

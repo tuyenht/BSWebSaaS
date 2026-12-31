@@ -181,13 +181,43 @@ final readonly class LegalDocumentFiles
      *
      * @param  list<int>|null  $categories  only the posts filed first under one of these; null: every one
      * @param  list<string>  $also  storage keys of other files the change goes on to hold: locked together with these, in one order
+     * @param  bool  $everyPost  lock the posts without a stored document too: for a change that goes on to write them
      */
-    public static function holdPublished(?array $categories = null, array $also = []): void
+    public static function holdPublished(?array $categories = null, array $also = [], bool $everyPost = false): void
     {
-        self::holdPosts(Entry::query()->withTrashed()->where('type', 'post')->where('status', 'published')
-            ->whereIn('id', self::rows()->select('mediable_id'))
+        if ($everyPost) {
+            // locked inside the count: they can be many, and their ids are not needed here
+            DB::query()->fromSub(self::published($categories, everyPost: true)->select('id')->orderBy('id')->lockForUpdate(), 'held')->count();
+        }
+        self::holdPosts(self::published($categories), $also);
+    }
+
+    /**
+     * The files of holdPublished() alone, for the time after LegalDocumentPublication::changeSections(): those of a
+     * post that went live while the change waited there are held too. No post is locked, since a post's write holds
+     * its row while it waits for that lock; none has to be: a write that takes the file off a live post asks the rule
+     * under that lock before it is done, and is refused if the post is in the library by then.
+     *
+     * @param  list<int>|null  $categories  as holdPublished()
+     * @param  list<string>  $also  as holdPublished()
+     */
+    public static function holdPublishedFiles(?array $categories = null, array $also = []): void
+    {
+        self::holdFiles(self::rows()->whereIn('mediable_id', self::published($categories)->select('id')), $also, trashAlone: true);
+    }
+
+    /**
+     * The published posts, in the Trash too: those with a stored document, or every one.
+     *
+     * @param  list<int>|null  $categories
+     * @return Builder<Entry>
+     */
+    private static function published(?array $categories, bool $everyPost = false): Builder
+    {
+        return Entry::query()->withTrashed()->where('type', 'post')->where('status', 'published')
+            ->when(! $everyPost, static fn (Builder $posts) => $posts->whereIn('id', self::rows()->select('mediable_id')))
             ->when($categories !== null, static fn (Builder $posts) => $posts
-                ->whereIn('id', self::filed($categories ?? [])->where('position', 0))), $also);
+                ->whereIn('id', self::filed($categories ?? [])->where('position', 0)));
     }
 
     /**
@@ -203,14 +233,17 @@ final readonly class LegalDocumentFiles
     }
 
     /**
+     * The files are those of the posts $entries names, asked again and not listed by id, as they can be many. A post
+     * locked here leaves them only when its last stored file is deleted for good, and then has none to hold. One
+     * that came since the lock is among them, and only its files are held.
+     *
      * @param  Builder<Entry>  $entries
      * @param  list<string>  $also  as holdFiles() says; none is held here when there is no post
      */
     private static function holdPosts(Builder $entries, array $also = []): void
     {
-        $posts = $entries->orderBy('id')->lockForUpdate()->pluck('id')->all();
-        if ($posts !== []) {
-            self::holdFiles(self::rows()->whereIntegerInRaw('mediable_id', $posts), $also, trashAlone: true);
+        if ((clone $entries)->orderBy('id')->lockForUpdate()->pluck('id')->all() !== []) {
+            self::holdFiles(self::rows()->whereIn('mediable_id', $entries->select('id')), $also, trashAlone: true);
         }
     }
 
@@ -226,16 +259,16 @@ final readonly class LegalDocumentFiles
 
     /**
      * holdAll() for a run in one transaction that locks its posts one by one, or in several lots: all of them are
-     * locked first (in the Trash too), in the order of their ids, as the lists lock theirs, then their files. A run
-     * without a stored document has no files to hold: it locks its posts as they come. Pages are left out: a move of
-     * theirs locks the page tree first.
+     * locked first (in the Trash too), in the order of their ids, as the lists lock theirs, then their files. So does
+     * a run without a stored document: a move of a category locks the live posts of its branch in that same order.
+     * Pages are left out: a move of theirs locks the page tree first.
      *
      * @param  list<Entry>  $entries
      */
     public static function holdRun(array $entries): void
     {
         $ids = array_values(array_map(static fn (Entry $entry): int => $entry->id, array_filter($entries, static fn (Entry $entry): bool => $entry->type === 'post')));
-        if (count($ids) < 2 || ! self::rowsOf(...$ids)->exists()) {
+        if (count($ids) < 2) {
             return;
         }
         self::holdAll(array_values(Entry::withTrashed()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id', 'type'])->all()));
