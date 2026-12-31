@@ -294,7 +294,7 @@
             </div>
         </section>
 
-        <div class="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-md border border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-1px_2px_rgb(56_65_74/0.1)]"
+        <div data-toast-clear class="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-md border border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-1px_2px_rgb(56_65_74/0.1)]"
             role="region" aria-label="{{ __('admin.roles.savebar') }}">
             <span class="min-w-0 flex-[1_1_13.75rem] text-small text-text-muted" role="status">
                 @if ($editor['dirty'] > 0)

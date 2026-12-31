@@ -338,7 +338,7 @@
                 {{-- .wn-wf: leave (the draft is kept) on the left, back and next on the right; stuck to the bottom. Its height
                      is kept in --bulk-bar-h on the page root (as the list's selection bar does), so a field that focus
                      scrolls to stays clear of it (WCAG 2.4.11) --}}
-                <div x-data="{ ro: null, sync() { document.documentElement.style.setProperty('--bulk-bar-h', this.$root.offsetHeight + 'px') }, init() { this.ro = new ResizeObserver(() => this.sync()); this.ro.observe(this.$root) }, destroy() { this.ro?.disconnect(); document.documentElement.style.removeProperty('--bulk-bar-h') } }"
+                <div data-toast-clear x-data="{ ro: null, sync() { document.documentElement.style.setProperty('--bulk-bar-h', this.$root.offsetHeight + 'px') }, init() { this.ro = new ResizeObserver(() => this.sync()); this.ro.observe(this.$root) }, destroy() { this.ro?.disconnect(); document.documentElement.style.removeProperty('--bulk-bar-h') } }"
                      class="sticky bottom-0 z-[5] flex flex-wrap justify-between gap-2 bg-bg py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                     <div class="flex flex-wrap gap-2 @max-[29.99rem]/wn:flex-[1_1_100%] @max-[29.99rem]/wn:[&>*]:flex-auto">
                         <x-bs-admin::button variant="outline" color="secondary" :href="route('platform.sites.index')">{{ __('admin.psites.wz_exit') }}</x-bs-admin::button>

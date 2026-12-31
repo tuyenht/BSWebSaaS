@@ -193,7 +193,7 @@
             </div>
         </div>
 
-        <div class="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-2.5 border-t border-border-strong bg-surface px-1 py-3" role="region" aria-label="{{ __('admin.plans_savebar') }}">
+        <div data-toast-clear class="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-2.5 border-t border-border-strong bg-surface px-1 py-3" role="region" aria-label="{{ __('admin.plans_savebar') }}">
             <span class="text-caption">
                 @if ($changes > 0)
                     <span class="inline-flex items-center gap-1.5 font-semibold text-warning-text"><x-bs-admin::icon name="ri-error-warning" :class="$glyph" />{{ __('admin.plans_changes', ['n' => $changes]) }}</span>
