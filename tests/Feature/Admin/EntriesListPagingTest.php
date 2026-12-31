@@ -217,9 +217,9 @@ it('counts to "hơn 10.000", offers no last page, and turns pages past 10,000 wi
         expect($test->get('page'))->toBe(202)
             ->and(collect($test->viewData('rows')->items())->map(fn (array $r): int => $r['entry']->id)->all())->toBe(array_slice($order, 50, 50));
 
-        // neither the page nor its state names a row's id
-        expect($test->html())->not->toContain('98765')
-            ->and(json_encode($test->snapshot, JSON_THROW_ON_ERROR))->not->toContain('98765');
+        // neither the page nor its state names a row's id (all nine digits: a checksum may hold five of them)
+        expect($test->html())->not->toMatch('/9876[56]\d{4}/')
+            ->and(json_encode($test->snapshot, JSON_THROW_ON_ERROR))->not->toMatch('/9876[56]\d{4}/');
     });
 });
 
