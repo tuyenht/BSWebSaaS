@@ -59,6 +59,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\LegalDocumentList;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
+use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -812,6 +813,10 @@ final class Index extends Component
             $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'status'));
 
             return;
+        } catch (Throwable $e) {
+            $this->conflicted($e);
+
+            return;
         }
 
         $this->toast(__('entries.status_changed'));
@@ -883,6 +888,10 @@ final class Index extends Component
             return;
         } catch (EntryNotGovernedException) {
             $this->toast(__('admin.wfb.err_not_governed'));
+
+            return;
+        } catch (Throwable $e) {
+            $this->conflicted($e);
 
             return;
         }
@@ -983,6 +992,10 @@ final class Index extends Component
             $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'status'));
 
             return null;
+        } catch (Throwable $e) {
+            $this->conflicted($e);
+
+            return null;
         }
 
         $at = app(SiteTime::class)->forDisplay($when);
@@ -1020,6 +1033,10 @@ final class Index extends Component
             return;
         } catch (AuthorizationException $refused) {
             $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'status'));
+
+            return;
+        } catch (Throwable $e) {
+            $this->conflicted($e);
 
             return;
         }
@@ -1876,6 +1893,10 @@ final class Index extends Component
             });
         } catch (AuthorizationException $refused) {
             $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'delete'));
+
+            return;
+        } catch (Throwable $e) {
+            $this->conflicted($e);
 
             return;
         }
@@ -3130,6 +3151,19 @@ final class Index extends Component
     private function words(string $key, array $replace = []): string
     {
         return SectionWords::text($this->section, $key, $replace);
+    }
+
+    /**
+     * A change of one row that met another write and was taken back (ConcurrencyError): the person is told to try
+     * again. Anything else is thrown on.
+     */
+    private function conflicted(Throwable $e): void
+    {
+        if (! ConcurrencyError::is($e)) {
+            throw $e;
+        }
+        app(SectionResolver::class)->flush();   // the next try reads the sections anew
+        $this->toast($this->words('entries.bulk_conflict'));
     }
 
     private function toast(string $message): void

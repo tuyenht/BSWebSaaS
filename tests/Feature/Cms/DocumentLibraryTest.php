@@ -1584,3 +1584,58 @@ it('tells the person to try again when their change met another one, and the pag
             ->and($made['draft']->fresh()->translationFor('vi')?->title)->toBe('Tên mới');
     });
 })->with(['categories', 'publish', 'save before publish', 'autosave']);
+
+it('says «try again» for one post of the list, the inbox or the move dialog when its change met another one', function (string $act): void {
+    app(Tenancy::class)->enter(1, function () use ($act): void {
+        $user = dlbUser();
+        $home = dlbGroup('posts');
+        $flow = in_array($act, ['step', 'inbox', 'later'], true);
+        if ($flow) {
+            app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        }
+        $time = app(SiteTime::class)->forDisplay(now()->addDays(2))?->format('Y-m-d\TH:i') ?? '';
+        $post = dlbPost($home, match (true) {
+            $flow => ['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => User::factory()->create()->id],
+            in_array($act, ['unschedule', 'unschedule in the editor'], true) => ['status' => 'scheduled', 'published_at' => now()->addDays(2)],
+            default => [],
+        });
+        if ($act === 'restore') {
+            $post->delete();
+        }
+        $stored = static fn (): array => (array) DB::table('entries')->where('id', $post->id)->first(['status', 'workflow_state', 'published_at', 'deleted_at']);
+        $page = match ($act) {
+            'inbox', 'later' => Livewire::actingAs($user)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $post->ulid),
+            'move', 'unschedule in the editor' => Livewire::actingAs($user)->test(EntryEditor::class, ['ulid' => $post->ulid]),
+            default => Livewire::actingAs($user)->test(Index::class, ['section' => 'posts']),
+        };
+        $run = static fn () => match ($act) {
+            'publish' => $page->call('changeStatus', $post->ulid, 'published'),
+            'schedule' => $page->call('scheduleEntry', $post->ulid, $time),
+            'unschedule' => $page->call('unschedule', $post->ulid),
+            'unschedule in the editor' => $page->call('unschedule'),
+            'restore' => $page->call('restore', $post->ulid),
+            'step' => $page->call('applyTransition', $post->ulid, 'approve'),
+            'inbox' => $page->call('apply', 'approve'),
+            'later' => $page->call('approveLater', 'approve', $time),
+            'move' => $page->call('moveToSection', DocumentLibrary::KEY, dlbGroup()->ulid),
+        };
+        $before = $stored();
+
+        dlbOnce($act === 'move' ? 'for update' : 'update "entries"', static fn () => DB::statement("do $$ begin raise exception 'met another change' using errcode = '40P01'; end $$"));
+        $run();
+
+        match ($act) {
+            'inbox', 'later' => $page->assertHasErrors('inbox')->assertSee(__('admin.inbox.err_stale')),
+            'move' => expect($page->assertHasErrors('move')->errors()->first('move'))->toBe(__('entries.bulk_conflict')),
+            default => $page->assertDispatched('bs-toast'),
+        };
+        if (! in_array($act, ['inbox', 'later', 'move'], true)) {
+            expect(collect($page->effects['dispatches'] ?? [])->pluck('params.text')->all())->toContain(__('entries.bulk_conflict'));
+        }
+        expect($stored())->toBe($before);
+        if ($act !== 'move') {
+            $run();   // the page goes on: the same change, tried again, is made
+            expect($stored())->not->toBe($before);
+        }
+    });
+})->with(['publish', 'schedule', 'unschedule', 'unschedule in the editor', 'restore', 'step', 'inbox', 'later', 'move']);

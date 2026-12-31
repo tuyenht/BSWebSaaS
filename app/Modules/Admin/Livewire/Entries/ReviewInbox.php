@@ -33,6 +33,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -60,6 +61,7 @@ use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use PDOException;
+use Throwable;
 
 /**
  * "Hộp duyệt" — the review inbox (design_handoff_workflow screen 3): a list of what is waiting
@@ -763,6 +765,10 @@ final class ReviewInbox extends Component
             $this->addError('inbox', __('admin.wfb.err_not_governed'));
 
             return null;
+        } catch (Throwable $e) {
+            $this->addError('inbox', $this->conflict($e));
+
+            return null;
         }
 
         $this->picked = array_values(array_filter($this->picked, fn (string $ulid): bool => $ulid !== $this->current));
@@ -805,9 +811,25 @@ final class ReviewInbox extends Component
             return Cast::string(__('admin.inbox.err_slug'));
         } catch (EntryNotGovernedException) {
             return Cast::string(__('admin.wfb.err_not_governed'));
+        } catch (Throwable $e) {
+            return $this->conflict($e);
         }
 
         return null;
+    }
+
+    /**
+     * What a person is told of a post whose move met another write and was taken back (ConcurrencyError), the other
+     * posts of the run left as they are. Anything else is thrown on.
+     */
+    private function conflict(Throwable $e): string
+    {
+        if (! ConcurrencyError::is($e)) {
+            throw $e;
+        }
+        app(SectionResolver::class)->flush();   // the next try reads the sections anew
+
+        return Cast::string(__('admin.inbox.err_stale'));
     }
 
     /**

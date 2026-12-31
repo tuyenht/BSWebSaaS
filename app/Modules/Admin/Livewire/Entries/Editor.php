@@ -1662,6 +1662,10 @@ final class Editor extends Component
             $this->dispatch('bs-toast', text: EntryRefusal::for($this->user(), $entry, 'status'), stay: true, close: Cast::string(__('admin.close')));
 
             return;
+        } catch (Throwable $e) {
+            $this->dispatch('bs-toast', text: $this->conflict($e), stay: true, close: Cast::string(__('admin.close')));
+
+            return;
         }
         $entry->refresh();
         $this->takeStatus($entry);
