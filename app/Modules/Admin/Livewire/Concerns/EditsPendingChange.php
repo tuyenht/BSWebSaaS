@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Concerns;
 
+use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Admin\Support\Entries\SubPageTakenText;
 use App\Modules\Admin\Support\EntryProseBody;
@@ -16,7 +17,6 @@ use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
-use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -474,7 +474,7 @@ trait EditsPendingChange
 
                 return;
             } catch (AuthorizationException $refused) {
-                $this->addError('workflow', SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden')));
+                $this->addError('workflow', EntryRefusal::ofStep($this->user(), $entry, $refused));
 
                 return;
             } catch (Throwable $e) {
@@ -629,7 +629,7 @@ trait EditsPendingChange
 
             return false;
         } catch (AuthorizationException $refused) {
-            $this->addError('workflow', SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden')));
+            $this->addError('workflow', EntryRefusal::ofStep($this->user(), $entry, $refused));
 
             return false;
         } catch (EntryNotGovernedException) {

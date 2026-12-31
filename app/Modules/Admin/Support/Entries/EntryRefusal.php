@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Entries;
 
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Auth\Access\AuthorizationException;
 
 /**
  * Why a member may not change a post or a page, in the design's words — said by the list's row
@@ -36,6 +38,19 @@ final class EntryRefusal
         return Cast::string(! $own && $user->can('entries.'.$verb.'.own')
             ? __('entries.refused_others_'.$verb, ['noun' => $noun])
             : __('entries.refused_role_'.$verb, ['noun' => $noun]));
+    }
+
+    /**
+     * What a step of an approval that was refused says: the section the plan does not give, the categories
+     * the member may write in when the post is outside them, or that their role may not take the step.
+     */
+    public static function ofStep(User $user, Entry $entry, AuthorizationException $refused): string
+    {
+        $scopes = app(CategoryScopes::class);
+
+        return SectionReadOnlyException::said($refused) ?? ($scopes->coversEntry($user, $entry)
+            ? Cast::string(__('admin.wfb.err_forbidden'))
+            : self::scopeWhy($entry->type, $scopes->refusal($user)));
     }
 
     /**

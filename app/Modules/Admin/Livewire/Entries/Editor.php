@@ -2941,7 +2941,7 @@ final class Editor extends Component
 
             return;
         } catch (AuthorizationException $refused) {
-            $this->addError('workflow', SectionReadOnlyException::said($refused) ?? __('admin.wfb.err_forbidden'));
+            $this->addError('workflow', EntryRefusal::ofStep($this->user(), $entry, $refused));
 
             return;
         } catch (EntryNotGovernedException) {

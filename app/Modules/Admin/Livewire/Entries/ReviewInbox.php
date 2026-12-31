@@ -4,6 +4,7 @@ namespace App\Modules\Admin\Livewire\Entries;
 
 use App\Modules\Admin\Livewire\Concerns\SaysTryAgain;
 use App\Modules\Admin\Support\Entries\EntryBodyLines;
+use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\ReviewInboxGuide;
 use App\Modules\Admin\Support\Entries\ReviewWaiting;
 use App\Modules\Admin\Support\Entries\ScheduleInput;
@@ -18,7 +19,6 @@ use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
-use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Routing\SectionResolver;
@@ -427,7 +427,7 @@ final class ReviewInbox extends Component
         try {
             $why = app(SaveEntrySeo::class)->handle($entry, $this->actor(), $locale, $this->seoTitle, $this->seoDescription, $this->seoSeen);
         } catch (AuthorizationException $refused) {
-            $this->addError('seo', SectionReadOnlyException::said($refused) ?? __('admin.wfb.err_forbidden'));
+            $this->addError('seo', EntryRefusal::ofStep($this->actor(), $entry, $refused));
 
             return;
         }
@@ -759,7 +759,7 @@ final class ReviewInbox extends Component
 
             return null;
         } catch (AuthorizationException $refused) {
-            $this->addError('inbox', SectionReadOnlyException::said($refused) ?? __('admin.wfb.err_forbidden'));
+            $this->addError('inbox', EntryRefusal::ofStep($this->actor(), $entry, $refused));
 
             return null;
         } catch (EntryNotGovernedException) {
@@ -806,7 +806,7 @@ final class ReviewInbox extends Component
         } catch (PublishBlockedException $blocked) {
             return $blocked->getMessage();
         } catch (AuthorizationException $refused) {
-            return SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden'));
+            return EntryRefusal::ofStep($this->actor(), $entry, $refused);
         } catch (IncompleteLegalDocumentException $refused) {
             return $refused->getMessage();   // names what the document still lacks
         } catch (RouteConflictException) {

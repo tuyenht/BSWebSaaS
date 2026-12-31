@@ -31,6 +31,7 @@ use App\Modules\Cms\Actions\Taxonomies\MoveTaxonomy;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Enums\CategoryItemsOnDelete;
 use App\Modules\Cms\Enums\EntryStatus;
+use App\Modules\Cms\Exceptions\EntryMoveRejectedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\LegalDocumentRejectedException;
 use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
@@ -2432,6 +2433,74 @@ it('writes no pending change and says why when the post left the member\'s categ
         $page->assertSet('title', 'Tên mới');
     });
 });
+
+it('keeps a live post where it is when an approval came to govern its category after the screen had asked for its section', function (): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbEdited(true);
+        $made['third'] = dlbGroup();
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        $post = $made['post']->fresh();
+        expect(app(SectionResolver::class)->forEntry($post)['key'] ?? null)->toBe('posts');   // what the screen asked
+        dlbBeside(static fn () => dlbMove($made));
+        $reason = null;
+        try {
+            app(MoveEntryToSection::class)->handle($post, DocumentLibrary::KEY, $made['third'], $made['user'], 'vi');
+        } catch (EntryMoveRejectedException $refused) {
+            $reason = $refused->reason;
+        }
+
+        expect($reason)->toBe('source_governed')
+            ->and($made['post']->fresh()->primaryCategory()?->id)->toBe($made['category']->id);
+    });
+});
+
+it('leaves the Trash as it is when the post went there, or was deleted for good, while the list waited for it', function (bool $purged): void {
+    $made = app(Tenancy::class)->enter(1, static fn (): array => dlbEdited(false));
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made, $purged): void {
+        $id = $made['post']->id;
+        $since = now()->subDays(3)->startOfSecond();
+        $page = Livewire::actingAs($made['user'])->test(Index::class, ['section' => 'posts']);
+        // the list has read the post, and not yet asked for its row
+        dlbOnce('select * from "entries" where "entries"."id" = ?', static fn () => dlbBeside(static function () use ($id, $purged, $since): void {
+            $post = Entry::query()->findOrFail($id);
+            $post->delete();
+            $purged ? $post->forceDelete() : DB::table('entries')->where('id', $id)->update(['deleted_at' => $since]);
+        }));
+        $page->call('trash', $made['post']->ulid)->assertOk()
+            ->assertDispatched('bs-toast', dlbSays(__('entries.row_stale', ['noun' => __('entries.noun_post')])));
+
+        $post = Entry::withTrashed()->find($id);
+        expect($purged ? $post === null : $post?->deleted_at?->equalTo($since))->toBeTrue();
+    });
+})->with(['in the Trash' => [false], 'for good' => [true]]);
+
+it('names the categories a member may write in, not their role, when the review inbox refuses for them', function (string $act): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbInLimits(false);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tin-khac', active: true);
+        app(ApplyEntryWorkflowTransition::class)->handle($made['post']->fresh(), 'vi', $made['user'], 'submit');
+
+        return $made;
+    });
+    $this->actingAs($made['limited']);
+    app(Tenancy::class)->enter(1, function () use ($made, $act): void {
+        $page = Livewire::actingAs($made['limited'])->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $made['post']->ulid)->set('seoTitle', 'Tiêu đề Google');
+        $stored = dlbStored($made);
+        app(CategoryScopes::class)->forget();
+        dlbOnce('FROM member_category_scopes', static fn () => dlbOutOfLimits($made));
+        $act === 'seo' ? $page->call('saveSeo') : $page->call('apply', 'approve');
+
+        expect($made['sub']->fresh()->parent_id)->toBe($made['beside']->id)
+            ->and($page->errors()->first($act))->toBe(__('entries.category_scope_only', ['categories' => 'Nhóm posts']))
+            ->and(dlbStored($made))->toEqual($stored);
+    });
+})->with(['Google texts' => ['seo'], 'approve' => ['inbox']]);
 
 it('publishes at its time a post whose category came into its approver\'s limits after the run had asked about them', function (): void {
     $made = app(Tenancy::class)->enter(1, static function (): array {

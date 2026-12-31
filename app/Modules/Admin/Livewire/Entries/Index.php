@@ -1350,6 +1350,11 @@ final class Index extends Component
                 if (! $user->can('delete', $live)) {
                     return ['refused'];
                 }
+                // what went into the Trash meanwhile keeps the day it went; what was deleted for good is not said to be there
+                $rows = array_values(array_filter($rows, static fn (Entry $row): bool => $locked->contains('id', $row->id)));
+                if (($rows[0]->id ?? null) !== $live->id) {
+                    return ['gone'];
+                }
                 $held = app(ScheduledSubPages::class)->heldOutOfTrash($locked, $user);
                 if ($held !== []) {
                     return ['held', array_values($held)];

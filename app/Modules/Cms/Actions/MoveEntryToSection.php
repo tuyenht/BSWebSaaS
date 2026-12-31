@@ -221,7 +221,8 @@ final readonly class MoveEntryToSection
             $entry->setRawAttributes($locked->getAttributes(), true);
             // read once, under the lock: every check below asks for the main category
             $entry->load('taxonomies');
-            $this->scopes->forgetReach();   // the member's limits as they are now, not as the screen read them
+            $this->resolver->flush();   // the section the post is in now, and the member's limits: not as the screen read them
+            $this->scopes->forgetReach();
 
             $from = $this->resolver->forEntry($entry)['key'] ?? null;
             $this->assertTarget($sectionKey, $category, $from);
