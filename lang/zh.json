@@ -17099,7 +17099,7 @@
     "site_export.file.readme_texts": "完整正文在“content”文件夹中：每个版本一个 HTML 文件，可用浏览器打开。",
     "site_export.file.readme_no_texts": "此文件只包含表格。如需每个项目的完整正文，请选择压缩包格式导出。",
     "site_export.file.readme_pictures": "图片不在此文件中；正在使用的图片网址见“picture-addresses.csv”。",
-    "site_export.file.readme_left_out": "不包含：回收站中的项目、已发布文章和产品中尚未发布的更改、分类页列表上方和下方区块中的文字、客户、订单、设置、密码和连接密钥。",
+    "site_export.file.readme_left_out": "不包含：回收站中的项目、已发布页面和文章中尚未发布的更改、产品尚未发布的语言版本、分类页列表上方和下方区块中的文字、客户、订单、设置、密码和连接密钥。",
     "site_export.file.readme_unread": "有些区块属于网站已不再使用的类型，无法读取；这些区块的文字不在此文件中。",
     "site_export.error.disk": "服务器暂时没有足够空间生成文件。",
     "site_export.error.size": "网站内容超出一个文件的容量。仅包含表格的格式要小得多。",

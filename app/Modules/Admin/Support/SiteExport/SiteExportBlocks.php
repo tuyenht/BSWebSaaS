@@ -14,6 +14,7 @@ use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\ItemFields;
+use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Components\SectionText;
 
 /**
@@ -21,8 +22,9 @@ use App\Modules\Theme\Components\SectionText;
  * (BlockLayoutTranslation::segments; formatted text as it is stored), then every address it holds: phone,
  * email, Zalo, map, video and what its buttons open. The numbers of its lists stand among them.
  *
- *  - A number of a list's item (the price of a plan, the figure of a stat) after the item's own name, as it is
- *    stored; none for 0, which a plan shows as no price. A block's own numbers are looks (how dark, how many).
+ *  - The number of a list's item after the item's own name: a stat as the page prints it (its unit, the years
+ *    since a start year), a price as it is stored, none for 0, which a plan shows as no price. A block's own
+ *    numbers are looks (how dark, how many).
  *  - An address is a link only when it starts with http, https, mailto or tel; anything else, `javascript:` and
  *    `data:` included, is written as plain text. The label its schema gives it stands before it.
  *  - A button that opens a page of the website names it by its slug, as the tables do; one that gives a file,
@@ -124,12 +126,19 @@ final readonly class SiteExportBlocks
             }
             if ($item && ($spec['type'] ?? null) === 'int') {
                 $number = $props[$prop] ?? null;
-                $name = self::text($props, 'name') === '' ? self::text($props, 'label') : self::text($props, 'name');
-                $found[] = ['label' => $name, ...self::plain(is_numeric($number) && (float) $number !== 0.0 ? (string) $number : '')];
+                $shown = is_numeric($number) && ($prop !== 'price' || (float) $number > 0);
+                $found[] = ['label' => self::text($props, 'name'), ...self::plain($shown ? (string) $number : '')];
 
                 continue;
             }
             $of = $spec['of'] ?? null;
+            if ($of === SectionProps::STAT_ITEM) {
+                foreach (SectionProps::statEntries($props, (string) $prop, PHP_INT_MAX) as $stat) {
+                    $found[] = ['label' => $stat['label'], ...self::plain($stat['number'].$stat['suffix'])];
+                }
+
+                continue;
+            }
             if (($spec['type'] ?? null) !== 'list' || ! is_array($of) || isset($of['type'])) {
                 continue;
             }

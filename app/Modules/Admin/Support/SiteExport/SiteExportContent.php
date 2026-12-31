@@ -54,11 +54,14 @@ final class SiteExportContent
     /** Long texts read at once: a body holds at most ValidPageJson::MAX_BYTES, so a chunk holds one at least. */
     private const int CHUNK_BYTES = 2_097_152;
 
-    /** One picture tag, a `>` inside a value included. */
-    private const string IMG = '~<img\b(?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>~i';
+    /** One attribute as a browser reads it: its name, then its value, quoted or not. */
+    private const string ATTRIBUTE = '[\s/]*+([^\s/>][^\s/>=]*+)(?:\s*+=\s*+(?|"([^"]*+)"|\'([^\']*+)\'|([^\s>"\'][^\s>]*+)))?+';
 
-    /** The address of a picture tag, quoted or not. */
-    private const string IMG_SRC = '~<img\b(?:[^>"\'\s]++|"[^"]*+"|\'[^\']*+\'|\s(?!src\s*=))*+\ssrc\s*=\s*+(?|"([^"]*+)"|\'([^\']*+)\'|([^\s"\'>]++))~i';
+    /**
+     * One picture tag, a `>` inside a quoted value included. One that never ends is found too, without its
+     * `>`: a pattern that failed there would read the rest of the text again for each.
+     */
+    private const string IMG = '~<img(?=[\s/>])(?:'.self::ATTRIBUTE.')*+[\s/]*+>?+~i';
 
     /** A text stored before texts were cleaned may hold a script, which must not run in a file opened from disk. */
     private const string POLICY = "default-src 'none'; img-src http: https: data:; media-src http: https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
@@ -299,8 +302,14 @@ final class SiteExportContent
     /** @return list<string> the pictures a stored text shows by an address of their own */
     private static function outside(string $html): array
     {
-        preg_match_all(self::IMG_SRC, $html, $found);
-        $addresses = array_map(static fn (string $src): string => trim(html_entity_decode($src, ENT_QUOTES | ENT_HTML5, 'UTF-8')), $found[1]);
+        $addresses = [];
+        preg_match_all(self::IMG, $html, $tags);
+        foreach ($tags[0] as $tag) {
+            preg_match_all('~\G'.self::ATTRIBUTE.'~', $tag, $attributes, PREG_SET_ORDER, strlen('<img'));
+            // the first one counts, as in a browser
+            $src = array_find($attributes, static fn (array $attribute): bool => strcasecmp($attribute[1], 'src') === 0);
+            $addresses[] = str_ends_with($tag, '>') ? trim(html_entity_decode($src[2] ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8')) : '';
+        }
 
         return array_values(array_unique(array_filter($addresses, self::isAddress(...))));
     }
@@ -316,13 +325,13 @@ final class SiteExportContent
     {
         $tags = [];
         $marked = preg_replace_callback(self::IMG, static function (array $match) use (&$tags): string {
-            if (preg_match('~\sdata-media-id\s*=~i', $match[0]) !== 1) {
+            if (! str_ends_with($match[0], '>') || preg_match('~\sdata-media-id\s*=~i', $match[0]) !== 1) {
                 return $match[0];
             }
             $tags[] = $match[0];
 
             return "<\0".(count($tags) - 1).'>';
-        }, $htmls);
+        }, $htmls) + $htmls;   // a text the pattern gives up on (a tag of 100,000s of attributes) stays as stored
         $shown = $this->prose->allForEditor($tags);
 
         return preg_replace_callback("~<\0(\d+)>~", static fn (array $match): string => $shown[(int) $match[1]] ?? '', $marked);

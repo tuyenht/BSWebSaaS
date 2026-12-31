@@ -17099,7 +17099,7 @@
     "site_export.file.readme_texts": "The full text is in the folder “content”: one HTML file for each version, which any browser opens.",
     "site_export.file.readme_no_texts": "This copy holds the tables only. For the full text of each item, make a copy in the archive format.",
     "site_export.file.readme_pictures": "Pictures are not in this file; the address of each picture in use is in “picture-addresses.csv”.",
-    "site_export.file.readme_left_out": "Not in this file: items in the Trash, unpublished changes to live posts and products, the text of blocks placed above and below the list on category pages, customers, orders, settings, passwords and connection keys.",
+    "site_export.file.readme_left_out": "Not in this file: items in the Trash, unpublished changes to live pages and posts, unpublished language versions of products, the text of blocks placed above and below the list on category pages, customers, orders, settings, passwords and connection keys.",
     "site_export.file.readme_unread": "Some blocks are of a kind the website no longer uses and could not be read; their text is not in this file.",
     "site_export.error.disk": "The server is short of space for the file just now.",
     "site_export.error.size": "The website holds more content than one file can take. The format with the tables only is much smaller.",

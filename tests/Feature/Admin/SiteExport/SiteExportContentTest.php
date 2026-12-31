@@ -11,6 +11,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 
@@ -184,14 +185,14 @@ it('names the addresses of a list\'s items too, and says when a block could not 
 it('writes the numbers a list shows beside their names: the price of a plan, the figure of a stat', function (): void {
     secEntry(1, ['slug' => 'so', 'body' => ['blocks' => [
         ['id' => 'n1', 'type' => 'pricing', 'props' => ['heading' => 'Bảng giá', 'plans' => [['name' => 'Gói <A>', 'price' => 1500000, 'unit' => '/tháng'], ['name' => 'Gói B', 'price' => 0], ['name' => 'Gói C']]]],
-        ['id' => 'n2', 'type' => 'stats', 'props' => ['items' => [['kind' => 'number', 'value' => 500, 'suffix' => '+', 'label' => 'Khách hàng'], ['kind' => 'number', 'value' => 98, 'suffix' => '%']]]],
+        ['id' => 'n2', 'type' => 'stats', 'props' => ['items' => [['kind' => 'number', 'value' => 500, 'suffix' => '+', 'label' => 'Khách hàng'], ['kind' => 'number', 'value' => 98, 'suffix' => '%'], ['kind' => 'number', 'value' => 0, 'suffix' => '%', 'label' => 'Lãi trả góp']]]],
         ['id' => 'n3', 'type' => 'cta', 'props' => ['heading' => 'Gọi ngay', 'side_items' => [['kind' => 'years', 'value' => 2010, 'label' => 'Năm kinh nghiệm']]]],
         ['id' => 'n4', 'type' => 'hero', 'props' => ['heading' => 'Chào', 'overlay' => 47]],
     ]]], 'page');
     $html = secExport(1, secLimits($this->folder))['noi-dung/trang/vi/so.html'];
 
     expect($html)->toContain('<p>Gói &lt;A&gt;: 1500000</p>')->toContain('<p>/tháng</p>')->not->toContain('Gói B:')->not->toContain('Gói C:')
-        ->toContain('<p>Khách hàng: 500</p>')->toContain('<p>98</p>')->toContain('<p>Năm kinh nghiệm: 2010</p>')
+        ->toContain('<p>Khách hàng: 500+</p>')->toContain('<p>98%</p>')->toContain('<p>Lãi trả góp: 0%</p>')->toContain('<p>Năm kinh nghiệm: '.(app(Tenancy::class)->enter(1, SectionProps::currentYear(...)) - 2010).'+</p>')
         // how dark a cover lies is a look, not a word
         ->not->toContain('47');
 });
@@ -201,12 +202,15 @@ it('leads nobody away from the opened file, and lists a picture whose address ha
         $product = Product::query()->create(['status' => 'published', 'price' => 1000]);
         $product->translations()->create(['locale' => 'vi', 'name' => 'Cũ', 'slug' => 'cu', 'description' => '<p>x</p>']);
         DB::table('product_translations')->where('product_id', $product->id)->update(['description' => '<META http-equiv="refresh" content="0;url=https://noi-khac.vn/"><p>Mô tả</p>'
-            .'<img '.str_repeat('a ', 60_000).'><img alt="x src=\'https://anh.vi-du.vn/khong.jpg\'" src=https://anh.vi-du.vn/tran.jpg><img src = "https://anh.vi-du.vn/kep.jpg">']);
+            .'<img '.str_repeat('a ', 60_000).'><img alt="x src=\'https://anh.vi-du.vn/khong.jpg\'" src=https://anh.vi-du.vn/tran.jpg><img src = "https://anh.vi-du.vn/kep.jpg">'
+            .'<img src=https://anh.vi-du.vn/o\'n.jpg><img alt="x"src="https://anh.vi-du.vn/lien.jpg"><img/src="https://anh.vi-du.vn/cheo.jpg"><img alt=it\'s SRC="https://anh.vi-du.vn/hoa.jpg" src="https://anh.vi-du.vn/khong.jpg">'
+            .str_repeat('<img ', 40_000)]);
     });
     $files = secExport(1, secLimits($this->folder));
 
     expect($files['noi-dung/san-pham/vi/cu.html'])->toContain('&lt;meta http-equiv="refresh"')->not->toContain('<META')->toContain('<p>Mô tả</p>')
-        ->and($files['dia-chi-anh.csv'])->toContain('https://anh.vi-du.vn/tran.jpg')->toContain('https://anh.vi-du.vn/kep.jpg')->not->toContain('khong.jpg');
+        ->and($files['dia-chi-anh.csv'])->toContain('https://anh.vi-du.vn/tran.jpg')->toContain('https://anh.vi-du.vn/kep.jpg')->toContain("https://anh.vi-du.vn/o'n.jpg")
+        ->toContain('https://anh.vi-du.vn/lien.jpg')->toContain('https://anh.vi-du.vn/cheo.jpg')->toContain('https://anh.vi-du.vn/hoa.jpg')->not->toContain('khong.jpg');
 });
 
 it('runs no script of a text stored before texts were cleaned', function (): void {
