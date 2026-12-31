@@ -427,7 +427,7 @@ it('sends no browser on to Google\'s answer twice, nor after twenty minutes', fu
     $this->travel(2)->minutes();
     gdpCallback($this, gdpAsked($late)['state'])->assertRedirect('http://a.test/admin/media/sources/return');
     // that page has nothing to end, and the pick is over once no answer can come
-    gdpBack($this, $member, 'http://a.test/admin/media/sources/return', null)->assertRedirect(GDP_LIBRARY);
+    gdpBack($this, $member, 'http://a.test/admin/media/sources/return', null)->assertOk()->assertSee('Chưa nhận được ảnh.');
     gdpAssertNotExchanged($member, $code);
     $this->travel(122)->seconds();
     expect(gdpTicket($member, $code))->toBeNull();
@@ -805,7 +805,10 @@ it('draws the pane in the picker dialog and in the media library', function (str
         ->and($html)->not->toContain(GDP_CLIENT)->not->toContain(GDP_SECRET)
         // a picture field takes pictures only, and says so
         ->and($pane->getAttribute('data-pictures-only'))->toBe($host === 'dialog' ? '1' : '')
-        ->and((string) $pane->querySelector('[data-gd-state="start"]')?->textContent)->toContain($host === 'dialog' ? 'JPG, PNG, WebP hoặc GIF · tối đa 10 MB' : 'JPG, PNG, WebP, GIF hoặc PDF · tối đa 10 MB');
+        ->and((string) $pane->querySelector('[data-gd-state="start"]')?->textContent)->toContain(__('media.drive_limits', [
+            'count' => 20, 'max' => 10,
+            'types' => __('media.picker_type_list', $host === 'dialog' ? ['list' => 'JPG, PNG, WebP', 'last' => 'GIF'] : ['list' => 'JPG, PNG, WebP, GIF', 'last' => 'PDF']),
+        ]));
 })->with(['dialog', 'library']);
 
 it('has a sentence for each reason a file of the pick did not come', function (): void {
