@@ -10,8 +10,10 @@
         the step that asks; «Quay lại» or Esc goes back). While it waits the red button is aria-busy;
         when the server cannot say, a red line above the two buttons says nothing was cleared. Tab stays inside, and focus
         goes back where it was when it closes. Activity in any tab of this admin counts. The time is the
-        one in force as the page is drawn (SignInRules::idleMinutes); lowered later, the server ends the
-        session first and the page's next request opens "Phiên làm việc đã hết", the kept text still there. Never shown
+        one in force as the page is drawn (SignInRules::idleMinutes). Lowered later, a page already open keeps
+        counting the old one: the server ends the session first, with no box, and the page's next request opens
+        "Phiên làm việc đã hết". Only the text the post and product editors keep on this device is still there then;
+        the settings card says to lower the number outside working hours. Never shown
         while a support person is signed in as the member (the support bar reminds them).
       - offline: a strip at the top of the content, not over the save bar, with "Kiểm tra lại";
         back online, "Đã kết nối lại." for three seconds.

@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Http\Middleware\HoldSessionToHost;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\ScreenLock;
+use App\Modules\Admin\Support\SessionIdle;
 use App\Modules\Admin\Support\SignInRules;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
@@ -13,6 +15,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -257,6 +260,31 @@ it('counts neither the question whether it is signed in nor what a locked screen
     $this->travel(301)->seconds();
     sessIdleSend($this, $sid, 'http://a.test/admin/account')->assertRedirect('http://a.test/admin/login');
 })->with(['the question' => ['/session/state', false, 200], 'a locked screen' => ['/account', true, 423]]);
+
+it('counts an answer as use unless it says not signed in, form token expired or screen locked', function (int $status, bool $use): void {
+    $request = Request::create('http://a.test/admin/account');
+    $request->setLaravelSession(app('session.store'));
+    app()->instance('request', $request);
+    Auth::login(sessIdleMember());
+    $before = now()->getTimestamp();
+    expect($request->session()->get(SessionIdle::KEY))->toBe($before);
+
+    $this->travel(60)->seconds();
+    app(HoldSessionToHost::class)->handle($request, fn (): Response => new Response('', $status));
+
+    expect($request->session()->get(SessionIdle::KEY))->toBe($use ? $before + 60 : $before);
+})->with([[200, true], [404, true], [500, true], [401, false], [419, false], [423, false]]);
+
+it('opens no locked screen once the session is over', function (): void {
+    sessIdleAfter(15);
+    $member = sessIdleMember();
+    $sid = sessIdleSignIn($member);
+    app(ScreenLock::class)->lock($member, $sid);
+
+    $this->travel(901)->seconds();
+    sessIdleSend($this, $sid, 'http://a.test/admin/session/unlock', 'POST', ['Accept' => 'application/json'], ['way' => 'password', 'value' => 'password'])->assertRedirect('http://a.test/admin/login');
+    expect(sessIdleSignedIn($this, $sid))->toBeFalse();
+});
 
 it('is not brought back by a storefront page opened after its end', function (): void {
     sessIdleAfter(15);

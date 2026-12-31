@@ -2114,7 +2114,7 @@
     "admin.sign_in_rules.tries_hint": "From :min to :max. Stops automatic password guessing: after this many wrong tries within a minute, this account cannot be tried again from the same network for up to a minute. The account itself is not locked: its user can still sign in from another network.",
     "admin.sign_in_rules.idle": "Sign out automatically when not in use",
     "admin.sign_in_rules.idle_unit": "minutes",
-    "admin.sign_in_rules.idle_hint": "From :min to :max. Applies on every website and the platform console. 2 minutes before the end, the page shows “Your session is about to end” so the person can stay signed in without losing what they are typing.",
+    "admin.sign_in_rules.idle_hint": "From :min to :max. Applies on every website and the platform console. 2 minutes before the end, the page shows “Your session is about to end” so the person can stay signed in without losing what they are typing (support sessions do not get this message). Lower the number outside working hours: pages already open still count with the old one, and text being typed there can be lost.",
     "admin.sign_in_rules.error": "Enter a whole number from :min to :max.",
     "admin.passkey_console.lead": "Platform staff with a passkey kept on the device itself or a USB security key press «Sign in with a passkey» and go straight into the console. A passkey synced through a Google or Apple account cannot replace the password here: they still sign in with the password, then step two. Turned off, passkeys are used for step two only.",
     "admin.passkey_console.ask_lead": "Platform staff with a passkey kept on the device itself or a USB security key will enter the console with only a fingerprint, face or PIN.",

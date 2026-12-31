@@ -362,6 +362,17 @@ it('writes only the number this tab changed over what another tab saved meanwhil
         ]);
 });
 
+it('leaves the minutes another tab chose when this one saves a different number', function (): void {
+    $admin = sirSuperAdmin();
+    $one = Livewire::actingAs($admin)->test(LoginSecuritySettings::class);
+    $two = Livewire::actingAs($admin)->test(LoginSecuritySettings::class);
+
+    $one->set('idleMinutes', 30)->call('save')->assertHasNoErrors();
+    $two->set('tries', 3)->call('save')->assertHasNoErrors()->assertSet('idleMinutes', 30);
+
+    expect(sirStored())->toEqual(['idle_minutes' => 30, 'tries' => 3]);
+});
+
 it('puts the saved numbers back when the changes are dropped', function (): void {
     sirStore(['password_min' => 14, 'tries' => 3]);
     Livewire::actingAs(sirSuperAdmin())->test(LoginSecuritySettings::class)

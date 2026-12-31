@@ -17,8 +17,12 @@ use Illuminate\Support\Facades\Auth;
  * visitor's session is never read or written.
  *
  * The session is saved whole at the end of a request. Of two that overlap, the last to finish writes last
- * and its time is the later one; only when that one counts as no use (HoldSessionToHost) is the
- * other's use lost, and the time is then the one that request found when it began.
+ * and its time is the later one, unless that one counts as no use (HoldSessionToHost) or is an ordinary
+ * storefront page, which saves the session but names no use: the time is then the one that request found
+ * when it began, and the session can end early by that much, never late.
+ *
+ * A request still at work when the time runs out counts only once answered: another request sent in those
+ * seconds ends the session, and the first one's answer then writes its own copy back, signed in.
  */
 final class SessionIdle
 {

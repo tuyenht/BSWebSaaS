@@ -2114,7 +2114,7 @@
     "admin.sign_in_rules.tries_hint": "Từ :min đến :max. Chống dò mật khẩu tự động: sai đủ số lần này trong một phút thì từ mạng đó phải chờ tối đa một phút mới thử tiếp được tài khoản này. Tài khoản không bị khóa hẳn: ở mạng khác vẫn đăng nhập bình thường.",
     "admin.sign_in_rules.idle": "Tự đăng xuất khi không dùng",
     "admin.sign_in_rules.idle_unit": "phút",
-    "admin.sign_in_rules.idle_hint": "Từ :min đến :max. Áp dụng ở mọi website và trang quản trị nền tảng. Trước khi hết giờ 2 phút, trang hiện hộp «Phiên làm việc sắp hết» để gia hạn, không mất chữ đang gõ.",
+    "admin.sign_in_rules.idle_hint": "Từ :min đến :max. Áp dụng ở mọi website và trang quản trị nền tảng. Trước khi hết giờ 2 phút, trang hiện hộp «Phiên làm việc sắp hết» để gia hạn, không mất chữ đang gõ (phiên hỗ trợ không có hộp này). Nên giảm số này ngoài giờ làm việc: trang đang mở vẫn đếm theo số cũ, chữ đang gõ có thể mất.",
     "admin.sign_in_rules.error": "Nhập một số nguyên từ :min đến :max.",
     "admin.passkey_console.lead": "Nhân viên nền tảng có khóa lưu trên chính máy hoặc khóa bảo mật USB bấm «Đăng nhập bằng khóa truy cập» là vào thẳng bảng điều khiển. Khóa đồng bộ qua tài khoản Google hay Apple không dùng thay mật khẩu được ở đây: vẫn đăng nhập bằng mật khẩu rồi bước 2. Tắt thì khóa chỉ dùng ở bước 2.",
     "admin.passkey_console.ask_lead": "Nhân viên nền tảng có khóa lưu trên chính máy hoặc khóa bảo mật USB sẽ vào bảng điều khiển chỉ bằng vân tay, khuôn mặt hoặc mã PIN.",
