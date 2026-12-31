@@ -681,6 +681,77 @@ it('names the places, over the files that really move, before and after the move
     });
 });
 
+it('keeps the drawer open and says why when the open file became a brand image since the question', function (): void {
+    $user = drwUser(['media.view', 'media.upload', 'media.delete.any']);
+    $file = drwFile('dang-dung.png');
+
+    app(Tenancy::class)->enter(1, function () use ($user, $file): void {
+        drwUse($file);
+        $page = Livewire::actingAs($user)->test(Library::class)->call('openDetail', $file->ulid)
+            ->call('trashDetail')->assertSet('askTrashOpen', true);
+        SiteProfile::query()->firstOrNew()->fill(['logo_media_id' => $file->id])->save();
+
+        $page->call('confirmTrash')
+            ->assertSet('askTrashOpen', false)
+            ->assertSet('toastTone', 'error')
+            ->assertSet('toast', __('media.lib.trash_none_brand'))
+            ->assertSet('pickerDetailUlid', $file->ulid)
+            ->assertSet('single', false);
+        expect(Media::query()->whereKey($file->id)->exists())->toBeTrue();
+    });
+});
+
+it('keeps the chosen files chosen when none of them may go any more since the question', function (): void {
+    $user = drwUser(['media.view', 'media.upload', 'media.delete.any']);
+    $file = drwFile('bieu-trung.png');
+
+    app(Tenancy::class)->enter(1, function () use ($user, $file): void {
+        drwUse($file);
+        $page = Livewire::actingAs($user)->test(Library::class)->call('togglePick', $file->ulid)
+            ->call('trashPicked')->assertSet('askTrashOpen', true);
+        SiteProfile::query()->firstOrNew()->fill(['logo_media_id' => $file->id])->save();
+
+        $page->call('confirmTrash')
+            ->assertSet('toast', __('media.lib.trash_none_brand'))
+            ->assertSet('picked', [$file->ulid]);
+        expect(Media::query()->whereKey($file->id)->exists())->toBeTrue();
+    });
+});
+
+it('keeps the drawer open and says why when the open file is not, or no longer, this member\'s to delete', function (): void {
+    $author = drwRole('author');
+    $theirs = drwFile('cua-chi-mai.png', ['created_by' => drwRole('editor', 'Chị Mai')->id]);
+    $used = drwFile('cua-toi-dang-dung.png', ['created_by' => $author->id]);
+
+    app(Tenancy::class)->enter(1, function () use ($author, $theirs, $used): void {
+        drwUse($used);
+        foreach ([$theirs, $used] as $file) {
+            Livewire::actingAs($author)->test(Library::class)->call('openDetail', $file->ulid)
+                ->call('moveDetail')->assertSet('single', true) // the open file is the one acted on, with no question asked before
+                ->call('confirmTrash')
+                ->assertSet('toastTone', 'error')
+                ->assertSet('toast', __('media.lib.trash_none_mine'))
+                ->assertSet('pickerDetailUlid', $file->ulid)
+                ->assertSet('single', false);
+        }
+        expect(Media::onlyTrashed()->exists())->toBeFalse();
+    });
+});
+
+it('never says that no file was moved when the open file went to the Trash meanwhile', function (): void {
+    $user = drwUser(['media.view', 'media.upload', 'media.delete.any']);
+    $file = drwFile('dang-dung.png');
+
+    app(Tenancy::class)->enter(1, function () use ($user, $file): void {
+        drwUse($file);
+        $page = Livewire::actingAs($user)->test(Library::class)->call('openDetail', $file->ulid)
+            ->call('trashDetail')->assertSet('askTrashOpen', true);
+        $file->fresh()?->delete();
+
+        $page->call('confirmTrash')->assertSet('askTrashOpen', false)->assertSet('single', false)->assertSet('toast', null);
+    });
+});
+
 it('counts the places of a kept-back choice over the files that go only', function (): void {
     $user = drwUser(['media.view', 'media.upload', 'media.delete.any']);
     $used = drwFile('dang-dung.png');

@@ -590,12 +590,14 @@ trait EditsLegalDocument
     /**
      * Why the library's post may not be on the website as the form stands: the sentence for its card, by what the
      * member asked. In another language, where the file is only read, it names the version that chooses it.
+     *
+     * @param  bool  $unsaved  a scheduled document whose save was stopped, so what was typed is not stored either
      */
-    private function noFileWords(): string
+    private function noFileWords(bool $unsaved = false): string
     {
         $key = match ($this->status) {
             EntryStatus::Published->value => 'document_library.ed_live_no_file',
-            EntryStatus::Scheduled->value => 'document_library.ed_sched_no_file',   // no draft: the time it has stands
+            EntryStatus::Scheduled->value => $unsaved ? 'document_library.ed_time_no_file' : 'document_library.ed_sched_no_file',   // no draft: the time it has stands
             default => 'document_library.ed_no_file',
         };
 

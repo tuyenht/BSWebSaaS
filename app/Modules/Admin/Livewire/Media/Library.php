@@ -951,18 +951,20 @@ final class Library extends Component
         // counted before the move, over the files that do move
         $counts = app(MediaUsageLocator::class)->countsFor($going);
         $rows = app(TrashMedia::class)->trash($going);
+        // none went: why, as the question would say it now (the file may have become a brand image, or be used, since)
+        $none = $rows->isEmpty() ? $this->whyNoneGoes() : '';
         // some stayed: how many of them a published document needs (one published since the question too)
-        $documents = $rows->count() < count($this->targets()) ? $this->documentFilesOfTargets() : 0;
+        $documents = $rows->isNotEmpty() && $rows->count() < count($this->targets()) ? $this->documentFilesOfTargets() : 0;
         $kept = $documents === 0 ? '' : MediaDeleteRights::documentsKept($documents, self::num($documents));
         $places = (int) array_sum(array_intersect_key($counts, $rows->keyBy('id')->all()));
         // the open file went to the Trash: its drawer goes with it, and the chosen files stay chosen. One that
-        // stayed for a published document keeps its drawer
-        if ($this->single && $kept !== '' && $rows->isEmpty()) {
+        // stayed keeps its drawer
+        if ($this->single && $rows->isEmpty()) {
             $this->single = false;
         } elseif ($this->single) {
             $this->closeDetail();
-        } else {
-            $this->picked = [];
+        } elseif ($rows->isNotEmpty() || $none === '') {
+            $this->picked = []; // none went, for a reason: they stay chosen, as in askTrash()
         }
         $this->askTrashOpen = false;
         $this->trashKept = 0;
@@ -971,10 +973,12 @@ final class Library extends Component
         $this->trashGo = 0;
         $this->trashGoUsed = false;
         $this->trashPlaces = 0;
-        if ($kept !== '' && $rows->isEmpty()) {
-            $this->say($kept, 'error');
+        if ($rows->isEmpty()) {
+            if ($none !== '') {
+                $this->say($none, 'error');
+            }
 
-            return;
+            return; // gone meanwhile: nothing to say, as in askTrash()
         }
         $said = $places > 0
             ? trans_choice('media.lib.trashed_places', $places, ['n' => self::num($rows->count()), 'places' => self::num($places)])
@@ -1007,30 +1011,22 @@ final class Library extends Component
     {
         $chosen = Media::query()->whereIn('ulid', $this->targets())->count();
         $mine = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->count();
-        // the website's brand images stay, whoever asks: said apart, with their own reason
-        $brand = $chosen === $mine ? 0 : Media::query()->whereIn('ulid', $this->targets())->whereIn('id', BrandMediaIds::query())->count();
-        // so do the files published documents need (one that is a brand image too is counted there)
-        $documents = $chosen === $mine ? 0 : $this->documentFilesOfTargets();
         if ($mine === 0) {
-            if ($chosen > 0 && $brand + $documents === $chosen) {
-                $this->single = false;
-                $this->say(implode(' ', array_filter([
-                    $brand > 0 ? Cast::string(__('media.lib.trash_none_brand')) : '',
-                    $documents > 0 ? MediaDeleteRights::documentsOnly($documents, self::num($documents)) : '',
-                ])), 'error');
-
-                return;
-            }
-            if ($chosen === 0 || MediaDeleteRights::any()) {
+            $why = $this->whyNoneGoes();
+            if ($why === '') {
                 $this->doneWithTargets(); // the chosen files are gone meanwhile: nothing left to send
 
                 return;
             }
             $this->single = false;
-            $this->say(__('media.lib.trash_none_mine'), 'error');
+            $this->say($why, 'error');
 
             return;
         }
+        // the website's brand images stay, whoever asks: said apart, with their own reason
+        $brand = $chosen === $mine ? 0 : $this->brandFilesOfTargets();
+        // so do the files published documents need (one that is a brand image too is counted there)
+        $documents = $chosen === $mine ? 0 : $this->documentFilesOfTargets();
         $this->trashKept = $chosen - $mine;
         $this->trashKeptBrand = min($brand, $this->trashKept);
         $this->trashKeptDocument = min($documents, $this->trashKept - $this->trashKeptBrand);
@@ -1059,6 +1055,32 @@ final class Library extends Component
             return;
         }
         $this->confirmTrash();
+    }
+
+    /** Why none of targets() goes to the Trash; '' when none of them is in the library any more. */
+    private function whyNoneGoes(): string
+    {
+        $chosen = Media::query()->whereIn('ulid', $this->targets())->count();
+        if ($chosen === 0) {
+            return '';
+        }
+        $brand = $this->brandFilesOfTargets();
+        $documents = $this->documentFilesOfTargets();
+        if ($brand + $documents === $chosen) {
+            return implode(' ', array_filter([
+                $brand > 0 ? Cast::string(__('media.lib.trash_none_brand')) : '',
+                $documents > 0 ? MediaDeleteRights::documentsOnly($documents, self::num($documents)) : '',
+            ]));
+        }
+
+        // who may delete any file has no other reason: what held it is over by now, and another try sends it
+        return Cast::string(__(MediaDeleteRights::any() ? 'media.err_unexpected' : 'media.lib.trash_none_mine'));
+    }
+
+    /** How many targets() are a brand image of the website. */
+    private function brandFilesOfTargets(): int
+    {
+        return Media::query()->whereIn('ulid', $this->targets())->whereIn('id', BrandMediaIds::query())->count();
     }
 
     /** How many targets() are the file of a published library document and no brand image. */

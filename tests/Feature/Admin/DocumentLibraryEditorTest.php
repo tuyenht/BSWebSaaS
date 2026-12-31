@@ -344,13 +344,36 @@ it('keeps the time of a scheduled document whose file is gone, and says so', fun
         $says = 'Chưa đăng và chưa đổi được giờ đăng vì tài liệu chưa có tệp. Giờ đã hẹn vẫn giữ nguyên, nhưng đến giờ đó tài liệu chỉ lên website khi đã có tệp. Hãy chọn tệp rồi thử lại.';
 
         $editor = dleOpen($user, $post)->set('scheduleAt', dleTime(5))->call('save')
-            ->assertHasErrors('scheduleAt')->assertHasNoErrors('workflow')->assertSee($says)->assertDontSee('bản nháp vẫn được giữ');
-        expect($editor->errors()->first('scheduleAt'))->toBe($says);
+            ->assertHasErrors('scheduleAt')->assertHasNoErrors('workflow')->assertSee('Chưa lưu được: tài liệu chưa có tệp nên chưa đổi được giờ đăng.')->assertDontSee('bản nháp vẫn được giữ');
+        expect($editor->errors()->first('scheduleAt'))->toBe('Chưa lưu được: tài liệu chưa có tệp nên chưa đổi được giờ đăng. Giờ đã hẹn vẫn giữ nguyên. Hãy chọn tệp rồi lưu lại; những gì bạn sửa vẫn còn trên màn hình.');
 
         $editor = dleOpen($user, $post)->call('publish')->assertHasErrors('legalFiles');
         expect($editor->errors()->first('legalFiles'))->toBe($says)
             ->and($post->fresh()->status)->toBe('scheduled')
             ->and($post->fresh()->published_at?->equalTo($post->published_at))->toBeTrue();
+    });
+});
+
+it('asks for the file before another time is saved, so nothing is stored and the file taken off can be put back', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dlePost(dleSection());
+        $file = dleFile('catalogue');
+        app(LegalDocumentFiles::class)->attachOne($post, $file->ulid, $user);
+        app(TransitionEntryStatus::class)->handle($post->fresh(), EntryStatus::Scheduled, $user, now()->addDays(2));
+        $at = $post->fresh()->published_at;
+
+        $editor = dleOpen($user, $post)->set('title', 'Tên mới')->call('dropLegalFile', $file->ulid)->set('scheduleAt', dleTime(5))->call('save')
+            ->assertHasErrors('scheduleAt')->assertSet('saveFailed', true)->assertSeeHtml('id="entry-legal-undo"');
+        expect($editor->errors()->first('scheduleAt'))->toBe(__('document_library.ed_time_no_file'))
+            ->and(dleFiles($post))->toBe([$file->ulid])
+            ->and($post->translations()->value('title'))->toBe('Catalogue')
+            ->and($post->fresh()->published_at?->equalTo($at))->toBeTrue();
+
+        $editor->call('undoLegalFile')->assertSet('legalFiles', [$file->ulid])->call('save')->assertHasNoErrors();
+        expect(dleFiles($post))->toBe([$file->ulid])
+            ->and($post->translations()->value('title'))->toBe('Tên mới')
+            ->and($post->fresh()->published_at?->greaterThan($at))->toBeTrue();
     });
 });
 
@@ -366,6 +389,44 @@ it('names the version that chooses the file of a scheduled document, in another 
         Livewire::actingAs($user)->test(Editor::class, ['ulid' => $post->ulid, 'locale' => 'en'])->call('publish')->assertHasErrors('legalFiles')
             ->assertSee("Giờ đã hẹn vẫn giữ nguyên, nhưng đến giờ đó tài liệu chỉ lên website khi đã có tệp. Tệp được chọn ở bản {$source}, ngôn ngữ mặc định của website.");
         expect($post->fresh()->status)->toBe('scheduled');
+
+        // another time is asked for in that language too
+        $editor = Livewire::actingAs($user)->test(Editor::class, ['ulid' => $post->ulid, 'locale' => 'en'])->set('scheduleAt', dleTime(5))->call('save')->assertHasErrors('scheduleAt');
+        expect($editor->errors()->first('scheduleAt'))->toBe(__('document_library.ed_time_no_file_lang', ['lang' => $source]))
+            ->and($post->fresh()->published_at?->equalTo($post->published_at))->toBeTrue();
+    });
+});
+
+it('leaves the answer to the plan when a scheduled post is filed under a library it does not give, before a missing file is told', function (): void {
+    deleteAllPlans();
+    $plan = (int) DB::connection('pgsql_admin')->table('plans')->insertGetId(['key' => 'dle-khong-tai-lieu', 'name' => 'Gói', 'is_active' => true, 'is_free' => false, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'sections.services', 'value' => 'true']);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
+    config(['tenancy.writes_by_plan' => true]);
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $library = dleSection();
+        $post = dlePost(dleSection('services'));
+        app(TransitionEntryStatus::class)->handle($post->fresh(), EntryStatus::Scheduled, $user, now()->addDays(2));
+        $at = $post->fresh()->published_at;
+
+        dleOpen($user, $post->fresh())->set('categoryId', $library->id)->set('scheduleAt', dleTime(5))->call('save')
+            ->assertDontSee('tài liệu chưa có tệp nên chưa đổi được giờ đăng')
+            ->assertSee(__('entries.err_plan_section_read_only', ['section' => 'Mục '.DocumentLibrary::KEY]));
+        expect($post->fresh()->published_at?->equalTo($at))->toBeTrue();
+    });
+})->after(fn () => deleteAllPlans());
+
+it('saves the words of a scheduled document that has no time stored', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dleUser();
+        $post = dleScheduledBare($user);
+        Entry::query()->whereKey($post->id)->update(['published_at' => null]);
+
+        $editor = dleOpen($user, $post->fresh())->set('title', 'Tên mới')->call('save')->assertHasErrors('scheduleAt');
+        expect($editor->errors()->first('scheduleAt'))->toBe(__('document_library.no_file'))
+            ->and($post->translations()->value('title'))->toBe('Tên mới')
+            ->and($post->fresh()->published_at)->toBeNull();
     });
 });
 

@@ -6,7 +6,10 @@ use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\DocumentLibrary;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Media\Models\Media;
+use App\Modules\Media\Models\Mediable;
 use App\Modules\Provisioning\ContentPack\Applier;
 use App\Modules\Provisioning\ContentPack\PackReader;
 use App\Modules\Provisioning\ContentPack\PackRejected;
@@ -15,6 +18,7 @@ use App\Modules\Provisioning\ContentPack\PlanItem;
 use App\Modules\Provisioning\ContentPack\Planner;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Site;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\ContentPacks;
 use Tests\Fixtures\StorefrontCards;
@@ -67,6 +71,18 @@ function pldStaffPost(int $siteId, string $categorySlug, string $status = 'publi
         $post->assignCategories([(int) TaxonomyTranslation::query()->where('slug', $categorySlug)->value('taxonomy_id')]);
 
         return $post->id;
+    });
+}
+
+/** A file of the library, attached to the post as its document; its id. */
+function pldAttach(int $siteId, int $post): int
+{
+    return ContentPacks::in($siteId, function () use ($siteId, $post): int {
+        $file = Media::query()->create(['collection' => 'library', 'slug' => 'catalogue', 'hash' => hash('sha256', 'catalogue'), 'disk' => 'r2',
+            'storage_key' => "s{$siteId}/library/catalogue-abcdef123456.pdf", 'original_filename' => 'catalogue.pdf', 'mime' => 'application/pdf', 'size' => 1024]);
+        Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'entry', 'mediable_id' => $post, 'site_id' => $siteId, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => 0]);
+
+        return $file->id;
     });
 }
 
@@ -190,4 +206,84 @@ it('refuses to make the document library on a category that holds a live post wi
     ContentPacks::in($this->siteId, fn () => Entry::query()->findOrFail($post)->update(['status' => 'draft']));
     [$exit, $output] = ContentPacks::load();
     expect($exit)->toBe(0, $output)->and(pldSections($this->siteId))->toContain(DocumentLibrary::KEY);
+});
+
+it('holds the documents staff published, then their files, before it locks a category and writes the section', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    $post = pldStaffPost($this->siteId, 'thong-bao');
+    pldAttach($this->siteId, $post);
+    pldPack($this->folder, ['items' => [pldSection(DocumentLibrary::KEY, PLD_CATEGORY)]]);
+    $log = [];
+    DB::listen(static function (QueryExecuted $query) use (&$log): void {
+        $log[] = [strtolower($query->sql), $query->bindings];
+    });
+
+    [$exit, $output] = ContentPacks::load();
+    $first = static fn (Closure $is): ?int => array_key_first(array_filter($log, static fn (array $query): bool => $is($query[0])));
+    $posts = $first(static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for update'));
+    $files = $first(static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for key share'));
+    $categories = $first(static fn (string $sql): bool => str_contains($sql, 'from "taxonomies"') && str_ends_with($sql, 'for no key update'));
+    $write = $first(static fn (string $sql): bool => preg_match('/^(insert into|update) "?(content_sections|taxonomies)/', $sql) === 1);
+
+    expect($exit)->toBe(0, $output)
+        ->and($posts)->not->toBeNull()->and($files)->not->toBeNull()->and($categories)->not->toBeNull()->and($write)->not->toBeNull()
+        ->and($posts)->toBeLessThan($files)
+        ->and($files)->toBeLessThan($categories)
+        ->and($categories)->toBeLessThan($write)
+        ->and(pldSections($this->siteId))->toContain(DocumentLibrary::KEY)
+        ->and(ContentPacks::in($this->siteId, fn () => app(LegalDocumentFiles::class)->of([$post])))->toHaveKey($post);
+});
+
+it('keeps in the Trash the only file of a published post while a load brings the post into the library', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    $file = pldAttach($this->siteId, pldStaffPost($this->siteId, 'thong-bao'));
+    ContentPacks::in($this->siteId, fn () => Media::query()->findOrFail($file)->delete());
+    pldPack($this->folder, ['items' => [pldSection(DocumentLibrary::KEY, PLD_CATEGORY)]]);
+    $admin = DB::connection('pgsql_admin');
+    // what taking it back out asks for: nothing comes back while the load holds the file
+    $free = static fn (): array => array_column($admin->select('select id from media where id = ? for update skip locked', [$file]), 'id');
+    expect($free())->toBe([$file]);
+    $found = null;
+    DB::listen(static function (QueryExecuted $query) use ($free, &$found): void {
+        if ($query->connectionName !== 'pgsql_admin' && preg_match('/^insert into "?content_sections/', strtolower($query->sql)) === 1) {
+            $found = $free();
+        }
+    });
+
+    [$exit, $output] = ContentPacks::load();
+
+    expect($exit)->not->toBe(0)
+        ->and($output)->toContain('documents of the library without a file: 1 (')
+        ->and($found)->toBe([])
+        ->and($free())->toBe([$file])
+        ->and(pldSections($this->siteId))->not->toContain(DocumentLibrary::KEY);
+});
+
+it('holds the file of a document whose publishing was under way when the load began', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    $post = pldStaffPost($this->siteId, 'thong-bao', 'draft');
+    $file = pldAttach($this->siteId, $post);
+    pldPack($this->folder, ['items' => [pldSection(DocumentLibrary::KEY, PLD_CATEGORY)]]);
+    $admin = DB::connection('pgsql_admin');
+    $free = null;
+    DB::listen(static function (QueryExecuted $query) use ($admin, $post, $file, &$free): void {
+        $sql = strtolower($query->sql);
+        if ($query->connectionName === 'pgsql_admin') {
+            return;
+        }
+        if (str_contains($sql, 'from "entries"') && str_contains($sql, '"mediables"') && str_ends_with($sql, 'for update')) {
+            $admin->table('entries')->where('id', $post)->where('status', 'draft')->update(['status' => 'published', 'published_at' => now()]);
+        }
+        if (preg_match('/^insert into "?content_sections/', $sql) === 1) {
+            // what a move to the Trash asks for: nothing comes back while the load holds the file
+            $free = $admin->select('select id from media where id = ? for update skip locked', [$file]);
+        }
+    });
+
+    [$exit, $output] = ContentPacks::load();
+
+    expect($exit)->toBe(0, $output)->and($free)->toBe([]);
 });

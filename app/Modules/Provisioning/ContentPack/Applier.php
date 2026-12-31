@@ -33,6 +33,7 @@ use App\Modules\Cms\Support\BlockUsageIndex;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
@@ -93,6 +94,24 @@ final class Applier
         private readonly FirstOwner $owner,
         private readonly LegalDocumentPublication $documents,
     ) {}
+
+    /**
+     * A load that writes a category, a section or a post may turn posts into documents of the library: the published
+     * posts with a stored document and their files are locked here, and with them (when there is such a post) the
+     * files the plan names. Called with the dry run's plan, before the plan is read again: that read locks every
+     * category, and a save holds its post first, then its categories. Called once more after that read, for a post
+     * whose publishing was under way the first time: the read waited for it, so it is on the website now.
+     */
+    public function hold(Plan $plan, Planner $planner): void
+    {
+        foreach ($plan->items as $planned) {
+            if ($planned->writes() && in_array($planned->item->kind, ['taxonomy', 'section', 'post'], true)) {
+                LegalDocumentFiles::holdPublished(also: $this->mediaKeys($plan, $planner));
+
+                return;
+            }
+        }
+    }
 
     /** Returns how many items were written. */
     public function apply(Plan $plan, Planner $planner): int
@@ -160,6 +179,22 @@ final class Applier
      */
     private function mediaRows(Plan $plan, Planner $planner): array
     {
+        $keys = $this->mediaKeys($plan, $planner);
+        if ($keys === []) {
+            return [];
+        }
+
+        $rows = [];
+        foreach (Media::query()->choosable()->whereIn('storage_key', $keys)->orderBy('id')->lock('for key share')->get(['id', 'ulid', 'storage_key', 'mime']) as $row) {
+            $rows[$row->storage_key] = $row;
+        }
+
+        return $rows;
+    }
+
+    /** @return list<string> the storage keys the plan's writes name, each once */
+    private function mediaKeys(Plan $plan, Planner $planner): array
+    {
         $keys = [];
         foreach ($plan->items as $planned) {
             if (! $planned->writes()) {
@@ -183,17 +218,8 @@ final class Applier
                 }
             }
         }
-        $keys = array_values(array_unique(array_filter($keys, fn (mixed $key): bool => is_string($key) && $key !== '')));
-        if ($keys === []) {
-            return [];
-        }
 
-        $rows = [];
-        foreach (Media::query()->choosable()->whereIn('storage_key', $keys)->lock('for key share')->get(['id', 'ulid', 'storage_key', 'mime']) as $row) {
-            $rows[$row->storage_key] = $row;
-        }
-
-        return $rows;
+        return array_values(array_unique(array_filter($keys, fn (mixed $key): bool => is_string($key) && $key !== '')));
     }
 
     /**

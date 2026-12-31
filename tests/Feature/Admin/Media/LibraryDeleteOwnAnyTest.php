@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\Catalog\Editor;
+use App\Modules\Admin\Livewire\Entries\Editor as PostEditor;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductImage;
@@ -272,6 +273,22 @@ it('never touches another website\'s file, whatever the delete right', function 
     });
     expect($theirsOwner->id)->not->toBe($me->id);
 })->with(['author', 'editor']);
+
+it('says in the editor\'s picker which chosen files stayed, and why', function (): void {
+    $me = delUser('author');
+    $mine = delFile(1, 'cua-toi.png', $me);
+    $theirs = delFile(1, 'cua-nguoi-khac.png', delUser('editor'));
+
+    app(Tenancy::class)->enter(1, function () use ($me, $mine, $theirs): void {
+        $picker = Livewire::actingAs($me)->test(PostEditor::class)->call('openImagePicker', 'single')
+            ->set('pickerSelected', [$mine->id, $theirs->id])->call('pickerBulkDelete')
+            ->assertSee(__('media.lib.ask_trash_kept', ['n' => 1]));
+        expect(delTrashed())->toBe(['cua-toi.png']);
+
+        $picker->set('pickerSelected', [$theirs->id])->call('pickerBulkDelete')->assertSee(__('media.lib.trash_none_mine'));
+        expect(delTrashed())->toBe(['cua-toi.png']);
+    });
+});
 
 it('applies the same rules in the editor\'s picker', function (): void {
     $me = delUser('author');

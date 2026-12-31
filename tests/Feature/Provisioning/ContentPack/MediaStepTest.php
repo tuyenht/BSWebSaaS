@@ -4,6 +4,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Support\MediaStorage;
@@ -576,6 +577,31 @@ it('writes the download button again when its document left the library for good
 
     [, $settled] = ContentPacks::run();
     expect(ContentPacks::verdict($settled, 'page:/gioi-thieu'))->toBe('unchanged');
+});
+
+it('locks the files a load writes together with the files of the published documents, in one ordered read', function (): void {
+    ContentPacks::item($this->folder, 'posts.json', 'post:giai-thuong-mau', fn (array $item): array => ['image' => ['media' => 'header']] + $item);
+    mediaLoad();
+    ContentPacks::in($this->siteId, function (): void {
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now()->subDay()]);
+        $file = Media::query()->create(['collection' => 'library', 'slug' => 'catalogue', 'hash' => hash('sha256', 'catalogue'), 'disk' => 'r2',
+            'storage_key' => "s{$this->siteId}/library/catalogue-abcdef123456.pdf", 'original_filename' => 'catalogue.pdf', 'mime' => 'application/pdf', 'size' => 1024]);
+        Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'entry', 'mediable_id' => $post->id, 'site_id' => $this->siteId, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => 0]);
+    });
+    [$exit, $output] = ContentPacks::run();
+    expect($exit)->toBe(0, $output);
+    $locks = [];
+    DB::listen(static function (QueryExecuted $query) use (&$locks): void {
+        if (str_contains($query->sql, 'from "media"') && str_ends_with($query->sql, 'for key share')) {
+            $locks[] = [$query->sql, $query->bindings];
+        }
+    });
+
+    [$exit, $output] = ContentPacks::run(options: ['--apply' => true, '--plan' => ContentPacks::fingerprint($output)]);
+
+    expect($exit)->toBe(0, $output)
+        ->and($locks[0][0])->toContain('"mediables"')->toContain('order by "id"')
+        ->and($locks[0][1])->toContain(packMedia($this->siteId)['header.png']);
 });
 
 it('reads every file a load writes in one locked query, whatever the number of items naming them', function (): void {

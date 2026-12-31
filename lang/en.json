@@ -16771,11 +16771,13 @@
     "document_library.ed_no_file": "Not published: this document has no file. Choose a file, then publish again; your draft is kept.",
     "document_library.ed_live_no_file": "Not saved: this document is on the website, so it must have a file. Choose a file, then save again; your changes are still on the screen.",
     "document_library.ed_sched_no_file": "Not published, and its time was not changed: this document has no file. The scheduled time still stands, but the document goes on the website then only if it has a file. Choose a file, then try again.",
+    "document_library.ed_time_no_file": "Not saved: this document has no file, so its time cannot be changed. The scheduled time still stands. Choose a file, then save again; your changes are still on the screen.",
     "document_library.restored_draft": "Restored as a draft because this document has no file. Choose a file, then publish again.",
     "document_library.restored_drafts": ":count document(s) came back as drafts because they have no file.",
     "document_library.ed_no_file_lang": "Not published: this document has no file. The file is chosen in the :lang version, the website's default language; your draft is kept.",
     "document_library.ed_live_no_file_lang": "Not saved: this document is on the website, so it must have a file. The file is chosen in the :lang version, the website's default language; your changes are still on the screen.",
     "document_library.ed_sched_no_file_lang": "Not published, and its time was not changed: this document has no file. The scheduled time still stands, but the document goes on the website then only if it has a file. The file is chosen in the :lang version, the website's default language.",
+    "document_library.ed_time_no_file_lang": "Not saved: this document has no file, so its time cannot be changed. The scheduled time still stands. The file is chosen in the :lang version, the website's default language; your changes are still on the screen.",
     "document_library.open_source": "Open the :lang version",
     "document_library.view_only": "View only"
 }

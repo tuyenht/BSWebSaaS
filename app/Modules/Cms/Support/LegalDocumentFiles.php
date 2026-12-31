@@ -15,10 +15,12 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -135,35 +137,98 @@ final readonly class LegalDocumentFiles
      * for each lot of posts it locks, before the first of them, so that their files are locked in the order of
      * the ids, as a move to the Trash locks them, and not post by post.
      *
-     * Their files in the Trash are held too, though they do not count: one taken back out later could be sent
-     * there again. For those nothing is waited for, and one that somebody holds at that moment (it is being
-     * taken back out, or deleted for good) is passed over: a delete for good may itself wait for the post that
-     * has the file as its cover.
+     * When one of the posts has such a file, their files in the Trash are held too, though they do not count: one
+     * taken back out later could be sent there again. For those nothing is waited for, and one that somebody holds
+     * at that moment (it is being taken back out, or deleted for good) is passed over: a delete for good may itself
+     * wait for the post that has the file as its cover.
      *
      * @param  list<Entry>  $entries
      */
     public static function holdAll(array $entries): bool
     {
         $posts = array_values(array_map(static fn (Entry $entry): int => $entry->id, array_filter($entries, static fn (Entry $entry): bool => $entry->type === 'post')));
-        if ($posts === []) {
-            return false;
-        }
-        $live = Media::query()->whereIn('id', self::rowsOf(...$posts)->select('media_id'))
-            ->orderBy('id')->lock('for key share')->pluck('id');
-        if ($live->isEmpty()) {
-            return false;
-        }
-        Media::onlyTrashed()->whereIn('id', self::rowsOf(...$posts)->select('media_id'))
-            ->orderBy('id')->lock('for key share skip locked')->pluck('id');
 
-        return true;
+        return $posts !== [] && self::holdFiles(self::rowsOf(...$posts));
     }
 
     /**
-     * holdAll() for a run in one transaction that locks its posts one by one: all of them are locked first, in
-     * the order of their ids, as the lists lock theirs, then their files. A run without a stored document has no
-     * files to hold: it locks its posts one by one, as they come. Pages are left out: a move of theirs locks
-     * the page tree first.
+     * @param  Builder<Mediable>  $rows  the document rows of the posts whose files are held, as holdAll() says
+     * @param  list<string>  $also  storage keys of other files held in the same read, so all of them are locked in one order
+     * @param  bool  $trashAlone  hold the files in the Trash also when there is no other: for a caller that counts the files later on
+     */
+    private static function holdFiles(Builder $rows, array $also = [], bool $trashAlone = false): bool
+    {
+        $rows->select('media_id');
+        $live = Media::query()->where(static fn (Builder $files) => $files->whereIn('id', clone $rows)
+            ->when($also !== [], static fn (Builder $files) => $files->orWhereIn('storage_key', $also)))
+            ->orderBy('id')->lock('for key share')->pluck('id');
+        if ($live->isNotEmpty() || $trashAlone) {
+            Media::onlyTrashed()->whereIn('id', $rows)->orderBy('id')->lock('for key share skip locked')->pluck('id');
+        }
+
+        return $live->isNotEmpty();
+    }
+
+    /**
+     * For a change that can turn posts on the website into documents of the library: the published posts with a stored
+     * document (in the Trash too) are locked in the order of their ids, then their files as holdAll() holds them. A
+     * file on its way to the Trash is waited for, so the change then counts its post as one without a file. One that
+     * lies in the Trash is held there until the change is done, also when the post has no other: taken out and sent
+     * back meanwhile, it could be counted as a file the post no longer has. One that somebody is taking back out at
+     * that very moment is not held (holdAll() says why nothing is waited for): sent back before the change is done,
+     * it can still be counted so. A post without a stored document has no file to lose. The caller asks before it
+     * writes a category: a save holds its post first, then its categories.
+     *
+     * @param  list<int>|null  $categories  only the posts filed first under one of these; null: every one
+     * @param  list<string>  $also  storage keys of other files the change goes on to hold: locked together with these, in one order
+     */
+    public static function holdPublished(?array $categories = null, array $also = []): void
+    {
+        self::holdPosts(Entry::query()->withTrashed()->where('type', 'post')->where('status', 'published')
+            ->whereIn('id', self::rows()->select('mediable_id'))
+            ->when($categories !== null, static fn (Builder $posts) => $posts
+                ->whereIn('id', self::filed($categories ?? [])->where('position', 0))), $also);
+    }
+
+    /**
+     * holdPublished() for a change that goes on to lock every post filed under these categories, in the order of
+     * their ids: all of them are locked here, in that same order, then the files of theirs. (A post filed there
+     * after this read is locked by the change itself, as before.)
+     *
+     * @param  list<int>  $categories
+     */
+    public static function holdFiled(array $categories): void
+    {
+        self::holdPosts(Entry::query()->withTrashed()->whereIn('id', self::filed($categories)));
+    }
+
+    /**
+     * @param  Builder<Entry>  $entries
+     * @param  list<string>  $also  as holdFiles() says; none is held here when there is no post
+     */
+    private static function holdPosts(Builder $entries, array $also = []): void
+    {
+        $posts = $entries->orderBy('id')->lockForUpdate()->pluck('id')->all();
+        if ($posts !== []) {
+            self::holdFiles(self::rows()->whereIntegerInRaw('mediable_id', $posts), $also, trashAlone: true);
+        }
+    }
+
+    /**
+     * @param  list<int>  $categories
+     * @return QueryBuilder the ids of the posts filed under them
+     */
+    private static function filed(array $categories): QueryBuilder
+    {
+        return DB::table('entry_taxonomies')->select('entry_id')
+            ->where('site_id', app(CurrentSite::class)->id())->whereIntegerInRaw('taxonomy_id', $categories);
+    }
+
+    /**
+     * holdAll() for a run in one transaction that locks its posts one by one, or in several lots: all of them are
+     * locked first (in the Trash too), in the order of their ids, as the lists lock theirs, then their files. A run
+     * without a stored document has no files to hold: it locks its posts as they come. Pages are left out: a move of
+     * theirs locks the page tree first.
      *
      * @param  list<Entry>  $entries
      */
@@ -173,7 +238,7 @@ final readonly class LegalDocumentFiles
         if (count($ids) < 2 || ! self::rowsOf(...$ids)->exists()) {
             return;
         }
-        self::holdAll(array_values(Entry::query()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id', 'type'])->all()));
+        self::holdAll(array_values(Entry::withTrashed()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id', 'type'])->all()));
     }
 
     /**
@@ -346,9 +411,12 @@ final readonly class LegalDocumentFiles
     /** @return Builder<Mediable> the posts' stored document rows */
     private static function rowsOf(int ...$posts): Builder
     {
-        return Mediable::query()
-            ->where('mediable_type', 'entry')
-            ->whereIn('mediable_id', $posts)
-            ->where('collection', self::COLLECTION);
+        return self::rows()->whereIn('mediable_id', $posts);
+    }
+
+    /** @return Builder<Mediable> the stored document rows of every post */
+    private static function rows(): Builder
+    {
+        return Mediable::query()->where('mediable_type', 'entry')->where('collection', self::COLLECTION);
     }
 }

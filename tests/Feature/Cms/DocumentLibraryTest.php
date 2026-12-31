@@ -14,6 +14,7 @@ use App\Modules\Cms\Actions\MoveEntryToSection;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
+use App\Modules\Cms\Actions\Taxonomies\MergeTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\MoveTaxonomy;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Enums\CategoryItemsOnDelete;
@@ -49,6 +50,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\WorkflowState;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -720,6 +722,202 @@ it('locks the files of a whole run before its first document, in the order a mov
         ->and($files($log)[0]['query'])->toContain('order by "id" asc')
         ->and(app(Tenancy::class)->enter(1, static fn (): array => Entry::query()->whereKey($ids)->pluck('status')->all()))->toBe(['published', 'published']);
 })->with(['bulkPublish', 'bulkRestore', 'bulkTransition', 'approvePicked', 'due']);
+
+it('locks every document and file of «Hoàn tác» before the first lot, when it brings back more than one lot', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = dlbUser();
+        $group = dlbGroup();
+        $posts = array_map(static fn (): Entry => dlbPost($group), range(1, 201)); // one lot takes 200
+        $ends = [$posts[0]->id, $posts[200]->id];
+        dlbAttach($posts[0], dlbFile('tep-dau'), $user);
+        dlbAttach($posts[200], dlbFile('tep-cuoi'), $user);
+        $ulids = array_column($posts, 'ulid');
+        $list = Livewire::actingAs($user)->test(Index::class, ['section' => DocumentLibrary::KEY])
+            ->set('selected', array_slice($ulids, 0, 200))->call('bulkTrash')->call('trash', $ulids[200]);
+        expect($list->get('trashUndo'))->toHaveCount(201);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $list->call('undoTrash')->assertSet('trashUndo', null);
+        DB::disableQueryLog();
+        $log = DB::getQueryLog();
+        $first = static fn (string $table, string $lock): int => (int) array_key_first(array_filter($log,
+            static fn (array $query): bool => str_contains($query['query'], 'from "'.$table.'"') && str_ends_with($query['query'], $lock)));
+        $held = $first('entries', 'for update');
+        $files = $first('media', 'for key share');
+
+        expect($log[$held]['bindings'])->toContain(...$ends)
+            ->and($log[$files]['bindings'])->toContain(...$ends)
+            ->and($held)->toBeLessThan($files)
+            ->and(Entry::query()->whereKey(array_column($posts, 'id'))->count())->toBe(201);
+    });
+});
+
+/**
+ * A published post of another section with a stored file, its category, and a group of the library to move that into.
+ *
+ * @return array{user: User, news: Taxonomy, group: Taxonomy, post: Entry, file: Media}
+ */
+function dlbComing(string $from = 'posts'): array
+{
+    $user = dlbUser();
+    $news = dlbGroup($from);
+    $post = dlbPost($news, ['status' => 'published', 'published_at' => now()->subDay()]);
+    $file = dlbFile('catalogue');
+    Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'entry', 'mediable_id' => $post->id, 'site_id' => 1, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => 0]);
+
+    return ['user' => $user, 'news' => $news, 'group' => dlbGroup(), 'post' => $post, 'file' => $file];
+}
+
+it('waits for the move to the Trash of a file whose post comes into the library', function (string $change): void {
+    $made = app(Tenancy::class)->enter(1, dlbComing(...));
+    $this->actingAs($made['user']);
+    $move = static fn () => match ($change) {
+        'its category moves' => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true),
+        'its category is deleted, its posts re-filed' => app(DeleteTaxonomy::class)->handle($made['news']->fresh(), CategoryItemsOnDelete::Reassign, $made['group']->fresh(), evenIfSectionChanges: true),
+        'its category is merged into a group' => app(MergeTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), true),
+        'its category is deleted, a group moves up' => app(DeleteTaxonomy::class)->handle($made['news']->fresh(), CategoryItemsOnDelete::Detach, evenIfSectionChanges: true),
+    };
+    if ($change === 'its category is deleted, a group moves up') {
+        app(Tenancy::class)->enter(1, static fn () => $made['post']->assignCategories([$made['news']->id, $made['group']->id]));
+    }
+    $admin = DB::connection('pgsql_admin');
+
+    $admin->beginTransaction();
+    try {
+        $admin->table('media')->where('id', $made['file']->id)->lockForUpdate()->first(); // as TrashMedia locks what it sends there
+        $admin->table('media')->where('id', $made['file']->id)->update(['deleted_at' => now()]);
+        expect(fn () => app(Tenancy::class)->enter(1, function () use ($move): void {
+            DB::statement("set local lock_timeout = '300ms'");
+            $move();
+        }))->toThrow('lock timeout');
+        $admin->commit();
+    } finally {
+        if ($admin->transactionLevel() > 0) {
+            $admin->rollBack();
+        }
+    }
+
+    app(Tenancy::class)->enter(1, function () use ($made, $move): void {
+        expect(dlbReason($move))->toBe('documents_no_file')
+            ->and($made['news']->fresh()->parent_id)->toBe($made['news']->parent_id);
+    });
+})->with(['its category moves', 'its category is deleted, its posts re-filed', 'its category is merged into a group', 'its category is deleted, a group moves up']);
+
+it('keeps in the Trash the only file of a post that comes into the library, until the change is done', function (string $change, bool $postInTrash): void {
+    $made = app(Tenancy::class)->enter(1, function () use ($postInTrash): array {
+        $made = dlbComing();
+        $made['file']->delete();
+        $postInTrash && $made['post']->delete();
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    $admin = DB::connection('pgsql_admin');
+    // the file as somebody who takes it back out of the Trash would find it: held, or free
+    $free = static fn (): array => $admin->table('media')->where('id', $made['file']->id)->lock('for update skip locked')->pluck('id')->all();
+    expect($free())->toBe([$made['file']->id]);
+    $found = null;
+    DB::listen(function (QueryExecuted $query) use (&$found, $free): void {
+        if ($found === null && $query->connectionName !== 'pgsql_admin' && preg_match('/^\s*(update|insert into|delete from) "?(entry_)?taxonomies/i', $query->sql) === 1) {
+            $found = $free();
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($made, $change): void {
+        expect(dlbReason(static fn () => match ($change) {
+            'its category moves' => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true),
+            'its category is deleted' => app(DeleteTaxonomy::class)->handle($made['news']->fresh(), CategoryItemsOnDelete::Reassign, $made['group']->fresh(), evenIfSectionChanges: true),
+        }))->toBe('documents_no_file');
+    });
+    expect($found)->toBe([])
+        ->and($free())->toBe([$made['file']->id]);
+})->with(['its category moves', 'its category is deleted'])->with(['the post is on the website' => false, 'the post is in the Trash' => true]);
+
+it('takes a file out of the Trash only after the change that holds it there is done', function (): void {
+    $file = app(Tenancy::class)->enter(1, function (): Media {
+        $file = dlbComing()['file'];
+        $file->delete();
+
+        return $file;
+    });
+    $restore = static fn (): array => app(Tenancy::class)->enter(1, function () use ($file): array {
+        DB::statement("set local lock_timeout = '300ms'");
+
+        return app(TrashMedia::class)->restore(Media::onlyTrashed()->whereKey($file->id)->get())->pluck('id')->all();
+    });
+    $admin = DB::connection('pgsql_admin');
+
+    $admin->beginTransaction();
+    try {
+        $admin->table('media')->where('id', $file->id)->lock('for key share skip locked')->first(); // as a change into the library holds it
+        expect($restore)->toThrow('lock timeout');
+    } finally {
+        $admin->rollBack();
+    }
+    expect($restore())->toBe([$file->id]);
+});
+
+it('holds no file for a category of official documents that may not move into the library', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $made = dlbComing(LegalDocumentSection::KEY);
+        $this->actingAs($made['user']);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        expect(dlbReason(fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true)))->toBe('section_locked');
+        DB::disableQueryLog();
+        $log = array_column(DB::getQueryLog(), 'query');
+        // refused whatever the files are: no post and no file waits for it
+        expect(array_filter($log, static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_contains($sql, 'for key share')))->toBe([])
+            ->and(array_filter($log, static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_ends_with($sql, 'for update')))->toBe([]);
+    });
+});
+
+it('locks every post of a category that goes, then their files, before it writes a category', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $made = dlbComing();
+        $draft = dlbPost($made['news']);
+        $this->actingAs($made['user']);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        app(DeleteTaxonomy::class)->handle($made['news']->fresh(), CategoryItemsOnDelete::Reassign, $made['group']->fresh(), evenIfSectionChanges: true);
+        DB::disableQueryLog();
+        $log = DB::getQueryLog();
+        $first = static fn (Closure $is): ?int => array_key_first(array_filter(array_column($log, 'query'), $is));
+        $posts = $first(static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_ends_with($sql, 'order by "id" asc for update'));
+        $files = $first(static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_ends_with($sql, 'order by "id" asc for key share'));
+        $write = $first(static fn (string $sql): bool => preg_match('/^\s*update "?taxonomies/i', $sql) === 1);
+
+        expect($posts)->not->toBeNull()->and($files)->not->toBeNull()->and($write)->not->toBeNull()
+            ->and($log[$posts]['query'])->not->toContain('"status"') // a draft is locked along, in the order of the ids
+            ->and($posts)->toBeLessThan($files)
+            ->and($files)->toBeLessThan($write)
+            ->and($draft->fresh()->taxonomies()->first()?->id)->toBe($made['group']->id)
+            ->and(dlbSend([$made['file']]))->toBe([]);
+    });
+});
+
+it('locks the posts, then their files, before it writes a category that comes into the library', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $made = dlbComing();
+        $this->actingAs($made['user']);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true);
+        DB::disableQueryLog();
+        $log = array_column(DB::getQueryLog(), 'query');
+        $first = static fn (Closure $is): ?int => array_key_first(array_filter($log, $is));
+        $posts = $first(static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_ends_with($sql, 'order by "id" asc for update'));
+        $files = $first(static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_ends_with($sql, 'order by "id" asc for key share'));
+        $write = $first(static fn (string $sql): bool => preg_match('/^\s*update "?taxonomies/i', $sql) === 1);
+
+        expect($posts)->not->toBeNull()->and($files)->not->toBeNull()->and($write)->not->toBeNull()
+            ->and($posts)->toBeLessThan($files)
+            ->and($files)->toBeLessThan($write)
+            ->and($made['news']->fresh()->parent_id)->toBe($made['group']->id)
+            ->and(dlbSend([$made['file']]))->toBe([]); // the document's file from then on
+    });
+});
 
 it('locks every post of an approval or a due run in the order of the ids, one without a file too', function (string $run): void {
     [$ids, $log] = app(Tenancy::class)->enter(1, function () use ($run): array {

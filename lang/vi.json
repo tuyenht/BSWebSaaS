@@ -16771,11 +16771,13 @@
     "document_library.ed_no_file": "Chưa đăng được: tài liệu chưa có tệp. Hãy chọn tệp rồi đăng lại; bản nháp vẫn được giữ.",
     "document_library.ed_live_no_file": "Chưa lưu được: tài liệu đang hiện trên website nên phải có tệp. Hãy chọn tệp rồi lưu lại; những gì bạn sửa vẫn còn trên màn hình.",
     "document_library.ed_sched_no_file": "Chưa đăng và chưa đổi được giờ đăng vì tài liệu chưa có tệp. Giờ đã hẹn vẫn giữ nguyên, nhưng đến giờ đó tài liệu chỉ lên website khi đã có tệp. Hãy chọn tệp rồi thử lại.",
+    "document_library.ed_time_no_file": "Chưa lưu được: tài liệu chưa có tệp nên chưa đổi được giờ đăng. Giờ đã hẹn vẫn giữ nguyên. Hãy chọn tệp rồi lưu lại; những gì bạn sửa vẫn còn trên màn hình.",
     "document_library.restored_draft": "Đã khôi phục thành bản nháp vì tài liệu chưa có tệp. Hãy chọn tệp rồi đăng lại.",
     "document_library.restored_drafts": ":count tài liệu trở về bản nháp vì chưa có tệp.",
     "document_library.ed_no_file_lang": "Chưa đăng được: tài liệu chưa có tệp. Tệp được chọn ở bản :lang, ngôn ngữ mặc định của website; bản nháp vẫn được giữ.",
     "document_library.ed_live_no_file_lang": "Chưa lưu được: tài liệu đang hiện trên website nên phải có tệp. Tệp được chọn ở bản :lang, ngôn ngữ mặc định của website; những gì bạn sửa vẫn còn trên màn hình.",
     "document_library.ed_sched_no_file_lang": "Chưa đăng và chưa đổi được giờ đăng vì tài liệu chưa có tệp. Giờ đã hẹn vẫn giữ nguyên, nhưng đến giờ đó tài liệu chỉ lên website khi đã có tệp. Tệp được chọn ở bản :lang, ngôn ngữ mặc định của website.",
+    "document_library.ed_time_no_file_lang": "Chưa lưu được: tài liệu chưa có tệp nên chưa đổi được giờ đăng. Giờ đã hẹn vẫn giữ nguyên. Tệp được chọn ở bản :lang, ngôn ngữ mặc định của website; những gì bạn sửa vẫn còn trên màn hình.",
     "document_library.open_source": "Mở bản :lang",
     "document_library.view_only": "Chỉ xem"
 }
