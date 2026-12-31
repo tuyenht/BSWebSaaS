@@ -1,12 +1,14 @@
-# Release file: prod 76c24b23 → 094525fb (main). No migration, no one-off command; the engine (scripts/deploy/deploy.sh) does
+# Release file: prod 76c24b23 → bb607183 (main). No migration, no one-off command; the engine (scripts/deploy/deploy.sh) does
 # every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/76c24b23-094525fb.sh
-# Range (`git log 76c24b23..094525fb`): #2640, #2643, #2645, #2648, #2649, #2650, #2652, #2655, #2657; and #2637 (the release file
-#   before this one). 76c24b23 is c05281d8 with the server's own limits, put up apart from the engine
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/76c24b23-bb607183.sh
+# Range (`git log 76c24b23..bb607183`): #2640, #2643, #2645, #2648, #2649, #2650, #2652, #2655, #2656, #2657, #2659, #2660, #2663,
+#   #2664, #2670; and #2637 (the release file before this one). 76c24b23 is c05281d8 with the server's own limits, put up apart from the engine
 #   (scripts/deploy/server-limits-prod-261230.sh).
 #
 # The database does not change and PgBouncer is not started again. No PHP or npm package changes, no image, no file of the server or
-#   of Cloudflare, no queued job, no settings name is added or read anew. One address is added, /admin/settings/header-footer.
+#   of Cloudflare, no queued job, no settings name is added or read anew (config/media.php and config/oauth.php get fixed values
+#   only). Seven addresses are added: /admin/settings/header-footer, and six for choosing pictures in Google Drive, all under
+#   /admin/media/sources: return (a page), and drive, status, files, import and forget (posts of a signed-in member).
 # Declared: schedule. Two daily commands are added, both for websites whose plan includes the section and that do not have it yet:
 #   - cms:open-legal-documents, 02:07 VN: the section «Văn bản» with its ready kinds. The command is older, its daily run is new;
 #   - cms:open-document-library, 02:22 VN: the section «Thư viện tài liệu».
@@ -20,10 +22,11 @@
 #   work side by side: a worker keeps the classes it has used, reads the other classes from the new files, and draws the
 #   screens already compiled. On such a worker these can answer with an error, and nothing is stored then:
 #   - a page visitors read that holds the map of the branches, where the worker had drawn no such map since it started; rarely
-#     another page, on a worker that had only just started;
-#   - publishing a post, saving one with another main category, and moving a category.
+#     another page, the search or the counting of a view, on a worker that had only just started or had served little but sign-ins;
+#   - publishing a post, saving one with another main category, and moving a category;
+#   - in the admin «Bảo mật & Nâng cao» (#2659), where the worker had not drawn it since it started.
 #   Between the clearing of the screens and the reload, seconds, also: the public pages with the new style of footer, unless Cloudflare still
-#   keeps them, and in the admin «Bảo mật & Nâng cao» and «Tích hợp & Theo dõi». A feature turned on for a website in that time
+#   keeps them, and in the admin «Bảo mật & Nâng cao» on the other workers too, and «Tích hợp & Theo dõi». A feature turned on for a website in that time
 #   gets its section from the next daily run.
 #   At the reload itself pages wait for about two seconds, in some cases eight or more, and work that still needs more than about
 #   five seconds may be cut off (measured on a private copy of the server, before its own software was renewed on 28/12). Should
@@ -31,14 +34,20 @@
 #   has ended, it works.
 #
 # What visitors get:
-#   - the bar on top of the pages (#2640): an address, a phone number or an email that nobody chose otherwise is now the one of
-#     «Thông tin chung», so words typed into that bar long ago may change. Words in front of a colon stay. Step 8 shows what changed;
+#   - the bar on top of the pages (#2640): the FIRST address, the first phone number and the first email of that bar, where nobody
+#     chose otherwise, are now those of «Thông tin chung», so words typed there long ago may change. A second one of a kind keeps
+#     its own words, and so do words in front of a colon. Step 8 shows what changed;
 #   - the map of the branches: «Gọi điện» dials the branch's own number where it has one (#2648);
 #   - the new style of footer: the last year follows the website's own clock; where the contacts are switched off the address goes too, not
 #     only the phone and the email (#2648);
 #   - the counter of Cloudflare Web Analytics is on the pages only while the website's plan includes the tracking tools (#2648);
 #   - a page asked for while the cache server is still reading its data back after a restart waits for it, up to about two seconds, instead
-#     of an error (#2652). It holds for the background work too, whose workers step 7 starts again.
+#     of an error (#2652). It holds for the background work too, whose workers step 7 starts again;
+#   - the box under a search field suggests a category only when it has something to read, as the sitemap does (#2660);
+#   - on a website under maintenance (#2659, #2664): whoever comes from a network address its owner listed sees the website, and no
+#     shared cache keeps those answers; nobody is listed until the owner does it. /llms.txt closes with the pages (503);
+#   - the year at the foot of the pages turns with the website's own clock, not seven hours late; on the platform's own pages
+#     and in its emails with Vietnam's (#2670).
 #
 # What the people of a website get:
 #   - a new screen «Đầu trang & chân trang» (#2648). Where the website still has the older style of header or footer, the first
@@ -50,10 +59,17 @@
 #   - two people working on the same category or its posts at once: one waits, or is told to try again, where the rule about the
 #     file of a document could be missed before (#2643);
 #   - an owner of a new website for whom nobody chose a password has none, and «Đổi mật khẩu» says how to get one (#2657).
-#     Accounts already there do not change.
+#     Accounts already there do not change;
+#   - under the switch of the maintenance on «Bảo mật & Nâng cao», while it is on: a box for the addresses that still see the
+#     website (#2659), empty at first;
+#   - no page, post, category or product can take an address in /fonts or /build any more: the web server has browsers keep what
+#     answers there for weeks. One that stands there keeps its address (#2664).
 #   A PAGE OF «Tích hợp & Theo dõi» OPENED BEFORE THE RELOAD is loaded again before anything is saved on it: it does not know the field
 #   of the Cloudflare counter, and a save from it takes the stored code of that counter away. Step 8 compares whether the home page
-#   still has the counter, and says it again. A page of the admin opened before the reload does not lock by itself either.
+#   still has the counter, and says it again; such a page may be saved much later, so a person looks again some hours later and
+#   the next day. An owner's PAGE OF «Bảo mật & Nâng cao» OPENED BEFORE THE RELOAD does not know the minutes of the lock: a save from
+#   it sets them back to «Tắt», where they were chosen meanwhile. The addresses of the maintenance and its switch it leaves as
+#   they are. A page of the admin opened before the reload does not lock by itself either.
 #
 # Switched off, and it stays off:
 #   - learning a website's manner of writing from its own posts, its screen «Văn phong thương hiệu» and the choice of its notice
@@ -66,6 +82,12 @@
 #   - read-only screens by plan (tenancy.writes_by_plan, a plain false in the code).
 #   Steps 0 and 5 stop when one of them is on, or when the settings file would switch one on at the reload. Step 8 reads them
 #   all again.
+# Off as well, by itself and without a stop:
+#   - choosing pictures in Google Drive (#2656, #2663): in the box for choosing a picture its tile stays grey and cannot be pressed,
+#     as before, and the six addresses give a member nothing, until staff enter the keys of a Google app of its own with
+#     `media:google-picture-keys` (docs/design_handoff_media_picker/OAUTH-SETUP.md). Those keys are kept encrypted in
+#     platform_settings, never in the settings file. It is a step of its own, first with a test app; this file does not do it. Step 8
+#     says how it stands and does not stop for it.
 #
 # Rollback to 76c24b23 (code), possible at any time while ordering is off; the rollback itself removes nothing, and the server's own
 #   limits stay. What the older code does with what was stored meanwhile:
@@ -77,11 +99,17 @@
 #     until a menu is put at «Chân trang». «Gọi điện» dials the company's number;
 #   - the address is in the footer again where the contacts are switched off, and the Cloudflare counter is on the pages whatever the plan. A
 #     code of it that was taken away meanwhile does not come back;
+#   - the addresses that see a website under maintenance are kept and count for nothing: those people see the closed page like
+#     anyone. The first change of the maintenance saved there drops the list. /llms.txt answers under maintenance again;
+#   - keys entered for Google Drive stay, encrypted, and nothing reads them: its tile is grey again, and a choice under way ends with an
+#     error. Pictures that came from there are files of the library like any other;
 #   - «Nhật ký hoạt động» names the new kinds of line «Thao tác khác»; an owner without a password signs in as before, and «Đổi mật khẩu» no longer
 #     says how to get one. No queued job or event of this release is left behind.
 #   While the files change back and until the reload, the files this release adds are gone from the disk. An error can then come from
-#   «Đầu trang & chân trang»; from every screen of a website's admin, on a worker that had served none since it started; and from
-#   the public pages with the new style of footer, on a worker that had served no public page. After the reload it works.
+#   «Đầu trang & chân trang»; from every screen of a website's admin, on a worker that had served none since it started; from the
+#   box for choosing a picture, the admin of a website that limits it to some addresses and the closed page of one under maintenance,
+#   each on a worker that had served no such thing; and from the public pages with the new style of footer, on a worker that had served no public page. After the
+#   reload it works.
 #   The build is made anew within that time. Should that fail, the run stops there: run "rollback" again at once.
 #   The pages kept at the edge are dropped, as at every release. The rollback leaves the server's own software (the images of the wave
 #   of 28/12) and its limits as they are: going back in those is `scripts/deploy/runtime-wave-prod-261228.sh rollback` and
@@ -99,15 +127,15 @@
 # After the release. Step 8 checks: the addresses with the server's file, a list past its end, a redirect with a question, the
 #   sitemap and /llms.txt against what they named before, the session cookie, the build on both sign-in pages, what a guest gets from
 #   «Tài khoản của tôi», «Đầu trang & chân trang», the switcher's list and the page of a further website, that the workers know the two
-#   addresses of the lock, the wait for the cache server in the configuration, the AI providers against the state before, the switches,
-#   Horizon, the failed jobs, the app log, the cards of six lists by their links and order, the buttons of the blocks at 20
+#   addresses of the lock and the six of Google Drive, whether Google Drive is off, the wait for the cache server in the
+#   configuration, the AI providers against the state before, the switches, Horizon, the failed jobs, the app log, the cards of six lists by their links and order, the buttons of the blocks at 20
 #   addresses (18 pages, /llms.txt and an unknown one) by their words and address, the items of the bar on top and the Cloudflare
 #   counter of the home page against the state before, and the two daily commands with --dry-run. Step 6 looks for this release's own
 #   strings in the build.
 #   People check (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
 OLD=76c24b236287deb4a25841a6659e0625f6a81d8b
-TARGET=094525fbe44cd1d12d786314135e249ebe073eca
+TARGET=bb607183ea857af8f1eae9c5c6a606ad1cb99ebe
 HOST=ckanvinh.vn
 # asked in step 0 (old code) and step 8, each with the same answer, whatever it is: the public pages, the list of official
 # documents (/van-ban, on a website that has one), the sitemap,
@@ -124,9 +152,10 @@ SCHEDULE_REMOVED=()
 ENV_DEFAULT_OK=()
 ONEOFFS_PRE=()
 ONEOFFS=()
+# loaded only when somebody opens the pane of Google Drive (#2663)
+BUILD_DYNAMIC=(resources/js/media-picker-gdrive.js)
 # the name the time of the last use is kept under in the browser (the lock after a time without use), and the width from which the
 # page builder's bar changes on a phone with the text enlarged
-BUILD_DYNAMIC=()
 BUILD_MARKERS=('resources/js/app.js bs-admin-use' 'resources/css/admin-builder.css 240.02px')
 
 REL_CONSOLE=website.baoson.net     # the console's host
@@ -141,11 +170,12 @@ REL_CACHE_MSG='could not read the memory use of the cache server'     # the hour
 REL_PRICE_MSG='the price entered in ai_model_prices is not used'     # the cost is written at the configuration's price
 REL_NO_PRICE_MSG='has no list price ('     # no price anywhere: the cost is written as 0
 REL_LOCK_MSG='The lock of the screen was not kept'     # the cache server did not take a lock: the page asks again by itself
-REL_LEGAL_MSG='Opening the legal documents section failed for a site'     # the next daily run tries that website again
+REL_LEGAL_MSG='Opening the legal documents section failed for a site'     # only when the feature is turned on for one website; the next daily run tries it again
 REL_LIBRARY_MSG='Opening the document library failed for a site'     # as above
 REL_LOADING_MSG='is loading the dataset in memory'     # the cache server took longer to read its data back than a request waits
 # counted in the whole app log in step 0 and again in step 8
 REL_LINES=("$REL_GUARD_MSG" "$REL_LOST_MSG" "$REL_FAULT_MSG" "$REL_BAND_MSG" "$REL_DNS_MSG" "$REL_READS_MSG" "$REL_CACHE_MSG" "$REL_PRICE_MSG" "$REL_NO_PRICE_MSG" "$REL_LOCK_MSG" "$REL_LEGAL_MSG" "$REL_LIBRARY_MSG" "$REL_LOADING_MSG" 'Scheduled command [' 'Scheduled background command failed' 'The work for website')
+REL_NIGHT_LINES='«Scheduled command [» và «The work for website»'     # what a daily run of the two section commands logs when it fails
 REL_BACK='Lùi được bất cứ lúc nào khi khách chưa được tự đặt đơn: thêm "rollback" vào dòng tmux của bản này sẽ về 76c24b23; cơ sở dữ liệu không đổi. KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút.'
 
 # ------------------------------------------------------------------------------------------- SQL (all read-only)
@@ -304,11 +334,12 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
         note "!! $REL_BACK"
         note "Cơ sở dữ liệu không đổi, không có gì phải khởi động lại ở phần đó"
         note "!! Mỗi đêm có thêm hai việc: 02:07 mở mục «Văn bản», 02:22 mở mục «Thư viện tài liệu» cho website nào gói có mục đó mà chưa có. Từ đêm đầu tiên sau bản này các website đó có thêm mục mới trong menu quản trị và trang danh sách của mục đó. Bước 8 chỉ chạy thử (--dry-run, không ghi gì) và in con số"
-        note "Người xem website: địa chỉ, số điện thoại, email ở thanh trên cùng lấy theo «Thông tin chung», trừ mục đã chọn tự nhập; nút «Gọi điện» trên bản đồ chi nhánh gọi số riêng của chi nhánh nếu có; chân trang kiểu mới đã tắt phần liên hệ thì ẩn cả địa chỉ; mã đo lượt xem Cloudflare chỉ có trên trang khi gói của website có công cụ đo"
-        note "Trang quản trị có màn mới «Đầu trang & chân trang»: website còn kiểu cũ thì lần lưu đầu tiên ở đó đổi kiểu hiển thị (màn hỏi trước, chưa có nút đổi lại). «Bảo mật & Nâng cao» có thêm «Tự khóa màn hình quản trị khi không dùng», đang tắt cho tới khi Chủ website chọn. Bản này không tự khóa ai"
-        note "!! Ai đang mở sẵn màn «Tích hợp & Theo dõi» từ trước lúc nạp lại phải tải lại trang rồi mới lưu: lưu từ trang cũ sẽ làm mất mã đo lượt xem Cloudflare đã nhập"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây ở các bản trước) mã cũ và mã mới chạy cạnh nhau. Trang khách xem có bản đồ chi nhánh có thể báo lỗi, hiếm khi là trang khác; trong quản trị, đăng bài, đổi chuyên mục chính của bài và chuyển chuyên mục có thể báo lỗi, khi đó chưa lưu gì. Vài giây ngay trước lúc nạp lại, thêm các trang khách xem có chân trang kiểu mới mà Cloudflare không còn giữ sẵn, và hai màn «Bảo mật & Nâng cao», «Tích hợp & Theo dõi»; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
-        note "Nếu lùi: từ lúc tệp đổi về tới lúc nạp lại, màn quản trị của website mở mới và trang khách xem có chân trang kiểu mới có thể báo lỗi; nạp lại xong thì mở lại là được. Bước dựng giao diện nằm trong khoảng đó: nếu hỏng thì chạy «rollback» lại ngay"
+        note "Người xem website: địa chỉ, số điện thoại, email ở thanh trên cùng lấy theo «Thông tin chung», chỉ mục đầu tiên của mỗi loại và trừ mục đã chọn tự nhập; nút «Gọi điện» trên bản đồ chi nhánh gọi số riêng của chi nhánh nếu có; chân trang kiểu mới đã tắt phần liên hệ thì ẩn cả địa chỉ; mã đo lượt xem Cloudflare chỉ có trên trang khi gói của website có công cụ đo; ô tìm kiếm chỉ gợi ý chuyên mục đã có nội dung; website đang bảo trì đóng cả /llms.txt; năm ở chân trang theo giờ của website"
+        note "Trang quản trị có màn mới «Đầu trang & chân trang»: website còn kiểu cũ thì lần lưu đầu tiên ở đó đổi kiểu hiển thị (màn hỏi trước, chưa có nút đổi lại). «Bảo mật & Nâng cao» có thêm «Tự khóa màn hình quản trị khi không dùng», đang tắt cho tới khi Chủ website chọn. Bản này không tự khóa ai. Khi bật bảo trì, có thêm ô «Máy vẫn xem được website khi bảo trì», đang để trống. Đường dẫn nằm trong /fonts và /build không đặt được cho trang mới; trang đã ở đó giữ nguyên"
+        note "Chọn ảnh từ Google Drive có trong bản này nhưng đang tắt: ô «Google Drive» trong hộp «Chọn ảnh» vẫn mờ như trước cho tới khi nhập khóa Google bằng lệnh riêng. Bản này không nhập khóa"
+        note "!! Ai đang mở sẵn màn «Tích hợp & Theo dõi» từ trước lúc nạp lại phải tải lại trang rồi mới lưu: lưu từ trang cũ sẽ làm mất mã đo lượt xem Cloudflare đã nhập. Màn «Bảo mật & Nâng cao» cũng vậy: Chủ website lưu từ trang cũ sẽ đưa «Tự khóa màn hình quản trị khi không dùng» về «Tắt»"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây ở các bản trước) mã cũ và mã mới chạy cạnh nhau. Trang khách xem có bản đồ chi nhánh có thể báo lỗi, hiếm khi là trang khác; trong quản trị, đăng bài, đổi chuyên mục chính của bài, chuyển chuyên mục và màn «Bảo mật & Nâng cao» có thể báo lỗi, khi đó chưa lưu gì. Vài giây ngay trước lúc nạp lại, thêm các trang khách xem có chân trang kiểu mới mà Cloudflare không còn giữ sẵn, và màn «Tích hợp & Theo dõi»; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
+        note "Nếu lùi: từ lúc tệp đổi về tới lúc nạp lại, màn quản trị của website mở mới, hộp «Chọn ảnh» và trang khách xem có chân trang kiểu mới có thể báo lỗi; nạp lại xong thì mở lại là được. Bước dựng giao diện nằm trong khoảng đó: nếu hỏng thì chạy «rollback» lại ngay"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
@@ -354,7 +385,7 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
 }
 
 release_smoke() { # after the engine asked every address of PAGES again
-    local css js s n out u cmd name at seen new failed
+    local css js s n out u cmd name at seen new failed beacon
 
     # ---- the build in place: a worker reads the build's list of files once in its life, so one that had read an older list
     # may name an older file. Step 7 cures it
@@ -376,9 +407,14 @@ release_smoke() { # after the engine asked every address of PAGES again
         s=$(rel_leads "$HOST" "$u") || die "không gọi được $u trong máy chủ"
         expect "người chưa đăng nhập hỏi $u được đưa tới trang đăng nhập" "$s" "302 /admin/login"
     done
-    # the lock of the screen: its two addresses answer as an older one behind the same gates, so the workers know them
+    # where a choice of pictures in Google Drive ends: the same gates as the sign-in page, and a small page for a guest too
+    n=$(rel_inside "$HOST" /admin/login status) || die "không gọi được trang đăng nhập trong máy chủ"
+    s=$(rel_inside "$HOST" /admin/media/sources/return status) || die "không gọi được /admin/media/sources/return trong máy chủ"
+    expect "người chưa đăng nhập mở /admin/media/sources/return được trả như trang đăng nhập" "$s" "$n"
+    # the lock of the screen and Google Drive: their addresses answer as an older one behind the same first gates, so the workers
+    # know them
     n=$(rel_posted /admin/session/ping) || die "không gọi được /admin/session/ping trong máy chủ"
-    for u in /admin/session/lock /admin/session/unlock; do
+    for u in /admin/session/lock /admin/session/unlock /admin/media/sources/{drive,status,files,import,forget}; do
         s=$(rel_posted "$u") || die "không gọi được $u trong máy chủ"
         expect "người chưa đăng nhập gửi tới $u bị từ chối như ở /admin/session/ping" "$s" "$n"
     done
@@ -415,6 +451,14 @@ EOT
     else echo "LƯU Ý /tin-tuc?page=50 trả '$s', chờ 404. Đúng khi mục Tin tức có tới 50 trang bài; không phải vậy thì nhắn AI."; fi
     rel_switches "Bản mới đang phục vụ. Nhắn AI ngay. $REL_BACK"
     RESUME=
+    # Google Drive: --show reads one row and writes nothing. Its answer is not printed: it may name the end of a client id
+    s=$(art media:google-picture-keys --show 2>&1 || true)
+    case "$s" in
+        *'No keys are set: Google Drive is off.'*) echo "OK   đang tắt: chọn ảnh từ Google Drive (chưa nhập khóa Google)" ;;
+        *'Google Drive is off.'*) echo "OK   đang tắt: chọn ảnh từ Google Drive (đã có khóa, công tắc tắt)" ;;
+        *'Google Drive is on.'*) echo "LƯU Ý chọn ảnh từ Google Drive đang BẬT. Đúng khi anh đã cho nhập khóa Google; không phải vậy thì nhắn AI." ;;
+        *) echo "LƯU Ý không đọc được chọn ảnh từ Google Drive đang bật hay tắt. Nhắn AI." ;;
+    esac
 
     # ---- background work
     n=$(rel_horizon_running)
@@ -496,6 +540,7 @@ EOT
         diff <(printf '%s\n' "$n") <(printf '%s\n' "$s") | grep '^[<>]' | sed -n '1,20s/^/       /p' || true
     fi
     s=$(rel_beacon) || die "không đọc được trang chủ"
+    beacon=$s
     n=$(cat "$STATE/beacon-before" || true)
     if [ "$s" = "$n" ]; then echo "OK   mã đo lượt xem Cloudflare trên trang chủ như trước khi lên (1 có, 0 không): $s"
     else echo "LƯU Ý mã đo lượt xem Cloudflare trên trang chủ: lúc này '$s', trước khi lên '$n' (1 có, 0 không). Đúng khi vừa có người đổi nó hoặc gói của website không có công cụ đo; không phải vậy thì nhập lại ở «Tích hợp & Theo dõi» rồi nhắn AI."; fi
@@ -506,7 +551,11 @@ EOT
         IFS='|' read -r cmd name at <<<"$u"
         out=$(art "$cmd" --dry-run 2>&1 || true)   # a website that failed ends it with an error: its count says so
         s=$(sed -nE 's/^Checked ([0-9]+) website\(s\); would create the section on ([0-9]+); failed on ([0-9]+)\.$/\1 \2 \3/p' <<<"$out")
-        [[ "$s" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || die "chạy thử $cmd --dry-run không ra dòng kết quả: $(tail -2 <<<"$out")"
+        # not a stop: only a count is missing, the website serves as it should
+        if ! [[ "$s" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]]; then
+            echo "LƯU Ý chạy thử $cmd --dry-run không ra dòng kết quả: $(tail -n 2 <<<"$out"). Website không bị ảnh hưởng; nhắn AI chạy thử lại trước $at."
+            continue
+        fi
         read -r seen new failed <<<"$s"
         note "chạy thử việc mở mục «$name» ($cmd, không ghi gì): xem $seen website, sẽ mở ở $new website trong lần chạy $at sắp tới, lỗi ở $failed website"
         [ "$failed" = 0 ] || echo "LƯU Ý chạy thử việc mở mục «$name» bị lỗi ở $failed website: lần chạy $at có thể chưa mở được ở đó. Nhắn AI xem nhật ký app."
@@ -515,25 +564,31 @@ EOT
     # ---- what only a person can check
     echo "     !! Ai đang mở sẵn trang quản trị từ trước lúc nạp lại thì tải lại trang đó (lưu trước nếu đang viết dở). Chưa tải lại thì vài nút có thể không chạy, và tab đó không tự khóa khi website đã chọn số phút."
     echo "     !! Riêng màn «Tích hợp & Theo dõi» đang mở sẵn: tải lại rồi mới lưu. Lưu từ trang cũ sẽ làm mất mã đo lượt xem Cloudflare đã nhập."
+    echo "     !! Màn «Bảo mật & Nâng cao» đang mở sẵn cũng vậy: Chủ website lưu từ trang cũ sẽ đưa «Tự khóa màn hình quản trị khi không dùng» về «Tắt», kể cả khi vừa chọn số phút ở nơi khác."
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
     echo "       2. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại"
     echo "       3. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
-    echo "       4. trang chủ, một bài viết và trang liên hệ của từng website: như trước"
-    echo "       5. đầu trang chủ của từng website: địa chỉ, số điện thoại và email ở thanh trên cùng đúng với «Thông tin chung» trong quản trị, trừ mục đã chọn «Tự nhập» (mới ở bản này)"
+    echo "       4. trang chủ, một bài viết và trang liên hệ của từng website: như trước, năm ở cuối trang là năm nay"
+    echo "       5. đầu trang chủ của từng website: địa chỉ, số điện thoại và email ĐẦU TIÊN ở thanh trên cùng đúng với «Thông tin chung» trong quản trị, trừ mục đã chọn «Tự nhập». Số điện thoại hay email thứ hai giữ chữ riêng của nó, đó không phải lỗi (mới ở bản này)"
     echo "       6. trang có bản đồ chi nhánh, chọn từng chi nhánh: nút «Gọi điện» gọi đúng số của chi nhánh đó, chưa nhập số riêng thì là số của công ty (mới ở bản này)"
     echo "       7. Cài đặt › «Đầu trang & chân trang»: mở được, đúng nội dung đang có trên website. Chỉ xem, đừng lưu thử: website còn kiểu cũ thì lần lưu đầu tiên đổi kiểu hiển thị (mới ở bản này)"
     echo "       8. Cài đặt › «Tích hợp & Theo dõi»: website đang dùng mã đo lượt xem Cloudflare thì ô đó vẫn có mã (sửa ở bản này)"
     echo "       9. bằng tài khoản Chủ website, Cài đặt › «Bảo mật & Nâng cao»: có mục «Tự khóa màn hình quản trị khi không dùng», đang ở «Tắt». Muốn thử thì chọn 15 phút, lưu, để yên 15 phút: hiện hộp «Màn hình đã khóa», nhập mật khẩu thì về đúng trang đó. Mục này áp cho mọi thành viên, thử xong mà chưa muốn dùng thì đặt lại «Tắt» (mới ở bản này)"
     echo "       10. trên điện thoại đặt cỡ chữ lớn, mở trình dựng của một trang nháp: các nút trên thanh vẫn bấm được (sửa ở bản này)"
-    echo "       11. sáng hôm sau: website mà gói có «Văn bản» hoặc «Thư viện tài liệu» thấy mục đó trong menu quản trị (mới ở bản này)"
+    echo "       11. ô tìm kiếm của website, gõ vài chữ của tên một sản phẩm hoặc bài: gợi ý hiện ra, bấm vào mở đúng trang; chuyên mục chưa có bài không được gợi ý (sửa ở bản này)"
+    echo "       12. trong quản trị, mở hộp «Chọn ảnh», thẻ tải lên: «Ảnh trong máy» vẫn dùng được như trước, ô «Google Drive» vẫn mờ và không bấm được (đang tắt)"
+    echo "       13. vài giờ nữa, rồi sáng hôm sau, xem lại trang chủ còn mã đo lượt xem Cloudflare không (một trang «Tích hợp & Theo dõi» mở từ trước có thể được lưu muộn). Lúc này là $beacon (1 có, 0 không); đang có mà lệnh này ra 0 thì nhập lại mã ở «Tích hợp & Theo dõi» rồi nhắn AI:"
+    echo "           curl -s https://$HOST/ | grep -c 'data-sf-beacon='"
+    echo "       14. sáng hôm sau: website mà gói có «Văn bản» hoặc «Thư viện tài liệu» thấy mục đó trong menu quản trị (mới ở bản này)"
     echo "     Sau ít nhất một ngày, xem lượt đọc của các công cụ AI đã được đếm chưa: bảng của lệnh này nêu tên từng công cụ (đầu tháng thì đổi 1 thành 2 để thấy cả tháng trước); vẫn ghi «nothing counted» thì nhắn AI:"
     echo "       docker exec ${PREFIX}app php artisan ai-reads:report --months=1"
-    echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới; riêng dòng «$REL_DNS_MSG» thường do máy chủ tên miền không trả lời, không phải do bản này; dòng «$REL_READS_MSG» chỉ là thiếu một số đếm, trang vẫn tới người đọc; dòng «$REL_PRICE_MSG» và «$REL_NO_PRICE_MSG» chỉ nói về số chi phí ghi lại, AI vẫn chạy; dòng «$REL_LOCK_MSG» là một lần khóa màn hình chưa được nhận, trang tự gửi lại; dòng «$REL_LEGAL_MSG» và «$REL_LIBRARY_MSG» là một website chưa được mở mục đó, đêm sau thử lại; dòng «$REL_LOADING_MSG» là máy chủ đệm khởi động lại lâu hơn mức chờ):"
+    echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới; riêng dòng «$REL_DNS_MSG» thường do máy chủ tên miền không trả lời, không phải do bản này; dòng «$REL_READS_MSG» chỉ là thiếu một số đếm, trang vẫn tới người đọc; dòng «$REL_PRICE_MSG» và «$REL_NO_PRICE_MSG» chỉ nói về số chi phí ghi lại, AI vẫn chạy; dòng «$REL_LOCK_MSG» là một lần khóa màn hình chưa được nhận, trang tự gửi lại; dòng «$REL_LEGAL_MSG» và «$REL_LIBRARY_MSG» chỉ có khi bật tính năng cho một website mà chưa mở được mục đó, đêm sau thử lại; dòng «$REL_LOADING_MSG» là máy chủ đệm khởi động lại lâu hơn mức chờ):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
     done
-    echo "     Đang tắt, chờ anh quyết mới bật: khách tự đặt đơn thanh toán, AI viết bài, AI viết lại đoạn văn, AI soát chữ, AI học văn phong, kết nối Claude Code, chỉ xem khi gói không có tính năng."
+    echo "     Sau 02:25 đêm đầu tiên, đếm lại hai dòng $REL_NIGHT_LINES: đó là dòng được ghi khi lần chạy đêm mở «Văn bản» hoặc «Thư viện tài liệu» bị lỗi (việc hẹn giờ khác bị lỗi cũng ghi như vậy, nên nhiều hơn thì nhắn AI xem là việc nào)."
+    echo "     Đang tắt, chờ anh quyết mới bật: chọn ảnh từ Google Drive, khách tự đặt đơn thanh toán, AI viết bài, AI viết lại đoạn văn, AI soát chữ, AI học văn phong, kết nối Claude Code, chỉ xem khi gói không có tính năng."
     echo "     $REL_BACK"
 }
 
@@ -544,7 +599,8 @@ release_rollback() { # after the engine has put 76c24b23 back
     note "«Tự khóa màn hình quản trị khi không dùng» không còn tác dụng, lựa chọn vẫn được giữ cho lần lên lại. «Khóa màn hình» bấm tay vẫn dùng được."
     note "!! Nhìn lại đầu trang và chân trang của từng website: thanh trên cùng hiện lại chữ đã lưu ở đó, mục đặt «Thông tin chung» mà không có chữ riêng thì không hiện; chân trang vừa làm ở màn «Đầu trang & chân trang» không có cột liên kết cho tới khi có trình đơn đặt ở vị trí «Chân trang»; chân trang đã tắt phần liên hệ hiện lại địa chỉ; «Gọi điện» trên bản đồ gọi số của công ty."
     note "Mã đo lượt xem Cloudflare đã lưu hiện trên trang dù gói có công cụ đo hay không; mã đã mất thì phải nhập lại."
-    note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, màn quản trị mở mới và trang khách xem có chân trang kiểu mới có thể đã báo lỗi: mở lại là được."
+    note "Danh sách «Máy vẫn xem được website khi bảo trì» không còn tác dụng: website đang bảo trì thì người ở các địa chỉ đó cũng thấy trang báo bảo trì; lưu phần bảo trì lúc này sẽ mất danh sách. Ô «Google Drive» trong hộp «Chọn ảnh» mờ trở lại; khóa đã nhập và ảnh đã lấy về vẫn còn."
+    note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, màn quản trị mở mới, hộp «Chọn ảnh» và trang khách xem có chân trang kiểu mới có thể đã báo lỗi: mở lại là được."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi xa hơn c05281d8 thì không còn «Khóa màn hình»; lùi xa hơn ff78d16c thì website đã bật «Bắt buộc thành viên bật xác thực 2 lớp» không còn bắt buộc, và trong lúc đó thành viên tự tắt được ứng dụng của mình; đọc đầu các tệp khai báo của những bản đó trước."
     note "Lên lại: chạy dòng tmux với $forward."
