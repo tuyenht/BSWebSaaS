@@ -43,6 +43,7 @@ final readonly class AnthropicVoiceLearner implements VoiceLearner
                 task: 'learn_voice',
                 model: Cast::string(config('bs-ai.learn_voice.model')),
                 timeout: max(1, Cast::int(config('bs-ai.learn_voice.timeout'), 40)),
+                meter: $meter,
             );
         } catch (Throwable $e) {
             Log::warning('AI voice learning failed', ['error' => $e::class, 'code' => $e->getCode()]);
