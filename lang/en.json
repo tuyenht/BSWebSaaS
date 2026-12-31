@@ -15843,7 +15843,7 @@
     "admin.aic.pv_pause_title": "Pause :name?",
     "admin.aic.pv_pause_stops": "{1} :n job that runs on :name as its main model (:jobs) has no backup model. Pausing stops the AI of this job on every website until you turn :name on again.|[2,*] :n jobs that run on :name as their main model (:jobs) have no backup model. Pausing stops the AI of these jobs on every website until you turn :name on again.",
     "admin.aic.pv_paused_toast": ":name paused.",
-    "admin.aic.pv_on_cap_misses": ":name turned on. The daily ceiling has no effect yet: AI is running on the server's key. Add a key for this provider.",
+    "admin.aic.pv_on_cap_misses": ":name turned on. The daily ceiling has no effect yet: AI is running on the server's key. Add a key for the provider that has the ceiling.",
     "admin.aic.pv_on_toast": ":name turned on.",
     "admin.aic.pv_commit_toast": "Mark both data commitments, then Save to turn on :name.",
     "admin.aic.group_paused": "paused",

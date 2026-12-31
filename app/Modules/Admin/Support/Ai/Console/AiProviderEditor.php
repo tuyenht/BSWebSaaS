@@ -136,10 +136,13 @@ final readonly class AiProviderEditor
             && config("bs-ai.{$task->value}.enabled", true) === true && ! AiGateway::channelKnownOnServerKey($task));
     }
 
-    /** Whether the provider, now running, makes calls that a daily ceiling set on an account at its vendor would miss. */
+    /**
+     * Whether the provider, now running, makes calls that a daily ceiling set on an account at its vendor would miss.
+     * A ceiling of 0 misses none: it stops every call.
+     */
     public function runsPastCeiling(AiProvider $provider): bool
     {
-        return AiProvider::query()->where('driver', $provider->driver)->whereNotNull('daily_budget_micro_usd')->exists()
+        return AiProvider::query()->where('driver', $provider->driver)->where('daily_budget_micro_usd', '>', 0)->exists()
             && $this->ceilingMissesCalls($provider, running: true);
     }
 

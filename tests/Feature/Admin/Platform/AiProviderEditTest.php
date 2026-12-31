@@ -662,6 +662,8 @@ it('says so as a provider turned on without the dialog makes calls a ceiling mis
     $entered($this->claude);
     $told = [__($warns ? 'admin.aic.pv_on_cap_misses' : 'admin.aic.pv_on_toast', ['name' => 'Anthropic']), $warns ? 'warn' : 'success'];
     $screen = apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->assertSet('pvOpen', false)->assertSet('toast', $told[0])->assertSet('toastTone', $told[1]);
+    // a warning has no timer: it stays until it is closed
+    expect(str_contains($screen->html(), 'this.arm(6000)'))->toBe(! $warns);
     // taking a pause back tells the same
     $screen->call('pauseProvider', $this->claude->ulid);
     if ($screen->get('pauseOpen')) {
@@ -672,6 +674,14 @@ it('says so as a provider turned on without the dialog makes calls a ceiling mis
 })->with([
     'its own ceiling' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example', 'daily_budget_micro_usd' => 10_000_000]), true],
     'the ceiling of another account at the vendor' => [fn (AiProvider $provider) => $provider->replicate(['ulid'])->fill(['name' => 'Second', 'org_ref' => 'second', 'status' => 'active', 'daily_budget_micro_usd' => 10_000_000])->save(), true],
+    'a ceiling of nothing, which stops every call' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example', 'daily_budget_micro_usd' => 0]), false],
     'no ceiling' => [fn (AiProvider $provider) => $provider->update(['base_url' => 'https://gateway.example']), false],
     'a ceiling that counts every call' => [fn (AiProvider $provider) => $provider->update(['daily_budget_micro_usd' => 10_000_000]), false],
 ]);
+
+it('says so too as the dialog that turns a provider on is saved with a ceiling', function (): void {
+    $this->claude->update(['status' => 'paused', 'base_url' => 'https://gateway.example']);
+    apeScreen($this->admin)->call('resumeProvider', $this->claude->ulid)->set('pvNoTrain', true)->set('pvDpa', true)->set('pvCeiling', '10')->call('saveProvider')
+        ->assertSet('pvOpen', false)->assertSet('toast', __('admin.aic.pv_on_cap_misses', ['name' => 'Anthropic']))->assertSet('toastTone', 'warn');
+    expect($this->claude->refresh()->status)->toBe('active');
+});

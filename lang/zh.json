@@ -15843,7 +15843,7 @@
     "admin.aic.pv_pause_title": "暂停 :name？",
     "admin.aic.pv_pause_stops": "{1} 以 :name 为主模型运行的 :n 项任务（:jobs）没有备用模型。暂停后，该任务的 AI 将在所有网站上停止，直到您重新启用 :name。|[2,*] 以 :name 为主模型运行的 :n 项任务（:jobs）没有备用模型。暂停后，这些任务的 AI 将在所有网站上停止，直到您重新启用 :name。",
     "admin.aic.pv_paused_toast": "已暂停 :name。",
-    "admin.aic.pv_on_cap_misses": "已启用 :name。每日上限尚未生效：AI 正在使用服务器的密钥。请为该供应商添加密钥。",
+    "admin.aic.pv_on_cap_misses": "已启用 :name。每日上限尚未生效：AI 正在使用服务器的密钥。请为设置了上限的供应商添加密钥。",
     "admin.aic.pv_on_toast": "已启用 :name。",
     "admin.aic.pv_commit_toast": "勾选两项数据承诺并保存即可启用 :name。",
     "admin.aic.group_paused": "已暂停",

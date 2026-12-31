@@ -15843,7 +15843,7 @@
     "admin.aic.pv_pause_title": "Tạm dừng :name?",
     "admin.aic.pv_pause_stops": "{1} :n việc đang chạy :name làm model chính (:jobs) chưa có model dự phòng. Tạm dừng thì AI của việc này dừng trên mọi website cho tới khi bạn bật lại :name.|[2,*] :n việc đang chạy :name làm model chính (:jobs) chưa có model dự phòng. Tạm dừng thì AI của các việc này dừng trên mọi website cho tới khi bạn bật lại :name.",
     "admin.aic.pv_paused_toast": "Đã tạm dừng :name.",
-    "admin.aic.pv_on_cap_misses": "Đã bật :name. Trần chi tiêu mỗi ngày chưa có tác dụng: AI đang gọi bằng khoá của máy chủ. Hãy thêm khoá cho nhà cung cấp này.",
+    "admin.aic.pv_on_cap_misses": "Đã bật :name. Trần chi tiêu mỗi ngày chưa có tác dụng: AI đang gọi bằng khoá của máy chủ. Hãy thêm khoá cho nhà cung cấp có đặt trần.",
     "admin.aic.pv_on_toast": "Đã bật :name.",
     "admin.aic.pv_commit_toast": "Đánh dấu đủ hai cam kết dữ liệu rồi Lưu để bật :name.",
     "admin.aic.group_paused": "đang tạm dừng",
