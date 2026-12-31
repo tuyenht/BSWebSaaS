@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\SiteExport;
 
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Storage;
 use LogicException;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 use Throwable;
 
 /**
@@ -20,6 +22,9 @@ final class SiteExportStorage
 
     /** How long a file is offered after it was made. */
     public const int KEEP_HOURS = 24;
+
+    /** How long a download link opens the file: the store reads it when the download starts. */
+    public const int LINK_SECONDS = 60;
 
     /** Written with every object, as LeadFileStorage does. */
     private const array OBJECT_OPTIONS = [
@@ -62,6 +67,21 @@ final class SiteExportStorage
         if ($stored === false) {
             throw new SiteExportStopped(SiteExportStopped::STORAGE, 'The private store did not take the export.');
         }
+    }
+
+    /** A link to the object under $key, valid LINK_SECONDS, that the store answers as a download saved as $name (ASCII). */
+    public static function link(string $key, string $name): string
+    {
+        $disk = self::disk();
+        if (! $disk instanceof FilesystemAdapter) {
+            throw new LogicException('The exports disk cannot sign a link.');
+        }
+
+        return $disk->temporaryUrl($key, now()->addSeconds(self::LINK_SECONDS), [
+            'ResponseContentType' => 'application/octet-stream',
+            'ResponseContentDisposition' => HeaderUtils::makeDisposition(HeaderUtils::DISPOSITION_ATTACHMENT, $name),
+            'ResponseCacheControl' => 'no-store, private',
+        ]);
     }
 
     /** Whether the object under $key is gone now; one that was gone already counts. */

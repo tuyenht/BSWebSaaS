@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Navigation;
 
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Ai\AiPostDrafts;
+use App\Modules\Admin\Support\SiteExport\SiteExportAccess;
 use App\Modules\Admin\Support\SiteOwner;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Billing\Policies\CustomerBillingPolicy;
@@ -214,6 +215,9 @@ final class SettingsMenu
         ]);
         $groups[] = self::group('advanced', [
             $advanced ? self::item('advanced', 'admin.settings.advanced', 'admin.adv.title', 'ri-lock-2') : null,
+            // Dữ liệu & Phục hồi: only for who may take the content out; the page tells another holder of
+            // settings.manage what is missing.
+            $manage && Gate::check(SiteExportAccess::PERMISSIONS) ? self::item('backup', 'admin.settings.backup', 'site_export.screen.title', 'ri-history') : null,
         ], fold: true);
 
         return $groups;

@@ -18,15 +18,18 @@ beforeEach(function (): void {
 
 it('lists the sections in the board groups, each with its icon, and names the open one as the page title', function (): void {
     $admin = User::factory()->create();
-    app(Tenancy::class)->enter(1, fn () => grantRole($admin, 'admin', ['settings.manage', 'entries.view']));
+    app(Tenancy::class)->enter(1, fn () => grantRole($admin, 'admin', ['settings.manage', 'entries.view', 'catalog.view']));
 
     $html = (string) $this->actingAs($admin)->withSession(['locale' => 'vi'])->get('http://a.test/admin/settings/email')->assertOk()->getContent();
     $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
     $menu = $dom->querySelector('[data-set-shell] nav[data-set-nav]');
     $heads = array_map(static fn ($p): string => trim((string) $p->textContent), iterator_to_array($menu->querySelectorAll('[data-set-ghead]')));
 
-    // the board's groups; «Nâng cao» is the owner's, so an admin has none
+    // the board's groups; in «Nâng cao» an admin has «Dữ liệu & Phục hồi» alone: «Bảo mật & Nâng cao» is the owner's
+    $advanced = array_map(static fn ($a): ?string => $a->getAttribute('data-set-item'), iterator_to_array($menu->querySelectorAll('#set-g-advanced a')));
     expect($heads)->toBe(['Chung', 'Nội dung', 'Tiếp thị & Kết nối', 'Hệ thống'])
+        ->and(trim((string) $menu->querySelector('button[aria-controls="set-g-advanced"]')?->textContent))->toBe('Nâng cao')
+        ->and($advanced)->toBe(['backup'])
         ->and($menu->querySelector('input[type="search"]')?->getAttribute('aria-label'))->toBe('Tìm trong cài đặt')
         ->and(trim((string) $menu->querySelector('a[aria-current="page"] .sr-only')?->textContent))->toBe('('.__('admin.set.unconfigured').')')
         ->and(trim((string) preg_replace('/\s+/', ' ', str_replace((string) $menu->querySelector('a[aria-current="page"] .sr-only')?->textContent, '', (string) $menu->querySelector('a[aria-current="page"]')?->textContent))))->toBe(__('admin.email_settings'))
