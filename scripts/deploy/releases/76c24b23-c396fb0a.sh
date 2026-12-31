@@ -1,13 +1,16 @@
-# Release file: prod 76c24b23 → bb607183 (main). No migration, no one-off command; the engine (scripts/deploy/deploy.sh) does
+# Release file: prod 76c24b23 → c396fb0a (main). No migration, no one-off command; the engine (scripts/deploy/deploy.sh) does
 # every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/76c24b23-bb607183.sh
-# Range (`git log 76c24b23..bb607183`): #2640, #2643, #2645, #2648, #2649, #2650, #2652, #2655, #2656, #2657, #2659, #2660, #2663,
-#   #2664, #2670; and #2637 (the release file before this one). 76c24b23 is c05281d8 with the server's own limits, put up apart from the engine
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/76c24b23-c396fb0a.sh
+# Range (`git log 76c24b23..c396fb0a`): #2640, #2643, #2645, #2648, #2649, #2650, #2652, #2655, #2656, #2657, #2659, #2660, #2663,
+#   #2664, #2667, #2670, #2673, #2674, #2675, #2676, #2677; and two release files: #2637 (the one before this) and #2679 (to bb607183,
+#   never launched: this file takes its place, so that #2648 goes up together with #2677). 76c24b23 is c05281d8 with the server's own limits, put up apart from the engine
 #   (scripts/deploy/server-limits-prod-261230.sh).
 #
 # The database does not change and PgBouncer is not started again. No PHP or npm package changes, no image, no file of the server or
-#   of Cloudflare, no queued job, no settings name is added or read anew (config/media.php and config/oauth.php get fixed values
-#   only). Seven addresses are added: /admin/settings/header-footer, and six for choosing pictures in Google Drive, all under
+#   of Cloudflare, no queued job, no name of the settings file (.env) is added or read anew (config/media.php and config/oauth.php get
+#   fixed values only). Two stored settings are new, each a row made only when somebody saves the choice: platform_settings
+#   security/sign_in_rules (#2673), read at a sign-in and where a password is set, and a website's storefront/terms_page (#2676), read
+#   with its other settings. The footer now also reads the older tracking/consent_policy_page where there is no cookie notice. Seven addresses are added: /admin/settings/header-footer, and six for choosing pictures in Google Drive, all under
 #   /admin/media/sources: return (a page), and drive, status, files, import and forget (posts of a signed-in member).
 # Declared: schedule. Two daily commands are added, both for websites whose plan includes the section and that do not have it yet:
 #   - cms:open-legal-documents, 02:07 VN: the section «Văn bản» with its ready kinds. The command is older, its daily run is new;
@@ -24,10 +27,19 @@
 #   - a page visitors read that holds the map of the branches, where the worker had drawn no such map since it started; rarely
 #     another page, the search or the counting of a view, on a worker that had only just started or had served little but sign-ins;
 #   - publishing a post, saving one with another main category, and moving a category;
-#   - in the admin «Bảo mật & Nâng cao» (#2659), where the worker had not drawn it since it started.
-#   Between the clearing of the screens and the reload, seconds, also: the public pages with the new style of footer, unless Cloudflare still
-#   keeps them, and in the admin «Bảo mật & Nâng cao» on the other workers too, and «Tích hợp & Theo dõi». A feature turned on for a website in that time
+#   - in the admin «Bảo mật & Nâng cao» (#2659), where the worker had not drawn it since it started, and the tab «Bảo mật» of
+#     «Tài khoản của tôi» (#2673), where the worker had not opened that page since it started;
+#   - rarely, a help of the AI (#2675), in a page or in the background, on a worker that had loaded only a part of its code: it stops before
+#     the provider is called, so nothing is charged. One case comes after the call: the platform's own translation of the plans'
+#     texts. Its cost is then not in the ledger, its texts are not used, and the app log has the error.
+#   Between the clearing of the screens and the reload, seconds, also: the public pages, with either style of footer, of a website
+#   without the cookie notice (#2676), and those with the new style of footer in any case, unless Cloudflare still
+#   keeps them; the first page of the public sign-up (#2673); and in the admin «Bảo mật & Nâng cao» and the tab «Bảo mật» of «Tài khoản
+#   của tôi» on the other workers too, «Tích hợp & Theo dõi», and the platform's «Bảo mật đăng nhập». A feature turned on for a website in that time
 #   gets its section from the next daily run.
+#   Signing in works all the while: an old worker counts five wrong tries, a new class reads the setting, five as long as nobody chose
+#   otherwise. So does setting a password from the email of a reset or an invitation: at least 10 characters, as before. A hint about
+#   its length may show «:min» in place of the number. An AI call an old worker records has no channel and no key, as before.
 #   At the reload itself pages wait for about two seconds, in some cases eight or more, and work that still needs more than about
 #   five seconds may be cut off (measured on a private copy of the server, before its own software was renewed on 28/12). Should
 #   the server not take that order, its container starts again and the website is away for a few seconds. Done again when step 7
@@ -47,11 +59,12 @@
 #   - on a website under maintenance (#2659, #2664): whoever comes from a network address its owner listed sees the website, and no
 #     shared cache keeps those answers; nobody is listed until the owner does it. /llms.txt closes with the pages (503);
 #   - the year at the foot of the pages turns with the website's own clock, not seven hours late; on the platform's own pages
-#     and in its emails with Vietnam's (#2670).
+#     and in its emails with Vietnam's (#2670);
+#   - at the foot of the pages (#2676): the link «Chính sách bảo mật» where the website has chosen its privacy page, now also without the
+#     cookie notice, so it can appear at once with this release; and «Điều khoản sử dụng» once a page is chosen for it. A website that
+#     chose none keeps its footer.
 #
 # What the people of a website get:
-#   - a new screen «Đầu trang & chân trang» (#2648). Where the website still has the older style of header or footer, the first
-#     save there changes how it looks; the screen asks before, and has no button for the way back;
 #   - «Tự khóa màn hình quản trị khi không dùng» on «Bảo mật & Nâng cao» (#2649): off until the owner of the website chooses 15,
 #     30 or 60 minutes, and then for every member of it. NOBODY IS LOCKED BY THIS RELEASE. An account with neither a password nor
 #     the authenticator app is not locked, nor is a support visit;
@@ -62,14 +75,33 @@
 #     Accounts already there do not change;
 #   - under the switch of the maintenance on «Bảo mật & Nâng cao», while it is on: a box for the addresses that still see the
 #     website (#2659), empty at first;
+#   - on that screen too: «Trang pháp lý», the choice of the website's privacy page and of its terms (#2676). The privacy page is the one
+#     the cookie notice's screen chooses; putting that screen back to its first state now leaves the choice;
+#   - its two lists of addresses (#2667): two tabs no longer undo each other's changes, an address of Cloudflare's own is not
+#     taken newly, and on a domain behind the website's own Cloudflare the screen says that it cannot tell the visitor's address, and
+#     the limit of the admin is not switched on there. A limit that is on stays as it is saved;
 #   - no page, post, category or product can take an address in /fonts or /build any more: the web server has browsers keep what
 #     answers there for weeks. One that stands there keeps its address (#2664).
+# What the platform's staff get:
+#   - a new screen «Đầu trang & chân trang» in the admin of a website (#2648), for the platform's super admins alone (#2677): inside a
+#     support session, as a member who may change settings. A website's own accounts, its owner included, have no entry of it in the
+#     menu, and its address tells them that it is not open to websites yet. Where the website still has the older style of header or footer, the first
+#     save there changes how it looks; the screen asks before, and has no button for the way back;
+#   - on «Bảo mật đăng nhập» (#2673), for super admins: the least length of a new password (10 to 64, 10 until changed) and the wrong
+#     tries before a wait (3 to 10, 5 until changed), for every website and the console. A password in use is never asked to change;
+#   - the AI cost ledger names the channel and the stored key of a call where they are certain, and prices it by that channel (#2675).
+#     Rows already there do not change.
+#
+# Pages of the admin opened before the reload:
 #   A PAGE OF «Tích hợp & Theo dõi» OPENED BEFORE THE RELOAD is loaded again before anything is saved on it: it does not know the field
 #   of the Cloudflare counter, and a save from it takes the stored code of that counter away. Step 8 compares whether the home page
 #   still has the counter, and says it again; such a page may be saved much later, so a person looks again some hours later and
 #   the next day. An owner's PAGE OF «Bảo mật & Nâng cao» OPENED BEFORE THE RELOAD does not know the minutes of the lock: a save from
-#   it sets them back to «Tắt», where they were chosen meanwhile. The addresses of the maintenance and its switch it leaves as
-#   they are. A page of the admin opened before the reload does not lock by itself either.
+#   it sets them back to «Tắt», where they were chosen meanwhile. NOR DOES IT KNOW THE TWO LEGAL PAGES: ANY SAVE FROM IT TAKES THE WEBSITE'S
+#   CHOICE OF ITS PRIVACY PAGE AWAY, one made long ago too, and that of its terms. The activity log keeps a line of it; the choice is
+#   made again on that screen. Its list of addresses for the admin is written whole, as before. The addresses of the maintenance and its switch it leaves as
+#   they are. A page of «Bảo mật đăng nhập» opened before the reload saves nothing: it shows an error at the two numbers until it is
+#   loaded again. A page of the admin opened before the reload does not lock by itself either.
 #
 # Switched off, and it stays off:
 #   - learning a website's manner of writing from its own posts, its screen «Văn phong thương hiệu» and the choice of its notice
@@ -103,12 +135,22 @@
 #     anyone. The first change of the maintenance saved there drops the list. /llms.txt answers under maintenance again;
 #   - keys entered for Google Drive stay, encrypted, and nothing reads them: its tile is grey again, and a choice under way ends with an
 #     error. Pictures that came from there are files of the library like any other;
+#   - the length of a new password is 10 again and the wrong tries before a wait are 5, whatever was chosen; the choice is kept and
+#     counts once this release is back. A password set meanwhile works;
+#   - the chosen privacy page stays and is linked beside the cookie notice and in the forms, not in other footers; putting the cookie
+#     notice's screen back to its first state removes it again. The chosen terms page is kept and linked nowhere;
+#   - the two lists of addresses keep their form and are read as before; two tabs can undo each other again;
+#   - lines of the AI cost ledger that name a channel and a key stay and are shown under their provider: the older tables and screens
+#     have both. New lines name neither, and a cost is priced as before;
 #   - «Nhật ký hoạt động» names the new kinds of line «Thao tác khác»; an owner without a password signs in as before, and «Đổi mật khẩu» no longer
 #     says how to get one. No queued job or event of this release is left behind.
 #   While the files change back and until the reload, the files this release adds are gone from the disk. An error can then come from
-#   «Đầu trang & chân trang»; from every screen of a website's admin, on a worker that had served none since it started; from the
+#   «Đầu trang & chân trang»; from setting a new password (the account page, a reset, an invitation) and the public sign-up, on a worker
+#   where nobody had signed in or done such a thing since it started; from every screen of a website's admin, on a worker that had served none since it started; from the
 #   box for choosing a picture, the admin of a website that limits it to some addresses and the closed page of one under maintenance,
-#   each on a worker that had served no such thing; and from the public pages with the new style of footer, on a worker that had served no public page. After the
+#   each on a worker that had served no such thing; from the public pages, on a worker that had served no public page; and from a help
+#   of the AI, on a worker that had recorded none: its text is lost and nothing is charged, but the cost of a call already
+#   made is then not in the ledger. After the
 #   reload it works.
 #   The build is made anew within that time. Should that fail, the run stops there: run "rollback" again at once.
 #   The pages kept at the edge are dropped, as at every release. The rollback leaves the server's own software (the images of the wave
@@ -135,7 +177,7 @@
 #   People check (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
 OLD=76c24b236287deb4a25841a6659e0625f6a81d8b
-TARGET=bb607183ea857af8f1eae9c5c6a606ad1cb99ebe
+TARGET=c396fb0a23b00d60976832bcc4cb79482173a480
 HOST=ckanvinh.vn
 # asked in step 0 (old code) and step 8, each with the same answer, whatever it is: the public pages, the list of official
 # documents (/van-ban, on a website that has one), the sitemap,
@@ -334,12 +376,14 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
         note "!! $REL_BACK"
         note "Cơ sở dữ liệu không đổi, không có gì phải khởi động lại ở phần đó"
         note "!! Mỗi đêm có thêm hai việc: 02:07 mở mục «Văn bản», 02:22 mở mục «Thư viện tài liệu» cho website nào gói có mục đó mà chưa có. Từ đêm đầu tiên sau bản này các website đó có thêm mục mới trong menu quản trị và trang danh sách của mục đó. Bước 8 chỉ chạy thử (--dry-run, không ghi gì) và in con số"
-        note "Người xem website: địa chỉ, số điện thoại, email ở thanh trên cùng lấy theo «Thông tin chung», chỉ mục đầu tiên của mỗi loại và trừ mục đã chọn tự nhập; nút «Gọi điện» trên bản đồ chi nhánh gọi số riêng của chi nhánh nếu có; chân trang kiểu mới đã tắt phần liên hệ thì ẩn cả địa chỉ; mã đo lượt xem Cloudflare chỉ có trên trang khi gói của website có công cụ đo; ô tìm kiếm chỉ gợi ý chuyên mục đã có nội dung; website đang bảo trì đóng cả /llms.txt; năm ở chân trang theo giờ của website"
-        note "Trang quản trị có màn mới «Đầu trang & chân trang»: website còn kiểu cũ thì lần lưu đầu tiên ở đó đổi kiểu hiển thị (màn hỏi trước, chưa có nút đổi lại). «Bảo mật & Nâng cao» có thêm «Tự khóa màn hình quản trị khi không dùng», đang tắt cho tới khi Chủ website chọn. Bản này không tự khóa ai. Khi bật bảo trì, có thêm ô «Máy vẫn xem được website khi bảo trì», đang để trống. Đường dẫn nằm trong /fonts và /build không đặt được cho trang mới; trang đã ở đó giữ nguyên"
+        note "Người xem website: địa chỉ, số điện thoại, email ở thanh trên cùng lấy theo «Thông tin chung», chỉ mục đầu tiên của mỗi loại và trừ mục đã chọn tự nhập; nút «Gọi điện» trên bản đồ chi nhánh gọi số riêng của chi nhánh nếu có; chân trang kiểu mới đã tắt phần liên hệ thì ẩn cả địa chỉ; mã đo lượt xem Cloudflare chỉ có trên trang khi gói của website có công cụ đo; website đã chọn trang Chính sách bảo mật thì chân trang có liên kết tới trang đó, kể cả khi không bật thông báo cookie; ô tìm kiếm chỉ gợi ý chuyên mục đã có nội dung; website đang bảo trì đóng cả /llms.txt; năm ở chân trang theo giờ của website"
+        note "Màn mới «Đầu trang & chân trang» chỉ dành cho quản trị nền tảng cao nhất, mở trong phiên hỗ trợ; tài khoản của website, kể cả Chủ website, không thấy mục đó. Website còn kiểu cũ thì lần lưu đầu tiên ở đó đổi kiểu hiển thị (màn hỏi trước, chưa có nút đổi lại)"
+        note "«Bảo mật đăng nhập» của nền tảng có thêm hai số: độ dài tối thiểu của mật khẩu mới (đang là 10) và số lần sai trước khi phải chờ (đang là 5). Chưa ai đổi thì mọi thứ như cũ; mật khẩu đang dùng không phải đổi. Sổ chi phí AI ghi thêm kênh và khóa của từng lần gọi"
+        note "«Bảo mật & Nâng cao» có thêm «Trang pháp lý» (chọn trang Chính sách bảo mật và Điều khoản sử dụng) và «Tự khóa màn hình quản trị khi không dùng», đang tắt cho tới khi Chủ website chọn. Bản này không tự khóa ai. Khi bật bảo trì, có thêm ô «Máy vẫn xem được website khi bảo trì», đang để trống. Đường dẫn nằm trong /fonts và /build không đặt được cho trang mới; trang đã ở đó giữ nguyên"
         note "Chọn ảnh từ Google Drive có trong bản này nhưng đang tắt: ô «Google Drive» trong hộp «Chọn ảnh» vẫn mờ như trước cho tới khi nhập khóa Google bằng lệnh riêng. Bản này không nhập khóa"
-        note "!! Ai đang mở sẵn màn «Tích hợp & Theo dõi» từ trước lúc nạp lại phải tải lại trang rồi mới lưu: lưu từ trang cũ sẽ làm mất mã đo lượt xem Cloudflare đã nhập. Màn «Bảo mật & Nâng cao» cũng vậy: Chủ website lưu từ trang cũ sẽ đưa «Tự khóa màn hình quản trị khi không dùng» về «Tắt»"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây ở các bản trước) mã cũ và mã mới chạy cạnh nhau. Trang khách xem có bản đồ chi nhánh có thể báo lỗi, hiếm khi là trang khác; trong quản trị, đăng bài, đổi chuyên mục chính của bài, chuyển chuyên mục và màn «Bảo mật & Nâng cao» có thể báo lỗi, khi đó chưa lưu gì. Vài giây ngay trước lúc nạp lại, thêm các trang khách xem có chân trang kiểu mới mà Cloudflare không còn giữ sẵn, và màn «Tích hợp & Theo dõi»; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
-        note "Nếu lùi: từ lúc tệp đổi về tới lúc nạp lại, màn quản trị của website mở mới, hộp «Chọn ảnh» và trang khách xem có chân trang kiểu mới có thể báo lỗi; nạp lại xong thì mở lại là được. Bước dựng giao diện nằm trong khoảng đó: nếu hỏng thì chạy «rollback» lại ngay"
+        note "!! Ai đang mở sẵn màn «Tích hợp & Theo dõi» từ trước lúc nạp lại phải tải lại trang rồi mới lưu: lưu từ trang cũ sẽ làm mất mã đo lượt xem Cloudflare đã nhập. Màn «Bảo mật & Nâng cao» cũng vậy: Chủ website lưu bất cứ gì từ trang cũ sẽ làm mất trang Chính sách bảo mật mà website đã chọn, và đưa «Tự khóa màn hình quản trị khi không dùng» về «Tắt»"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây ở các bản trước) mã cũ và mã mới chạy cạnh nhau. Trang khách xem có bản đồ chi nhánh có thể báo lỗi, hiếm khi là trang khác; trong quản trị, đăng bài, đổi chuyên mục chính của bài, chuyển chuyên mục, màn «Bảo mật & Nâng cao», thẻ «Bảo mật» của «Tài khoản của tôi» và hiếm khi là một lần nhờ AI có thể báo lỗi, khi đó chưa lưu gì, chưa trừ lượt AI. Đăng nhập vẫn bình thường. Vài giây ngay trước lúc nạp lại, thêm các trang khách xem mà Cloudflare không còn giữ sẵn (website không bật thông báo cookie, hoặc có chân trang kiểu mới), trang đăng ký mở website, màn «Tích hợp & Theo dõi» và «Bảo mật đăng nhập»; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
+        note "Nếu lùi: từ lúc tệp đổi về tới lúc nạp lại, màn quản trị của website mở mới, hộp «Chọn ảnh», việc đặt mật khẩu mới, trang đăng ký mở website và trang khách xem có thể báo lỗi; nạp lại xong thì mở lại là được. Bước dựng giao diện nằm trong khoảng đó: nếu hỏng thì chạy «rollback» lại ngay"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
@@ -564,23 +608,25 @@ EOT
     # ---- what only a person can check
     echo "     !! Ai đang mở sẵn trang quản trị từ trước lúc nạp lại thì tải lại trang đó (lưu trước nếu đang viết dở). Chưa tải lại thì vài nút có thể không chạy, và tab đó không tự khóa khi website đã chọn số phút."
     echo "     !! Riêng màn «Tích hợp & Theo dõi» đang mở sẵn: tải lại rồi mới lưu. Lưu từ trang cũ sẽ làm mất mã đo lượt xem Cloudflare đã nhập."
-    echo "     !! Màn «Bảo mật & Nâng cao» đang mở sẵn cũng vậy: Chủ website lưu từ trang cũ sẽ đưa «Tự khóa màn hình quản trị khi không dùng» về «Tắt», kể cả khi vừa chọn số phút ở nơi khác."
+    echo "     !! Màn «Bảo mật & Nâng cao» đang mở sẵn cũng vậy: Chủ website lưu bất cứ gì từ trang cũ sẽ làm mất trang Chính sách bảo mật mà website đã chọn, và đưa «Tự khóa màn hình quản trị khi không dùng» về «Tắt». Lỡ lưu rồi thì chọn lại ở chính màn đó."
+    echo "     Màn «Bảo mật đăng nhập» của nền tảng đang mở sẵn thì tải lại rồi mới lưu được."
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. đăng nhập một lần bằng email và mật khẩu đúng, trong cửa sổ ẩn danh, qua cả bước mã xác nhận nếu có: vào được như mọi khi. Thành viên của một website đăng nhập ở trang quản trị của website đó; nhân sự nền tảng đăng nhập ở https://$REL_CONSOLE/login, không ở trang của website"
     echo "       2. trong trang quản trị, mở lần lượt ba mục ở thanh bên rồi bấm Quay lại của trình duyệt: mỗi lần hiện đúng trang, không trắng, không phải tải lại"
     echo "       3. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó"
-    echo "       4. trang chủ, một bài viết và trang liên hệ của từng website: như trước, năm ở cuối trang là năm nay"
+    echo "       4. trang chủ, một bài viết và trang liên hệ của từng website: như trước, năm ở cuối trang là năm nay. Website đã chọn trang Chính sách bảo mật thì chân trang có liên kết «Chính sách bảo mật», bấm vào mở đúng trang đó"
     echo "       5. đầu trang chủ của từng website: địa chỉ, số điện thoại và email ĐẦU TIÊN ở thanh trên cùng đúng với «Thông tin chung» trong quản trị, trừ mục đã chọn «Tự nhập». Số điện thoại hay email thứ hai giữ chữ riêng của nó, đó không phải lỗi (mới ở bản này)"
     echo "       6. trang có bản đồ chi nhánh, chọn từng chi nhánh: nút «Gọi điện» gọi đúng số của chi nhánh đó, chưa nhập số riêng thì là số của công ty (mới ở bản này)"
-    echo "       7. Cài đặt › «Đầu trang & chân trang»: mở được, đúng nội dung đang có trên website. Chỉ xem, đừng lưu thử: website còn kiểu cũ thì lần lưu đầu tiên đổi kiểu hiển thị (mới ở bản này)"
+    echo "       7. bằng tài khoản Chủ website: menu Cài đặt không có mục «Đầu trang & chân trang». Rồi quản trị nền tảng cao nhất vào website bằng phiên hỗ trợ: có mục đó, mở được, đúng nội dung đang có trên website. Chỉ xem, đừng lưu thử: website còn kiểu cũ thì lần lưu đầu tiên đổi kiểu hiển thị (mới ở bản này)"
     echo "       8. Cài đặt › «Tích hợp & Theo dõi»: website đang dùng mã đo lượt xem Cloudflare thì ô đó vẫn có mã (sửa ở bản này)"
-    echo "       9. bằng tài khoản Chủ website, Cài đặt › «Bảo mật & Nâng cao»: có mục «Tự khóa màn hình quản trị khi không dùng», đang ở «Tắt». Muốn thử thì chọn 15 phút, lưu, để yên 15 phút: hiện hộp «Màn hình đã khóa», nhập mật khẩu thì về đúng trang đó. Mục này áp cho mọi thành viên, thử xong mà chưa muốn dùng thì đặt lại «Tắt» (mới ở bản này)"
-    echo "       10. trên điện thoại đặt cỡ chữ lớn, mở trình dựng của một trang nháp: các nút trên thanh vẫn bấm được (sửa ở bản này)"
-    echo "       11. ô tìm kiếm của website, gõ vài chữ của tên một sản phẩm hoặc bài: gợi ý hiện ra, bấm vào mở đúng trang; chuyên mục chưa có bài không được gợi ý (sửa ở bản này)"
-    echo "       12. trong quản trị, mở hộp «Chọn ảnh», thẻ tải lên: «Ảnh trong máy» vẫn dùng được như trước, ô «Google Drive» vẫn mờ và không bấm được (đang tắt)"
-    echo "       13. vài giờ nữa, rồi sáng hôm sau, xem lại trang chủ còn mã đo lượt xem Cloudflare không (một trang «Tích hợp & Theo dõi» mở từ trước có thể được lưu muộn). Lúc này là $beacon (1 có, 0 không); đang có mà lệnh này ra 0 thì nhập lại mã ở «Tích hợp & Theo dõi» rồi nhắn AI:"
+    echo "       9. bằng tài khoản Chủ website, Cài đặt › «Bảo mật & Nâng cao»: có mục «Tự khóa màn hình quản trị khi không dùng», đang ở «Tắt». Muốn thử thì chọn 15 phút, lưu, để yên 15 phút: hiện hộp «Màn hình đã khóa», nhập mật khẩu thì về đúng trang đó. Mục này áp cho mọi thành viên, thử xong mà chưa muốn dùng thì đặt lại «Tắt» (mới ở bản này). Cũng ở màn này, mục «Trang pháp lý»: ô «Trang Chính sách bảo mật» đang đúng trang website đã chọn trước đây, chưa chọn bao giờ thì ghi «Chưa chọn»"
+    echo "       10. ở https://$REL_CONSOLE, màn «Bảo mật đăng nhập», bằng tài khoản quản trị nền tảng cao nhất: độ dài mật khẩu tối thiểu là 10, số lần sai là 5. Chỉ xem (mới ở bản này)"
+    echo "       11. trên điện thoại đặt cỡ chữ lớn, mở trình dựng của một trang nháp: các nút trên thanh vẫn bấm được (sửa ở bản này)"
+    echo "       12. ô tìm kiếm của website, gõ vài chữ của tên một sản phẩm hoặc bài: gợi ý hiện ra, bấm vào mở đúng trang; chuyên mục chưa có bài không được gợi ý (sửa ở bản này)"
+    echo "       13. trong quản trị, mở hộp «Chọn ảnh», thẻ tải lên: «Ảnh trong máy» vẫn dùng được như trước, ô «Google Drive» vẫn mờ và không bấm được (đang tắt)"
+    echo "       14. vài giờ nữa, rồi sáng hôm sau, xem lại trang chủ còn mã đo lượt xem Cloudflare không (một trang «Tích hợp & Theo dõi» mở từ trước có thể được lưu muộn). Lúc này là $beacon (1 có, 0 không); đang có mà lệnh này ra 0 thì nhập lại mã ở «Tích hợp & Theo dõi» rồi nhắn AI. Cùng lúc, nhìn lại ô «Trang Chính sách bảo mật» ở mục 9: trống mà trước đây đã chọn thì chọn lại. Lệnh xem mã đo:"
     echo "           curl -s https://$HOST/ | grep -c 'data-sf-beacon='"
-    echo "       14. sáng hôm sau: website mà gói có «Văn bản» hoặc «Thư viện tài liệu» thấy mục đó trong menu quản trị (mới ở bản này)"
+    echo "       15. sáng hôm sau: website mà gói có «Văn bản» hoặc «Thư viện tài liệu» thấy mục đó trong menu quản trị (mới ở bản này)"
     echo "     Sau ít nhất một ngày, xem lượt đọc của các công cụ AI đã được đếm chưa: bảng của lệnh này nêu tên từng công cụ (đầu tháng thì đổi 1 thành 2 để thấy cả tháng trước); vẫn ghi «nothing counted» thì nhắn AI:"
     echo "       docker exec ${PREFIX}app php artisan ai-reads:report --months=1"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới; riêng dòng «$REL_DNS_MSG» thường do máy chủ tên miền không trả lời, không phải do bản này; dòng «$REL_READS_MSG» chỉ là thiếu một số đếm, trang vẫn tới người đọc; dòng «$REL_PRICE_MSG» và «$REL_NO_PRICE_MSG» chỉ nói về số chi phí ghi lại, AI vẫn chạy; dòng «$REL_LOCK_MSG» là một lần khóa màn hình chưa được nhận, trang tự gửi lại; dòng «$REL_LEGAL_MSG» và «$REL_LIBRARY_MSG» chỉ có khi bật tính năng cho một website mà chưa mở được mục đó, đêm sau thử lại; dòng «$REL_LOADING_MSG» là máy chủ đệm khởi động lại lâu hơn mức chờ):"
@@ -600,7 +646,8 @@ release_rollback() { # after the engine has put 76c24b23 back
     note "!! Nhìn lại đầu trang và chân trang của từng website: thanh trên cùng hiện lại chữ đã lưu ở đó, mục đặt «Thông tin chung» mà không có chữ riêng thì không hiện; chân trang vừa làm ở màn «Đầu trang & chân trang» không có cột liên kết cho tới khi có trình đơn đặt ở vị trí «Chân trang»; chân trang đã tắt phần liên hệ hiện lại địa chỉ; «Gọi điện» trên bản đồ gọi số của công ty."
     note "Mã đo lượt xem Cloudflare đã lưu hiện trên trang dù gói có công cụ đo hay không; mã đã mất thì phải nhập lại."
     note "Danh sách «Máy vẫn xem được website khi bảo trì» không còn tác dụng: website đang bảo trì thì người ở các địa chỉ đó cũng thấy trang báo bảo trì; lưu phần bảo trì lúc này sẽ mất danh sách. Ô «Google Drive» trong hộp «Chọn ảnh» mờ trở lại; khóa đã nhập và ảnh đã lấy về vẫn còn."
-    note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, màn quản trị mở mới, hộp «Chọn ảnh» và trang khách xem có chân trang kiểu mới có thể đã báo lỗi: mở lại là được."
+    note "Mật khẩu mới lại cần ít nhất 10 ký tự và sai 5 lần thì phải chờ, dù ở «Bảo mật đăng nhập» đã chọn số khác; lựa chọn vẫn được giữ cho lần lên lại. Trang Chính sách bảo mật đã chọn vẫn còn, chỉ hiện cạnh thông báo cookie và trong biểu mẫu; liên kết «Điều khoản sử dụng» ở chân trang không còn hiện. Sổ chi phí AI giữ nguyên các dòng đã ghi."
+    note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, màn quản trị mở mới, hộp «Chọn ảnh», việc đặt mật khẩu mới, trang đăng ký mở website và trang khách xem có thể đã báo lỗi: mở lại là được."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi xa hơn c05281d8 thì không còn «Khóa màn hình»; lùi xa hơn ff78d16c thì website đã bật «Bắt buộc thành viên bật xác thực 2 lớp» không còn bắt buộc, và trong lúc đó thành viên tự tắt được ứng dụng của mình; đọc đầu các tệp khai báo của những bản đó trước."
     note "Lên lại: chạy dòng tmux với $forward."
