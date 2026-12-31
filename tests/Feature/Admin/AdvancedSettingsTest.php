@@ -1,14 +1,20 @@
 <?php
 
 use App\Modules\Admin\Livewire\AdvancedSettings;
+use App\Modules\Admin\Livewire\ConsentNoticeSettings;
+use App\Modules\Admin\Support\Settings\ChoosablePages;
+use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\Slugger;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
@@ -194,7 +200,7 @@ it('shows another holder of settings.manage the page «Chỉ xem», with no save
             ->assertSet('readOnly', true)
             ->assertSee('Chỉ xem')
             ->assertSee('Chỉ Chủ website đổi được mục này.')
-            ->assertSee('nên chỉ xem được. Chỉ Chủ website làm mới được website và đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm, việc tự khóa màn hình khi không dùng, việc bắt buộc thành viên bật xác thực 2 lớp, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
+            ->assertSee('nên chỉ xem được. Chỉ Chủ website làm mới được website và đổi được chế độ bảo trì, trang Điều khoản sử dụng, nơi được vào trang quản trị, mã nhúng thêm, việc tự khóa màn hình khi không dùng, việc bắt buộc thành viên bật xác thực 2 lớp, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
             ->assertSeeHtml('disabled aria-disabled="true"')
             ->assertDontSeeHtml('data-set-savebar')
             ->assertDontSee('Ví dụ: Chúng tôi đang cập nhật');
@@ -226,6 +232,8 @@ it('refuses every change from a member who is not the owner', function (string $
     'a confirmed save' => ['save', [true]],
     'a code box' => ['set', ['code.foot', '<script></script>']],
     'the embed-code question' => ['set', ['askCode', true]],
+    'the privacy page' => ['set', ['policyPage', '']],
+    'the terms page' => ['set', ['termsPage', '']],
     'toggleSupport' => ['toggleSupport', []],
     'togglePasskey' => ['togglePasskey', []],
     'allowPasskey' => ['allowPasskey', []],
@@ -917,3 +925,128 @@ it('switches only the current website’s support sign-in', function (): void {
     expect(advSupportStored())->toMatchArray(['enabled' => false])
         ->and(advSupportStored(2))->toMatchArray(['enabled' => true]);
 });
+
+/** A page of website 1 with Vietnamese words. */
+function advPage(string $title, string $status = 'published'): string
+{
+    return app(Tenancy::class)->enter(1, function () use ($title, $status): string {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => $status, 'published_at' => now()]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => Slugger::make($title), 'status' => $status, 'body' => ['blocks' => []]]);
+
+        return (string) $entry->ulid;
+    });
+}
+
+/** The page stored for $group.$key of website 1, or null. */
+function advChosen(string $group, string $key): ?string
+{
+    return app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', $group)->where('key', $key)->first()?->value['ulid'] ?? null);
+}
+
+it('chooses the privacy page and the terms page among the published pages, and saves only what changed', function (): void {
+    $privacy = advPage('Bảo mật thông tin');
+    $terms = advPage('Điều khoản chung');
+    advPage('Bản nháp', 'draft');
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $terms): void {
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)
+            ->assertSee('Trang Chính sách bảo mật')->assertSee('Trang Điều khoản sử dụng')->assertSee('Liên kết tự hiện ở chân trang.')
+            ->assertSee('Bảo mật thông tin · /bao-mat-thong-tin')->assertDontSee('Bản nháp')
+            ->set('termsPage', $terms)->call('save')->assertReturned(true)->assertHasNoErrors()->assertSet('termsPage', $terms);
+    });
+    expect(advChosen('tracking', 'consent_policy_page'))->toBeNull()->and(advChosen('storefront', 'terms_page'))->toBe($terms)
+        ->and(advStored())->toBeNull();
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $privacy, $terms): void {
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertSet('termsPage', $terms)
+            ->set('policyPage', $privacy)->set('termsPage', '')->call('save')->assertReturned(true);
+    });
+    expect(advChosen('tracking', 'consent_policy_page'))->toBe($privacy)->and(advChosen('storefront', 'terms_page'))->toBeNull();
+});
+
+it('refuses a page visitors cannot open, names the field and saves nothing', function (): void {
+    $draft = advPage('Bản nháp', 'draft');
+    $privacy = advPage('Bảo mật thông tin');
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->call('toggleMaintenance')->set('policyPage', $privacy)->set('termsPage', $draft)
+        ->call('save')->assertReturned(false)->assertHasErrors('termsPage')->assertHasNoErrors('policyPage')
+        ->assertSeeHtml('data-adv-err="legal-terms"')->assertSeeHtml('aria-describedby="adv-lg-terms-err"')
+        ->assertSee('Trang này chưa mở được cho mọi khách'));
+
+    expect(advChosen('tracking', 'consent_policy_page'))->toBeNull()->and(advChosen('storefront', 'terms_page'))->toBeNull()->and(advStored())->toBeNull();
+});
+
+it('takes the refusal away once another page is chosen, and leaves a choice another tab made since', function (): void {
+    $draft = advPage('Bản nháp', 'draft');
+    $terms = advPage('Điều khoản chung');
+    $privacy = advPage('Bảo mật thông tin');
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $draft, $terms, $privacy): void {
+        $tab = Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('termsPage', $draft)->call('save')->assertHasErrors('termsPage')
+            ->set('termsPage', $terms)->assertHasNoErrors()->assertDontSeeHtml('data-adv-err="legal-terms"');
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('policyPage', $privacy)->call('save')->assertReturned(true);
+        $tab->call('save')->assertReturned(true);
+    });
+
+    expect(advChosen('tracking', 'consent_policy_page'))->toBe($privacy)->and(advChosen('storefront', 'terms_page'))->toBe($terms);
+});
+
+it('offers old legal pages on a website with more pages than the list holds, and says on both screens that the list is cut', function (): void {
+    advPage('Điều khoản sử dụng');
+    advPage('隐私政策');
+    advPage('Trang cũ nhất');
+    advPage('Sofa lưng cao');
+    advPage('Goriyo kiyaku');
+    advPage('ABCプライバシーポリシー');
+    foreach (range(1, ChoosablePages::LIMIT) as $n) {
+        advPage('Trang số '.$n);
+    }
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertSeeHtml('data-adv-lg-many')
+            ->assertSee('Điều khoản sử dụng · /dieu-khoan-su-dung')->assertSee('隐私政策 · /yin-si-zheng-ce')
+            ->assertSee('/goriyo-kiyaku')->assertSee('/abcpuraibashiporishi')->assertDontSee('Trang cũ nhất')->assertDontSee('Sofa lưng cao');
+        Livewire::actingAs($owner)->test(ConsentNoticeSettings::class)->assertSeeHtml('data-cn-policy-many')->assertDontSee('Trang cũ nhất');
+        expect(app(ChoosablePages::class)->all('vi', []))->toHaveCount(ChoosablePages::LIMIT);
+    });
+});
+
+it('says when a chosen page can no longer be opened, keeps it on another save, and says when there is no page to choose', function (): void {
+    $terms = advPage('Điều khoản chung');
+    $owner = blockLibraryUser(1, 'owner');
+    app(Tenancy::class)->enter(1, function () use ($owner, $terms): void {
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertDontSeeHtml('data-adv-lg-none')->set('termsPage', $terms)->call('save')->assertReturned(true);
+        Entry::query()->where('ulid', $terms)->first()?->update(['status' => 'draft']);
+
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)
+            ->assertSeeHtml('data-adv-lg-gone')->assertSee('Trang đã chọn không còn mở được cho mọi khách')
+            ->assertSeeHtml('data-adv-lg-none')->assertSee('Chưa có trang nào đang đăng bằng ngôn ngữ chính của website.')
+            ->call('toggleMaintenance')->call('save')->assertReturned(true);
+        expect(advChosen('storefront', 'terms_page'))->toBe($terms);
+    });
+});
+
+it('does not let support choose the pages for the owner', function (string $field): void {
+    $terms = advPage('Điều khoản chung');
+    $owner = blockLibraryUser(1, 'owner');
+    $staff = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    $agent = 'Mozilla/5.0 (support desk)';
+    $token = app(SupportSignIn::class)->issue($staff, Site::query()->findOrFail(1), $owner, 'Khách nhờ chọn trang', 15, $agent);
+    $this->withHeader('User-Agent', $agent)->get("http://a.test/admin/support/enter?token={$token}")->assertStatus(303);
+
+    $page = (string) $this->get('http://a.test/admin/settings/advanced')->assertOk()->getContent();
+    expect(preg_match('~<select[^>]*id="adv-lg-terms"[^>]*\bdisabled\b~', $page))->toBe(1)->and($page)->toContain('data-adv-lg-locked')
+        ->and(preg_match('/wire:snapshot="([^"]*advanced-settings[^"]*)"/', $page, $m))->toBe(1);
+    $this->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+        'snapshot' => html_entity_decode($m[1]), 'updates' => [$field => $terms], 'calls' => [['method' => 'save', 'params' => [], 'metadata' => []]],
+    ]]])->assertForbidden();
+
+    expect(advChosen('storefront', 'terms_page'))->toBeNull()->and(advChosen('tracking', 'consent_policy_page'))->toBeNull();
+})->with(['policyPage', 'termsPage']);
