@@ -68,12 +68,12 @@ test('a use right after a page has loaded is told to the other tabs at once', as
     assert.equal(kept(w).at, w.now);
 });
 
-test('keys, presses, touches, the wheel and a moving pointer are use, heard without holding the page up', async () => {
+test('keys, words put in without a key, presses, touches, the wheel and a moving pointer are use, heard without holding the page up', async () => {
     const w = await start(15);
     const [tab] = w.tabs;
     let at = 0;
-    for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove']) {
-        assert.ok(tab.heardBy[type].some(({ options }) => options?.capture && options.passive === (type !== 'keydown')), type);
+    for (const type of ['keydown', 'input', 'pointerdown', 'click', 'pointermove', 'wheel', 'touchstart', 'touchmove']) {
+        assert.ok(tab.heardBy[type].some(({ options }) => options?.capture && options.passive === !['keydown', 'click'].includes(type)), type);
         w.wait(10 * MINUTE);
         tab.use(type, { screenX: at += 1, screenY: 0 });
         tab.use(type, { screenX: at += 1, screenY: 0 });
@@ -477,18 +477,20 @@ test('a kept record with a value below zero or no number is not believed', async
     }
 });
 
-test('the key that finds the time up goes no further; the one before it does', async () => {
-    const w = await start(15);
-    const [tab] = w.tabs;
-    let held = 0;
-    const key = { stopImmediatePropagation: () => (held += 1), preventDefault: () => (held += 1) };
-    w.now += 2_000;
-    tab.use('keydown', key);
-    assert.equal(held, 0);
-    w.now += 20 * MINUTE;
-    [...tab.heardBy.keydown].at(-1).run({ type: 'keydown', isTrusted: true, target: null, ...key });
-    assert.equal(tab.covered, true);
-    assert.equal(held, 2);
+test('the key or the lone click that finds the time up goes no further; the one before it does', async () => {
+    for (const type of ['keydown', 'click']) {
+        const w = await start(15);
+        const [tab] = w.tabs;
+        let held = 0;
+        const event = { stopImmediatePropagation: () => (held += 1), preventDefault: () => (held += 1) };
+        w.now += 2_000;
+        tab.use(type, event);
+        assert.equal(held, 0, type);
+        w.now += 20 * MINUTE;
+        [...tab.heardBy[type]].at(-1).run({ type, isTrusted: true, target: null, ...event });
+        assert.equal(tab.covered, true, type);
+        assert.equal(held, 2, type);
+    }
 });
 
 test('a tab left from an earlier sign-in lets the live session lock first, and locks alone when it is the only one', async () => {

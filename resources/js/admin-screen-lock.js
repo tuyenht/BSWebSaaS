@@ -23,8 +23,8 @@
 //    trap, shortcut or «close on Esc» behind it acts. What is typed and open stays as it is.
 //
 //  - Without use for the minutes the website's owner chose (IdleLock, `data-idle-lock` on the page), check() locks
-//    the screen. Use is a key, a press, a touch, the wheel or a pointer that moves, in any admin tab of this browser; the
-//    time of the last one is kept in localStorage as { key, minutes, page, at }, where the newest page (`page`: when
+//    the screen. Use is a key, words put in, a press, a touch, the wheel or a pointer that moves, in any admin tab of
+//    this browser; the time of the last one is kept in localStorage as { key, minutes, page, at }, where the newest page (`page`: when
 //    the server drew it) says the minutes for every tab. Times are compared, never ticks counted, and before
 //    anything counts as use, so a computer that slept is locked by the first move. A time ahead of the clock is now.
 //    Counting begins again with an unlock and with the first page of another session. The key that finds the time up
@@ -166,6 +166,9 @@ function check() {
     return idle.minutes > 0;
 }
 
+// What the page must not get when it is the use that finds the time up: a key, or a click with no press before it.
+const HELD = ['keydown', 'click'];
+
 /** Something the person did. Events of scripts, and a pointer that rests while the page moves, are none. */
 export function used(event) {
     const now = Date.now();
@@ -186,8 +189,8 @@ export function used(event) {
         if (Math.abs(now - wrote) >= CHECK_MS) {
             keepUse();
         }
-    } else if (open && covered && event.type === 'keydown') {
-        event.stopImmediatePropagation(); // neither a shortcut of the page nor a letter in the box
+    } else if (open && covered && HELD.includes(event.type)) {
+        event.stopImmediatePropagation(); // neither a shortcut or a button of the page nor a letter in the box
         event.preventDefault();
     }
 }
@@ -696,7 +699,8 @@ window.addEventListener('pageshow', (event) => {
 });
 ['focus', 'pageshow'].forEach((type) => window.addEventListener(type, check));
 document.addEventListener('visibilitychange', check);
-['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove'].forEach((type) => window.addEventListener(type, used, { capture: true, passive: type !== 'keydown' }));
+// `input` and `click`: dictation and reading aids send no key and no press.
+['keydown', 'input', 'pointerdown', 'click', 'pointermove', 'wheel', 'touchstart', 'touchmove'].forEach((type) => window.addEventListener(type, used, { capture: true, passive: !HELD.includes(type) }));
 // The row of the setting, drawn again by «Lưu»: from there on it is counted, with no other sign of life.
 new window.MutationObserver(check).observe(document.documentElement, { attributes: true, attributeFilter: ['data-idle-lock'], subtree: true });
 window.addEventListener('online', () => {

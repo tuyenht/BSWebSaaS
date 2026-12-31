@@ -101,6 +101,7 @@ use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
 use App\Modules\Admin\Livewire\Settings\PlanUsage;
 use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
+use App\Modules\Admin\Livewire\SiteChromeSettings;
 use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
@@ -553,6 +554,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         // The website switcher's rows, asked for when its panel opens: any member, their own websites alone. The one
         // read a paused website answers without being reopened (ResumePausedSite).
         Route::get('/websites/mine', MemberWebsitesController::class)->middleware('throttle:60,1,member-websites')->name('admin.websites.mine');
+        // Header, top bar, footer words and branches. settings.manage, checked by the component
+        // (a member without it gets the no-permission card).
+        Route::get('/settings/header-footer', SiteChromeSettings::class)->name('admin.settings.chrome');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');

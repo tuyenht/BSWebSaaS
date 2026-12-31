@@ -67,8 +67,8 @@ final class IdleLock
 
         try {
             $cached = isset($this->uncommitted[$siteId]) ? null : $this->cache->get(self::CACHE_KEY.$siteId);
-            if (in_array($cached, self::MINUTES, true)) {
-                return $cached;
+            if (is_array($cached) && in_array($cached['minutes'] ?? null, self::MINUTES, true)) {
+                return $cached['minutes'];
             }
         } catch (Throwable $e) {
             report($e);
@@ -102,7 +102,8 @@ final class IdleLock
             return $minutes;
         }
         try {
-            $cache->put(self::CACHE_KEY.$siteId, $minutes, self::TTL);
+            // in an array: the store hands a bare number back as a string
+            $cache->put(self::CACHE_KEY.$siteId, ['minutes' => $minutes], self::TTL);
         } catch (Throwable $e) {
             report($e);
         }
