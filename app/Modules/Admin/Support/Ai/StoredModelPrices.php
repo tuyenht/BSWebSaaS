@@ -40,7 +40,7 @@ final class StoredModelPrices implements ModelPrices
     /** 1,000 USD per million tokens: a price above it is a slip, and the cost of a large call would pass an integer. */
     private const int MOST = 1_000_000_000;
 
-    /** @var array<string, array<string, list<array{id: int, owner: int, owners: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}>>> provider → model → each channel, its provider's row, how many providers the driver has (retired ones too: a call may have been made before), and its prices, newest first */
+    /** @var array<string, array<string, list<array{id: int, owner: int, owners: int, address: bool, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}>>> provider → model → each channel, its provider's row, how many providers the driver has (retired ones too: a call may have been made before), whether its provider has an address of its own, and its prices, newest first */
     private array $channels = [];
 
     /** @var array<string, true> */
@@ -48,18 +48,20 @@ final class StoredModelPrices implements ModelPrices
 
     public function __construct(private readonly BoundedRead $bounded) {}
 
-    public function inForce(string $provider, string $model, CarbonInterface $at): ?ModelPrice
+    public function inForce(string $provider, string $model, CarbonInterface $at, ?int $channel = null): ?ModelPrice
     {
-        $rows = array_map(
-            static fn (array $channel): ?array => array_find($channel['prices'], static fn (array $row): bool => $row['from'] <= $at),
-            $this->channels($provider, $model),
-        );
+        $rows = [];
+        foreach ($this->channels($provider, $model) as $entered) {
+            if ($channel === null || $entered['id'] === $channel) {
+                $rows[] = array_find($entered['prices'], static fn (array $row): bool => $row['from'] <= $at);
+            }
+        }
         $agreed = $rows[0]['price'] ?? null;
         foreach ($rows as $row) {
             $price = $row['price'] ?? null;
             if ($price === null || $agreed === null || ! $agreed->equals($price)) {
                 if (array_filter($rows) !== []) {
-                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. Its channels do not all have the same one, an input or output price is missing, or a price is out of range."));
+                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. The channels the call may have gone through do not all have the same one, an input or output price is missing, or a price is out of range."));
                 }
 
                 return null;
@@ -69,17 +71,21 @@ final class StoredModelPrices implements ModelPrices
         return $agreed;
     }
 
+    /**
+     * The channels are those of now, without the retired ones. When one of a provider's two channels of a model is
+     * retired between a call and its record, the record names the other: the same provider, so its sum stays right.
+     */
     public function channel(string $provider, string $model, ?int $owner): ?int
     {
         $own = array_values(array_filter(
             $this->channels($provider, $model),
-            static fn (array $channel): bool => $owner === null ? $channel['owners'] === 1 : $channel['owner'] === $owner,
+            static fn (array $channel): bool => $owner === null ? $channel['owners'] === 1 && ! $channel['address'] : $channel['owner'] === $owner,
         ));
 
         return count($own) === 1 ? $own[0]['id'] : null;
     }
 
-    /** @return list<array{id: int, owner: int, owners: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}> */
+    /** @return list<array{id: int, owner: int, owners: int, address: bool, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}> */
     private function channels(string $provider, string $model): array
     {
         return $this->channels[$provider][$model] ??= $this->read($provider, $model);
@@ -94,7 +100,7 @@ final class StoredModelPrices implements ModelPrices
         }
     }
 
-    /** @return list<array{id: int, owner: int, owners: int, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}> */
+    /** @return list<array{id: int, owner: int, owners: int, address: bool, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}> */
     private function read(string $provider, string $model): array
     {
         // a left join: a channel without a price is known to have none
@@ -106,14 +112,14 @@ final class StoredModelPrices implements ModelPrices
             ->where('c.status', '<>', 'retired')->where('p.status', '<>', 'retired')
             ->orderBy('c.id')->orderByDesc('r.effective_from')
             ->selectSub(DB::table('ai_providers as o')->whereColumn('o.driver', 'p.driver')->selectRaw('count(*)'), 'owners')
-            ->addSelect(['c.id as channel', 'c.provider_id as owner', 'r.effective_from', 'r.input_micro_usd_per_mtok', 'r.output_micro_usd_per_mtok', 'r.cache_write_micro_usd_per_mtok', 'r.cache_read_micro_usd_per_mtok'])
+            ->addSelect(['c.id as channel', 'c.provider_id as owner', 'p.base_url as address', 'r.effective_from', 'r.input_micro_usd_per_mtok', 'r.output_micro_usd_per_mtok', 'r.cache_write_micro_usd_per_mtok', 'r.cache_read_micro_usd_per_mtok'])
             ->get();
         try {
             $read = DB::transactionLevel() > 0 ? $this->bounded->within($rows, self::READ_MILLISECONDS) : $this->bounded->run($rows, self::READ_MILLISECONDS);
             $channels = [];
             foreach ($read as $row) {
                 $channel = Cast::int($row->channel);
-                $channels[$channel] ??= ['id' => $channel, 'owner' => Cast::int($row->owner), 'owners' => Cast::int($row->owners), 'prices' => []];
+                $channels[$channel] ??= ['id' => $channel, 'owner' => Cast::int($row->owner), 'owners' => Cast::int($row->owners), 'address' => $row->address !== null, 'prices' => []];
                 if ($row->effective_from !== null) {
                     // the text carries its UTC offset
                     $channels[$channel]['prices'][] = ['from' => CarbonImmutable::parse(Cast::string($row->effective_from)), 'price' => self::price($row)];

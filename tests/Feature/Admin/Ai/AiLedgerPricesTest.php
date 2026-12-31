@@ -525,6 +525,18 @@ it('records the channel and the key a call used, each only when known for certai
         ->and(alpCharged())->toBe(['status' => 'ok', 'units_charged' => 10, 'cost_micro_usd' => 1_500, 'input_tokens' => 1_000, 'output_tokens' => 100]);
 })->with([
     'the server\'s key' => [fn (): array => [alpChannel()->id, null]],
+    'the server\'s key, an organisation reached at an address of its own' => [function (): array {
+        alpChannel($provider = alpProvider());
+        $provider->update(['base_url' => 'https://ai.example.test/v1']);
+
+        return [0, null];
+    }],
+    'a stored key, an organisation reached at an address of its own' => [function (): array {
+        $channel = alpChannel($provider = alpProvider());
+        $provider->update(['base_url' => 'https://ai.example.test/v1']);
+
+        return [$channel->id, alpKey($provider)->id];
+    }],
     'the server\'s key, a retired channel and another provider\'s beside' => [function (): array {
         alpChannel($provider = alpProvider(), status: 'retired');
         alpChannel(alpProvider('bedrock'));
@@ -584,6 +596,40 @@ it('records the channel and the key a call used, each only when known for certai
         return [0, alpKey(alpProvider())->id];
     }],
 ]);
+
+it('charges a call at the price of the channel it went through, whatever another organisation\'s says', function (bool $second, int $cost): void {
+    seedTenancy();
+    resetAiLedger();
+    alpOthers();
+    $providers = [alpProvider(), alpProvider()];
+    alpPrice(alpChannel($providers[0]), 3_000_000, 9_000_000);
+    alpPrice(alpChannel($providers[1]), 7_000_000, 20_000_000);
+    alpKey($providers[(int) $second]);
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    alpEnd($slot);
+
+    expect(alpCharged()['cost_micro_usd'])->toBe($cost);
+})->with([
+    'the first' => [false, 1_000 * 3 + 100 * 9],
+    'the second' => [true, 1_000 * 7 + 100 * 20],
+]);
+
+it('charges the configured price for a channel that has none yet, whatever another organisation\'s says', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    alpOthers();
+    alpPrice(alpChannel(), 3_000_000, 9_000_000);
+    alpChannel($own = alpProvider());
+    alpKey($own);
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    alpEnd($slot);
+
+    expect(alpCharged()['cost_micro_usd'])->toBe(1_500);
+});
 
 it('names no channel for a call with the server\'s key while the driver had two organisations, one retired before the call was recorded', function (): void {
     seedTenancy();
