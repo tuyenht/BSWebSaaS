@@ -40,6 +40,9 @@ final readonly class GoogleDriveImportController
     /** The part of SECONDS that asking Google about the file may take. */
     private const float DESCRIBE_SECONDS = 5;
 
+    /** What the bytes of a file show and another try cannot change: kept in the ticket, so they are fetched once. */
+    private const array OF_THE_BYTES = ['unsupported_type', 'too_large'];
+
     /** When a browser told «busy» may try again, in seconds. */
     private const int RETRY_AFTER = 2;
 
@@ -163,11 +166,19 @@ final readonly class GoogleDriveImportController
         if ($picturesOnly && ! str_starts_with($file['mime'], 'image/')) {
             throw new MediaRejectedException('unsupported_type');
         }
-        $media = $this->importFile->handle(
-            $token, $id, $file['name'], $file['size'], self::SECONDS - (hrtime(true) - $started) / 1e9,
-            Cast::int(Auth::id()), mayRestore: Gate::allows('media.delete.any'), folderId: $ticket->folderId,
-            picturesOnly: $picturesOnly,
-        );
+        try {
+            $media = $this->importFile->handle(
+                $token, $id, $file['name'], $file['size'], self::SECONDS - (hrtime(true) - $started) / 1e9,
+                Cast::int(Auth::id()), mayRestore: Gate::allows('media.delete.any'), folderId: $ticket->folderId,
+                picturesOnly: $picturesOnly,
+            );
+        } catch (MediaRejectedException $e) {
+            if (in_array($e->reason, self::OF_THE_BYTES, true)) {
+                $this->keep($ticket, [$place => [...$file, 'error' => $e->reason]]);
+            }
+
+            throw $e;
+        }
         $this->tickets->imported($ticket, $place, $media->ulid);
 
         return $media->ulid;
@@ -182,7 +193,7 @@ final readonly class GoogleDriveImportController
     }
 
     /**
-     * Keeps what Google said, save for a file it could not be asked about.
+     * Keeps what is known of these files, save for one Google could not be asked about.
      *
      * @param  array<int, array{name: string, size: int|null, mime: string, error: string|null}>  $said
      */

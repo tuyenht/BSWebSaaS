@@ -16,6 +16,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
+use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Client\ConnectionException;
@@ -507,6 +508,34 @@ it('goes by the bytes, whatever the name, the type or the size say', function (s
     'a picture over 10 MB' => [fn (): string => gdiPng(str_repeat('x', 10 * 1024 * 1024)), 'too_large'],
 ]);
 
+it('fetches a file once whose bytes show that it cannot come', function (string $bytes, string $error): void {
+    $asked = gdiGoogle([['name' => 'anh.jpg', 'mimeType' => 'image/jpeg', 'size' => '100', 'bytes' => $bytes]]);
+    $member = gdiMember();
+    $code = gdiPick($member, 1);
+    foreach (range(1, 3) as $try) {
+        gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0])->assertUnprocessable()->assertJsonPath('reason', $error);
+    }
+
+    expect(count($asked))->toBe(2) // what Google says of it, and its bytes
+        ->and(gdiTicket($member, $code)->files[0])->toMatchArray(['name' => 'anh.jpg', 'error' => $error]);
+})->with([
+    'no picture' => ['<!doctype html><title>x</title>', 'unsupported_type'],
+    'over 10 MB' => [fn (): string => gdiPng(str_repeat('x', 10 * 1024 * 1024)), 'too_large'],
+]);
+
+it('fetches a file again that was refused for something that can change', function (): void {
+    $asked = gdiGoogle([['bytes' => gdiPng()]]);
+    $member = gdiMember();
+    gdiPost($this, $member, 'import', ['pick' => gdiPick($member, 1), 'index' => 0])->assertOk();
+    DB::connection('pgsql_admin')->table('media')->update(['deleted_at' => now()]);
+    $code = gdiPick($member, 1);
+    gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0])->assertUnprocessable()->assertJsonPath('reason', 'in_trash');
+    DB::connection('pgsql_admin')->table('media')->update(['deleted_at' => null]);
+    gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0])->assertOk();
+
+    expect(count($asked))->toBe(5)->and(gdiRows())->toBe(1);
+});
+
 it('keeps the type of the bytes when Google names another one', function (): void {
     gdiGoogle([['name' => 'anh.jpg', 'mimeType' => 'image/jpeg', 'bytes' => gdiPng()]]);
     $member = gdiMember();
@@ -767,6 +796,29 @@ it('never brings back a pick that was forgotten while a file was coming', functi
 
     expect(gdiTicket($member, $code))->toBeNull()->and(gdiRows())->toBe(1);
 });
+
+it('never brings back a pick that was forgotten in the middle of a change', function (string $change): void {
+    $member = gdiMember();
+    $code = gdiPick($member, 1);
+    $at = 'media-pick:'.PickTickets::keyOf($code);
+    gdiIn($member, function (PickTickets $tickets, Request $request) use ($code, $at, $change): void {
+        $ticket = $tickets->ofCode($request, $code);
+        $forgotten = false;
+        // the end comes between the change's reading of the ticket and its writing
+        Event::listen(function (CacheHit $read) use ($tickets, $ticket, $at, &$forgotten): void {
+            if ($read->key === $at && ! $forgotten) {
+                $forgotten = true;
+                $tickets->forget($ticket);
+            }
+        });
+        $change === 'imported'
+            ? $tickets->imported($ticket, 0, 'ulid')
+            : $tickets->describe($ticket, [0 => ['name' => 'a', 'size' => 1, 'mime' => 'image/png', 'error' => null]]);
+        expect($forgotten)->toBeTrue();
+    });
+
+    expect(Cache::has($at))->toBeFalse()->and(gdiTicket($member, $code))->toBeNull();
+})->with(['imported', 'described']);
 
 it('ends a pick whose ticket is being changed all the while', function (): void {
     $member = gdiMember();

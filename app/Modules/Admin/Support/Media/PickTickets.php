@@ -154,15 +154,11 @@ final readonly class PickTickets
         $this->gather($ticket, 'imported', [$place => $ulid]);
     }
 
-    /** The pick is over: the ticket goes, with its access token. */
+    /** The pick is over: the ticket goes, with its access token. It waits for no change under way: write() sees the mark. */
     public function forget(PickTicket $ticket): void
     {
-        $forget = static fn (): bool => Cache::forget(self::at($ticket->key));
-        try {
-            self::alone($ticket->key, $forget);
-        } catch (LockTimeoutException) {
-            $forget(); // the end does not wait for a change that hangs
-        }
+        Cache::put(self::at($ticket->key).':over', 1, self::MINUTES * 60);
+        Cache::forget(self::at($ticket->key));
     }
 
     /**
@@ -181,7 +177,7 @@ final readonly class PickTickets
             $ends = $endsAt === null ? $ends : min($ends, $endsAt);
             $seconds = $ends - now()->getTimestamp();
 
-            return $seconds > 0 && Cache::put(self::at($ticket->key), self::seal([...$held, ...$change, 'ends_at' => $ends]), $seconds);
+            return $seconds > 0 && self::write($ticket->key, [...$held, ...$change, 'ends_at' => $ends], $seconds);
         });
     }
 
@@ -206,7 +202,7 @@ final readonly class PickTickets
                 $before = $held[$part] ?? null;
                 $held[$part] = $entries + (is_array($before) ? $before : []);
 
-                return Cache::put(self::at($ticket->key), self::seal($held), Cast::int($held['ends_at'] ?? null) - now()->getTimestamp());
+                return self::write($ticket->key, $held, Cast::int($held['ends_at'] ?? null) - now()->getTimestamp());
             });
         } catch (LockTimeoutException) {
             // asked for again when it is needed
@@ -270,6 +266,24 @@ final readonly class PickTickets
     private static function imports(mixed $held): array
     {
         return array_filter(is_array($held) ? $held : [], static fn (mixed $ulid, int|string $place): bool => is_int($place) && is_string($ulid), ARRAY_FILTER_USE_BOTH);
+    }
+
+    /**
+     * Writes a changed ticket; false when its pick was forgotten since it was read. The mark is looked for after
+     * the write: forget() sets it before it deletes, so whichever comes last, the ticket is gone.
+     *
+     * @param  array<array-key, mixed>  $ticket
+     */
+    private static function write(string $key, #[SensitiveParameter] array $ticket, int $seconds): bool
+    {
+        $written = Cache::put(self::at($key), self::seal($ticket), $seconds);
+        if (Cache::has(self::at($key).':over')) {
+            Cache::forget(self::at($key));
+
+            return false;
+        }
+
+        return $written;
     }
 
     /** @param  array<array-key, mixed>  $ticket */
