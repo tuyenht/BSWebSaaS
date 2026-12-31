@@ -980,10 +980,21 @@ final class AdvancedSettings extends Component
             return true;
         }
 
-        return ! self::addressKnown() && array_any(
+        return ! self::addressKnown() && $this->edgeTakenOff($addresses) !== [];
+    }
+
+    /**
+     * The addresses of Cloudflare's in the saved limit that $addresses lacks.
+     *
+     * @param  list<string>  $addresses
+     * @return list<string>
+     */
+    private function edgeTakenOff(array $addresses): array
+    {
+        return array_values(array_filter(
             array_diff(array_column($this->savedLimit()['entries'], 'address'), $addresses),
             static fn (string $address): bool => self::edgeFault($address) !== null,
-        );
+        ));
     }
 
     /**
@@ -1182,7 +1193,13 @@ final class AdvancedSettings extends Component
             $ok = false;
             if ($this->ipTried) {
                 $me = self::myAddress();
-                $this->addError('ip.lock', $me === null ? __('admin.adv.ip.lock_unknown') : __('admin.adv.ip.lock', ['ip' => $me]));
+                if ($me === null && ! $this->savedLimit()['on']) {
+                    // switched off in another tab since: it cannot go on again here
+                    $this->ipSavedOn = false;   // as it is stored: the chip and the box above say the same as the error
+                    $this->addError('ip.list', Cast::string(__('admin.adv.ip.unknown_undo')));
+                } else {
+                    $this->addError('ip.lock', $me === null ? __('admin.adv.ip.lock_unknown', ['list' => implode(', ', $this->edgeTakenOff($valid))]) : __('admin.adv.ip.lock', ['ip' => $me]));
+                }
             }
         }
 

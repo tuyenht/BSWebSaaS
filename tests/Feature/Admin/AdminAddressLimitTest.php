@@ -502,7 +502,7 @@ it('keeps a limit saved with an address of Cloudflare as it is, and lets its own
 
     // a list that would shut them out is not saved, with no address to offer
     [, $update] = iplUpdate($this, '198.51.100.9', ['ips.0.address' => '203.0.113.0/24'], ['save']);
-    expect($update['effects']['html'])->toContain('Chưa lưu: danh sách này sẽ chặn chính bạn.')->toContain('Giữ lại mọi địa chỉ của Cloudflare đã lưu, hoặc tắt giới hạn này.')->not->toContain('data-adv-ip-lock-add')
+    expect($update['effects']['html'])->toContain('Chưa lưu: danh sách này có thể chặn chính bạn.')->toContain('Danh sách đang thiếu 198.51.100.0/24')->not->toContain('data-adv-ip-lock-add')
         ->and(ipStored()['entries'])->toHaveCount(2)->and(ipStored()['entries'][0]['address'])->toBe('198.51.100.0/24');
 
     // told to switch it off, and that it stays off here; once it is off on the page, only the latter
@@ -524,7 +524,7 @@ it('takes no address of Cloudflare off the list from a domain where the next vis
 
     // this request comes from the first of the two
     [, $update] = iplUpdate($this, '198.51.100.9', ['ips.1.address' => '203.0.113.88'], ['save']);
-    expect($update['effects']['html'])->toContain('data-adv-err="ip-lock"')->toContain('mỗi lần có thể là một địa chỉ khác')
+    expect($update['effects']['html'])->toContain('data-adv-err="ip-lock"')->toContain('Danh sách đang thiếu 198.51.100.128/25')
         ->and(array_column(ipStored()['entries'], 'address'))->toBe(['198.51.100.0/25', '198.51.100.128/25', '203.0.113.24']);
 
     // any other address may go, and from one of their own so may Cloudflare's
@@ -532,6 +532,40 @@ it('takes no address of Cloudflare off the list from a domain where the next vis
     expect(array_column(ipStored()['entries'], 'address'))->toBe(['198.51.100.0/25', '198.51.100.128/25', '203.0.113.0/24']);
     iplUpdate($this, '203.0.113.24', ['ips.1.address' => '203.0.113.88'], ['save']);
     expect(array_column(ipStored()['entries'], 'address'))->toBe(['198.51.100.0/25', '203.0.113.88', '203.0.113.0/24']);
+});
+
+it('says the limit is off since, when another tab switched it off and this one took off an address of Cloudflare', function (): void {
+    iplOwnCloudflare();
+    ipLimit(['198.51.100.0/24', '203.0.113.24']);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+
+    [, $update] = iplUpdate($this, '198.51.100.9', ['ips.0.address' => '203.0.113.88'], ['save'], null, fn () => ipLimit(['203.0.113.24'], false));
+    expect($update['effects']['html'])->toContain('data-adv-err="ip-list"')->toContain('Chưa lưu: giới hạn này đang tắt')->toContain('data-adv-ip-chip="off"')->not->toContain('data-adv-err="ip-lock"')
+        ->and(ipStored())->toEqual(['on' => false, 'entries' => [['address' => '203.0.113.24', 'note' => '']]]);
+});
+
+it('holds on to an address of Cloudflare another tab puts back while this save takes it off', function (): void {
+    iplOwnCloudflare();
+    ipLimit(['198.51.100.0/25', '198.51.100.128/25', '203.0.113.24']);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+    $theirs = ipStored();
+    $waited = 0;
+    DB::listen(function (QueryExecuted $query) use (&$waited, $theirs): void {
+        if ($waited === 0 && str_contains($query->sql, 'for no key update')) {
+            $waited++;
+            DB::connection('pgsql_admin')->table('site_settings')->where(['site_id' => 1, 'group_name' => AdminAddressLimit::GROUP, 'key' => AdminAddressLimit::KEY])
+                ->update(['value' => json_encode($theirs)]);
+        }
+    });
+
+    // gone from the stored list when this save is checked, back in it once the lock is held
+    [, $update] = iplUpdate($this, '198.51.100.9', ['ips.1.address' => '203.0.113.88'], ['save'], null, function () use (&$waited): void {
+        $waited = 1;
+        ipLimit(['198.51.100.0/25', '203.0.113.24']);
+        $waited = 0;
+    });
+
+    expect($waited)->toBe(1)->and(ipStored())->toEqual($theirs)->and($update['effects']['html'])->toContain('data-adv-err="ip-list"');
 });
 
 it('is not switched on with an address of Cloudflare left in the list, and keeps it while it is off', function (): void {

@@ -214,7 +214,7 @@
 
             @if ($errors->has('ip.lock'))
                 <x-bs-admin::alert color="danger" icon="ri-error-warning" role="alert" id="adv-ip-lock" tabindex="-1" data-adv-err="ip-lock">
-                    <p class="m-0"><b class="font-semibold">{{ __('admin.adv.ip.lock_b') }}</b> {{ $errors->first('ip.lock') }}</p>
+                    <p class="m-0"><b class="font-semibold">{{ __($unknownText === null ? 'admin.adv.ip.lock_b' : 'admin.adv.ip.lock_b_unknown') }}</b> {{ $errors->first('ip.lock') }}</p>
                     @if ($myIp !== null)
                         <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
                             <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="addMyIp" data-adv-ip-lock-add>
