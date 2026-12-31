@@ -169,6 +169,7 @@ final readonly class AnthropicTextEditor implements TextEditor
                 task: $task->value,
                 model: $this->model ?? Cast::string(config("bs-ai.{$task->value}.model")),
                 timeout: max(1, min($timeout, self::left($task, $started))),
+                meter: $meter,
             );
         } catch (Throwable $e) {
             Log::warning('AI text edit failed', ['task' => $task->value, 'call' => $call, 'error' => $e::class, 'code' => $e->getCode()]);

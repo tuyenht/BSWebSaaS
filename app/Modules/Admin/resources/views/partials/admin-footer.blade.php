@@ -10,7 +10,7 @@
 @endphp
 <footer class="border-t border-border bg-surface px-4 py-4 text-caption text-footer-fg lg:px-6">
     <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-3.5">
-        <span>&copy; {{ now()->year }}
+        <span>&copy; {{ now(\App\Modules\Tenancy\Context\SiteTime::DEFAULT_ZONE)->year }}
             <a href="{{ config('admin.brand.company_url') }}" target="_blank" rel="noopener noreferrer" class="{{ $footerLink }}">{{ $brand->name() }}</a>
             · {{ __('admin.footer_built_on') }}
             <a href="{{ config('admin.brand.kit_url') }}" target="_blank" rel="noopener noreferrer" class="{{ $footerLink }}">{{ config('admin.brand.kit') }}</a>

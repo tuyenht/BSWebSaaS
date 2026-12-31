@@ -22,6 +22,8 @@
 @php
     $sfHours = \App\Modules\Theme\Chrome\StorefrontChrome::hours($brand['business_hours'] ?? null, $brand['opening_hours'] ?? null);
     $sfMoit = \App\Modules\Shared\Support\SafeLink::href($brand['moit_url'] ?? null);
+    // the year where the website is; a page that comes without its settings takes the platform's zone
+    $sfYear = $footerYear ?? now(\App\Modules\Tenancy\Context\SiteTime::DEFAULT_ZONE)->year;
     $sfMoit = $sfMoit !== null && preg_match('~\Ahttps?://~i', $sfMoit) === 1 ? $sfMoit : null;
 @endphp
 <footer class="site-footer" role="contentinfo">
@@ -78,9 +80,9 @@
     </div>
     <div class="site-footer__bottom">
         @if (! empty($brand['name']))
-            {{ __('storefront.rights', ['year' => date('Y'), 'name' => $brand['name']]) }}
+            {{ __('storefront.rights', ['year' => $sfYear, 'name' => $brand['name']]) }}
         @else
-            {{ __('storefront.rights_unnamed', ['year' => date('Y')]) }}
+            {{ __('storefront.rights_unnamed', ['year' => $sfYear]) }}
         @endif
 @include('theme::partials.consent-links')
 @if (! empty($trial['line']))

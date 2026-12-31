@@ -296,9 +296,10 @@ final readonly class AiProviderEditor
         return $on ? 'on' : 'off';
     }
 
+    /** With the key's number, which no screen shows: the AI ledger names a call's key by it, also after the key is deleted. */
     private function auditKey(User $actor, string $provider, AiProviderKey $key, string $change): void
     {
-        $this->audit($actor, 'platform.ai_provider.key', ['provider' => $provider, 'key' => $key->label, 'last4' => $key->last4, 'change' => $change]);
+        $this->audit($actor, 'platform.ai_provider.key', ['provider' => $provider, 'key' => $key->label, 'key_id' => $key->id, 'last4' => $key->last4, 'change' => $change]);
     }
 
     /** @param  array<string, mixed>  $meta */
