@@ -168,11 +168,17 @@ it('refuses the folders of the application\'s own files and everything in them, 
 
         expect(fn () => $sync->sync($page, 'vi', $folder))->toThrow(RouteConflictException::class)
             ->and(fn () => $sync->syncTaxonomy($category, 'vi', $folder))->toThrow(RouteConflictException::class)
-            ->and(app(ChangeProductSlug::class)->refusal($folder, 'vi', $product->id, null))->toBe(__('catalog.slug_owner_page', ['slug' => $folder]))
+            ->and(app(ChangeProductSlug::class)->refusal($folder, 'vi', $product->id, null))->toBe(__('entries.slug_reserved'))
             ->and(app(ChangeProductSlug::class)->fromName(ucfirst($folder), 'vi', $product->id, null))->toBe($folder.'-2')
             ->and(SiteRoute::query()->where('path', '/'.$folder)->exists())->toBeFalse()
             // a longer word is an ordinary address
             ->and($sync->sync($page, 'vi', $folder.'-dep'))->toBe('/'.$folder.'-dep');
+
+        // a product that stood there before keeps its link through every later save, in that language only
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/'.$folder, 'product_id' => $product->id]);
+        expect(app(ChangeProductSlug::class)->refusal($folder, 'vi', $product->id, null))->toBeNull()
+            ->and($sync->syncProduct($product->id, null, 'vi', $folder))->toBe('/'.$folder)
+            ->and(app(ChangeProductSlug::class)->refusal($folder, 'en', $product->id, null))->not->toBeNull();
     });
     expect(PathBuilder::isReserved("/{$folder}/bao-gia"))->toBeTrue()->and(PathBuilder::isReserved('/tin-tuc/'.$folder))->toBeFalse();
 })->with(['fonts', 'build']);

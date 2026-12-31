@@ -55,7 +55,8 @@ final readonly class ShowSiteStatePage
 
         if ($status === 'active') {
             // A path with a dot is a scanner's (StorefrontController): it keeps its plain 404 and
-            // reads none of the site's settings, maintenance or not. /llms.txt has a route of its own.
+            // reads none of the site's settings, maintenance or not. /llms.txt has routes of
+            // its own (any first part shaped like a language): it closes as a page does.
             if (str_contains(rawurldecode($request->path()), '.') && ! str_ends_with('/'.$request->route()?->uri(), PageFormat::INDEX_PATH)) {
                 return $next($request);
             }

@@ -610,6 +610,11 @@ it('plans as a conflict every address the load would write that already belongs 
         ContentPacks::edit($test->folder, 'pack.json', fn (array $pack): array => ['locales' => ['vi', 'en']] + $pack);
         ContentPacks::item($test->folder, 'taxonomies.json', 'tax:post_cat/dich-vu', fn (array $item): array => ['name' => ['vi' => 'Dịch vụ', 'en' => 'Services'], 'slug' => ['en' => 'services']] + $item);
     }, 'tax:post_cat/dich-vu'],
+    'an address the platform keeps for itself' => [function ($test): void {
+        ContentPacks::in($test->siteId, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true]));
+        ContentPacks::edit($test->folder, 'pack.json', fn (array $pack): array => ['locales' => ['vi', 'en']] + $pack);
+        ContentPacks::item($test->folder, 'taxonomies.json', 'tax:post_cat/dich-vu', fn (array $item): array => ['name' => ['vi' => 'Dịch vụ', 'en' => 'Fonts'], 'slug' => ['en' => 'fonts']] + $item);
+    }, 'tax:post_cat/dich-vu'],
     'a staff post a category rename would move onto a taken address' => [function ($test): void {
         ContentPacks::load();
         cpStaffPost($test->siteId, 'bai-cua-nhan-vien', 'cap-nhat');

@@ -3561,8 +3561,8 @@ final class Planner
     }
 
     /**
-     * Which claiming items conflict, and why: the address belongs to another record, or two claims
-     * of this load want it.
+     * Which claiming items conflict, and why: the address belongs to another record or is the platform's
+     * own (PathBuilder::isReserved()), or two claims of this load want it.
      *
      * @param  list<array{key: string, locale: string, path: string, column: string, id: int|null, what: string}>  $claims
      * @return array<string, string> pack key → reason
@@ -3595,10 +3595,16 @@ final class Planner
         }
         foreach ($claims as $claim) {
             $route = $routes[$claim['locale']."\0".$claim['path']] ?? null;
-            if (! $route instanceof SiteRoute || ($claim['id'] !== null && $route->getAttribute($claim['column']) === $claim['id'])) {
+            if ($route instanceof SiteRoute && $claim['id'] !== null && $route->getAttribute($claim['column']) === $claim['id']) {
                 continue;
             }
             $what = $claim['what'] === $claim['key'] ? '' : " (for {$claim['what']})";
+            if (PathBuilder::isReserved($claim['path'])) {
+                $conflicts[$claim['key']] ??= "the address {$claim['path']} ({$claim['locale']}) is kept by the platform for itself{$what}";
+            }
+            if (! $route instanceof SiteRoute) {
+                continue;
+            }
             $conflicts[$claim['key']] ??= "the address {$claim['path']} ({$claim['locale']}) already belongs to another page or item{$what}";
         }
 

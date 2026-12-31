@@ -232,7 +232,7 @@ it('closes /llms.txt with the pages it names, in every language, and leaves it t
     $this->get('http://a.test/llms.txt')->assertOk()->assertSee('Trang chủ Ánh Kim Hà');
     mtSet(1, ['on' => true, 'messages' => [], 'reopens_at' => null]);
 
-    foreach (['/llms.txt', '/en/llms.txt'] as $path) {
+    foreach (['/llms.txt', '/en/llms.txt', '/xx/llms.txt'] as $path) { // the last: a first part that is no language of the website, closed like any page
         $closed = $this->get('http://a.test'.$path)->assertStatus(503)->assertHeader('Retry-After', '3600')->assertDontSee('Trang chủ Ánh Kim Hà');
         expect($closed->headers->get('Cache-Control'))->toContain('no-store');
     }

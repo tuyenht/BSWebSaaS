@@ -44,7 +44,8 @@ final readonly class PathBuilder
 
     /**
      * The folders of the application's own files (public/). The web server tells browsers and the edge to
-     * keep whatever answers 200 under them for weeks (docker/caddy/Caddyfile), so no page may stand there.
+     * keep whatever answers 200 under /fonts/ and /build/assets/ for weeks (docker/caddy/Caddyfile), so no
+     * page may stand in either folder.
      */
     public const array FILE_FOLDERS = ['/fonts', '/build'];
 

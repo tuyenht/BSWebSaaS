@@ -845,7 +845,7 @@
     "entries.edit_action": "Sửa",
     "entries.block_unsupported": "Khối \":type\" không được hỗ trợ.",
     "entries.slug_conflict": "Đường dẫn này đã được dùng cho nội dung khác.",
-    "entries.slug_reserved": "Đường dẫn này dành cho phần có sẵn của website (tìm kiếm, thẻ hoặc tệp của hệ thống). Hãy chọn đường dẫn khác, ví dụ thêm vài chữ vào cuối.",
+    "entries.slug_reserved": "Đường dẫn này dành cho phần có sẵn của website (tìm kiếm, thẻ hoặc tệp của hệ thống). Hãy đổi đường dẫn này (hoặc đường dẫn của trang cha, chuyên mục chứa nó), ví dụ thêm vài chữ vào cuối.",
     "entries.subpage_path_taken": "Đường dẫn của trang này không bị trùng, nhưng một trang con của nó sẽ chuyển sang :path và đường dẫn đó đã có nội dung khác dùng. Đổi đường dẫn của trang con đó (hoặc của nội dung kia) rồi thử lại.",
     "entries.version_path_reserved": "Chưa đăng được: bản :lang đăng cùng, nhưng đường dẫn :path của bản đó dành cho phần có sẵn của website (tìm kiếm, thẻ hoặc tệp của hệ thống). Mở bản :lang, đổi đường dẫn rồi thử lại.",
     "entries.version_path_taken": "Chưa đăng được: bản :lang đăng cùng, nhưng đường dẫn :path của bản đó đã có nội dung khác dùng. Mở bản :lang, đổi đường dẫn rồi thử lại.",

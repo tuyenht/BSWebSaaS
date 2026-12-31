@@ -279,7 +279,7 @@ final readonly class RouteSync
     }
 
     /** Whether the target's own route in $locale is already at $path. */
-    private function standsAt(string $locale, string $path, string $ownColumn, int $ownId): bool
+    public function standsAt(string $locale, string $path, string $ownColumn, int $ownId): bool
     {
         return SiteRoute::query()
             ->where('locale', $locale)

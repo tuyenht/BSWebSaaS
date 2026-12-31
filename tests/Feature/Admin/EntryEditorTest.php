@@ -292,7 +292,7 @@ it('refuses the site search address for a page with a plain message that says wh
             ->test(Editor::class)
             ->set('title', 'Tìm kiếm')->set('slug', 'tim-kiem')->call('addBlock', 'hero')
             ->call('publish')->assertHasErrors('slug')
-            ->assertSee('Đường dẫn này dành cho phần có sẵn của website (tìm kiếm, thẻ hoặc tệp của hệ thống). Hãy chọn đường dẫn khác, ví dụ thêm vài chữ vào cuối.');
+            ->assertSee('Đường dẫn này dành cho phần có sẵn của website (tìm kiếm, thẻ hoặc tệp của hệ thống). Hãy đổi đường dẫn này (hoặc đường dẫn của trang cha, chuyên mục chứa nó), ví dụ thêm vài chữ vào cuối.');
 
         expect(SiteRoute::query()->where('path', '/tim-kiem')->exists())->toBeFalse();
     });
