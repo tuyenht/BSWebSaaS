@@ -15,7 +15,8 @@
 #   to fetch that package besides, old and new code work side by side: a worker keeps the classes it has used, reads the other
 #   classes from the new files, and draws the screens already compiled. The pages visitors read are not affected. On such a worker
 #   these can answer with an error, and nothing is stored then:
-#   - moving, deleting or merging a category whose posts come into «Thư viện tài liệu» by it;
+#   - moving, deleting or merging a category whose posts come into «Thư viện tài liệu» by it; and, on a website with that library,
+#     deleting any category outside it without choosing another one for its posts;
 #   - rarely, the page shown inside the page builder.
 #   Between the clearing of the screens and the reload, seconds, EVERY SCREEN of a website's admin opened or loaded again on such
 #   a worker can answer with an error: the new frame holds the lock box, whose addresses the old worker does not know. The error page
@@ -38,7 +39,8 @@
 #     6 digits of their authenticator app. What was being typed stays. «Đăng xuất» is always there. NOBODY IS LOCKED BY THIS RELEASE:
 #     who is signed in stays so, and a screen is locked only when its member presses that row. An account with neither a password nor
 #     the app does not get the row; nor does a support visit, nor the platform's own console. For the website's own pages a
-#     locked session is a visitor's. «Nhật ký hoạt động» can name one new kind of entry;
+#     locked session is a visitor's. Too many wrong tries leave a line in «Nhật ký hệ thống» of the platform's console,
+#     not in the website's own log;
 #   - a page of the admin opened before the reload has no such box: it is not covered when another tab locks the
 #     screen, and what it asks is refused meanwhile. It is loaded again once, as after every release;
 #   - the page builder: «Lên» and «Xuống» pressed quickly all count, and in Firefox words opened on the page stay open (#2635);
@@ -69,12 +71,14 @@
 #     cannot be opened by it any more: the page is loaded again. The marks of the locked sessions stay in Valkey, 30 days
 #     from the last look at them, so when this release is put up
 #     again a session still locked asks for the password or the code again;
-#   - «Nhật ký hoạt động» names the new kind of entry by its general words. Everything else saved meanwhile is read as before.
+#   - «Nhật ký hệ thống» of the console names the new kind of line by its general words. Everything else saved meanwhile is read as before.
 #   While the files change back and until the reload more fails than on the way up, since the files this release adds are gone from
 #   the disk: EVERY SCREEN of a website's admin opened or loaded again, on every worker, until the screens are cleared right before
-#   the reload (the frame in use still asks for the lock box); «Khóa màn hình» and «Mở khóa»; the moves of categories named
+#   the reload (the frame in use still asks for the lock box); «Khóa màn hình» and «Mở khóa»; the changes of categories named
 #   above; and, on a worker that had served no page since it started, the sign-in pages and what is done on a screen already
 #   open, the platform's console included. The public pages are not affected. After the reload it works.
+#   The packages are installed and the build is made anew within that time (`pnpm install` with the older ws). Should that fail, the
+#   run stops there and those screens go on failing: run "rollback" again at once.
 #   The pages kept at the edge are dropped, as at every release. The rollback leaves the server's own software (the images of the wave
 #   of 28/12) as it is: going back in that is
 #   `scripts/deploy/runtime-wave-prod-261228.sh rollback`, apart from this one.
@@ -283,8 +287,8 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
         note "Người xem website: danh sách «Văn bản» (website có mục này) hiện dạng thẻ khi cỡ chữ lớn làm bảng không đủ chỗ; liên kết tới được bằng phím Tab không còn nằm dưới thanh hỏi cookie. Ngoài ra không có gì đổi"
         note "!! Trang quản trị của website có dòng mới «Khóa màn hình» trong bảng chọn dưới tên mình: bấm thì mọi tab của phiên đó bị che, mở lại bằng mật khẩu hoặc mã 6 số trong ứng dụng xác thực. Bản này không tự khóa ai, ai đang đăng nhập vẫn đăng nhập"
         note "Bước 6 tải một gói mới dùng cho kiểm thử (ws 8.23.4), không nằm trong website; tải lỗi thì bản cũ vẫn phục vụ, chạy lại từ bước 6"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây ở các bản trước, lần này thêm lúc tải gói) mã cũ và mã mới chạy cạnh nhau. Trang khách xem không bị ảnh hưởng; trong quản trị, việc chuyển, xóa hay gộp chuyên mục đưa bài vào «Thư viện tài liệu» có thể báo lỗi và khi đó chưa lưu gì. Vài giây ngay trước lúc nạp lại, mọi màn quản trị của website mở mới có thể báo lỗi; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
-        note "Nếu lùi: từ lúc tệp đổi về tới lúc nạp lại, mọi màn quản trị của website mở mới hay tải lại đều báo lỗi, trang khách xem thì không; nạp lại xong thì mở lại là được"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (22 đến 52 giây ở các bản trước, lần này thêm lúc tải gói) mã cũ và mã mới chạy cạnh nhau. Trang khách xem không bị ảnh hưởng; trong quản trị, việc chuyển, xóa hay gộp chuyên mục đưa bài vào «Thư viện tài liệu», và ở website có mục đó cả việc xóa một chuyên mục khác mà không chọn nơi chuyển bài, có thể báo lỗi và khi đó chưa lưu gì. Vài giây ngay trước lúc nạp lại, mọi màn quản trị của website mở mới có thể báo lỗi; mở lại sau bước 7 là được. Lúc nạp lại: các trang chờ khoảng hai giây, có khi tám giây hoặc hơn; việc còn cần hơn khoảng năm giây có thể bị ngắt, làm lại là được"
+        note "Nếu lùi: từ lúc tệp đổi về tới lúc nạp lại, mọi màn quản trị của website mở mới hay tải lại đều báo lỗi, trang khách xem thì không; nạp lại xong thì mở lại là được. Bước cài gói và dựng giao diện nằm trong khoảng đó: nếu hỏng thì chạy «rollback» lại ngay"
         note "Ngay sau lúc nạp lại, việc nền dừng để chờ việc đang chạy xong (thường vài giây, tối đa 100 giây) rồi chạy tiếp: thư gửi lúc đó, kể cả thư có mã đăng nhập, tới chậm chừng ấy"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
@@ -480,7 +484,7 @@ release_rollback() { # after the engine has put ff78d16c back
     local forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     note "!! Không còn «Khóa màn hình»: phiên nào đang khóa lại dùng được như thường. Tab nào còn hiện hộp «Màn hình đã khóa» thì tải lại trang đó. Lên lại bản này thì phiên chưa mở khóa lại hỏi mật khẩu hoặc mã 6 số."
-    note "«Nhật ký hoạt động» gọi loại dòng mới bằng câu chung; mọi thứ đã lưu vẫn còn nguyên."
+    note "«Nhật ký hệ thống» gọi loại dòng mới bằng câu chung; mọi thứ đã lưu vẫn còn nguyên."
     note "Từ lúc tệp đổi về tới lúc nạp lại vừa rồi, màn quản trị mở mới và vài lần lưu có thể đã báo lỗi: làm lại là được."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi xa hơn ff78d16c thì website đã bật «Bắt buộc thành viên bật xác thực 2 lớp» không còn bắt buộc, và trong lúc đó thành viên tự tắt được ứng dụng của mình; đọc đầu các tệp khai báo của những bản đó trước."
