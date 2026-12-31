@@ -8,6 +8,7 @@ use App\Modules\Cms\Actions\UnpublishExpiredEntry;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
@@ -17,6 +18,7 @@ use App\Modules\Tenancy\Context\DueSites;
 use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -25,9 +27,10 @@ use Throwable;
  * (a CLI has no site context otherwise) — the same shape as media:purge-trash. Scheduled every
  * minute so a page goes live within a minute of its slot.
  *
- * A lock conflict (deadlock, serialization failure) ends that site's batch: it is momentary, so it is
- * not counted against one entry. So does a statement refused because an earlier failure aborted the
- * transaction: nothing more can run in it (both: Shared\Support\ConcurrencyError). The site is rolled back
+ * A lock conflict (deadlock, serialization failure, a lock not free within LOCK_TIMEOUT) ends that site's
+ * batch: it is momentary, so it is not counted against one entry. So does a statement refused because an
+ * earlier failure aborted the transaction: nothing more can run in it (all three: Shared\Support\ConcurrencyError).
+ * The site is rolled back
  * as one and its entries stay due for the next minute's run; the sites after it are swept as usual. Any other fault outside one entry's work (the read of the due rows, the commit, a step
  * after it) costs that site only too, but is a failure: reported with the site's id, and the run ends with
  * a failure code (Tenancy::eachSite).
@@ -54,6 +57,12 @@ use Throwable;
  */
 class PublishDueEntries extends Command
 {
+    /**
+     * How long the run waits for a lock before it puts the website off. A long change of one website (a content
+     * pack being loaded) may hold one for minutes; the websites after it are published on time all the same.
+     */
+    private const string LOCK_TIMEOUT = '3s';
+
     #[\Override]
     protected $signature = 'entries:publish-due';
 
@@ -76,11 +85,14 @@ class PublishDueEntries extends Command
 
         // a lock conflict is momentary: told, and the site stays due for the next run
         $putOff = static function (Throwable $e) use (&$deferred): bool {
-            if (! ConcurrencyError::is($e)) {
+            if (! self::isMomentary($e)) {
                 return false;
             }
 
-            report($e);
+            // a category that changed section meanwhile is ordinary work of a colleague, not a fault
+            if (! $e instanceof SectionChangedMeanwhileException) {
+                report($e);
+            }
             $deferred++;
 
             return true;
@@ -128,6 +140,7 @@ class PublishDueEntries extends Command
     private function sweepSite(PublishScheduledEntry $publisher, ApproveEntryForLater $approved): array
     {
         $counts = ['published' => 0, 'skipped' => 0, 'failed' => 0, 'held' => 0, 'taken' => 0, 'expired' => 0, 'incomplete' => 0, 'blocked' => 0, 'closed' => 0];
+        DB::statement("set local lock_timeout = '".self::LOCK_TIMEOUT."'");   // until this site's transaction ends
 
         $due = Entry::query()
             ->where('status', 'scheduled')
@@ -145,7 +158,7 @@ class PublishDueEntries extends Command
             } catch (Throwable $e) {
                 // a lock conflict: the site rolls back as one and waits for the next run
                 // (caught per site in handle())
-                if (ConcurrencyError::is($e)) {
+                if (self::isMomentary($e)) {
                     throw $e;
                 }
 
@@ -160,6 +173,12 @@ class PublishDueEntries extends Command
         }
 
         return [$counts['published'], $counts['skipped'], $counts['failed'], $counts['held'], $counts['taken'], $counts['expired'], $counts['incomplete'], $counts['blocked'], $counts['closed']];
+    }
+
+    /** A lock conflict, or a lock that was not free within LOCK_TIMEOUT. */
+    private static function isMomentary(Throwable $e): bool
+    {
+        return ConcurrencyError::is($e) || ConcurrencyError::lockNotFree($e);
     }
 
     /** @return 'published'|'skipped'|'held'|'taken'|'expired'|'incomplete'|'blocked'|'closed'|'not_due' */

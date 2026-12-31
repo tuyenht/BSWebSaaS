@@ -194,6 +194,13 @@ final class MemberDirectory
         return $this->filtered('', [])->whereKeyNot($reader->getKey())->whereNull('two_factor_confirmed_at')->count();
     }
 
+    /** Whether a member has neither a password nor the authenticator app, so nothing to open a locked screen with (ScreenLock::canOpen()). */
+    public function someCannotUnlock(): bool
+    {
+        return $this->filtered('', [])->whereNull('two_factor_confirmed_at')
+            ->where(static fn (Builder $none): Builder => $none->whereNull('password')->orWhere('password', ''))->exists();
+    }
+
     /**
      * @param  list<string>  $roles
      * @return Builder<User>

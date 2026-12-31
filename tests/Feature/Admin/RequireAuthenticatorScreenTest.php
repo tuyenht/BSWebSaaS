@@ -120,7 +120,7 @@ it('counts once, when the switch is pressed, and opens the page without a read o
         $seen[] = $query;
     });
     $counts = function () use (&$seen): int {
-        return count(array_filter($seen, fn (QueryExecuted $q): bool => str_contains($q->sql, '"two_factor_confirmed_at" is null')));
+        return count(array_filter($seen, fn (QueryExecuted $q): bool => str_starts_with($q->sql, 'select count(*)') && str_contains($q->sql, '"two_factor_confirmed_at" is null')));
     };
 
     rasPage($owner, function (Testable $page) use (&$seen, $counts): void {

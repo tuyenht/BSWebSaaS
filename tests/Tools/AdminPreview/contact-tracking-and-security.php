@@ -333,6 +333,12 @@ return function (Preview $preview): void {
         $html = $advanced();
         expect($html)->toContain('data-adv-app-chip="off"', 'Thành viên chưa bật sẽ được hướng dẫn bật')->not->toContain('data-adv-app-own');
         file_put_contents($dir.'/advanced-app-off.html', $html);
+        // «Tự khóa màn hình quản trị khi không dùng»: 15 minutes chosen (off and only to be read: advanced*.html).
+        app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'admin_access', 'key' => 'idle_lock'], ['value' => ['minutes' => 15]]));
+        $html = $advanced();
+        expect($html)->toMatch('/<option value="15"\s+selected/');
+        file_put_contents($dir.'/advanced-idle-lock.html', $html);
+        app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'idle_lock')->first()?->delete());
         $asked = $advancedWith(app(Tenancy::class)->enter(1, fn (): mixed => Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleAuthenticator')));
         expect($asked)->toContain('3 thành viên chưa có ứng dụng xác thực.', 'data-adv-app-ask-ok');
         file_put_contents($dir.'/advanced-app-ask.html', $asked);
@@ -355,7 +361,7 @@ return function (Preview $preview): void {
         expect($html)->toContain('data-adv-app-locked', 'data-adv-app-own');
         file_put_contents($dir.'/advanced-app-locked.html', $html);
     } finally {
-        app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'require_authenticator')->first()?->delete());
+        app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->whereIn('key', ['idle_lock', 'require_authenticator'])->get()->each->delete());
         $owner->forceFill(['two_factor_confirmed_at' => $ownApp])->save();
         User::query()->whereKey($elsewhere)->update(['two_factor_confirmed_at' => null]);
         app(Tenancy::class)->enter(1, fn () => $withoutApp->each(fn (User $member) => $member->syncRoles([]))); // the members screens list the site's own people only
