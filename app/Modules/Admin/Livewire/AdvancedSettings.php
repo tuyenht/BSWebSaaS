@@ -706,8 +706,9 @@ final class AdvancedSettings extends Component
                         throw new SettingsChangeRejected('address_unknown', 'ip');
                     }
                     $this->savedLimit = $wasIp;
-                    // checkIps() lets anything pass while this tab has the limit off; on since, it would drop those rows unseen
-                    if ($on && ! $this->ipOn && $this->hasFaultyIp()) {
+                    // checkIps() lets anything pass while this tab has the limit off, and judged the switch as it was
+                    // stored then: changed since, a row it let pass would be dropped unseen
+                    if ($on && $this->hasFaultyIp()) {
                         throw new SettingsChangeRejected('changed_since', 'ip');
                     }
                     $ip = ['on' => $on, 'entries' => $this->mergedIps($wasIp['entries'], $this->storedIps())];
@@ -716,7 +717,7 @@ final class AdvancedSettings extends Component
                     if (count($addresses) > AdminAddressLimit::MAX_ENTRIES) {
                         throw new SettingsChangeRejected('many', 'ip');
                     }
-                    if ($on && ($addresses === [] || (! self::inSupport() && ! AdminAddressLimit::covers($addresses, request()->ip())))) {
+                    if ($on && ($addresses === [] || $this->shutsOut($addresses))) {
                         throw new SettingsChangeRejected('changed_since', 'ip');
                     }
                     if (! self::sameValue($ip, $savedIp ?? ['on' => false, 'entries' => []])) {
@@ -946,15 +947,43 @@ final class AdvancedSettings extends Component
         };
     }
 
-    /** edgeFault() for the admin limit, whose list keeps those it had when this page opened, or has now (they may be how its owner gets in). */
+    /**
+     * edgeFault() for the admin limit, whose list keeps those it had when this page opened, or has now (they may
+     * be how its owner gets in). Not when the limit is switched on here: nobody gets in by them today, and from
+     * then on they would let in everyone who comes through that Cloudflare.
+     */
     private function newEdgeFault(string $address): ?string
     {
         $fault = self::edgeFault($address);
-        if ($fault === null || array_key_exists($address, $this->loadedIps ?? [])) {
+        if ($fault === null) {
             return null;
         }
+        if ($this->ipOn && in_array('ip.on', $this->unsavedFields(), true) && ! $this->savedLimit()['on']) {
+            return $fault;
+        }
 
-        return in_array($address, array_column($this->savedLimit()['entries'], 'address'), true) ? null : $fault;
+        return array_key_exists($address, $this->loadedIps ?? []) || in_array($address, array_column($this->savedLimit()['entries'], 'address'), true) ? null : $fault;
+    }
+
+    /**
+     * Whether the limit with $addresses would shut out the person saving it. Where their own address is unknown
+     * each request may come from another of Cloudflare's, so there every one the saved list holds must stay.
+     *
+     * @param  list<string>  $addresses
+     */
+    private function shutsOut(array $addresses): bool
+    {
+        if (self::inSupport()) {
+            return false;
+        }
+        if (! AdminAddressLimit::covers($addresses, request()->ip())) {
+            return true;
+        }
+
+        return ! self::addressKnown() && array_any(
+            array_diff(array_column($this->savedLimit()['entries'], 'address'), $addresses),
+            static fn (string $address): bool => self::edgeFault($address) !== null,
+        );
     }
 
     /**
@@ -1149,8 +1178,7 @@ final class AdvancedSettings extends Component
             if ($this->ipTried) {
                 $this->addError('ip.list', __('admin.adv.ip.err_many', ['max' => AdminAddressLimit::MAX_ENTRIES]));
             }
-        } elseif ($valid !== [] && ! self::inSupport() && ! AdminAddressLimit::covers($valid, request()->ip())) {
-            // the very address this save comes from must stay in, or the save locks its owner out
+        } elseif ($valid !== [] && $this->shutsOut($valid)) {
             $ok = false;
             if ($this->ipTried) {
                 $me = self::myAddress();

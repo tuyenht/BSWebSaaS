@@ -11934,7 +11934,7 @@
     "admin.adv.ip.me_note": "Máy bạn đang dùng",
     "admin.adv.ip.lock_b": "Chưa lưu: danh sách này sẽ chặn chính bạn.",
     "admin.adv.ip.lock": "Địa chỉ mạng bạn đang dùng (:ip) không nằm trong danh sách, nên ngay sau khi lưu bạn sẽ không vào được trang quản trị nữa. Thêm địa chỉ đang dùng, hoặc tắt giới hạn này.",
-    "admin.adv.ip.lock_unknown": "Danh sách không còn địa chỉ nào cho bạn vào từ tên miền này, nên ngay sau khi lưu bạn sẽ không vào được trang quản trị nữa. Giữ lại địa chỉ đã lưu, hoặc tắt giới hạn này.",
+    "admin.adv.ip.lock_unknown": "Ở tên miền này bạn vào qua các địa chỉ của Cloudflare đã lưu trong danh sách, mỗi lần có thể là một địa chỉ khác. Thiếu một trong số đó thì bạn có thể không vào được trang quản trị nữa. Giữ lại mọi địa chỉ của Cloudflare đã lưu, hoặc tắt giới hạn này.",
     "admin.adv.ip.lock_add": "Thêm địa chỉ đang dùng",
     "admin.adv.ip.col_address": "Địa chỉ mạng",
     "admin.adv.ip.col_note": "Ghi chú (không bắt buộc)",
