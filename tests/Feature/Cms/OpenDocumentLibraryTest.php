@@ -142,6 +142,33 @@ it('opens it when the platform writes the value of what the customer pays for', 
     expect(odlRows(1))->toBe(ODL_ONE);
 });
 
+it('opens both sections when one change turns both features on', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        app(SyncSiteFeatures::class)->handle([LegalDocumentSection::FEATURE => true, ODL_FEATURE => true], 'Mua kèm');
+    });
+
+    expect(DB::connection('pgsql_admin')->table('content_sections')->where('site_id', 1)->orderBy('sort_order')->pluck('key')->all())
+        ->toEqualCanonicalizing([LegalDocumentSection::KEY, DocumentLibrary::KEY]);
+});
+
+it('opens it when the website\'s own «off» is taken away and its plan gives the feature', function (): void {
+    odlPlan();
+    odlTurn(1, false);
+    expect(array_sum(odlRows(1)))->toBe(0);
+
+    odlTurn(1, null);
+
+    expect(odlRows(1))->toBe(ODL_ONE);
+});
+
+it('waits for a website that has no language yet', function (): void {
+    odlPlan();
+    DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->delete();
+
+    expect(Artisan::call('cms:open-document-library', ['--site' => 1]))->toBe(0)
+        ->and(array_sum(odlRows(1)))->toBe(0);
+});
+
 it('names the section in the website\'s main language and the category in every language it has', function (): void {
     $admin = DB::connection('pgsql_admin');
     $admin->table('site_locales')->where('site_id', 1)->update(['is_default' => false]);

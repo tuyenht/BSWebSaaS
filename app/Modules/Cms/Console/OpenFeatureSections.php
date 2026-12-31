@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Console;
 
 use App\Modules\Cms\Actions\OpenFeatureSection;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use Throwable;
 
 /**
  * Creates one feature's section (OpenFeatureSection) on every website that has the feature and does not
@@ -18,8 +17,8 @@ use Throwable;
  * (OpenSectionsOnFeatureOn). The section appears in the admin menu and its categories on the website the
  * moment they are created.
  *
- * One website at a time, each in its own tenant transaction, so a website that fails is rolled back
- * whole, logged and skipped; the others are still done and the command then exits non-zero.
+ * One website at a time, each in its own tenant transaction (Tenancy::eachSite), so a website that fails is
+ * rolled back whole, logged and skipped; the others are still done and the command then exits non-zero.
  */
 abstract class OpenFeatureSections extends Command
 {
@@ -46,22 +45,25 @@ abstract class OpenFeatureSections extends Command
             }
         }
 
-        $checked = 0;
         $opened = 0;
         $failed = 0;
 
-        foreach ($only === null ? $tenancy->siteIds() : [$only] as $siteId) {
-            $checked++;
-            try {
-                $opened += $tenancy->enter($siteId, static fn (): bool => $dry ? $open->needed() : $open->handle()) === true ? 1 : 0;
-            } catch (Throwable $e) {
-                $failed++;
-                Log::error($open::FAULT, ['site_id' => $siteId, 'exception' => $e]);
-                $this->error("Site {$siteId}: {$e->getMessage()}");
-            }
+        try {
+            $done = $tenancy->eachSite(
+                static fn (): bool => $dry ? $open->needed() : $open->handle(),
+                // counted once the website's work is committed
+                kept: static function (bool $new) use (&$opened): void {
+                    $opened += $new ? 1 : 0;
+                },
+                siteIds: $only === null ? null : [$only],
+            );
+        } catch (SitesFailed $e) {
+            $done = $e->done;
+            $failed = count($e->siteIds);
+            $this->error($e->getMessage());
         }
 
-        $this->info(sprintf('Checked %d website(s); %s the section on %d; failed on %d.', $checked, $dry ? 'would create' : 'created', $opened, $failed));
+        $this->info(sprintf('Checked %d website(s); %s the section on %d; failed on %d.', $done + $failed, $dry ? 'would create' : 'created', $opened, $failed));
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
     }
