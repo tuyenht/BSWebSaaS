@@ -19,8 +19,10 @@ use App\Modules\Theme\Components\SectionText;
 /**
  * The bodies of a chunk of texts as HTML for the export, block by block: every text of the block
  * (BlockLayoutTranslation::segments; formatted text as it is stored), then every address it holds: phone,
- * email, Zalo, map, video and what its buttons open.
+ * email, Zalo, map, video and what its buttons open. The numbers of its lists stand among them.
  *
+ *  - A number of a list's item (the price of a plan, the figure of a stat) after the item's own name, as it is
+ *    stored; none for 0, which a plan shows as no price. A block's own numbers are looks (how dark, how many).
  *  - An address is a link only when it starts with http, https, mailto or tel; anything else, `javascript:` and
  *    `data:` included, is written as plain text. The label its schema gives it stands before it.
  *  - A button that opens a page of the website names it by its slug, as the tables do; one that gives a file,
@@ -99,13 +101,13 @@ final readonly class SiteExportBlocks
     }
 
     /**
-     * Every `url` prop that is filled, in schema order, those of list items included.
+     * Every `url` prop that is filled, in schema order, those of list items included, and the numbers of the items.
      *
      * @param  array<array-key, mixed>  $props
      * @param  array<array-key, mixed>  $schema
      * @return list<Address>
      */
-    private static function addresses(array $props, array $schema): array
+    private static function addresses(array $props, array $schema, bool $item = false): array
     {
         $found = [];
         foreach ($schema as $prop => $spec) {
@@ -120,13 +122,20 @@ final readonly class SiteExportBlocks
 
                 continue;
             }
+            if ($item && ($spec['type'] ?? null) === 'int') {
+                $number = $props[$prop] ?? null;
+                $name = self::text($props, 'name') === '' ? self::text($props, 'label') : self::text($props, 'name');
+                $found[] = ['label' => $name, ...self::plain(is_numeric($number) && (float) $number !== 0.0 ? (string) $number : '')];
+
+                continue;
+            }
             $of = $spec['of'] ?? null;
             if (($spec['type'] ?? null) !== 'list' || ! is_array($of) || isset($of['type'])) {
                 continue;
             }
-            foreach (Cast::arr($props[$prop] ?? null) as $item) {
-                if (is_array($item)) {
-                    array_push($found, ...self::addresses($item, ItemFields::of($spec, $item)));
+            foreach (Cast::arr($props[$prop] ?? null) as $entry) {
+                if (is_array($entry)) {
+                    array_push($found, ...self::addresses($entry, ItemFields::of($spec, $entry), true));
                 }
             }
         }

@@ -158,9 +158,9 @@ it('says it can be tried again tomorrow after three failed ones, and refuses the
     expect(dxsRow($user))->toMatchArray(['state' => 'failed', 'act' => 'create']);
     dxsExport('failed');
 
-    expect(dxsRow($user))->toMatchArray(['state' => 'failed', 'says' => 'Hôm nay website đã thử 3 lần mà chưa thành công. Bạn có thể thử lại vào ngày mai.', 'act' => 'none', 'polls' => false, 'off' => true]);
+    expect(dxsRow($user))->toMatchArray(['state' => 'failed', 'says' => 'Website có nhiều nội dung hơn một tệp chứa được. Định dạng chỉ gồm các bảng nhẹ hơn nhiều. Hôm nay website đã thử 3 lần mà chưa thành công. Bạn có thể thử lại vào ngày mai.', 'act' => 'none', 'polls' => false, 'off' => true]);
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->call('createExport')
-        ->assertSet('toast', 'Hôm nay website đã thử 3 lần mà chưa thành công. Bạn có thể thử lại vào ngày mai.'));
+        ->assertSet('toast', 'Website có nhiều nội dung hơn một tệp chứa được. Định dạng chỉ gồm các bảng nhẹ hơn nhiều. Hôm nay website đã thử 3 lần mà chưa thành công. Bạn có thể thử lại vào ngày mai.'));
     expect(DB::connection('pgsql_admin')->table('site_exports')->count())->toBe(3);
     Queue::assertNothingPushed();
 
@@ -190,7 +190,7 @@ it('lists the entry only for who may take the content out, and tells another set
 
     dxsExport('ready');
     $this->withSession(['locale' => 'vi'])->get('http://a.test/admin/settings/backup')->assertOk()
-        ->assertSee(__('site_export.screen.noperm_title'))->assertDontSee('id="dx-go"', false);
+        ->assertSee('<title>Dữ liệu &amp; Phục hồi — ', false)->assertSee(__('site_export.screen.noperm_title'))->assertDontSee('id="dx-go"', false);
     app(TeamContext::class)->forget();
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->call('createExport')->assertForbidden());
     expect(dxsAudits())->toBe([]);
@@ -322,6 +322,11 @@ it('shows a support session how it stands, and lets it neither create nor downlo
     expect($refused->exception?->getMessage())->toBe(__('admin.support.locked'))
         ->and(dxsAudits())->toBe([])
         ->and(DB::connection('pgsql_admin')->table('site_exports')->count())->toBe(0);
+});
+
+it('names its browser tab', function (): void {
+    $this->actingAs(dxsMember())->withSession(['locale' => 'vi'])->get('http://a.test/admin/settings/backup')->assertOk()
+        ->assertSee('<title>Dữ liệu &amp; Phục hồi — ', false);
 });
 
 it('promises a mail only to a member it reaches', function (): void {

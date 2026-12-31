@@ -43,7 +43,8 @@ use stdClass;
  *    layouts alike, a block hidden from visitors too, since it is still the website's own). A shared block
  *    is written once, in a folder of its own; the page that shows it does not repeat it.
  *  - Every picture the texts and covers name is in the list of addresses, one that lies in the Trash too: the
- *    text still names it. Stored formatted text goes out as it is, so each page forbids scripts (POLICY).
+ *    text still names it. Stored formatted text goes out as it is, so each page forbids scripts (POLICY);
+ *    only a `<meta>` in it is written as words, since no policy keeps one from leading the reader elsewhere.
  *  - Nothing internal leaves: no database id, no email, no member but the author's display name.
  */
 final class SiteExportContent
@@ -55,6 +56,9 @@ final class SiteExportContent
 
     /** One picture tag, a `>` inside a value included. */
     private const string IMG = '~<img\b(?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>~i';
+
+    /** The address of a picture tag, quoted or not. */
+    private const string IMG_SRC = '~<img\b(?:[^>"\'\s]++|"[^"]*+"|\'[^\']*+\'|\s(?!src\s*=))*+\ssrc\s*=\s*+(?|"([^"]*+)"|\'([^\']*+)\'|([^\s"\'>]++))~i';
 
     /** A text stored before texts were cleaned may hold a script, which must not run in a file opened from disk. */
     private const string POLICY = "default-src 'none'; img-src http: https: data:; media-src http: https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
@@ -295,7 +299,7 @@ final class SiteExportContent
     /** @return list<string> the pictures a stored text shows by an address of their own */
     private static function outside(string $html): array
     {
-        preg_match_all('~<img\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*?\ssrc\s*=\s*(?|"([^"]*)"|\'([^\']*)\')~i', $html, $found);
+        preg_match_all(self::IMG_SRC, $html, $found);
         $addresses = array_map(static fn (string $src): string => trim(html_entity_decode($src, ENT_QUOTES | ENT_HTML5, 'UTF-8')), $found[1]);
 
         return array_values(array_unique(array_filter($addresses, self::isAddress(...))));
@@ -456,7 +460,7 @@ final class SiteExportContent
 
     private static function page(string $locale, string $title, string $html): string
     {
-        return '<!doctype html>'."\n".'<html lang="'.e($locale).'">'."\n".'<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'.self::POLICY.'"><title>'.e($title).'</title></head>'."\n".'<body>'."\n".'<h1>'.e($title).'</h1>'."\n".$html."\n".'</body>'."\n".'</html>'."\n";
+        return '<!doctype html>'."\n".'<html lang="'.e($locale).'">'."\n".'<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'.self::POLICY.'"><title>'.e($title).'</title></head>'."\n".'<body>'."\n".'<h1>'.e($title).'</h1>'."\n".str_ireplace('<meta', '&lt;meta', $html)."\n".'</body>'."\n".'</html>'."\n";
     }
 
     private function table(string $kind, string $locale): string

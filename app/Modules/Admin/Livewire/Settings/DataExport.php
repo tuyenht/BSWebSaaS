@@ -88,7 +88,7 @@ final class DataExport extends Component
         $newest = self::newest();
         $held = $newest !== null && ($newest->isActive() || $newest->isDownloadable());
         if ($held || ! $export->start($user, $this->format, route('admin.settings.backup'))) {
-            $this->notify($held || ! $export->isOutOfTries() ? __('site_export.screen.already') : self::triesOver(), 'info');
+            $this->notify($held || ! $export->isOutOfTries() ? __('site_export.screen.already') : self::triesOver($newest), 'info');
 
             return;
         }
@@ -106,19 +106,28 @@ final class DataExport extends Component
     {
         $refusal = self::refusal();
         if ($refusal !== null) {
-            return view('admin::livewire.settings.data-export', ['refusal' => __('site_export.screen.'.$refusal)]);
+            return self::page(['refusal' => __('site_export.screen.'.$refusal)]);
         }
 
         $row = $this->row(self::newest(), $time, $export);
         $support = $support->active();
 
-        return view('admin::livewire.settings.data-export', [
+        return self::page([
             'refusal' => null,
             'support' => $support,
             'row' => $row,
             // the button does what the row says; a support session presses nothing
             'act' => $support ? 'none' : $row['act'],
         ]);
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private static function page(array $data): View
+    {
+        $view = view('admin::livewire.settings.data-export', $data);
+        $view->title(__('site_export.screen.title'));
+
+        return $view;
     }
 
     /** Why this member may not take the content out (the key of its sentence), or null when they may: SiteExportAccess in words. */
@@ -163,12 +172,12 @@ final class DataExport extends Component
             ]), 'download', $export->ulid);
         }
         if ($export->status === SiteExport::FAILED && $start->isOutOfTries()) {
-            return self::state('failed', self::triesOver(), 'none');
+            return self::state('failed', self::triesOver($export), 'none');
         }
         if ($export->status === SiteExport::FAILED) {
             return self::state('failed', __('site_export.screen.failed', [
                 'when' => self::when($export->requested_at, $time),
-                'why' => __('site_export.error.'.($export->error_code ?? 'fault')),
+                'why' => self::why($export),
             ]), 'create');
         }
         // only a change of the website's time zone can make a file's day outlast its 24 hours
@@ -185,9 +194,15 @@ final class DataExport extends Component
         return ['state' => $state, 'says' => $says, 'act' => $act, 'ulid' => $ulid];
     }
 
-    private static function triesOver(): string
+    /** Why the last try failed stays in the sentence: a member no mail reaches learns it here only. */
+    private static function triesOver(?SiteExport $export): string
     {
-        return __('site_export.screen.tries_over', ['count' => StartSiteExport::MAX_FAILED]);
+        return __('site_export.screen.tries_over', ['count' => StartSiteExport::MAX_FAILED, 'why' => self::why($export)]);
+    }
+
+    private static function why(?SiteExport $export): string
+    {
+        return __('site_export.error.'.($export->error_code ?? 'fault'));
     }
 
     /** Whether the mail about the file reaches this member. */
