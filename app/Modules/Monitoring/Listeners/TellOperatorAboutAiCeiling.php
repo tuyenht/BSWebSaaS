@@ -12,7 +12,7 @@ use Throwable;
 
 /**
  * Mails the platform's operator, on the monitoring mailer, when an AI provider comes near its daily spending
- * ceiling and when it reaches it. The spending side sends each at most once a day (AiDailyCeilingReached).
+ * ceiling and when it reaches it. The spending side sends each at most once a day for one ceiling (AiDailyCeilingReached).
  * Queued: the AI call that crossed the line may be a person's request, which never waits for the mail server.
  * Never throws.
  */

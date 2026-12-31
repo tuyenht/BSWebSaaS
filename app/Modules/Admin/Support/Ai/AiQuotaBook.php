@@ -34,7 +34,7 @@ use Throwable;
  * while a part started inside the allowance is charged in full even if the allowance dropped or the
  * website went to the trash meanwhile (as before credit lots).
  * A cost recorded on the channel of a provider with a daily ceiling may bring it near or to it: the operator is told
- * (AiProviderSpend::tell) after the commit. While no ceiling is entered nothing is asked for it.
+ * (AiProviderSpend::recorded()) after the commit. While no ceiling is entered nothing is asked for it.
  * Holds no state.
  */
 final readonly class AiQuotaBook implements AiUsageBook
@@ -109,9 +109,7 @@ final readonly class AiQuotaBook implements AiUsageBook
                 latencyMs: $latencyMs,
                 userId: is_int($user) ? $user : null,
             ))->used;
-            if ($costMicroUsd > 0 && $channelId !== null && app(StoredAiKeys::class)->capped()) {
-                DB::afterCommit(static fn () => app(AiProviderSpend::class)->tell($channelId));
-            }
+            AiProviderSpend::recorded($channelId, $costMicroUsd);
 
             return $used;
         } catch (AiUsageRefused $e) {

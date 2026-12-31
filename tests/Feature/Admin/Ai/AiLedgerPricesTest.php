@@ -938,7 +938,7 @@ function alpTold(): array
         ->map(fn (array $args): array => [$args[0]->threshold, $args[0]->provider, $args[0]->spentMicroUsd, $args[0]->ceilingMicroUsd])->values()->all();
 }
 
-it('tells once a UTC day that a provider is near its ceiling and once that it reached it, and again the next day', function (): void {
+it('tells once a UTC day that a provider is near its ceiling and once that it reached it, and again for a raised ceiling and the next day', function (): void {
     $provider = alpCapped(5_500);
     Event::fake([AiDailyCeilingReached::class]);
     alpPart();
@@ -949,10 +949,10 @@ it('tells once a UTC day that a provider is near its ceiling and once that it re
     alpPart();
     expect(alpTold())->toBe([['near', $provider->name, 4_500, 5_500], ['reached', $provider->name, 6_000, 5_500]]);
 
-    // raised and reached again on the same day: told already
+    // raised on the same day: the AI stops again at the new ceiling, so that one is told too
     AiProvider::query()->whereKey($provider->id)->update(['daily_budget_micro_usd' => 7_500]);
     alpPart();
-    expect(alpTold())->toHaveCount(2);
+    expect(array_slice(alpTold(), 2))->toBe([['reached', $provider->name, 7_500, 7_500]]);
 
     // the next day one step takes it past both: only the second is told, and once
     foreach ([1, 2] as $part) {
@@ -967,7 +967,7 @@ it('tells once a UTC day that a provider is near its ceiling and once that it re
         alpEnd($slot);
         $this->travelBack();
     }
-    expect(array_slice(alpTold(), 2))->toBe([['reached', $provider->name, 95_000, 90_000]]);
+    expect(array_slice(alpTold(), 3))->toBe([['reached', $provider->name, 95_000, 90_000]]);
 });
 
 it('tells nothing, and settles without another query, while no ceiling is entered', function (): void {

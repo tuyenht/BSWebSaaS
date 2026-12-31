@@ -66,8 +66,20 @@ final readonly class AiProviderSpend
     }
 
     /**
-     * A cost on $channel was committed: tells, once per provider and UTC day each, that its provider came near its
-     * ceiling or reached it (AiDailyCeilingReached). Never throws: the attempt is recorded already.
+     * Whoever writes a cost to the ledger calls this with it: once it is committed, tell() looks whether the operator
+     * is to be told. While no provider asked for a key in this request or job has a ceiling, nothing is asked.
+     */
+    public static function recorded(?int $channel, int $microUsd): void
+    {
+        if ($microUsd > 0 && $channel !== null && app(StoredAiKeys::class)->capped()) {
+            DB::afterCommit(static fn () => app(self::class)->tell($channel));
+        }
+    }
+
+    /**
+     * A cost on $channel was committed: tells, once each per provider, UTC day and ceiling, that its provider came near
+     * its ceiling or reached it (AiDailyCeilingReached): a ceiling raised on the same day stops the AI again when it is
+     * reached. Never throws: the attempt is recorded already.
      */
     public function tell(int $channel): void
     {
@@ -85,7 +97,7 @@ final readonly class AiProviderSpend
             if (! $reached && ! self::near($spent, $ceiling)) {
                 return;
             }
-            $first = static fn (string $threshold): bool => Cache::add("ai-ceiling-told:{$id}:{$day}:{$threshold}", 1, self::TOLD_SECONDS);
+            $first = static fn (string $threshold): bool => Cache::add("ai-ceiling-told:{$id}:{$day}:{$ceiling}:{$threshold}", 1, self::TOLD_SECONDS);
             // a jump past both is told as the second alone
             $near = $first('near');
             if ($reached ? $first('reached') : $near) {
