@@ -110,7 +110,9 @@ final class LoadingAwareConnection extends PhpRedisConnection
 
             return $results;
         } catch (RedisException $refusal) {
-            rescue(fn () => $this->rebuildClient(), null, false);
+            if (! $this->causedByLostConnection($refusal)) {   // Laravel itself opens a lost one anew
+                rescue(fn () => $this->rebuildClient(), null, false);
+            }
 
             throw $refusal;
         }
