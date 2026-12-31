@@ -6,6 +6,7 @@ use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupRefusal;
+use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Mail\Markdown;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -87,7 +88,7 @@ it('signs with the brand, never the app\'s internal name, in both parts of the m
     expect($html)->not->toContain('TenNoiBo')
         ->toContain('<title>Nền Tảng</title>')
         ->toContain("Trân trọng,<br>\nNền Tảng")
-        ->toContain('© '.date('Y').' Nền Tảng.')
+        ->toContain('© '.now(SiteTime::DEFAULT_ZONE)->year.' Nền Tảng.')
         ->and($text)->not->toContain('TenNoiBo')->toContain('Nền Tảng');
 });
 

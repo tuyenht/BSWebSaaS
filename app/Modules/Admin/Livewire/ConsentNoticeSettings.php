@@ -7,10 +7,10 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Ai\ConsentNoticeAiRun;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\Settings\ChoosablePages;
 use App\Modules\Admin\Support\Settings\ConsentNoticeWords;
 use App\Modules\Admin\Support\Settings\SetConsentPolicyPage;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
-use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Ai\AiGateway;
@@ -543,7 +543,7 @@ final class ConsentNoticeSettings extends Component
             // the line names the version in the open tab's boxes, else the newest one compared
             'loaded' => $this->newestCompared(isset($compared[$this->tab]) ? [$compared[$this->tab]] : $compared),
             'previewLock' => $previewLock,
-            'pages' => $this->pages(),
+            'pages' => app(ChoosablePages::class)->all($this->source, [$this->policy]),
             'ai' => $ai,
             'aiOut' => $ai === 'quota' ? ConsentNoticeAiRun::outMessage() : '',
             'sourceName' => Locales::label($this->source),
@@ -721,35 +721,6 @@ final class ConsentNoticeSettings extends Component
         $paused = app(AiGateway::class)->pausedFor(AiTask::Translate, app(CurrentSite::class)->id());
 
         return $paused === null || $paused > 0 ? 'paused' : null;
-    }
-
-    /**
-     * The pages the privacy link may point at (published, open to every visitor in the default
-     * language), by title, at most 100, the chosen one always among them.
-     *
-     * @return list<array{ulid: string, label: string}>
-     */
-    private function pages(): array
-    {
-        $locale = $this->source;
-        $entries = Entry::query()
-            ->where('type', 'page')
-            ->where(fn ($query) => PrivacyPolicyLink::showable($query, [$locale]))
-            ->with(['translations' => fn ($query) => $query->select(['id', 'entry_id', 'locale', 'title', 'slug'])->where('locale', $locale)])
-            ->orderByRaw('ulid = ? desc', [$this->policy])
-            ->orderByDesc('id')
-            ->limit(100)
-            ->get(['id', 'ulid']);
-        $pages = [];
-        foreach ($entries as $entry) {
-            $t = $entry->translations->first();
-            if ($t !== null) {
-                $pages[] = ['ulid' => (string) $entry->ulid, 'label' => $t->title.' · /'.$t->slug];
-            }
-        }
-        usort($pages, fn (array $a, array $b): int => strcmp($a['label'], $b['label']));
-
-        return $pages;
     }
 
     /**

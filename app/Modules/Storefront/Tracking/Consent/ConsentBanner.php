@@ -45,7 +45,7 @@ use Illuminate\Http\Request;
  *
  * Reads, once per request and only for a website whose «Tích hợp» screen was ever saved and that asks
  * for consent: the switched-on tools with the pixels' ids (one query), the notice (one query) and the privacy page
- * (PrivacyPolicyLink, up to three); on a `www.` host, whether the name without it is the website's too
+ * (PrivacyPolicyLink, up to three, and one more when the page the website chose can no longer be opened); on a `www.` host, whether the name without it is the website's too
  * (SiteResolver, from the shared cache, which keeps a found name 5 minutes and a missing one 60
  * seconds; up to three queries on a cold cache). Registered scoped: the decision is the request's.
  *

@@ -149,7 +149,7 @@
                             @foreach ($errors->get('addresses') as $why)<span class="block [overflow-wrap:anywhere]">{{ $why }}</span>@endforeach
                         </x-bs-admin::field-error>
                     @endif
-                    <p id="adv-seen-h" class="m-0 mt-1.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.mt.seen_hint') }}</p>
+                    <p id="adv-seen-h" class="m-0 mt-1.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.mt.seen_hint') }}@if ($unknownText !== null) <b class="font-semibold text-text-strong" data-adv-seen-unknown>{{ __('admin.adv.mt.seen_unknown') }}</b>@endif</p>
                 </div>
             @endif
 
@@ -158,6 +158,49 @@
                     <x-bs-admin::icon name="ri-external-link" class="{{ $glyph }}" />{{ __('admin.adv.mt.preview') }}
                 </x-bs-admin::button>
             </div>
+        </section>
+
+        <section class="@container/adv flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-[1.375rem] shadow-card max-md:rounded-none max-md:border-0 max-md:border-t max-md:border-border max-md:bg-transparent max-md:px-0 max-md:pt-5 max-md:pb-5 max-md:shadow-none"
+                 aria-labelledby="adv-lg-h" id="adv-lg" data-adv-legal>
+            <h2 id="adv-lg-h" class="m-0 text-[min(1.375rem,calc(1rem+var(--user-text-boost)))] leading-[1.4] font-semibold break-words text-text-strong">{{ __('admin.adv.lg.title') }}</h2>
+            @foreach (['policyPage' => 'policy', 'termsPage' => 'terms'] as $prop => $part)
+                @php
+                    $chosen = $part === 'policy' ? $policyPage : $termsPage;
+                    $bad = $errors->has($prop);
+                    $told = array_filter([$bad ? "adv-lg-{$part}-err" : null, $part === 'policy' ? 'adv-lg-policy-d' : null, $pages === [] ? 'adv-lg-none' : null]);
+                @endphp
+                <div class="flex min-w-0 flex-col gap-1.5">
+                    <label for="adv-lg-{{ $part }}" class="font-semibold text-text-strong">{{ __('admin.adv.lg.'.$part) }}</label>
+                    <select id="adv-lg-{{ $part }}" wire:model.live="{{ $prop }}" @disabled($readOnly || $inSupport)
+                            @if ($bad) aria-invalid="true" @endif @if ($told !== []) aria-describedby="{{ implode(' ', $told) }}" @endif
+                            class="field w-full max-w-[32rem] rounded-md border bg-surface px-3 {{ $bad ? 'border-danger-text' : 'border-border-input' }}">
+                        <option value="" @selected($chosen === '')>{{ __('admin.adv.lg.none') }}</option>
+                        {{-- a page taken down since it was chosen: said, not shown as if nothing were chosen --}}
+                        @if ($chosen !== '' && ! in_array($chosen, array_column($pages, 'ulid'), true))
+                            <option value="{{ $chosen }}" selected data-adv-lg-gone>{{ __('admin.adv.lg.gone') }}</option>
+                        @endif
+                        @foreach ($pages as $page)
+                            <option value="{{ $page['ulid'] }}" wire:key="adv-lg-{{ $part }}-{{ $page['ulid'] }}" @selected($chosen === $page['ulid'])>{{ $page['label'] }}</option>
+                        @endforeach
+                    </select>
+                    @if ($bad)
+                        <x-bs-admin::field-error id="adv-lg-{{ $part }}-err" tabindex="-1" data-adv-err="legal-{{ $part }}">{{ $errors->first($prop) }}</x-bs-admin::field-error>
+                    @endif
+                    @if ($part === 'policy')
+                        <p id="adv-lg-policy-d" class="m-0 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.lg.policy_hint') }}</p>
+                    @endif
+                </div>
+            @endforeach
+            @if ($pages === [])
+                <p id="adv-lg-none" class="m-0 max-w-[46rem] text-text [text-wrap:pretty]" data-adv-lg-none>{{ __('admin.adv.lg.no_pages') }}</p>
+            @elseif (count($pages) >= \App\Modules\Admin\Support\Settings\ChoosablePages::LIMIT)
+                <p class="m-0 max-w-[46rem] text-caption leading-relaxed text-text-muted" data-adv-lg-many>{{ __('admin.adv.lg.many', ['max' => \App\Modules\Admin\Support\Settings\ChoosablePages::LIMIT]) }}</p>
+            @endif
+            @if ($inSupport)
+                <p class="m-0 flex max-w-[46rem] items-start gap-1.5 font-medium text-warning-text [text-wrap:pretty]" data-adv-lg-locked>
+                    <x-bs-admin::icon name="ri-lock" class="{{ $glyph }} mt-0.5" /><span>{{ __('admin.support.locked') }}</span>
+                </p>
+            @endif
         </section>
 
         <section class="@container/adv flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-[1.375rem] shadow-card max-md:rounded-none max-md:border-0 max-md:border-t max-md:border-border max-md:bg-transparent max-md:px-0 max-md:pt-5 max-md:pb-5 max-md:shadow-none"
@@ -189,15 +232,19 @@
                 @endif
                 <span class="inline-flex min-h-hit shrink-0 items-center">
                     <x-bs-admin::switch :checked="$ipOn" aria-label="{{ __('admin.adv.ip.switch') }}"
-                        :disabled="$readOnly" wire:click="toggleIp" />
+                        :disabled="$readOnly" :locked="$cannotLimitHere" :aria-describedby="$cannotLimitHere ? 'adv-ip-unknown' : null" wire:click="toggleIp" />
                 </span>
             </div>
 
             <p class="m-0 max-w-[46rem] text-text [text-wrap:pretty]">{{ __('admin.adv.ip.lead') }}</p>
 
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-border bg-surface-muted px-4 py-3" data-adv-ip-me>
-                <span class="min-w-0 flex-[1_1_14em] text-text">{{ __('admin.adv.ip.me') }} <b class="font-semibold break-all text-text-strong tabular-nums">{{ $myIp ?? '—' }}</b></span>
-                @if ($inSupport)
+                @if ($unknownText !== null)
+                    <span class="min-w-0 flex-[1_1_14em] text-text" id="adv-ip-unknown" data-adv-ip-unknown>{{ $unknownText }}</span>
+                @else
+                    <span class="min-w-0 flex-[1_1_14em] text-text">{{ __('admin.adv.ip.me') }} <b class="font-semibold break-all text-text-strong tabular-nums">{{ $myIp ?? '—' }}</b></span>
+                @endif
+                @if ($inSupport && $myIp !== null)
                     <span class="min-w-0 flex-[1_1_100%] text-caption text-text-muted" data-adv-ip-support>{{ __('admin.adv.ip.me_support') }}</span>
                 @elseif (! $readOnly && $ipOn && ! $meIn && $myIp !== null)
                     <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="addMyIp" data-adv-ip-add-me>
@@ -210,12 +257,14 @@
 
             @if ($errors->has('ip.lock'))
                 <x-bs-admin::alert color="danger" icon="ri-error-warning" role="alert" id="adv-ip-lock" tabindex="-1" data-adv-err="ip-lock">
-                    <p class="m-0"><b class="font-semibold">{{ __('admin.adv.ip.lock_b') }}</b> {{ $errors->first('ip.lock') }}</p>
-                    <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-                        <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="addMyIp" data-adv-ip-lock-add>
-                            <x-bs-admin::icon name="ri-add" class="{{ $small }}" />{{ __('admin.adv.ip.lock_add') }}
-                        </x-bs-admin::button>
-                    </div>
+                    <p class="m-0"><b class="font-semibold">{{ __($unknownText === null ? 'admin.adv.ip.lock_b' : 'admin.adv.ip.lock_b_unknown') }}</b> {{ $errors->first('ip.lock') }}</p>
+                    @if ($myIp !== null)
+                        <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+                            <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="addMyIp" data-adv-ip-lock-add>
+                                <x-bs-admin::icon name="ri-add" class="{{ $small }}" />{{ __('admin.adv.ip.lock_add') }}
+                            </x-bs-admin::button>
+                        </div>
+                    @endif
                 </x-bs-admin::alert>
             @endif
 
@@ -273,6 +322,8 @@
                     @endunless
                     <p id="adv-ip-hint" class="m-0 mt-1.5 max-w-[46rem] @min-[36rem]/adv:col-span-3 text-caption leading-relaxed text-text-muted">{{ __('admin.adv.ip.hint') }}</p>
                 </div>
+            @elseif ($errors->has('ip.list'))
+                <x-bs-admin::field-error id="adv-ip-list-err" tabindex="-1" data-adv-err="ip-list">{{ $errors->first('ip.list') }}</x-bs-admin::field-error>
             @endif
 
             <x-bs-admin::alert color="info" icon="ri-customer-service-2" role="note">

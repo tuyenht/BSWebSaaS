@@ -4,10 +4,12 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\StorefrontCards;
 
@@ -56,7 +58,7 @@ function chromeLanguageSite(): void
 
 it('speaks the page language in the footer and links home in it', function (): void {
     chromeLanguageSite();
-    $year = date('Y');
+    $year = CarbonImmutable::now(SiteTime::DEFAULT_ZONE)->format('Y');
 
     expect($this->get('http://chrome.platform.test/en/about')->assertOk()->getContent())
         ->toContain('<p class="site-footer__heading">Navigation</p>')

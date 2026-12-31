@@ -44,7 +44,8 @@ final class BlockStyles
         'resources/css/sf-chat.css' => ['sf-chat', 'sf-chat-room'],
         'resources/css/sf-404.css' => ['sf-404', 'error-page'],
         'resources/css/sf-search.css' => ['sf-search', 'sf-ssug'],
-        'resources/css/sf-consent.css' => ['sf-cookie', 'sf-cookie-dlg', 'sf-cookie-links', 'sf-cookie-room', 'sf-cookie-sw', 'sf-cookie-toast'],
+        'resources/css/sf-consent.css' => ['sf-cookie', 'sf-cookie-dlg', 'sf-cookie-room', 'sf-cookie-sw', 'sf-cookie-toast'],
+        'resources/css/sf-footer-links.css' => ['sf-cookie-links'],
         'resources/css/sf-trial.css' => ['sf-trl', 'sf-ad'],
     ];
 
