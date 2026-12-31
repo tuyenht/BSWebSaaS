@@ -8,6 +8,8 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Media\Models\Media;
+use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
@@ -157,6 +159,81 @@ it('asks the database as often for forty posts as for two', function (): void {
     }
 
     expect(countQueries(fn () => secExport(1, secLimits($this->folder))))->toBe($few);
+});
+
+it('names every picture by its address, in the list and in the text', function (): void {
+    $media = fn (string $slug): Media => app(Tenancy::class)->enter(1, fn (): Media => Media::query()->create([
+        'collection' => 'library', 'slug' => $slug, 'hash' => hash('sha256', $slug), 'storage_key' => "a/library/{$slug}.png", 'disk' => 'r2',
+        'original_filename' => "{$slug}.png", 'mime' => 'image/png', 'size' => 10, 'width' => 800, 'height' => 600,
+    ]));
+    [$cover, $inText, $unused] = [$media('sec-anh-bia'), $media('sec-trong-bai'), $media('sec-khong-dung')];
+    $entry = secEntry(1, ['slug' => 'co-anh', 'body' => secBody('<p>Chữ</p><img data-media-id="'.$inText->id.'" alt="Ảnh trong bài">')], 'post', ['cover_media_id' => $cover->id]);
+    app(Tenancy::class)->enter(1, fn () => DB::table('mediables')->insert([
+        'site_id' => 1, 'media_id' => $inText->id, 'mediable_type' => 'entry', 'mediable_id' => $entry->id, 'collection' => 'content', 'created_at' => now(), 'updated_at' => now(),
+    ]));
+
+    $files = secExport(1, secLimits($this->folder));
+    $address = fn (Media $picture): string => app(MediaUrlResolver::class)->fileUrl($picture->storage_key);
+    $html = $files['noi-dung/bai-viet/vi/co-anh.html'];
+
+    expect($files['dia-chi-anh.csv'])->toContain($address($cover))->toContain($address($inText))->not->toContain('sec-khong-dung')
+        ->and(substr_count($files['dia-chi-anh.csv'], 'co-anh'))->toBe(2)
+        ->and($files['bai-viet.csv'])->toContain($address($cover))
+        ->and($html)->toContain('sec-trong-bai')->toMatch('~src="https?://~')->toContain('Ảnh trong bài')->not->toContain('data-media-id');
+});
+
+it('holds every language of an item, and two texts whose names clash', function (): void {
+    $entry = secEntry(1, ['title' => 'Xin chào', 'slug' => 'chao']);
+    app(Tenancy::class)->enter(1, function () use ($entry): void {
+        $entry->translations()->create(['locale' => 'en', 'title' => 'Hello', 'slug' => 'chao', 'status' => 'draft', 'body' => secBody('<p>English text</p>')]);
+        foreach (['một', 'hai'] as $n => $text) {
+            ContentBlock::query()->create(['key' => 'sec-clash-'.$n, 'name' => 'Chân trang', 'region' => 'inline', 'status' => 'published'])
+                ->translations()->create(['locale' => 'vi', 'body' => secBody("<p>khối {$text}</p>")]);
+        }
+    });
+
+    $files = secExport(1, secLimits($this->folder));
+    expect($files['noi-dung/bai-viet/en/chao.html'])->toContain('<html lang="en">')->toContain('English text')
+        ->and($files['noi-dung/bai-viet/vi/chao.html'])->toContain('<title>Xin chào</title>')->not->toContain('English text')
+        ->and($files['bai-viet.csv'])->toContain('noi-dung/bai-viet/en/chao.html')->toContain('noi-dung/bai-viet/vi/chao.html')
+        ->and($files['noi-dung/khoi-dung-chung/vi/chan-trang.html'])->toContain('khối một')
+        ->and($files['noi-dung/khoi-dung-chung/vi/chan-trang-2.html'])->toContain('khối hai');
+});
+
+it('asks once more for each further two megabytes of text, however many posts share them', function (): void {
+    secExport(1, secLimits($this->folder));   // warm
+    foreach (range(1, 2) as $n) {
+        secEntry(1, ['slug' => 'nho-'.$n]);
+    }
+    $small = countQueries(fn () => secExport(1, secLimits($this->folder)));
+    foreach (range(1, 2) as $n) {
+        secEntry(1, ['slug' => 'rat-dai-'.$n, 'body' => secBody('<p>'.str_repeat('chu dai ', 190_000).'</p>')]);   // 1.5 MB each
+    }
+    $long = countQueries(fn () => secExport(1, secLimits($this->folder)));
+    foreach (range(1, 30) as $n) {
+        secEntry(1, ['slug' => 'them-'.$n]);
+    }
+
+    expect($long)->toBeGreaterThan($small)
+        ->and(countQueries(fn () => secExport(1, secLimits($this->folder))))->toBe($long);
+});
+
+it('stops a packing that passes its time, and leaves no archive', function (): void {
+    $file = new SiteExportFile('PACK', secLimits($this->folder, seconds: 1));
+    $noise = random_bytes(10 * 1024 * 1024);   // nothing to compress: 200 MB of it take seconds to pack
+    foreach (range(1, 20) as $n) {
+        $file->text("noi-dung/{$n}.html", $noise);
+    }
+    $reason = null;
+    try {
+        $file->pack();
+    } catch (SiteExportStopped $e) {
+        $reason = $e->reason;
+    }
+
+    expect($reason)->toBe(SiteExportStopped::TIME)->and(is_file($this->folder.'/site-exports/PACK/export.zip'))->toBeFalse();
+    $file->remove();
+    expect(File::allFiles($this->folder))->toBe([]);
 });
 
 it('stops when time, size or disk runs out, and leaves nothing on the disk', function (string $reason, array $limits): void {

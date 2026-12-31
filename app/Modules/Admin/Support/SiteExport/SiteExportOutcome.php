@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support\SiteExport;
+
+use App\Modules\Admin\Models\SiteExport;
+use App\Modules\Admin\Notifications\SiteExportNotification;
+use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\Context\Tenancy;
+
+/**
+ * How an export ends: its row, the audit row and the mail to whoever asked, in one short transaction of the
+ * website's context. Whoever finds the export ended already changes nothing, so a job handed out twice, the
+ * job's own failed() and the hourly sweep never end one twice.
+ */
+final readonly class SiteExportOutcome
+{
+    /** Codes of `error_code` beside those of SiteExportStopped. */
+    public const string FAULT = 'fault';
+
+    public const string BUSY = 'busy';
+
+    public const string RIGHT = 'right';
+
+    /** @var list<string> every code the screen and the mail have a sentence for (`site_export.error.*`) */
+    public const array CODES = [
+        SiteExportStopped::DISK, SiteExportStopped::SIZE, SiteExportStopped::TIME, SiteExportStopped::STORAGE,
+        self::FAULT, self::BUSY, self::RIGHT,
+    ];
+
+    public function __construct(private Tenancy $tenancy) {}
+
+    /**
+     * Its file is in the private store and offered from now on.
+     *
+     * @param  array<string, int>  $counts
+     * @return bool false: the export ended otherwise meanwhile, and the file is nobody's
+     */
+    public function ready(int $siteId, int $exportId, int $bytes, array $counts, ?string $screenUrl): bool
+    {
+        return $this->end($siteId, $exportId, [SiteExport::RUNNING], [
+            'status' => SiteExport::READY,
+            'bytes' => $bytes,
+            'counts' => $counts,
+            'expires_at' => now()->addHours(SiteExportStorage::KEEP_HOURS),
+        ], 'settings.content_export.finished', ['bytes' => $bytes, ...$counts], $screenUrl);
+    }
+
+    /** @param  list<string>  $from  only when it still stands at one of these */
+    public function failed(int $siteId, int $exportId, string $code, ?string $screenUrl, array $from = [SiteExport::QUEUED, SiteExport::RUNNING]): bool
+    {
+        return $this->end($siteId, $exportId, $from, [
+            'status' => SiteExport::FAILED,
+            'error_code' => $code,
+        ], 'settings.content_export.failed', ['reason' => $code], $screenUrl);
+    }
+
+    /**
+     * @param  list<string>  $from
+     * @param  array<string, mixed>  $change
+     * @param  array<string, int|string>  $meta
+     */
+    private function end(int $siteId, int $exportId, array $from, array $change, string $action, array $meta, ?string $screenUrl): bool
+    {
+        return $this->tenancy->enter($siteId, static function () use ($siteId, $exportId, $from, $change, $action, $meta, $screenUrl): bool {
+            $export = SiteExport::query()->whereKey($exportId)->lockForUpdate()->first();
+            if ($export === null || ! in_array($export->status, $from, true)) {
+                return false;
+            }
+            $export->update([...$change, 'finished_at' => now()]);
+            Audit::record($action, ['auditable_type' => SiteExport::class, 'auditable_id' => $export->id, 'meta' => $meta]);
+
+            $asker = $export->requested_by === null ? null : User::query()->find($export->requested_by);
+            if ($asker !== null && ! $asker->hasNoAddress()) {
+                (new SiteExportNotification($siteId, $export->error_code, $export->expires_at?->toIso8601String(), $screenUrl))
+                    ->locale($asker->preferredLocale() ?? $export->locale)
+                    ->tellAfterCommit($asker);
+            }
+
+            return true;
+        });
+    }
+}

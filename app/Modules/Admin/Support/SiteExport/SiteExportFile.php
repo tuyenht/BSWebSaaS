@@ -157,6 +157,12 @@ final class SiteExportFile
         File::deleteDirectory($limits->root());
     }
 
+    /** What the export $ulid left when its own worker was killed. */
+    public static function clear(string $ulid, SiteExportLimits $limits): void
+    {
+        File::deleteDirectory($limits->root().'/'.$ulid);
+    }
+
     private function isOutOfTime(): bool
     {
         return microtime(true) - $this->startedAt > $this->limits->seconds;
