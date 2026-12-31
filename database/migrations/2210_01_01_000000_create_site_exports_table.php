@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
  *    (INSERT … ON CONFLICT DO NOTHING): a failed export leaves the index and does not count, an
  *    expired one still does. A column, since a time zone conversion of requested_at with the website's
  *    zone cannot be an index expression.
- *  - locale: the language of the file's README and of the mail, taken from the asker's screen.
+ *  - locale: the language of the file's README, the website's default one at the press; the mail uses
+ *    the asker's own, and this one for an asker who has none.
  *  - storage_key is written BEFORE the upload starts, so an object a killed worker left behind is
  *    always named by a row. A failed row may therefore still hold a key, until the sweep.
  *  - error_code: a short code the screen turns into a sentence, never the text of an exception.

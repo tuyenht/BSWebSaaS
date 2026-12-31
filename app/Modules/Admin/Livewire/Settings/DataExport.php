@@ -25,7 +25,7 @@ use Livewire\Component;
  * whose one button follows it: «Tạo bản xuất», nothing to press while one is made, «Tải về» while its file
  * is kept (SiteExportDownloadController). The row asks again by itself only while an export is waited for.
  *
- * settings.manage on every request; whoever holds it without the other two rights of SiteExportAccess has no
+ * settings.manage on every request; whoever holds it without the other rights of SiteExportAccess has no
  * menu entry; they, and a member limited to some categories, read here why in place of the group. A support session sees how it stands
  * and can neither create nor download.
  */
@@ -88,7 +88,7 @@ final class DataExport extends Component
         $newest = self::newest();
         $held = $newest !== null && ($newest->isActive() || $newest->isDownloadable());
         if ($held || ! $export->start($user, $this->format, route('admin.settings.backup'))) {
-            $this->notify(__('site_export.screen.already'), 'info');
+            $this->notify($held || ! $export->isOutOfTries() ? __('site_export.screen.already') : self::triesOver(), 'info');
 
             return;
         }
@@ -102,14 +102,14 @@ final class DataExport extends Component
         }
     }
 
-    public function render(SiteTime $time, SupportSession $support): View
+    public function render(SiteTime $time, SupportSession $support, StartSiteExport $export): View
     {
         $refusal = self::refusal();
         if ($refusal !== null) {
             return view('admin::livewire.settings.data-export', ['refusal' => __('site_export.screen.'.$refusal)]);
         }
 
-        $row = $this->row(self::newest(), $time);
+        $row = $this->row(self::newest(), $time, $export);
         $support = $support->active();
 
         return view('admin::livewire.settings.data-export', [
@@ -144,7 +144,7 @@ final class DataExport extends Component
      *
      * @return array{state: string, says: string, act: string, ulid: string}
      */
-    private function row(?SiteExport $export, SiteTime $time): array
+    private function row(?SiteExport $export, SiteTime $time, StartSiteExport $start): array
     {
         if ($export === null) {
             return self::state('none', __(self::mailed() ? 'site_export.screen.none' : 'site_export.screen.none_no_mail'), 'create');
@@ -161,6 +161,9 @@ final class DataExport extends Component
                 'made' => self::when($export->finished_at, $time),
                 'until' => self::when($export->expires_at, $time),
             ]), 'download', $export->ulid);
+        }
+        if ($export->status === SiteExport::FAILED && $start->isOutOfTries()) {
+            return self::state('failed', self::triesOver(), 'none');
         }
         if ($export->status === SiteExport::FAILED) {
             return self::state('failed', __('site_export.screen.failed', [
@@ -180,6 +183,11 @@ final class DataExport extends Component
     private static function state(string $state, string $says, string $act, string $ulid = ''): array
     {
         return ['state' => $state, 'says' => $says, 'act' => $act, 'ulid' => $ulid];
+    }
+
+    private static function triesOver(): string
+    {
+        return __('site_export.screen.tries_over', ['count' => StartSiteExport::MAX_FAILED]);
     }
 
     /** Whether the mail about the file reaches this member. */

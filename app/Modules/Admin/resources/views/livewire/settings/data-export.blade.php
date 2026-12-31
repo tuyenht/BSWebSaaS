@@ -49,6 +49,9 @@
                     @endif
                 </div>
                 <x-bs-admin::sr-live>{{ $row['says'] }}</x-bs-admin::sr-live>
+                @if ($busy)
+                    <span wire:poll.5s.visible wire:key="dx-poll" class="-mt-px block h-px" aria-hidden="true"></span>
+                @endif
             </div>
             <x-bs-admin::button variant="outline" color="secondary" class="max-w-full" id="dx-go" aria-describedby="dx-says"
                                 aria-disabled="{{ $act === 'none' ? 'true' : 'false' }}" data-act="{{ $act }}"
@@ -68,9 +71,6 @@
                     <x-bs-admin::icon name="ri-upload-cloud-2" class="{{ $glyph }}" />{{ __('site_export.screen.create') }}
                 @endif
             </x-bs-admin::button>
-            @if ($busy)
-                <span hidden wire:key="dx-poll" wire:poll.5s></span>
-            @endif
         </div>
 
         <x-bs-admin::alert color="info" icon="ri-information" role="note">{{ __('site_export.screen.note') }}</x-bs-admin::alert>

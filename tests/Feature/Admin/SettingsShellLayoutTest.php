@@ -18,7 +18,7 @@ beforeEach(function (): void {
 
 it('lists the sections in the board groups, each with its icon, and names the open one as the page title', function (): void {
     $admin = User::factory()->create();
-    app(Tenancy::class)->enter(1, fn () => grantRole($admin, 'admin', ['settings.manage', 'entries.view', 'catalog.view']));
+    app(Tenancy::class)->enter(1, fn () => grantRole($admin, 'admin', ['settings.manage', 'entries.view', 'entries.edit.any', 'catalog.view']));
 
     $html = (string) $this->actingAs($admin)->withSession(['locale' => 'vi'])->get('http://a.test/admin/settings/email')->assertOk()->getContent();
     $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);

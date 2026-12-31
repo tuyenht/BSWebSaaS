@@ -23,12 +23,16 @@ use Throwable;
  *
  * Refused without the rights (SiteExportAccess) and in a support session: staff never take a website's
  * content out on a member's behalf. One a website a calendar day in its own time zone, a failed one not
- * counted: the unique index decides, so two presses at once make one row. Without its audit row there is
+ * counted: the unique index decides, so two presses at once make one row. After MAX_FAILED failed ones of a day the
+ * next waits for tomorrow, since each may hold the platform's one place for minutes. Without its audit row there is
  * no export. The job is queued once all that is committed; a queue that refuses it fails the export at
  * once, so the member may press again.
  */
 final readonly class StartSiteExport
 {
+    /** Failed exports a website may have in one calendar day before it waits for the next. */
+    public const int MAX_FAILED = 3;
+
     public function __construct(
         private CurrentSite $current,
         private SiteTime $time,
@@ -40,7 +44,7 @@ final readonly class StartSiteExport
 
     /**
      * @param  string|null  $screenUrl  the settings screen at this website's address, for the mail
-     * @return bool false: today's export was asked for already
+     * @return bool false: today's export was asked for already, or its tries are used up
      *
      * @throws AuthorizationException
      */
@@ -56,6 +60,9 @@ final readonly class StartSiteExport
 
         $siteId = $this->current->id();
         $id = DB::transaction(function () use ($siteId, $user, $format): ?int {
+            if ($this->isOutOfTries()) {
+                return null;
+            }
             $ulid = (string) Str::ulid();
             $now = now();
             $made = DB::table('site_exports')->insertOrIgnore([
@@ -97,5 +104,11 @@ final readonly class StartSiteExport
         });
 
         return true;
+    }
+
+    /** Whether the website's exports of today (its own zone) failed as often as they may. */
+    public function isOutOfTries(): bool
+    {
+        return SiteExport::query()->where('day', $this->time->now()->toDateString())->where('status', SiteExport::FAILED)->count() >= self::MAX_FAILED;
     }
 }

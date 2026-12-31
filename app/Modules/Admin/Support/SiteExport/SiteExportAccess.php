@@ -12,13 +12,14 @@ use Illuminate\Support\Facades\Gate;
 /**
  * Who takes the website's content out: whoever manages its settings and may see every entry and every
  * product, since the file holds them all, drafts of colleagues included. A role a website put together
- * itself may hold `settings.manage` without the other two, so all three are asked. A member limited to some
+ * itself may hold `settings.manage` without the others, so all are asked; `entries.edit.any` because seeing the list
+ * of entries is not reading a colleague's unsent draft (EntryPolicy::preview). A member limited to some
  * categories (CategoryScopes) sees only their products in the admin, so the whole file is not for them.
  */
 final readonly class SiteExportAccess
 {
     /** @var list<string> */
-    public const array PERMISSIONS = ['settings.manage', 'entries.view', 'catalog.view'];
+    public const array PERMISSIONS = ['settings.manage', 'entries.view', 'entries.edit.any', 'catalog.view'];
 
     public function __construct(private PlatformAccess $platform, private CategoryScopes $scopes) {}
 

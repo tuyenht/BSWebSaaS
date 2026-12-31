@@ -39,7 +39,7 @@ beforeEach(function (): void {
     $this->travelTo('2027-01-01 03:00:00+00:00');
 });
 
-const DXS_RIGHTS = ['settings.manage', 'entries.view', 'catalog.view'];
+const DXS_RIGHTS = ['settings.manage', 'entries.view', 'entries.edit.any', 'catalog.view'];
 
 /** @param  list<string>  $rights */
 function dxsMember(int $site = 1, array $rights = DXS_RIGHTS): User
@@ -83,7 +83,7 @@ function dxsRow(User $user, string $host = 'a.test'): array
         'says' => $words('#dx-says'),
         'act' => (string) $dom->querySelector('#dx-go')?->getAttribute('data-act'),
         'button' => $words('#dx-go'),
-        'polls' => str_contains($html, 'wire:poll.5s'),
+        'polls' => $dom->querySelector('[wire\\:key="dx-poll"]:not([hidden])')?->hasAttribute('wire:poll.5s.visible') === true,
         'off' => $dom->querySelector('#dx-go')?->getAttribute('aria-disabled') === 'true' && $dom->querySelector('#dx-format')?->hasAttribute('disabled') === true,
     ];
 }
@@ -151,6 +151,23 @@ it('starts one export with the chosen format, and a second press says there is o
     Queue::assertPushed(MakeSiteExport::class, 1);
 });
 
+it('says it can be tried again tomorrow after three failed ones, and refuses the press', function (): void {
+    $user = dxsMember();
+    dxsExport('failed');
+    dxsExport('failed');
+    expect(dxsRow($user))->toMatchArray(['state' => 'failed', 'act' => 'create']);
+    dxsExport('failed');
+
+    expect(dxsRow($user))->toMatchArray(['state' => 'failed', 'says' => 'Hôm nay website đã thử 3 lần mà chưa thành công. Bạn có thể thử lại vào ngày mai.', 'act' => 'none', 'polls' => false, 'off' => true]);
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->call('createExport')
+        ->assertSet('toast', 'Hôm nay website đã thử 3 lần mà chưa thành công. Bạn có thể thử lại vào ngày mai.'));
+    expect(DB::connection('pgsql_admin')->table('site_exports')->count())->toBe(3);
+    Queue::assertNothingPushed();
+
+    $this->travelTo('2027-01-01 17:00:00+00:00');   // midnight there
+    expect(dxsRow($user))->toMatchArray(['state' => 'failed', 'act' => 'create', 'off' => false]);
+});
+
 it('starts none while the file of an earlier day is still kept', function (): void {
     dxsExport('ready', ['day' => '2026-12-31', 'expires_at' => now()->addHours(3)]);
     $user = dxsMember();
@@ -177,7 +194,7 @@ it('lists the entry only for who may take the content out, and tells another set
     app(TeamContext::class)->forget();
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(DataExport::class)->call('createExport')->assertForbidden());
     expect(dxsAudits())->toBe([]);
-})->with([[['settings.manage', 'entries.view']], [['settings.manage', 'catalog.view']]]);
+})->with([[['settings.manage', 'entries.view', 'entries.edit.any']], [['settings.manage', 'catalog.view']], [['settings.manage', 'entries.view', 'catalog.view']]]);
 
 it('gives the whole file to no member limited to some categories, and tells them why', function (string $vocabulary): void {
     $user = dxsMember();

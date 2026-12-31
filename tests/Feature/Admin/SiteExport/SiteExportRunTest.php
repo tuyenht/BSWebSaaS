@@ -4,11 +4,14 @@ use App\Modules\Admin\Jobs\MakeSiteExport;
 use App\Modules\Admin\Jobs\WritePostStep;
 use App\Modules\Admin\Models\SiteExport;
 use App\Modules\Admin\Notifications\SiteExportNotification;
+use App\Modules\Admin\Support\SiteExport\SiteExportAccess;
 use App\Modules\Admin\Support\SiteExport\SiteExportLimits;
 use App\Modules\Admin\Support\SiteExport\SiteExportOutcome;
 use App\Modules\Admin\Support\SiteExport\SiteExportStorage;
 use App\Modules\Admin\Support\SiteExport\StartSiteExport;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\MemberCategoryScope;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
@@ -49,13 +52,13 @@ afterEach(function (): void {
     File::deleteDirectory($this->folder);
 });
 
-function serLimits(string $folder, int $seconds = 200, int $maxBytes = 1_073_741_824, int $free = 0): void
+function serLimits(string $folder, int $seconds = 200, int $maxBytes = 536_870_912, int $free = 0): void
 {
     app()->instance(SiteExportLimits::class, new SiteExportLimits($seconds, $maxBytes, $free, $folder));
 }
 
 /** @param  list<string>  $rights */
-function serMember(int $site = 1, array $rights = ['settings.manage', 'entries.view', 'catalog.view']): User
+function serMember(int $site = 1, array $rights = SiteExportAccess::PERMISSIONS): User
 {
     $user = User::factory()->create();
     app(Tenancy::class)->enter($site, fn () => grantRole($user, 'ser-'.md5(implode(',', $rights)), $rights));
@@ -77,6 +80,12 @@ function serLast(int $site = 1): SiteExport
 function serRun(SiteExport $export, ?int $since = null): void
 {
     app()->call([new MakeSiteExport($export->site_id, $export->id, $since ?? now()->getTimestamp(), 'https://a.test/admin/settings'), 'handle']);
+}
+
+function serLimit(User $user, string $vocabulary): void
+{
+    $category = Taxonomy::query()->create(['vocabulary' => $vocabulary, 'position' => 0]);
+    MemberCategoryScope::query()->create(['user_id' => $user->id, 'taxonomy_id' => $category->id]);
 }
 
 /** Its key must be named by the row before the store is asked, whatever the store then does. */
@@ -148,8 +157,10 @@ it('asks for every right the file needs, and refuses staff signed in for a membe
     foreach (SiteExportOutcome::CODES as $code) {
         expect(__('site_export.error.'.$code, [], 'vi'))->not->toStartWith('site_export.');
     }
-    foreach ([['entries.view', 'catalog.view'], ['settings.manage', 'catalog.view'], ['settings.manage', 'entries.view']] as $rights) {
-        expect(fn () => serPress(serMember(1, $rights)))->toThrow(AuthorizationException::class);
+    // seeing the list of entries is not reading a colleague's draft: that takes the right to edit any of them
+    expect(SiteExportAccess::PERMISSIONS)->toBe(['settings.manage', 'entries.view', 'entries.edit.any', 'catalog.view']);
+    foreach (SiteExportAccess::PERMISSIONS as $missing) {
+        expect(fn () => serPress(serMember(1, array_values(array_diff(SiteExportAccess::PERMISSIONS, [$missing])))))->toThrow(AuthorizationException::class);
     }
     expect(fn () => serPress(serMember(2)))->toThrow(AuthorizationException::class);
 
@@ -179,6 +190,23 @@ it('takes one a day in the website\'s own time zone, a failed one not counted', 
         ->and(serPress(serMember(2), 2))->toBeTrue();
 });
 
+it('waits for tomorrow after three failed ones in the website\'s own day', function (): void {
+    $user = serMember();
+    $fail = fn (int $site = 1) => app(SiteExportOutcome::class)->failed($site, serLast($site)->id, SiteExportOutcome::FAULT, null);
+    $this->travelTo('2027-01-01 16:00:00+00:00');   // 23:00 there
+    foreach (range(1, 3) as $try) {
+        expect(serPress($user))->toBeTrue()->and(serPress($user))->toBeFalse();
+        $fail();
+    }
+    expect(serPress($user))->toBeFalse()->and(serPress(serMember()))->toBeFalse()
+        ->and(DB::connection('pgsql_admin')->table('site_exports')->where('site_id', 1)->count())->toBe(3)
+        ->and(serPress(serMember(2), 2))->toBeTrue();
+    Queue::assertPushed(MakeSiteExport::class, 4);
+
+    $this->travelTo('2027-01-01 17:00:00+00:00');   // midnight there
+    expect(serPress($user))->toBeTrue();
+});
+
 it('leaves no export waiting when the queue refuses its job', function (): void {
     $user = serMember();
     Queue::shouldReceive('connection')->andThrow(new RuntimeException('no queue'));
@@ -190,7 +218,7 @@ it('stops when the asker lost a right, or the account, between the press and the
     $user = serMember();
     serPress($user);
     app(Tenancy::class)->enter(1, fn () => $lose($user));
-    app(TeamContext::class)->forget();
+    app()->forgetScopedInstances();   // as the worker does before each job
     serRun(serLast());
 
     expect(serLast()->status)->toBe(SiteExport::FAILED)->and(serLast()->error_code)->toBe('right')
@@ -198,6 +226,12 @@ it('stops when the asker lost a right, or the account, between the press and the
         ->and(app(Tenancy::class)->enter(1, fn (): bool => (new SiteExportNotification(1, 'right'))->shouldSend($user, 'mail')))->toBeFalse();
 })->with([
     'the right' => [fn (User $user) => $user->syncRoles([])],
+    'the right to read a colleague\'s draft' => [function (User $user): void {
+        $user->syncRoles([]);
+        grantRole($user, 'ser-old', ['settings.manage', 'entries.view', 'catalog.view']);
+    }],
+    'every category but one of posts' => [fn (User $user) => serLimit($user, 'post_cat')],
+    'every category but one of products' => [fn (User $user) => serLimit($user, 'product_cat')],
     'the account' => [fn (User $user) => $user->delete()],
 ]);
 
