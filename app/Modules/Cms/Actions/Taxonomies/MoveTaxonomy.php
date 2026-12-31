@@ -42,8 +42,9 @@ use Illuminate\Support\Facades\DB;
  * (workflow_governed): the editor refuses the same re-filing post by post, and a category move must
  * not be the way around it. A move that would leave published posts (in the Trash too) as official
  * documents without what one must have is refused as well, confirmed or not (documents_incomplete,
- * LegalDocumentPublication); a publish that has not committed when the move checks is not seen, while a file
- * of these posts on its way to the Trash is waited for (LegalDocumentFiles::holdPublished). A
+ * LegalDocumentPublication). A move into the document library waits for a file of these posts on its way to the
+ * Trash (LegalDocumentFiles::holdPublished), and for the posts being published or re-filed at that moment, which
+ * it then counts (LegalDocumentPublication::changeSections); a post known to have no file before that is told at once. A
  * document type never leaves its section and no other category comes in, with posts or without
  * (section_locked, LegalDocumentKinds).
  * Reordering under the current parent skips those checks, so a tree that predates the rules can
@@ -121,8 +122,18 @@ final readonly class MoveTaxonomy
             $to = $follows && $parent !== null ? ($this->sections->forCategory($parent)['key'] ?? null) : null;
             $locked = $follows && LegalDocumentKinds::crosses($from, $to);
             if (! $locked && DocumentLibrary::is($to) && ! DocumentLibrary::is($from)) {
+                // Where no address follows a category, nothing but a missing file can refuse the move from here on: told
+                // now, before a post is locked. Elsewhere an address already taken is told first, so all posts whose
+                // address may change are locked before the lock of the sections, those without a file too.
+                $readdressed = $this->relinker->resyncs('entry_taxonomies', CategoryChange::Moved);
+                $bare = $readdressed ? 0 : $this->documents->withoutFileUnder($this->following($branch));
+                if ($bare > 0) {
+                    throw new TaxonomyChangeRejectedException('documents_no_file', count: $bare);
+                }
                 // posts, then files, before any category row is written; a branch's nested section is held along
-                LegalDocumentFiles::holdPublished(array_keys($branch));
+                LegalDocumentFiles::holdPublished(array_keys($branch), everyPost: $readdressed);
+                LegalDocumentPublication::changeSections();
+                LegalDocumentFiles::holdPublishedFiles(array_keys($branch));   // of a post that went live meanwhile
             }
             $unfinished = $reparented ? $this->documents->unfinishedOnline() : [];
 
@@ -183,6 +194,20 @@ final readonly class MoveTaxonomy
                 ],
             ]);
         });
+    }
+
+    /**
+     * The categories of the branch whose section is the moved category's: all but a section root inside the branch
+     * and what lies under it.
+     *
+     * @param  non-empty-array<int, int>  $branch
+     * @return list<int>
+     */
+    private function following(array $branch): array
+    {
+        $roots = $this->sections->boundAmong(array_keys($branch));
+
+        return array_keys($roots === [] ? $branch : array_diff_key($branch, TaxonomyTree::branchesOf($roots)));
     }
 
     /**
