@@ -191,7 +191,7 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
 
 it('throttles a valid non-operator on the platform plane exactly like a bad password (no oracle)', function (): void {
     // A valid tenant credential refused on the operator host must ACCUMULATE the per-email throttle
-    // so it locks out at MAX_ATTEMPTS identically to a wrong password. Otherwise the throttle timing
+    // so it locks out after as many tries (SignInRules) identically to a wrong password. Otherwise the throttle timing
     // is a credential-validity oracle ("never locked out" ⇒ valid non-operator account).
     $user = User::factory()->create();
     $this->app->instance('request', Request::create('http://platform.bswebsaas.test/login', 'GET'));
