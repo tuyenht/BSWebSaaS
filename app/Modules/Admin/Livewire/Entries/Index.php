@@ -3,6 +3,7 @@
 namespace App\Modules\Admin\Livewire\Entries;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
+use App\Modules\Admin\Livewire\Concerns\SaysTryAgain;
 use App\Modules\Admin\Livewire\Concerns\SaysWhoHasEntriesOpen;
 use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\CategoryTree;
@@ -50,6 +51,7 @@ use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
@@ -150,7 +152,7 @@ use Throwable;
 #[Layout('admin::layouts.app')]
 final class Index extends Component
 {
-    use AuthorizesRequests, SaysWhoHasEntriesOpen;
+    use AuthorizesRequests, SaysTryAgain, SaysWhoHasEntriesOpen;
 
     /** The content section the screen opened on (?section=…); fixed for the screen's life, never sent back by the browser. */
     #[Locked]
@@ -812,6 +814,10 @@ final class Index extends Component
             $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'status'));
 
             return;
+        } catch (Throwable $e) {
+            $this->toast($this->conflict($e));
+
+            return;
         }
 
         $this->toast(__('entries.status_changed'));
@@ -883,6 +889,10 @@ final class Index extends Component
             return;
         } catch (EntryNotGovernedException) {
             $this->toast(__('admin.wfb.err_not_governed'));
+
+            return;
+        } catch (Throwable $e) {
+            $this->toast($this->conflict($e));
 
             return;
         }
@@ -983,6 +993,10 @@ final class Index extends Component
             $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'status'));
 
             return null;
+        } catch (Throwable $e) {
+            $this->toast($this->conflict($e));
+
+            return null;
         }
 
         $at = app(SiteTime::class)->forDisplay($when);
@@ -1020,6 +1034,10 @@ final class Index extends Component
             return;
         } catch (AuthorizationException $refused) {
             $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'status'));
+
+            return;
+        } catch (Throwable $e) {
+            $this->toast($this->conflict($e));
 
             return;
         }
@@ -1245,6 +1263,10 @@ final class Index extends Component
         } catch (AuthorizationException $e) {
             // DuplicateEntry words its own refusals (no right to create, outside the limits, in the Trash)
             $this->refuse($e->getMessage() !== '' ? $e->getMessage() : $this->words('entries.err_duplicate_refused'));
+
+            return;
+        } catch (Throwable $e) {
+            $this->toast($this->conflict($e));
 
             return;
         }
@@ -1878,6 +1900,10 @@ final class Index extends Component
             $this->refuse(SectionReadOnlyException::said($refused) ?? $this->refusalFor($entry, 'delete'));
 
             return;
+        } catch (Throwable $e) {
+            $this->toast($this->conflict($e));
+
+            return;
         }
         if ($outcome === 'held') {
             $this->refuse($why);
@@ -2154,7 +2180,7 @@ final class Index extends Component
             first: function () use ($ulids): void {
                 $this->lockPageTree();
                 if ($ulids !== null && count($ulids) > self::BULK_LIMIT && $this->entryType === 'post') {
-                    // more than one lot: every document and its file are locked before the first of them
+                    // more than one lot: every post and the files of them all are locked before the first
                     LegalDocumentFiles::holdRun(array_values(Entry::withTrashed()->whereIn('ulid', $ulids)->get(['id', 'type'])->all()));
                 }
             },
@@ -2605,6 +2631,9 @@ final class Index extends Component
             DB::rollBack();
             if (! ConcurrencyError::is($e)) {
                 throw $e;
+            }
+            if (! $e instanceof SectionChangedMeanwhileException) {
+                report($e);   // an ordinary change of section is no fault of ours
             }
             $this->toast($this->words('entries.bulk_conflict'));
 

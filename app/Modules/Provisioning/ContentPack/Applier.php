@@ -30,11 +30,13 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\BlockUsageIndex;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Support\SectionWrites;
@@ -98,18 +100,41 @@ final class Applier
     /**
      * A load that writes a category, a section or a post may turn posts into documents of the library: the published
      * posts with a stored document and their files are locked here, and with them (when there is such a post) the
-     * files the plan names. Called with the dry run's plan, before the plan is read again: that read locks every
-     * category, and a save holds its post first, then its categories. Called once more after that read, for a post
-     * whose publishing was under way the first time: the read waited for it, so it is on the website now.
+     * files the plan names. Then the load waits for the posts being published or re-filed at that moment, and keeps
+     * the next ones waiting (LegalDocumentPublication::changeSections), for the official documents too. Called with
+     * the dry run's plan, before the plan is read again: that read locks every category, and a save holds its post
+     * first, then its categories. The files are asked for once more when the wait is over, and after that read
+     * ($again: the lock is held since the first call), for a post whose publishing was under way: it is on the
+     * website now. This call locks no post after that wait, as a post's write holds its row while it waits for the
+     * load; the plan read again does lock the stored posts it writes, so such a write may be taken back, or the load.
+     *
+     * Nothing is locked for a section that neither the website has nor the plan writes: no post can come into it.
      */
-    public function hold(Plan $plan, Planner $planner): void
+    public function hold(Plan $plan, Planner $planner, bool $again = false): void
     {
-        foreach ($plan->items as $planned) {
-            if ($planned->writes() && in_array($planned->item->kind, ['taxonomy', 'section', 'post'], true)) {
-                LegalDocumentFiles::holdPublished(also: $this->mediaKeys($plan, $planner));
+        $writes = array_filter($plan->items, static fn (PlanItem $planned): bool => $planned->writes() && in_array($planned->item->kind, ['taxonomy', 'section', 'post'], true));
+        if ($writes === []) {
+            return;
+        }
+        $sections = array_map(static fn (PlanItem $planned): string => $planned->item->anchor(),
+            array_filter($writes, static fn (PlanItem $planned): bool => $planned->item->kind === 'section'));
+        $library = in_array(DocumentLibrary::KEY, $sections, true);
+        $official = in_array(LegalDocumentSection::KEY, $sections, true);
+        if (! $library) {
+            $stored = ContentSection::query()->whereIn('key', [DocumentLibrary::KEY, LegalDocumentSection::KEY])->pluck('key')->all();
+            $library = in_array(DocumentLibrary::KEY, $stored, true);
+            $official = $official || in_array(LegalDocumentSection::KEY, $stored, true);
+        }
 
-                return;
-            }
+        $also = $library ? $this->mediaKeys($plan, $planner) : [];
+        if ($library && ! $again) {
+            LegalDocumentFiles::holdPublished(also: $also);
+        }
+        if (($library || $official) && ! $again) {
+            LegalDocumentPublication::changeSections();
+        }
+        if ($library) {
+            LegalDocumentFiles::holdPublishedFiles(also: $also);
         }
     }
 
@@ -157,8 +182,8 @@ final class Applier
         $this->flushSettings();
 
         // Every post of the website, not only the pack's: a section made, removed or given a category, or a
-        // category moved, can turn posts staff published into official documents. A publish that has not
-        // committed by now is not seen.
+        // category moved, can turn posts staff published into official documents. None is being published or
+        // re-filed by now: hold() waited for those, and the next ones wait for this load.
         $left = $this->documents->newlyUnfinished($unfinished);
         if ($left > 0) {
             if ($this->documents->onlyFilesLack($unfinished)) {
