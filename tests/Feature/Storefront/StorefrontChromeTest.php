@@ -93,14 +93,14 @@ function sfcSetting(int $siteId, string $key, array $value): void
     ));
 }
 
-/** A full header setting: three top-bar items (one per kind) and the text-size button. */
+/** A full header setting: three top-bar items (one per kind, each with words of its own) and the text-size button. */
 function sfcHeader(): array
 {
     return [
         'top_bar' => ['items' => [
-            ['kind' => 'address', 'text' => ['vi' => 'Số 1 Đường Thử', 'en' => '1 Test Street'], 'from' => 'lg'],
-            ['kind' => 'phone', 'text' => '0901 234 567', 'value' => '+84 901-234-567', 'from' => 'md', 'phone_only_below' => 'md'],
-            ['kind' => 'email', 'text' => 'lienhe@mau.test', 'value' => 'lienhe@mau.test', 'from' => 'sm'],
+            ['kind' => 'address', 'text' => ['vi' => 'Số 1 Đường Thử', 'en' => '1 Test Street'], 'from' => 'lg', 'sync' => false],
+            ['kind' => 'phone', 'text' => '0901 234 567', 'value' => '+84 901-234-567', 'from' => 'md', 'phone_only_below' => 'md', 'sync' => false],
+            ['kind' => 'email', 'text' => 'lienhe@mau.test', 'value' => 'lienhe@mau.test', 'from' => 'sm', 'sync' => false],
         ]],
         'text_size' => true,
         'sticky' => true,
@@ -554,7 +554,7 @@ it('keeps each site’s chrome apart when one worker serves two sites in turn', 
     $a = sfcSite('Xưởng Một', 'mot.platform.test');
     $b = sfcSite('Xưởng Hai', 'hai.platform.test');
     sfcSetting($a, 'footer', sfcFooter(['about' => 'Về xưởng một.']));
-    sfcSetting($b, 'header', ['top_bar' => ['items' => [['kind' => 'address', 'text' => 'Địa chỉ xưởng hai']]]]);
+    sfcSetting($b, 'header', ['top_bar' => ['items' => [['kind' => 'address', 'text' => 'Địa chỉ xưởng hai', 'sync' => false]]]]);
 
     $first = $this->get('http://mot.platform.test/gioi-thieu')->assertOk()->getContent();
     $second = $this->get('http://hai.platform.test/gioi-thieu')->assertOk()->getContent();
@@ -563,6 +563,19 @@ it('keeps each site’s chrome apart when one worker serves two sites in turn', 
     expect($first)->toContain('Về xưởng một.')->not->toContain('Địa chỉ xưởng hai')->not->toContain('sf-header')
         ->and($second)->toContain('Địa chỉ xưởng hai')->not->toContain('Về xưởng một.')->not->toContain('sf-footer')
         ->and($again)->toBe($first);
+});
+
+it('writes the company information in a top bar item that does not keep its own words', function (): void {
+    $siteId = sfcSite();
+    sfcSetting($siteId, 'header', ['top_bar' => ['items' => [
+        ['kind' => 'address', 'text' => 'Trụ sở: Đường cũ'],
+        ['kind' => 'phone', 'sync' => true],
+    ]]]);
+
+    expect($this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent())
+        ->toContain('<span>Trụ sở: Số 1 Đường Thử, TP Hà Nội</span>')
+        ->toContain('<a class="sf-topbar__link" href="tel:0901234567">')
+        ->not->toContain('Đường cũ');
 });
 
 it('picks setting texts in the page language, falling back to the default language', function (): void {
