@@ -405,7 +405,8 @@ it('shows anyone but a super admin the card, and reads nothing', function (Closu
     chromeScreenAwkward();
     $who = $member();
     $this->actingAs($who)->get('http://a.test/admin/settings/header-footer')->assertOk()
-        ->assertSee('Màn này chưa mở cho website')->assertDontSee('Bạn chưa có quyền sửa cài đặt')->assertDontSee('NHÀ MÁY 1')->assertDontSee('Hotline: 0912 000 111');
+        ->assertSee('Màn này chưa mở cho website')->assertDontSee('Bạn chưa có quyền sửa cài đặt')
+        ->assertSee('chỉ dành cho quản trị nền tảng')->assertDontSee('Tài khoản đang dùng chưa có quyền')->assertDontSee('NHÀ MÁY 1')->assertDontSee('Hotline: 0912 000 111');
     chromeScreenOn(fn (Testable $lw) => $lw->assertSet('loaded', [])->assertSet('branches', []), $who);
 })->with('chrome screen outsiders');
 
