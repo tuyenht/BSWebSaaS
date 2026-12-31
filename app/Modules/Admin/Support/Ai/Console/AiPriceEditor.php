@@ -70,15 +70,12 @@ final readonly class AiPriceEditor
         $now = now();
         $prices = fn (): Builder => AiModelPrice::query()->where('channel_id', $channel->id)->limit(self::LISTED)
             ->select(['effective_from', ...array_values(self::COLUMNS)]);
-        $row = static fn (AiModelPrice $price, string $state): array => [
-            'from' => $price->effective_from->toIso8601String(), 'state' => $state, 'price' => self::amounts($price),
-        ];
         $rows = [];
         foreach ($prices()->where('effective_from', '<=', $now)->orderByDesc('effective_from')->get() as $i => $price) {
-            array_unshift($rows, $row($price, $i === 0 ? 'now' : 'old'));
+            array_unshift($rows, self::row($price, $i === 0 ? 'now' : 'old'));
         }
         foreach ($prices()->where('effective_from', '>', $now)->notCorrected()->orderBy('effective_from')->get() as $price) {
-            $rows[] = $row($price, 'next');
+            $rows[] = self::row($price, 'next');
         }
 
         return $rows;
@@ -249,6 +246,15 @@ final readonly class AiPriceEditor
     private function endOf(string $day): CarbonImmutable
     {
         return $this->time->toStorage($day.' 24:00:00');
+    }
+
+    /**
+     * @param  'now'|'next'|'old'  $state
+     * @return Row
+     */
+    private static function row(AiModelPrice $price, string $state): array
+    {
+        return ['from' => $price->effective_from->toIso8601String(), 'state' => $state, 'price' => self::amounts($price)];
     }
 
     /** @return array<string, int> column => micro-USD */
