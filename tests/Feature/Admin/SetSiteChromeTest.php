@@ -15,6 +15,7 @@ beforeEach(function (): void {
     seedTenancy();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
+    config(['cms.map_hosts' => ['maps.app.goo.gl']]);
 });
 
 function chromeMember(array $permissions = ['settings.manage']): User
@@ -71,7 +72,7 @@ it('creates no setting when nothing changed', function (): void {
 });
 
 it('refuses a member without the settings permission', function (): void {
-    chromeSave(chromeMember(['entries.view.any']), ['sticky' => false]);
+    chromeSave(chromeMember(['menus.manage']), ['sticky' => false]);
 })->throws(AuthorizationException::class);
 
 it('refuses a list another save changed meanwhile, and writes nothing', function (string $list): void {

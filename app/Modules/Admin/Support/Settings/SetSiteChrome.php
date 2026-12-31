@@ -227,7 +227,7 @@ final class SetSiteChrome
             $ok = match ($kind) {
                 'phone' => BranchList::isPhone($value),
                 'email' => SafeLink::mailto($value) !== null,
-                'link' => ($href = SafeLink::href($value)) !== null && OwnHosts::path($href) !== null,
+                'link' => ($href = SafeLink::href($value)) !== null && str_starts_with(OwnHosts::path($href), '/'),
                 default => true,
             };
             if (! $ok) {
