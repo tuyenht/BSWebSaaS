@@ -17,10 +17,11 @@ final class ChoosablePages
 
     /**
      * Slugs that look like a legal page's: Vietnamese and English words, Chinese titles as Slugger reads
-     * them out, and Japanese ones as people type them (Slugger makes no slug of a title with kanji). Each starts a word: «sofa-luxury» is not «fa-lu».
+     * them out, and Japanese ones as people type them (Slugger makes no slug of a title with kanji). Each starts a word («sofa-luxury» is not «fa-lu»),
+     * but the long «puraibashi» (privacy) counts wherever it stands.
      */
     private const string LEGAL_SLUGS = '(^|-)(chinh-sach|dieu-khoan|dieu-kien|quy-dinh|quy-che|bao-mat|rieng-tu|phap-ly|privacy|terms|policy|policies|legal|conditions'
-        .'|yin-si|tiao-kuan|yong-hu-xie-yi|fa-lu|puraibashi|riyo-kiyaku|riyou-kiyaku|kojin-jo|tokusho)';
+        .'|yin-si|tiao-kuan|yong-hu-xie-yi|fa-lu|(go-?)?riyou?-kiyaku|kojin-jo|tokusho)|puraibashi';
 
     /**
      * At most LIMIT of them, listed by title. Kept first: the chosen ones while they can be chosen, then
