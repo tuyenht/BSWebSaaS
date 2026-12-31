@@ -1,0 +1,564 @@
+// Picker «Google Drive» pane (board 13). The files are chosen in Google's own window; this island only
+// opens that window, asks the server how the pick stands and brings the chosen files into the library, one
+// at a time. One [data-gd-state] shows at a time: start (with a note when a pick ended without files),
+// wait and list.
+//
+// A pick is known to the server by a code made here, new for every click, kept only in memory and sent in
+// request bodies. Leaving the pane, «Hủy», «Mở lại» and destroy() forget it, stop the timers and drop the
+// requests in flight; an answer that belongs to an earlier pick is ignored.
+//
+// The return page speaks on a BroadcastChannel. That is only a hint to ask now: nothing in the message is
+// read, and the window itself is never asked whether it is closed (Google's pages cut the link).
+
+export const WINDOW_NAME = 'bs-drive-pick';
+export const CHANNEL = 'bs-drive-pick';
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const EVERY = 2000; // between two questions while the tab is seen
+const HIDDEN_EVERY = 8000;
+const MAX_WAIT = 30000;
+const TRIES = 4; // failed questions in a row before the pane says Google has not answered
+// the form that opens the pick may still be on its way when the first question arrives
+const START_GRACE = 15000;
+// a request without an answer by then is given up; the server spends about 20 seconds on one file
+const GIVE_UP = 20000;
+const GIVE_UP_IMPORT = 60000;
+const AGAIN = ['fetch_failed', 'busy', 'storage_failed', 'upload_session_invalid', 'unexpected'];
+const LOCKED = 'data-bs-covered'; // on <html> while the locked screen covers the tab (admin-screen-lock.js)
+
+/** 40 letters or digits, each equally likely: a byte past the last whole run of the alphabet is drawn again. */
+export function pickCode() {
+    const limit = 256 - (256 % LETTERS.length);
+    let code = '';
+    while (code.length < 40) {
+        for (const byte of crypto.getRandomValues(new Uint8Array(48))) {
+            if (byte < limit && code.length < 40) {
+                code += LETTERS[byte % LETTERS.length];
+            }
+        }
+    }
+
+    return code;
+}
+
+// read here, not from the upload pipeline: a shared chunk would cost the uploader one more request
+const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
+
+function fill(text, values) {
+    return Object.entries(values).reduce((out, [key, value]) => out.replace(':' + key, () => String(value)), String(text));
+}
+
+/** @param {HTMLElement} el the pane's island */
+export function createPickerGdrive(el) {
+    const msgs = JSON.parse(el.dataset.msgs || '{}');
+    const labels = JSON.parse(el.dataset.labels || '{}');
+    const locale = document.documentElement.lang || 'vi';
+    const find = (name) => el.querySelector(`[data-gd-${name}]`);
+    const panes = [...el.querySelectorAll('[data-gd-state]')];
+    const startBtn = find('start');
+    const head = find('head');
+    const moreBtn = find('more');
+    const rowsEl = find('rows');
+    const note = find('note');
+
+    let pick = null; // {code, begunAt, abort: that of the request on its way, known: the server has it}
+    let state = 'start';
+    let step = null; // what the next tick asks: askStatus, askFiles or importNext
+    let timer = null;
+    let busyUntil = 0; // the server asked for a pause: a hint to ask now waits for it too
+    let locked = false;
+    let asking = false; // one request at a time
+    let fails = 0;
+    let pauses = 0; // «busy» answers in a row, which say nothing about the connection
+    let rows = [];
+    let owed = false; // a file settled since the page was last told
+    let channel = null;
+    let gone = false;
+
+    const icon = (name) => el.querySelector(`template[data-icon="${name}"]`)?.content.firstElementChild?.cloneNode(true) ?? null;
+    const held = () => el.contains(document.activeElement) || document.activeElement === document.body;
+
+    function size(bytes) {
+        return bytes >= 1048576
+            ? new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(bytes / 1048576) + ' MB'
+            : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    }
+
+    function show(next) {
+        const move = next !== state && held();
+        state = next;
+        panes.forEach((p) => {
+            p.hidden = p.dataset.gdState !== next;
+        });
+        if (move) {
+            ({ start: startBtn, wait: find('wait-text'), list: head })[next].focus();
+        }
+    }
+
+    function showNote(kind, iconName, text, role) {
+        note.hidden = kind === null;
+        note.dataset.k = kind ?? '';
+        note.setAttribute('role', role ?? 'status');
+        find('note-icon').replaceChildren(...(kind === null ? [] : [icon(iconName)]));
+        find('note-text').textContent = text ?? '';
+        const retry = iconName === 'offline';
+        find('start-label').textContent = retry ? labels.retry : labels.start;
+        el.querySelector('[data-gd-start-icon="open"]').hidden = retry;
+        el.querySelector('[data-gd-start-icon="retry"]').hidden = !retry;
+    }
+
+    const NOTES = {
+        blocked: ['warn', 'warn', 'alert'],
+        cancelled: ['info', 'info', 'status'],
+        expired: ['warn', 'time', 'alert'],
+        tooMany: ['warn', 'warn', 'alert'],
+        organisation: ['warn', 'building', 'alert'],
+        silent: ['err', 'offline', 'alert'],
+        stopped: ['warn', 'warn', 'alert'],
+    };
+
+    /** Back to the start, the pick forgotten, with the sentence of what happened (none after «Hủy»). */
+    function backToStart(name = null, count = 0) {
+        forget();
+        owed = false;
+        rows = [];
+        rowsEl.replaceChildren();
+        const [kind, iconName, role] = NOTES[name] ?? [null, null, null];
+        show('start');
+        showNote(kind, iconName, name === null ? '' : fill(labels[name], { count }), role);
+    }
+
+    function send(url, body, extra = {}) {
+        return window.fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken(), 'X-Requested-With': 'XMLHttpRequest' },
+            body: JSON.stringify(body),
+            ...extra,
+        });
+    }
+
+    /** Stops everything of the pick in hand and tells the server to drop it. */
+    function forget() {
+        clearTimeout(timer);
+        timer = null;
+        step = null;
+        locked = asking = false;
+        busyUntil = fails = pauses = 0;
+        channel?.close();
+        channel = null;
+        if (pick) {
+            const { code, abort } = pick;
+            pick = null;
+            abort?.abort();
+            // keepalive: it also goes while the page is being left
+            send(el.dataset.forgetUrl, { pick: code }, { keepalive: true }).catch(() => {});
+        }
+    }
+
+    /** One request of the pick in hand; null when its answer no longer matters. */
+    async function call(url, body) {
+        const mine = pick;
+        const abort = mine.abort = new AbortController();
+        const giveUp = setTimeout(() => abort.abort(), url === el.dataset.importUrl ? GIVE_UP_IMPORT : GIVE_UP);
+        let answer;
+        try {
+            const res = await send(url, { pick: mine.code, ...body }, { signal: abort.signal });
+            window.bsSessionTouch?.(res);
+            if (res.status === 423) {
+                answer = { kind: 'locked' };
+            } else if (res.status === 429) {
+                answer = { kind: 'busy', wait: (Number(res.headers.get('Retry-After')) || 2) * 1000 };
+            } else if (res.redirected || [401, 403, 419].includes(res.status)) {
+                answer = { kind: 'stop' };
+            } else if (res.status >= 500) {
+                answer = { kind: 'server', data: await res.json().catch(() => ({})) };
+            } else if (!(res.headers.get('Content-Type') || '').includes('json')) {
+                answer = { kind: 'stop' };
+            } else {
+                answer = { kind: 'ok', status: res.status, data: await res.json() };
+            }
+        } catch {
+            answer = { kind: 'network' };
+        } finally {
+            clearTimeout(giveUp);
+        }
+
+        return pick === mine ? answer : null;
+    }
+
+    function later(next, wait) {
+        clearTimeout(timer);
+        step = next;
+        timer = setTimeout(run, wait);
+    }
+
+    async function run() {
+        clearTimeout(timer);
+        timer = null;
+        if (gone || !pick || !step || asking) {
+            return;
+        }
+        if (document.documentElement.hasAttribute(LOCKED)) {
+            locked = true;
+
+            return;
+        }
+        locked = false;
+        asking = true;
+        const mine = pick;
+        const next = step;
+        step = null;
+        await next();
+        if (pick === mine) {
+            asking = false;
+        }
+    }
+
+    /** What every question does with an answer that carries none; true when it was one. */
+    function noAnswer(answer, again) {
+        if (answer.kind === 'locked') {
+            locked = true;
+            step = again; // the pick stays; the lock's end, or a return to the tab, asks again
+        } else if (answer.kind === 'busy') {
+            busyUntil = Date.now() + Math.min(MAX_WAIT, answer.wait * 2 ** pauses++);
+            later(again, busyUntil - Date.now());
+        } else if (answer.kind === 'stop') {
+            backToStart('stopped');
+        } else if ((answer.kind === 'network' || answer.kind === 'server') && ++fails >= TRIES) {
+            backToStart('silent');
+        } else if (answer.kind !== 'ok') {
+            later(again, EVERY * fails);
+        } else {
+            return false;
+        }
+
+        return true;
+    }
+
+    /** A pick that has no files to give: its sentence, or false while it can still have them. */
+    function ended(data) {
+        if (data.state === 'cancelled') {
+            backToStart('cancelled');
+        } else if (data.state === 'expired') {
+            backToStart('expired');
+        } else if (data.state === 'failed') {
+            backToStart(data.reason === 'too_many' ? 'tooMany' : data.reason === 'organisation' ? 'organisation' : 'silent', data.count);
+        } else {
+            return false;
+        }
+
+        return true;
+    }
+
+    const nextAsk = () => (document.hidden ? HIDDEN_EVERY : EVERY);
+
+    async function askStatus() {
+        const answer = await call(el.dataset.statusUrl, {});
+        if (!answer || noAnswer(answer, askStatus)) {
+            return;
+        }
+        fails = pauses = 0;
+        const { data } = answer;
+        pick.known ||= data.state !== 'expired';
+        if (data.state === 'ready') {
+            later(askFiles, 0);
+        } else if (data.state === 'waiting' || (data.state === 'expired' && Date.now() - pick.begunAt < START_GRACE)) {
+            later(askStatus, nextAsk());
+        } else if (!pick.known) {
+            // our server never took the start (too many, or the folder is gone): nothing ran out, nor is it Google
+            backToStart('stopped');
+        } else if (!ended(data)) {
+            backToStart('silent');
+        }
+    }
+
+    async function askFiles() {
+        const answer = await call(el.dataset.filesUrl, {});
+        if (!answer || noAnswer(answer, askFiles)) {
+            return;
+        }
+        fails = pauses = 0;
+        const { data, status } = answer;
+        if (status !== 200 || !Array.isArray(data.files)) {
+            if (data.state === 'waiting') {
+                later(askStatus, nextAsk());
+            } else if (!ended(data)) {
+                backToStart('silent');
+            }
+
+            return;
+        }
+        rows = data.files.map((f) => {
+            const pdf = f.mime === 'application/pdf';
+            const row = { index: f.index, name: f.name || fill(labels.nth, { n: f.index + 1 }), pdf, size: f.size, st: 'wait', msg: '', retry: false, el: null };
+            // a picture field takes no PDF, like its «Ảnh trong máy»
+            const error = pdf && el.dataset.picturesOnly ? 'unsupported_type' : f.error;
+            // a file Google could not be asked about is asked again by its import
+            if (error && error !== 'fetch_failed') {
+                Object.assign(row, { st: 'err', msg: fill(msgs[error] ?? msgs.unexpected, { size: size(f.size ?? 0) }) });
+                owed = true;
+            }
+
+            return row;
+        });
+        rowsEl.replaceChildren();
+        rows.forEach(draw);
+        headline();
+        show('list');
+        later(importNext, 0);
+    }
+
+    async function importNext() {
+        const row = rows.find((r) => r.st === 'wait');
+        if (!row) {
+            finish();
+
+            return;
+        }
+        row.st = 'run';
+        draw(row);
+        const answer = await call(el.dataset.importUrl, { index: row.index, pictures: Boolean(el.dataset.picturesOnly) });
+        if (!answer) {
+            return;
+        }
+        if (answer.kind === 'locked' || answer.kind === 'busy') {
+            row.st = 'wait';
+            draw(row);
+            if (answer.kind === 'locked') {
+                locked = true;
+                step = importNext;
+            } else {
+                busyUntil = Date.now() + answer.wait;
+                later(importNext, answer.wait);
+            }
+
+            return;
+        }
+        const { data = {}, status } = answer;
+        if (answer.kind === 'ok' && status === 200 && data.ulid) {
+            settle(row, 'done');
+        } else if (answer.kind === 'ok' && status === 422 && data.reason !== 'pick_expired') {
+            settle(row, 'err', msgs[data.reason] && data.reason !== 'too_large' ? msgs[data.reason] : data.message || msgs.unexpected, AGAIN.includes(data.reason));
+        } else if (answer.kind === 'network' || answer.kind === 'server') {
+            settle(row, 'err', data.message || msgs.unexpected, true);
+        } else {
+            // the pick is over (or this page may no longer ask): nothing left of it can come
+            const msg = answer.kind === 'stop' ? msgs.stopped : msgs.pick_expired;
+            rows.forEach((r) => {
+                if (r === row || r.st === 'wait') {
+                    settle(r, 'err', msg);
+                } else if (r.retry) {
+                    r.retry = false;
+                    draw(r);
+                }
+            });
+        }
+        later(importNext, 0);
+    }
+
+    function settle(row, st, msg = '', retry = false) {
+        Object.assign(row, { st, msg, retry });
+        owed = true;
+        draw(row);
+        headline();
+    }
+
+    function headline() {
+        const running = rows.some((r) => r.st === 'wait' || r.st === 'run');
+        const text = fill(running ? labels.headRun : labels.headDone, { n: rows.length, ok: rows.filter((r) => r.st === 'done').length });
+        if (head.textContent !== text) {
+            head.textContent = text; // a live region: said once per change
+        }
+        moreBtn.hidden = running;
+    }
+
+    function finish() {
+        headline();
+        if (!owed) {
+            return;
+        }
+        owed = false;
+        const failed = rows.filter((r) => r.st === 'err').length;
+        if (!rows.some((r) => r.retry)) {
+            forget();
+        }
+        window.Livewire?.dispatch('media-uploaded', { failed });
+    }
+
+    function make(tag, cls, text) {
+        const node = document.createElement(tag);
+        node.className = cls;
+        if (text !== undefined) {
+            node.textContent = text;
+        }
+
+        return node;
+    }
+
+    // a row is drawn whole from its state; names from Google go in as text only
+    function draw(row) {
+        const node = make('div', 'mp-up');
+        node.dataset.st = row.st === 'wait' ? 'run' : row.st;
+        const thumb = make('span', 'mp-upth');
+        thumb.setAttribute('aria-hidden', 'true');
+        thumb.append(icon(row.st === 'err' ? 'warn' : row.pdf ? 'pdf' : 'image'));
+        const main = make('div', 'mp-upmain');
+        const top = make('div', 'mp-upr');
+        const name = make('span', 'mp-upnm');
+        const dot = row.name.lastIndexOf('.');
+        name.append(make('span', '', dot > 0 ? row.name.slice(0, dot) : row.name), make('span', '', dot > 0 ? row.name.slice(dot) : ''));
+        const st = make('span', 'mp-ups');
+        const [iconName, label] = { wait: ['running', labels.waiting], run: ['running', labels.running], done: ['done', labels.done], err: ['failed', labels.failed] }[row.st];
+        st.append(icon(iconName), document.createTextNode(label));
+        top.append(name, st);
+        main.append(top);
+        if (row.st === 'run') {
+            // the server tells nothing of how far one file is: no number
+            const bar = make('div', 'mp-upbar mp-gbar');
+            bar.setAttribute('role', 'progressbar');
+            bar.setAttribute('aria-label', row.name);
+            bar.append(make('span', ''));
+            main.append(bar);
+        } else if (row.st === 'err') {
+            main.append(make('p', 'mp-upmsg', row.msg));
+        } else if (row.st === 'done') {
+            main.append(make('p', 'mp-upmeta', row.size === null ? labels.metaNoSize : fill(labels.meta, { size: size(row.size) })));
+        }
+        node.append(thumb, main);
+        if (row.st === 'err' && row.retry) {
+            const again = make('button', 'mp-upx rt');
+            again.type = 'button';
+            again.setAttribute('aria-label', fill(labels.retryFile, { name: row.name }));
+            again.append(icon('retry'), document.createTextNode(labels.retry));
+            again.addEventListener('click', () => retryRow(row));
+            node.append(again);
+        }
+        if (row.el) {
+            const had = row.el.contains(document.activeElement);
+            row.el.replaceWith(node);
+            if (had) {
+                (node.querySelector('button') ?? head).focus();
+            }
+        } else {
+            rowsEl.append(node); // the order the files were chosen in
+        }
+        row.el = node;
+    }
+
+    function retryRow(row) {
+        if (gone || !pick || row.st !== 'err') {
+            return;
+        }
+        Object.assign(row, { st: 'wait', msg: '', retry: false });
+        draw(row);
+        headline();
+        if (!asking && !rows.some((r) => r !== row && r.st === 'wait')) {
+            later(importNext, 0);
+        }
+    }
+
+    /** The click itself opens the window: nothing may be awaited before it, or the browser blocks it. */
+    function begin(event) {
+        // the second half of a double click starts nothing
+        if (gone || event.detail > 1) {
+            return;
+        }
+        const code = pickCode();
+        const win = window.open('', WINDOW_NAME, 'popup,width=600,height=720');
+        if (!win) {
+            backToStart('blocked');
+            startBtn.focus();
+
+            return;
+        }
+        const reopened = pick !== null && state === 'wait';
+        forget();
+        rows = [];
+        owed = false;
+        rowsEl.replaceChildren();
+        pick = { code, begunAt: Date.now(), abort: null, known: false };
+        submit(code);
+        try {
+            // after the form: WebKit looks for the window by its name only while it has its opener
+            win.opener = null;
+        } catch {
+            // the window is on Google's page already and has none
+        }
+        find('wait-hint').textContent = reopened ? labels.reopened : labels.waitHint;
+        if (window.BroadcastChannel) {
+            channel = new window.BroadcastChannel(CHANNEL);
+            channel.onmessage = hint;
+        }
+        showNote(null);
+        show('wait');
+        later(askStatus, EVERY);
+    }
+
+    function submit(code) {
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.action = el.dataset.startUrl;
+        form.target = WINDOW_NAME;
+        form.hidden = true;
+        // the folder the media library shows now, as the uploader reads it; none elsewhere
+        const folder = el.closest('[data-upload-folder]')?.dataset.uploadFolder ?? '';
+        for (const [name, value] of Object.entries({ _token: csrfToken(), pick: code, folder })) {
+            const input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = name;
+            input.value = value;
+            form.append(input);
+        }
+        document.body.append(form);
+        form.submit();
+        form.remove();
+    }
+
+    /** A reason to ask now: the return page spoke, the tab came back, or the lock went. */
+    function hint() {
+        if (gone || !pick || !step || document.hidden || (Date.now() < busyUntil && !locked)) {
+            return;
+        }
+        if (step === askStatus || locked) {
+            run();
+        }
+    }
+
+    const lock = new window.MutationObserver(() => {
+        if (locked && !document.documentElement.hasAttribute(LOCKED)) {
+            run();
+        }
+    });
+    lock.observe(document.documentElement, { attributes: true, attributeFilter: [LOCKED] });
+    const leave = () => {
+        if (pick) {
+            backToStart();
+        }
+    };
+    document.addEventListener('visibilitychange', hint);
+    window.addEventListener('focus', hint);
+    window.addEventListener('pagehide', leave);
+    startBtn.addEventListener('click', begin);
+    moreBtn.addEventListener('click', begin);
+    find('reopen').addEventListener('click', begin);
+    find('cancel').addEventListener('click', () => {
+        backToStart();
+        startBtn.focus();
+    });
+    // Livewire may bring back the pane as an earlier island left it, with a pick that is over
+    backToStart();
+    if (document.activeElement === document.body) {
+        startBtn.focus();
+    }
+
+    return {
+        destroy() {
+            gone = true;
+            forget();
+            lock.disconnect();
+            document.removeEventListener('visibilitychange', hint);
+            window.removeEventListener('focus', hint);
+            window.removeEventListener('pagehide', leave);
+        },
+    };
+}

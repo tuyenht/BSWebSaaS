@@ -1,5 +1,7 @@
 <?php
 
+use App\Modules\Admin\Livewire\Catalog\Editor;
+use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Support\Media\PickState;
 use App\Modules\Admin\Support\Media\PickTicket;
 use App\Modules\Admin\Support\Media\PickTickets;
@@ -13,11 +15,15 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SocialAuth;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Media\Exceptions\DriveFileRefusedException;
 use App\Modules\Media\Jobs\DeleteLargeMediaFolder;
 use App\Modules\Media\Models\MediaFolder;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\Element;
+use Dom\HTMLDocument;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Log\Events\MessageLogged;
@@ -27,7 +33,9 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
 
 /*
@@ -40,7 +48,6 @@ const GDP_SECRET = 'GOCSPX-the-picture-secret';
 const GDP_CODE = '4/the-google-code-of-this-pick';
 const GDP_TOKEN = 'ya29.the-access-token';
 const GDP_REFRESH = '1//the-refresh-token';
-const GDP_LIBRARY = 'http://a.test/admin/media';
 
 /** Two ids shaped as Google Drive's. */
 const GDP_IDS = ['1AbCdEfGhIjKlMnOpQrStUvWxYz_01234', '1ZyXwVuTsRqPoNmLkJiHgFeDcBa-98765'];
@@ -61,6 +68,12 @@ beforeEach(function (): void {
 afterEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
 });
+
+/** A pick code as the picker makes it: 40 letters or digits. */
+function gdpPickCode(): string
+{
+    return Str::random(40);
+}
 
 function gdpSession(): string
 {
@@ -196,7 +209,7 @@ function gdpSupport(User $member): array
 // ── the way out ─────────────────────────────────────────────────────────────────────────
 
 it('sends the member to Google with exactly the parameters of a pick', function (): void {
-    $start = gdpStart($this, gdpMember(), PickTickets::mint());
+    $start = gdpStart($this, gdpMember(), gdpPickCode());
     $asked = gdpAsked($start);
 
     expect($asked['state'])->not->toBe('')->and($asked['code_challenge'])->toMatch('/\A[A-Za-z0-9_-]{43}\z/');
@@ -210,7 +223,7 @@ it('sends the member to Google with exactly the parameters of a pick', function 
         'prompt' => 'consent',
         'trigger_onepick' => 'true',
         'allow_multiple' => 'true',
-        'mimetypes' => 'image/jpeg,image/png,image/webp,image/gif',
+        'mimetypes' => 'image/jpeg,image/png,image/webp,image/gif,application/pdf',
         'code_challenge_method' => 'S256',
     ])->and(array_keys($asked))->toEqualCanonicalizing(['client_id', 'redirect_uri', 'response_type', 'scope', 'access_type', 'prompt', 'trigger_onepick', 'allow_multiple', 'mimetypes', 'code_challenge_method']);
     // the redirect after a form post is held to form-action, so the admin must send no policy that names it
@@ -244,7 +257,7 @@ it('is not found while the source is not ready', function (?array $row): void {
         gdpKeys($row);
     }
 
-    gdpStart($this, gdpMember(), $code = PickTickets::mint())->assertNotFound();
+    gdpStart($this, gdpMember(), $code = gdpPickCode())->assertNotFound();
     expect(app(PictureSources::class)->driveReady())->toBeFalse()->and(Cache::has('media-pick:'.PickTickets::keyOf($code)))->toBeFalse();
 })->with([
     'no keys' => [null],
@@ -263,7 +276,7 @@ it('never signs anyone in with the picture keys', function (): void {
 });
 
 it('refuses a member without the right to add pictures, and a guest', function (): void {
-    $code = PickTickets::mint();
+    $code = gdpPickCode();
     gdpStart($this, gdpMember(['media.view']), $code)->assertForbidden();
     gdpStart($this, gdpMember(sites: [2]), $code)->assertForbidden();
     auth()->logout();
@@ -274,14 +287,14 @@ it('refuses a member without the right to add pictures, and a guest', function (
 
 it('refuses a support session', function (): void {
     $member = gdpMember();
-    $code = PickTickets::mint();
+    $code = gdpPickCode();
     $this->actingAs($member)->withSession(gdpSupport($member))->post('http://a.test/admin/media/sources/drive', ['pick' => $code])->assertForbidden();
 
     expect(Cache::has('media-pick:'.PickTickets::keyOf($code)))->toBeFalse();
 });
 
 it('refuses a paused website', function (): void {
-    $code = PickTickets::mint();
+    $code = gdpPickCode();
     $member = gdpMember();
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'paused']);
     gdpStart($this, $member, $code)->assertForbidden();
@@ -295,7 +308,7 @@ it('takes only what is shaped as a pick code, once', function (): void {
     foreach ([null, '', 'short', str_repeat('a', 39).'-', str_repeat('a', 41), str_repeat('a', 20)."\n".str_repeat('a', 20), ['x']] as $bad) {
         $this->actingAs($member)->post('http://a.test/admin/media/sources/drive', ['pick' => $bad])->assertNotFound();
     }
-    $code = PickTickets::mint();
+    $code = gdpPickCode();
     gdpAsked(gdpStart($this, $member, $code));
     gdpStart($this, $member, $code)->assertNotFound();
 });
@@ -309,10 +322,10 @@ it('keeps the folder of this website the pictures are for, and refuses any other
     Cache::put('media:folder-deleting:1:'.$leaving, 1, 60);
     expect(DeleteLargeMediaFolder::pending(1, $leaving))->toBeTrue();
 
-    gdpAsked(gdpStart($this, $member, $code = PickTickets::mint(), ['folder' => 'gdp-cua-minh']));
+    gdpAsked(gdpStart($this, $member, $code = gdpPickCode(), ['folder' => 'gdp-cua-minh']));
     expect(gdpTicket($member, $code)?->folderId)->toBe($own);
     foreach (['gdp-website-khac', 'gdp-dang-xoa', 'khong-co', ['gdp-cua-minh']] as $slug) {
-        gdpStart($this, $member, $refused = PickTickets::mint(), ['folder' => $slug])->assertNotFound();
+        gdpStart($this, $member, $refused = gdpPickCode(), ['folder' => $slug])->assertNotFound();
         expect(gdpTicket($member, $refused))->toBeNull();
     }
 });
@@ -320,24 +333,24 @@ it('keeps the folder of this website the pictures are for, and refuses any other
 it('counts the starts of a member', function (): void {
     $member = gdpMember();
     foreach (range(1, 10) as $ignored) {
-        gdpAsked(gdpStart($this, $member, PickTickets::mint()));
+        gdpAsked(gdpStart($this, $member, gdpPickCode()));
     }
-    gdpStart($this, $member, PickTickets::mint())->assertTooManyRequests();
-    gdpAsked(gdpStart($this, gdpMember(), PickTickets::mint()));
+    gdpStart($this, $member, gdpPickCode())->assertTooManyRequests();
+    gdpAsked(gdpStart($this, gdpMember(), gdpPickCode()));
 });
 
 // ── the ticket ──────────────────────────────────────────────────────────────────────────
 
 it('has a ticket only for the member, the website and the session it was opened for', function (): void {
     $member = gdpMember(sites: [1, 2]);
-    gdpAsked(gdpStart($this, $member, $code = PickTickets::mint()));
+    gdpAsked(gdpStart($this, $member, $code = gdpPickCode()));
 
     expect(gdpTicket($member, $code)?->state)->toBe(PickState::Waiting)
         ->and(gdpTicket($member, $code)?->source)->toBe('drive')
         ->and(gdpTicket(gdpMember(), $code))->toBeNull()
         ->and(gdpTicket($member, $code, site: 2))->toBeNull()
         ->and(gdpTicket($member, $code, session: str_repeat('t', 40)))->toBeNull()
-        ->and(gdpTicket($member, PickTickets::mint()))->toBeNull();
+        ->and(gdpTicket($member, gdpPickCode()))->toBeNull();
     $member->forceFill(['password' => 'another-password-2026'])->save();
     expect(gdpTicket($member->fresh(), $code))->toBeNull();
 });
@@ -345,11 +358,11 @@ it('has a ticket only for the member, the website and the session it was opened 
 it('ends a ticket after thirty minutes, or with its access token when that is sooner', function (): void {
     $this->freezeSecond();
     $member = gdpMember();
-    [$early, $late] = [PickTickets::mint(), PickTickets::mint()];
+    [$early, $late] = [gdpPickCode(), gdpPickCode()];
     gdpIn($member, function (PickTickets $tickets, Request $request) use ($early, $late): void {
         foreach ([$early => 600, $late => 3599] as $code => $seconds) {
             expect($tickets->open($request, $code, 'drive', null))->toBeTrue()
-                ->and($tickets->ready($tickets->ofCode($request, $code), GDP_TOKEN, $seconds, GDP_IDS, false))->toBeTrue();
+                ->and($tickets->ready($tickets->ofCode($request, $code), GDP_TOKEN, $seconds, GDP_IDS))->toBeTrue();
         }
     });
 
@@ -363,17 +376,17 @@ it('ends a ticket after thirty minutes, or with its access token when that is so
 
 it('settles a ticket once and never brings back one that was forgotten', function (): void {
     gdpIn(gdpMember(), function (PickTickets $tickets, Request $request): void {
-        $tickets->open($request, $code = PickTickets::mint(), 'drive', null);
+        $tickets->open($request, $code = gdpPickCode(), 'drive', null);
         $waiting = $tickets->ofCode($request, $code);
         expect($waiting->idAt(0))->toBeNull()
             ->and($tickets->cancel($waiting))->toBeTrue()
-            ->and($tickets->ready($waiting, GDP_TOKEN, 3599, GDP_IDS, false))->toBeFalse()
+            ->and($tickets->ready($waiting, GDP_TOKEN, 3599, GDP_IDS))->toBeFalse()
             ->and($tickets->ofCode($request, $code)?->state)->toBe(PickState::Cancelled);
 
-        $tickets->open($request, $gone = PickTickets::mint(), 'drive', null);
+        $tickets->open($request, $gone = gdpPickCode(), 'drive', null);
         $waiting = $tickets->ofCode($request, $gone);
         $tickets->forget($waiting);
-        expect($tickets->ready($waiting, GDP_TOKEN, 3599, GDP_IDS, false))->toBeFalse()->and($tickets->ofCode($request, $gone))->toBeNull()
+        expect($tickets->ready($waiting, GDP_TOKEN, 3599, GDP_IDS))->toBeFalse()->and($tickets->ofCode($request, $gone))->toBeNull()
             // nor does its code begin another pick, while an answer to the first may still be on its way
             ->and($tickets->open($request, $gone, 'drive', null))->toBeFalse()->and($tickets->ofCode($request, $gone))->toBeNull();
     });
@@ -382,7 +395,7 @@ it('settles a ticket once and never brings back one that was forgotten', functio
 // ── the callback ────────────────────────────────────────────────────────────────────────
 
 it('hands the answer to the website without asking Google anything', function (): void {
-    [$return] = gdpThroughGoogle($this, $member = gdpMember(), $code = PickTickets::mint());
+    [$return] = gdpThroughGoogle($this, $member = gdpMember(), $code = gdpPickCode());
 
     expect($return)->not->toContain(GDP_IDS[0])->not->toContain('code=');
     gdpAssertNotExchanged($member, $code);
@@ -397,26 +410,39 @@ it('never hands the answer to an address that is no website', function (string $
 
 it('sends no browser on to Google\'s answer twice, nor after twenty minutes', function (): void {
     $member = gdpMember();
-    $used = gdpAsked(gdpStart($this, $member, PickTickets::mint()))['state'];
+    $used = gdpAsked(gdpStart($this, $member, gdpPickCode()))['state'];
     gdpCallback($this, $used)->assertRedirectContains('/admin/media/sources/return?token=');
     gdpCallback($this, $used)->assertRedirect('http://a.test/admin/media/sources/return');
 
     // another request that found the state before the first one forgot it gets nothing either
-    $kept = Cache::get('oauth-state:'.($twice = gdpAsked(gdpStart($this, $member, PickTickets::mint()))['state']));
+    $kept = Cache::get('oauth-state:'.($twice = gdpAsked(gdpStart($this, $member, gdpPickCode()))['state']));
     gdpCallback($this, $twice)->assertRedirectContains('/admin/media/sources/return?token=');
     gdpCallback($this, $twice.':used');
     Cache::put('oauth-state:'.$twice, $kept, 600);
     gdpCallback($this, $twice)->assertRedirect('http://a.test/admin/media/sources/return');
 
-    [$slow, $late] = [gdpStart($this, $member, PickTickets::mint()), gdpStart($this, $member, $code = PickTickets::mint())];
+    [$slow, $late] = [gdpStart($this, $member, gdpPickCode()), gdpStart($this, $member, $code = gdpPickCode())];
     $this->travel(19)->minutes();
     gdpCallback($this, gdpAsked($slow)['state'])->assertRedirectContains('/admin/media/sources/return?token=');
     $this->travel(2)->minutes();
     gdpCallback($this, gdpAsked($late)['state'])->assertRedirect('http://a.test/admin/media/sources/return');
     // that page has nothing to end, and the pick is over once no answer can come
-    gdpBack($this, $member, 'http://a.test/admin/media/sources/return', null)->assertRedirect(GDP_LIBRARY);
+    gdpBack($this, $member, 'http://a.test/admin/media/sources/return', null)->assertOk()->assertSee('Chưa nhận được ảnh.');
     gdpAssertNotExchanged($member, $code);
-    $this->travel(62)->seconds();
+    $this->travel(122)->seconds();
+    expect(gdpTicket($member, $code))->toBeNull();
+});
+
+it('keeps a pick whose files were chosen past the time one may wait', function (): void {
+    $member = gdpMember();
+    $code = gdpPickCode();
+    gdpIn($member, function (PickTickets $tickets, Request $request) use ($code): void {
+        $tickets->open($request, $code, 'drive', null);
+        $tickets->ready($tickets->ofCode($request, $code), GDP_TOKEN, 3599, GDP_IDS);
+    });
+    $this->travel(25)->minutes();
+    expect(gdpTicket($member, $code)?->state)->toBe(PickState::Ready);
+    $this->travel(6)->minutes();
     expect(gdpTicket($member, $code))->toBeNull();
 });
 
@@ -426,7 +452,7 @@ it('keeps the browser\'s nonce past the slowest pick, and a sign-in at ten minut
     $slowest = now()->getTimestamp() + 1200 + OAuthRoundTrip::RETURN_TTL;
     $signIn = $this->get('http://a.test/admin/oauth/google/start?purpose=login');
     // one cookie for every flow of the browser: a sign-in in another tab must not shorten a pick's
-    foreach ([$signIn, gdpStart($this, gdpMember(), PickTickets::mint())] as $start) {
+    foreach ([$signIn, gdpStart($this, gdpMember(), gdpPickCode())] as $start) {
         expect($start->getCookie('oauth_login_nonce')?->getExpiresTime())->toBeGreaterThan($slowest);
     }
 
@@ -440,10 +466,10 @@ it('keeps the browser\'s nonce past the slowest pick, and a sign-in at ten minut
 it('exchanges the code once, for the member who began, and keeps the access token and the files', function (): void {
     gdpGoogle();
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint());
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode());
 
-    gdpBack($this, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY)->assertCookieExpired('oauth_login_nonce');
-    gdpBack($this, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY);
+    gdpBack($this, $member, $return, $nonce)->assertOk()->assertViewHas('received', true)->assertCookieExpired('oauth_login_nonce');
+    gdpBack($this, $member, $return, $nonce)->assertOk()->assertViewHas('received', false);
 
     Http::assertSentCount(1);
     Http::assertSent(fn ($request): bool => $request->url() === 'https://oauth2.googleapis.com/token'
@@ -451,27 +477,40 @@ it('exchanges the code once, for the member who began, and keeps the access toke
         && $request['redirect_uri'] === OAuthFlow::callbackUrl() && strlen((string) $request['code_verifier']) === 64);
     $ticket = gdpTicket($member, $code);
     expect($ticket?->state)->toBe(PickState::Ready)->and($ticket->accessToken)->toBe(GDP_TOKEN)
-        ->and($ticket->ids)->toBe(GDP_IDS)->and($ticket->more)->toBeFalse()
+        ->and($ticket->ids)->toBe(GDP_IDS)->and($ticket->chosen)->toBe(2)
         ->and($ticket->idAt(0))->toBe(GDP_IDS[0])->and($ticket->idAt(2))->toBeNull()->and($ticket->idAt(-1))->toBeNull()
         // what would outlive the pick is not kept anywhere
         ->and(SecretCipher::decrypt((string) Cache::get('media-pick:'.PickTickets::keyOf($code))))->toContain(GDP_TOKEN)->not->toContain(GDP_REFRESH);
 });
 
-it('keeps only ids shaped as Google\'s, each once, at most twenty', function (): void {
+it('keeps only ids shaped as Google\'s, each once, twenty of them too', function (): void {
     gdpGoogle();
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint(), ['code' => GDP_CODE,
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode(), ['code' => GDP_CODE,
         'picked_file_ids' => implode(',', [GDP_IDS[0], 'short', '../../drive/v3/about', GDP_IDS[0], '', GDP_IDS[1]."\n", ' '.GDP_IDS[1], str_repeat('a', 129), GDP_IDS[1]])]);
     gdpBack($this, $member, $return, $nonce);
-    expect(gdpTicket($member, $code)?->ids)->toBe(GDP_IDS)->and(gdpTicket($member, $code)?->more)->toBeFalse();
+    expect(gdpTicket($member, $code)?->ids)->toBe(GDP_IDS)->and(gdpTicket($member, $code)?->chosen)->toBe(2);
 
-    foreach ([20 => false, 21 => true] as $picked => $more) {
-        $ids = array_map(fn (int $n): string => sprintf('1drive-file-%03d', $n), range(1, $picked));
-        [$return, $nonce] = gdpThroughGoogleAgain($this, $member, $code = PickTickets::mint(), $ids);
-        gdpBack($this, $member, $return, $nonce);
-        expect(gdpTicket($member, $code)?->ids)->toBe(array_slice($ids, 0, 20))->and(gdpTicket($member, $code)?->more)->toBe($more);
-    }
+    $ids = array_map(fn (int $n): string => sprintf('1drive-file-%03d', $n), range(1, 20));
+    [$return, $nonce] = gdpThroughGoogleAgain($this, $member, $code = gdpPickCode(), $ids);
+    gdpBack($this, $member, $return, $nonce);
+    expect(gdpTicket($member, $code)?->ids)->toBe($ids)->and(gdpTicket($member, $code)?->chosen)->toBe(20);
 });
+
+it('refuses a pick of more than twenty files whole, exchanging nothing', function (int $picked): void {
+    // answered, so that a request made all the same is counted
+    gdpGoogle();
+    $member = gdpMember();
+    $ids = array_map(fn (int $n): string => sprintf('1drive-file-%03d', $n), range(1, $picked));
+    // the same file named twice is one file
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode(), ['code' => GDP_CODE, 'picked_file_ids' => implode(',', [...$ids, $ids[0]])]);
+    gdpBack($this, $member, $return, $nonce)->assertOk()->assertViewHas('received', false);
+
+    Http::assertNothingSent();
+    $ticket = gdpTicket($member, $code);
+    expect($ticket?->state)->toBe(PickState::Failed)->and($ticket->reason)->toBe('too_many')->and($ticket->chosen)->toBe($picked)
+        ->and($ticket->ids)->toBe([])->and($ticket->accessToken)->toBeNull()->and($ticket->idAt(0))->toBeNull();
+})->with([21, 26]);
 
 /**
  * As gdpThroughGoogle(), after an earlier pick of the same test was exchanged.
@@ -489,17 +528,20 @@ function gdpThroughGoogleAgain(object $test, User $member, string $code, array $
 
 it('says a pick was cancelled, or failed at Google, without exchanging anything', function (array $answer, PickState $state, ?string $reason): void {
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint(), $answer);
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode(), $answer);
     expect($return)->not->toContain('error');
 
-    gdpBack($this, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY);
+    gdpBack($this, $member, $return, $nonce)->assertOk()->assertViewHas('received', false);
     Http::assertNothingSent();
     expect(gdpTicket($member, $code)?->state)->toBe($state)->and(gdpTicket($member, $code)?->reason)->toBe($reason)->and(gdpTicket($member, $code)?->accessToken)->toBeNull();
 })->with([
     'closed at Google' => [['error' => 'access_denied'], PickState::Cancelled, null],
     'no file chosen' => [['code' => GDP_CODE, 'picked_file_ids' => ''], PickState::Cancelled, null],
     'no file named' => [['code' => GDP_CODE], PickState::Cancelled, null],
-    'refused by an organisation' => [['error' => 'admin_policy_enforced', 'code' => GDP_CODE, 'picked_file_ids' => GDP_IDS[0]], PickState::Failed, 'provider'],
+    'refused by an organisation' => [['error' => 'admin_policy_enforced', 'code' => GDP_CODE, 'picked_file_ids' => GDP_IDS[0]], PickState::Failed, 'organisation'],
+    'open to one organisation only' => [['error' => 'org_internal'], PickState::Failed, 'organisation'],
+    'another error of Google\'s' => [['error' => 'server_error'], PickState::Failed, 'provider'],
+    'an error in the words of this side' => [['error' => 'organisation'], PickState::Failed, 'provider'],
     'no code' => [['picked_file_ids' => GDP_IDS[0]], PickState::Failed, 'provider'],
     'a code that is no text' => [['code' => "4/\xC3\x28", 'picked_file_ids' => GDP_IDS[0]], PickState::Failed, 'provider'],
     'a list that is no text' => [['code' => GDP_CODE, 'picked_file_ids' => "\xC3\x28"], PickState::Cancelled, null],
@@ -507,9 +549,9 @@ it('says a pick was cancelled, or failed at Google, without exchanging anything'
 
 it('exchanges nothing when the source was switched off meanwhile', function (): void {
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint());
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode());
     gdpKeys(['drive' => false]);
-    gdpBack($this, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY);
+    gdpBack($this, $member, $return, $nonce)->assertOk()->assertViewHas('received', false);
 
     Http::assertNothingSent();
     expect(gdpTicket($member, $code)?->reason)->toBe('not_ready');
@@ -517,57 +559,57 @@ it('exchanges nothing when the source was switched off meanwhile', function (): 
 
 it('exchanges nothing in another browser, session or website, nor for another member', function (Closure $changed): void {
     $member = gdpMember(sites: [1, 2]);
-    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint());
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode());
     $changed($this, $member, $return, $nonce);
 
     gdpAssertNotExchanged($member, $code);
 })->with([
-    'no nonce' => [fn ($test, User $member, string $return) => gdpBack($test, $member, $return, null)->assertRedirect(GDP_LIBRARY)],
-    'another nonce' => [fn ($test, User $member, string $return) => gdpBack($test, $member, $return, 'another-nonce')->assertRedirect(GDP_LIBRARY)],
+    'no nonce' => [fn ($test, User $member, string $return) => gdpBack($test, $member, $return, null)->assertOk()->assertViewHas('received', false)],
+    'another nonce' => [fn ($test, User $member, string $return) => gdpBack($test, $member, $return, 'another-nonce')->assertOk()->assertViewHas('received', false)],
     // the same password hash, so that the session itself is not what ends it
-    'another member' => [fn ($test, User $member, string $return, string $nonce) => gdpBack($test, gdpMember(with: ['password' => $member->getRawOriginal('password')]), $return, $nonce)->assertRedirect(GDP_LIBRARY)],
+    'another member' => [fn ($test, User $member, string $return, string $nonce) => gdpBack($test, gdpMember(with: ['password' => $member->getRawOriginal('password')]), $return, $nonce)->assertOk()->assertViewHas('received', false)],
     'another session' => [function ($test, User $member, string $return, string $nonce): void {
         $test->flushSession();
         $test->withCookie(config('session.cookie'), str_repeat('t', 40));
-        gdpBack($test, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY);
+        gdpBack($test, $member, $return, $nonce)->assertOk()->assertViewHas('received', false);
     }],
     'another website' => [fn ($test, User $member, string $return, string $nonce) => gdpBack($test, $member, str_replace('a.test', 'b.test', $return), $nonce)],
     'a guest' => [function ($test, User $member, string $return, string $nonce): void {
         auth()->logout();
         $test->flushSession();
-        $test->withCookie('oauth_login_nonce', $nonce)->get($return)->assertRedirect('http://a.test/admin/login');
+        $test->withCookie('oauth_login_nonce', $nonce)->get($return)->assertOk()->assertViewHas('received', false);
     }],
-    'a support session' => [fn ($test, User $member, string $return, string $nonce) => $test->withSession(gdpSupport($member))->withCookie('oauth_login_nonce', $nonce)->get($return)->assertRedirect(GDP_LIBRARY)],
+    'a support session' => [fn ($test, User $member, string $return, string $nonce) => $test->withSession(gdpSupport($member))->withCookie('oauth_login_nonce', $nonce)->get($return)->assertOk()->assertViewHas('received', false)],
     'a paused website' => [function ($test, User $member, string $return, string $nonce): void {
         DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'paused']);
-        gdpBack($test, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY);
+        gdpBack($test, $member, $return, $nonce)->assertOk()->assertViewHas('received', false);
     }],
     'the right lost' => [function ($test, User $member, string $return, string $nonce): void {
         app(Tenancy::class)->enter(1, fn () => $member->roles()->detach());
         app(PermissionRegistrar::class)->forgetCachedPermissions();
         app(TeamContext::class)->forget();
-        gdpBack($test, $member->fresh(), $return, $nonce)->assertRedirect(GDP_LIBRARY);
+        gdpBack($test, $member->fresh(), $return, $nonce)->assertOk()->assertViewHas('received', false);
     }],
     'a website that now asks for the authenticator app' => [function ($test, User $member, string $return, string $nonce): void {
         app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('admin_access', 'require_authenticator', ['enabled' => true]));
-        gdpBack($test, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY);
+        gdpBack($test, $member, $return, $nonce)->assertOk()->assertViewHas('received', false);
     }],
 ]);
 
 it('exchanges nothing for a pick that is already over', function (string $ended): void {
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint());
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode());
     gdpIn($member, function (PickTickets $tickets, Request $request) use ($code, $ended): void {
         $ticket = $tickets->ofCode($request, $code);
         match ($ended) {
             'cancelled' => $tickets->cancel($ticket),
             'failed' => $tickets->fail($ticket, PickTicket::PROVIDER),
-            'ready' => $tickets->ready($ticket, 'ya29.the-first-token', 3599, [GDP_IDS[0]], false),
+            'ready' => $tickets->ready($ticket, 'ya29.the-first-token', 3599, [GDP_IDS[0]]),
         };
     });
     // answered, so that a request made all the same is counted
     gdpGoogle();
-    gdpBack($this, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY);
+    gdpBack($this, $member, $return, $nonce)->assertOk()->assertViewHas('received', false);
 
     Http::assertNothingSent();
     expect(gdpTicket($member, $code)?->state->value)->toBe($ended);
@@ -575,19 +617,19 @@ it('exchanges nothing for a pick that is already over', function (string $ended)
 
 it('exchanges nothing for a ticket of another source', function (): void {
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, PickTickets::mint());
-    $other = PickTickets::mint();
+    [$return, $nonce] = gdpThroughGoogle($this, $member, gdpPickCode());
+    $other = gdpPickCode();
     gdpIn($member, fn (PickTickets $tickets, Request $request): bool => $tickets->open($request, $other, 'another-source', null));
     $data = (array) OAuthRoundTrip::take(substr($return, -48));
     gdpGoogle();
-    gdpBack($this, $member, 'http://a.test/admin/media/sources/return?token='.OAuthRoundTrip::hold([...$data, 'ticket' => PickTickets::keyOf($other)]), $nonce)->assertRedirect(GDP_LIBRARY);
+    gdpBack($this, $member, 'http://a.test/admin/media/sources/return?token='.OAuthRoundTrip::hold([...$data, 'ticket' => PickTickets::keyOf($other)]), $nonce)->assertOk()->assertViewHas('received', false);
 
     gdpAssertNotExchanged($member, $other);
 });
 
 it('exchanges nothing once the member signs in another way', function (array $change): void {
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint());
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode());
     $member->forceFill($change)->save();
     gdpBack($this, $member->fresh(), $return, $nonce);
 
@@ -598,13 +640,13 @@ it('exchanges nothing once the member signs in another way', function (array $ch
 it('exchanges nothing when one fact of the answer is not the start\'s', function (array $over, bool $exchanged): void {
     gdpGoogle();
     $member = gdpMember(sites: [1, 2]);
-    gdpAsked(gdpStart($this, $member, $code = PickTickets::mint()));
+    gdpAsked(gdpStart($this, $member, $code = gdpPickCode()));
     $token = OAuthRoundTrip::hold([...[
         'origin' => 'http://a.test', 'site' => 1, 'provider' => 'google', 'purpose' => 'drive_pick', 'user_id' => $member->id,
         'account' => $member->signInFingerprint(), 'nonce' => hash('sha256', 'gdp-nonce'), 'ticket' => PickTickets::keyOf($code),
         'code' => GDP_CODE, 'verifier' => 'v', 'picked_file_ids' => GDP_IDS[0],
     ], ...$over]);
-    gdpBack($this, $member, 'http://a.test/admin/media/sources/return?token='.$token, 'gdp-nonce')->assertRedirect(GDP_LIBRARY);
+    gdpBack($this, $member, 'http://a.test/admin/media/sources/return?token='.$token, 'gdp-nonce')->assertOk()->assertViewHas('received', $exchanged);
 
     if ($exchanged) {
         Http::assertSentCount(1);
@@ -627,7 +669,7 @@ it('exchanges nothing when one fact of the answer is not the start\'s', function
 
 it('signs nobody in with the answer to a pick', function (string $end): void {
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint());
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode());
     auth()->logout();
     $this->flushSession();
     $this->withCookie('oauth_login_nonce', $nonce)->get(str_replace('media/sources/return', $end, $return))->assertRedirectContains('http://a.test/admin/login');
@@ -639,7 +681,7 @@ it('signs nobody in with the answer to a pick', function (string $end): void {
 
 it('links no account with the answer to a pick', function (): void {
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint());
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode());
     gdpBack($this, $member, str_replace('media/sources/return', 'oauth/return', $return), $nonce)->assertRedirectContains('oauth_error=failed');
 
     expect(SocialIdentity::query()->count())->toBe(0);
@@ -653,8 +695,8 @@ it('reports a failed exchange without the code, the secret or Google\'s words', 
     $lines = [];
     gdpCollectLog($lines);
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint());
-    gdpBack($this, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY);
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode());
+    gdpBack($this, $member, $return, $nonce)->assertOk()->assertViewHas('received', false);
 
     $ticket = gdpTicket($member, $code);
     $kept = SecretCipher::decrypt((string) Cache::get('media-pick:'.PickTickets::keyOf($code)));
@@ -676,7 +718,7 @@ it('leaves no secret, code or access token in clear in the log, an address, the 
     gdpCollectLog($lines);
     $member = gdpMember();
     $places = [];
-    $start = gdpStart($this, $member, $code = PickTickets::mint());
+    $start = gdpStart($this, $member, $code = gdpPickCode());
     $back = gdpCallback($this, gdpAsked($start)['state']);
     $places['cache on the way back'] = gdpCacheDump();
     $end = gdpBack($this, $member, (string) $back->headers->get('Location'), (string) $start->getCookie('oauth_login_nonce')?->getValue());
@@ -691,4 +733,121 @@ it('leaves no secret, code or access token in clear in the log, an address, the 
             expect(str_contains(str_replace('\\/', '/', $text), $hidden))->toBeFalse($where.' holds '.$hidden);
         }
     }
+});
+
+// ── the screen ──────────────────────────────────────────────────────────────────────────
+
+/** The source grid's Google Drive button, on the media library's upload panel. */
+function gdpTile(User $member): ?Element
+{
+    $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($member)->test(Library::class)->call('openUpload')->html());
+
+    return HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[wire\\:key="mp-src-gdrive"] > button');
+}
+
+it('opens the Google Drive tile while the source is ready, and that tile alone', function (): void {
+    $member = gdpMember();
+    $tile = gdpTile($member);
+    expect($tile?->hasAttribute('disabled'))->toBeFalse()->and($tile->getAttribute('wire:click'))->toBe("openPickerSource('gdrive')");
+
+    $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($member)->test(Library::class)->call('openUpload')->html());
+    $shut = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('.mp-srcstrip button[disabled]');
+    expect($shut->length)->toBe(5);
+});
+
+it('keeps the tile shut and refuses the source while it is not ready', function (array $keys): void {
+    gdpKeys($keys);
+    $member = gdpMember();
+    expect(gdpTile($member)?->hasAttribute('disabled'))->toBeTrue();
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($member)->test(Library::class)->call('openUpload')
+        ->call('openPickerSource', 'gdrive')->assertStatus(404));
+})->with(['switched off' => [['drive' => false]], 'no keys' => [['client_id' => '']]]);
+
+it('refuses the source without the right to add pictures, and in a support session', function (): void {
+    $viewer = gdpMember(['media.view']);
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($viewer)->test(Editor::class)->call('openImagePicker', 'gallery')
+        ->call('openPickerSource', 'gdrive')->assertForbidden());
+
+    $member = gdpMember();
+    // a Livewire test's requests carry no session of their own
+    $session = app('session.store');
+    request()->setLaravelSession($session);
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+    auth()->login($member);
+    app(Tenancy::class)->enter(1, fn () => app(SupportSession::class)->start($member, $member, 1, 'Kiểm tra', now()->addMinutes(30)));
+    expect(gdpTile($member)?->hasAttribute('disabled'))->toBeTrue();
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($member)->test(Library::class)->call('openUpload')
+        ->call('openPickerSource', 'gdrive')->assertForbidden());
+});
+
+it('draws the pane in the picker dialog and in the media library', function (string $host): void {
+    // the dialog's host is the product editor, which asks for the catalog's rights
+    enableCatalog();
+    $member = gdpMember(['media.view', 'media.upload', 'catalog.view', 'catalog.manage']);
+    $html = app(Tenancy::class)->enter(1, function () use ($member, $host): string {
+        $page = $host === 'dialog'
+            ? Livewire::actingAs($member)->test(Editor::class)->call('openImagePicker', 'editor')->call('setPickerTab', 'upload')
+            : Livewire::actingAs($member)->test(Library::class)->call('openUpload');
+
+        return $page->call('openPickerSource', 'gdrive')->assertSet('pickerSource', 'gdrive')->html();
+    });
+    $doc = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $pane = $doc->querySelector('[data-picker-gdrive]');
+
+    expect($pane?->getAttribute('x-data'))->toBe('pickerGdrive')->and($pane->hasAttribute('wire:ignore'))->toBeTrue()
+        ->and($pane->getAttribute('data-start-url'))->toBe(route('admin.media.sources.drive'))
+        ->and($doc->querySelector('button[wire\\:click="backToPickerSources"]'))->not->toBeNull()
+        ->and(trim((string) $pane->querySelector('[data-gd-state="start"] h3')?->textContent))->toBe(__('media.drive_title'))
+        ->and($html)->not->toContain(GDP_CLIENT)->not->toContain(GDP_SECRET)
+        // a picture field takes pictures only, and says so
+        ->and($pane->getAttribute('data-pictures-only'))->toBe($host === 'dialog' ? '1' : '')
+        ->and((string) $pane->querySelector('[data-gd-state="start"]')?->textContent)->toContain(__('media.drive_limits', [
+            'count' => 20, 'max' => 10,
+            'types' => __('media.picker_type_list', $host === 'dialog' ? ['list' => 'JPG, PNG, WebP', 'last' => 'GIF'] : ['list' => 'JPG, PNG, WebP, GIF', 'last' => 'PDF']),
+        ]));
+})->with(['dialog', 'library']);
+
+it('has a sentence for each reason a file of the pick did not come', function (): void {
+    foreach ((new ReflectionClass(DriveFileRefusedException::class))->getReflectionConstants() as $reason) {
+        if ($reason->getDeclaringClass()->getName() === DriveFileRefusedException::class) {
+            expect((new DriveFileRefusedException((string) $reason->getValue()))->userMessage())->not->toStartWith('media.');
+        }
+    }
+});
+
+it('answers the way back with a page that only says whether the files arrived', function (bool $arrived): void {
+    gdpGoogle();
+    $member = gdpMember();
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = gdpPickCode(), $arrived ? [] : ['error' => 'access_denied']);
+    $token = substr($return, -48);
+
+    $page = gdpBack($this, $member, $return, $nonce)->assertOk()->assertCookieExpired('oauth_login_nonce')
+        ->assertHeader('Referrer-Policy', 'no-referrer')
+        ->assertSee($arrived ? 'Đã nhận ảnh.' : 'Chưa nhận được ảnh.')->assertSee('Đóng cửa sổ')
+        ->assertSee('<meta name="robots" content="noindex, nofollow">', false)->assertSee('<html lang="vi"', false)
+        ->assertSee("history.replaceState(null, '', location.pathname + '".($arrived ? '?done=1' : '')."')", false)
+        ->assertSee(sprintf('<div class="mp-gstate gap-3" role="%s">', $arrived ? 'status' : 'alert'), false)->assertSee("channel.postMessage('back')", false);
+
+    expect((string) $page->headers->get('Cache-Control'))->toContain('no-store');
+    foreach ([$token, $code, GDP_TOKEN, GDP_CODE, GDP_IDS[0], $member->email] as $hidden) {
+        expect((string) $page->getContent())->not->toContain($hidden);
+    }
+    expect((string) $page->getContent())->not->toContain('resources/js/app');
+})->with(['received' => true, 'not received' => false]);
+
+it('answers a guest with the same page', function (): void {
+    $this->get('http://a.test/admin/media/sources/return?token='.str_repeat('x', 48))->assertOk()
+        ->assertViewHas('received', false)->assertHeader('Referrer-Policy', 'no-referrer')->assertSee('Chưa nhận được ảnh.');
+});
+
+it('says the same when the page of a pick that ended well is loaded again', function (): void {
+    $return = 'http://a.test/admin/media/sources/return';
+
+    $this->get($return.'?done=1')->assertOk()->assertSee('Đã nhận ảnh.');
+    $this->get($return)->assertOk()->assertSee('Chưa nhận được ảnh.');
+    $this->get($return.'?done=1&token='.str_repeat('x', 48))->assertOk()->assertSee('Chưa nhận được ảnh.');
 });

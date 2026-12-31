@@ -34,6 +34,10 @@ return [
         'source_bucket' => env('MEDIA_SOURCE_BUCKET', 's3://baoson-media'),
     ],
 
+    // Google Drive's files (API v3): what is known of a chosen file and its bytes are asked for here alone
+    // (GoogleDriveFiles). The person's access token goes with each request, so this is no setting.
+    'google_drive_files_url' => 'https://www.googleapis.com/drive/v3/files',
+
     // Responsive width whitelist: the Worker rejects a width outside its own list, so a new one is deployed
     // there first (docs/runbooks/media-worker-deploy.md). Drives srcset. 768 serves a phone's full-width
     // picture (about 380 CSS px on a 1.75x to 2x screen), which would else take the 960 file.
