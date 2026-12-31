@@ -10,6 +10,7 @@ use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Actions\SyncSiteFeatures;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Events\SiteFeatureOverridden;
 use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Events\QueryExecuted;
@@ -27,6 +28,7 @@ use Illuminate\Support\Facades\Log;
 beforeEach(function (): void {
     seedTenancy();
     DB::connection('pgsql_admin')->statement('truncate audit_logs');
+    deleteAllPlans();
 });
 
 function olsSwitch(int $siteId, bool $on = true): void
@@ -380,6 +382,21 @@ it('keeps the feature on and logs when the section cannot be opened', function (
         ->and(app(CurrentSite::class)->hasId())->toBeFalse()
         ->and(DB::transactionLevel())->toBe(0);
     Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => $context['site_id'] === 1 && $context['exception'] instanceof Throwable)->once();
+});
+
+it('leaves no website entered when the fault comes before the work begins', function (): void {
+    Log::spy();
+    // the check that the website asked for is the one entered fails, before any of the listener's own work
+    DB::listen(function (QueryExecuted $query): void {
+        if (str_contains($query->sql, 'current_setting') && app(CurrentSite::class)->hasId()) {
+            throw new RuntimeException('the context check failed');
+        }
+    });
+
+    event(new SiteFeatureOverridden(1, LegalDocumentSection::FEATURE, true));
+
+    expect(app(CurrentSite::class)->hasId())->toBeFalse();
+    Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => $context['exception']->getMessage() === 'the context check failed')->once();
 });
 
 it('runs the command once a day for the websites whose plan gives the feature', function (): void {
