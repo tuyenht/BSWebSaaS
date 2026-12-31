@@ -8,6 +8,7 @@ use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Models\ContentSection;
@@ -54,6 +55,18 @@ it('renders Dashboard and Settings as leaves for the owner, Settings opening the
         ->and($byKey->get('settings')?->icon)->toBe('ri-settings-4')
         ->and($byKey->get('settings')?->hasChildren())->toBeFalse()
         ->and($byKey->get('settings')?->url)->toBe(route('admin.settings.general').'#settings-menu');
+});
+
+it('lists «Văn bản» as soon as the feature is turned on for the website', function (): void {
+    $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
+    $keys = fn (): array => app(Tenancy::class)->enter(1, fn (): array => array_map(static fn (NavItem $item): string => $item->key, (new AdminNav)->items($owner)));
+    expect($keys())->not->toContain(LegalDocumentSection::KEY);
+
+    app(Tenancy::class)->enter(1, function (): void {
+        app(OverrideSiteFeature::class)->handle(LegalDocumentSection::FEATURE, true, null, 'Tặng kèm');
+    });
+
+    expect($keys())->toContain(LegalDocumentSection::KEY);
 });
 
 it('nests each content section as a group of List + Add new for a creator', function (): void {
