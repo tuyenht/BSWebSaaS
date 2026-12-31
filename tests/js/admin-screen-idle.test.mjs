@@ -73,7 +73,7 @@ test('keys, presses, touches, the wheel and a moving pointer are use, heard with
     const [tab] = w.tabs;
     let at = 0;
     for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove']) {
-        assert.ok(tab.heardBy[type].some(({ options }) => options?.passive && options.capture), type);
+        assert.ok(tab.heardBy[type].some(({ options }) => options?.capture && options.passive === (type !== 'keydown')), type);
         w.wait(10 * MINUTE);
         tab.use(type, { screenX: at += 1, screenY: 0 });
         tab.use(type, { screenX: at += 1, screenY: 0 });
@@ -220,13 +220,10 @@ test('one timer over wire:navigate, with the minutes of the newest page, in ever
     assert.deepEqual(covered(w), [false, false]);
 });
 
-test('a choice saved on this page holds without another page', async () => {
+test('a choice saved on this page holds in every tab with no other sign of life', async () => {
     const w = await start(0);
-    const [tab] = w.tabs;
-    Object.assign(tab.p, { minutes: 15, stamp: w.page().stamp }); // the row of the setting, drawn again by the save
-    w.now += 2_000;
-    tab.use();
-    assert.equal(kept(w).minutes, 15);
+    w.tabs[0].save(15);
+    assert.deepEqual(w.tabs.map((tab) => tab.clocks.size), [1, 1]);
     w.wait(15 * MINUTE);
     assert.deepEqual(covered(w), [true, true]);
 });
@@ -250,6 +247,49 @@ test('where the storage refuses, a tab counts for itself', async () => {
     w.tabs[0].use();
     w.wait(10 * MINUTE);
     assert.deepEqual(covered(w), [false, true]);
+});
+
+test('an unlock begins the count again in each tab, also where the last use cannot be written', async () => {
+    const w = new World(15);
+    const put = w.put.bind(w);
+    w.put = (tab, key, value) => {
+        if (key === USE) {
+            throw new Error('full');
+        }
+        put(tab, key, value);
+    };
+    await w.start();
+    w.wait(15 * MINUTE);
+    await settle();
+    assert.deepEqual(covered(w), [true, true]);
+    await open(w.tabs[0]);
+    w.wait(10 * MINUTE);
+    assert.deepEqual(covered(w), [false, false]);
+});
+
+test('a kept record that no page wrote is not believed', async () => {
+    for (const wrong of [{ minutes: -1 }, { page: -1 }, { at: -5 }, { minutes: '15' }, { at: null }]) {
+        const w = new World(15);
+        w.store.set(USE, JSON.stringify({ key: 'k1', minutes: 15, page: 0, at: w.now, ...wrong }));
+        await w.start();
+        assert.deepEqual(covered(w), [false, false], JSON.stringify(wrong));
+        assert.equal(kept(w).minutes, 15);
+        assert.equal(kept(w).at, w.now);
+    }
+});
+
+test('the key that finds the time up goes no further; the one before it does', async () => {
+    const w = await start(15);
+    const [tab] = w.tabs;
+    let held = 0;
+    const key = { stopImmediatePropagation: () => (held += 1), preventDefault: () => (held += 1) };
+    w.now += 2_000;
+    tab.use('keydown', key);
+    assert.equal(held, 0);
+    w.now += 20 * MINUTE;
+    [...tab.heardBy.keydown].at(-1).run({ type: 'keydown', isTrusted: true, target: null, ...key });
+    assert.equal(tab.covered, true);
+    assert.equal(held, 2);
 });
 
 test('a tab left from an earlier sign-in lets the live session lock first, and locks alone when it is the only one', async () => {

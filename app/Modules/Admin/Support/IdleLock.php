@@ -23,7 +23,8 @@ use Throwable;
  * else in it, is off.
  *
  * The server cannot see whether a person uses a page: the browser counts the time and starts the lock
- * (admin-screen-lock.js). What the server guarantees begins when the lock is taken (ScreenLock).
+ * (admin-screen-lock.js). What the server guarantees begins when the lock is taken (ScreenLock). A browser learns a
+ * new choice with its next admin page: one left open elsewhere since before goes on with the old one.
  *
  * Every admin page asks for it, so the answer is kept in the shared cache per website, as
  * MemberAuthenticatorSwitch keeps its own (never in the worker). AdminAddressLimit reads the row with its

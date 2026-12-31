@@ -173,7 +173,7 @@ class Tab {
         if (this.window) {
             this.window.live = false;
         }
-        Object.assign(this, { away: false, asleep: false, ahead: false, reloading: false, late: null, nav: null, before: null, p: null, box: null, coveredAt: null, timers: new Map(), clocks: new Map(), heardBy: {} });
+        Object.assign(this, { away: false, asleep: false, ahead: false, reloading: false, late: null, nav: null, before: null, p: null, box: null, coveredAt: null, timers: new Map(), clocks: new Map(), heardBy: {}, redrawn: [] });
         this.missed.clear();
         const html = new El();
         const observers = [];
@@ -197,7 +197,7 @@ class Tab {
             XMLHttpRequest: class { send() {} },
             MutationObserver: class {
                 constructor(run) { this.run = run; }
-                observe(el) { if (el === html) { observers.push(this.run); } }
+                observe(el, { attributeFilter }) { if (el === html) { (attributeFilter.includes('data-idle-lock') ? tab.redrawn : observers).push(this.run); } }
                 disconnect() {}
             },
             localStorage: { getItem: (key) => { if (w.refuses) { throw new Error('refused'); } return w.store.get(key) ?? null; }, setItem: (key, value) => window.live && w.put(tab, key, value) },
@@ -250,6 +250,13 @@ class Tab {
         this.draw(page);
         this.html.changed();
         this.document.dispatchEvent(new Event('livewire:navigated'));
+    }
+
+    // the row of the setting, drawn again by its save with what was chosen
+    save(minutes) {
+        this.w.minutes = minutes;
+        Object.assign(this.p, { minutes, stamp: this.w.page().stamp });
+        this.redrawn.forEach((run) => run());
     }
 
     heard(key) {

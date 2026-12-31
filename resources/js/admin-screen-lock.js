@@ -27,7 +27,8 @@
 //    time of the last one is kept in localStorage as { key, minutes, page, at }, where the newest page (`page`: when
 //    the server drew it) says the minutes for every tab. Times are compared, never ticks counted, and before
 //    anything counts as use, so a computer that slept is locked by the first move. A time ahead of the clock is now.
-//    Counting begins again with an unlock and with the first page of another session.
+//    Counting begins again with an unlock and with the first page of another session. The key that finds the time up
+//    goes no further. A tab left from an earlier sign-in follows the newest page's minutes, also when that says none.
 //
 // The state is the tab's, not the component's: wire:navigate changes the body, and the new page's box takes it over.
 
@@ -100,7 +101,7 @@ function readUse() {
     try {
         const kept = shared ? JSON.parse(window.localStorage.getItem(USE)) : null;
 
-        return [kept?.minutes, kept?.page, kept?.at].every(Number.isFinite) ? kept : null;
+        return [kept?.minutes, kept?.page, kept?.at].every((n) => Number.isFinite(n) && n >= 0) ? kept : null;
     } catch {
         return null;
     }
@@ -166,6 +167,7 @@ function check() {
 /** Something the person did. Events of scripts, and a pointer that rests while the page moves, are none. */
 export function used(event) {
     const now = Date.now();
+    const open = !covered;
     if (Math.abs(now - looked) < SAME_MS || !event.isTrusted) {
         return;
     }
@@ -182,6 +184,9 @@ export function used(event) {
         if (Math.abs(now - wrote) >= CHECK_MS) {
             keepUse();
         }
+    } else if (open && covered && event.type === 'keydown') {
+        event.stopImmediatePropagation(); // neither a shortcut of the page nor a letter in the box
+        event.preventDefault();
     }
 }
 
@@ -212,6 +217,7 @@ function uncover() {
         return;
     }
     unlocks += 1;
+    idle.at = Date.now(); // also where the tab that unlocked could not tell it
     pending = false;
     window.clearTimeout(retry);
     if (box.alone || leaving) {
@@ -678,7 +684,9 @@ window.addEventListener('pageshow', (event) => {
 });
 ['focus', 'pageshow'].forEach((type) => window.addEventListener(type, check));
 document.addEventListener('visibilitychange', check);
-['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove'].forEach((type) => window.addEventListener(type, used, { capture: true, passive: true }));
+['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove'].forEach((type) => window.addEventListener(type, used, { capture: true, passive: type !== 'keydown' }));
+// The row of the setting, drawn again by «Lưu»: from there on it is counted, with no other sign of life.
+new window.MutationObserver(check).observe(document.documentElement, { attributes: true, attributeFilter: ['data-idle-lock'], subtree: true });
 window.addEventListener('online', () => {
     if (covered && pending && box) {
         send();
