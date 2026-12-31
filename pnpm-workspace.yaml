@@ -7,3 +7,5 @@ overrides:
   # GHSA-ph9p-34f9-6g65 (high) + GHSA-52f5-9888-hmc6 (low), via @lhci/cli and inquirer > external-editor.
   # Callers use only fileSync({postfix}) / tmpNameSync(), unchanged in 0.2.x; 0.2.7 is already in the tree (selenium-webdriver).
   'tmp@<0.2.6': 0.2.7
+  # GHSA-25qv-j4h4-x525 + GHSA-w7p6-25gg-jppr (high, denial of service), via @lhci/cli > puppeteer-core and selenium-webdriver.
+  'ws@>=8.0.0 <8.23.4': 8.23.4
