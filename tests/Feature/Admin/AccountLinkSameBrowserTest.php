@@ -311,13 +311,13 @@ function alFlowBeside(object $test, string $purpose, string $cookie): array
     return [$return, alNonceCookie($start)];
 }
 
-/** The nonce cookie an answer sets, with the attributes and lifetime every one of them has. */
+/** The nonce cookie an answer sets, with the attributes and lifetime every one of them has: that of the slowest flow, a pick of pictures. */
 function alNonceCookie(TestResponse $response): string
 {
     $cookie = $response->getCookie(OAuthNonces::COOKIE);
     expect($cookie)->not->toBeNull()
         ->and($cookie->isHttpOnly())->toBeTrue()->and($cookie->getSameSite())->toBe('lax')->and($cookie->getPath())->toBe('/')
-        ->and($cookie->getExpiresTime() - now()->getTimestamp())->toBeGreaterThan(12 * 60)->toBeLessThanOrEqual(13 * 60);
+        ->and($cookie->getExpiresTime() - now()->getTimestamp())->toBeGreaterThan(22 * 60)->toBeLessThanOrEqual(23 * 60);
 
     return (string) $cookie->getValue();
 }

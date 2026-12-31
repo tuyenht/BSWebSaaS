@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Media\PictureSources;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,6 +21,9 @@ final readonly class OAuthRoundTrip
     /** How long a person may take on the provider's screens, in seconds. */
     public const int STATE_TTL = 600;
 
+    /** The purposes that take longer there: choosing pictures is slower than signing in. */
+    private const array LONGER_STATE_TTL = [PictureSources::DRIVE_PURPOSE => 1200];
+
     /** How long the way back from the callback to the host the flow began on may take, in seconds. */
     public const int RETURN_TTL = 120;
 
@@ -32,9 +36,10 @@ final readonly class OAuthRoundTrip
      * The flow is bound to the browser that begins it: a random nonce goes into an HttpOnly cookie on this
      * host (OAuthNonces) and only its hash is kept on the server, so a token completes only in the browser
      * that holds its nonce. $account is how the account signs in now (User::signInFingerprint()), for a flow
-     * that may end only while that has not changed.
+     * that may end only while that has not changed. $ticket names what the flow left on the server for its
+     * end (PickTickets::keyOf()), for a flow that has such a thing.
      */
-    public function begin(Request $request, string $origin, string $provider, string $purpose, string $clientId, int|string|null $userId, ?string $account = null): RedirectResponse
+    public function begin(Request $request, string $origin, string $provider, string $purpose, string $clientId, int|string|null $userId, ?string $account = null, ?string $ticket = null): RedirectResponse
     {
         $state = OAuthState::mint($origin);
         $verifier = Str::random(64);
@@ -48,7 +53,8 @@ final readonly class OAuthRoundTrip
             'user_id' => $userId,
             'account' => $account,
             'nonce' => hash('sha256', $nonce),
-        ], self::STATE_TTL);
+            'ticket' => $ticket,
+        ], self::LONGER_STATE_TTL[$purpose] ?? self::STATE_TTL);
 
         $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
 
@@ -60,11 +66,12 @@ final readonly class OAuthRoundTrip
     /**
      * The nonce cookie must outlive a token minted at the very end of the state's life and living
      * RETURN_TTL beyond it, or a slow consent screen leaves a valid token with no cookie to match.
-     * One minute of headroom.
+     * One minute of headroom. Every flow of a browser shares the one cookie and each writes it whole, so
+     * its life is that of the slowest purpose: a sign-in in another tab must not shorten a longer flow's.
      */
     public static function nonceMinutes(): int
     {
-        return intdiv(self::STATE_TTL + self::RETURN_TTL, 60) + 1;
+        return intdiv(max(self::STATE_TTL, ...array_values(self::LONGER_STATE_TTL)) + self::RETURN_TTL, 60) + 1;
     }
 
     /**

@@ -141,7 +141,7 @@ Bố cục 2 cột:
 ## Files
 - `MediaPicker.dc.html` — thiết kế chính (markup + hành vi mô phỏng).
 - `Image Picker.dc.html` — trang trình bày canvas.
-- `OAUTH-SETUP.md` — cấu hình Uppy Companion + OAuth từng nguồn cloud (Docker service, env, redirect URI, scope).
+- `OAUTH-SETUP.md` — cấu hình khoá Google cho nguồn Google Drive (không dùng Companion); các nguồn cloud khác để sau.
 
 ## Gợi ý thứ tự triển khai
 1. Migration `media_folders` + `media.folder_id` + `media.position`.

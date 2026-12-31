@@ -6,6 +6,7 @@ use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
+use App\Modules\Admin\Http\Controllers\GoogleDrivePickController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
 use App\Modules\Admin\Http\Controllers\LeadExportController;
 use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
@@ -472,6 +473,13 @@ Route::prefix(config('admin.prefix', 'admin'))
             ->middleware(['auth.session', TrackSignedInDevice::class, RequireUnlockedScreen::class, 'throttle:30,1,oauth-return'])
             ->name('admin.oauth.return');
 
+        // A pick of pictures in Google Drive ends here, on the website's own host, after the same checks of the
+        // signed-in session: the controller exchanges Google's code only for the member, the browser and the
+        // session that began it (admin.media.sources.drive, below).
+        Route::get('/media/sources/return', [GoogleDrivePickController::class, 'finish'])
+            ->middleware(['auth.session', TrackSignedInDevice::class, RequireUnlockedScreen::class, 'can:media.upload', 'throttle:30,1,media-pick-return'])
+            ->name('admin.media.sources.return');
+
         // Support sign-in: the console's single-use link lands here (a GET — CSP form-action 'self'
         // forbids a cross-host form post) and signs the staff member in as the chosen member.
         // Not behind the address limit: the link is single-use, bound to this website and to the
@@ -713,6 +721,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/media/presign', [MediaUploadController::class, 'presign'])->middleware(['can:media.upload', 'throttle:300,1'])->name('admin.media.presign');
         Route::post('/media/register', [MediaUploadController::class, 'register'])->middleware('can:media.upload')->name('admin.media.register');
         Route::post('/media/upload', [MediaUploadController::class, 'upload'])->middleware('can:media.upload')->name('admin.media.upload');
+        // Google Drive as a picture source: a form post that leads to Google (404 while the platform has no
+        // app ready for it). Counted per member, apart from their uploads.
+        Route::post('/media/sources/drive', [GoogleDrivePickController::class, 'start'])->middleware(['can:media.upload', 'throttle:10,1,media-pick'])->name('admin.media.sources.drive');
 
         Route::post('/support/leave', [SupportSignInController::class, 'leave'])->name('admin.support.leave');
     });
@@ -741,7 +752,8 @@ Route::prefix(config('admin.prefix', 'admin'))
 // Centralized OAuth2 callback — the ONE canonical redirect URI (project main domain) shared
 // by all tenants + the platform. No tenant context: the controller resolves the origin from
 // single-use state, enters that tenant, exchanges the code and bounces back to the website, which
-// finishes there (a console link is finished here: the console is this host).
+// finishes there (a console link is finished here: the console is this host; the code of a pick of
+// pictures is handed to the website unexchanged).
 Route::get('/oauth/callback', [OAuthController::class, 'callback'])
     ->middleware('web')
     ->name('oauth.callback');
