@@ -49,7 +49,7 @@
                         </button>
                     </div>
                 </div>
-                <p class="rp-hint" id="password-hint">{{ __('auth.reset_password_hint', ['min' => $minLength]) }}</p>
+                <p class="rp-hint" id="password-hint">{{ __($minLength > 20 ? 'signup.page.field.password_hint' : 'auth.reset_password_hint', ['min' => $minLength]) }}</p>
                 @error('password')
                     <p style="margin-top:6px;color:#ef4444;font-size:12px">{{ $message }}</p>
                 @enderror

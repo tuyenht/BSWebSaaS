@@ -7,12 +7,15 @@ use App\Modules\Admin\Support\SignInCeilings;
 use App\Modules\Identity\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 /*
@@ -29,6 +32,9 @@ beforeEach(function (): void {
     // a customer's own domain gets no widget at all (LoginBotCheckByHostTest).
     URL::forceRootUrl('https://admin.platform.test');
 });
+
+// later files of the lane must not find the platform's settings changed
+afterEach(fn () => DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade'));
 
 it('blocks a valid credential when the Turnstile challenge fails (captcha gates before auth)', function (): void {
     // BOTH keys set turns the challenge ON (isConfigured); an empty token then fails with no network
@@ -388,4 +394,121 @@ it('leaves the address count as it was when the network ceiling refuses a try', 
     expect($seen)->toBe([])
         ->and(RateLimiter::attempts($key))->toBe(0)
         ->and(throttledLogins($user->email))->toBe(1);
+});
+
+// ── the platform sets how many wrong tries come before the wait ──────────────────────
+
+/** Tries $email with $password on the sign-in page. */
+function lgtTry(string $email, string $password): Testable
+{
+    return Livewire::test(Login::class)->set('email', $email)->set('password', $password)->call('login');
+}
+
+/** @return list<string> the reads of the stored sign-in numbers while $run ran */
+function lgtRuleReads(Closure $run): array
+{
+    $reads = [];
+    $on = true;
+    DB::listen(function (QueryExecuted $query) use (&$reads, &$on): void {
+        if ($on && in_array('sign_in_rules', $query->bindings, true)) {
+            $reads[] = $query->sql;
+        }
+    });
+    $run();
+    $on = false;
+
+    return $reads;
+}
+
+it('checks as many passwords as the platform allows and refuses the next one unchecked, saying how long to wait', function (int $tries): void {
+    app(PlatformSettings::class)->put('security', 'sign_in_rules', ['tries' => $tries]);
+    $this->freezeSecond();
+    $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
+    $seen = [];
+    $armed = false;
+    [$key, $ipKey] = countWhenPasswordIsChecked($user->email, $seen, $armed);
+
+    foreach (range(1, $tries) as $ignored) {
+        $armed = true;
+        lgtTry($user->email, 'wrong-horse')->assertHasErrors('email')->assertSee(__('auth.invalid_credentials'));
+    }
+    $armed = true;
+    $page = lgtTry($user->email, 'correct-horse')->assertNoRedirect();
+
+    expect($seen)->toHaveCount($tries)
+        ->and($page->errors()->get('email'))->toBe([__('auth.too_many_attempts', ['seconds' => 60])])
+        ->and(throttledLogins($user->email))->toBe(1)
+        ->and(RateLimiter::attempts($ipKey))->toBe($tries);
+
+    // the account is not locked: a minute later the right password gets in
+    Notification::fake();
+    $this->travel(61)->seconds();
+    lgtTry($user->email, 'correct-horse')->assertHasNoErrors()->assertRedirect(route('admin.otp.challenge'));
+})->with([3, 5, 10]);
+
+it('keeps thirty wrong tries per address network whatever the platform sets per account', function (): void {
+    app(PlatformSettings::class)->put('security', 'sign_in_rules', ['tries' => 3]);
+    $ipKey = 'admin-login-ip:'.sha1('127.0.0.1');
+    foreach (range(1, 29) as $ignored) {
+        RateLimiter::hit($ipKey, 60);
+    }
+
+    expect((new SignInCeilings('mot@example.test'))->take())->toBeNull()
+        ->and((new SignInCeilings('hai@example.test'))->take())->toBeGreaterThan(0)
+        // refused by the network, so it does not count on the account
+        ->and((new SignInCeilings('hai@example.test'))->usedUp())->toBeGreaterThan(0)
+        ->and(RateLimiter::attempts('admin-login:'.sha1('hai@example.test|127.0.0.1')))->toBe(0);
+});
+
+it('holds one try to one ceiling, though the platform changes it between the look and the count', function (): void {
+    app(PlatformSettings::class)->put('security', 'sign_in_rules', ['tries' => 5]);
+    foreach (range(1, 3) as $ignored) {
+        (new SignInCeilings('mot@example.test'))->take();
+    }
+
+    $try = new SignInCeilings('mot@example.test');
+    expect($try->usedUp())->toBeNull();
+    app(PlatformSettings::class)->put('security', 'sign_in_rules', ['tries' => 3]);
+
+    expect($try->take())->toBeNull()
+        // the next try is held to the new number
+        ->and((new SignInCeilings('mot@example.test'))->usedUp())->toBeGreaterThan(0);
+});
+
+it('reads the number once for a sign-in try, and never to draw the page or for a try that names no email', function (): void {
+    $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
+    $page = null;
+
+    expect(lgtRuleReads(function () use (&$page, $user): void {
+        $page = Livewire::test(Login::class)->set('email', $user->email)->set('password', 'wrong-horse');
+    }))->toBe([])
+        ->and(lgtRuleReads(fn () => $page->call('login')->assertHasErrors('email')))->toHaveCount(1)
+        ->and(lgtRuleReads(function (): void {
+            $try = new SignInCeilings(null);
+            $try->usedUp();
+            $try->take();
+        }))->toBe([]);
+});
+
+it('signs in under five tries when the stored number cannot be read, and reports it', function (): void {
+    Notification::fake();
+    Exceptions::fake();
+    app(PlatformSettings::class)->put('security', 'sign_in_rules', ['tries' => 3]);
+    $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
+    $on = true;
+    // PostgreSQL itself raises it, so the transaction it runs in is aborted for real
+    DB::beforeExecuting(function (string $query, array $bindings) use (&$on): void {
+        if ($on && str_starts_with($query, 'select') && in_array('sign_in_rules', $bindings, true)) {
+            DB::unprepared("do \$\$ begin raise exception 'staged' using errcode = '57014'; end \$\$");
+        }
+    });
+
+    foreach (range(1, 4) as $ignored) {
+        lgtTry($user->email, 'wrong-horse')->assertSee(__('auth.invalid_credentials'));
+    }
+    lgtTry($user->email, 'correct-horse')->assertHasNoErrors()->assertRedirect(route('admin.otp.challenge'));
+    $on = false;
+
+    Exceptions::assertReportedCount(5);
+    Exceptions::assertReported(fn (QueryException $e): bool => str_contains($e->getMessage(), 'staged'));
 });

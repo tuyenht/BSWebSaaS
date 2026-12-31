@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Http\Controllers;
 
+use App\Modules\Admin\Support\SignInRules;
 use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Admin\Support\SocialSignup;
 use App\Modules\Admin\Theme\AdminBrandColor;
@@ -124,8 +125,6 @@ final readonly class SignupController
 
     public const int MAX_NAME = 100;
 
-    private const int MIN_PASSWORD = 10;
-
     private const int MAX_PASSWORD = 200;
 
     public function __construct(
@@ -137,6 +136,7 @@ final readonly class SignupController
         private GoogleCards $cards,
         private SocialSignup $google,
         private ReopenSignup $reopen,
+        private SignInRules $signIn,
     ) {}
 
     public function show(Request $request): Response|RedirectResponse
@@ -213,6 +213,7 @@ final readonly class SignupController
         return $this->page('account', [
             'gone' => $gone,
             'emailTaken' => $session->get(self::EMAIL_TAKEN) === true,
+            'passwordMin' => $this->signIn->sharedPasswordMin(),
         ] + $this->googleButton($request));
     }
 
@@ -277,14 +278,15 @@ final readonly class SignupController
         // the form of step 1 was chosen over a card left open in another tab
         $this->cards->drop($request->session());
 
+        $min = $this->signIn->sharedPasswordMin();
         $validator = Validator::make($request->all(), self::personRules() + [
             'email' => ['bail', 'required', 'string', 'max:254', $this->email()],
-            'password' => ['bail', 'required', 'string', 'min:'.self::MIN_PASSWORD, 'max:'.self::MAX_PASSWORD],
+            'password' => ['bail', 'required', 'string', 'min:'.$min, 'max:'.self::MAX_PASSWORD],
         ], self::personMessages() + [
             'email.required' => __('signup.page.error.email'),
             'email.max' => __('signup.page.error.email'),
-            'password.required' => __('signup.page.error.password', ['min' => self::MIN_PASSWORD]),
-            'password.min' => __('signup.page.error.password', ['min' => self::MIN_PASSWORD]),
+            'password.required' => __('signup.page.error.password', ['min' => $min]),
+            'password.min' => __('signup.page.error.password', ['min' => $min]),
             'password.max' => __('signup.page.error.password_long', ['max' => self::MAX_PASSWORD]),
         ]);
         if ($validator->fails()) {
