@@ -107,10 +107,13 @@ final class SiteExportFile
             }
             $this->names[] = $name;
             $this->tables[$name] = $out;
-            fwrite($out, SpreadsheetText::BOM);
+            $opened = @fwrite($out, SpreadsheetText::BOM) === strlen(SpreadsheetText::BOM);
         }
         $before = (int) ftell($this->tables[$name]);
-        SpreadsheetText::put($this->tables[$name], $cells);
+        // a table that breaks off would leave out content without a word
+        if (! ($opened ?? true) || ! @SpreadsheetText::put($this->tables[$name], $cells)) {
+            throw new SiteExportStopped(SiteExportStopped::STORAGE, 'A line of a table cannot be written.');
+        }
         $this->bytes += (int) ftell($this->tables[$name]) - $before;
     }
 

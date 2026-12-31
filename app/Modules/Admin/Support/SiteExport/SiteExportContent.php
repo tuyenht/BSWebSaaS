@@ -180,9 +180,9 @@ final class SiteExportContent
 
         $versions = self::byId($product
             ? ProductTranslation::query()->where('site_id', $siteId)->whereIn('product_id', $ids)->orderBy('product_id')->orderBy('locale')
-                ->selectRaw('id, product_id as item_id, locale, name as title, slug, summary as excerpt, seo_title, seo_description, null as author_name, coalesce(octet_length(description), 0) as size')
+                ->selectRaw('id, product_id as item_id, locale, name as title, slug, summary as excerpt, seo_title, seo_description, null as author_name, null as status, coalesce(octet_length(description), 0) as size')
             : EntryTranslation::query()->where('site_id', $siteId)->whereIn('entry_id', $ids)->orderBy('entry_id')->orderBy('locale')
-                ->selectRaw('id, entry_id as item_id, locale, title, slug, excerpt, seo_title, seo_description, author_name, octet_length(body::text) as size'));
+                ->selectRaw('id, entry_id as item_id, locale, title, slug, excerpt, seo_title, seo_description, author_name, status, octet_length(body::text) as size'));
         $slugs = [];
         foreach ($versions as $version) {
             $slugs[Cast::int($version->item_id)] ??= Cast::string($version->slug);
@@ -419,8 +419,11 @@ final class SiteExportContent
     {
         $id = Cast::int($item->id);
         $terms = $batch['terms'][$id][Cast::string($version->locale)] ?? [];
-        $published = Cast::stringOrNull($item->published_at);
-        $first = [$version->title, $version->slug, $version->locale, self::word('state_'.Cast::string($item->status), $locale)];
+        // a published page or post shows the languages published themselves; a product's have no state of their own
+        $own = Cast::string($version->status, 'published');
+        $waits = $item->status === 'published' && $own !== 'published';
+        $published = $waits ? null : Cast::stringOrNull($item->published_at);
+        $first = [$version->title, $version->slug, $version->locale, self::word('state_'.($waits ? $own : Cast::string($item->status)), $locale)];
         $last = [
             $published === null ? '' : CarbonImmutable::parse($published)->setTimezone($batch['zone'])->format('Y-m-d H:i'),
             $version->excerpt, $version->seo_title, $version->seo_description, $batch['covers'][$id] ?? '', $name,

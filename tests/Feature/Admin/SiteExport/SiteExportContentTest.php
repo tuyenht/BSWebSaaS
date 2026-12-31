@@ -335,6 +335,27 @@ it('holds every language of an item, and two texts whose names clash', function 
         ->and($files['noi-dung/khoi-dung-chung/vi/chan-trang-2.html'])->toContain('khối hai');
 });
 
+it('marks a language not published yet as such under a published item, without a date', function (string $type, string $table): void {
+    $entry = secEntry(1, ['title' => 'Xin chào', 'slug' => 'chao'], $type);
+    $draft = secEntry(1, ['title' => 'Còn viết', 'slug' => 'con-viet', 'status' => 'published'], $type, ['status' => 'draft', 'published_at' => null]);
+    app(Tenancy::class)->enter(1, function () use ($entry): void {
+        $entry->translations()->create(['locale' => 'en', 'title' => 'Hello', 'slug' => 'hello', 'status' => 'draft', 'body' => secBody('<p>English</p>')]);
+        $entry->translations()->create(['locale' => 'ja', 'title' => 'Konnichiwa', 'slug' => 'konnichiwa', 'status' => 'pending', 'body' => secBody('<p>Nihongo</p>')]);
+    });
+
+    $rows = [];
+    foreach (explode("\r\n", trim(secExport(1, secLimits($this->folder), 'csv')[$table])) as $line) {
+        $cells = str_getcsv($line, "\t", '"', '');
+        $rows[$cells[1]] = [$cells[2], $cells[3], str_contains($line, '2027-01-01 01:30')];
+    }
+    expect($rows)->toMatchArray([
+        'chao' => ['vi', 'Đã đăng', true],
+        'hello' => ['en', 'Bản nháp', false],
+        'konnichiwa' => ['ja', 'Chờ duyệt', false],
+        'con-viet' => ['vi', 'Bản nháp', false],
+    ])->and($draft->status)->toBe('draft');
+})->with([['post', 'bai-viet.csv'], ['page', 'trang.csv']]);
+
 it('asks once more for each further two megabytes of text, however many posts share them', function (): void {
     secExport(1, secLimits($this->folder));   // warm
     foreach (range(1, 2) as $n) {
@@ -386,6 +407,20 @@ it('stops when time, size or disk runs out, and leaves nothing on the disk', fun
     'size' => [SiteExportStopped::SIZE, ['maxBytes' => 10]],
     'disk' => [SiteExportStopped::DISK, ['free' => PHP_INT_MAX]],
 ]);
+
+it('stops when a line of a table cannot be written, instead of leaving content out', function (): void {
+    $file = new SiteExportFile('FULL', secLimits($this->folder));
+    symlink('/dev/full', $this->folder.'/site-exports/FULL/0');   // a disk without room: it opens, and takes nothing
+    $reason = null;
+    try {
+        $file->row('bai-viet.csv', ['Tiêu đề', 'Nội dung']);
+    } catch (SiteExportStopped $e) {
+        $reason = $e->reason;
+    }
+    $file->remove();
+
+    expect($reason)->toBe(SiteExportStopped::STORAGE)->and(File::allFiles($this->folder))->toBe([]);
+});
 
 it('takes no more memory for a big website than for a small one', function (): void {
     $posts = 1500;
