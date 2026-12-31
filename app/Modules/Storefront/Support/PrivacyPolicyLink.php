@@ -25,9 +25,9 @@ use Illuminate\Database\Eloquent\Builder;
  * trash, a post or another website's (RLS and the site scope never return one) is passed over, never
  * an error. Nothing found → null, and the sentence shows no link.
  *
- * The choice rides the storefront's one settings read (StorefrontSettings); the page is one query
- * (the choice and the slug page together, the choice first) plus its translations and their routes,
- * the two loaded only when a page is found. Registered scoped: each language is looked up once per
+ * The choice rides the storefront's one settings read (StorefrontSettings); the page is one query plus
+ * its translations and their routes, the two loaded only when a page is found; the slug page is looked
+ * for only when no chosen page can be shown. Registered scoped: each language is looked up once per
  * request, for the website and the choice it was looked up with.
  */
 final class PrivacyPolicyLink
@@ -38,6 +38,9 @@ final class PrivacyPolicyLink
 
     /** @var array<string, string|null> site id, choice and language → the link */
     private array $memo = [];
+
+    /** @var array<string, string|null> the same key → the chosen page's own link, null when visitors cannot open it */
+    private array $chosenMemo = [];
 
     public function __construct(
         private readonly CurrentSite $current,
@@ -83,11 +86,19 @@ final class PrivacyPolicyLink
         if ($chosen === null || ! $this->current->hasId()) {
             return null;
         }
-        $locales = array_values(array_unique([$locale, $this->locales->default()]));
+        $memoKey = $this->current->id().'|'.$chosen.'|'.$locale;
+        if (! array_key_exists($memoKey, $this->chosenMemo)) {
+            $locales = array_values(array_unique([$locale, $this->locales->default()]));
+            $this->chosenMemo[$memoKey] = app(PublishedPageUrl::class)->first(self::showable(Entry::query()->where('ulid', $chosen), $locales), $locales);
+        }
 
-        return app(PublishedPageUrl::class)->first(self::showable(Entry::query()->where('ulid', $chosen), $locales), $locales);
+        return $this->chosenMemo[$memoKey];
     }
 
+    /**
+     * The page the website chose, else the one found by its slug. The choice is read through
+     * chosenUrl(), so a consent sentence in the page and the footer below it share one lookup.
+     */
     public function url(string $locale): ?string
     {
         if (! $this->current->hasId()) {
@@ -99,7 +110,7 @@ final class PrivacyPolicyLink
             return $this->memo[$memoKey];
         }
 
-        return $this->memo[$memoKey] = $this->find($locale, $chosen);
+        return $this->memo[$memoKey] = $this->chosenUrl($locale) ?? $this->bySlug($locale);
     }
 
     /**
@@ -153,12 +164,12 @@ final class PrivacyPolicyLink
         return $query;
     }
 
-    private function find(string $locale, ?string $chosen): ?string
+    private function bySlug(string $locale): ?string
     {
         $default = $this->locales->default();
         $locales = array_values(array_unique([$locale, $default]));
 
-        $pages = $this->candidates($locales, $default, $chosen);
+        $pages = $this->candidates($locales, $default, null);
 
         return $pages === null ? null : app(PublishedPageUrl::class)->first($pages, $locales);
     }

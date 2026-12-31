@@ -1001,7 +1001,7 @@ it('offers old legal pages on a website with more pages than the list holds, and
     advPage('Trang cũ nhất');
     advPage('Sofa lưng cao');
     advPage('Goriyo kiyaku');
-    advPage('Honsha no puraibashi');
+    advPage('ABCプライバシーポリシー');
     foreach (range(1, ChoosablePages::LIMIT) as $n) {
         advPage('Trang số '.$n);
     }
@@ -1010,7 +1010,7 @@ it('offers old legal pages on a website with more pages than the list holds, and
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertSeeHtml('data-adv-lg-many')
             ->assertSee('Điều khoản sử dụng · /dieu-khoan-su-dung')->assertSee('隐私政策 · /yin-si-zheng-ce')
-            ->assertSee('/goriyo-kiyaku')->assertSee('/honsha-no-puraibashi')->assertDontSee('Trang cũ nhất')->assertDontSee('Sofa lưng cao');
+            ->assertSee('/goriyo-kiyaku')->assertSee('/abcpuraibashiporishi')->assertDontSee('Trang cũ nhất')->assertDontSee('Sofa lưng cao');
         Livewire::actingAs($owner)->test(ConsentNoticeSettings::class)->assertSeeHtml('data-cn-policy-many')->assertDontSee('Trang cũ nhất');
         expect(app(ChoosablePages::class)->all('vi', []))->toHaveCount(ChoosablePages::LIMIT);
     });
