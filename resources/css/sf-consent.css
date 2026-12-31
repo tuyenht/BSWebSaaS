@@ -1,7 +1,7 @@
 /*
  * sf-consent.css — the consent banner (theme::partials.consent, board c-dong-y-cookie): the bar at the
- * bottom of the page (a sheet on a phone), the «Cài đặt cookie» dialog, the line that says what was
- * saved and the footer's consent links. Linked only by a page that prints them (BlockStyles roots: sf-cookie,
+ * bottom of the page (a sheet on a phone), the «Cài đặt cookie» dialog, and the line that says what
+ * was saved (the footer's links: sf-footer-links.css). Linked only by a page that prints them (BlockStyles roots: sf-cookie,
  * sf-cookie-room, sf-cookie-dlg, sf-cookie-sw, sf-cookie-toast).
  *
  * Colours are the website's roles, so the buttons take its brand: a filled button is the brand fill

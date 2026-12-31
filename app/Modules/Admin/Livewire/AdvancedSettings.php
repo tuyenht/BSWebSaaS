@@ -314,6 +314,16 @@ final class AdvancedSettings extends Component
         $this->mayChoosePage($value);
     }
 
+    public function updatedPolicyPage(): void
+    {
+        $this->resetErrorBag('policyPage');
+    }
+
+    public function updatedTermsPage(): void
+    {
+        $this->resetErrorBag('termsPage');
+    }
+
     private function mayChoosePage(mixed $value): void
     {
         abort_unless(self::mayChange(), 403);
@@ -688,7 +698,12 @@ final class AdvancedSettings extends Component
                     }
                 }
 
-                // each reads its row under the lock, takes only a page every visitor can open, and records a change
+                // the owner only, never inside a support session; each reads its row under the lock, takes
+                // only a page every visitor can open, and records a change
+                if ($policyPart || $termsPart) {
+                    abort_unless(self::mayChange(), 403);
+                    app(SupportSession::class)->forbid();
+                }
                 if ($policyPart) {
                     app(SetConsentPolicyPage::class)->handle($this->policyPage === '' ? null : $this->policyPage);
                 }

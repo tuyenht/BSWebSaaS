@@ -73,12 +73,19 @@ final class PrivacyPolicyLink
     }
 
     /**
-     * The link of the footer's copyright line on a page without the consent bar: only the page the
-     * website chose brings one, so a website that chose none keeps its footer and reads nothing for it.
+     * The link of the footer's copyright line on a page without the consent bar: the page the website
+     * chose, and no other, so a website that chose none keeps its footer and reads nothing for it, and
+     * a chosen page visitors can no longer open takes its link away (no page is found by its slug here).
      */
     public function chosenUrl(string $locale): ?string
     {
-        return $this->chosen() === null ? null : $this->url($locale);
+        $chosen = $this->chosen();
+        if ($chosen === null || ! $this->current->hasId()) {
+            return null;
+        }
+        $locales = array_values(array_unique([$locale, $this->locales->default()]));
+
+        return app(PublishedPageUrl::class)->first(self::showable(Entry::query()->where('ulid', $chosen), $locales), $locales);
     }
 
     public function url(string $locale): ?string

@@ -193,6 +193,8 @@
             @endforeach
             @if ($pages === [])
                 <p id="adv-lg-none" class="m-0 max-w-[46rem] text-text [text-wrap:pretty]" data-adv-lg-none>{{ __('admin.adv.lg.no_pages') }}</p>
+            @elseif (count($pages) >= \App\Modules\Admin\Support\Settings\ChoosablePages::LIMIT)
+                <p class="m-0 max-w-[46rem] text-caption leading-relaxed text-text-muted" data-adv-lg-many>{{ __('admin.adv.lg.many', ['max' => \App\Modules\Admin\Support\Settings\ChoosablePages::LIMIT]) }}</p>
             @endif
             @if ($inSupport)
                 <p class="m-0 flex max-w-[46rem] items-start gap-1.5 font-medium text-warning-text [text-wrap:pretty]" data-adv-lg-locked>

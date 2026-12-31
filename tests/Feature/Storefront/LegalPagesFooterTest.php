@@ -11,6 +11,8 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\TermsPageLink;
+use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -138,6 +140,37 @@ it('takes the link away once visitors can no longer open the page', function (st
     });
     expect(lpfTerms('vi'))->toBeNull();
 })->with(['unpublished', 'past its end time', 'in the trash']);
+
+it('links no other privacy page in place of a chosen one visitors can no longer open', function (): void {
+    lpfPage(['vi' => 'chinh-sach-bao-mat']);
+    $chosen = lpfPage(['vi' => 'quy-dinh-du-lieu']);
+    lpfChoose(SetConsentPolicyPage::class, $chosen->ulid);
+    expect(lpfFooter($this))->toContain('href="/quy-dinh-du-lieu"');
+
+    app(Tenancy::class)->enter(1, fn () => $chosen->update(['status' => 'draft']));
+    expect(lpfFooter($this))->not->toContain('sf-cookie-links')->not->toContain('chinh-sach-bao-mat');
+});
+
+it('puts the terms between the privacy page and the cookie button where the website has the cookie notice', function (): void {
+    enableTrackingIntegrations(1);
+    lpfPage(['vi' => 'chinh-sach-bao-mat']);
+    lpfChoose(SetTermsPage::class, lpfPage(['vi' => 'dieu-khoan'])->ulid);
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteIntegration::query()->create(['provider' => 'ga4', 'enabled' => true, 'public_id' => 'G-ABCDE12345', 'load_strategy' => TrackingProviders::recommendedStrategy('ga4')]);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
+    });
+
+    $footer = lpfFooter($this);
+    expect(preg_match_all('~sf-cookie-links__item"[^>]*?(?:href="([^"]*)"|data-sf-consent-open)~', $footer, $m))->toBe(3)
+        ->and($m[1])->toBe(['/chinh-sach-bao-mat', '/dieu-khoan', '']);
+});
+
+it('links them in the footer with branches as well', function (): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => ['about' => 'Giới thiệu.']]));
+    lpfChoose(SetTermsPage::class, lpfPage(['vi' => 'dieu-khoan'])->ulid);
+
+    expect(lpfFooter($this))->toContain('sf-footer__bottom')->toContain('href="/dieu-khoan">Điều khoản sử dụng</a>');
+});
 
 it('takes only a published page of the same website', function (): void {
     $kept = lpfPage(['vi' => 'dieu-khoan']);
