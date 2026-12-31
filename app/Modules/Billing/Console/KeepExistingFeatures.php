@@ -64,7 +64,13 @@ final class KeepExistingFeatures extends Command
 {
     private const int BATCH = 1000;
 
-    /** Each key and what a customer from before it had: no limit on it. */
+    /**
+     * Each key and what a customer from before it had: no limit on it.
+     *
+     * A `sections.*` key turned on may do more than let posts be written: a section Cms opens by itself with its
+     * feature (FeatureRegistry says which way) is then created where a website has none, an entry in the admin
+     * menu and a public category. `sections.legal_documents` is such a key and is not kept here: nobody had it.
+     */
     public const array KEPT = [
         'contact.floating' => true,
         'forms.attachments' => true,

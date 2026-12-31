@@ -13,6 +13,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\PermalinkConfig;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
@@ -47,9 +48,9 @@ use Illuminate\Support\Facades\DB;
  *
  * The section of a post must stay what the rule read until the write is done: a category that comes into a section
  * meanwhile would bring the post along unasked. So the rule is asked under a lock of the website's sections shared
- * by all who ask it (holdSections()), and a change that brings categories into one takes the same lock alone
- * (changeSections()): it waits for the writes under way and then counts what they left, and a write that comes
- * later waits for the change. The order of the locks: the posts, their files, this lock, the files again (those of
+ * by all who ask it (holdSections()), and a change that brings categories into one, takes them out or gives their
+ * posts other addresses takes the same lock alone (changeSections()): it waits for the writes under way and then
+ * reads what they left, and a write that comes later waits for the change. The order of the locks: the posts, their files, this lock, the files again (those of
  * a post that went live while the change waited), the rows of the categories. A load of a content pack then still
  * locks the posts it writes itself: someone publishing one of those at that very moment may meet it, and one of
  * the two is taken back whole and tried again.
@@ -58,7 +59,8 @@ use Illuminate\Support\Facades\DB;
  * The section is read once the lock is held, from the database: what the request remembers may be older. When it
  * is, the request forgets it, and a post about to go live, to get a time to go live or to be re-filed while live is
  * refused (SectionChangedMeanwhileException): its address and its approval flow were taken from the section it is
- * no longer in. The next try judges the new one.
+ * no longer in. The next try judges the new one. So is a post about to go live whose category has another category
+ * above it than the one the request read, where the address holds them all (guardPlace()).
  *
  * A post belongs to the section through its main category (SectionResolver). One with no main category
  * is a document when it carries a document's facts: its type is what is missing. So a document re-filed
@@ -79,10 +81,10 @@ final readonly class LegalDocumentPublication
     /** What a post of the document library must have. */
     public const string FILE = 'file';
 
-    public function __construct(private SectionResolver $sections, private ContentSections $own, private CurrentSite $site) {}
+    public function __construct(private SectionResolver $sections, private ContentSections $own, private CurrentSite $site, private PermalinkConfig $permalinks) {}
 
     /**
-     * Until the transaction ends, no category comes into a section by a change that takes changeSections(). Taken
+     * Until the transaction ends, no category changes section by a change that takes changeSections(). Taken
      * after the post's row, and before the first write to a category: a change holds the lock while it waits for
      * those. Many hold it together, so posts never wait for each other here.
      */
@@ -92,11 +94,11 @@ final readonly class LegalDocumentPublication
     }
 
     /**
-     * For a change that brings categories into one of the two sections: wait for every write that holds
-     * holdSections(), and keep the next ones waiting until the transaction ends. Taken after the posts and files
+     * For a change that gives categories another section, or their posts other addresses: wait for every write that
+     * holds holdSections(), and keep the next ones waiting until the transaction ends. Taken after the posts and files
      * the change locks, and before it writes a category. From then on it locks no post of its own accord: a post's
-     * write holds its row while it waits here. The files of the posts are held once more
-     * (LegalDocumentFiles::holdPublishedFiles()).
+     * write holds its row while it waits here. A change into the document library holds the files of the posts once
+     * more (LegalDocumentFiles::holdPublishedFiles()).
      */
     public static function changeSections(): void
     {
@@ -114,11 +116,32 @@ final readonly class LegalDocumentPublication
      * the post.
      *
      * @throws IncompleteLegalDocumentException
-     * @throws SectionChangedMeanwhileException its category came into another section while this waited: nothing is missing, try again
+     * @throws SectionChangedMeanwhileException its category went to another section, or its address changed with it, while this waited: nothing is missing, try again
      */
     public function guard(Entry $entry, ?string $locale = null): void
     {
         $this->accept($this->judge($entry, $locale));
+        $this->guardPlace($entry);
+    }
+
+    /**
+     * After judge(), under its lock: refuse a post whose main category was read before the wait and stands under
+     * another one now, where the address holds every category above the post. One more read there, none elsewhere; a
+     * category not loaded yet is read when the address is written, and those above it always are.
+     *
+     * @throws SectionChangedMeanwhileException
+     */
+    private function guardPlace(Entry $entry): void
+    {
+        $type = $entry->type === 'post' && $entry->relationLoaded('taxonomies') ? $entry->primaryCategory() : null;
+        $section = $type === null ? null : $this->sections->forCategory($type);
+        if ($type === null || $section === null || $this->permalinks->pattern($section['key'], $section['type']) !== 'category_path') {
+            return;
+        }
+        $parent = DB::table('taxonomies')->where('site_id', $this->site->id())->where('id', $type->id)->value('parent_id');
+        if (($parent === null ? null : Cast::int($parent)) !== $type->parent_id) {
+            throw new SectionChangedMeanwhileException;
+        }
     }
 
     /**

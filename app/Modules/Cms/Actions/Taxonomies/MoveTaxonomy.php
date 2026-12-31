@@ -14,6 +14,7 @@ use App\Modules\Cms\Routing\CategoryChange;
 use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryPublicCounts;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentFiles;
@@ -42,11 +43,22 @@ use Illuminate\Support\Facades\DB;
  * (workflow_governed): the editor refuses the same re-filing post by post, and a category move must
  * not be the way around it. A move that would leave published posts (in the Trash too) as official
  * documents without what one must have is refused as well, confirmed or not (documents_incomplete,
- * LegalDocumentPublication). A move into the document library waits for a file of these posts on its way to the
- * Trash (LegalDocumentFiles::holdPublished), and for the posts being published or re-filed at that moment, which
- * it then counts (LegalDocumentPublication::changeSections); a post known to have no file before that is told at once. A
+ * LegalDocumentPublication); a post known to have no file before the move waits for anything is told at once. A
  * document type never leaves its section and no other category comes in, with posts or without
  * (section_locked, LegalDocumentKinds).
+ *
+ * A post being published or re-filed at that moment is in no list the move could read, and it has taken its rules and
+ * its address from where the category stands now. So a move of a post category that gives it another section, or after
+ * which addresses are written again (what relink() is asked), waits for these posts and keeps the next ones waiting
+ * until its transaction ends (LegalDocumentPublication::changeSections). Whether the category has posts is not asked
+ * first: one being filed there cannot be seen yet. Another place in the list, or in a section whose addresses hold no
+ * category, changes nothing for a post and waits for none; nor does a product category, which holds no post. The locks,
+ * in order: the tree; the live posts of the branch, then their document files (LegalDocumentFiles::holdPublished):
+ * every post where addresses are written again, as its redirect needs the post's row, and those with a document on
+ * the way into the document library, so a file on its way to the Trash is waited for; the sections; the category
+ * rows. What the wait may have changed is read after it: the posts filed here, the posts that lack something, the
+ * live posts to re-address.
+ *
  * Reordering under the current parent skips those checks, so a tree that predates the rules can
  * still be sorted. On a new parent the branch's structural paths are
  * rewritten and — where the permalink presets carry the category chain — the posts and products
@@ -109,31 +121,35 @@ final readonly class MoveTaxonomy
             if ($reparented && $parentLevel + TaxonomyTree::heightOf($branch) > TaxonomyRules::MAX_DEPTH) {
                 throw new TaxonomyChangeRejectedException('depth_exceeded');
             }
-            $leaving = $reparented ? $this->postsLeavingSection($taxonomy, $parent, array_keys($branch)) : false;
-            if ($leaving && $this->workflows->forCategory($taxonomy) !== null) {
-                throw new TaxonomyChangeRejectedException('workflow_governed');
-            }
-            if ($leaving && ! $evenIfSectionChanges) {
-                throw new TaxonomyChangeRejectedException('section_changed');
-            }
+            $leaving = $reparented ? $this->leavingSection($taxonomy, $parent, array_keys($branch)) : [];
+            $takesPosts = $this->takesPostsAlong($taxonomy, $leaving, $evenIfSectionChanges);
 
             $follows = $reparented && $this->sections->boundAmong([$taxonomy->id]) === [];   // its section is its parent's
             $from = $follows ? ($this->sections->forCategory($taxonomy)['key'] ?? null) : null;
             $to = $follows && $parent !== null ? ($this->sections->forCategory($parent)['key'] ?? null) : null;
             $locked = $follows && LegalDocumentKinds::crosses($from, $to);
-            if (! $locked && DocumentLibrary::is($to) && ! DocumentLibrary::is($from)) {
+            $ofPosts = $reparented && ! $locked && $taxonomy->vocabulary === CategoryScopes::POSTS;
+            $readdressed = $ofPosts && $this->relinker->resyncs('entry_taxonomies', CategoryChange::Moved);
+            if ($ofPosts && ($from !== $to || $readdressed)) {
+                $entersLibrary = DocumentLibrary::is($to) && ! DocumentLibrary::is($from);
                 // Where no address follows a category, nothing but a missing file can refuse the move from here on: told
                 // now, before a post is locked. Elsewhere an address already taken is told first, so all posts whose
                 // address may change are locked before the lock of the sections, those without a file too.
-                $readdressed = $this->relinker->resyncs('entry_taxonomies', CategoryChange::Moved);
-                $bare = $readdressed ? 0 : $this->documents->withoutFileUnder($this->following($branch));
+                $bare = $entersLibrary && ! $readdressed ? $this->documents->withoutFileUnder($this->following($branch)) : 0;
                 if ($bare > 0) {
                     throw new TaxonomyChangeRejectedException('documents_no_file', count: $bare);
                 }
-                // posts, then files, before any category row is written; a branch's nested section is held along
-                LegalDocumentFiles::holdPublished(array_keys($branch), everyPost: $readdressed);
+                if ($entersLibrary || $readdressed) {
+                    // posts, then files, before any category row is written; a branch's nested section is held along
+                    LegalDocumentFiles::holdPublished(array_keys($branch), everyPost: $readdressed);
+                }
                 LegalDocumentPublication::changeSections();
-                LegalDocumentFiles::holdPublishedFiles(array_keys($branch));   // of a post that went live meanwhile
+                if ($entersLibrary) {
+                    LegalDocumentFiles::holdPublishedFiles(array_keys($branch));   // of a post that went live meanwhile
+                }
+                if (! $takesPosts) {
+                    $this->takesPostsAlong($taxonomy, $leaving, $evenIfSectionChanges);   // one may have been filed here meanwhile
+                }
             }
             $unfinished = $reparented ? $this->documents->unfinishedOnline() : [];
 
@@ -211,28 +227,52 @@ final readonly class MoveTaxonomy
     }
 
     /**
-     * Whether the move takes posts out of the section they are in: the posts filed primarily under
-     * the part of the branch that gets its section through the moved category (a section root inside
-     * the branch keeps its own). A section root itself never changes section, and posts joining a
-     * section from none gain an approval workflow rather than escape one.
+     * Whether the move takes posts out of the section they are in: a post is filed primarily under one of $leaving.
+     * Refused where that section has an approval workflow, and unless it was confirmed.
+     *
+     * @param  list<int>  $leaving  what leavingSection() said
+     *
+     * @throws TaxonomyChangeRejectedException
+     */
+    private function takesPostsAlong(Taxonomy $taxonomy, array $leaving, bool $confirmed): bool
+    {
+        if (! $this->relinker->hasPrimaryPosts($leaving)) {
+            return false;
+        }
+        if ($this->workflows->forCategory($taxonomy) !== null) {
+            throw new TaxonomyChangeRejectedException('workflow_governed');
+        }
+        if (! $confirmed) {
+            throw new TaxonomyChangeRejectedException('section_changed');
+        }
+
+        return true;
+    }
+
+    /**
+     * The categories the move takes out of the section they are in: the part of the branch that gets
+     * its section through the moved category (a section root inside the branch keeps its own). A section
+     * root itself never changes section, and posts joining a section from none gain an approval workflow
+     * rather than escape one.
      *
      * @param  list<int>  $branch
+     * @return list<int>
      */
-    private function postsLeavingSection(Taxonomy $taxonomy, ?Taxonomy $parent, array $branch): bool
+    private function leavingSection(Taxonomy $taxonomy, ?Taxonomy $parent, array $branch): array
     {
         $before = $this->sections->forCategory($taxonomy);
         if ($before === null || $this->sections->boundAmong([$taxonomy->id]) !== []) {
-            return false;
+            return [];
         }
         $after = $parent === null ? null : $this->sections->forCategory($parent);
         if ($after === $before) {
-            return false;
+            return [];
         }
 
         $following = Taxonomy::query()->whereKey($branch)->get()
             ->filter(fn (Taxonomy $category): bool => $this->sections->forCategory($category) === $before)
             ->modelKeys();
 
-        return $this->relinker->hasPrimaryPosts(array_values(array_map(static fn (mixed $id): int => Cast::int($id), $following)));
+        return array_values(array_map(static fn (mixed $id): int => Cast::int($id), $following));
     }
 }
