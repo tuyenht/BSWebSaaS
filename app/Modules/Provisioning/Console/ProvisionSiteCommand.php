@@ -84,7 +84,7 @@ final class ProvisionSiteCommand extends Command
             return $this->refuse($e);
         }
 
-        $secret = $this->secret('Owner password (leave blank to auto-generate)');
+        $secret = $this->secret('Owner password (leave blank: the owner sets one with the forgot-password link)');
 
         try {
             $site = $action->handle(new ProvisionSiteData(

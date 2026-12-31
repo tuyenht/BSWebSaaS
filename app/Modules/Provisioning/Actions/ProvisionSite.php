@@ -275,12 +275,15 @@ final readonly class ProvisionSite
 
             $owner = User::query()->firstWhere('email', $data->ownerEmail);
             if ($owner === null) {
-                $owner = User::query()->create([
-                    'name' => $data->ownerName,
-                    'email' => $data->ownerEmail,
-                    'password' => Hash::make($data->ownerPassword ?? Str::password(20)),
-                    'email_verified_at' => now(),
-                ]);
+                $owner = new User(['name' => $data->ownerName, 'email' => $data->ownerEmail, 'email_verified_at' => now()]);
+                if ($data->ownerPassword !== null) {
+                    $owner->password = Hash::make($data->ownerPassword);
+                } else {
+                    // No password yet, and kept as none, as CreateSignupCustomer does: one nobody knows would
+                    // have the admin ask for it. Past the model's cast, which would hash the empty string.
+                    $owner->setRawAttributes(['password' => ''] + $owner->getAttributes());
+                }
+                $owner->save();
                 if ($ownerMade !== null) {
                     // only once the account is kept: a rollback below leaves nothing to report
                     $made = $owner->ulid;
