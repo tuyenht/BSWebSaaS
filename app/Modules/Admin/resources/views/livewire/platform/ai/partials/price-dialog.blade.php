@@ -7,9 +7,10 @@
     use App\Modules\Admin\Support\Ai\StoredModelPrices;
     use Carbon\CarbonImmutable;
 
+    $editor = app(Prices::class);
     $lab = 'text-body font-medium text-text-strong';
     $hint = 'm-0 text-small text-text-muted [overflow-wrap:anywhere]';
-    $ids = ['in' => 'ai-g-in', 'out' => 'ai-g-out', 'image' => 'ai-g-img', 'search' => 'ai-g-srch', 'write' => 'ai-g-cw', 'read' => 'ai-g-cr', 'from' => 'ai-g-from'];
+    $ids = ['in' => 'ai-g-in', 'out' => 'ai-g-out', 'image' => 'ai-g-img', 'search' => 'ai-g-srch', 'from' => 'ai-g-from', 'write' => 'ai-g-cw', 'read' => 'ai-g-cr'];
     $caches = array_values(array_intersect($prKinds, Prices::CACHE));
     // one line at the end for each thing to correct, however many fields have it (`error` keeps the inputs from saying it too)
     $wrong = array_values(array_unique(array_filter([...array_map(fn (string $kind): string => $errors->first('prTyped.'.$kind), $prKinds), $errors->first('prFrom')])));
@@ -57,13 +58,13 @@
         @foreach (array_values(array_diff($prKinds, Prices::CACHE)) as $i => $kind)
             <div class="flex flex-col gap-1.5" wire:key="ai-price-field-{{ $kind }}">
                 <label for="{{ $ids[$kind] }}" class="{{ $lab }}">{{ __('admin.aic.pr_'.$kind) }}</label>
-                <x-bs-admin::input :id="$ids[$kind]" wire:model="prTyped.{{ $kind }}" inputmode="decimal" autocomplete="off" :placeholder="__('admin.aic.pr_ph')" :autofocus="$i === 0" aria-required="true"
+                <x-bs-admin::input :id="$ids[$kind]" wire:model="prTyped.{{ $kind }}" inputmode="decimal" autocomplete="off" :placeholder="__('admin.aic.pr_ph')" :autofocus="$i === 0" :aria-required="$editor->mayBeEmpty($kind, $prKinds, $prHistory) ? null : 'true'"
                     error="none" :aria-invalid="$toCorrect('prTyped.'.$kind) !== null ? 'true' : null" :aria-describedby="$toCorrect('prTyped.'.$kind)" />
             </div>
         @endforeach
         <div class="flex flex-col gap-1.5">
             <label for="ai-g-from" class="{{ $lab }}">{{ __('admin.aic.pr_from') }}</label>
-            <x-bs-admin::input id="ai-g-from" type="date" wire:model="prFrom" :min="$time->now()->toDateString()" aria-required="true"
+            <x-bs-admin::input id="ai-g-from" type="date" wire:model.live="prFrom" :min="$time->now()->toDateString()" :max="$editor->lastDay()" aria-required="true"
                 error="none" :aria-invalid="$toCorrect('prFrom') !== null ? 'true' : null" :aria-describedby="$toCorrect('prFrom')" />
         </div>
     </div>

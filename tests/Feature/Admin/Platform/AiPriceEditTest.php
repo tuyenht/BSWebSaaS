@@ -136,7 +136,7 @@ it('adds nothing while signed in for support', function (): void {
 
 it('takes from the browser nothing it decides by', function (string $property, mixed $value): void {
     apxScreen($this->admin)->call('openPrice', $this->haiku->ulid)->set($property, $value);
-})->with([['prUlid', 'X'], ['prName', 'X'], ['prKinds', ['image']], ['prHistory', []]])->throws(CannotUpdateLockedPropertyException::class);
+})->with([['prUlid', 'X'], ['prName', 'X'], ['prKinds', ['image']], ['prHistory', []], ['prFilled', ['in' => '9']]])->throws(CannotUpdateLockedPropertyException::class);
 
 it('saves nothing that is not open', function (): void {
     apxScreen($this->admin)->call('savePrice')->assertNotFound();
@@ -252,16 +252,64 @@ it('lets a second price for a day correct the first, and shows the correction as
         '2026-12-07 00:00:00' => 1_000_000, '2026-12-24 17:00:00' => 3_000_000, '2026-12-24 17:00:01' => 4_000_000, '2026-12-24 17:00:02' => 3_500_000,
     ])->and(app(AiConsoleData::class)->catalog()->next->get($this->haiku->id)?->input_micro_usd_per_mtok)->toBe(3_500_000);
     $states = apxScreen($this->admin)->call('openPrice', $this->haiku->ulid)->assertSet('prTyped.in', '3,5')->get('prHistory');
-    expect(array_column($states, 'state'))->toBe(['now', 'old', 'old', 'next']);
+    expect(array_column($states, 'state'))->toBe(['now', 'next']); // what was corrected never counts
 
     $this->travelTo('2026-12-24 17:00:02');
     expect(apxInput())->toBe(3_500_000);
 });
 
+it('fills the fields nobody typed in with the amounts that count on the day chosen', function (): void {
+    $flash = apxChannel('gemini-3.6-flash'); // 0.75 / 3.75, from 01/01/2027 1.5 / 7.5
+    $screen = apxScreen($this->admin)->call('openPrice', $flash->ulid)->assertSet('prTyped.in', '1,5')
+        ->set('prFrom', '2026-12-20')->assertSet('prTyped', ['in' => '0,75', 'out' => '3,75', 'write' => '', 'read' => ''])
+        ->set('prTyped.in', '0,8')->set('prFrom', '2027-01-01')->assertSet('prTyped', ['in' => '0,8', 'out' => '7,5', 'write' => '', 'read' => ''])
+        ->set('prFrom', '')->assertSet('prTyped.out', '7,5')
+        ->set('prFrom', '2026-12-31')->set('prTyped.read', '0,1')->call('savePrice')->assertHasNoErrors();
+    expect(array_column(apxPrices($flash), 2, 0)['2026-12-30 17:00:00'])->toBe(3_750_000);
+});
+
+it('lists the nearest prices to come, however often one was corrected', function (): void {
+    apxTyped($this->admin, $this->haiku, ['in' => '2'], '2026-12-22')->call('savePrice')->assertHasNoErrors();
+    foreach (range(1, 6) as $time) {
+        apxTyped($this->admin, $this->haiku, ['in' => "3,{$time}"], '2026-12-25')->call('savePrice')->assertHasNoErrors();
+    }
+    foreach (range(1, 6) as $day) {
+        apxTyped($this->admin, $this->haiku, ['in' => "4,{$day}"], "2027-01-0{$day}")->call('savePrice')->assertHasNoErrors();
+    }
+    $screen = apxScreen($this->admin)->call('openPrice', $this->haiku->ulid)->assertSet('prTyped.in', '2');
+    expect(array_map(fn (array $row): int => $row['price']['input_micro_usd_per_mtok'], $screen->get('prHistory')))
+        ->toBe([1_000_000, 2_000_000, 3_600_000, 4_100_000, 4_200_000, 4_300_000, 4_400_000]);
+});
+
+it('adds no correction that would begin the next day', function (): void {
+    $this->travelTo('2026-12-31 16:59:59'); // the last second of 31/12 in Vietnam
+    AiModelPrice::query()->create(['channel_id' => $this->haiku->id, 'input_micro_usd_per_mtok' => 9_000_000, 'output_micro_usd_per_mtok' => 5_000_000, 'effective_from' => '2026-12-31 17:00:00+00']);
+    apxTyped($this->admin, $this->haiku, ['in' => '2'], '2026-12-31')->call('savePrice')->assertHasNoErrors();
+    apxTyped($this->admin, $this->haiku, ['in' => '3'], '2026-12-31')->call('savePrice')->assertHasErrors('prFrom')->assertSet('prTyped.in', '3');
+    expect(array_column(apxPrices($this->haiku), 1))->toBe([1_000_000, 2_000_000, 9_000_000]);
+});
+
+it('takes a day up to two years ahead', function (): void {
+    apxTyped($this->admin, $this->haiku, ['in' => '2'], '2028-12-21')->call('savePrice')->assertHasErrors('prFrom');
+    apxTyped($this->admin, $this->haiku, ['in' => '2'], '2028-12-20')->call('savePrice')->assertHasNoErrors();
+    expect(apxPrices($this->haiku))->toHaveCount(2);
+});
+
+it('lets the first price of a model paid by its tokens leave out what its vendor does not charge for', function (): void {
+    $bedrock = apxChannel('global.anthropic.claude-sonnet-5-5');
+    DB::connection('pgsql_admin')->table('ai_models')->where('id', $bedrock->model_id)->update(['capabilities' => '{text,web_search}']);
+    $screen = apxTyped($this->admin, $bedrock, ['in' => '2', 'out' => '10'])->assertSet('prKinds', ['in', 'out', 'search', 'write', 'read']);
+    expect(HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR)->getElementById('ai-g-srch')?->getAttribute('aria-required'))->toBeNull();
+    $screen->set('prTyped.search', '0')->call('savePrice')->assertHasErrors('prTyped.search');
+    $screen->set('prTyped.search', '')->call('savePrice')->assertHasNoErrors();
+    expect(apxPrices($bedrock))->toBe([[APX_NOW, 2_000_000, 10_000_000, 0, 0, 0, 0]]);
+});
+
 it('lets a price for today win over one that was to begin later today', function (): void {
     $this->travelTo('2026-12-31 20:00:00'); // 03:00 on 01/01/2027 in Vietnam, four hours before the price to come
     $flash = apxChannel('gemini-3.6-flash');
-    apxTyped($this->admin, $flash, ['in' => '2'], '2027-01-01')->call('savePrice')->assertHasNoErrors();
+    apxTyped($this->admin, $flash, ['in' => '2'], '2027-01-01')->call('savePrice')->assertHasNoErrors()
+        ->assertSet('toast', __('admin.aic.pr_added', ['name' => 'Gemini 3.6 Flash', 'date' => '07:00 01/01/2027']));
     expect(array_slice(array_column(apxPrices($flash), 1, 0), -2, null, true))->toBe(['2027-01-01 00:00:00' => 1_500_000, '2027-01-01 00:00:01' => 2_000_000]);
 });
 

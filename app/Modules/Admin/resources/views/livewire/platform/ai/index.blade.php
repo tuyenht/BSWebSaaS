@@ -374,11 +374,13 @@
                                     @endforeach
                                 </div>
                                 <div class="@min-[64rem]/ai:w-[9.375rem]"><x-bs-admin::badge :color="$high ? 'primary' : 'info'" soft pill>{{ __($high ? 'admin.aic.tier_high' : 'admin.aic.tier_even') }}</x-bs-admin::badge></div>
-                                <div class="min-w-0 flex-[1_1_15rem] tabular-nums">{{ $priceText($price) }}@if ($price !== null)<p class="{{ $sub }}">{{ __('admin.aic.price_from', ['date' => $date($price->effective_from)]) }}</p>@endif</div>
-                                <div class="flex flex-wrap items-center gap-1.5">
+                                <div class="min-w-0 flex-[1_1_15rem] tabular-nums">{{ $priceText($price) }}@if ($price !== null)<p class="{{ $sub }}">{{ __('admin.aic.price_from', ['date' => $date($price->effective_from)]) }}</p>@endif
+                                    {{-- in the price's own cell: beside the button it made the columns of its row narrower than the others' --}}
                                     @if ($next !== null)
-                                        <x-bs-admin::badge color="warning" soft pill><x-bs-admin::icon name="ri-calendar-event" />{{ __('admin.aic.price_next', ['date' => $date($next->effective_from)]) }}</x-bs-admin::badge>
+                                        <x-bs-admin::badge class="mt-1" color="warning" soft pill><x-bs-admin::icon name="ri-calendar-event" />{{ __('admin.aic.price_next', ['date' => $date($next->effective_from)]) }}</x-bs-admin::badge>
                                     @endif
+                                </div>
+                                <div>
                                     @if ($manages)
                                         <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="openPrice('{{ $channel->ulid }}')" :aria-label="__('admin.aic.pr_open').' '.$channel->model->display_name.' · '.$provider->name"><x-bs-admin::icon name="ri-price-tag-3" :class="$glyph" />{{ __('admin.aic.pr_open') }}</x-bs-admin::button>
                                     @endif

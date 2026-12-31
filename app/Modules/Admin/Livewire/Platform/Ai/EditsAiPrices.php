@@ -35,8 +35,12 @@ trait EditsAiPrices
     #[Locked]
     public array $prHistory = [];
 
-    /** @var array<array-key, mixed> the amounts in USD as they are typed, by the keys of */
+    /** @var array<array-key, mixed> the amounts in USD as they are typed, by the keys of AiPriceEditor::COLUMNS */
     public array $prTyped = [];
+
+    /** @var array<string, string> what the dialog itself put in the fields: one that still holds it was not typed in */
+    #[Locked]
+    public array $prFilled = [];
 
     /** The day the new price begins, YYYY-MM-DD. */
     public string $prFrom = '';
@@ -54,11 +58,25 @@ trait EditsAiPrices
         $this->prKinds = $prices->kinds($channel, $this->prHistory);
         $from = array_find($this->prHistory, static fn (array $row): bool => $row['state'] === 'next')
             ?? array_find($this->prHistory, static fn (array $row): bool => $row['state'] === 'now');
-        foreach ($this->prKinds as $kind) {
-            $micro = $from['price'][AiPriceEditor::COLUMNS[$kind]] ?? 0;
-            $this->prTyped[$kind] = $micro === 0 ? '' : AiMoney::typed($micro);
-        }
+        $this->fillPrices($from['price'] ?? []);
         $this->prOpen = true;
+    }
+
+    /**
+     * With the day chosen, the fields nobody typed in hold the amounts that count on it: a price for today must not
+     * take over one that was planned for later.
+     */
+    public function updatedPrFrom(): void
+    {
+        $this->mayEditProviders();
+        $prices = app(AiPriceEditor::class);
+        if ($this->prUlid === '' || ! $prices->mayBegin($this->prFrom)) {
+            return;
+        }
+        $before = $prices->before($prices->find($this->prUlid), $this->prFrom);
+        if ($before !== null) {
+            $this->fillPrices($before);
+        }
     }
 
     /** «Thêm giá mới» */
@@ -71,7 +89,7 @@ trait EditsAiPrices
         $amounts = [];
         foreach ($this->prKinds as $kind) {
             $typed = $this->prTyped[$kind] ?? '';
-            $amount = AiPriceEditor::amount($kind, is_scalar($typed) ? Cast::string($typed) : '');
+            $amount = AiPriceEditor::amount($kind, is_scalar($typed) ? Cast::string($typed) : '', $prices->mayBeEmpty($kind, $this->prKinds, $this->prHistory));
             if (is_string($amount)) {
                 $this->addError('prTyped.'.$kind, __('admin.aic.pr_wrong_'.$amount));
             } else {
@@ -79,8 +97,9 @@ trait EditsAiPrices
             }
         }
         $begins = $prices->mayBegin($this->prFrom);
-        $from = $begins && $this->getErrorBag()->isEmpty() ? $prices->add($user, $this->prUlid, $this->prFrom, $amounts) : null;
-        if (! $begins || ($from === null && $this->getErrorBag()->isEmpty())) {
+        $read = count($amounts) === count($this->prKinds);
+        $from = $begins && $read ? $prices->add($user, $this->prUlid, $this->prFrom, $amounts) : null;
+        if (! $begins || ($read && $from === null)) {
             $this->addError('prFrom', __('admin.aic.pr_wrong_from'));
         }
         if ($from === null) {
@@ -88,12 +107,28 @@ trait EditsAiPrices
         }
         $name = $this->prName;
         $this->closePrice();
-        $this->notify(__('admin.aic.pr_added', ['name' => $name, 'date' => app(SiteTime::class)->forDisplay($from)?->format('d/m/Y') ?? '']));
+        $time = app(SiteTime::class);
+        // it waits for a price that begins later today: the day alone would say it counts already
+        $later = $from->isAfter(now()->addSeconds(5)) && $time->forDisplay($from)?->isSameDay($time->now()) === true;
+        $this->notify(__('admin.aic.pr_added', ['name' => $name, 'date' => $time->forDisplay($from)?->format($later ? 'H:i d/m/Y' : 'd/m/Y') ?? '']));
+    }
+
+    /** @param  array<string, int>  $price  column => micro-USD */
+    private function fillPrices(array $price): void
+    {
+        foreach ($this->prKinds as $kind) {
+            $micro = $price[AiPriceEditor::COLUMNS[$kind]] ?? 0;
+            $text = $micro === 0 ? '' : AiMoney::typed($micro);
+            if (($this->prTyped[$kind] ?? '') === ($this->prFilled[$kind] ?? '')) {
+                $this->prTyped[$kind] = $text;
+            }
+            $this->prFilled[$kind] = $text;
+        }
     }
 
     private function closePrice(): void
     {
-        $this->reset('prOpen', 'prUlid', 'prName', 'prKinds', 'prHistory', 'prTyped', 'prFrom');
+        $this->reset('prOpen', 'prUlid', 'prName', 'prKinds', 'prHistory', 'prTyped', 'prFilled', 'prFrom');
         $this->resetErrorBag();
     }
 }

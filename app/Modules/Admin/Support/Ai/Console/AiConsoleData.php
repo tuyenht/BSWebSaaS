@@ -80,11 +80,7 @@ final readonly class AiConsoleData
                 AiModelPrice::query()->selectRaw('DISTINCT ON (channel_id) '.implode(', ', $price))
                     ->where('effective_from', '<=', $now)->orderBy('channel_id')->orderByDesc('effective_from')->get()->keyBy('channel_id'),
                 AiModelPrice::query()->selectRaw('DISTINCT ON (channel_id) '.implode(', ', $price))
-                    ->where('effective_from', '>', $now)
-                    // one that is corrected begins too, for a second: what comes is its correction
-                    ->whereNotExists(fn (QueryBuilder $q): QueryBuilder => $q->selectRaw('1')->from('ai_model_prices as later')
-                        ->whereColumn('later.channel_id', 'ai_model_prices.channel_id')->whereColumn('later.effective_from', '>', 'ai_model_prices.effective_from')
-                        ->whereRaw('later.effective_from <= ai_model_prices.effective_from + make_interval(secs => ?)', [AiPriceEditor::CORRECTS_AFTER_SECONDS]))
+                    ->where('effective_from', '>', $now)->notCorrected()
                     ->orderBy('channel_id')->orderBy('effective_from')->get()->keyBy('channel_id'),
                 AiTaskRoute::query()->when($forRoutes, fn (Builder $q): Builder => $q->with('model:id,display_name'))
                     ->whereNull('plan_id')->orderBy('task')->orderBy('position')->get(['task', 'position', 'model_id']),

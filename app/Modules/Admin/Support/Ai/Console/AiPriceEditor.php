@@ -12,6 +12,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -39,8 +40,8 @@ final readonly class AiPriceEditor
     /** The prices of the prompt cache, which may be left unknown (stored as 0). */
     public const array CACHE = ['write', 'read'];
 
-    /** A second price for a day begins this long after the one it corrects. */
-    public const int CORRECTS_AFTER_SECONDS = 1;
+    /** A price begins no later than this many years from today: a slip in the year could not be taken back. */
+    private const int YEARS_AHEAD = 2;
 
     /** Of the prices to come, and of those that have begun, no more than this are listed. */
     private const int LISTED = 6;
@@ -59,33 +60,25 @@ final readonly class AiPriceEditor
     }
 
     /**
-     * The channel's prices by date, the newest of those to come and of those that have begun. `old`: another price
-     * has taken its place, also one of a day to come that was corrected.
+     * The channel's prices by date: the newest of those that have begun, then the nearest of those to come, without
+     * the ones that were corrected before they began. `old`: another price has taken its place.
      *
      * @return list<Row>
      */
     public function history(AiModelChannel $channel): array
     {
         $now = now();
+        $prices = fn (): Builder => AiModelPrice::query()->where('channel_id', $channel->id)->limit(self::LISTED)
+            ->select(['effective_from', ...array_values(self::COLUMNS)]);
+        $row = static fn (AiModelPrice $price, string $state): array => [
+            'from' => $price->effective_from->toIso8601String(), 'state' => $state, 'price' => self::amounts($price),
+        ];
         $rows = [];
-        foreach (['<=', '>'] as $side) {
-            $prices = AiModelPrice::query()->where('channel_id', $channel->id)->where('effective_from', $side, $now)
-                ->orderByDesc('effective_from')->limit(self::LISTED)->get(['effective_from', ...array_values(self::COLUMNS)]);
-            $after = null;
-            $listed = [];
-            foreach ($prices as $price) {
-                $corrected = $after !== null && $price->effective_from->copy()->addSeconds(self::CORRECTS_AFTER_SECONDS)->gte($after);
-                $listed[] = [
-                    'from' => $price->effective_from->toIso8601String(),
-                    'state' => match (true) {
-                        $side === '<=' => $after === null ? 'now' : 'old',
-                        default => $corrected ? 'old' : 'next',
-                    },
-                    'price' => self::amounts($price),
-                ];
-                $after = $price->effective_from;
-            }
-            array_push($rows, ...array_reverse($listed));
+        foreach ($prices()->where('effective_from', '<=', $now)->orderByDesc('effective_from')->get() as $i => $price) {
+            array_unshift($rows, $row($price, $i === 0 ? 'now' : 'old'));
+        }
+        foreach ($prices()->where('effective_from', '>', $now)->notCorrected()->orderBy('effective_from')->get() as $price) {
+            $rows[] = $row($price, 'next');
         }
 
         return $rows;
@@ -120,10 +113,39 @@ final readonly class AiPriceEditor
     }
 
     /**
-     * An amount as it was typed, in whole micro-USD, or what is wrong with it: the end of a key `admin.aic.pr_wrong_…`.
-     * A price of the prompt cache left empty is 0, the price nobody entered; a typed 0 is refused.
+     * The amounts a new price for $day starts from: those that would count at the end of that day without it. Null while
+     * there are none.
+     *
+     * @return array<string, int>|null column => micro-USD
      */
-    public static function amount(string $kind, string $typed): int|string
+    public function before(AiModelChannel $channel, string $day): ?array
+    {
+        $price = AiModelPrice::query()->where('channel_id', $channel->id)
+            ->where('effective_from', '<', $this->endOf($day))->orderByDesc('effective_from')->first();
+
+        return $price === null ? null : self::amounts($price);
+    }
+
+    /**
+     * Whether a kind of price may be left empty: the prompt cache's, which is then estimated, and an image's or a
+     * search's of a model that is paid by its tokens and never had such a price, as not every vendor charges for it.
+     *
+     * @param  list<string>  $kinds  what the dialog asks for
+     * @param  list<Row>  $history
+     */
+    public function mayBeEmpty(string $kind, array $kinds, array $history): bool
+    {
+        return in_array($kind, self::CACHE, true) || (in_array($kind, ['image', 'search'], true) && in_array('in', $kinds, true)
+            && ! array_any($history, static fn (array $row): bool => ($row['price'][self::COLUMNS[$kind]] ?? 0) > 0));
+    }
+
+    /**
+     * An amount as it was typed, in whole micro-USD, or what is wrong with it: the end of a key `admin.aic.pr_wrong_…`.
+     * One left empty where that may be is 0, the price nobody entered; a typed 0 is refused.
+     *
+     * @param  bool  $optional  mayBeEmpty()
+     */
+    public static function amount(string $kind, string $typed, bool $optional): int|string
     {
         $cache = in_array($kind, self::CACHE, true);
         $typed = mb_trim($typed);
@@ -137,7 +159,7 @@ final readonly class AiPriceEditor
         $micro = AiMoney::micro($typed);
 
         return match (true) {
-            $cache && $micro === null => 0,
+            $optional && $micro === null => 0,
             is_int($micro) && $micro > 0 && $micro <= StoredModelPrices::MOST => $micro,
             preg_match('/\A[0-9]+[.,][0-9]{7,}\z/', $typed) === 1 => 'digits',
             // of a prompt cache price that is too high the same is said as of any other
@@ -146,16 +168,24 @@ final readonly class AiPriceEditor
         };
     }
 
-    /** Whether a price may begin on $day: a date (YYYY-MM-DD), today or later where the console's dates are told. */
-    public function mayBegin(string $day): bool
+    /** The last day a price may begin on. */
+    public function lastDay(?CarbonImmutable $now = null): string
     {
+        return ($now ?? $this->time->now())->addYearsNoOverflow(self::YEARS_AHEAD)->toDateString();
+    }
+
+    /** Whether a price may begin on $day: a date (YYYY-MM-DD) from today to lastDay(), where the console's dates are told. */
+    public function mayBegin(string $day, ?CarbonImmutable $now = null): bool
+    {
+        $now ??= $this->time->now();
+
         return preg_match('/\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z/', $day, $parts) === 1
             && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])
-            && $day >= $this->time->now()->toDateString();
+            && $day >= $now->toDateString() && $day <= $this->lastDay($now);
     }
 
     /**
-     * Adds the price and returns the moment it begins; null when $day is over. A kind that is not in $amounts keeps
+     * Adds the price and returns the moment it begins; null when $day is over or has no moment left. A kind that is not in $amounts keeps
      * the price in force at that moment, so nothing the dialog did not ask for is lost.
      *
      * The channel's row is locked first, and the database takes a lock on it for each new price too: two prices for
@@ -168,11 +198,12 @@ final readonly class AiPriceEditor
         $meta = null;
         $from = DB::transaction(function () use ($actor, $ulid, $day, $amounts, &$meta): ?CarbonImmutable {
             $channel = $this->find($ulid, lock: true);
-            // asked again: midnight may have passed since
-            if (! $this->mayBegin($day)) {
+            // asked again: midnight may have passed since. One clock for all that follows, for the same reason
+            $now = $this->time->now();
+            $from = $this->mayBegin($day, $now) ? $this->begins($channel, $day, $now) : null;
+            if ($from === null) {
                 return null;
             }
-            $from = $this->begins($channel, $day);
             $was = AiModelPrice::query()->inForce($channel->id, Carbon::instance($from))->first();
             $before = $was === null ? null : self::amounts($was);
             $price = [];
@@ -197,16 +228,27 @@ final readonly class AiPriceEditor
     /**
      * The moment, in UTC, a price for $day begins: today from now on, a later day as it starts. A price for a day that
      * has one is a correction: where that one would begin later or at the same moment, it begins a second after it, so
-     * that it is the one that counts from then on. In whole seconds, as the console asks for the price in force.
+     * that it is the one that counts from then on. In whole seconds, as the console asks for the price in force. Null
+     * when that would be the next day, which may have a price of its own.
      */
-    private function begins(AiModelChannel $channel, string $day): CarbonImmutable
+    private function begins(AiModelChannel $channel, string $day, CarbonImmutable $now): ?CarbonImmutable
     {
+        $end = $this->endOf($day);
         $start = $this->time->toStorage($day);
-        $from = $day === $this->time->now()->toDateString() ? $this->time->now()->startOfSecond()->utc() : $start;
+        $from = $day === $now->toDateString() ? $now->startOfSecond()->utc() : $start;
         $last = AiModelPrice::query()->where('channel_id', $channel->id)
-            ->where('effective_from', '>=', $from)->where('effective_from', '<', $this->time->toStorage($day.' 24:00:00'))->max('effective_from');
+            ->where('effective_from', '>=', $from)->where('effective_from', '<', $end)->max('effective_from');
+        if ($last !== null) {
+            $from = CarbonImmutable::parse(Cast::string($last))->utc()->startOfSecond()->addSeconds(AiModelPrice::CORRECTS_AFTER_SECONDS);
+        }
 
-        return $last === null ? $from : CarbonImmutable::parse(Cast::string($last))->utc()->startOfSecond()->addSeconds(self::CORRECTS_AFTER_SECONDS);
+        return $from->lt($end) ? $from : null;
+    }
+
+    /** The moment $day is over, in UTC. */
+    private function endOf(string $day): CarbonImmutable
+    {
+        return $this->time->toStorage($day.' 24:00:00');
     }
 
     /** @return array<string, int> column => micro-USD */
