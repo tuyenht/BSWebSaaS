@@ -296,6 +296,40 @@ document.addEventListener('alpine:init', () => {
     }));
 });
 
+// Picker «Google Drive» pane: loaded only when the pane renders. Leaving the pane removes it (destroy);
+// the picker dialog's ✕, «Hủy», Escape and backdrop only hide it (`shut`, the library page has none), and
+// that ends the pick too, as does a wire:navigate.
+document.addEventListener('alpine:init', () => {
+    window.Alpine.data('pickerGdrive', () => ({
+        _pane: null,
+        _off: null,
+        async init() {
+            this._off = () => this.destroy();
+            document.addEventListener('livewire:navigating', this._off);
+            if (this.$el.closest('[data-picker-root]')) {
+                this.$watch('shut', (shut) => {
+                    if (shut) {
+                        this.destroy();
+                    }
+                });
+            }
+            const { createPickerGdrive } = await import('./media-picker-gdrive.js');
+            // the pane may have been removed, or the picker closed, during the import
+            if (this.$el.isConnected && !this.shut && this._off) {
+                this._pane = createPickerGdrive(this.$el);
+            }
+        },
+        destroy() {
+            if (this._off) {
+                document.removeEventListener('livewire:navigating', this._off);
+                this._off = null;
+            }
+            this._pane?.destroy();
+            this._pane = null;
+        },
+    }));
+});
+
 // Release any modal scroll-lock before a wire:navigate swap, so an open modal that morphs
 // away can never leave the body scroll-locked.
 document.addEventListener('livewire:navigating', () => {

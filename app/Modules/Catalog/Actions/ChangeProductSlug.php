@@ -104,7 +104,7 @@ final class ChangeProductSlug
         $paths = app(AppRoutePaths::class);
         $owned = [];
         foreach ([$base, ...array_map(fn (int $n): string => $base.'-'.$n, range(2, Slugger::PROBE))] as $candidate) {
-            if ($paths->owns($candidate)) {
+            if ($paths->owns($candidate) || PathBuilder::isReserved($candidate)) {
                 $owned[] = $candidate;
             }
         }
@@ -140,6 +140,15 @@ final class ChangeProductSlug
         }
 
         $path = app(PathBuilder::class)->forProduct($category, $slug, $locale);
+
+        // The platform's own: refused as RouteSync does, so a product that stood there before keeps it.
+        if (PathBuilder::isReserved($path)) {
+            if (app(RouteSync::class)->standsAt($locale, $path, 'product_id', $ownId ?? 0)) {
+                return null;
+            }
+
+            return __('entries.slug_reserved');
+        }
 
         // A flat address is one path segment: the application's own paths (login, admin…) answer first.
         if ($path === '/'.$slug && app(AppRoutePaths::class)->owns($slug)) {

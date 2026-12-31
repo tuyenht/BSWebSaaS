@@ -43,10 +43,17 @@ final readonly class PathBuilder
     public const string TAG_PREFIX = '/the';
 
     /**
-     * Unprefixed paths that belong to a page of the platform: no content may take one (RouteSync). The
-     * tags' segment is one: a category or page at `/the` would put its posts or sub-pages among the tags.
+     * The folders of the application's own files (public/). The web server tells browsers and the edge to
+     * keep whatever answers 200 under /fonts/ and /build/assets/ for weeks (docker/caddy/Caddyfile), so no
+     * page may stand in either folder.
      */
-    public const array RESERVED_PATHS = [self::SEARCH_PATH, self::SUGGEST_PATH, self::TAG_PREFIX];
+    public const array FILE_FOLDERS = ['/fonts', '/build'];
+
+    /**
+     * Unprefixed paths that belong to the platform: no content may take one (RouteSync). The tags'
+     * segment is one: a category or page at `/the` would put its posts or sub-pages among the tags.
+     */
+    public const array RESERVED_PATHS = [self::SEARCH_PATH, self::SUGGEST_PATH, self::TAG_PREFIX, ...self::FILE_FOLDERS];
 
     public function __construct(
         private SiteLocale $siteLocale,
@@ -71,10 +78,12 @@ final readonly class PathBuilder
         return $path === '/' ? '/'.$locale : '/'.$locale.$path;
     }
 
-    /** Whether $path (unprefixed, as a route stores it) is a platform page's address that content may not take. */
+    /** Whether $path (unprefixed, as a route stores it) is the platform's, or lies in one of its file folders: content may not take it. */
     public static function isReserved(string $path): bool
     {
-        return in_array('/'.trim(strtolower($path), '/'), self::RESERVED_PATHS, true);
+        $path = trim(strtolower($path), '/');
+
+        return in_array('/'.$path, self::RESERVED_PATHS, true) || in_array('/'.explode('/', $path, 2)[0], self::FILE_FOLDERS, true);
     }
 
     /** The site search's results page in $locale (the default language unprefixed, the others under /{locale}). */
