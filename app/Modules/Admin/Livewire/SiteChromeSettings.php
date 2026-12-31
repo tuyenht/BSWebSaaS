@@ -10,11 +10,10 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
+use App\Modules\Admin\Support\Settings\SiteChromeAccess;
 use App\Modules\Admin\Support\Settings\SiteChromeDraft;
 use App\Modules\Admin\Support\SettingsRepository;
-use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
-use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -43,8 +42,10 @@ use Livewire\Component;
  * A website that never saved its header or footer shows the classic one; the first save of either turns it
  * into the rich one, so that save asks first (confirmFirst).
  *
- * settings.manage on every request and every action; a member without it gets the no-permission
- * card and nothing is read.
+ * For the platform's super admins alone, until the screen is redesigned for customers (SiteChromeAccess):
+ * asked when the page opens and again before anything a later request sends (hydrate), on top of each
+ * action's own settings.manage. Anyone else, a website's owner included, gets the no-permission card
+ * and nothing is read.
  */
 #[Layout('admin::layouts.app')]
 final class SiteChromeSettings extends Component
@@ -114,6 +115,15 @@ final class SiteChromeSettings extends Component
             return;
         }
         $this->load();
+    }
+
+    /**
+     * Every later request (each action, those of the picture library and the message included, and each
+     * field sent) comes through the livewire/update endpoint, which skips mount: refused before any of it runs.
+     */
+    public function hydrate(): void
+    {
+        abort_unless($this->allowed(), 403);
     }
 
     /** Fields arrive without an action: the same right is asked, then the field just left is checked. */
@@ -351,11 +361,7 @@ final class SiteChromeSettings extends Component
     {
         $title = __('admin.chrome.title');
         if (! $this->allowed()) {
-            $member = auth()->user();
-            $view = view('admin::livewire.site-chrome-settings', [
-                'allowed' => false,
-                'role' => $member instanceof User ? (RoleLabel::topOf($member) ?? '') : '',
-            ]);
+            $view = view('admin::livewire.site-chrome-settings', ['allowed' => false]);
             $view->title($title);
 
             return $view;
@@ -810,6 +816,6 @@ final class SiteChromeSettings extends Component
 
     private function allowed(): bool
     {
-        return Gate::allows('settings.manage');
+        return app(SiteChromeAccess::class)->allowed();
     }
 }

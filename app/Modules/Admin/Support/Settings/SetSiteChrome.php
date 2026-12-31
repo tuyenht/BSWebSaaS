@@ -13,7 +13,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
-use Illuminate\Support\Facades\Gate;
+use Illuminate\Auth\Access\AuthorizationException;
 
 /**
  * The one write of the «Đầu trang & chân trang» screen into `storefront.header` and
@@ -23,7 +23,8 @@ use Illuminate\Support\Facades\Gate;
  * the one the screen opened with; otherwise the save is refused (conflict) and nothing is written.
  * A footer text is written language by language, so two people saving two languages both keep theirs.
  *
- * Refusals are SettingsChangeRejected: `field` names the input ("header.mobile_corner",
+ * Only who may open the screen writes (SiteChromeAccess), whatever calls this. Refusals of a value are
+ * SettingsChangeRejected: `field` names the input ("header.mobile_corner",
  * "footer.copyright.start_year", "top_bar.N.text", "factories.N.lat"…).
  */
 final class SetSiteChrome
@@ -48,11 +49,12 @@ final class SetSiteChrome
      * @param  list<array<string, mixed>>|null  $factories  the whole new list, null when unchanged
      * @param  array{top_bar: string, factories: string}  $seen  fingerprint() of each list when the screen opened
      *
+     * @throws AuthorizationException
      * @throws SettingsChangeRejected
      */
     public function handle(array $header, array $footer, ?array $topBar, ?array $factories, array $seen): void
     {
-        Gate::authorize('settings.manage');
+        app(SiteChromeAccess::class)->authorize();
         self::checkHeader($header);
         self::checkFooter($footer);
         if ($header === [] && $footer === [] && $topBar === null && $factories === null) {

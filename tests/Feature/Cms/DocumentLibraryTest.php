@@ -14,6 +14,7 @@ use App\Modules\Admin\Support\Entries\PostCategoryChoices;
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Actions\AddEntryLanguageDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -31,6 +32,7 @@ use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\MergeTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\MoveTaxonomy;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
+use App\Modules\Cms\Data\EntryLanguageDraftData;
 use App\Modules\Cms\Enums\CategoryItemsOnDelete;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryMoveRejectedException;
@@ -1178,7 +1180,7 @@ it('puts no post on the website while its category comes into the library, and n
 
     app(Tenancy::class)->enter(1, static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true));
 
-    expect($stopped)->toContain('lock timeout')->toContain('pg_advisory_xact_lock_shared(');
+    expect($stopped)->toContain('A change of the categories was still under way');
     app(Tenancy::class)->enter(1, function () use ($publish, $made): void {
         expect($made['news']->fresh()->parent_id)->toBe($made['group']->id)
             ->and(dlbRefused($publish))->toBeTrue()
@@ -2361,12 +2363,13 @@ it('leaves a post that is no longer in the member\'s categories as it is, whatev
             'set its end' => app(ChangeEntryExpiry::class)->handle($post, now()->addDay(), $member),
             'throw its change away' => app(DiscardEntryDraft::class)->handle($post, $member, EntryDraft::query()->sole()->version()),
             'cancel its approval for later' => app(ApproveEntryForLater::class)->cancel($post, $member),
+            'add a language to it' => app(AddEntryLanguageDraft::class)->handle($post, new EntryLanguageDraftData(locale: 'en', title: 'In English'), $member),
         })->toThrow(AuthorizationException::class)
             ->and($made['sub']->fresh()->parent_id)->toBe($made['beside']->id)
             ->and(dlbStored($made))->toEqual($stored);
     });
 })->with(['bring a version back', 'bring a version back to a draft', 'take it out of the Trash', 'move it to another section', 'write its Google texts',
-    'set its end', 'throw its change away', 'cancel its approval for later']);
+    'set its end', 'throw its change away', 'cancel its approval for later', 'add a language to it']);
 
 it('says which categories a member may write in, and changes nothing, when the post left them while the list or the editor waited for it', function (string $call, array $typed = []): void {
     $gone = in_array($call, ['restore', 'forceDelete'], true);
@@ -2898,6 +2901,31 @@ it('puts a website off when content past its end time is held by another write, 
     $this->artisan($command)->assertSuccessful();
     expect($statuses(...$here))->toBe(['archived', 'archived']);
 })->with(['posts and pages' => ['entries:unpublish-due', 'entries'], 'products' => ['products:unpublish-due', 'products']]);
+
+it('tells the person to try again when a category is still being moved after three seconds, and waits no longer', function (): void {
+    $made = app(Tenancy::class)->enter(1, static fn (): array => ['user' => dlbUser(), 'post' => dlbPost(dlbGroup('posts'))]);
+    $this->actingAs($made['user']);
+    $admin = DB::connection('pgsql_admin');
+    app(Tenancy::class)->enter(1, function () use ($made, $admin): void {
+        $limit = static fn (): mixed => DB::scalar("select current_setting('lock_timeout')");
+        $page = Livewire::actingAs($made['user'])->test(Index::class, ['section' => 'posts']);
+        $before = $limit();
+        DB::statement("set local statement_timeout = '15s'");   // a wait without a limit fails here instead of holding the run
+        $admin->beginTransaction();
+        try {
+            $admin->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['document_sections:1']);   // as the move holds it
+            $since = hrtime(true);
+            $page->call('changeStatus', $made['post']->ulid, 'published')->assertOk()->assertDispatched('bs-toast', text: __('entries.conflict_again'));
+            expect((hrtime(true) - $since) / 1e9)->toBeGreaterThan(2.5)->toBeLessThan(10.0);
+        } finally {
+            $admin->rollBack();
+        }
+        expect($made['post']->fresh()->status)->toBe('draft')->and($limit())->toBe($before);
+
+        $page->call('changeStatus', $made['post']->ulid, 'published')->assertOk();
+        expect($made['post']->fresh()->status)->toBe('published')->and($limit())->toBe($before);
+    });
+});
 
 it('tells the person to try again when their change met another one, and the page goes on', function (string $screen): void {
     app(Tenancy::class)->enter(1, function () use ($screen): void {

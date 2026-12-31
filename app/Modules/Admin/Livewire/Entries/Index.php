@@ -2680,6 +2680,7 @@ final class Index extends Component
                     }
                 };
                 foreach ($this->selectedChunks($ulids) as $chunk) {
+                    app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now that these rows are held
                     if ($skipHeld) {
                         $open += $this->holds(array_values(array_map(static fn (Entry $entry): int => $entry->id, $chunk->all())));
                     }

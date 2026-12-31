@@ -13,6 +13,7 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\BlankEntrySlug;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryDraftFields;
@@ -86,6 +87,7 @@ final readonly class AddEntryLanguageDraft
             // the lock first, then every question on the row as it is now (this website's rows only)
             $stored = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->first()
                 ?? throw new EntryLanguageRejectedException('gone');
+            app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
             if (! $gate->allows('update', $stored)) {
                 throw new AuthorizationException(__('entries.err_update_forbidden'));
             }
