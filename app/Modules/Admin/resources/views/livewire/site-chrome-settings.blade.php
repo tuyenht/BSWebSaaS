@@ -15,7 +15,7 @@
     $hint = 'm-0 mt-1 text-small text-text-muted';
     $input = 'field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text';
     $seg = 'inline-flex max-w-full flex-wrap overflow-hidden rounded border border-border-input bg-surface';
-    $segItem = 'inline-flex min-h-control cursor-pointer items-center gap-1.5 px-3 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-hit has-[:checked]:bg-admin-primary has-[:checked]:font-semibold has-[:checked]:text-white has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-primary-text';
+    $segItem = 'inline-flex min-h-control cursor-pointer items-center gap-1.5 px-3 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-hit has-[:checked]:bg-primary has-[:checked]:font-semibold has-[:checked]:text-white has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-primary-text';
     $two = 'grid grid-cols-1 gap-3 @min-[45rem]/ch:grid-cols-2';
     $three = 'grid grid-cols-1 gap-3 @min-[45rem]/ch:grid-cols-2 @min-[60rem]/ch:grid-cols-3';
     $act = 'inline-flex size-control shrink-0 cursor-pointer items-center justify-center rounded border border-border-input bg-surface text-text transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45 any-pointer-coarse:size-hit';
