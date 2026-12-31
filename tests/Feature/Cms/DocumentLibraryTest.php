@@ -834,6 +834,30 @@ it('keeps in the Trash the only file of a post that comes into the library, unti
         ->and($free())->toBe([$made['file']->id]);
 })->with(['its category moves', 'its category is deleted'])->with(['the post is on the website' => false, 'the post is in the Trash' => true]);
 
+it('takes a file out of the Trash only after the change that holds it there is done', function (): void {
+    $file = app(Tenancy::class)->enter(1, function (): Media {
+        $file = dlbComing()['file'];
+        $file->delete();
+
+        return $file;
+    });
+    $restore = static fn (): array => app(Tenancy::class)->enter(1, function () use ($file): array {
+        DB::statement("set local lock_timeout = '300ms'");
+
+        return app(TrashMedia::class)->restore(Media::onlyTrashed()->whereKey($file->id)->get())->pluck('id')->all();
+    });
+    $admin = DB::connection('pgsql_admin');
+
+    $admin->beginTransaction();
+    try {
+        $admin->table('media')->where('id', $file->id)->lock('for key share skip locked')->first(); // as a change into the library holds it
+        expect($restore)->toThrow('lock timeout');
+    } finally {
+        $admin->rollBack();
+    }
+    expect($restore())->toBe([$file->id]);
+});
+
 it('holds no file for a category of official documents that may not move into the library', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $made = dlbComing(LegalDocumentSection::KEY);

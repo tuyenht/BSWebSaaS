@@ -235,6 +235,31 @@ it('holds the documents staff published, then their files, before it locks a cat
         ->and(ContentPacks::in($this->siteId, fn () => app(LegalDocumentFiles::class)->of([$post])))->toHaveKey($post);
 });
 
+it('keeps in the Trash the only file of a published post while a load brings the post into the library', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    $file = pldAttach($this->siteId, pldStaffPost($this->siteId, 'thong-bao'));
+    ContentPacks::in($this->siteId, fn () => Media::query()->findOrFail($file)->delete());
+    pldPack($this->folder, ['items' => [pldSection(DocumentLibrary::KEY, PLD_CATEGORY)]]);
+    $admin = DB::connection('pgsql_admin');
+    // what taking it back out asks for: nothing comes back while the load holds the file
+    $free = static fn (): array => array_column($admin->select('select id from media where id = ? for update skip locked', [$file]), 'id');
+    expect($free())->toBe([$file]);
+    $found = null;
+    DB::listen(static function (QueryExecuted $query) use ($free, &$found): void {
+        if ($query->connectionName !== 'pgsql_admin' && preg_match('/^insert into "?content_sections/', strtolower($query->sql)) === 1) {
+            $found = $free();
+        }
+    });
+
+    [$exit] = ContentPacks::load();
+
+    expect($exit)->not->toBe(0) // a document on the website would be without a file
+        ->and($found)->toBe([])
+        ->and($free())->toBe([$file])
+        ->and(pldSections($this->siteId))->not->toContain(DocumentLibrary::KEY);
+});
+
 it('holds the file of a document whose publishing was under way when the load began', function (): void {
     pldPack($this->folder);
     ContentPacks::load();
