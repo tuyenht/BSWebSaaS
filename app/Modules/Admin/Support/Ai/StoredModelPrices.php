@@ -21,11 +21,12 @@ use Throwable;
  *
  * The rows of a call are those of its model's channels through the provider called, matched by its laravel/ai
  * driver as StoredAiKeys matches it, retired ones left out. There may be several (two accounts at one vendor, two
- * names of one model), and a call does not say which was its own: their price counts only when all of them have
- * the same one in force. A column of 0 is a price nobody entered (the table's default): a row without its input
+ * names of one model). A call whose channel is known (channel()) has that one's price; for any other the price counts
+ * only when all of them have the same one in force. A column of 0 is a price nobody entered (the table's default): a row without its input
  * or its output price prices no text. A price that was entered and does not count is reported, once a request.
  * A stored key names its provider, so the call's channel is that provider's; the server configuration's key names
- * none, so it says whose the channel is only while the driver has one provider entered (channel()).
+ * none, so it says whose the channel is only while the driver has one provider entered and that one has no address
+ * of its own (channel()).
  *
  * One query for each provider and model asked, kept for one request or queued job (scoped): the whole dated list,
  * a row for each price change, so that calls made at different moments each find their own; a price and a channel
@@ -61,7 +62,7 @@ final class StoredModelPrices implements ModelPrices
             $price = $row['price'] ?? null;
             if ($price === null || $agreed === null || ! $agreed->equals($price)) {
                 if (array_filter($rows) !== []) {
-                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. The channels the call may have gone through do not all have the same one, an input or output price is missing, or a price is out of range."));
+                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. Of the channels compared (the call's own, or every one of the model when that is not known) not all have the same one, an input or output price is missing, or a price is out of range."));
                 }
 
                 return null;
@@ -73,7 +74,8 @@ final class StoredModelPrices implements ModelPrices
 
     /**
      * The channels are those of now, without the retired ones. When one of a provider's two channels of a model is
-     * retired between a call and its record, the record names the other: the same provider, so its sum stays right.
+     * retired between a call and its record, the record names the other, and has its price: the provider is right, the
+     * cost only when both have the same price.
      */
     public function channel(string $provider, string $model, ?int $owner): ?int
     {

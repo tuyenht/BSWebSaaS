@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Livewire\Platform\Pricing\Index;
 use App\Modules\Admin\Models\Ai\AiModel;
 use App\Modules\Admin\Models\Ai\AiModelChannel;
+use App\Modules\Admin\Models\Ai\AiModelPrice;
 use App\Modules\Admin\Models\Ai\AiProvider;
 use App\Modules\Admin\Support\Ai\AiKeyVault;
 use App\Modules\Admin\Support\Ai\Console\AiCallFilter;
@@ -414,14 +415,20 @@ it('lists the call in the platform\'s AI log with its cost', function (): void {
         ->and($calls[0]->cost)->toBe(AiGateway::costMicroUsd(AiTask::Translate, 1000, 500));
 });
 
-it('records the channel and the stored key of the call, also when the provider refuses it, and none when no call was sent', function (string $case): void {
+it('records the channel and the stored key of the call, at that channel\'s price, also when the provider refuses it, and none when no call was sent', function (string $case): void {
     $staff = pnaStaff();
     config(['bs-ai.translate.provider' => 'anthropic', 'bs-ai.translate.model' => 'claude-haiku-4-5', 'bs-ai.translate.repair' => false]);
     $entered = ['vendor' => 'anthropic', 'driver' => 'anthropic', 'data_region' => 'us', 'status' => 'active'];
-    AiProvider::query()->create(['name' => 'Another organisation', 'org_ref' => 'org-1', ...$entered]);
+    $other = AiProvider::query()->create(['name' => 'Another organisation', 'org_ref' => 'org-1', ...$entered]);
     $provider = AiProvider::query()->create(['name' => 'Ours', 'org_ref' => 'org-2', ...$entered]);
     $model = AiModel::query()->create(['model_key' => 'claude-haiku-4-5', 'display_name' => 'A model', 'lab' => 'anthropic', 'capabilities' => '{text}']);
-    $channel = AiModelChannel::query()->create(['model_id' => $model->id, 'provider_id' => $provider->id, 'model_ref' => 'claude-haiku-4-5', 'status' => 'active']);
+    foreach ([[$other, 4_000_000, 20_000_000], [$provider, 2_000_000, 10_000_000]] as [$whose, $input, $output]) {
+        $channel = AiModelChannel::query()->create(['model_id' => $model->id, 'provider_id' => $whose->id, 'model_ref' => 'claude-haiku-4-5', 'status' => 'active']);
+        AiModelPrice::query()->create([
+            'channel_id' => $channel->id, 'input_micro_usd_per_mtok' => $input, 'output_micro_usd_per_mtok' => $output,
+            'cache_write_micro_usd_per_mtok' => 0, 'cache_read_micro_usd_per_mtok' => 0, 'effective_from' => '2026-01-01 00:00:00+00',
+        ]);
+    }
     app(AiKeyVault::class)->store($provider, 'For batches', 'test-key-for-batches-1', 'batch');
     $key = app(AiKeyVault::class)->store($provider, 'For anything', 'test-key-for-anything-2');
     app(StoredAiKeys::class)->changed();
@@ -442,6 +449,6 @@ it('records the channel and the stored key of the call, also when the provider r
     $whose = $case === 'not sent' ? ['channel_id' => 0, 'key_id' => null] : ['channel_id' => $channel->id, 'key_id' => $key->id];
     expect($done['why'])->toBe($case === 'answered' ? 'done' : 'failed')
         ->and((array) $admin->table('ai_usage_events')->sole(['channel_id', 'key_id', 'site_id', 'units_charged', 'cost_micro_usd']))
-        ->toBe([...$whose, 'site_id' => null, 'units_charged' => 0, 'cost_micro_usd' => $case === 'answered' ? 1_500 : 0])
+        ->toBe([...$whose, 'site_id' => null, 'units_charged' => 0, 'cost_micro_usd' => $case === 'answered' ? 1_000 * 2 + 100 * 10 : 0])
         ->and((array) $admin->table('ai_usage_daily')->sole(['channel_id', 'key_id']))->toBe($whose);
 })->with(['answered', 'refused', 'not sent']);
