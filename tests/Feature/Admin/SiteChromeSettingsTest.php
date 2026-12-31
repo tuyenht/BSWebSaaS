@@ -214,7 +214,8 @@ it('adds a top bar item and a branch with a key of its own', function (): void {
         $b = $lw->instance()->order['branches'][1];
         $lw->set("top.{$t}.kind", 'link')->set("top.{$t}.text.vi", 'Bảng giá')->set("top.{$t}.value", '/bang-gia')
             ->set("branches.{$b}.title.vi", 'Nhà máy 1')->set("branches.{$b}.lat", '21.1')->set("branches.{$b}.lng", '105')
-            ->call('save')->assertHasNoErrors();
+            ->call('save')->assertHasNoErrors()->assertSet('askFirst', true) // its first header
+            ->call('confirmFirst')->assertHasNoErrors()->assertReturned(true);
     });
 
     expect(chromeScreenGet('header')['top_bar']['items'])->toEqual([['kind' => 'link', 'text' => ['vi' => 'Bảng giá'], 'url' => '/bang-gia', 'from' => 'xs']])
@@ -352,13 +353,14 @@ it('is in the settings menu right after the general information', function (): v
 
 it('asks before the first save turns a classic header or footer into the rich one', function (string $field, mixed $value, string $row): void {
     chromeScreenOn(function (Testable $lw) use ($field, $value, $row): void {
+        $stored = fn (): bool => SiteSetting::query()->where('group_name', 'storefront')->where('key', $row)->exists();
         $lw->set($field, $value)->call('save')->assertReturned(false)->assertSet('askFirst', true)
             ->assertSee(__('admin.chrome.first_'.$row))->assertDontSee(__('admin.chrome.first_'.($row === 'header' ? 'footer' : 'header')));
-        expect(chromeScreenGet($row))->toBeNull();
+        expect($stored())->toBeFalse();
         $lw->call('cancelFirst')->assertSet('askFirst', false)->assertSet($field, $value);
-        expect(chromeScreenGet($row))->toBeNull();
+        expect($stored())->toBeFalse();
         $lw->call('save')->call('confirmFirst')->assertReturned(true)->assertSet('askFirst', false);
-        expect(chromeScreenGet($row))->not->toBeNull();
+        expect($stored())->toBeTrue();
         // from now on the site has the rich one: no question
         $lw->set($field, is_bool($value) ? ! $value : 'Khác')->call('save')->assertReturned(true);
     });
@@ -438,6 +440,7 @@ it('opens with the same few reads however long the lists are', function (): void
 
         return $count;
     };
+    $reads(2, 2); // what the first page of a test run reads once
     $few = $reads(1, 1);
 
     expect($reads(4, 12))->toBe($few)->and($few)->toBeLessThanOrEqual(25);

@@ -256,7 +256,7 @@ it('reads every branch field for a branch map, while the footer keeps its own sh
     expect($branches)->toHaveCount(12)
         ->and($branches[0])->toBe([
             'key' => 'nha-may-1', 'title' => 'NHÀ MÁY 1', 'full_name' => 'Nhà máy 1 – Xuân Sơn', 'locality' => 'Trung Giã', 'area' => 2000,
-            'name' => 'Lắp ráp', 'address' => 'Đường 418', 'map_url' => null, 'map_query' => 'Cơ khí An Vinh',
+            'name' => 'Lắp ráp', 'address' => 'Đường 418', 'phone' => null, 'map_url' => null, 'map_query' => 'Cơ khí An Vinh',
             'lat' => 21.2983367, 'lng' => 105.8672342, 'approximate' => false, 'image_media_id' => 7,
         ])
         // a key already taken, an out-of-range pair and a picture that is not an id are not read

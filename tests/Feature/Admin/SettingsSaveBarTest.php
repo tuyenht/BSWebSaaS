@@ -338,7 +338,7 @@ it('answers the bar with true only when a section really saved', function (strin
     'catalog' => [CatalogSettings::class, fn (Testable $lw) => $lw->set('mode', 'commerce')],
     'brand writing style' => [AiVoice::class, fn (Testable $lw) => $lw->call('addNote', 'Câu ngắn.'), fn () => sbVoiceAdmin()],
     'floating contact' => [FloatingContactSettings::class, fn (Testable $lw) => $lw->call('toggleEnabled')],
-    'header and footer' => [SiteChromeSettings::class, fn (Testable $lw) => $lw->set('header.text_size', true)],
+    'header and footer' => [SiteChromeSettings::class, fn (Testable $lw) => $lw->set('header.text_size', true), fn () => sbHeaderAdmin()],
     'integrations' => [IntegrationsSettings::class, fn (Testable $lw) => $lw->set('tokens.google', 'abcdefghijklmnopqrstuvwxyz')],
     'login security' => [LoginSecuritySettings::class, fn (Testable $lw) => $lw->set('turnstileLogin', false), fn () => sbOperator()],
     'website appearance: "Có tìm kiếm"' => [WebsiteAppearanceSettings::class, fn (Testable $lw) => $lw->call('toggleSearch'), fn () => sbHeaderAdmin()],

@@ -261,7 +261,7 @@ it('without the plan’s tracking tools is not switched on or changed, and may b
     // the saved token shows as paused, not as running: the website does not print it
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         $html = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->html();
-        $row = substr($html, (int) strpos($html, 'data-int-cloudflare'), 9000);
+        $row = strstr((string) strstr($html, 'data-int-cloudflare'), '</section>', true); // the last row of its group
         expect($row)->toContain('data-paused-chip')->toContain('data-paused-status')->not->toContain(__('admin.int.conn_browser'));
     });
 
