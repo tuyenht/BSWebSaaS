@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
@@ -20,6 +21,9 @@ use Illuminate\Support\Facades\Hash;
 beforeEach(function (): void {
     truncateRbac();
     DB::connection('pgsql_admin')->statement('truncate users restart identity cascade');
+    // whatever the machine that runs this has set for its own first account
+    config(['admin.super_admin.password' => '']);
+    fakePwnedVerifier();
 });
 
 it('seeds the platform operator with a ulid and the super_admin role', function (): void {
@@ -48,6 +52,17 @@ it('holds the password set for the operator to the rule of every new one', funct
     'leaked elsewhere' => ['mat-khau-da-lo-ra', true, false],
     'a good one' => ['mat-khau-da-chon-2027', false, true],
 ]);
+
+it('asks the operator for the length the platform set', function (): void {
+    app(PlatformSettings::class)->put('security', 'sign_in_rules', ['password_min' => 14]);
+    config(['admin.super_admin.password' => 'mat-khau-13ky']);
+
+    expect(fn () => $this->seed(DatabaseSeeder::class))->toThrow(RuntimeException::class, 'SUPER_ADMIN_PASSWORD');
+
+    config(['admin.super_admin.password' => 'mat-khau-14-ky']);
+    $this->seed(DatabaseSeeder::class);
+    expect(User::query()->where('email', 'admin@baoson.net')->exists())->toBeTrue();
+})->after(fn () => DB::connection('pgsql_admin')->table('platform_settings')->where('key', 'sign_in_rules')->delete());
 
 it('refuses an operator address that belongs to a website', function (): void {
     seedTenancy();

@@ -19,8 +19,10 @@ use App\Modules\Theme\Chrome\StorefrontCsp;
 use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Cache\RateLimiter;
+use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -30,6 +32,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Illuminate\Validation\NotPwnedVerifier;
 
 /*
  * The sign-up pages on the sign-up host (SIGNUP_HOST = signup.test in phpunit.xml): step 1 «Tạo tài
@@ -48,6 +51,7 @@ beforeEach(function (): void {
     $this->freezeSecond();
     Cache::flush();
     Notification::fake();
+    fakePwnedVerifier();
     config([
         'signup.enabled' => true,
         'signup.store' => null,
@@ -353,6 +357,53 @@ it('asks for a password as long as the platform says, and says that length on th
     suStart(suEmail(), ['password' => str_repeat('à', $min)])->assertSessionHasNoErrors();
     Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
 })->with(['as shipped' => [null, 10], 'fourteen' => [['password_min' => 14], 14]]);
+
+it('refuses a password known from a leak, asked for only once the rest and the bot check passed', function (): void {
+    $asked = 0;
+    app()->instance(UncompromisedVerifier::class, new class($asked) implements UncompromisedVerifier
+    {
+        public function __construct(private int &$asked) {}
+
+        /** @param  array<string, mixed>  $data */
+        public function verify($data): bool
+        {
+            $this->asked++;
+
+            return $data['value'] !== 'mat-khau-da-lo-ra';
+        }
+    });
+    suStart(suEmail(), ['password' => 'mat-khau-da-lo-ra', 'terms' => null])->assertSessionHasErrors('terms');
+    config(['services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
+    Http::fake(['*' => Http::response(['success' => false])]);
+    suStart(suEmail(), ['password' => 'mat-khau-da-lo-ra', 'cf-turnstile-response' => 'token'])->assertSessionHasErrors('bot');
+    expect($asked)->toBe(0);
+
+    config(['services.turnstile.site_key' => '', 'services.turnstile.secret_key' => '']);
+    suStart(suEmail(), ['password' => 'mat-khau-da-lo-ra'])
+        ->assertSessionHasErrors('password')
+        ->assertSessionDoesntHaveErrors('terms');
+    $html = (string) suPage()->getContent();
+    expect($asked)->toBe(1)->and(suToken())->toBeNull()
+        ->and($html)->toMatch('/<input id="su-password"[^>]*aria-invalid="true"/s')->toContain('Mật khẩu này đã từng bị rò rỉ ở nơi khác.')->not->toContain('mat-khau-da-lo-ra');
+    Notification::assertNothingSent();
+
+    suStart(suEmail(), ['password' => 'mat-khau-khac-2027'])->assertSessionHasNoErrors();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+});
+
+it('lets a sign-up through when the list of leaked passwords does not answer', function (): void {
+    app()->instance(UncompromisedVerifier::class, new NotPwnedVerifier(Http::getFacadeRoot(), 5));
+    $asked = [];
+    Http::fake(function (Request $request) use (&$asked): never {
+        $asked[] = parse_url($request->url(), PHP_URL_HOST);
+
+        throw new ConnectionException('down');
+    });
+
+    suStart()->assertSessionHasNoErrors();
+    expect($asked)->toBe(['api.pwnedpasswords.com']);
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+});
 
 it('shows and checks a changed password length at once', function (): void {
     $hint = fn (int $min): string => __('signup.page.field.password_hint', ['min' => $min]);
