@@ -525,7 +525,7 @@ it('draws the card with Google\'s email locked, the name filled in and both tick
     $page = sgReturn();
     $html = (string) $page->getContent();
     expect(sgText($page))->toContain(__('signup.page.google.title'), __('signup.page.google.lead'), 'an.nguyen@gmail.com', __('signup.page.google.submit'), __('signup.page.google.other'))
-        ->not->toContain(__('signup.page.field.password_hint'))
+        ->not->toContain(__('signup.page.field.password_hint', ['min' => 10]))
         ->and($html)->toContain('value="Nguyễn Văn An"')->not->toContain(' checked')->not->toContain('name="email"')
         ->and($page->headers->get('Content-Security-Policy'))->toBe(StorefrontCsp::header())
         ->and($page->headers->get('Cache-Control'))->toContain('no-store');
