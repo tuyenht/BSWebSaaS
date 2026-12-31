@@ -313,10 +313,11 @@ final readonly class AiGateway
         $output = $slot->usage->outputTokens();
         $cacheRead = $slot->usage->cacheReadTokens();
         $cacheWrite = $slot->usage->cacheWriteTokens();
+        $channel = self::channelOf($slot->task, $slot->usage);
         $used = $this->book->settle(
             $hold, $slot->attempt(), $status, $units, $errorCode, $slot->latencyMs(),
-            $input, $output, self::costMicroUsd($slot->task, $input, $output, $cacheRead, $cacheWrite, $slot->startedAt()),
-            $cacheRead, $cacheWrite, self::channelOf($slot->task, $slot->usage), $slot->usage->keyId(),
+            $input, $output, self::costMicroUsd($slot->task, $input, $output, $cacheRead, $cacheWrite, $slot->startedAt(), $channel),
+            $cacheRead, $cacheWrite, $channel, $slot->usage->keyId(),
         );
         if ($used !== null) {
             $slot->settled();
@@ -481,18 +482,18 @@ final readonly class AiGateway
      * ($input less both) is priced at `input`, a cache write at `cache_write`, a cache read at
      * `cache_read`. Cache counts that pass $input are priced in full, with no plain part:
      * never less than they say. With no cache tokens the cost is exactly $input × `input` + $output ×
-     * `output`, rounded up.
+     * `output`, rounded up. $channel: channelOf() the calls, when known; the price is then that channel's own.
      */
-    public static function costMicroUsd(AiTask $task, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0, ?CarbonInterface $at = null): int
+    public static function costMicroUsd(AiTask $task, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0, ?CarbonInterface $at = null, ?int $channel = null): int
     {
-        return self::modelCostMicroUsd(Cast::string(config("bs-ai.{$task->value}.model")), $input, $output, $cacheRead, $cacheWrite, AiProviderCall::providerOf($task->value), $at);
+        return self::modelCostMicroUsd(Cast::string(config("bs-ai.{$task->value}.model")), $input, $output, $cacheRead, $cacheWrite, AiProviderCall::providerOf($task->value), $at, $channel);
     }
 
     /**
      * costMicroUsd() for a model by name, whatever job it is set to: `ai:eval` compares models no job uses.
      * $provider: the one that was called; null, not known: the server configuration's price.
      */
-    public static function modelCostMicroUsd(string $model, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0, ?string $provider = null, ?CarbonInterface $at = null): int
+    public static function modelCostMicroUsd(string $model, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0, ?string $provider = null, ?CarbonInterface $at = null, ?int $channel = null): int
     {
         $input = max(0, $input);
         $output = max(0, $output);
@@ -501,7 +502,7 @@ final readonly class AiGateway
         if ($input === 0 && $output === 0 && $cacheRead === 0 && $cacheWrite === 0) {
             return 0;
         }
-        $price = self::listPrice($provider, $model, $at ?? now());
+        $price = self::listPrice($provider, $model, $at ?? now(), $channel);
         if ($price === null) {
             report(new RuntimeException("AI model {$model} has no list price (ai_model_prices, bs-ai.prices): its cost is recorded as 0."));
 
@@ -522,7 +523,7 @@ final readonly class AiGateway
      * only while both name the same input price, so it belongs to the same list; otherwise it stays unknown, and
      * a write is priced at 1.25× the input (rounded up) and a read at the input price: never less than it cost.
      */
-    private static function listPrice(?string $provider, string $model, CarbonInterface $at): ?ModelPrice
+    private static function listPrice(?string $provider, string $model, CarbonInterface $at, ?int $channel): ?ModelPrice
     {
         $entry = config('bs-ai.prices.'.$model);
         $configured = is_array($entry) ? new ModelPrice(
@@ -531,7 +532,7 @@ final readonly class AiGateway
             isset($entry['cache_write']) ? max(0, Cast::int($entry['cache_write'])) : null,
             isset($entry['cache_read']) ? max(0, Cast::int($entry['cache_read'])) : null,
         ) : null;
-        $listed = $provider !== null && app()->bound(ModelPrices::class) ? app(ModelPrices::class)->inForce($provider, $model, $at) : null;
+        $listed = $provider !== null && app()->bound(ModelPrices::class) ? app(ModelPrices::class)->inForce($provider, $model, $at, $channel) : null;
         if ($listed === null || $configured === null || $listed->input !== $configured->input) {
             return $listed ?? $configured;
         }
