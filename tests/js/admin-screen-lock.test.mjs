@@ -1103,3 +1103,12 @@ test('the style hides everything but the box while covered, and keeps it off the
     assert.match(css, /@media print \{\s*html\[data-bs-covered\] body > :not\(\[data-lock-cover\]\) \{\s*display: none !important;/);
     assert.match(readFileSync(new URL('../../resources/css/app.css', import.meta.url), 'utf8'), /@import '\.\/admin-screen-lock\.css'/);
 });
+
+test('what the page builder tells of its preview counts as use', () => {
+    const own = window.bsScreenUsed;
+    let told = 0;
+    window.bsScreenUsed = () => (told += 1);
+    window.bsPersonActed();
+    window.bsScreenUsed = own;
+    assert.equal(told, 1);
+});

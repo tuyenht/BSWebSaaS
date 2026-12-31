@@ -1,0 +1,281 @@
+// The screen locks itself after a time without use (resources/js/admin-screen-lock.js, learn/check/used), with a clock
+// the test moves. Orders of events across tabs: admin-screen-lock-orders. `node --test tests/js/admin-screen-idle.test.mjs`.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { MINUTE, USE, World, settle } from './admin-screen-lock-world.mjs';
+
+const start = (minutes) => new World(minutes).start();
+const kept = (w) => JSON.parse(w.store.get(USE) ?? 'null');
+const covered = (w) => w.tabs.map((tab) => tab.covered);
+const uses = (w) => w.writes.filter(([key]) => key === USE).length;
+async function open(tab) {
+    tab.unlock();
+    await settle();
+    assert.equal(tab.covered, false);
+}
+
+test('off: nothing is counted or kept, and nothing locks', async () => {
+    const w = await start(0);
+    w.tabs[0].use();
+    w.wait(600 * MINUTE);
+    assert.deepEqual(covered(w), [false, false]);
+    assert.equal(kept(w), null);
+    assert.deepEqual(w.tabs.map((tab) => tab.clocks.size), [0, 0]);
+});
+
+test('locks every tab and the server when the time is up, not before', async () => {
+    const w = await start(15);
+    w.wait(14 * MINUTE);
+    assert.deepEqual(covered(w), [false, false]);
+    w.wait(MINUTE);
+    await settle();
+    assert.deepEqual(covered(w), [true, true]);
+    assert.equal(w.session.locked, true);
+    assert.equal(w.tabs[0].locks + w.tabs[1].locks, 1);
+});
+
+test('use in one tab keeps the other open', async () => {
+    const w = await start(15);
+    for (let i = 0; i < 6; i += 1) {
+        w.wait(10 * MINUTE);
+        w.tabs[0].use();
+        assert.deepEqual(covered(w), [false, false]);
+    }
+    w.wait(15 * MINUTE);
+    assert.deepEqual(covered(w), [true, true]);
+});
+
+test('a steady hand writes once in a few seconds, and the last use still reaches the other tabs', async () => {
+    const w = await start(15);
+    const before = uses(w);
+    for (let i = 0; i < 200; i += 1) {
+        w.now += 50;
+        w.tabs[0].use('pointermove', { screenX: i, screenY: 0 });
+    }
+    assert.ok(uses(w) - before <= 3, `${uses(w) - before} writes in 10 seconds`);
+    const last = w.now;
+    w.now += 5_000;
+    w.tabs.forEach((tab) => tab.tick());
+    assert.ok(last - kept(w).at <= 1_000);
+});
+
+test('a use right after a page has loaded is told to the other tabs at once', async () => {
+    const w = await start(15);
+    w.wait(10 * MINUTE);
+    w.tabs[1].load();
+    w.now += 1_000;
+    w.tabs[1].use();
+    assert.equal(kept(w).at, w.now);
+});
+
+test('keys, presses, touches, the wheel and a moving pointer are use, heard without holding the page up', async () => {
+    const w = await start(15);
+    const [tab] = w.tabs;
+    let at = 0;
+    for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove']) {
+        assert.ok(tab.heardBy[type].some(({ options }) => options?.passive && options.capture), type);
+        w.wait(10 * MINUTE);
+        tab.use(type, { screenX: at += 1, screenY: 0 });
+        tab.use(type, { screenX: at += 1, screenY: 0 });
+        assert.equal(kept(w).at, w.now, type);
+    }
+});
+
+test('an event of a script, the page moving under a resting pointer and an answer of the server are no use', async () => {
+    const w = await start(15);
+    const [tab] = w.tabs;
+    const { at } = kept(w);
+    const { used } = w;
+    w.wait(10 * MINUTE);
+    tab.use('keydown', { isTrusted: false });
+    tab.use('pointermove', { screenX: 5, screenY: 5 });
+    tab.use('pointermove', { screenX: 5, screenY: 5 });
+    await tab.window.fetch('/late', { wait: Promise.resolve(200) });
+    assert.equal(kept(w).at, at);
+    w.used = used;
+    w.wait(5 * MINUTE);
+    assert.equal(tab.covered, true);
+});
+
+test('what the person does in the preview of the page builder is use', async () => {
+    const w = await start(15);
+    w.wait(10 * MINUTE);
+    w.tabs[0].window.bsScreenUsed();
+    assert.equal(kept(w).at, w.now);
+});
+
+test('after a sleep the first sign of life locks: it does not count as use', async () => {
+    const life = {
+        move: (tab) => { tab.use('pointermove', { screenX: 1, screenY: 1 }); tab.use('pointermove', { screenX: 2, screenY: 1 }); },
+        key: (tab) => tab.use(),
+        shown: (tab) => tab.document.dispatchEvent(new Event('visibilitychange')),
+        focus: (tab) => tab.window.dispatchEvent(new Event('focus')),
+        restored: (tab) => tab.window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })),
+    };
+    for (const [name, act] of Object.entries(life)) {
+        const w = await start(15);
+        w.now += 180 * MINUTE;
+        act(w.tabs[0]);
+        await settle();
+        assert.deepEqual(covered(w), [true, true], name);
+        assert.equal(w.session.locked, true, name);
+    }
+});
+
+test('a tab that slept while another was used stays open', async () => {
+    const w = await start(15);
+    w.tabs[1].sleep();
+    w.wait(10 * MINUTE);
+    w.tabs[0].use();
+    w.wait(10 * MINUTE);
+    w.tabs[1].wake();
+    assert.deepEqual(covered(w), [false, false]);
+});
+
+test('a last use ahead of the clock counts as now, and the time then runs on', async () => {
+    for (const refuses of [false, true]) {
+        const w = new World(15);
+        w.refuses = refuses;
+        await w.start();
+        w.tabs[0].use();
+        w.clockBack(120 * MINUTE);
+        assert.deepEqual(covered(w), [false, false]);
+        if (!refuses) {
+            assert.equal(kept(w).at, w.now);
+        }
+        w.wait(10 * MINUTE);
+        w.tabs[0].use();
+        w.wait(10 * MINUTE);
+        assert.equal(w.tabs[0].covered, false);
+        w.wait(5 * MINUTE);
+        assert.deepEqual(covered(w), [true, true]);
+    }
+});
+
+test('a page opened again after the time is locked at once; the first of a new sign-in is not', async () => {
+    const w = await start(15);
+    w.tabs.forEach((tab) => tab.sleep());
+    w.now += 20 * MINUTE;
+    w.signIn(w.tabs[0], 'm1');
+    await settle();
+    assert.equal(w.tabs[0].covered, false);
+    w.tabs[0].sleep();
+    w.now += 20 * MINUTE;
+    w.tabs[0].load();
+    await settle();
+    assert.equal(w.tabs[0].covered, true);
+    assert.equal(w.session.locked, true);
+});
+
+test('counts nothing while covered, and begins again with the unlock', async () => {
+    const w = await start(15);
+    w.wait(16 * MINUTE);
+    await settle();
+    w.wait(300 * MINUTE);
+    assert.equal(w.tabs[0].locks + w.tabs[1].locks, 1);
+    await open(w.tabs[1]);
+    assert.deepEqual(covered(w), [false, false]);
+    w.wait(14 * MINUTE);
+    assert.deepEqual(covered(w), [false, false]);
+    w.wait(MINUTE);
+    assert.deepEqual(covered(w), [true, true]);
+});
+
+test('the page loaded after the lock page is open, however old the last use', async () => {
+    const w = await start(15);
+    w.wait(16 * MINUTE);
+    await settle();
+    w.wait(300 * MINUTE);
+    const [tab] = w.tabs;
+    tab.load();
+    await settle();
+    assert.equal(tab.p.page, true);
+    tab.unlock();
+    await settle();
+    assert.equal(tab.reloading, true);
+    tab.load();
+    assert.equal(tab.covered, false);
+});
+
+test('one timer over wire:navigate, with the minutes of the newest page, in every tab', async () => {
+    const w = await start(0);
+    const [tab, other] = w.tabs;
+    w.minutes = 30;
+    tab.show(w.page());
+    assert.deepEqual([tab.clocks.size, other.clocks.size], [1, 1]);
+    const early = w.page();
+    w.minutes = 15;
+    tab.show(w.page());
+    tab.show(early); // fetched before, or kept for Back: its word is older
+    assert.equal(tab.clocks.size, 1);
+    assert.equal(kept(w).minutes, 15);
+    w.wait(16 * MINUTE);
+    await settle();
+    assert.deepEqual(covered(w), [true, true]);
+    await open(other);
+    w.minutes = 0;
+    tab.show(w.page());
+    assert.deepEqual([tab.clocks.size, other.clocks.size], [0, 0]);
+    w.wait(100 * MINUTE);
+    assert.deepEqual(covered(w), [false, false]);
+});
+
+test('a choice saved on this page holds without another page', async () => {
+    const w = await start(0);
+    const [tab] = w.tabs;
+    Object.assign(tab.p, { minutes: 15, stamp: w.page().stamp }); // the row of the setting, drawn again by the save
+    w.now += 2_000;
+    tab.use();
+    assert.equal(kept(w).minutes, 15);
+    w.wait(15 * MINUTE);
+    assert.deepEqual(covered(w), [true, true]);
+});
+
+test('turned off while the screen is locked: it stays locked', async () => {
+    const w = await start(15);
+    w.wait(16 * MINUTE);
+    await settle();
+    w.minutes = 0;
+    w.tabs[0].load();
+    await settle();
+    assert.deepEqual(covered(w), [true, true]);
+    assert.equal(w.session.locked, true);
+});
+
+test('where the storage refuses, a tab counts for itself', async () => {
+    const w = new World(15);
+    w.refuses = true;
+    await w.start();
+    w.wait(10 * MINUTE);
+    w.tabs[0].use();
+    w.wait(10 * MINUTE);
+    assert.deepEqual(covered(w), [false, true]);
+});
+
+test('a tab left from an earlier sign-in lets the live session lock first, and locks alone when it is the only one', async () => {
+    const w = await start(15);
+    w.signIn(w.tabs[1], 'm2');
+    await settle();
+    w.now += 15 * MINUTE;
+    w.tabs.forEach((tab) => tab.tick());
+    await settle();
+    assert.deepEqual(w.tabs.map((tab) => tab.locks), [0, 1]);
+    assert.deepEqual(covered(w), [true, true]);
+    assert.equal(w.session.locked, true);
+
+    const alone = await start(15);
+    alone.signIn(alone.tabs[1], 'm1');
+    alone.tabs[1].away = true;
+    alone.wait(15 * MINUTE);
+    assert.equal(alone.tabs[0].covered, true);
+});
+
+test('a page without the box never locks', async () => {
+    const w = await start(15);
+    const [tab, other] = w.tabs;
+    other.away = true;
+    tab.box.destroy();
+    w.wait(100 * MINUTE);
+    tab.use();
+    assert.equal(tab.locks, 0);
+});
