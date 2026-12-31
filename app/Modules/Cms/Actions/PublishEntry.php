@@ -6,6 +6,7 @@ use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
@@ -63,6 +64,7 @@ final readonly class PublishEntry
      * @throws AuthorizationException the actor may neither publish nor send this entry
      * @throws WorkflowGovernedException a workflow governs this entry — move it via a transition
      * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website
+     * @throws SectionChangedMeanwhileException its section changed while this waited: nothing was written, try again
      */
     public function handle(Entry $entry, string $locale, User $actor): string
     {
@@ -82,6 +84,7 @@ final readonly class PublishEntry
      * @throws AuthorizationException the actor may neither publish nor send this entry
      * @throws WorkflowGovernedException a workflow governs this entry — move it via a transition
      * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website
+     * @throws SectionChangedMeanwhileException its section changed while this waited: nothing was written, try again
      */
     public function attempt(Entry $entry, string $locale, User $actor): array
     {

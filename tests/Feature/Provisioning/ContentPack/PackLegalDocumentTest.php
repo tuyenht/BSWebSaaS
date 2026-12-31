@@ -1,13 +1,16 @@
 <?php
 
+use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\DocumentLibrary;
+use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Provisioning\ContentPack\Applier;
@@ -16,10 +19,12 @@ use App\Modules\Provisioning\ContentPack\PackRejected;
 use App\Modules\Provisioning\ContentPack\Plan;
 use App\Modules\Provisioning\ContentPack\PlanItem;
 use App\Modules\Provisioning\ContentPack\Planner;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Tests\Fixtures\ContentPacks;
 use Tests\Fixtures\StorefrontCards;
 
@@ -287,3 +292,118 @@ it('holds the file of a document whose publishing was under way when the load be
 
     expect($exit)->toBe(0, $output)->and($free)->toBe([]);
 });
+
+/** A whole load as another request runs it, on a connection of its own that gives up a lock after 300 ms. @return array{0: int, 1: string} */
+function pldLoadBeside(int $siteId): array
+{
+    config(['database.connections.pgsql_beside' => config('database.connections.pgsql')]);
+    $mine = DB::getDefaultConnection();
+    DB::listen(static function (QueryExecuted $query): void {
+        if ($query->connectionName === 'pgsql_beside' && str_contains($query->sql, 'set_config')) {
+            DB::connection('pgsql_beside')->statement("set local lock_timeout = '300ms'");
+        }
+    });
+    DB::setDefaultConnection('pgsql_beside');
+    try {
+        return ContentPacks::load();
+    } finally {
+        DB::setDefaultConnection($mine);
+        app(CurrentSite::class)->setId($siteId);
+    }
+}
+
+it('makes no document library while a post without a file is being put on the website in its category', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    $post = pldStaffPost($this->siteId, 'thong-bao', 'draft');
+    pldPack($this->folder, ['items' => [pldSection(DocumentLibrary::KEY, PLD_CATEGORY)]]);
+    $user = User::factory()->create();
+    Gate::before(static fn (): bool => true);
+    $load = null;
+    DB::listen(function (QueryExecuted $query) use (&$load): void {
+        if ($load === null && $query->connectionName !== 'pgsql_beside' && str_starts_with($query->sql, 'update "entries"') && in_array('published', $query->bindings, true)) {
+            $load = [];
+            $load = pldLoadBeside($this->siteId);
+        }
+    });
+
+    ContentPacks::in($this->siteId, fn () => app(PublishEntry::class)->handle(Entry::query()->findOrFail($post), 'vi', $user));
+
+    expect($load[0] ?? null)->not->toBe(0)
+        ->and($load[1] ?? '')->toContain('lock timeout')->toContain('pg_advisory_xact_lock(')
+        ->and(pldSections($this->siteId))->not->toContain(DocumentLibrary::KEY);
+
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->not->toBe(0)->and($output)->toContain('documents of the library without a file: 1 (');
+});
+
+it('holds no document for a load on a website without the library, when the pack makes none', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    pldAttach($this->siteId, pldStaffPost($this->siteId, 'thong-bao'));
+    $held = [];
+    DB::listen(static function (QueryExecuted $query) use (&$held): void {
+        if (str_contains($query->sql, 'from "entries"') && str_contains($query->sql, '"mediables"') && str_ends_with($query->sql, 'for update')) {
+            $held[] = $query->sql;
+        }
+    });
+
+    pldPack($this->folder, ['items' => [pldSection('noi_quy', PLD_CATEGORY)]]);
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output)
+        ->and(pldSections($this->siteId))->toContain('noi_quy')
+        ->and($held)->toBe([]);
+
+    // the library itself, on a category of its own: from now on every load that writes a category holds them
+    pldPack($this->folder, ['items' => [pldSection('noi_quy', PLD_CATEGORY), pldSection(DocumentLibrary::KEY, PLD_OUTSIDE)]]);
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output)->and($held)->toHaveCount(1);   // before it waits for the sections, never after
+});
+
+it('makes no official document of a post being published or re-filed, on a website with that section alone', function (string $road, bool $stored): void {
+    // the website has the section, on another category, or the load makes it on the post's
+    $section = pldSection(LegalDocumentSection::KEY, $stored ? PLD_OUTSIDE : PLD_CATEGORY);
+    pldPack($this->folder, $stored ? ['items' => [$section]] : []);
+    ContentPacks::load();
+    expect(in_array(LegalDocumentSection::KEY, pldSections($this->siteId), true))->toBe($stored);
+    ContentPacks::in($this->siteId, static function (): void {
+        $own = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 9]);
+        $own->translations()->create(['locale' => 'vi', 'name' => 'Tin riêng', 'slug' => 'tin-rieng']);
+    });
+    $post = $road === 'published' ? pldStaffPost($this->siteId, 'thong-bao', 'draft') : pldStaffPost($this->siteId, 'tin-rieng');
+    pldPack($this->folder, ['items' => [$section, ...$stored ? [pldSection('noi_quy', PLD_CATEGORY)] : []]]);
+    $user = User::factory()->create();
+    Gate::before(static fn (): bool => true);
+    $load = null;
+    $asked = false;
+    // the post's section has been read under the lock, and nothing is stored yet
+    DB::listen(function (QueryExecuted $query) use (&$load, &$asked): void {
+        if ($load !== null || $query->connectionName === 'pgsql_beside') {
+            return;
+        }
+        $asked = $asked || str_contains($query->sql, 'pg_advisory_xact_lock_shared');
+        if ($asked && str_contains($query->sql, 'content_section_categories')) {
+            $load = [];
+            $load = pldLoadBeside($this->siteId);
+        }
+    });
+
+    ContentPacks::in($this->siteId, static function () use ($road, $post, $user): void {
+        $entry = Entry::query()->findOrFail($post);
+        $road === 'published'
+            ? app(PublishEntry::class)->handle($entry, 'vi', $user)
+            : app(EntryCategoryWriter::class)->assign($entry, [(int) TaxonomyTranslation::query()->where('slug', 'thong-bao')->value('taxonomy_id')], $user);
+    });
+
+    expect($load[0] ?? null)->not->toBe(0)
+        ->and($load[1] ?? '')->toContain('lock timeout')->toContain('pg_advisory_xact_lock(');
+
+    [$exit, $output] = ContentPacks::load();
+    expect(pldSections($this->siteId))->not->toContain(DocumentLibrary::KEY);
+    if ($stored) {
+        expect($exit)->toBe(0, $output)->and(pldSections($this->siteId))->toContain('noi_quy');
+
+        return;
+    }
+    expect($exit)->not->toBe(0)->and($output)->toContain('official documents without their type, number, issued_on or issuer: 1 (');
+})->with(['published', 're-filed'])->with(['made by the load' => false, 'there already' => true]);
