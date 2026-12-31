@@ -86,8 +86,12 @@ final class SetGooglePictureKeys extends Command
 
     private function turn(PlatformSettings $settings, bool $on): int
     {
-        if (! self::filled($settings->get(PictureSources::GROUP, PictureSources::KEY))) {
+        $row = $settings->get(PictureSources::GROUP, PictureSources::KEY);
+        if (! self::filled($row)) {
             return $this->refuse('No keys are set. Run the command without an option to set them.');
+        }
+        if ($on && ! self::readable($row)) {
+            return $this->refuse('The stored secret can no longer be read, so Google Drive cannot work. Run the command without an option to set the keys again.');
         }
         $written = $this->write($settings, $on ? self::AUDIT_ON : self::AUDIT_OFF, static fn (?array $row): ?array => $row === null || ($row['drive'] ?? null) === $on ? null : [...$row, 'drive' => $on]);
 
@@ -105,7 +109,7 @@ final class SetGooglePictureKeys extends Command
             return self::SUCCESS;
         }
         $this->info('Keys are set (client ID '.self::ending(Cast::string($row['client_id'] ?? null)).'). Google Drive is '.(($row['drive'] ?? null) === true ? 'on.' : 'off.'));
-        if (SecretCipher::decrypt(Cast::string($row['client_secret'] ?? null)) === '') {
+        if (! self::readable($row)) {
             $this->warn('The stored secret can no longer be read, so Google Drive does not work: set the keys again.');
         }
 
@@ -147,6 +151,16 @@ final class SetGooglePictureKeys extends Command
     private static function filled(?array $row): bool
     {
         return $row !== null && Cast::string($row['client_id'] ?? null) !== '' && Cast::string($row['client_secret'] ?? null) !== '';
+    }
+
+    /**
+     * Whether the settings key still opens the stored secret.
+     *
+     * @param  array<string, mixed>|null  $row
+     */
+    private static function readable(?array $row): bool
+    {
+        return SecretCipher::decrypt(Cast::string($row['client_secret'] ?? null)) !== '';
     }
 
     /** The last four characters of the id's own part, enough to tell two apps apart. */

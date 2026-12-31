@@ -74,8 +74,11 @@ final readonly class GoogleDriveImportController
         $unknown = array_diff_key($ticket->ids, $files);
         if ($unknown !== []) {
             try {
-                $said = $this->drive->describe(Cast::string($ticket->accessToken), $unknown);
-            } catch (DriveFileRefusedException) {
+                $said = $this->slots->run(Cast::int(Auth::id()), fn (): array => $this->drive->describe(Cast::string($ticket->accessToken), $unknown));
+            } catch (DriveFileRefusedException $e) {
+                if ($e->reason === DriveFileRefusedException::BUSY) {
+                    return self::refused($e);
+                }
                 $this->tickets->forget($ticket); // the token is dead, and the pick with it
 
                 return self::expired();
@@ -115,9 +118,8 @@ final readonly class GoogleDriveImportController
             if ($e->reason === DriveFileRefusedException::PICK_EXPIRED) {
                 $this->tickets->forget($ticket);
             }
-            $busy = $e->reason === DriveFileRefusedException::BUSY;
 
-            return response()->json(['message' => $e->userMessage(), 'reason' => $e->reason], $busy ? 429 : 422, $busy ? ['Retry-After' => (string) self::RETRY_AFTER] : []);
+            return self::refused($e);
         } catch (RuntimeException $e) {
             report($e);
 
@@ -156,7 +158,7 @@ final readonly class GoogleDriveImportController
                 : new DriveFileRefusedException($file['error']);
         }
         $media = $this->importFile->handle(
-            $token, $id, $file['name'], self::SECONDS - (hrtime(true) - $started) / 1e9,
+            $token, $id, $file['name'], $file['size'], self::SECONDS - (hrtime(true) - $started) / 1e9,
             Cast::int(Auth::id()), mayRestore: Gate::allows('media.delete.any'), folderId: $ticket->folderId,
         );
         $this->tickets->imported($ticket, $place, $media->ulid);
@@ -215,6 +217,14 @@ final readonly class GoogleDriveImportController
             ...($ticket->reason === null ? [] : ['reason' => $ticket->reason]),
             ...($ticket->chosen > 0 ? ['count' => $ticket->chosen] : []),
         ], $status);
+    }
+
+    /** «Busy» passes by itself, and says when to try again. */
+    private static function refused(DriveFileRefusedException $e): JsonResponse
+    {
+        $busy = $e->reason === DriveFileRefusedException::BUSY;
+
+        return response()->json(['message' => $e->userMessage(), 'reason' => $e->reason], $busy ? 429 : 422, $busy ? ['Retry-After' => (string) self::RETRY_AFTER] : []);
     }
 
     /** Status says it as any other state; what needs a pick says that there is none. */

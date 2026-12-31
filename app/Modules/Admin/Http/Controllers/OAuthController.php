@@ -194,7 +194,14 @@ final readonly class OAuthController
         // Expired, already used or never ours: the flow is over, but the person still goes back to
         // the sign-in page of the website they started from when the value itself proves which.
         if (! is_array($data)) {
-            return $this->failBack(OAuthState::origin($state), OAuthError::StateMismatch);
+            $origin = OAuthState::origin($state);
+            if ($origin !== null && OAuthState::purpose($state) === PictureSources::DRIVE_PURPOSE
+                && $this->sites->resolve((string) parse_url($origin, PHP_URL_HOST)) !== null) {
+                // a pick signs no one in: its window ends where every pick ends, with nothing to hand over
+                return redirect()->away($this->originPath($origin, 'media/sources/return'));
+            }
+
+            return $this->failBack($origin, OAuthError::StateMismatch);
         }
 
         $origin = Cast::string($data['origin'] ?? null);

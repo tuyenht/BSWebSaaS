@@ -33,8 +33,8 @@ final readonly class GoogleDriveFiles
     /** How long all the descriptions together may take, in seconds. */
     private const float DESCRIBE_SECONDS = 8;
 
-    /** Google's reasons of a 403 that are about the app or its pace, not about the file. */
-    private const array NOT_THE_FILE = ['rateLimitExceeded', 'userRateLimitExceeded', 'dailyLimitExceeded', 'quotaExceeded', 'accessNotConfigured'];
+    /** Google's reasons of a 403 that are about the file itself. Any other is about the app, its rights or its pace. */
+    private const array THE_FILE = ['cannotDownloadFile', 'insufficientFilePermissions', 'cannotDownloadAbusiveFile'];
 
     public function __construct(private SafeHttp $http) {}
 
@@ -76,10 +76,10 @@ final readonly class GoogleDriveFiles
     }
 
     /**
-     * The file's bytes within $seconds in all, never more of them than the library takes, and their type as the
-     * bytes themselves say it.
+     * The file's bytes within $seconds in all, never more of them than the library takes, and the extension
+     * of the type the bytes themselves say.
      *
-     * @return array{bytes: string, mime: string, ext: string}
+     * @return array{bytes: string, ext: string}
      *
      * @throws DriveFileRefusedException|MediaRejectedException
      */
@@ -105,7 +105,7 @@ final readonly class GoogleDriveFiles
         $mime = (string) new finfo(FILEINFO_MIME_TYPE)->buffer($bytes);
         $ext = UploadMedia::MIME_EXT[$mime] ?? throw new MediaRejectedException('unsupported_type');
 
-        return ['bytes' => $bytes, 'mime' => $mime, 'ext' => $ext];
+        return ['bytes' => $bytes, 'ext' => $ext];
     }
 
     /** @return array{name: string, size: int|null, mime: string, error: string|null} */
@@ -152,7 +152,7 @@ final readonly class GoogleDriveFiles
         return match (true) {
             $status === 401 => new DriveFileRefusedException(DriveFileRefusedException::PICK_EXPIRED),
             $status === 404 => new DriveFileRefusedException(DriveFileRefusedException::NOT_FOUND),
-            $status === 403 && array_intersect($reasons, self::NOT_THE_FILE) === [] => new DriveFileRefusedException(DriveFileRefusedException::NO_DOWNLOAD),
+            $status === 403 && array_intersect($reasons, self::THE_FILE) !== [] => new DriveFileRefusedException(DriveFileRefusedException::NO_DOWNLOAD),
             default => DriveFileRefusedException::fetchFailed($status),
         };
     }

@@ -411,21 +411,38 @@ it('sends no browser on to Google\'s answer twice, nor after twenty minutes', fu
     $member = gdpMember();
     $used = gdpAsked(gdpStart($this, $member, gdpPickCode()))['state'];
     gdpCallback($this, $used)->assertRedirectContains('/admin/media/sources/return?token=');
-    gdpCallback($this, $used)->assertRedirect('http://a.test/admin/login?oauth_error=state_mismatch');
+    gdpCallback($this, $used)->assertRedirect('http://a.test/admin/media/sources/return');
 
     // another request that found the state before the first one forgot it gets nothing either
     $kept = Cache::get('oauth-state:'.($twice = gdpAsked(gdpStart($this, $member, gdpPickCode()))['state']));
     gdpCallback($this, $twice)->assertRedirectContains('/admin/media/sources/return?token=');
     gdpCallback($this, $twice.':used');
     Cache::put('oauth-state:'.$twice, $kept, 600);
-    gdpCallback($this, $twice)->assertRedirect('http://a.test/admin/login?oauth_error=state_mismatch');
+    gdpCallback($this, $twice)->assertRedirect('http://a.test/admin/media/sources/return');
 
     [$slow, $late] = [gdpStart($this, $member, gdpPickCode()), gdpStart($this, $member, $code = gdpPickCode())];
     $this->travel(19)->minutes();
     gdpCallback($this, gdpAsked($slow)['state'])->assertRedirectContains('/admin/media/sources/return?token=');
     $this->travel(2)->minutes();
-    gdpCallback($this, gdpAsked($late)['state'])->assertRedirect('http://a.test/admin/login?oauth_error=state_mismatch');
+    gdpCallback($this, gdpAsked($late)['state'])->assertRedirect('http://a.test/admin/media/sources/return');
+    // that page has nothing to end, and the pick is over once no answer can come
+    gdpBack($this, $member, 'http://a.test/admin/media/sources/return', null)->assertRedirect(GDP_LIBRARY);
     gdpAssertNotExchanged($member, $code);
+    $this->travel(122)->seconds();
+    expect(gdpTicket($member, $code))->toBeNull();
+});
+
+it('keeps a pick whose files were chosen past the time one may wait', function (): void {
+    $member = gdpMember();
+    $code = gdpPickCode();
+    gdpIn($member, function (PickTickets $tickets, Request $request) use ($code): void {
+        $tickets->open($request, $code, 'drive', null);
+        $tickets->ready($tickets->ofCode($request, $code), GDP_TOKEN, 3599, GDP_IDS);
+    });
+    $this->travel(25)->minutes();
+    expect(gdpTicket($member, $code)?->state)->toBe(PickState::Ready);
+    $this->travel(6)->minutes();
+    expect(gdpTicket($member, $code))->toBeNull();
 });
 
 it('keeps the browser\'s nonce past the slowest pick, and a sign-in at ten minutes', function (): void {
