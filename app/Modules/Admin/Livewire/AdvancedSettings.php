@@ -1251,7 +1251,7 @@ final class AdvancedSettings extends Component
             if (! array_key_exists($lc, $this->messages) || ! in_array('messages.'.$lc, $changed, true)) {
                 continue;
             }
-            $text = trim($this->messages[$lc] ?? '');
+            $text = trim($this->messages[$lc]);
             if ($text === '') {
                 unset($messages[$lc]);
             } else {
