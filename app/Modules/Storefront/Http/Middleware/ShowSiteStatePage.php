@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Http\Middleware;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\SignedInSession;
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Support\SiteMaintenance;
 use App\Modules\Storefront\Support\SiteState;
 use App\Modules\Storefront\Support\SiteStatePage;
@@ -32,7 +33,8 @@ use Symfony\Component\HttpFoundation\Response;
  * The maintenance setting rides the page's one settings read, so a visitor's request reads nothing
  * more; the member check costs a signed-in request two lookups, only while maintenance is on.
  * Sitemap and robots keep answering (crawlers read the 503 + Retry-After of each page, the standard
- * signal of a short closure); the admin and its sign-in never pass through here.
+ * signal of a short closure), but /llms.txt, which prints the pages' names and addresses, closes with
+ * them; the admin and its sign-in never pass through here.
  */
 final readonly class ShowSiteStatePage
 {
@@ -53,8 +55,8 @@ final readonly class ShowSiteStatePage
 
         if ($status === 'active') {
             // A path with a dot is a scanner's (StorefrontController): it keeps its plain 404 and
-            // reads none of the site's settings, maintenance or not.
-            if (str_contains(rawurldecode($request->path()), '.')) {
+            // reads none of the site's settings, maintenance or not. /llms.txt has a route of its own.
+            if (str_contains(rawurldecode($request->path()), '.') && ! str_ends_with('/'.$request->route()?->uri(), PageFormat::INDEX_PATH)) {
                 return $next($request);
             }
             $maintenance = $this->maintenance->active();

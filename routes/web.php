@@ -861,6 +861,11 @@ $storefrontPage = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, 'site.active',
     ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
+// The same with the state page of a site that is not open (ShowSiteStatePage) in place of a bare refusal.
+$storefrontSearch = [
+    StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
+    ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
+];
 
 // ── Per-tenant sitemap + robots (same middleware as storefront; registered BEFORE the
 //    fallback so these explicit routes win). public/robots.txt is deleted; this route
@@ -885,12 +890,13 @@ Route::get('/robots.txt', function (Request $request, SiteSeo $seo) {
 
 // The website's index for AI tools (LlmsTxtController): the default language unprefixed, every other
 // public language under its prefix, like the search page's addresses. Before the catch-all page route,
-// which refuses any address with a dot in it.
+// which refuses any address with a dot in it. It names the website's pages, so while the website is not open
+// (maintenance too) it answers like them.
 Route::get(PageFormat::INDEX_PATH, LlmsTxtController::class)
-    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
 Route::get('/{locale}'.PageFormat::INDEX_PATH, LlmsTxtController::class)
     ->where('locale', '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?')
-    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
 
 // The website's IndexNow key, read by the search engines to check that an announcement of its pages
 // (AnnounceSitePages) comes from it. Only this website's own key answers; any other name of that shape
@@ -924,10 +930,6 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    language under its prefix (the default's prefix a 301 to the unprefixed address; a first part that
 //    is no public language is an ordinary address the storefront serves, e.g. a post under /tv/). The storefront's own middleware, so a site that is not open shows its state
 //    page here too; its slug is reserved, so no content can take the address (PathBuilder). ─────────
-$storefrontSearch = [
-    StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-    ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
-];
 Route::get(PathBuilder::SEARCH_PATH, SearchController::class)
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
 Route::get('/{locale}'.PathBuilder::SEARCH_PATH, SearchController::class)

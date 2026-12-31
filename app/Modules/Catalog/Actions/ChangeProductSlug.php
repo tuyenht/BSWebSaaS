@@ -104,7 +104,7 @@ final class ChangeProductSlug
         $paths = app(AppRoutePaths::class);
         $owned = [];
         foreach ([$base, ...array_map(fn (int $n): string => $base.'-'.$n, range(2, Slugger::PROBE))] as $candidate) {
-            if ($paths->owns($candidate)) {
+            if ($paths->owns($candidate) || PathBuilder::isReserved($candidate)) {
                 $owned[] = $candidate;
             }
         }
@@ -142,7 +142,7 @@ final class ChangeProductSlug
         $path = app(PathBuilder::class)->forProduct($category, $slug, $locale);
 
         // A flat address is one path segment: the application's own paths (login, admin…) answer first.
-        if ($path === '/'.$slug && app(AppRoutePaths::class)->owns($slug)) {
+        if (PathBuilder::isReserved($path) || ($path === '/'.$slug && app(AppRoutePaths::class)->owns($slug))) {
             return __('catalog.slug_owner_page', ['slug' => $slug]);
         }
 

@@ -216,7 +216,7 @@ it('refuses the site search address for a category, new or renamed, as its own r
 
         expect(twRefusal(fn () => twCreate('Tìm kiếm', slug: 'tim-kiem')))->toBe('slug_reserved')
             ->and(twRefusal(fn () => app(UpdateTaxonomy::class)->handle($news, new TaxonomyData(slugs: ['vi' => 'tim-kiem']))))->toBe('slug_reserved')
-            ->and(__('categories.reason_slug_reserved', [], 'vi'))->toBe('Đường dẫn này dành cho một trang có sẵn của website (tìm kiếm hoặc thẻ) — thử thêm vài chữ vào cuối.')
+            ->and(__('categories.reason_slug_reserved', [], 'vi'))->toBe('Đường dẫn này dành cho phần có sẵn của website (tìm kiếm, thẻ hoặc tệp của hệ thống) — thử thêm vài chữ vào cuối.')
             ->and(twPage($news))->toBe('/tin-tuc')
             ->and(SiteRoute::query()->where('path', '/tim-kiem')->exists())->toBeFalse();
 
