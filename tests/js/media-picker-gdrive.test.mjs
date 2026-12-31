@@ -26,7 +26,7 @@ window.BroadcastChannel = class {
 const { createPickerGdrive, pickCode } = await import('../../resources/js/media-picker-gdrive.js');
 
 const msgs = { unsupported_type: 'sai loại', too_large: 'nặng :size', unexpected: 'lỗi', no_download: 'không tải được', not_found: 'mất', fetch_failed: 'chưa lấy', pick_expired: 'hết hạn', busy: 'bận', stopped: 'tải lại trang' };
-const labels = { blocked: 'bị chặn', cancelled: 'đã đóng', expired: 'hết lượt', tooMany: 'quá 20, bạn chọn :count', organisation: 'tổ chức', silent: 'chưa trả lời', stopped: 'tải lại trang', waitHint: 'không thấy cửa sổ?', reopened: 'ở cửa sổ vừa mở', start: 'Chọn', retry: 'Thử lại', retryFile: 'Thử lại :name', headRun: 'Đang đưa :n · :ok', headDone: 'Đã thêm :ok trên :n.', waiting: 'Đang chờ', running: 'Đang đưa vào', done: 'Xong', failed: 'Chưa thêm được', meta: ':size · đã vào', metaNoSize: 'đã vào', nth: 'Tệp số :n' };
+const labels = { blocked: 'bị chặn', cancelled: 'đã đóng', expired: 'hết lượt', tooMany: 'quá 20, bạn chọn :count', organisation: 'tổ chức', silent: 'chưa trả lời', stopped: 'tải lại trang', notStarted: 'chờ một phút', waitHint: 'không thấy cửa sổ?', reopened: 'ở cửa sổ vừa mở', start: 'Chọn', retry: 'Thử lại', retryFile: 'Thử lại :name', headRun: 'Đang đưa :n · :ok', headDone: 'Đã thêm :ok trên :n.', waiting: 'Đang chờ', running: 'Đang đưa vào', done: 'Xong', failed: 'Chưa thêm được', meta: ':size · đã vào', metaNoSize: 'đã vào', nth: 'Tệp số :n' };
 
 let calls; // every request: {name, body, init}
 let answers; // name → queue of answers (the last one stays)
@@ -187,7 +187,7 @@ test('a start the server never took is no pick that ran out', async () => {
     answers.status = [reply(200, { state: 'expired' })];
     press('start');
     for (let i = 0; i < 12; i++) await pass(2000);
-    assert.equal(noteText(), 'tải lại trang');
+    assert.equal(noteText(), 'chờ một phút');
 });
 
 test('«expired» right after the click is the form still on its way; later it is said', async () => {

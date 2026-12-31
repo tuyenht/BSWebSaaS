@@ -343,7 +343,7 @@ it('refuses a page published only in a second language visitors can open, since 
         ->and(ppcAudits())->toBe([]);
 });
 
-it('drops the choice with «Khôi phục mặc định» of the integrations section, and «Hoàn tác» brings it back', function (): void {
+it('keeps the choice through «Khôi phục mặc định» of the integrations section, and through its «Hoàn tác»', function (): void {
     ppcPage([['vi', 'chinh-sach-bao-mat', '/chinh-sach-bao-mat']]);
     $chosen = ppcPage([['vi', 'quy-dinh-du-lieu', '/quy-dinh-du-lieu']]);
     $this->actingAs(ppcAdmin());
@@ -352,8 +352,8 @@ it('drops the choice with «Khôi phục mặc định» of the integrations sec
 
     $undo = app(Tenancy::class)->enter(1, fn (): array => app(ResetSettingsSection::class)->reset('verification'));
 
-    expect(ppcStored())->toBeNull()
-        ->and(ppcUrl('vi'))->toBe('/chinh-sach-bao-mat');
+    expect(ppcStored())->toBe(['ulid' => $chosen->ulid])
+        ->and(ppcUrl('vi'))->toBe('/quy-dinh-du-lieu');
 
     app(Tenancy::class)->enter(1, fn () => app(ResetSettingsSection::class)->undo($undo));
 

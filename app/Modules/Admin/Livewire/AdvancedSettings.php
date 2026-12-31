@@ -13,7 +13,10 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
 use App\Modules\Admin\Support\Members\MemberDirectory;
 use App\Modules\Admin\Support\PasskeyFirstSwitch;
+use App\Modules\Admin\Support\Settings\ChoosablePages;
 use App\Modules\Admin\Support\Settings\RefreshWebsite;
+use App\Modules\Admin\Support\Settings\SetConsentPolicyPage;
+use App\Modules\Admin\Support\Settings\SetTermsPage;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Admin\Support\Settings\SettingsStamp;
 use App\Modules\Admin\Support\Settings\SettingsWrite;
@@ -29,8 +32,10 @@ use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Shared\Support\NetworkAddress;
 use App\Modules\Shared\Support\PlatformBrand;
+use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Support\SiteMaintenance;
+use App\Modules\Storefront\Support\TermsPageLink;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -74,6 +79,10 @@ use Livewire\Component;
  * lock him out (a member in a support session is let in by support itself and is not checked).
  * Switched off, the valid addresses are kept for later. Saving it purges nothing on the edge: the
  * admin is never cached there.
+ *
+ * And which pages the footer links as the website's privacy page and its terms: two choices among the
+ * published pages, saved through SetConsentPolicyPage (the cookie notice's screen saves the same one)
+ * and SetTermsPage, and locked like support's.
  *
  * And after how many minutes without use the admin locks its screen (IdleLock): one choice for every member, off
  * by default, saved through IdleLock::set() and locked like support's.
@@ -164,6 +173,10 @@ final class AdvancedSettings extends Component
     /** @var list<array{id: int, address: string, note: string}> the drafted addresses, each with a stable id */
     public array $ips = [];
 
+    /** @var array<string, string>|null address → note, as this tab loaded them: a save writes what it changed, not the whole list (null: a page opened before this was kept) */
+    #[Locked]
+    public ?array $loadedIps = null;
+
     /** The address-limit switch as drafted; changed only through toggleIp(). */
     #[Locked]
     public bool $ipOn = false;
@@ -171,6 +184,9 @@ final class AdvancedSettings extends Component
     /** The address limit as saved: its chip follows it. */
     #[Locked]
     public bool $ipSavedOn = false;
+
+    /** @var array{on: bool, entries: list<array{address: string, note: string}>}|null savedLimit(), for this request until a load */
+    private ?array $savedLimit = null;
 
     /** The last row id handed out. */
     #[Locked]
@@ -183,6 +199,12 @@ final class AdvancedSettings extends Component
     /** A save was tried: every row's fault, the empty list and the lock-out band show. */
     #[Locked]
     public bool $ipTried = false;
+
+    /** The page chosen as the website's privacy page, as drafted: its ulid, or empty for none. */
+    public string $policyPage = '';
+
+    /** The page chosen as the website's terms, as drafted: its ulid, or empty for none. */
+    public string $termsPage = '';
 
     /** The minutes without use before the screen locks, as drafted: the select's value, one of IdleLock::MINUTES (updatingIdle()). */
     public string $idle = '0';
@@ -275,6 +297,11 @@ final class AdvancedSettings extends Component
     {
         abort_unless(self::mayChange(), 403);
 
+        if ($this->cannotLimitHere()) {
+            $this->notify($this->unknownText(), 'info');
+
+            return;
+        }
         $this->ipOn = ! $this->ipOn;
         // turned on with nothing listed: start with the address in use (never a support desk's)
         $me = self::myEntry();
@@ -282,6 +309,34 @@ final class AdvancedSettings extends Component
             $this->ips[] = ['id' => ++$this->ipSeq, 'address' => $me, 'note' => Cast::string(__('admin.adv.ip.me_note'))];
         }
         $this->checkIps();
+    }
+
+    /** Only the owner moves the two page selects, never inside a support session; which page is taken is asked on save. */
+    public function updatingPolicyPage(mixed $value): void
+    {
+        $this->mayChoosePage($value);
+    }
+
+    public function updatingTermsPage(mixed $value): void
+    {
+        $this->mayChoosePage($value);
+    }
+
+    public function updatedPolicyPage(): void
+    {
+        $this->resetErrorBag('policyPage');
+    }
+
+    public function updatedTermsPage(): void
+    {
+        $this->resetErrorBag('termsPage');
+    }
+
+    private function mayChoosePage(mixed $value): void
+    {
+        abort_unless(self::mayChange(), 403);
+        app(SupportSession::class)->forbid();
+        abort_unless(is_string($value) && strlen($value) <= 26, 422);
     }
 
     /** Only the owner moves the select, never inside a support session, and only to a value it offers. */
@@ -610,7 +665,9 @@ final class AdvancedSettings extends Component
         $passkeyPart = in_array('passkey.on', $changed, true);
         $authenticatorPart = in_array('authenticator.on', $changed, true);
         $idlePart = in_array('idle.minutes', $changed, true);
-        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.') && ! str_starts_with($f, 'passkey.') && ! str_starts_with($f, 'authenticator.') && ! str_starts_with($f, 'idle.')) !== [];
+        $policyPart = in_array('legal.policy', $changed, true);
+        $termsPart = in_array('legal.terms', $changed, true);
+        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.') && ! str_starts_with($f, 'passkey.') && ! str_starts_with($f, 'authenticator.') && ! str_starts_with($f, 'idle.') && ! str_starts_with($f, 'legal.')) !== [];
 
         $confirmed = $confirmed && $this->codeAsked;
         // asked before the confirm dialog, and again under the lock below
@@ -632,7 +689,7 @@ final class AdvancedSettings extends Component
         try {
             // read what is saved under the lock: another tab's save is neither lost (the words of a
             // language not shown here) nor miscounted (each switch's audit compares with its row)
-            $written = SettingsWrite::run('advanced', function () use ($changed, $confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart, $idlePart): array {
+            $written = SettingsWrite::run('advanced', function () use ($changed, $confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart, $idlePart, $policyPart, $termsPart): array {
                 $repository = app(SettingsRepository::class);
                 // before any part is written: a refused code part saves nothing
                 if ($codeTouched && $this->codeRefused(SiteEmbedCode::shape($repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY)))) {
@@ -649,6 +706,19 @@ final class AdvancedSettings extends Component
                     }
                 }
 
+                // the owner only, never inside a support session; each reads its row under the lock, takes
+                // only a page every visitor can open, and records a change
+                if ($policyPart || $termsPart) {
+                    abort_unless(self::mayChange(), 403);
+                    app(SupportSession::class)->forbid();
+                }
+                if ($policyPart) {
+                    app(SetConsentPolicyPage::class)->handle($this->policyPage === '' ? null : $this->policyPage);
+                }
+                if ($termsPart) {
+                    app(SetTermsPage::class)->handle($this->termsPage === '' ? null : $this->termsPage);
+                }
+
                 // a touched part is written only when it differs from its row (a part never saved
                 // compares as its empty value), so saving one part leaves the other's row, stamp and audit alone
                 $mtChanged = false;
@@ -663,7 +733,7 @@ final class AdvancedSettings extends Component
                     if (count($seen) > SiteMaintenance::MAX_ADDRESSES) {
                         throw new SettingsChangeRejected('many', 'addresses'); // with those another tab added since
                     }
-                    $mtChanged = $mt != ($savedMt ?? ['on' => false, 'messages' => [], 'reopens_at' => null]);
+                    $mtChanged = ! self::sameValue($mt, $savedMt ?? ['on' => false, 'messages' => [], 'reopens_at' => null]);
                     if ($mtChanged) {
                         $repository->put(SiteMaintenance::GROUP, SiteMaintenance::KEY, $mt);
                     }
@@ -676,7 +746,7 @@ final class AdvancedSettings extends Component
                     $savedCode = $repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY);
                     $was = SiteEmbedCode::shape($savedCode);
                     $code = $this->storedCode($was, $confirmed);
-                    $codeChanged = $code != ($savedCode ?? ['on' => false, 'code' => ['head' => '', 'body_top' => '', 'body_end' => '', 'foot' => ''], 'acknowledged_at' => null, 'acknowledged_by' => null]);
+                    $codeChanged = ! self::sameValue($code, $savedCode ?? ['on' => false, 'code' => ['head' => '', 'body_top' => '', 'body_end' => '', 'foot' => ''], 'acknowledged_at' => null, 'acknowledged_by' => null]);
                     if ($codeChanged) {
                         $repository->put(SiteEmbedCode::GROUP, SiteEmbedCode::KEY, $code);
                     }
@@ -686,10 +756,31 @@ final class AdvancedSettings extends Component
                 $ipWritten = null;
                 if ($ipPart) {
                     $savedIp = $repository->get(AdminAddressLimit::GROUP, AdminAddressLimit::KEY);
-                    $ip = ['on' => $this->ipOn, 'entries' => $this->storedIps()];
-                    if ($ip != ($savedIp ?? ['on' => false, 'entries' => []])) {
+                    $wasIp = AdminAddressLimit::shape($savedIp);
+                    // a switch this tab left alone stays as another tab saved it since
+                    $on = in_array('ip.on', $changed, true) ? $this->ipOn : $wasIp['on'];
+                    // switched on here while the domain still told who asks
+                    if ($on && ! $wasIp['on'] && ! self::addressKnown()) {
+                        throw new SettingsChangeRejected('address_unknown', 'ip');
+                    }
+                    $this->savedLimit = $wasIp;
+                    // checkIps() lets anything pass while this tab has the limit off, and judged the switch as it was
+                    // stored then: changed since, a row it let pass would be dropped unseen
+                    if ($on && $this->hasFaultyIp()) {
+                        throw new SettingsChangeRejected('changed_since', 'ip');
+                    }
+                    $ip = ['on' => $on, 'entries' => $this->mergedIps($wasIp['entries'], $this->storedIps())];
+                    // checkIps() saw this tab's list; what is written may hold less or more than that
+                    $addresses = array_column($ip['entries'], 'address');
+                    if (count($addresses) > AdminAddressLimit::MAX_ENTRIES) {
+                        throw new SettingsChangeRejected('many', 'ip');
+                    }
+                    if ($on && ($addresses === [] || $this->shutsOut($addresses))) {
+                        throw new SettingsChangeRejected('changed_since', 'ip');
+                    }
+                    if (! self::sameValue($ip, $savedIp ?? ['on' => false, 'entries' => []])) {
                         app(EdgeCachePause::class)->during(fn () => $repository->put(AdminAddressLimit::GROUP, AdminAddressLimit::KEY, $ip));
-                        $ipWritten = ['value' => $ip, 'was' => AdminAddressLimit::shape($savedIp)];
+                        $ipWritten = ['value' => $ip, 'was' => $wasIp];
                     }
                 }
 
@@ -725,10 +816,36 @@ final class AdvancedSettings extends Component
 
                 return false;
             }
-            if ($e->reason === 'many') {
+            if ($e->reason === 'choice_invalid') {
+                $this->askCode = false;
+                $this->codeAsked = false;
+                $this->addError($e->field === TermsPageLink::SETTING_KEY ? 'termsPage' : 'policyPage', Cast::string(__('admin.int.cn.policy_invalid')));
+                $this->notify(__('admin.adv.toast_invalid'), 'error');
+                $this->dispatch('adv-first-error');
+
+                return false;
+            }
+            if ($e->reason === 'address_unknown') {
+                $this->askCode = false;
+                $this->codeAsked = false;
+                $this->ipSavedOn = false;   // as it is stored: the chip and the box above say the same as the error
+                $this->addError('ip.list', Cast::string(__('admin.adv.ip.unknown_undo')));
+                $this->notify(__('admin.adv.toast_invalid'), 'error');
+                $this->dispatch('adv-first-error');
+
+                return false;
+            }
+            if ($e->reason === 'many' || $e->reason === 'changed_since') {
                 $this->askCode = false; // the confirm dialog would lie over the fault
                 $this->codeAsked = false;
-                $this->addError('addresses', __('admin.adv.mt.seen_many_since', ['max' => SiteMaintenance::MAX_ADDRESSES]));
+                if ($e->field === 'ip') {
+                    $this->ipSavedOn = $this->savedLimit()['on'];   // as it is stored: the chip and the box above say the same as the error
+                }
+                match (true) {
+                    $e->reason === 'changed_since' => $this->addError('ip.list', __('admin.adv.ip.changed_since')),
+                    $e->field === 'ip' => $this->addError('ip.list', __('admin.adv.mt.seen_many_since', ['max' => AdminAddressLimit::MAX_ENTRIES])),
+                    default => $this->addError('addresses', __('admin.adv.mt.seen_many_since', ['max' => SiteMaintenance::MAX_ADDRESSES])),
+                };
                 $this->notify(__('admin.adv.toast_invalid'), 'error');
                 $this->dispatch('adv-first-error');
 
@@ -816,6 +933,9 @@ final class AdvancedSettings extends Component
             'myIp' => self::myAddress(),
             'meIn' => AdminAddressLimit::covers($this->validIps(), self::myAddress()),
             'inSupport' => self::inSupport(),
+            'unknownText' => self::addressKnown() ? null : $this->unknownText(),
+            'cannotLimitHere' => $this->cannotLimitHere(),
+            'pages' => app(ChoosablePages::class)->all($default, [$this->policyPage, $this->termsPage]),
             'idleForPage' => app(IdleLock::class)->forPage($user instanceof User ? $user : null),
             'ipRows' => $this->ipRows(),
             'ipMax' => AdminAddressLimit::MAX_ENTRIES,
@@ -847,10 +967,114 @@ final class AdvancedSettings extends Component
         return ! $this->authenticatorSavedOn && ! ($user instanceof User && $user->hasAuthenticatorApp());
     }
 
-    /** The address this request comes from, in the form the list keeps (never a header's say). */
+    /**
+     * The address this request comes from, in the form the list keeps (never a header's say); null when
+     * it is not the reader's own (addressKnown()).
+     */
     private static function myAddress(): ?string
     {
-        return AdminAddressLimit::clientForm(request()->ip());
+        return AdminAddressLimit::clientForm(ClientAddress::known(request()));
+    }
+
+    /** Not on a domain behind the customer's own Cloudflare: every reader there comes from Cloudflare's addresses. */
+    private static function addressKnown(): bool
+    {
+        return ClientAddress::known(request()) !== null;
+    }
+
+    /**
+     * Where no reader's address is known the limit cannot tell anyone apart, so it is not switched on there.
+     * One that is on already stays as it is saved, and can be switched off (and on again before the save).
+     */
+    private function cannotLimitHere(): bool
+    {
+        return ! $this->ipOn && ! $this->ipSavedOn && ! self::addressKnown();
+    }
+
+    /** Why this page cannot tell the reader's address, and what that means for the limit as it is. */
+    private function unknownText(): string
+    {
+        $say = ['unknown', $this->ipSavedOn ? 'unknown_on' : 'unknown_off'];
+        if ($this->ipSavedOn && ! $this->readOnly && ! self::inSupport()) {
+            array_push($say, ...($this->ipOn ? ['unknown_advice', 'unknown_back'] : ['unknown_back']));
+        }
+
+        return implode(' ', array_map(static fn (string $key): string => Cast::string(__('admin.adv.ip.'.$key)), $say));
+    }
+
+    /**
+     * What makes an address one that names no single network: it is Cloudflare's own (`edge`), or a range
+     * that takes in some of Cloudflare's (`edge_wide`). Null for any other.
+     */
+    private static function edgeFault(string $address): ?string
+    {
+        return match (true) {
+            ClientAddress::insideCloudflareEdge($address) => 'edge',
+            ClientAddress::isCloudflareEdge(explode('/', $address)[0]), ClientAddress::takesInCloudflareEdge($address) => 'edge_wide',
+            default => null,
+        };
+    }
+
+    /**
+     * edgeFault() for the admin limit, whose list keeps those it had when this page opened, or has now (they may
+     * be how its owner gets in). Not when the limit is switched on here: nobody gets in by them today, and from
+     * then on they would let in everyone who comes through that Cloudflare.
+     */
+    private function newEdgeFault(string $address): ?string
+    {
+        $fault = self::edgeFault($address);
+        if ($fault === null) {
+            return null;
+        }
+        if ($this->ipOn && in_array('ip.on', $this->unsavedFields(), true) && ! $this->savedLimit()['on']) {
+            return $fault;
+        }
+
+        return array_key_exists($address, $this->loadedIps ?? []) || in_array($address, array_column($this->savedLimit()['entries'], 'address'), true) ? null : $fault;
+    }
+
+    /**
+     * Whether the limit with $addresses would shut out the person saving it. Where their own address is unknown
+     * each request may come from another of Cloudflare's, so there every one the saved list holds must stay.
+     *
+     * @param  list<string>  $addresses
+     */
+    private function shutsOut(array $addresses): bool
+    {
+        if (self::inSupport()) {
+            return false;
+        }
+        if (! AdminAddressLimit::covers($addresses, request()->ip())) {
+            return true;
+        }
+
+        return ! self::addressKnown() && $this->edgeTakenOff($addresses) !== [];
+    }
+
+    /**
+     * The addresses of Cloudflare's in the saved limit that $addresses lacks.
+     *
+     * @param  list<string>  $addresses
+     * @return list<string>
+     */
+    private function edgeTakenOff(array $addresses): array
+    {
+        return array_values(array_filter(
+            array_diff(array_column($this->savedLimit()['entries'], 'address'), $addresses),
+            static fn (string $address): bool => self::edgeFault($address) !== null,
+        ));
+    }
+
+    /**
+     * The limit as it is stored now, whatever this page was opened with. Asked once a request, and only for
+     * a list with an address of Cloudflare's, for a list checked from a domain that hides the visitor's own
+     * address, or after a refused save.
+     *
+     * @return array{on: bool, entries: list<array{address: string, note: string}>}
+     */
+    private function savedLimit(): array
+    {
+        return $this->savedLimit ??= AdminAddressLimit::shape(SiteSetting::query()->where('group_name', AdminAddressLimit::GROUP)->where('key', AdminAddressLimit::KEY)->first(['id', 'value'])?->value);
     }
 
     /**
@@ -886,7 +1110,8 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * What is saved for the list: each address that is one, once, as normalize() keeps it, with its note.
+     * What is saved for the list: each address that is one, once, as normalize() keeps it, with its note;
+     * no new one of Cloudflare's, also while the limit is off.
      *
      * @return list<array{address: string, note: string}>
      */
@@ -896,7 +1121,7 @@ final class AdvancedSettings extends Component
         $seen = [];
         foreach ($this->ips as $row) {
             $address = AdminAddressLimit::normalize($row['address']);
-            if (! $address['ok'] || isset($seen[$address['address']])) {
+            if (! $address['ok'] || isset($seen[$address['address']]) || $this->newEdgeFault($address['address']) !== null) {
                 continue;
             }
             $seen[$address['address']] = true;
@@ -904,6 +1129,71 @@ final class AdvancedSettings extends Component
         }
 
         return $out;
+    }
+
+    /**
+     * What this tab changed in the list, applied to what is saved now: an address another tab took off since
+     * never comes back with this one's rows, one it added stays, and a note is this tab's only where it wrote it.
+     *
+     * @param  list<array{address: string, note: string}>  $saved
+     * @param  list<array{address: string, note: string}>  $mine  storedIps()
+     * @return list<array{address: string, note: string}>
+     */
+    private function mergedIps(array $saved, array $mine): array
+    {
+        if ($this->loadedIps === null) {
+            return $mine;
+        }
+        $now = array_column($saved, 'note', 'address');
+        $out = [];
+        foreach ($mine as ['address' => $address, 'note' => $note]) {
+            $loaded = $this->loadedIps[$address] ?? null;
+            if ($loaded !== null && ! array_key_exists($address, $now)) {
+                continue;
+            }
+            // added in both tabs: a note left empty here is none of this tab's
+            $untouched = $loaded === null ? $note === '' && array_key_exists($address, $now) : $loaded === $note;
+            $out[$address] = $untouched ? $now[$address] : $note;
+        }
+        foreach ($now as $address => $note) {
+            if (! array_key_exists($address, $this->loadedIps)) {
+                $out[$address] ??= $note;
+            }
+        }
+        if (self::sameValue($out, $now)) {
+            return $saved; // the same rows in another order are no change
+        }
+
+        return array_map(static fn (string $address, string $note): array => ['address' => $address, 'note' => $note], array_keys($out), array_values($out));
+    }
+
+    /**
+     * Whether two stored values are the same, whatever the order of their keys (jsonb keeps its own). Text is
+     * compared as text: `==` would call «01» and «1», or a phone number with and without its «+», the same.
+     */
+    private static function sameValue(mixed $a, mixed $b): bool
+    {
+        if (! is_array($a) || ! is_array($b)) {
+            return $a === $b;
+        }
+        if (array_diff_key($a, $b) !== [] || array_diff_key($b, $a) !== []) {
+            return false;
+        }
+
+        return array_all($a, static fn (mixed $value, int|string $key): bool => self::sameValue($value, $b[$key]));
+    }
+
+    /** A drafted row that is no address, or a new one of Cloudflare's: storedIps() leaves it out. */
+    private function hasFaultyIp(): bool
+    {
+        foreach ($this->ips as $row) {
+            $address = AdminAddressLimit::normalize($row['address']);
+            if (! $address['ok'] || $this->newEdgeFault($address['address']) !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function errorBag(): MessageBag
@@ -928,7 +1218,8 @@ final class AdvancedSettings extends Component
     /**
      * The address list's faults, told as the board tells them: a row's once it was left (or a save
      * was tried), the empty list and the lock-out only once a save was tried. Answers whether the
-     * list may be saved (a list switched off always may: its invalid rows are simply not kept).
+     * list may be saved (a list switched off always may: its invalid rows are simply not kept; so may
+     * one this tab did not change).
      */
     private function checkIps(): bool
     {
@@ -937,7 +1228,8 @@ final class AdvancedSettings extends Component
         if ($own !== []) {
             $this->resetErrorBag($own);
         }
-        if (! $this->ipOn) {
+        // a list left as it was loaded is not written: what another tab changed since is no fault of this one
+        if (! $this->ipOn || array_intersect(['ip.on', 'ip.rows'], $this->unsavedFields()) === []) {
             return true;
         }
 
@@ -945,12 +1237,13 @@ final class AdvancedSettings extends Component
         foreach ($this->ips as $i => $row) {
             $text = trim($row['address']);
             $result = AdminAddressLimit::normalize($text);
-            if ($result['ok']) {
+            $edge = $result['ok'] ? $this->newEdgeFault($result['address']) : null;
+            if ($result['ok'] && $edge === null) {
                 continue;
             }
             $ok = false;
             if ($this->ipTried || in_array($row['id'], $this->ipTouched, true)) {
-                $this->addError('ip.'.$row['id'], __('admin.adv.ip.err_'.$result['error'], ['n' => $i + 1, 'value' => $text]));
+                $this->addError('ip.'.$row['id'], __($result['ok'] ? 'admin.adv.mt.seen_'.$edge : 'admin.adv.ip.err_'.$result['error'], ['n' => $i + 1, 'value' => $text]));
             }
         }
 
@@ -965,11 +1258,17 @@ final class AdvancedSettings extends Component
             if ($this->ipTried) {
                 $this->addError('ip.list', __('admin.adv.ip.err_many', ['max' => AdminAddressLimit::MAX_ENTRIES]));
             }
-        } elseif ($valid !== [] && ! self::inSupport() && ! AdminAddressLimit::covers($valid, request()->ip())) {
-            // the very address this save comes from must stay in, or the save locks its owner out
+        } elseif ($valid !== [] && $this->shutsOut($valid)) {
             $ok = false;
             if ($this->ipTried) {
-                $this->addError('ip.lock', __('admin.adv.ip.lock', ['ip' => self::myAddress() ?? '']));
+                $me = self::myAddress();
+                if ($me === null && ! $this->savedLimit()['on']) {
+                    // switched off in another tab since: it cannot go on again here
+                    $this->ipSavedOn = false;   // as it is stored: the chip and the box above say the same as the error
+                    $this->addError('ip.list', Cast::string(__('admin.adv.ip.unknown_undo')));
+                } else {
+                    $this->addError('ip.lock', $me === null ? __('admin.adv.ip.lock_unknown', ['list' => implode(', ', $this->edgeTakenOff($valid))]) : __('admin.adv.ip.lock', ['ip' => $me]));
+                }
             }
         }
 
@@ -1040,7 +1339,7 @@ final class AdvancedSettings extends Component
         foreach ($read['faults'] as $line => $fault) {
             $why = match ($fault['error']) {
                 // what such a line would do here: strangers would see the closed website, or no one would
-                'everywhere', 'wide', 'edge' => 'admin.adv.mt.seen_'.$fault['error'],
+                'everywhere', 'wide', 'edge', 'edge_wide' => 'admin.adv.mt.seen_'.$fault['error'],
                 // characters that show nothing: this box has no row to remove
                 'empty' => 'admin.adv.ip.err_invalid',
                 default => 'admin.adv.ip.err_'.$fault['error'],
@@ -1054,9 +1353,9 @@ final class AdvancedSettings extends Component
     /**
      * The typed list: each address once, as NetworkAddress keeps it, and the first fault of each line
      * (by its number in the box). Addresses on one line may stand apart by spaces, commas or semicolons.
-     * An address of Cloudflare's own is a fault (`edge`): on a customer's domain behind their own
-     * Cloudflare it is what the app sees in place of the visitor's (ClientAddress::known). Reading
-     * stops at too much text (`long`), or too many addresses or lines with a fault (`many`).
+     * An address of Cloudflare's own, or a range with some of them, is a fault (`edge`, `edge_wide`): on a customer's domain behind their own
+     * Cloudflare it is what the app sees in place of the visitor's (ClientAddress::known). One the list
+     * held when this page opened is none: it would hold up every later save of the page. Reading stops at too much text (`long`), or too many addresses or lines with a fault (`many`).
      *
      * @return array{kept: list<string>, faults: array<int, array{text: string, error: string}>, stop: 'long'|'many'|null}
      */
@@ -1074,8 +1373,8 @@ final class AdvancedSettings extends Component
                 $address = NetworkAddress::normalize($text);
                 if (! $address['ok']) {
                     $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => $address['error']];
-                } elseif (ClientAddress::isCloudflareEdge(explode('/', $address['address'])[0])) {
-                    $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => 'edge'];
+                } elseif (! in_array($address['address'], $this->loadedAddresses, true) && ($edge = self::edgeFault($address['address'])) !== null) {
+                    $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => $edge];
                 } elseif (! in_array($address['address'], $kept, true)) {
                     $kept[] = $address['address'];
                 }
@@ -1328,12 +1627,18 @@ final class AdvancedSettings extends Component
         $ip = AdminAddressLimit::shape($rows->first(static fn (SiteSetting $row): bool => $row->group_name === AdminAddressLimit::GROUP && $row->key === AdminAddressLimit::KEY)?->value);
         $this->ipOn = $ip['on'];
         $this->ipSavedOn = $ip['on'];
+        $this->savedLimit = null;
         $this->ips = [];
+        $this->loadedIps = array_column($ip['entries'], 'note', 'address');
         foreach ($ip['entries'] as $entry) {
             $this->ips[] = ['id' => ++$this->ipSeq, 'address' => $entry['address'], 'note' => $entry['note']];
         }
         $this->ipTouched = [];
         $this->ipTried = false;
+
+        $page = static fn (string $group, string $key): string => Cast::string(Cast::arr($rows->first(static fn (SiteSetting $row): bool => $row->group_name === $group && $row->key === $key)?->value)['ulid'] ?? '');
+        $this->policyPage = $page(PrivacyPolicyLink::SETTING_GROUP, PrivacyPolicyLink::SETTING_KEY);
+        $this->termsPage = $page(TermsPageLink::SETTING_GROUP, TermsPageLink::SETTING_KEY);
 
         $this->idle = (string) IdleLock::minutesIn($rows->first(static fn (SiteSetting $row): bool => $row->group_name === IdleLock::GROUP && $row->key === IdleLock::KEY)?->value);
         $this->idleExempt = ! $this->readOnly && ! self::inSupport() && app(MemberDirectory::class)->someCannotUnlock();
@@ -1354,7 +1659,7 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * The rows this page edits: maintenance, the embed code, the address limit, support sign-in, and the lock
+     * The rows this page edits: maintenance, the embed code, the terms and the privacy page, the address limit, support sign-in, and the lock
      * without use, the authenticator and the passkey switches (kept in the address limit's group).
      *
      * @return Builder<SiteSetting>
@@ -1362,7 +1667,8 @@ final class AdvancedSettings extends Component
     private static function rows(): Builder
     {
         return SiteSetting::query()->where(static fn (Builder $q): Builder => $q
-            ->where(static fn (Builder $m): Builder => $m->where('group_name', SiteMaintenance::GROUP)->whereIn('key', [SiteMaintenance::KEY, SiteEmbedCode::KEY]))
+            ->where(static fn (Builder $m): Builder => $m->where('group_name', SiteMaintenance::GROUP)->whereIn('key', [SiteMaintenance::KEY, SiteEmbedCode::KEY, TermsPageLink::SETTING_KEY]))
+            ->orWhere(static fn (Builder $p): Builder => $p->where('group_name', PrivacyPolicyLink::SETTING_GROUP)->where('key', PrivacyPolicyLink::SETTING_KEY))
             ->orWhere(static fn (Builder $a): Builder => $a->where('group_name', AdminAddressLimit::GROUP)->whereIn('key', [AdminAddressLimit::KEY, IdleLock::KEY, MemberAuthenticatorSwitch::KEY, PasskeyFirstSwitch::KEY]))
             ->orWhere(static fn (Builder $s): Builder => $s->where('group_name', SupportAccess::GROUP)->where('key', SupportAccess::KEY)));
     }
@@ -1425,6 +1731,8 @@ final class AdvancedSettings extends Component
         }
         $state['ip.on'] = $this->ipOn;
         $state['ip.rows'] = array_map(static fn (array $row): array => [trim($row['address']), trim($row['note'])], $this->ips);
+        $state['legal.policy'] = $this->policyPage;
+        $state['legal.terms'] = $this->termsPage;
         $state['idle.minutes'] = $this->idle;
         $state['authenticator.on'] = $this->authenticatorOn;
         $state['support.on'] = $this->supportOn;
