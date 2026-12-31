@@ -149,7 +149,7 @@
                             @foreach ($errors->get('addresses') as $why)<span class="block [overflow-wrap:anywhere]">{{ $why }}</span>@endforeach
                         </x-bs-admin::field-error>
                     @endif
-                    <p id="adv-seen-h" class="m-0 mt-1.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.mt.seen_hint') }}@if ($addressUnknown) <b class="font-semibold text-text-strong" data-adv-seen-unknown>{{ __('admin.adv.mt.seen_unknown') }}</b>@endif</p>
+                    <p id="adv-seen-h" class="m-0 mt-1.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.mt.seen_hint') }}@if ($unknownText !== null) <b class="font-semibold text-text-strong" data-adv-seen-unknown>{{ __('admin.adv.mt.seen_unknown') }}</b>@endif</p>
                 </div>
             @endif
 
@@ -196,12 +196,12 @@
             <p class="m-0 max-w-[46rem] text-text [text-wrap:pretty]">{{ __('admin.adv.ip.lead') }}</p>
 
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-border bg-surface-muted px-4 py-3" data-adv-ip-me>
-                @if ($addressUnknown)
-                    <span class="min-w-0 flex-[1_1_14em] text-text" id="adv-ip-unknown" data-adv-ip-unknown>{{ __($ipSavedOn ? 'admin.adv.ip.unknown_on' : 'admin.adv.ip.unknown_off') }}</span>
+                @if ($unknownText !== null)
+                    <span class="min-w-0 flex-[1_1_14em] text-text" id="adv-ip-unknown" data-adv-ip-unknown>{{ $unknownText }}</span>
                 @else
                     <span class="min-w-0 flex-[1_1_14em] text-text">{{ __('admin.adv.ip.me') }} <b class="font-semibold break-all text-text-strong tabular-nums">{{ $myIp ?? '—' }}</b></span>
                 @endif
-                @if ($inSupport)
+                @if ($inSupport && $myIp !== null)
                     <span class="min-w-0 flex-[1_1_100%] text-caption text-text-muted" data-adv-ip-support>{{ __('admin.adv.ip.me_support') }}</span>
                 @elseif (! $readOnly && $ipOn && ! $meIn && $myIp !== null)
                     <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="addMyIp" data-adv-ip-add-me>

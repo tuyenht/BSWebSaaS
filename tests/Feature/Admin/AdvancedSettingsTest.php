@@ -392,6 +392,7 @@ it('tells which line is wrong and why, and saves nothing until it is right', fun
     'too wide a range' => ['128.0.0.0/1', ['Dòng 1: «128.0.0.0/1» là một dải quá rộng', 'nên nhiều người lạ sẽ xem được website đang bảo trì.']],
     'an address of Cloudflare' => ["203.0.113.24\n104.16.0.9", ['Dòng 2: «104.16.0.9» là địa chỉ của Cloudflare']],
     'a range inside Cloudflare’s' => ['104.16.0.0/16', ['Dòng 1: «104.16.0.0/16» là địa chỉ của Cloudflare']],
+    'a wider range with some of Cloudflare’s' => ['162.156.0.0/14', ['Dòng 1: «162.156.0.0/14» là một dải rộng, gồm cả địa chỉ của Cloudflare']],
     'a character that shows nothing' => ["203.0.113.24\n\0", ['Dòng 2:', 'chưa đúng dạng địa chỉ mạng.']],
     'a wrong end after the slash' => ['203.0.113.0/33', ['Dòng 1: «203.0.113.0/33» có phần sau dấu / chưa đúng.']],
     'markup, shown as text' => ['<script>x</script>', ['Dòng 1: «<script>x</script>» chưa đúng dạng địa chỉ mạng.']],

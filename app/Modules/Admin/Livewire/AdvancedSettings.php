@@ -168,9 +168,8 @@ final class AdvancedSettings extends Component
     #[Locked]
     public bool $ipSavedOn = false;
 
-    /** @var list<string> the addresses as saved */
-    #[Locked]
-    public array $ipSaved = [];
+    /** @var array{on: bool, entries: list<array{address: string, note: string}>}|null savedLimit(), for this request until a load */
+    private ?array $savedLimit = null;
 
     /** The last row id handed out. */
     #[Locked]
@@ -276,7 +275,7 @@ final class AdvancedSettings extends Component
         abort_unless(self::mayChange(), 403);
 
         if ($this->cannotLimitHere()) {
-            $this->notify(__('admin.adv.ip.unknown_off'), 'info');
+            $this->notify($this->unknownText(), 'info');
 
             return;
         }
@@ -688,6 +687,10 @@ final class AdvancedSettings extends Component
                 $ipWritten = null;
                 if ($ipPart) {
                     $savedIp = $repository->get(AdminAddressLimit::GROUP, AdminAddressLimit::KEY);
+                    // switched off since in another tab, or switched on here while the domain still told who asks
+                    if ($this->ipOn && ! self::addressKnown() && ! AdminAddressLimit::shape($savedIp)['on']) {
+                        throw new SettingsChangeRejected('address_unknown', 'ip');
+                    }
                     $ip = ['on' => $this->ipOn, 'entries' => $this->storedIps()];
                     if ($ip != ($savedIp ?? ['on' => false, 'entries' => []])) {
                         app(EdgeCachePause::class)->during(fn () => $repository->put(AdminAddressLimit::GROUP, AdminAddressLimit::KEY, $ip));
@@ -724,6 +727,15 @@ final class AdvancedSettings extends Component
                 $this->askCode = false;
                 $this->codeAsked = false;
                 $this->notify(__($e->reason === 'plan' ? 'admin.int.tools_locked' : 'admin.adv.app.lock'), 'error');
+
+                return false;
+            }
+            if ($e->reason === 'address_unknown') {
+                $this->askCode = false;
+                $this->codeAsked = false;
+                $this->addError('ip.list', __('admin.adv.ip.unknown').' '.__('admin.adv.ip.unknown_off'));
+                $this->notify(__('admin.adv.toast_invalid'), 'error');
+                $this->dispatch('adv-first-error');
 
                 return false;
             }
@@ -809,7 +821,7 @@ final class AdvancedSettings extends Component
             'myIp' => self::myAddress(),
             'meIn' => AdminAddressLimit::covers($this->validIps(), self::myAddress()),
             'inSupport' => self::inSupport(),
-            'addressUnknown' => ! self::addressKnown(),
+            'unknownText' => self::addressKnown() ? null : $this->unknownText(),
             'cannotLimitHere' => $this->cannotLimitHere(),
             'idleForPage' => app(IdleLock::class)->forPage($user instanceof User ? $user : null),
             'ipRows' => $this->ipRows(),
@@ -866,10 +878,47 @@ final class AdvancedSettings extends Component
         return ! $this->ipOn && ! $this->ipSavedOn && ! self::addressKnown();
     }
 
-    /** One of Cloudflare's own addresses, which name no one's network. The saved list keeps those it has. */
-    private function isNewEdgeAddress(string $address): bool
+    /** Why this page cannot tell the reader's address, and what that means for the limit as it is. */
+    private function unknownText(): string
     {
-        return ClientAddress::isCloudflareEdge(explode('/', $address)[0]) && ! in_array($address, $this->ipSaved, true);
+        $say = ['unknown', $this->ipSavedOn ? 'unknown_on' : 'unknown_off'];
+        if ($this->ipSavedOn && ! $this->readOnly && ! self::inSupport()) {
+            array_push($say, ...($this->ipOn ? ['unknown_advice', 'unknown_back'] : ['unknown_back']));
+        }
+
+        return implode(' ', array_map(static fn (string $key): string => Cast::string(__('admin.adv.ip.'.$key)), $say));
+    }
+
+    /**
+     * What makes an address one that names no single network: it is Cloudflare's own (`edge`), or a range
+     * that takes in some of Cloudflare's (`edge_wide`). Null for any other.
+     */
+    private static function edgeFault(string $address): ?string
+    {
+        return match (true) {
+            ClientAddress::isCloudflareEdge(explode('/', $address)[0]) => 'edge',
+            ClientAddress::takesInCloudflareEdge($address) => 'edge_wide',
+            default => null,
+        };
+    }
+
+    /** edgeFault() for the admin limit, whose saved list keeps those it has (they may be how its owner gets in). */
+    private function newEdgeFault(string $address): ?string
+    {
+        $fault = self::edgeFault($address);
+
+        return $fault !== null && in_array($address, array_column($this->savedLimit()['entries'], 'address'), true) ? null : $fault;
+    }
+
+    /**
+     * The limit as it is stored now, whatever this page was opened with. Asked only for a list with an
+     * address of Cloudflare's.
+     *
+     * @return array{on: bool, entries: list<array{address: string, note: string}>}
+     */
+    private function savedLimit(): array
+    {
+        return $this->savedLimit ??= AdminAddressLimit::shape(SiteSetting::query()->where('group_name', AdminAddressLimit::GROUP)->where('key', AdminAddressLimit::KEY)->first(['id', 'value'])?->value);
     }
 
     /**
@@ -905,7 +954,8 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * What is saved for the list: each address that is one, once, as normalize() keeps it, with its note.
+     * What is saved for the list: each address that is one, once, as normalize() keeps it, with its note;
+     * no new one of Cloudflare's, also while the limit is off.
      *
      * @return list<array{address: string, note: string}>
      */
@@ -915,7 +965,7 @@ final class AdvancedSettings extends Component
         $seen = [];
         foreach ($this->ips as $row) {
             $address = AdminAddressLimit::normalize($row['address']);
-            if (! $address['ok'] || isset($seen[$address['address']])) {
+            if (! $address['ok'] || isset($seen[$address['address']]) || $this->newEdgeFault($address['address']) !== null) {
                 continue;
             }
             $seen[$address['address']] = true;
@@ -964,12 +1014,13 @@ final class AdvancedSettings extends Component
         foreach ($this->ips as $i => $row) {
             $text = trim($row['address']);
             $result = AdminAddressLimit::normalize($text);
-            if ($result['ok'] && ! $this->isNewEdgeAddress($result['address'])) {
+            $edge = $result['ok'] ? $this->newEdgeFault($result['address']) : null;
+            if ($result['ok'] && $edge === null) {
                 continue;
             }
             $ok = false;
             if ($this->ipTried || in_array($row['id'], $this->ipTouched, true)) {
-                $this->addError('ip.'.$row['id'], __($result['ok'] ? 'admin.adv.mt.seen_edge' : 'admin.adv.ip.err_'.$result['error'], ['n' => $i + 1, 'value' => $text]));
+                $this->addError('ip.'.$row['id'], __($result['ok'] ? 'admin.adv.mt.seen_'.$edge : 'admin.adv.ip.err_'.$result['error'], ['n' => $i + 1, 'value' => $text]));
             }
         }
 
@@ -1060,7 +1111,7 @@ final class AdvancedSettings extends Component
         foreach ($read['faults'] as $line => $fault) {
             $why = match ($fault['error']) {
                 // what such a line would do here: strangers would see the closed website, or no one would
-                'everywhere', 'wide', 'edge' => 'admin.adv.mt.seen_'.$fault['error'],
+                'everywhere', 'wide', 'edge', 'edge_wide' => 'admin.adv.mt.seen_'.$fault['error'],
                 // characters that show nothing: this box has no row to remove
                 'empty' => 'admin.adv.ip.err_invalid',
                 default => 'admin.adv.ip.err_'.$fault['error'],
@@ -1074,7 +1125,7 @@ final class AdvancedSettings extends Component
     /**
      * The typed list: each address once, as NetworkAddress keeps it, and the first fault of each line
      * (by its number in the box). Addresses on one line may stand apart by spaces, commas or semicolons.
-     * An address of Cloudflare's own is a fault (`edge`): on a customer's domain behind their own
+     * An address of Cloudflare's own, or a range with some of them, is a fault (`edge`, `edge_wide`): on a customer's domain behind their own
      * Cloudflare it is what the app sees in place of the visitor's (ClientAddress::known). Reading
      * stops at too much text (`long`), or too many addresses or lines with a fault (`many`).
      *
@@ -1094,8 +1145,8 @@ final class AdvancedSettings extends Component
                 $address = NetworkAddress::normalize($text);
                 if (! $address['ok']) {
                     $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => $address['error']];
-                } elseif (ClientAddress::isCloudflareEdge(explode('/', $address['address'])[0])) {
-                    $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => 'edge'];
+                } elseif (($edge = self::edgeFault($address['address'])) !== null) {
+                    $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => $edge];
                 } elseif (! in_array($address['address'], $kept, true)) {
                     $kept[] = $address['address'];
                 }
@@ -1339,7 +1390,7 @@ final class AdvancedSettings extends Component
         $ip = AdminAddressLimit::shape($rows->first(static fn (SiteSetting $row): bool => $row->group_name === AdminAddressLimit::GROUP && $row->key === AdminAddressLimit::KEY)?->value);
         $this->ipOn = $ip['on'];
         $this->ipSavedOn = $ip['on'];
-        $this->ipSaved = array_column($ip['entries'], 'address');
+        $this->savedLimit = null;
         $this->ips = [];
         foreach ($ip['entries'] as $entry) {
             $this->ips[] = ['id' => ++$this->ipSeq, 'address' => $entry['address'], 'note' => $entry['note']];

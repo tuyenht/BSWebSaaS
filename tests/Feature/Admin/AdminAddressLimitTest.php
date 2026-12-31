@@ -422,17 +422,44 @@ it('does not hold a support session to the lock-out check, and offers it no addr
     fromIp($this, '198.51.100.50')->get('http://a.test/admin')->assertOk();
 });
 
-/** The page as opened on a.test from $ip, then one update of it: [the page's HTML, the update's component]. */
-function iplUpdate(mixed $test, string $ip, array $updates, array $calls): array
+/**
+ * The page as opened on a.test from $ip, then one update of it, from $then when it comes from elsewhere;
+ * $between runs after the page was opened: [the page's HTML, the update's component].
+ */
+function iplUpdate(mixed $test, string $ip, array $updates, array $calls, ?string $then = null, ?Closure $between = null): array
 {
     $page = (string) fromIp($test, $ip)->get('http://a.test/admin/settings/advanced')->assertOk()->getContent();
     expect(preg_match('/wire:snapshot="([^"]*advanced-settings[^"]*)"/', $page, $m))->toBe(1);
-    $response = fromIp($test, $ip)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+    if ($between !== null) {
+        $between();
+    }
+    $response = fromIp($test, $then ?? $ip)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
         'snapshot' => html_entity_decode($m[1]), 'updates' => $updates,
         'calls' => array_map(fn (string $method): array => ['method' => $method, 'params' => [], 'metadata' => []], $calls),
     ]]])->assertOk();
 
     return [$page, $response->json('components.0')];
+}
+
+/** Maintenance switched on with $addresses, or (null) the maintenance row as stored. */
+function advSeenRow(?array $addresses = []): array
+{
+    return app(Tenancy::class)->enter(1, function () use ($addresses): array {
+        $row = SiteSetting::query()->firstOrNew(['group_name' => 'storefront', 'key' => 'maintenance']);
+        if ($addresses !== null) {
+            $row->fill(['value' => ['on' => true, 'messages' => ['vi' => 'Bảo trì'], 'reopens_at' => null, 'addresses' => $addresses]])->save();
+        }
+
+        return $row->value;
+    });
+}
+
+/** The opening tag of the limit's switch. */
+function iplSwitch(string $html): string
+{
+    expect(preg_match('/<button[^>]*aria-label="Bật giới hạn nơi được vào trang quản trị"[^>]*>/', $html, $m))->toBe(1);
+
+    return $m[0];
 }
 
 /** a.test as a customer's own domain behind their own Cloudflare, whose addresses are 198.51.100.0/24. */
@@ -448,7 +475,9 @@ it('says so and does not switch on where the domain’s own Cloudflare hides who
     [$page, $update] = iplUpdate($this, '198.51.100.9', [], ['toggleIp', 'addMyIp', 'save']);
     foreach ([$page, $update['effects']['html']] as $html) {
         expect($html)->toContain('data-adv-ip-unknown')->toContain('Vì vậy chưa bật được giới hạn này ở đây.')
-            ->not->toContain('Địa chỉ mạng bạn đang dùng:')->not->toContain('198.51.100.9')->not->toContain('data-adv-ip-add-me');
+            ->not->toContain('Địa chỉ mạng bạn đang dùng:')->not->toContain('198.51.100.9')->not->toContain('data-adv-ip-add-me')
+            ->and(iplSwitch($html))->toContain('aria-disabled="true"')->toContain('aria-describedby="adv-ip-unknown"')
+            ->not->toContain('toggleIp')->not->toMatch('/\sdisabled[\s>]/');
     }
     expect(json_decode($update['snapshot'], true)['data']['ipOn'])->toBeFalse()
         ->and(ipStored())->toBeNull();
@@ -456,6 +485,7 @@ it('says so and does not switch on where the domain’s own Cloudflare hides who
     // the same domain reached directly, and a domain of the platform's, know who asks
     [$page, $update] = iplUpdate($this, '203.0.113.24', [], ['toggleIp', 'save']);
     expect($page)->not->toContain('data-adv-ip-unknown')->toContain('203.0.113.24')
+        ->and(iplSwitch($page))->toContain('wire:click="toggleIp"')->not->toContain('aria-disabled')->not->toContain('aria-describedby')
         ->and(ipStored()['entries'])->toEqual([['address' => '203.0.113.24', 'note' => 'Máy bạn đang dùng']]);
 });
 
@@ -474,8 +504,62 @@ it('keeps a limit saved with an address of Cloudflare as it is, and lets its own
     expect($update['effects']['html'])->toContain('Chưa lưu: danh sách này sẽ chặn chính bạn.')->toContain('Danh sách không còn địa chỉ nào cho bạn vào từ tên miền này')->not->toContain('data-adv-ip-lock-add')
         ->and(ipStored()['entries'])->toHaveCount(2)->and(ipStored()['entries'][0]['address'])->toBe('198.51.100.0/24');
 
+    // told to switch it off, and that it stays off here; once it is off on the page, only the latter
+    $advice = 'Bạn nên tắt nó.';
+    $back = 'chỉ bật lại được ở đây sau khi tên miền chuyển sang chế độ «DNS only»';
+    [$page, $update] = iplUpdate($this, '198.51.100.9', [], ['toggleIp']);
+    expect($page)->toContain($advice)->toContain($back)
+        ->and($update['effects']['html'])->not->toContain($advice)->toContain($back)
+        ->and(iplSwitch($update['effects']['html']))->not->toContain('aria-disabled');
+
     iplUpdate($this, '198.51.100.9', [], ['toggleIp', 'save']);
     expect(ipStored()['on'])->toBeFalse();
+});
+
+it('gives no advice to switch the limit off to a member who cannot, nor to a support session', function (string $who): void {
+    iplOwnCloudflare();
+    ipLimit(['198.51.100.0/24']);
+    $owner = blockLibraryUser(1, 'owner');
+    if ($who === 'support') {
+        $staff = User::factory()->create(['name' => 'Staff support']);
+        app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
+        app(PlatformAccess::class)->forgetMemo();
+        $token = app(SupportSignIn::class)->issue($staff, Site::query()->findOrFail(1), $owner, 'Khách nhờ xem giới hạn', 15, IPL_UA);
+        fromIp($this, '198.51.100.9')->withHeader('User-Agent', IPL_UA)->get("http://a.test/admin/support/enter?token={$token}")->assertStatus(303);
+    } else {
+        $this->actingAs(blockLibraryUser(1, 'admin'));
+    }
+
+    $page = (string) fromIp($this, '198.51.100.9')->get('http://a.test/admin/settings/advanced')->assertOk()->getContent();
+    expect($page)->toContain('Vì vậy giới hạn này không phân biệt được ai đang vào ở tên miền này.')
+        ->not->toContain('Bạn nên tắt nó.')->not->toContain('Tắt và lưu rồi thì')->not->toContain('data-adv-ip-support');
+})->with(['a member who only reads' => 'member', 'support' => 'support']);
+
+it('does not switch the limit on from a page opened earlier, where the domain hides who asks', function (): void {
+    iplOwnCloudflare();
+    ipLimit(['198.51.100.0/24', '203.0.113.24']);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+    $offSince = fn () => ipLimit(['198.51.100.0/24', '203.0.113.24'], false);
+    $off = fn (): array => ['on' => false, 'entries' => [['address' => '198.51.100.0/24', 'note' => ''], ['address' => '203.0.113.24', 'note' => '']]];
+
+    // switched off in another tab since: a note changed here does not bring it back
+    [, $update] = iplUpdate($this, '198.51.100.9', ['ips.1.note' => 'Văn phòng'], ['save'], null, $offSince);
+    expect($update['effects']['html'])->toMatch('/data-adv-err="ip-list".*?<span>Tên miền này đi qua một tài khoản Cloudflare riêng[^<]*Vì vậy chưa bật được giới hạn này ở đây\./su')
+        ->and(ipStored())->toEqual($off());
+
+    // another part of that page is still saved, and leaves the limit as the other tab left it
+    ipLimit(['198.51.100.0/24', '203.0.113.24']);
+    advSeenRow();
+    iplUpdate($this, '198.51.100.9', ['addresses' => '203.0.113.77'], ['save'], null, $offSince);
+    expect(ipStored())->toEqual($off())->and(advSeenRow(null)['addresses'])->toBe(['203.0.113.77']);
+
+    // switched on while the domain was reached directly, saved through its Cloudflare
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', AdminAddressLimit::GROUP)->delete());
+    $page = iplUpdate($this, '203.0.113.24', [], ['toggleIp'])[1];
+    $response = fromIp($this, '198.51.100.9')->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+        'snapshot' => $page['snapshot'], 'updates' => ['ips.0.address' => '198.51.100.0/24'], 'calls' => [['method' => 'save', 'params' => [], 'metadata' => []]],
+    ]]])->assertOk();
+    expect($response->json('components.0.effects.html'))->toContain('là địa chỉ của Cloudflare')->and(ipStored())->toBeNull();
 });
 
 it('takes no new address of Cloudflare into the list, on any domain', function (string $typed): void {
@@ -485,10 +569,17 @@ it('takes no new address of Cloudflare into the list, on any domain', function (
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
         ->call('toggleIp')->call('addIpRow')->set('ips.1.address', $typed)
         ->call('save')->assertHasErrors()
-        ->assertSee('là địa chỉ của Cloudflare'));
+        ->assertSee('địa chỉ của Cloudflare')
+        // nor by way of a list saved while the limit is off
+        ->call('toggleIp')->call('save')->assertHasNoErrors()
+        ->tap(fn () => expect(ipStored())->toEqual(['on' => false, 'entries' => [['address' => '127.0.0.1', 'note' => 'Máy bạn đang dùng']]]))
+        ->call('toggleIp')->call('addIpRow')->set('ips.1.address', $typed)->call('save')->assertHasErrors());
 
-    expect(ipStored())->toBeNull();
-})->with(['one address' => '198.51.100.9', 'a range' => '198.51.100.0/25', 'IPv6' => '2001:db8:cf:1::/64']);
+    expect(ipStored()['on'])->toBeFalse();
+})->with([
+    'one address' => '198.51.100.9', 'a range' => '198.51.100.0/25', 'IPv6' => '2001:db8:cf:1::/64',
+    'a wider range' => '198.51.96.0/20', 'a wider IPv6 range' => '2001:db8::/32',
+]);
 
 it('asks for an address when the list is on and empty', function (): void {
     $owner = blockLibraryUser(1, 'owner');

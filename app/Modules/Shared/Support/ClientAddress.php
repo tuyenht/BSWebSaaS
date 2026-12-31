@@ -56,4 +56,16 @@ final class ClientAddress
     {
         return $ip !== '' && IpUtils::checkIp($ip, Cast::strings(config('services.cloudflare.edge_ranges')));
     }
+
+    /** Whether a range (as NetworkAddress keeps it) takes in some of Cloudflare's edge addresses beside others. */
+    public static function takesInCloudflareEdge(string $range): bool
+    {
+        foreach (Cast::strings(config('services.cloudflare.edge_ranges')) as $edge) {
+            if (NetworkAddress::covers([$range], explode('/', $edge)[0])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
