@@ -10,6 +10,7 @@ use App\Modules\Admin\Models\Ai\AiModelChannel;
 use App\Modules\Admin\Models\Ai\AiModelPrice;
 use App\Modules\Admin\Models\Ai\AiProvider;
 use App\Modules\Admin\Models\Ai\AiTaskRoute;
+use App\Modules\Shared\Ai\AiProviderCall;
 use Illuminate\Support\Collection;
 
 /**
@@ -26,6 +27,7 @@ final readonly class AiConsoleCatalog
      * @param  Collection<int, AiTaskRoute>  $routes  the platform's default routes, in order, each with its model when the read is for the routes tab
      * @param  array<int, int>  $keys  provider id → keys in use
      * @param  Collection<int, AiEvalRun>  $evals  the newest of each channel and task
+     * @param  list<int>  $callable  the ids of the providers with a stored key a call may use
      */
     public function __construct(
         public Collection $providers,
@@ -35,6 +37,7 @@ final readonly class AiConsoleCatalog
         public Collection $routes,
         public array $keys,
         public Collection $evals,
+        public array $callable,
     ) {}
 
     /** @return Collection<int, AiModelChannel> */
@@ -115,6 +118,32 @@ final readonly class AiConsoleCatalog
         }
 
         return $sum;
+    }
+
+    /** Whether a running provider has a daily ceiling. */
+    public function hasCeiling(): bool
+    {
+        return $this->providers->contains(fn (AiProvider $provider): bool => $provider->status === 'active' && $provider->daily_budget_micro_usd !== null);
+    }
+
+    /** The first running provider without a daily ceiling: while there is one, dailyBudget() is null. */
+    public function withoutCeiling(): ?AiProvider
+    {
+        return $this->providers->first(fn (AiProvider $provider): bool => $provider->status === 'active' && $provider->daily_budget_micro_usd === null);
+    }
+
+    /**
+     * Whether the calls of $provider go on with another one while it is stopped by its ceiling. A call names a
+     * driver and has no other to turn to, but the running providers of one driver share their keys (StoredAiKeys):
+     * one that has a usable key and is below its own ceiling takes them.
+     *
+     * @param  array<int, array{spent: int, state: 'near'|'reached'|null}>  $today  AiConsoleData::today()
+     */
+    public function anotherTakesCallsOf(AiProvider $provider, array $today): bool
+    {
+        return AiProviderCall::takesStoredKey($provider->driver) && $this->providers->contains(fn (AiProvider $other): bool => $other->id !== $provider->id
+            && $other->driver === $provider->driver && $other->status === 'active' && in_array($other->id, $this->callable, true)
+            && ($today[$other->id]['state'] ?? null) !== 'reached');
     }
 
     /** Whether AI has cost money this month with no provider entered. */

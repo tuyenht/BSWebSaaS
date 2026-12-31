@@ -9,6 +9,7 @@ use App\Modules\Admin\Models\Ai\AiProvider;
 use App\Modules\Admin\Models\Ai\AiProviderKey;
 use App\Modules\Admin\Support\Ai\AiKeyVault;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
+use App\Modules\Admin\Support\Ai\Console\AiMoney;
 use App\Modules\Admin\Support\Ai\Console\AiProviderEditor;
 use App\Modules\Admin\Support\Ai\Console\AiProviderProbe;
 use App\Modules\Admin\Support\Ai\Console\AiProviderResult;
@@ -63,6 +64,9 @@ trait EditsAiProviders
     public bool $pvServerKey = false;
 
     public string $pvName = '';
+
+    /** The daily ceiling in USD as it is typed (AiMoney::micro()); '' for none. */
+    public string $pvCeiling = '';
 
     public bool $pvNoTrain = false;
 
@@ -246,11 +250,19 @@ trait EditsAiProviders
         $this->pvName = trim($this->pvName);
         if ($this->pvName === '' || mb_strlen($this->pvName) > self::NAME_MAX) {
             $this->addError('pvName', __('admin.aic.pv_name_needed'));
+        }
+        // a ceiling of nothing would stop the provider for every website: that is what «Tạm dừng» is for
+        $ceiling = AiMoney::micro($this->pvCeiling);
+        if ($ceiling === false || $ceiling === 0) {
+            $this->addError('pvCeiling', __('admin.aic.pv_cap_wrong'));
 
             return;
         }
+        if ($this->getErrorBag()->isNotEmpty()) {
+            return;
+        }
         $result = $this->editor()->save($user, $this->pvUlid, $this->pvSeen, $this->pvName, $this->pvNoTrain, $this->pvDpa,
-            array_column($this->pvKeys, 'on', 'ulid'), $this->addedKeys(), $this->pvTurnOn, $this->pvSeen['ceiling'] ?? null);
+            array_column($this->pvKeys, 'on', 'ulid'), $this->addedKeys(), $this->pvTurnOn, $ceiling);
         $name = ['name' => $this->pvName];
         switch ($result) {
             case AiProviderResult::NameTaken:
@@ -323,6 +335,7 @@ trait EditsAiProviders
         $this->pvOrg = $provider->org_ref === 'default' ? '' : $provider->org_ref;
         $this->pvServerKey = $keys->isEmpty() && $this->editor()->onServerKey($provider);
         $this->pvName = $provider->name;
+        $this->pvCeiling = $this->pvSeen['ceiling'] === null ? '' : AiMoney::typed($this->pvSeen['ceiling']);
         $this->pvNoTrain = $this->pvSeen['no_training'];
         $this->pvDpa = $this->pvSeen['dpa'];
         $this->pvKeys = array_values($keys->map(fn (AiProviderKey $key): array => $this->drawn($key, $key->status === 'active', added: false))->all());
@@ -332,7 +345,7 @@ trait EditsAiProviders
 
     private function closeDraft(): void
     {
-        $this->reset('pvOpen', 'pvUlid', 'pvSeen', 'pvTurnOn', 'pvOrg', 'pvServerKey', 'pvName', 'pvNoTrain', 'pvDpa', 'pvKeys', 'pvTest');
+        $this->reset('pvOpen', 'pvUlid', 'pvSeen', 'pvTurnOn', 'pvOrg', 'pvServerKey', 'pvName', 'pvCeiling', 'pvNoTrain', 'pvDpa', 'pvKeys', 'pvTest');
         $this->resetErrorBag();
     }
 

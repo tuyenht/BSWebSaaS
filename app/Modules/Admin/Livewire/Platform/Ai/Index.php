@@ -158,6 +158,7 @@ final class Index extends Component
         $data = app(AiConsoleData::class);
         $log = app(AiCallLog::class);
         $catalog = $today = $calls = $counts = null;
+        $spend = [];
         $this->failed = false;
         $cost = $waiting = 0;
         $split = [];
@@ -174,6 +175,10 @@ final class Index extends Component
                 // the catalog holds prices: it is not read for whoever may not see one
                 if ($access->maySeeCost($user)) {
                     $catalog = $data->catalog($this->tab === AiConsoleAccess::ROUTES);
+                    // on every tab, as a ceiling come near counts among what needs attention; nothing is asked while none is entered
+                    if ($this->tab === AiConsoleAccess::PROVIDERS || $catalog->hasCeiling()) {
+                        $spend = $data->today($catalog);
+                    }
                 }
                 // with no provider entered, the cost also decides what needs attention, on every tab
                 if ($this->tab === AiConsoleAccess::OVERVIEW || $catalog?->providers->isEmpty()) {
@@ -192,6 +197,7 @@ final class Index extends Component
                 // the requests' tab shows none of these figures: its list stays, with the result being written in it
                 $this->failed = $this->tab !== AiConsoleAccess::REQUESTS;
                 $catalog = null;
+                $spend = [];
             }
         }
         if ($calls !== null && $calls['newer'] === null) {
@@ -209,6 +215,8 @@ final class Index extends Component
             'waiting' => $waiting,
             'group' => PlatformStaffWords::group(app(PlatformStaffRoster::class)->roleOf($user) ?? ''),
             'catalog' => $catalog,
+            'spend' => $spend,
+            'jobsOf' => $this->editor()->jobsOf(...),
             'cost' => $cost,
             'split' => $split,
             'day' => $data->dayOfMonth(),

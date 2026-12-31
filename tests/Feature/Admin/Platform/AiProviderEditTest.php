@@ -16,6 +16,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Ai\AiKeyUnavailable;
 use Database\Seeders\AiCatalogSeeder;
+use Dom\HTMLDocument;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -204,6 +205,7 @@ it('refuses to save over what somebody else changed meanwhile', function (Closur
     'a field' => [fn (AiProvider $provider) => AiProvider::query()->whereKey($provider->id)->update(['no_training' => true])],
     'a key' => [fn (AiProvider $provider) => apeKey($provider, 'test-key-third-3333')],
     'the added key' => [fn () => AiKeyVault::pending(AiProviderKey::query())->delete()],
+    'the ceiling' => [fn (AiProvider $provider) => AiProvider::query()->whereKey($provider->id)->update(['daily_budget_micro_usd' => 5_000_000])],
 ]);
 
 it('writes nothing when a key goes while the dialog is being saved', function (): void {
@@ -554,10 +556,59 @@ it('refuses it too when the ceiling went between none and no call at all', funct
     expect(app(AiProviderEditor::class)->undoPause($this->admin, $this->claude->ulid, [...$seen, 'status' => 'paused']))->toBe(AiProviderResult::Stale);
 })->with(['none, now nothing' => [null, 0], 'nothing, now none' => [0, null]]);
 
-it('leaves the ceiling as it is when the dialog, which does not show it, is saved', function (): void {
-    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => 3_000_000]);
-    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvName', 'Claude')->call('saveProvider')->assertHasNoErrors();
+it('leaves the ceiling as it is, to its last digit, when the dialog is saved without touching it', function (?int $ceiling, string $shown): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => $ceiling]);
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvCeiling', $shown)->set('pvName', 'Claude')->call('saveProvider')->assertHasNoErrors();
 
-    expect($this->claude->refresh())->name->toBe('Claude')->daily_budget_micro_usd->toBe(3_000_000)
+    expect($this->claude->refresh())->name->toBe('Claude')->daily_budget_micro_usd->toBe($ceiling)
         ->and(apeAudit()[0]['fields'])->toBe(['name']);
+})->with([[3_000_000, '3'], [1_125_001, '1,125001'], [1_125_000, '1,1250'], [null, '']]);
+
+it('stores the ceiling typed in the dialog, with a comma or a dot, and shows it again', function (string $typed, ?int $ceiling, string $shown): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => 3_000_000]);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->assertSet('pvCeiling', '3')->set('pvCeiling', $typed)
+        ->call('saveProvider')->assertHasNoErrors()->assertSet('pvOpen', false)->assertSet('pvCeiling', '');
+    expect($this->claude->refresh()->daily_budget_micro_usd)->toBe($ceiling)
+        ->and(apeAudit())->toHaveCount(1)->and(apeAudit()[0])->toMatchArray(['ceiling_micro_usd' => $ceiling, 'ceiling_micro_usd_before' => 3_000_000]);
+    $screen->call('editProvider', $this->claude->ulid)->assertSet('pvCeiling', $shown);
+})->with([
+    ['20', 20_000_000, '20'], ['10,5', 10_500_000, '10,5'], ['10.5', 10_500_000, '10,5'], [' 0,125 ', 125_000, '0,1250'],
+    ['100000', 100_000_000_000, '100000'], ['', null, ''], ['   ', null, ''],
+]);
+
+it('refuses a ceiling that is no amount above zero, says so at the field and keeps what was typed', function (string $typed): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => 3_000_000]);
+    $screen = apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('addKey', 'Mới', APE_FIRST)->set('pvName', 'Khác')->set('pvCeiling', $typed)
+        ->call('saveProvider')->assertHasErrors('pvCeiling')->assertSee(__('admin.aic.pv_cap_wrong'))
+        ->assertSet('pvOpen', true)->assertSet('pvCeiling', $typed)->assertSet('pvName', 'Khác')->assertCount('pvKeys', 1);
+    $field = HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR)->getElementById('ai-p-cap');
+    expect($field?->getAttribute('aria-invalid'))->toBe('true')->and($field?->getAttribute('aria-describedby'))->toBe('ai-p-cap-hint ai-p-cap-error')
+        ->and($field?->getAttribute('inputmode'))->toBe('decimal')
+        ->and($this->claude->refresh())->name->toBe('Anthropic')->daily_budget_micro_usd->toBe(3_000_000)
+        ->and(array_column(apeAudit(), 'change'))->toBe(['stored']);
+
+    $screen->set('pvCeiling', '4')->call('saveProvider')->assertHasNoErrors();
+    expect($this->claude->refresh()->daily_budget_micro_usd)->toBe(4_000_000);
+})->with(['0', '0,00', '-5', 'mười', '1.000', '1e3', '20 USD', '100000,01', '100001']);
+
+it('names every field to correct at once', function (): void {
+    apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvName', ' ')->set('pvCeiling', '0')
+        ->call('saveProvider')->assertHasErrors(['pvName', 'pvCeiling']);
+});
+
+it('says at the ceiling what stops when it is reached', function (): void {
+    $words = fn (AiProvider $provider): string => (string) preg_replace('/\s+/u', ' ', HTMLDocument::createFromString(
+        apeScreen($this->admin)->call('editProvider', $provider->ulid)->html(), LIBXML_NOERROR)->getElementById('ai-p-cap-hint')?->textContent);
+    $jobs = fn (string ...$jobs): string => implode(', ', array_map(fn (string $job): string => __('admin.aic.job_'.$job), $jobs));
+
+    expect($words($this->claude))->toBe(__('admin.aic.pv_cap_hint', ['then' => trans_choice('admin.aic.cap_stops', 4, ['name' => 'Anthropic', 'n' => 4, 'jobs' => $jobs('translate', 'seo', 'label', 'post')])]))
+        ->not->toContain(__('admin.aic.cap_moves'));
+    // no job runs on it, and none on one that is paused
+    $openai = AiProvider::query()->where('driver', 'openai')->sole();
+    expect($words($openai))->toBe(__('admin.aic.pv_cap_hint', ['then' => __('admin.aic.cap_pauses')]));
+
+    foreach (['seo_pair', 'rewrite', 'write_post', 'check', 'learn_voice'] as $task) {
+        config(["bs-ai.{$task}.provider" => 'openai']);
+    }
+    expect($words($this->claude))->toContain(trans_choice('admin.aic.cap_stops', 1, ['name' => 'Anthropic', 'n' => 1, 'jobs' => $jobs('translate')]));
 });
