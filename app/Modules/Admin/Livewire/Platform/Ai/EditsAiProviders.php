@@ -248,7 +248,8 @@ trait EditsAiProviders
         abort_if($this->pvUlid === '' || $this->pvSeen === [], 404);
         $this->resetErrorBag();
         $this->pvName = trim($this->pvName);
-        if ($this->pvName === '' || mb_strlen($this->pvName) > self::NAME_MAX) {
+        $named = $this->pvName !== '' && mb_strlen($this->pvName) <= self::NAME_MAX;
+        if (! $named) {
             $this->addError('pvName', __('admin.aic.pv_name_needed'));
         }
         // a ceiling of nothing would stop the provider for every website: that is what «Tạm dừng» is for
@@ -258,7 +259,7 @@ trait EditsAiProviders
 
             return;
         }
-        if ($this->getErrorBag()->isNotEmpty()) {
+        if (! $named) {
             return;
         }
         $result = $this->editor()->save($user, $this->pvUlid, $this->pvSeen, $this->pvName, $this->pvNoTrain, $this->pvDpa,

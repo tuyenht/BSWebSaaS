@@ -1,8 +1,13 @@
 <?php
 
+use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SignInRules;
 use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\PendingSignup;
@@ -59,11 +64,14 @@ beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate trial_claims, trial_claim_keys restart identity');
     // no Google app: the typed form alone
     DB::table('platform_settings')->where('group_name', 'oauth_social')->where('key', 'google')->delete();
+    DB::table('platform_settings')->where('group_name', 'security')->where('key', 'sign_in_rules')->delete();
     $GLOBALS['suSession'] = null;
     $GLOBALS['suIp'] = '203.0.113.7';
 });
 
 afterEach(function (): void {
+    DB::connection('pgsql_admin')->table('platform_settings')->where('key', 'sign_in_rules')->delete();
+    Cache::flush(); // the form's shared copy of that number
     DB::connection('pgsql_admin')->statement('truncate trial_claims, trial_claim_keys restart identity');
 });
 
@@ -274,6 +282,7 @@ it('runs step 1 and step 2: one code mailed, proved, and the proved sign-up kept
 it('answers an email that already has an account exactly as a new one, and says so only to whoever proves the code', function (): void {
     $taken = User::factory()->create(['email' => suEmail('an')])->email;
     $fresh = suEmail('an');
+    app(SignInRules::class)->sharedPasswordMin(); // opening the form has filled the shared copy of the password's length
 
     $answers = [];
     foreach ([$fresh, $taken] as $email) {
@@ -331,6 +340,31 @@ it('checks every field at step 1, keeps what was typed (never the password) and 
         ->not->toContain('xyzq')
         ->and(preg_match('/<input id="su-email"[^>]*aria-invalid="true"[^>]*autofocus/s', $html))->toBe(1)
         ->and(substr_count($html, 'autofocus'))->toBe(1);
+});
+
+it('asks for a password as long as the platform says, and says that length on the form', function (?array $stored, int $min): void {
+    app(PlatformSettings::class)->put('security', 'sign_in_rules', $stored ?? []);
+    expect((string) suPage()->getContent())->toContain(__('signup.page.field.password_hint', ['min' => $min]));
+
+    suStart(suEmail(), ['password' => str_repeat('à', $min - 1)])
+        ->assertSessionHasErrors(['password' => __('signup.page.error.password', ['min' => $min])]);
+    Notification::assertNothingSent();
+
+    suStart(suEmail(), ['password' => str_repeat('à', $min)])->assertSessionHasNoErrors();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+})->with(['as shipped' => [null, 10], 'fourteen' => [['password_min' => 14], 14]]);
+
+it('shows and checks a changed password length at once', function (): void {
+    $hint = fn (int $min): string => __('signup.page.field.password_hint', ['min' => $min]);
+    expect((string) suPage()->getContent())->toContain($hint(10));
+
+    $admin = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $admin->assignRole(Role::findOrCreate('super_admin', PermissionRegistry::GUARD)));
+    app(PlatformAccess::class)->forgetMemo();
+    app(SignInRules::class)->change($admin, ['password_min' => 14]);
+    expect((string) suPage()->getContent())->toContain($hint(14));
+    suStart(suEmail(), ['password' => str_repeat('a', 13)])
+        ->assertSessionHasErrors(['password' => __('signup.page.error.password', ['min' => 14])]);
 });
 
 it('draws step 1 again when a field is sent as a list, keeping only what was typed as text', function (string $field): void {
@@ -1219,6 +1253,10 @@ it('starts nothing over without the session\'s CSRF token, nor by an address', f
 
 it('reads no table on the pages and keeps each form post within its query budget', function (): void {
     warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
+    // a form nobody opened for a minute fills the copy of the password's length: one read, then none
+    Cache::forget('security:password-min');
+    expect(countQueries(fn () => app(SignInRules::class)->sharedPasswordMin()))->toBe(1)
+        ->and(countQueries(fn () => app(SignInRules::class)->sharedPasswordMin()))->toBe(0);
     // whether Google may be offered is asked once a minute, for every visitor
     expect(countQueries(fn () => suPage()))->toBeLessThanOrEqual(1)
         ->and(countQueries(fn () => suPage()))->toBe(0);

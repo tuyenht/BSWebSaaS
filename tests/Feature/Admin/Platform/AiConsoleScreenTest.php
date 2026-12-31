@@ -497,8 +497,8 @@ it('tells each provider\'s cost of today and how it stands to its ceiling, and w
         ->and($day[$image->provider_id])->toBe(['spent' => 0, 'state' => null]);
     expect(array_slice($of(1_000_000), 0, 2))->toBe([['spent' => 799_999, 'state' => null], []]);
     aicDaily($claude->id, 'translate', $today, 1);
-    expect(array_slice($of(1_000_000), 0, 2))->toBe([['spent' => 800_000, 'state' => 'near'], [['kind' => 'ceiling_near', 'subject' => 'Claude', 'channel' => null]]]);
-    expect(array_slice($of(800_000), 0, 2))->toBe([['spent' => 800_000, 'state' => 'reached'], [['kind' => 'ceiling_reached', 'subject' => 'Claude', 'channel' => null]]]);
+    expect(array_slice($of(1_000_000), 0, 2))->toBe([['spent' => 800_000, 'state' => 'near'], [['kind' => 'ceiling_near', 'subject' => 'Claude', 'channel' => null, 'provider' => $claude->provider_id]]]);
+    expect(array_slice($of(800_000), 0, 2))->toBe([['spent' => 800_000, 'state' => 'reached'], [['kind' => 'ceiling_reached', 'subject' => 'Claude', 'channel' => null, 'provider' => $claude->provider_id]]]);
     // a paused provider is not stopped by its ceiling
     expect($of(800_000, 'paused')[1])->toBe([]);
 });
@@ -551,6 +551,35 @@ it('shows what each provider cost today beside its ceiling, and warns from 80% o
     'a ceiling of nothing' => [1_000_000, 0, '1 USD / 0 USD', '100%', true, true],
     'none' => [8_000_000, null, '8 USD · không đặt trần', '0%', false, false],
 ]);
+
+it('keeps the other tabs when the cost of today cannot be read, and says so on the overview', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+    $claude = aicSpent(800_000, 1_000_000);
+    aicTwin($claude, $this->admin)->forceFill(['daily_budget_micro_usd' => 0])->save(); // at its own ceiling: it takes no calls
+    DB::connection()->beforeExecuting(function (string $query, array $bindings): void {
+        if (str_contains($query, 'as provider_id, sum(cost_micro_usd) as spent')) {
+            throw new QueryException('pgsql', $query, $bindings, new PDOException('canceling statement due to statement timeout'));
+        }
+    });
+
+    $screen = aicScreen($this->admin, 'providers')->assertSet('failed', false);
+    $page = HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR);
+    expect($page->querySelector('[wire\\:key="provider-'.$claude->ulid.'"]')?->textContent)
+        ->toContain('— / 1 USD', __('admin.aic.cap_unread'), __('admin.aic.pv_edit'), __('admin.aic.paused'))->not->toContain(__('admin.aic.running'))
+        ->and((string) $page->getElementById('ai-panel-tab-overview')?->textContent)->not->toMatch('/\d/');
+    $screen->call('editProvider', $claude->ulid)->assertSee(__('admin.aic.cap_pauses'))->assertDontSee(__('admin.aic.cap_moves'));
+    aicScreen($this->admin, 'models')->assertSet('failed', false);
+    aicScreen($this->admin)->assertSet('failed', true)->assertDontSee(__('admin.aic.attention_none'));
+});
+
+it('finds a provider near its ceiling by itself, not by a name that reads as the same number', function (): void {
+    $this->travelTo('2027-02-01 05:00:00'); // no dated price to come
+    $this->seed(AiCatalogSeeder::class);
+    $first = aicSpent(900_000, null);
+    aicTwin($first, $this->admin)->forceFill(['name' => '10.0', 'daily_budget_micro_usd' => 0])->save();
+    $first->forceFill(['name' => '10'])->save();
+    aicScreen($this->admin)->assertSee(__('admin.aic.attn_ceiling', ['name' => '10.0', 'n' => 100]));
+});
 
 it('says a paused provider is paused, also at its ceiling', function (): void {
     $this->seed(AiCatalogSeeder::class);

@@ -63,10 +63,11 @@ final class SettingsStamp
         $definition = SettingsSections::get($section);
         $rows = [];
 
-        if ($definition['settings'] !== []) {
+        $stored = [...$definition['settings'], ...$definition['kept']];
+        if ($stored !== []) {
             $query = SiteSetting::query()->select(['id', 'group_name', 'key', 'updated_at', 'updated_by']);
-            $query->where(function ($where) use ($definition): void {
-                foreach ($definition['settings'] as [$group, $key]) {
+            $query->where(function ($where) use ($stored): void {
+                foreach ($stored as [$group, $key]) {
                     $where->orWhere(fn ($pair) => $pair->where('group_name', $group)->where('key', $key));
                 }
             });

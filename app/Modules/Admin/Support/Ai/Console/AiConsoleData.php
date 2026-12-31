@@ -140,7 +140,7 @@ final readonly class AiConsoleData
      */
     public function today(AiConsoleCatalog $catalog): array
     {
-        $spent = $this->spend->today(array_values($catalog->providers->map(static fn (AiProvider $provider): int => $provider->id)->all()));
+        $spent = $this->spend->on(AiProviderSpend::day(), array_values($catalog->providers->map(static fn (AiProvider $provider): int => $provider->id)->all()));
         $today = [];
         foreach ($catalog->providers as $provider) {
             $cost = $spent[$provider->id] ?? 0;

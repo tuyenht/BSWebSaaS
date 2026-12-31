@@ -136,6 +136,11 @@ return function (Preview $preview): void {
             $screen->call('saveProvider')->assertHasErrors('pvCeiling');
         }
         $now = HTMLDocument::createFromString('<!doctype html><body>'.$screen->html(), LIBXML_NOERROR)->body?->firstElementChild;
+        // an answer to a call carries its state beside the HTML; without it the page's script would not open the dialog
+        if ($now?->hasAttribute('wire:snapshot') === false) {
+            $now->setAttribute('wire:snapshot', json_encode($screen->snapshot, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+            $now->setAttribute('wire:effects', '[]');
+        }
         $was = null;
         foreach ($page->getElementsByTagName('div') as $div) {
             if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.ai.index"')) {

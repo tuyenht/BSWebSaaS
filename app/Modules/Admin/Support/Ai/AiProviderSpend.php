@@ -45,17 +45,24 @@ final readonly class AiProviderSpend
 
     public function __construct(private BoundedRead $bounded) {}
 
+    /** The day of the ledger that runs now. Whoever tells of a cost reads the day once, for the sum and the notice. */
+    public static function day(): string
+    {
+        return now('UTC')->toDateString();
+    }
+
     /**
      * Read under a time limit, in a transaction or savepoint of its own: one that fails leaves the caller's usable.
      *
      * @param  list<int>  $providers
+     * @param  string  $day  day()
      * @return array<int, int> provider id → micro-USD; one that cost nothing is left out
      */
-    public function today(array $providers): array
+    public function on(string $day, array $providers): array
     {
-        return $providers === [] ? [] : $this->read(static function () use ($providers): array {
+        return $providers === [] ? [] : $this->read(static function () use ($day, $providers): array {
             $spent = [];
-            $rows = self::withProvider(DB::table('ai_usage_daily')->where('day', now('UTC')->toDateString()))
+            $rows = self::withProvider(DB::table('ai_usage_daily')->where('day', $day))
                 ->whereIn(DB::raw(self::PROVIDER), $providers)
                 ->groupByRaw(self::PROVIDER)->selectRaw(self::PROVIDER.' as provider_id, sum(cost_micro_usd) as spent')->get();
             foreach ($rows as $row) {
@@ -117,8 +124,8 @@ final readonly class AiProviderSpend
                 ->first(['id', 'name', 'daily_budget_micro_usd as ceiling']));
             if ($provider !== null) {
                 $id = Cast::int($provider->id);
-                $day = now('UTC')->toDateString();
-                $this->notice($day, $id, Cast::string($provider->name), $this->today([$id])[$id] ?? 0, Cast::int($provider->ceiling));
+                $day = self::day();
+                $this->notice($day, $id, Cast::string($provider->name), $this->on($day, [$id])[$id] ?? 0, Cast::int($provider->ceiling));
             }
         } catch (Throwable $e) {
             report($e);
@@ -129,15 +136,14 @@ final readonly class AiProviderSpend
      * A call or a page found these providers stopped by their ceiling: tells it after the commit, unless it was told.
      * No settle may follow that could: none has a cost while they are stopped.
      *
+     * @param  string  $day  the day of the costs, which the commit may come after
      * @param  list<array{id: int, name: string, spent: int, ceiling: int}>  $providers
      */
-    public function stopped(array $providers): void
+    public function stopped(string $day, array $providers): void
     {
         if ($providers === []) {
             return;
         }
-        // the day of the cost, which the commit may come after
-        $day = now('UTC')->toDateString();
         DB::afterCommit(function () use ($day, $providers): void {
             try {
                 foreach ($providers as $provider) {
@@ -155,11 +161,20 @@ final readonly class AiProviderSpend
         if ($ceiling === 0 || (! $reached && ! self::near($spent, $ceiling))) {
             return;
         }
-        $first = static fn (string $threshold): bool => Cache::add("ai-ceiling-told:{$id}:{$day}:{$ceiling}:{$threshold}", 1, self::TOLD_SECONDS);
+        $mark = static fn (string $threshold): string => "ai-ceiling-told:{$id}:{$day}:{$ceiling}:{$threshold}";
+        $first = static fn (string $threshold): bool => Cache::add($mark($threshold), 1, self::TOLD_SECONDS);
         // a jump past both is told as the second alone
         $near = $first('near');
+        $now = $reached ? 'reached' : 'near';
         if ($reached ? $first('reached') : $near) {
-            event(new AiDailyCeilingReached($reached ? 'reached' : 'near', $name, $day, $spent, $ceiling));
+            try {
+                event(new AiDailyCeilingReached($now, $name, $day, $spent, $ceiling));
+            } catch (Throwable $e) {
+                // nobody was told: the next call or page that finds it tries again
+                Cache::forget($mark($now));
+
+                throw $e;
+            }
         }
     }
 

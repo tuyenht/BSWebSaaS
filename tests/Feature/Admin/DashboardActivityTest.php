@@ -270,5 +270,5 @@ it('puts a colon before a label with a subject of its own, and keeps the capital
     ['vi', 'tenancy.domain.recovered', 'Ngọc Anh: Tên miền trỏ đúng trở lại'],
     ['vi', 'rbac.owner.recovered', 'Ngọc Anh: Nền tảng đặt lại Chủ website'],
     ['en', 'tenancy.domain.failing', 'Ngọc Anh: Domain no longer points here'],
-    ['ja', 'settings.consent_policy_page.changed', 'Ngọc Anh：Cookie 通知のプライバシーページを変更'],
+    ['ja', 'settings.consent_policy_page.changed', 'Ngọc Anh：プライバシーポリシーのページを変更'],
 ]);

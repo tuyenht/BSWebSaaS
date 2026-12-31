@@ -203,7 +203,7 @@ final readonly class AiConsoleCatalog
      * it is asked without the day's cost.
      *
      * @param  array<int, array{spent: int, state: 'near'|'reached'|null}>  $today  AiConsoleData::today()
-     * @return list<array{kind: 'ceiling_near'|'ceiling_reached', subject: string, channel: null}>
+     * @return list<array{kind: 'ceiling_near'|'ceiling_reached', subject: string, channel: null, provider: int}>
      */
     public function ceilingAttention(array $today): array
     {
@@ -211,7 +211,7 @@ final readonly class AiConsoleCatalog
         foreach ($this->providers->where('status', 'active') as $provider) {
             $state = $today[$provider->id]['state'] ?? null;
             if ($state !== null) {
-                $items[] = ['kind' => $state === 'near' ? 'ceiling_near' : 'ceiling_reached', 'subject' => $provider->name, 'channel' => null];
+                $items[] = ['kind' => $state === 'near' ? 'ceiling_near' : 'ceiling_reached', 'subject' => $provider->name, 'channel' => null, 'provider' => $provider->id];
             }
         }
 

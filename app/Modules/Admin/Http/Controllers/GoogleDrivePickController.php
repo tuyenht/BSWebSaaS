@@ -58,21 +58,26 @@ final readonly class GoogleDrivePickController
      *
      * `pick`: the pick code the picker made (PickTickets), good for one start. `folder`: the slug of the folder
      * the pictures are for. What has not the shape of a code, a code used before and a folder this website does
-     * not have are «not found».
+     * not have are «not found», told by the same small page as a pick that brought nothing back: the answer
+     * stands in the window opened for Google.
      */
-    public function start(Request $request): RedirectResponse
+    public function start(Request $request): RedirectResponse|Response
     {
         $app = $this->sources->drive();
-        abort_if($app === null, 404);
+        if ($app === null) {
+            return $this->page($request, false, 404);
+        }
         // the pictures would come from the staff member's own Google account
         $this->support->forbid();
         $member = $request->user();
         abort_unless($member instanceof User, 403);
 
         $code = $request->input('pick');
-        abort_unless(is_string($code) && PickTickets::isCode($code), 404);
-        $folderId = $this->folderId($request);
-        abort_unless($this->tickets->open($request, $code, PictureSources::DRIVE, $folderId), 404);
+        if (! is_string($code) || ! PickTickets::isCode($code)
+            || ($folderId = $this->folderId($request)) === false
+            || ! $this->tickets->open($request, $code, PictureSources::DRIVE, $folderId)) {
+            return $this->page($request, false, 404);
+        }
 
         return $this->trip->begin(
             $request, $request->getSchemeAndHttpHost(), PictureSources::PROVIDER, PictureSources::DRIVE_PURPOSE,
@@ -100,13 +105,20 @@ final readonly class GoogleDrivePickController
             $received = $this->tickets->ofKey($request, Cast::string($data['ticket'] ?? null))?->state === PickState::Ready;
         }
 
-        $member = $request->user();
-        $answer = response()->view('admin::drive-return', [
-            'received' => $received,
-            'chrome' => app(AdminChromeResolver::class)->attributes($member instanceof User ? $member : null),
-        ])->withHeaders(['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer', 'X-Robots-Tag' => 'noindex, nofollow']);
+        $answer = $this->page($request, $received);
 
         return $cookie === null ? $answer : $answer->withCookie($cookie);
+    }
+
+    /** The small page of the window Google was, or was to be, opened in. */
+    private function page(Request $request, bool $received, int $status = 200): Response
+    {
+        $member = $request->user();
+
+        return response()->view('admin::drive-return', [
+            'received' => $received,
+            'chrome' => app(AdminChromeResolver::class)->attributes($member instanceof User ? $member : null),
+        ], $status)->withHeaders(['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer', 'X-Robots-Tag' => 'noindex, nofollow']);
     }
 
     /**
@@ -190,8 +202,8 @@ final readonly class GoogleDrivePickController
         return array_values(array_unique(array_filter(explode(',', $list), GoogleDriveFiles::isId(...))));
     }
 
-    /** The folder of this website the form names by its slug, or null when it names none. */
-    private function folderId(Request $request): ?int
+    /** The folder of this website the form names by its slug, null when it names none, false when there is no such folder here. */
+    private function folderId(Request $request): int|false|null
     {
         $slug = $request->input('folder');
         if ($slug === null || $slug === '') {
@@ -199,8 +211,7 @@ final readonly class GoogleDrivePickController
         }
         // the site scope of the model: another website's folder is not found here
         $folder = is_string($slug) ? MediaFolder::query()->where('slug', $slug)->first(['id']) : null;
-        abort_if($folder === null || DeleteLargeMediaFolder::pending(app(CurrentSite::class)->id(), $folder->id), 404);
 
-        return $folder->id;
+        return $folder === null || DeleteLargeMediaFolder::pending(app(CurrentSite::class)->id(), $folder->id) ? false : $folder->id;
     }
 }

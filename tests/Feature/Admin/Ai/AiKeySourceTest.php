@@ -19,6 +19,7 @@ use App\Modules\Shared\Contracts\AiKeySource;
 use App\Modules\Shared\Events\AiDailyCeilingReached;
 use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
@@ -562,6 +563,41 @@ it('tells a stop under the day it was found, also when the commit comes after mi
 
     expect(Event::dispatched(AiDailyCeilingReached::class)->map(fn (array $args): array => [$args[0]->day, $args[0]->spentMicroUsd])->all())
         ->toBe([['2027-03-10', 1_000], ['2027-03-11', 2_000]]);
+});
+
+it('tells a stop under the day whose cost was read, also when midnight UTC passes during the read', function (): void {
+    Event::fake([AiDailyCeilingReached::class]);
+    $this->travelTo('2027-03-10 23:59:59');
+    $provider = aksProvider(['daily_budget_micro_usd' => 1_000]);
+    aksKey($provider, 'test-key-stored-1234');
+    aksSpent($provider, 1_000);
+    aksNext();
+    DB::listen(function (QueryExecuted $query): void {
+        if (str_contains($query->sql, 'ai_usage_daily') && now('UTC')->toDateString() === '2027-03-10') {
+            $this->travelTo('2027-03-11 00:00:01');
+        }
+    });
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(now('UTC')->toDateString())->toBe('2027-03-11');
+
+    expect(Event::dispatched(AiDailyCeilingReached::class)->map(fn (array $args): string => $args[0]->day)->all())->toBe(['2027-03-10']);
+});
+
+it('tells a stop at the next call when the notice could not be handed over, and then no more', function (): void {
+    Exceptions::fake();
+    $handed = 0;
+    Event::listen(AiDailyCeilingReached::class, function () use (&$handed): void {
+        if (++$handed === 1) {
+            throw new RuntimeException('queue down');
+        }
+    });
+    $provider = aksProvider(['daily_budget_micro_usd' => 1_000]);
+    aksKey($provider, 'test-key-stored-1234');
+    aksSpent($provider, 1_000);
+    foreach ([1, 2, 2] as $sent) {
+        aksNext();
+        expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and($handed)->toBe($sent);
+    }
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'queue down');
 });
 
 it('uses the key of another organisation of the provider when one is at its ceiling, never the server\'s', function (): void {

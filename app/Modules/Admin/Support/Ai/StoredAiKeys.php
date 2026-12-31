@@ -177,8 +177,9 @@ final class StoredAiKeys implements AiKeySource
             }
         }
         $spent = [];
+        $day = AiProviderSpend::day();
         try {
-            $spent = $this->spend->today(array_keys(array_filter($entered)));
+            $spent = $this->spend->on($day, array_keys(array_filter($entered)));
         } catch (Throwable $e) {
             if (! $this->told) {
                 $this->told = true;
@@ -192,7 +193,7 @@ final class StoredAiKeys implements AiKeySource
                 $stopped[] = ['id' => $id, 'name' => $names[$id], 'spent' => $spent[$id] ?? 0, 'ceiling' => $ceiling];
             }
         }
-        $this->spend->stopped($stopped);
+        $this->spend->stopped($day, $stopped);
 
         return array_column($stopped, 'id');
     }

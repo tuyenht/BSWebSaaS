@@ -91,7 +91,7 @@
 
     <div class="flex flex-col gap-1.5">
         <label for="ai-p-cap" class="{{ $lab }}">{{ __('admin.aic.pv_cap') }}</label>
-        <x-bs-admin::input id="ai-p-cap" wire:model="pvCeiling" inputmode="decimal" placeholder="10" autocomplete="off" aria-describedby="ai-p-cap-hint" />
+        <x-bs-admin::input id="ai-p-cap" wire:model="pvCeiling" inputmode="decimal" :placeholder="__('admin.aic.pv_cap_example')" autocomplete="off" aria-describedby="ai-p-cap-hint" />
         <p id="ai-p-cap-hint" class="{{ $hint }}">{{ __('admin.aic.pv_cap_hint', ['then' => $atCeiling($catalog->providers->firstWhere('ulid', $pvUlid))]) }}</p>
     </div>
 
