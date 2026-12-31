@@ -60,21 +60,25 @@ final readonly class AiPriceEditor
     }
 
     /**
-     * The channel's prices by date: the newest of those that have begun, then the nearest of those to come, without
-     * the ones that were corrected before they began. `old`: another price has taken its place.
+     * The channel's prices by date: the one in force after the newest it took the place of (`old`), then the nearest of
+     * those to come. A price that was corrected before it began is on neither side: it counted for a second at most.
      *
      * @return list<Row>
      */
     public function history(AiModelChannel $channel): array
     {
         $now = now();
-        $prices = fn (): Builder => AiModelPrice::query()->where('channel_id', $channel->id)->limit(self::LISTED)
+        $prices = fn (): Builder => AiModelPrice::query()->where('channel_id', $channel->id)
             ->select(['effective_from', ...array_values(self::COLUMNS)]);
         $rows = [];
-        foreach ($prices()->where('effective_from', '<=', $now)->orderByDesc('effective_from')->get() as $i => $price) {
-            array_unshift($rows, self::row($price, $i === 0 ? 'now' : 'old'));
+        $inForce = AiModelPrice::query()->inForce($channel->id, $now)->first();
+        if ($inForce !== null) {
+            $rows[] = self::row($inForce, 'now');
+            foreach ($prices()->where('effective_from', '<', $inForce->effective_from)->notCorrected()->orderByDesc('effective_from')->limit(self::LISTED - 1)->get() as $price) {
+                array_unshift($rows, self::row($price, 'old'));
+            }
         }
-        foreach ($prices()->where('effective_from', '>', $now)->notCorrected()->orderBy('effective_from')->get() as $price) {
+        foreach ($prices()->where('effective_from', '>', $now)->notCorrected()->orderBy('effective_from')->limit(self::LISTED)->get() as $price) {
             $rows[] = self::row($price, 'next');
         }
 
@@ -83,7 +87,8 @@ final readonly class AiPriceEditor
 
     /**
      * The kinds of price the dialog asks for: what the channel is priced by today, else in the price to come. While it
-     * has none, what the model can do says it.
+     * has none, what the model can do says it. One paid by its tokens is also asked for the images and searches it can
+     * make: its vendor may begin to charge for them.
      *
      * @param  list<Row>  $history
      * @return list<string> keys of COLUMNS, in its order
@@ -96,10 +101,12 @@ final readonly class AiPriceEditor
         }
         $held = static fn (string ...$kinds): bool => array_any($kinds, static fn (string $kind): bool => ($price[self::COLUMNS[$kind]] ?? 0) > 0);
         [$tokens, $image, $search] = [$held('in', 'out'), $held('image'), $held('search')];
-        if (! $tokens && ! $image && ! $search) {
+        $none = ! $tokens && ! $image && ! $search;
+        if ($none || $tokens) {
             $can = $channel->model?->capabilities() ?? [];
-            [$image, $search] = [in_array('image_gen', $can, true), in_array('web_search', $can, true)];
-            $tokens = array_intersect(['text', 'text_long'], $can) !== [] || (! $image && ! $search);
+            $image = $image || in_array('image_gen', $can, true);
+            $search = $search || in_array('web_search', $can, true);
+            $tokens = $tokens || array_intersect(['text', 'text_long'], $can) !== [] || (! $image && ! $search);
         }
 
         return array_values(array_filter(array_keys(self::COLUMNS), static fn (string $kind): bool => match ($kind) {
@@ -161,6 +168,7 @@ final readonly class AiPriceEditor
             preg_match('/\A[0-9]+[.,][0-9]{7,}\z/', $typed) === 1 => 'digits',
             // of a prompt cache price that is too high the same is said as of any other
             $cache && preg_match('/\A[0-9]{4}/', $typed) !== 1 => 'cache',
+            $optional && ! $cache => 'optional',
             default => 'price',
         };
     }
@@ -182,8 +190,8 @@ final readonly class AiPriceEditor
     }
 
     /**
-     * Adds the price and returns the moment it begins; null when $day is over or has no moment left. A kind that is not in $amounts keeps
-     * the price in force at that moment, so nothing the dialog did not ask for is lost.
+     * Adds the price and returns the moment it begins; null when $day is over or has no moment left. A kind that is
+     * not in $amounts keeps the price in force at that moment, so nothing the dialog did not ask for is lost.
      *
      * The channel's row is locked first, and the database takes a lock on it for each new price too: two prices for
      * one day are added one after the other, the second sees the first, and neither meets the unique moment of the other.

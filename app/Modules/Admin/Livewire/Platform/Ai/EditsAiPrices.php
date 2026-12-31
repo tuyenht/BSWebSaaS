@@ -42,6 +42,10 @@ trait EditsAiPrices
     #[Locked]
     public array $prFilled = [];
 
+    /** The day (YYYY-MM-DD) whose amounts took the place of others in the fields, '' while none did: the dialog says so. */
+    #[Locked]
+    public string $prRefilled = '';
+
     /** The day the new price begins, YYYY-MM-DD. */
     public string $prFrom = '';
 
@@ -74,17 +78,26 @@ trait EditsAiPrices
             return;
         }
         $before = $prices->before($prices->find($this->prUlid), $this->prFrom);
-        if ($before !== null) {
-            $this->fillPrices($before);
+        if ($before !== null && ($this->fillPrices($before) || $this->prRefilled !== '')) {
+            $this->prRefilled = $this->prFrom;
         }
     }
 
-    /** «Thêm giá mới» */
-    public function savePrice(): void
+    /**
+     * «Thêm giá mới»
+     *
+     * @param  array<array-key, mixed>|null  $seen  the amounts on the screen as the button was pressed. A day chosen
+     *                                              just before may have changed them on the way here: nobody has read
+     *                                              those yet, so they are shown and not saved.
+     */
+    public function savePrice(?array $seen = null): void
     {
         $user = $this->mayEditProviders();
         abort_if($this->prUlid === '', 404);
         $this->resetErrorBag();
+        if ($seen !== null && $this->prRefilled !== '' && array_any($this->prKinds, fn (string $kind): bool => ($seen[$kind] ?? '') !== ($this->prTyped[$kind] ?? ''))) {
+            return;
+        }
         $prices = app(AiPriceEditor::class);
         $amounts = [];
         foreach ($this->prKinds as $kind) {
@@ -113,22 +126,31 @@ trait EditsAiPrices
         $this->notify(__('admin.aic.pr_added', ['name' => $name, 'date' => $time->forDisplay($from)?->format($later ? 'H:i d/m/Y' : 'd/m/Y') ?? '']));
     }
 
-    /** @param  array<string, int>  $price  column => micro-USD */
-    private function fillPrices(array $price): void
+    /**
+     * Fills the fields nobody typed in. One that was typed in, or emptied, is left alone for good, also when the amount
+     * of another day happens to be the same.
+     *
+     * @param  array<string, int>  $price  column => micro-USD
+     * @return bool whether a field holds another amount now
+     */
+    private function fillPrices(array $price): bool
     {
+        $changed = false;
         foreach ($this->prKinds as $kind) {
             $micro = $price[AiPriceEditor::COLUMNS[$kind]] ?? 0;
             $text = $micro === 0 ? '' : AiMoney::typed($micro);
             if (($this->prTyped[$kind] ?? '') === ($this->prFilled[$kind] ?? '')) {
-                $this->prTyped[$kind] = $text;
+                $changed = $changed || $text !== ($this->prFilled[$kind] ?? '');
+                $this->prTyped[$kind] = $this->prFilled[$kind] = $text;
             }
-            $this->prFilled[$kind] = $text;
         }
+
+        return $changed;
     }
 
     private function closePrice(): void
     {
-        $this->reset('prOpen', 'prUlid', 'prName', 'prKinds', 'prHistory', 'prTyped', 'prFilled', 'prFrom');
+        $this->reset('prOpen', 'prUlid', 'prName', 'prKinds', 'prHistory', 'prTyped', 'prFilled', 'prRefilled', 'prFrom');
         $this->resetErrorBag();
     }
 }

@@ -25,7 +25,7 @@
         note() { const input = this.micro($wire.prTyped.in);
             return {{ Js::from(__('admin.aic.pr_cache_blank', ['write' => '{write}', 'read' => '{read}'])) }}.replace('{write}', this.usd(Math.floor((input * 5 + 3) / 4))).replace('{read}', this.usd(input)); },
         blank(kind) { return String($wire.prTyped[kind] ?? '').trim() === ''; },
-        async save() { if (this.busy) { return; } this.busy = true; try { await $wire.savePrice(); this.$nextTick(() => {{ Js::from(array_values($ids)) }}.map((id) => document.getElementById(id)).find((field) => field?.matches('[aria-invalid=true]'))?.focus()); } finally { this.busy = false; } } }">
+        async save() { if (this.busy) { return; } this.busy = true; try { await $wire.savePrice({ ...$wire.prTyped }); this.$nextTick(() => {{ Js::from(array_values($ids)) }}.map((id) => document.getElementById(id)).find((field) => field?.matches('[aria-invalid=true]'))?.focus()); } finally { this.busy = false; } } }">
 <x-bs-admin::modal model="prOpen" size="wide" wire:loading.attr="aria-busy" wire:target="openPrice,savePrice"
     :title="__('admin.aic.pr_title', ['name' => $prName])" :subtitle="__('admin.aic.pr_sub')" :close-label="__('admin.aic.pr_close')">
     @if ($prHistory !== [])
@@ -54,11 +54,13 @@
         </div>
     @endif
 
+    <div>
     <div class="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
         @foreach (array_values(array_diff($prKinds, Prices::CACHE)) as $i => $kind)
+            @php $optional = $editor->mayBeEmpty($kind, $prKinds, $prHistory); @endphp
             <div class="flex flex-col gap-1.5" wire:key="ai-price-field-{{ $kind }}">
                 <label for="{{ $ids[$kind] }}" class="{{ $lab }}">{{ __('admin.aic.pr_'.$kind) }}</label>
-                <x-bs-admin::input :id="$ids[$kind]" wire:model="prTyped.{{ $kind }}" inputmode="decimal" autocomplete="off" :placeholder="__('admin.aic.pr_ph')" :autofocus="$i === 0" :aria-required="$editor->mayBeEmpty($kind, $prKinds, $prHistory) ? null : 'true'"
+                <x-bs-admin::input :id="$ids[$kind]" wire:model="prTyped.{{ $kind }}" inputmode="decimal" autocomplete="off" :placeholder="__($optional ? 'admin.aic.pr_free_ph' : 'admin.aic.pr_ph')" :autofocus="$i === 0" :aria-required="$optional ? null : 'true'"
                     error="none" :aria-invalid="$toCorrect('prTyped.'.$kind) !== null ? 'true' : null" :aria-describedby="$toCorrect('prTyped.'.$kind)" />
             </div>
         @endforeach
@@ -67,6 +69,9 @@
             <x-bs-admin::input id="ai-g-from" type="date" wire:model.live="prFrom" :min="$time->now()->toDateString()" :max="$editor->lastDay()" aria-required="true"
                 error="none" :aria-invalid="$toCorrect('prFrom') !== null ? 'true' : null" :aria-describedby="$toCorrect('prFrom')" />
         </div>
+    </div>
+    {{-- always there, so that a screen reader says the line as it comes --}}
+    <p id="ai-g-refilled" role="status" class="{{ $hint }} mt-2 empty:mt-0">@if ($prRefilled !== ''){{ __('admin.aic.pr_refilled', ['date' => $date($time->toStorage($prRefilled))]) }}@endif</p>
     </div>
 
     @if ($caches !== [])

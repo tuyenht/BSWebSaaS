@@ -268,6 +268,45 @@ it('fills the fields nobody typed in with the amounts that count on the day chos
     expect(array_column(apxPrices($flash), 2, 0)['2026-12-30 17:00:00'])->toBe(3_750_000);
 });
 
+it('never fills over what was typed or emptied, also where another day has the same amount', function (): void {
+    $flash = apxChannel('gemini-3.6-flash');
+    AiModelPrice::query()->create(['channel_id' => $flash->id, 'input_micro_usd_per_mtok' => 1_500_000, 'output_micro_usd_per_mtok' => 7_500_000, 'cache_read_micro_usd_per_mtok' => 150_000, 'effective_from' => '2027-01-01 00:00:01+00']);
+    apxScreen($this->admin)->call('openPrice', $flash->ulid)->assertSet('prTyped.read', '0,15')
+        ->set('prTyped.in', '0,75')->set('prTyped.read', '')
+        ->set('prFrom', '2026-12-20')->assertSet('prTyped', ['in' => '0,75', 'out' => '3,75', 'write' => '', 'read' => ''])
+        ->set('prFrom', '2027-01-01')->assertSet('prTyped', ['in' => '0,75', 'out' => '7,5', 'write' => '', 'read' => '']);
+});
+
+it('says that the amounts changed with the day, and saves none that was not on the screen yet', function (): void {
+    $flash = apxChannel('gemini-3.6-flash');
+    $line = fn (Testable $screen): string => (string) HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR)->getElementById('ai-g-refilled')?->textContent;
+    $said = fn (string $day): string => __('admin.aic.pr_refilled', ['date' => $day]);
+    $screen = apxScreen($this->admin)->call('openPrice', $flash->ulid);
+    $seen = $screen->get('prTyped');
+    expect($line($screen))->toBe('')
+        ->and($line($screen->set('prFrom', '2027-01-02')))->toBe('') // the amounts are those already there
+        ->and($line($screen->set('prFrom', '2026-12-20')))->toBe($said('20/12/2026'))
+        ->and($line($screen->set('prFrom', '2026-12-21')))->toBe($said('21/12/2026'))
+        ->and($screen->html())->toContain('savePrice({ ...$wire.prTyped })');
+
+    $screen->call('savePrice', $seen)->assertSet('prOpen', true)->assertHasNoErrors()->assertSet('prTyped.in', '0,75');
+    expect(apxPrices($flash))->toHaveCount(2);
+    $screen->call('savePrice', $screen->get('prTyped'))->assertSet('prOpen', false)->assertSet('prRefilled', '');
+    expect(apxPrices($flash))->toHaveCount(3);
+});
+
+it('adds nothing for a day that ends while it waits for its turn', function (): void {
+    $this->travelTo('2026-12-20 16:59:59'); // the last second of 20/12 in Vietnam
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, 'for update')) {
+            $this->travelTo('2026-12-20 17:00:00');
+        }
+    });
+    expect(app(AiPriceEditor::class)->add($this->admin, $this->haiku->ulid, '2026-12-20', ['in' => 3_000_000, 'out' => 5_000_000]))->toBeNull()
+        ->and(now()->toDateTimeString())->toBe('2026-12-20 17:00:00')
+        ->and(apxPrices($this->haiku))->toHaveCount(1);
+});
+
 it('lists the nearest prices to come, however often one was corrected', function (): void {
     apxTyped($this->admin, $this->haiku, ['in' => '2'], '2026-12-22')->call('savePrice')->assertHasNoErrors();
     foreach (range(1, 6) as $time) {
@@ -279,6 +318,11 @@ it('lists the nearest prices to come, however often one was corrected', function
     $screen = apxScreen($this->admin)->call('openPrice', $this->haiku->ulid)->assertSet('prTyped.in', '2');
     expect(array_map(fn (array $row): int => $row['price']['input_micro_usd_per_mtok'], $screen->get('prHistory')))
         ->toBe([1_000_000, 2_000_000, 3_600_000, 4_100_000, 4_200_000, 4_300_000, 4_400_000]);
+
+    $this->travelTo('2026-12-25 05:00:00'); // the day the corrected one began: what was paid before is still listed
+    $rows = apxScreen($this->admin)->call('openPrice', $this->haiku->ulid)->get('prHistory');
+    expect(array_map(fn (array $row): array => [$row['state'], $row['price']['input_micro_usd_per_mtok']], array_slice($rows, 0, 4)))
+        ->toBe([['old', 1_000_000], ['old', 2_000_000], ['now', 3_600_000], ['next', 4_100_000]]);
 });
 
 it('adds no correction that would begin the next day', function (): void {
@@ -300,9 +344,15 @@ it('lets the first price of a model paid by its tokens leave out what its vendor
     DB::connection('pgsql_admin')->table('ai_models')->where('id', $bedrock->model_id)->update(['capabilities' => '{text,web_search}']);
     $screen = apxTyped($this->admin, $bedrock, ['in' => '2', 'out' => '10'])->assertSet('prKinds', ['in', 'out', 'search', 'write', 'read']);
     expect(HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR)->getElementById('ai-g-srch')?->getAttribute('aria-required'))->toBeNull();
-    $screen->set('prTyped.search', '0')->call('savePrice')->assertHasErrors('prTyped.search');
+    $screen->assertSee(__('admin.aic.pr_free_ph'))->set('prTyped.search', '0')->call('savePrice')->assertHasErrors('prTyped.search')->assertSee(__('admin.aic.pr_wrong_optional'));
     $screen->set('prTyped.search', '')->call('savePrice')->assertHasNoErrors();
     expect(apxPrices($bedrock))->toBe([[APX_NOW, 2_000_000, 10_000_000, 0, 0, 0, 0]]);
+
+    // the vendor begins to charge for it: it can still be entered, and from then on it is asked for
+    apxTyped($this->admin, $bedrock, ['search' => '0,01'], '2026-12-21')->assertSet('prKinds', ['in', 'out', 'search', 'write', 'read'])->call('savePrice')->assertHasNoErrors();
+    expect(AiModelPrice::query()->latest('id')->value('search_micro_usd'))->toBe(10_000);
+    $this->travelTo('2026-12-21 05:00:00');
+    apxTyped($this->admin, $bedrock, ['search' => ''], '2026-12-22')->call('savePrice')->assertHasErrors('prTyped.search')->assertSee(__('admin.aic.pr_wrong_price'));
 });
 
 it('lets a price for today win over one that was to begin later today', function (): void {
@@ -375,6 +425,8 @@ it('names all there is to correct at once, each thing one time', function (): vo
     $lines = HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR)->querySelectorAll('[role=dialog] [role=alert]');
     expect(array_map(fn ($line): string => trim((string) $line->textContent), iterator_to_array($lines)))
         ->toBe([__('admin.aic.pr_wrong_price'), __('admin.aic.pr_wrong_cache'), __('admin.aic.pr_wrong_from')]);
+    // the focus goes to the first of them in the order they are in: the day stands before the prompt cache's fields
+    expect(preg_match('/ai-g-in.{1,20}ai-g-out.{1,20}ai-g-img.{1,20}ai-g-srch.{1,20}ai-g-from.{1,20}ai-g-cw.{1,20}ai-g-cr/', $screen->html()))->toBe(1);
 });
 
 it('refuses a day that is over or is none', function (string $day): void {

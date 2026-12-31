@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Platform\Ai\Index as AiConsoleIndex;
 use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PromotionForm;
 use App\Modules\Admin\Livewire\Platform\Staff\Index as PlatformStaffIndex;
 use App\Modules\Admin\Models\Ai\AiModelChannel;
+use App\Modules\Admin\Models\Ai\AiModelPrice;
 use App\Modules\Admin\Models\Ai\AiTaskRoute;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
@@ -20,6 +21,7 @@ use App\Modules\Rbac\Actions\InvitePlatformStaff;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AiCatalogSeeder;
 use Dom\HTMLDocument;
@@ -153,11 +155,17 @@ return function (Preview $preview): void {
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }
     $aiConsoleShot('ai-console-models', AiConsoleAccess::MODELS, 'admin.aic.price_note');
-    // «Giá vốn» with both prompt cache prices left empty, then with every amount to correct and no day
-    foreach (['ai-console-price' => null, 'ai-console-price-error' => '0'] as $name => $typed) {
+    // «Giá vốn» with both prompt cache prices left empty, with every amount to correct and no day, and with the amounts
+    // changed by the day chosen: a price to come was in the fields
+    foreach (['ai-console-price' => null, 'ai-console-price-error' => '0', 'ai-console-price-day' => 'day'] as $name => $typed) {
+        if ($typed === 'day') {
+            AiModelPrice::query()->create(['channel_id' => $aiConsoleChannel->id, 'input_micro_usd_per_mtok' => 2_000_000, 'output_micro_usd_per_mtok' => 9_000_000, 'effective_from' => now()->addDays(10)->startOfDay()]);
+        }
         $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/ai-console-models.html'), LIBXML_NOERROR);
         $screen = Livewire::withQueryParams(['tab' => AiConsoleAccess::MODELS])->actingAs($top)->test(AiConsoleIndex::class)->call('openPrice', $aiConsoleChannel->ulid);
-        if ($typed !== null) {
+        if ($typed === 'day') {
+            $screen->set('prFrom', app(SiteTime::class)->now()->toDateString())->assertSee(__('admin.aic.pr_refilled', ['date' => app(SiteTime::class)->now()->format('d/m/Y')]));
+        } elseif ($typed !== null) {
             $screen->set('prTyped', ['in' => $typed, 'out' => $typed, 'write' => $typed, 'read' => ''])->call('savePrice')->assertHasErrors(['prTyped.in', 'prTyped.write', 'prFrom']);
         }
         $now = HTMLDocument::createFromString('<!doctype html><body>'.$screen->html(), LIBXML_NOERROR)->body?->firstElementChild;
