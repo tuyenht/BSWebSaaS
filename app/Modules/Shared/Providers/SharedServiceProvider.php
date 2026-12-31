@@ -24,6 +24,8 @@ use App\Modules\Shared\Support\BotCheck\AltchaChallenge;
 use App\Modules\Shared\Support\BotCheck\Console\BotCheckRatesCommand;
 use App\Modules\Shared\Support\BotCheck\NoChallenge;
 use App\Modules\Shared\Support\BotCheck\TurnstileChallenge;
+use App\Modules\Shared\Support\CacheServer\LoadingAwareConnector;
+use App\Modules\Shared\Support\CacheServer\LoadingWait;
 use App\Modules\Shared\Support\NoPostWriter;
 use App\Modules\Shared\Support\NoSeoSuggester;
 use App\Modules\Shared\Support\PlainTextMarkdown;
@@ -34,6 +36,7 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\View\Factory as ViewFactory;
 use Illuminate\Mail\Markdown;
+use Illuminate\Redis\RedisManager;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -46,6 +49,14 @@ final class SharedServiceProvider extends ServiceProvider
     #[\Override]
     public function register(): void
     {
+        // Every connection to the cache server (sessions, cache, locks, queues, Horizon) waits a moment when
+        // the server is still reading its data back after a restart (`loading_wait`, config/database.php).
+        $this->app->scoped(LoadingWait::class);
+        $this->callAfterResolving('redis', function (RedisManager $redis): void {
+            // not static: the manager binds the callback to itself
+            $redis->extend('phpredis', fn (): LoadingAwareConnector => new LoadingAwareConnector);
+        });
+
         // One per worker: it holds only the purifier built for each profile from constants (no
         // request state), so sharing it across Octane requests is safe, and building HTMLPurifier
         // once per worker instead of once per save is the point. Catalog, Cms (the body casts),
