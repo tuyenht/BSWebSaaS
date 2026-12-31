@@ -96,6 +96,7 @@
             <a class="sf-legal__btn sf-legal__drop" href="{{ $sfLegal['plain'] }}">{{ __('storefront.legal_documents.clear') }}</a>
 @endif
         </div>
+        <div class="sf-legal__list">
         <table class="sf-legal__table">
             <thead>
                 <tr>
@@ -123,6 +124,7 @@
             <li class="sf-legal__card">@include('theme::partials.legal-card', ['row' => $sfRow, 'full' => true])</li>
 @endforeach
         </ul>
+        </div>
 @endif
 @if (! empty($pagination['prevUrl']) || ! empty($pagination['nextUrl']))
         <nav class="sf-legal__pages" aria-label="{{ __('storefront.pagination') }}">

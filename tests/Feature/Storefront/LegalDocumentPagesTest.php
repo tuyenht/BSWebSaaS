@@ -351,6 +351,16 @@ it('draws the sheet along the bottom edge with only its body scrolling, and one 
         ->and($html)->toMatch('#<div class="sf-legal__body">.*name="q".*name="hieu_luc".*</div>\s*<div class="sf-legal__act">#s');
 });
 
+it('turns the table into cards where its words have too little room, which large text also causes', function (): void {
+    lpFour();
+    $html = lpGet('/van-ban')->assertOk()->getContent();
+
+    // measured in rem against the list itself: a media query would not see the size of the text
+    expect($html)->toContain('.sf-legal__list{container-type:inline-size}')
+        ->and($html)->toMatch('#@container \(max-width:[\d.]+rem\)\{\s*\.sf-legal__table\{display:none\}\s*\.sf-legal__cards\{display:flex\}#')
+        ->and($html)->toMatch('#<div class="sf-legal__list">\s*<table class="sf-legal__table">.*</table>\s*<ul class="sf-legal__cards">.*</ul>\s*</div>#s');
+});
+
 it('says a search text is too short and lists as if nothing was typed', function (): void {
     lpFour();
     $all = lpNumbers(lpGet('/van-ban')->assertOk()->getContent());
