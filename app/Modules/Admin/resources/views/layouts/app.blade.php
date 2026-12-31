@@ -365,6 +365,9 @@
     @include('admin::partials.site-switch-panel')
 @endif
 @include('admin::partials.customizer')
+@if (! app(\App\Modules\Identity\Support\SupportSession::class)->active())
+    @include('admin::partials.screen-lock')
+@endif
 @livewireScripts
 </body>
 </html>

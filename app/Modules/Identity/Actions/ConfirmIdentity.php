@@ -75,6 +75,12 @@ final readonly class ConfirmIdentity
         return IdentityCheck::Confirmed;
     }
 
+    /** Whether the wrong tries of this member are used up: the next one is refused unchecked. */
+    public function spent(User $user): bool
+    {
+        return RateLimiter::tooManyAttempts(self::key($user), self::ATTEMPTS);
+    }
+
     /** Seconds until a throttled member may try again. */
     public function retryIn(User $user): int
     {

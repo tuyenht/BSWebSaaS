@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\ScreenLock;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -11,6 +12,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use Tests\Tools\AdminPreview\Preview;
 
 return function (Preview $preview): void {
@@ -148,6 +150,29 @@ return function (Preview $preview): void {
         ->toMatch('/<[^<>]*data-te-login[^<>]*hidden/')
         ->and(file_get_contents($dir.'/error-expired-wiped.html'))->not->toMatch('/<[^<>]*data-te-open-login[^<>]*hidden/')->not->toMatch('/<[^<>]*data-te-wiped[^<>]*hidden/')
         ->and(file_get_contents($dir.'/error-expired-kept.html'))->not->toMatch('/<[^<>]*data-te-exit-ask[^<>]*hidden/')->not->toMatch('/<[^<>]*data-te-restore[ "=][^<>]*hidden/');
+    // «Màn hình đã khóa»: what a locked session gets for any page, then the box in each of its states
+    // (admin-screen-lock.js sets them; here an x-init does).
+    $sid = Str::random(40);
+    app(ScreenLock::class)->lock($owner, $sid);
+    $html = $this->withCookie(config('session.cookie'), $sid)->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/account')->assertStatus(423)->getContent();
+    app(ScreenLock::class)->unlock($owner, $sid);
+    $this->withCookie(config('session.cookie'), '');   // the later screens have a session each again
+    expect($html)->toContain('<dialog x-data="bsScreenLock(')->not->toContain('admin-sidebar');
+    foreach ([
+        'password' => 'hasApp = true',
+        'code' => 'hasApp = true; chosenCode = true',
+        'wrong' => "hasApp = true; value = 'x'; state = 'wrong'",
+        'code-wrong' => "hasApp = true; chosenCode = true; value = '123 456'; state = 'wrong'",
+        'throttled' => 'wait(287)',
+        'busy' => "value = 'x'; state = 'busy'",
+        'offline' => "value = 'x'; state = 'offline'",
+        'no-password' => 'hasPassword = false; hasApp = true',
+        'no-way' => 'hasPassword = false; hasApp = false',
+        'sign-out' => 'wipe = true',
+    ] as $state => $set) {
+        file_put_contents($dir.'/screen-lock-'.$state.'.html', str_replace('<dialog x-data="bsScreenLock(', '<dialog x-init="'.$set.'" x-data="bsScreenLock(', $html));
+    }
+
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
     $html = $this->get('http://'.ADMIN_PREVIEW_HOST.'/admin/login')->assertForbidden()->getContent();
     expect($html)->toContain('data-te-page="suspended"');
