@@ -189,7 +189,7 @@
                                     $stops = $near !== null && $jobsOf($near) !== [] && ! $catalog->anotherTakesCallsOf($near, $spend);
                                     [$icon, $ink, $goes] = match ($item['kind']) {
                                         'requests' => ['ri-customer-service-2', 'text-primary-text', Access::REQUESTS],
-                                        'ceiling_near', 'ceiling_reached' => ['ri-coins', $stops ? 'text-danger-text' : 'text-warning-text', Access::PROVIDERS],
+                                        'ceiling_near', 'ceiling_reached' => ['ri-funds', $stops ? 'text-danger-text' : 'text-warning-text', Access::PROVIDERS],
                                         'no_provider' => ['ri-plug', 'text-warning-text', Access::PROVIDERS],
                                         'data' => ['ri-shield-keyhole', 'text-primary-text', null],
                                         'data_running' => ['ri-shield-keyhole', 'text-warning-text', Access::PROVIDERS],
