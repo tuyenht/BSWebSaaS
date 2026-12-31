@@ -56,4 +56,31 @@ final class ClientAddress
     {
         return $ip !== '' && IpUtils::checkIp($ip, Cast::strings(config('services.cloudflare.edge_ranges')));
     }
+
+    /** Whether all of an address or range (as NetworkAddress keeps it) lies in one of Cloudflare's edge ranges. */
+    public static function insideCloudflareEdge(string $range): bool
+    {
+        $parts = explode('/', $range);
+        $first = $parts[0];
+        $bits = $parts[1] ?? null;
+        foreach (Cast::strings(config('services.cloudflare.edge_ranges')) as $edge) {
+            if ($first !== '' && IpUtils::checkIp($first, $edge) && ($bits === null || (int) $bits >= (int) (explode('/', $edge)[1] ?? PHP_INT_MAX))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether a range (as NetworkAddress keeps it) takes in some of Cloudflare's edge addresses beside others. */
+    public static function takesInCloudflareEdge(string $range): bool
+    {
+        foreach (Cast::strings(config('services.cloudflare.edge_ranges')) as $edge) {
+            if (NetworkAddress::covers([$range], explode('/', $edge)[0])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
