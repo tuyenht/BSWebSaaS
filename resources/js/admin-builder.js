@@ -1807,7 +1807,6 @@ export function builder(cfg) {
             });
         },
 
-        // «⋯»: opens on its first item; Escape or Tab closes it with the focus back on «⋯».
         // «⋯»'s open menu hangs from the right edge of «⋯», which stands at the left of the screen once enlarged text
         // has wrapped the bar: moved in as far as it would run out there
         placeMenu() {
@@ -1822,6 +1821,7 @@ export function builder(cfg) {
             }
         },
 
+        // «⋯»: opens on its first item; Escape or Tab closes it with the focus back on «⋯».
         toggleMenu() {
             this.menu = !this.menu;
             if (this.menu) {
