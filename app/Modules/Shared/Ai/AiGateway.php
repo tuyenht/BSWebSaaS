@@ -509,7 +509,8 @@ final readonly class AiGateway
         }
         $price = self::listPrice($provider, $model, $at ?? now(), $among);
         if ($price === null) {
-            report(new RuntimeException("AI model {$model} has no list price for the provider called (ai_model_prices, bs-ai.prices): its cost is recorded as 0."));
+            // the checks after a release count the words «has no list price (» in the log: they stay together
+            report(new RuntimeException("AI model {$model} has no list price (ai_model_prices, bs-ai.prices) for the provider called: its cost is recorded as 0."));
 
             return 0;
         }
