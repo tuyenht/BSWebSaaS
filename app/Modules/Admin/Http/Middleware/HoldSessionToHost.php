@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Support\SessionHost;
+use App\Modules\Admin\Support\SessionIdle;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -15,28 +16,47 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * Ends a signed-in session shown on a host it does not belong to (SessionHost) and lets the request go
- * on as a visitor's: the pages behind `auth` then answer as for any guest, and where TrackSignedInDevice
+ * Ends a signed-in session shown on a host it does not belong to (SessionHost), or unused for too long
+ * (SessionIdle), and lets the request go on as a visitor's: the pages behind `auth` then answer as for any guest, and where TrackSignedInDevice
  * runs, a Livewire update or another change sent from a page of that session is refused. In the `web`
  * group, ordered before every middleware that asks who is signed in (bootstrap/app.php), so a route
  * cannot be added without it. The storefront's pages start their session themselves and ask
  * SignedInSession instead.
+ *
+ * A request it lets on counts as a use of the session, except what the page's own countdown leaves out
+ * (keptAlive in resources/js/admin-session.js): the two must mean the same thing.
  */
 final readonly class HoldSessionToHost
 {
     /** Request attribute: this request's session was ended here. */
     public const string ENDED = 'session.ended_on_host';
 
+    /** Asks whether the session is signed in: no use of it. */
+    private const array NO_USE = ['admin.session.state', 'platform.session.state'];
+
+    /** Answers that are no use of the session: not signed in, the form token expired, the screen is locked. */
+    private const array NO_USE_ANSWERS = [Response::HTTP_UNAUTHORIZED, 419, Response::HTTP_LOCKED];
+
     /**
      * @param  Closure(Request): Response  $next
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (SessionHost::holds($request)) {
+        // the storefront starts its session further in, and asks SignedInSession there
+        if (! $request->hasSession()) {
             return $next($request);
         }
+        $elsewhere = ! SessionHost::holds($request);
+        if (! $elsewhere && ! SessionIdle::over($request)) {
+            $response = $next($request);
+            if (! $request->routeIs(...self::NO_USE) && ! in_array($response->getStatusCode(), self::NO_USE_ANSWERS, true)) {
+                SessionIdle::used($request);
+            }
 
-        $this->endSupport();
+            return $response;
+        }
+
+        $this->endSupport($elsewhere ? 'another_host' : 'expired');
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
@@ -46,13 +66,13 @@ final readonly class HoldSessionToHost
     }
 
     /** A support session ends on record, on its own website. A record that fails never keeps the session. */
-    private function endSupport(): void
+    private function endSupport(string $why): void
     {
         try {
             $code = app(SupportSession::class)->current()['session_ulid'] ?? null;
             $member = Auth::user();
             if ($code !== null && $member instanceof User) {
-                app(SupportSignIn::class)->endAsMember($member, $code, 'another_host');
+                app(SupportSignIn::class)->endAsMember($member, $code, $why);
             }
         } catch (Throwable $e) {
             report($e);

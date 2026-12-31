@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -14,15 +15,17 @@ use InvalidArgumentException;
 use Throwable;
 
 /**
- * Two numbers of the whole platform (every website and the console): how long a newly set password is at
- * least (Password::defaults() and the sign-up form), and how many tries one email gets from one address
- * before it waits (SignInCeilings). A password already in use is never checked against the length.
+ * Three numbers of the whole platform (every website and the console): how long a newly set password is at
+ * least (Password::defaults() and the sign-up form), how many tries one email gets from one address
+ * before it waits (SignInCeilings), and after how many minutes without use a signed-in session is over
+ * (SessionIdle). A password already in use is never checked against the length.
  *
- * platform_settings group `security`, key `sign_in_rules`: {"password_min": int, "tries": int}. A number that
- * is missing, not a whole number or out of its range reads as its default, and so do both when the row
- * cannot be read: nobody is kept from signing in by this setting. Read from the row where it is used; only
- * the public sign-up form, which keeps to its query budget, takes the length from a shared copy that every
- * change drops (sharedPasswordMin()). Only the platform's super admin changes them.
+ * platform_settings group `security`, key `sign_in_rules`: {"password_min": int, "tries": int, "idle_minutes": int}.
+ * A number that is missing, not a whole number or out of its range reads as its default, and so do all when
+ * the row cannot be read: nobody is kept from signing in, or signed out, by a fault here. Read from the row
+ * where it is used; only what keeps to a query budget takes its number from a shared copy that every change
+ * drops: the public sign-up form (sharedPasswordMin()) and the admin's pages (idleMinutes()). Only the
+ * platform's super admin changes them.
  */
 final readonly class SignInRules
 {
@@ -34,16 +37,19 @@ final readonly class SignInRules
 
     public const string TRIES = 'tries';
 
+    public const string IDLE_MINUTES = 'idle_minutes';
+
     /** @var array<string, array{min: int, max: int, default: int}> */
     public const array RANGES = [
         self::PASSWORD_MIN => ['min' => 10, 'max' => 64, 'default' => 10],
         self::TRIES => ['min' => 3, 'max' => 10, 'default' => 5],
+        self::IDLE_MINUTES => ['min' => 15, 'max' => 120, 'default' => 120],
     ];
 
-    /** The length in force, as the sign-up form last found it. */
-    private const string SHARED_CACHE = 'security:password-min';
+    /** Where the number in force is kept as last found. */
+    private const array SHARED_CACHE = [self::PASSWORD_MIN => 'security:password-min', self::IDLE_MINUTES => 'security:idle-minutes'];
 
-    /** Seconds the form may go on that copy when a change could not drop it. */
+    /** Seconds a copy may be used when a change could not drop it. */
     private const int SHARED_SECONDS = 60;
 
     public function __construct(private PlatformSettings $platform) {}
@@ -60,22 +66,41 @@ final readonly class SignInRules
      */
     public function sharedPasswordMin(): int
     {
+        return $this->shared(self::PASSWORD_MIN, rescue(static fn (): mixed => Cache::get(self::SHARED_CACHE[self::PASSWORD_MIN])));
+    }
+
+    /**
+     * The minutes a session may go unused, never more than the session store keeps one. Asked by every page of
+     * the admin, so from the shared copy as sharedPasswordMin(), except that a store that fails (reported)
+     * leaves the default: a fault there never becomes a read of the table on each page.
+     */
+    public function idleMinutes(): int
+    {
+        $key = self::IDLE_MINUTES;
+        $minutes = rescue(fn (): int => $this->shared($key, Cache::get(self::SHARED_CACHE[$key])), self::RANGES[$key]['default']);
+
+        return min($minutes, Cast::int(config('session.lifetime')));
+    }
+
+    /** $copy when it holds a number the rule may be; else the number of the row, kept as the new copy. */
+    private function shared(string $key, mixed $copy): int
+    {
         // Valkey gives a stored number back as text
-        $copy = filter_var(rescue(static fn (): mixed => Cache::get(self::SHARED_CACHE)), FILTER_VALIDATE_INT);
-        if (is_int($copy) && self::allows(self::PASSWORD_MIN, $copy)) {
+        $copy = filter_var($copy, FILTER_VALIDATE_INT);
+        if (is_int($copy) && self::allows($key, $copy)) {
             return $copy;
         }
 
         try {
-            $min = self::inForce($this->read(), self::PASSWORD_MIN);
+            $number = self::inForce($this->read(), $key);
         } catch (Throwable $e) {
             report($e);
 
-            return self::RANGES[self::PASSWORD_MIN]['default'];
+            return self::RANGES[$key]['default'];
         }
-        rescue(static fn (): bool => Cache::put(self::SHARED_CACHE, $min, self::SHARED_SECONDS));
+        rescue(static fn (): bool => Cache::put(self::SHARED_CACHE[$key], $number, self::SHARED_SECONDS));
 
-        return $min;
+        return $number;
     }
 
     public function tries(): int
@@ -83,22 +108,23 @@ final readonly class SignInRules
         return self::inForce($this->stored(), self::TRIES);
     }
 
-    /** @return array{password_min: int, tries: int} */
-    public function both(): array
+    /** @return array{password_min: int, tries: int, idle_minutes: int} as set */
+    public function all(): array
     {
         $stored = $this->stored();
 
         return [
             'password_min' => self::inForce($stored, self::PASSWORD_MIN),
             'tries' => self::inForce($stored, self::TRIES),
+            'idle_minutes' => self::inForce($stored, self::IDLE_MINUTES),
         ];
     }
 
     /**
-     * Changes the numbers named in $wanted, on the stored row under its lock; the other one stays as stored.
+     * Changes the numbers named in $wanted, on the stored row under its lock; the others stay as stored.
      * Numbers equal to those in force write and record nothing. Answers whether anything changed.
      *
-     * @param  array{password_min?: int, tries?: int}  $wanted
+     * @param  array{password_min?: int, tries?: int, idle_minutes?: int}  $wanted
      *
      * @throws AuthorizationException for anyone but a super admin of the platform
      */
@@ -129,8 +155,8 @@ final readonly class SignInRules
         if ($written === null) {
             return false;
         }
-        // the change is stored by now: a store that fails here (reported) leaves the copy to its minute
-        DB::afterCommit(static fn (): mixed => rescue(static fn (): bool => Cache::forget(self::SHARED_CACHE)));
+        // the change is stored by now: a store that fails here (reported) leaves the copies to their minute
+        DB::afterCommit(static fn (): mixed => rescue(static fn (): bool => Cache::deleteMultiple(array_values(self::SHARED_CACHE))));
 
         Audit::record('platform.security.sign_in_rules', [
             'actor_id' => $actor->getAuthIdentifier(),
