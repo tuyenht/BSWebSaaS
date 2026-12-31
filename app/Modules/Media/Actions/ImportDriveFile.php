@@ -11,6 +11,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\MediaFolder;
 use App\Modules\Media\Services\GoogleDriveFiles;
 use App\Modules\Media\Support\MediaKey;
+use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Illuminate\Support\Facades\Cache;
@@ -30,12 +31,14 @@ final readonly class ImportDriveFile
     public function __construct(
         private GoogleDriveFiles $drive,
         private RegisterMediaUpload $register,
+        private MediaStorage $storage,
         private CurrentSite $current,
         private SiteDirectory $sites,
     ) {}
 
     /**
      * @param  string  $name  the file's name as GoogleDriveFiles::describe() gave it
+     * @param  int|null  $size  its size as Google gave it, when known: a file with no room left for it is not fetched
      * @param  float  $seconds  the longest the download may take
      * @param  bool  $mayRestore  as in RegisterMediaUpload
      * @param  int|null  $folderId  the folder the file is for; one deleted, or being deleted, meanwhile leaves the
@@ -43,21 +46,25 @@ final readonly class ImportDriveFile
      *
      * @throws DriveFileRefusedException|MediaRejectedException
      */
-    public function handle(#[SensitiveParameter] string $accessToken, string $id, string $name, float $seconds, ?int $createdBy, bool $mayRestore, ?int $folderId): Media
+    public function handle(#[SensitiveParameter] string $accessToken, string $id, string $name, ?int $size, float $seconds, ?int $createdBy, bool $mayRestore, ?int $folderId): Media
     {
         MediaKey::assertConfigured();
+        if ($size !== null && ! $this->storage->fits($size)) {
+            throw $this->storage->refusal($size);
+        }
 
         ['bytes' => $bytes, 'ext' => $ext] = $this->drive->fetch($accessToken, $id, $seconds);
 
         $tempKey = MediaKey::STAGING_SEGMENT.'/'.(Str::slug($this->sites->nameOfCurrent($this->current)) ?: 'site').'/drive-'.Str::ulid().'.'.$ext;
         $disk = Storage::disk(MediaKey::disk());
-        if (! $disk->put($tempKey, $bytes)) {
-            throw MediaRejectedException::storageFailed('drive');
-        }
-        unset($bytes); // registering reads the file back: one copy in memory at a time
         $claim = PresignMediaUpload::ownershipKey($tempKey);
 
         try {
+            // inside: storage may have taken a file whose answer was lost
+            if (! $disk->put($tempKey, $bytes)) {
+                throw MediaRejectedException::storageFailed('drive');
+            }
+            unset($bytes); // registering reads the file back: one copy in memory at a time
             Cache::put($claim, $this->current->id(), now()->addMinutes(5));
 
             return $this->register->handle($tempKey, $name, $createdBy, mayRestore: $mayRestore, folderId: $this->folder($folderId));

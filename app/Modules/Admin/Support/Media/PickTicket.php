@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Media;
 
-use Carbon\CarbonImmutable;
 use SensitiveParameter;
 
 /**
@@ -32,7 +31,6 @@ final readonly class PickTicket
      * @param  int  $chosen  how many files were chosen: those of $ids, or too many of them (TOO_MANY)
      * @param  array<int, array{name: string, size: int|null, mime: string, error: string|null}>  $files  what the service said of them so far, by place
      * @param  array<int, string>  $imported  the library files (ulid) that came of them so far, by place
-     * @param  CarbonImmutable  $endsAt  when the ticket goes, and the access token with it
      */
     public function __construct(
         public string $key,
@@ -45,7 +43,6 @@ final readonly class PickTicket
         public array $files,
         public array $imported,
         #[SensitiveParameter] public ?string $accessToken,
-        public CarbonImmutable $endsAt,
     ) {}
 
     /** The file at this place of the list, or null when there is none or the pick is not ready. */

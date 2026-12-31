@@ -8,7 +8,6 @@ use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
-use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -104,7 +103,6 @@ final readonly class PickTickets
             files: self::files($held['files'] ?? null),
             imported: self::imports($held['imported'] ?? null),
             accessToken: is_string($held['token'] ?? null) ? $held['token'] : null,
-            endsAt: CarbonImmutable::createFromTimestamp(Cast::int($held['ends_at'] ?? null)),
         );
     }
 
@@ -142,21 +140,26 @@ final readonly class PickTickets
      *
      * @param  array<int, array{name: string, size: int|null, mime: string, error: string|null}>  $files
      */
-    public function describe(PickTicket $ticket, array $files): bool
+    public function describe(PickTicket $ticket, array $files): void
     {
-        return $this->gather($ticket, 'files', $files);
+        $this->gather($ticket, 'files', $files);
     }
 
     /** Keeps which library file (its ulid) the file at this place of the list became. */
-    public function imported(PickTicket $ticket, int $place, string $ulid): bool
+    public function imported(PickTicket $ticket, int $place, string $ulid): void
     {
-        return $this->gather($ticket, 'imported', [$place => $ulid]);
+        $this->gather($ticket, 'imported', [$place => $ulid]);
     }
 
     /** The pick is over: the ticket goes, with its access token. */
     public function forget(PickTicket $ticket): void
     {
-        self::alone($ticket->key, static fn (): bool => Cache::forget(self::at($ticket->key)));
+        $forget = static fn (): bool => Cache::forget(self::at($ticket->key));
+        try {
+            self::alone($ticket->key, $forget);
+        } catch (LockTimeoutException) {
+            $forget(); // the end does not wait for a change that hangs
+        }
     }
 
     /**
@@ -180,19 +183,19 @@ final readonly class PickTickets
     }
 
     /**
-     * Adds these entries to a part of a ready ticket, whose end stays as it was. False when the pick is over,
-     * or when the ticket is being changed all the while: what is gathered can be asked for again.
+     * Adds these entries to a part of a ready ticket, whose end stays as it was. Nothing is kept when the
+     * pick is over, or when the ticket is being changed all the while: it can be asked for again.
      *
      * @param  array<int, mixed>  $entries
      */
-    private function gather(PickTicket $ticket, string $part, array $entries): bool
+    private function gather(PickTicket $ticket, string $part, array $entries): void
     {
         if ($entries === []) {
-            return true;
+            return;
         }
 
         try {
-            return self::alone($ticket->key, static function () use ($ticket, $part, $entries): bool {
+            self::alone($ticket->key, static function () use ($ticket, $part, $entries): bool {
                 $held = self::held($ticket->key);
                 if ($held === null || ($held['state'] ?? null) !== PickState::Ready->value) {
                     return false;
@@ -203,7 +206,7 @@ final readonly class PickTickets
                 return Cache::put(self::at($ticket->key), self::seal($held), Cast::int($held['ends_at'] ?? null) - now()->getTimestamp());
             });
         } catch (LockTimeoutException) {
-            return false;
+            // asked for again when it is needed
         }
     }
 

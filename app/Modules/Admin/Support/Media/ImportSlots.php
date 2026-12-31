@@ -7,17 +7,19 @@ namespace App\Modules\Admin\Support\Media;
 use App\Modules\Media\Exceptions\DriveFileRefusedException;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
+use Throwable;
 
 /**
- * How many chosen files are fetched at the same moment: each holds a worker and a database connection while
- * it downloads. A place is a cache lock of its own, given back when the work ends, whatever its end; one whose
- * request was cut off comes back by itself after SECONDS.
+ * How many requests wait for the service of the files at the same moment: each holds a worker and a database
+ * connection, and a few workers serve every website. A place is a cache lock of its own, given back when the
+ * work ends, whatever its end; one whose request was cut off comes back by itself after SECONDS.
  */
 final readonly class ImportSlots
 {
-    public const int PER_MEMBER = 2;
+    public const int PER_MEMBER = 1;
 
-    public const int ON_PLATFORM = 6;
+    /** Half of the workers production runs (docker-compose.prod.yml), so that pages are always served. */
+    public const int ON_PLATFORM = 2;
 
     /** When a place comes back by itself: well past the longest a request may run (octane.max_execution_time). */
     private const int SECONDS = 60;
@@ -42,7 +44,11 @@ final readonly class ImportSlots
             return $work();
         } finally {
             foreach ($held as $place) {
-                $place->release();
+                try {
+                    $place->release();
+                } catch (Throwable $fault) {
+                    report($fault); // it comes back by itself, and what the work gave stands
+                }
             }
         }
     }

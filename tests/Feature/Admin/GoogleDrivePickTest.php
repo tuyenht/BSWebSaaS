@@ -594,8 +594,8 @@ it('exchanges nothing for a pick that is already over', function (string $ended)
 
 it('exchanges nothing for a ticket of another source', function (): void {
     $member = gdpMember();
-    [$return, $nonce] = gdpThroughGoogle($this, $member, PickTickets::mint());
-    $other = PickTickets::mint();
+    [$return, $nonce] = gdpThroughGoogle($this, $member, gdpPickCode());
+    $other = gdpPickCode();
     gdpIn($member, fn (PickTickets $tickets, Request $request): bool => $tickets->open($request, $other, 'another-source', null));
     $data = (array) OAuthRoundTrip::take(substr($return, -48));
     gdpGoogle();

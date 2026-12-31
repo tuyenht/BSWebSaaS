@@ -16,6 +16,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as Asked;
@@ -30,6 +31,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use League\Flysystem\Config;
@@ -137,13 +139,13 @@ function gdiPdf(): string
  * that a request that should not have been made is recorded and does not merely fail.
  *
  * @param  array<int, array<string, mixed>>  $files
- * @return ArrayObject<int, array{url: string, token: string}> every request, in order
+ * @return ArrayObject<int, array{url: string, token: string, seconds: float}> every request, in order
  */
 function gdiGoogle(array $files): ArrayObject
 {
     $asked = new ArrayObject;
-    Http::fake(function (Asked $request) use ($files, $asked) {
-        $asked[] = ['url' => $request->url(), 'token' => implode('', $request->header('Authorization'))];
+    Http::fake(function (Asked $request, array $options) use ($files, $asked) {
+        $asked[] = ['url' => $request->url(), 'token' => implode('', $request->header('Authorization')), 'seconds' => (float) ($options['timeout'] ?? 0)];
         foreach ($files as $place => $file) {
             if (! str_starts_with($request->url(), 'https://www.googleapis.com/drive/v3/files/'.gdiId($place).'?')) {
                 continue;
@@ -436,6 +438,14 @@ it('never takes the access token to another host', function (string $location): 
     gdiAssertNothingKept();
 })->with(['another host' => 'https://evil.example/x.png', 'a host of Google\'s' => 'https://doc-0s.googleusercontent.com/x.png', 'no encryption' => 'http://www.googleapis.com/x.png', 'a name in the address' => 'https://www.googleapis.com@evil.example/x.png']);
 
+it('follows Google to another address of the same host', function (): void {
+    gdiGoogle([['given' => fn () => Http::response('', 302, ['Location' => 'https://www.googleapis.com/download/drive/v3/files/x?alt=media'])]]);
+    $member = gdiMember();
+    gdiPost($this, $member, 'import', ['pick' => gdiPick($member, 1), 'index' => 0])->assertOk();
+
+    expect(DB::connection('pgsql_admin')->table('media')->value('hash'))->toBe(hash('sha256', gdiPng('from elsewhere')));
+});
+
 it('says at once which files cannot come, and never asks for their bytes', function (array $file, string $error): void {
     $asked = gdiGoogle([$file]);
     $member = gdiMember();
@@ -498,6 +508,8 @@ it('says why Google did not give the bytes', function (Closure $given, string $r
 })->with([
     '401' => [fn () => gdiRefusal(401, 'authError'), 'pick_expired'],
     '403' => [fn () => gdiRefusal(403, 'cannotDownloadFile'), 'no_download'],
+    '403 for the app\'s rights' => [fn () => gdiRefusal(403, 'insufficientPermissions'), 'fetch_failed'],
+    '403 without a reason' => [fn () => Http::response('<html>Forbidden</html>', 403), 'fetch_failed'],
     '403 for the pace' => [fn () => gdiRefusal(403, 'userRateLimitExceeded'), 'fetch_failed'],
     '404' => [fn () => gdiRefusal(404, 'notFound'), 'not_found'],
     '429' => [fn () => gdiRefusal(429), 'fetch_failed'],
@@ -554,44 +566,49 @@ function gdiTrashed(object $test, User $member): void
     app(Tenancy::class)->enter(1, fn () => Media::query()->where('ulid', $ulid)->sole()->delete());
 }
 
-it('leaves nothing in the staging when the library cannot store the file', function (): void {
+it('leaves nothing in the staging when the file cannot be stored', function (bool $lostAnswer): void {
     gdiGoogle([[]]);
     $member = gdiMember();
     $fake = Storage::fake('r2');
     $driver = Mockery::mock(Filesystem::class, [$fake->getAdapter()])->makePartial();
-    // the staging takes it, the library's own place does not
-    $driver->shouldReceive('write')->andReturnUsing(fn (string $path, string $bytes) => str_starts_with($path, '_incoming/')
-        ? $fake->getAdapter()->write($path, $bytes, new Config)
-        : throw UnableToWriteFile::atLocation($path));
+    // the staging takes it, the library's own place does not; or the staging took it and could not say so
+    $driver->shouldReceive('write')->andReturnUsing(function (string $path, string $bytes) use ($fake, $lostAnswer): void {
+        if (str_starts_with($path, '_incoming/')) {
+            $fake->getAdapter()->write($path, $bytes, new Config);
+        }
+        if ($lostAnswer || ! str_starts_with($path, '_incoming/')) {
+            throw UnableToWriteFile::atLocation($path);
+        }
+    });
     Storage::set('r2', new FilesystemAdapter($driver, $fake->getAdapter(), ['throw' => false]));
 
     gdiPost($this, $member, 'import', ['pick' => gdiPick($member, 1), 'index' => 0])->assertUnprocessable()->assertJsonPath('reason', 'storage_failed');
     gdiAssertNothingKept();
-});
+})->with(['in the library' => false, 'in the staging, or so it seems' => true]);
 
 // ── load ────────────────────────────────────────────────────────────────────────────────
 
-it('is busy at the third file of a member and the seventh of the platform', function (array $working): void {
+it('is busy at the second file of a member and the third of the platform', function (array $working, string $what): void {
     $asked = gdiGoogle([[]]);
     $member = gdiMember();
     $code = gdiPick($member, 1);
     $slots = app(ImportSlots::class);
-    $import = fn (): TestResponse => gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0]);
+    $import = fn (): TestResponse => gdiPost($this, $member, $what, ['pick' => $code, 'index' => 0]);
     $busy = array_reduce($working, fn (Closure $work, int $of): Closure => fn () => $slots->run($of === 0 ? $member->id : 1_000_000 + $of, $work), $import)();
 
     $busy->assertTooManyRequests()->assertJsonPath('reason', 'busy')->assertHeader('Retry-After', '2');
     expect(array_keys($busy->json()))->toBe(['message', 'reason'])->and(count($asked))->toBe(0);
     // every place was given back, the member's one of a refused try too
     $import()->assertOk();
-})->with(['two of the member' => [[0, 0]], 'six of others' => [[1, 1, 2, 2, 3, 3]]]);
+})->with(['one of the member' => [[0]], 'two of others' => [[1, 2]]])->with(['import', 'files']);
 
-it('lets one file under each limit through', function (array $working): void {
+it('lets a file through while another member brings one in', function (): void {
     gdiGoogle([[]]);
     $member = gdiMember();
     $code = gdiPick($member, 1);
     $slots = app(ImportSlots::class);
-    array_reduce($working, fn (Closure $work, int $of): Closure => fn () => $slots->run($of === 0 ? $member->id : 1_000_000 + $of, $work), fn (): TestResponse => gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0]))()->assertOk();
-})->with(['one of the member' => [[0]], 'five of others' => [[1, 1, 2, 2, 3]]]);
+    $slots->run(1_000_001, fn (): TestResponse => gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0]))->assertOk();
+});
 
 it('gives the places back after a failure, and by themselves after a cut request', function (): void {
     gdiGoogle([['given' => gdiRefusalLater(500)], ['bytes' => '<?php']]);
@@ -603,13 +620,13 @@ it('gives the places back after a failure, and by themselves after a cut request
 
     $slots = app(ImportSlots::class);
     $another = fn (): bool => $slots->run($member->id, fn (): bool => true);
-    expect(fn () => $slots->run($member->id, fn () => $slots->run($member->id, $another)))->toThrow(DriveFileRefusedException::class, 'busy')
-        // two that never came to their end: a minute later their places are free
-        ->and($slots->run($member->id, fn () => $slots->run($member->id, function () use ($another): bool {
+    expect(fn () => $slots->run($member->id, $another))->toThrow(DriveFileRefusedException::class, 'busy')
+        // one that never came to its end: a minute later its place is free
+        ->and($slots->run($member->id, function () use ($another): bool {
             $this->travel(61)->seconds();
 
             return $another();
-        })))->toBeTrue();
+        }))->toBeTrue();
 });
 
 it('lets one full pick through its counts, its polling included', function (): void {
@@ -646,7 +663,58 @@ it('asks the database no more for a longer pick', function (): void {
 
     expect($seen['status of 20'])->toBe($seen['status'])->and($seen['files of 20'])->toBe($seen['files'])
         ->and($seen['status'])->toBeLessThanOrEqual(4)->and($seen['files'])->toBeLessThanOrEqual(5)
-        ->and($seen['import'])->toBeLessThanOrEqual(15)->and($seen['again'])->toBeLessThanOrEqual(6);
+        ->and($seen['import'])->toBeLessThanOrEqual(16)->and($seen['again'])->toBeLessThanOrEqual(6);
+});
+
+it('keeps what the work gave, and gives back the other place, when a place cannot be given back', function (): void {
+    $slots = app(ImportSlots::class);
+    $broken = Mockery::mock(Lock::class);
+    $broken->shouldReceive('get')->andReturnTrue();
+    $broken->shouldReceive('release')->andThrow(new RuntimeException('the cache went away'));
+    $good = Mockery::mock(Lock::class);
+    $good->shouldReceive('get')->andReturnTrue();
+    $good->shouldReceive('release')->once()->andReturnTrue();
+    Cache::shouldReceive('lock')->andReturn($broken, $good);
+
+    expect($slots->run(7, fn (): string => 'done'))->toBe('done');
+});
+
+it('gives Google eight seconds for a list and twenty for a file, what it says of the file included', function (): void {
+    $asked = gdiGoogle([[], []]);
+    $member = gdiMember();
+    $code = gdiPick($member, 2);
+    gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0])->assertOk();
+    gdiPost($this, $member, 'files', ['pick' => $code])->assertOk();
+    [$told, $fetched, $listed] = array_column($asked->getArrayCopy(), 'seconds');
+
+    expect($told)->toBe(5.0)->and($fetched)->toBeGreaterThan(10.0)->toBeLessThanOrEqual(20.0)->and($listed)->toBe(8.0);
+});
+
+it('does not fetch a file the website has no room for', function (): void {
+    config(['media.storage_enforce' => true]);
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => MediaStorage::FEATURE, 'value' => 0]));
+    $asked = gdiGoogle([[]]);
+    $member = gdiMember();
+    gdiPost($this, $member, 'import', ['pick' => gdiPick($member, 1), 'index' => 0])->assertUnprocessable()->assertJsonPath('reason', 'storage_full');
+
+    expect(count($asked))->toBe(1); // what Google says of it, not its bytes
+    gdiAssertNothingKept();
+});
+
+it('loses nothing of a ticket two requests read at the same time', function (): void {
+    $member = gdiMember();
+    $code = gdiPick($member, 2);
+    $file = fn (string $name): array => ['name' => $name, 'size' => 1, 'mime' => 'image/png', 'error' => null];
+    gdiIn($member, function (PickTickets $tickets, Request $request) use ($code, $file): void {
+        [$one, $other] = [$tickets->ofCode($request, $code), $tickets->ofCode($request, $code)];
+        $tickets->describe($one, [0 => $file('a')]);
+        $tickets->describe($other, [1 => $file('b')]);
+        $tickets->imported($one, 0, 'first');
+        $tickets->imported($other, 1, 'second');
+    });
+    $held = gdiTicket($member, $code);
+
+    expect($held->imported)->toEqualCanonicalizing(['first', 'second'])->and(array_column($held->files, 'name'))->toEqualCanonicalizing(['a', 'b']);
 });
 
 // ── the end, and secrets ────────────────────────────────────────────────────────────────
@@ -677,6 +745,18 @@ it('never brings back a pick that was forgotten while a file was coming', functi
     gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0])->assertOk();
 
     expect(gdiTicket($member, $code))->toBeNull()->and(gdiRows())->toBe(1);
+});
+
+it('ends a pick whose ticket is being changed all the while', function (): void {
+    $member = gdiMember();
+    $code = gdiPick($member, 1);
+    Sleep::fake(syncWithCarbon: true);
+    $change = Cache::lock('media-pick:'.PickTickets::keyOf($code).':change', 600);
+    $change->get();
+    gdiPost($this, $member, 'forget', ['pick' => $code])->assertNoContent();
+    $change->release();
+
+    expect(gdiTicket($member, $code))->toBeNull();
 });
 
 it('leaves the access token, the Drive ids and the pick code out of the log, the answers, the database and the cache', function (Closure $given): void {
