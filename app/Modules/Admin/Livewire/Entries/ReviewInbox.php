@@ -408,7 +408,7 @@ final class ReviewInbox extends Component
         $entry = $this->currentEntry();
         if (! $entry instanceof Entry || $this->seoFor !== $entry->ulid) {
             // Said above the list, not under the boxes: by the next render they hold another post.
-            $this->addError('inbox', __('admin.inbox.err_gone'));
+            $this->sayGone();
 
             return;
         }
@@ -579,7 +579,7 @@ final class ReviewInbox extends Component
         $entry = $this->currentEntry();
         $transition = $entry instanceof Entry ? $this->moveOf($entry, $key) : null;
         if (! $transition instanceof WorkflowTransition || ! $transition->requires_note) {
-            $this->addError('inbox', __($entry instanceof Entry ? 'admin.inbox.err_stale' : 'admin.inbox.err_gone'));
+            $entry instanceof Entry ? $this->addError('inbox', __('admin.inbox.err_stale')) : $this->sayGone();
 
             return;
         }
@@ -623,7 +623,7 @@ final class ReviewInbox extends Component
 
         $entry = $this->currentEntry();
         if (! $entry instanceof Entry) {
-            $this->addError('inbox', __('admin.inbox.err_gone'));
+            $this->sayGone();
 
             return;
         }
@@ -722,7 +722,7 @@ final class ReviewInbox extends Component
 
         $entry = $this->currentEntry();
         if (! $entry instanceof Entry) {
-            $this->addError('inbox', __('admin.inbox.err_gone'));
+            $this->sayGone();
 
             return null;
         }
@@ -990,16 +990,17 @@ final class ReviewInbox extends Component
         // on screen, never on whichever post heads the list by then. A post that left the list gives
         // way to the first one, and below the two-pane width the list shows again with the reason.
         if ($this->current === null || ! $visible->contains('ulid', $this->current)) {
-            if ($this->current !== null) {
+            $left = $this->current !== null;   // else the person asked for another list
+            if ($left) {
                 $this->showList();
-                // A reason being typed was for the post that left, never for the one that takes its place.
-                if ($this->noteOpen) {
-                    $this->closeNote();
-                    /** @var MessageBag $said */
-                    $said = $this->getErrorBag();
-                    if ($said->isEmpty()) {
-                        $this->addError('inbox', __('admin.inbox.err_gone'));
-                    }
+            }
+            // A reason being typed was for the post before, never for the one that takes its place.
+            if ($this->noteOpen) {
+                $this->closeNote();
+                /** @var MessageBag $said */
+                $said = $this->getErrorBag();
+                if ($left && $said->isEmpty()) {
+                    $this->sayGone();
                 }
             }
             $this->current = $visible->first()?->ulid;
@@ -1651,6 +1652,14 @@ final class ReviewInbox extends Component
     private function currentEntry(): ?Entry
     {
         return $this->current === null ? null : $this->visible()->firstWhere('ulid', $this->current);
+    }
+
+    /** The open post has left the queue. A queue that could not be read says that instead (its own card). */
+    private function sayGone(): void
+    {
+        if (! $this->loadFailed) {
+            $this->addError('inbox', __('admin.inbox.err_gone'));
+        }
     }
 
     private function resetList(): void

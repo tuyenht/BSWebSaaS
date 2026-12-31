@@ -918,6 +918,93 @@ it('never turns a reason typed for one post into a return of the next one', func
     });
 });
 
+it('closes the reason dialog without a word when the person asks for another list', function (): void {
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        $category = inboxCollection();
+        $post = submittedPost($category, $author);
+        $mine = submittedPost($category, $author, 'Giao cho tôi', 'giao-cho-toi');
+        $mine->update(['assigned_to' => $reviewer->id]);
+
+        Livewire::actingAs($reviewer->fresh())
+            ->test(ReviewInbox::class)->set('tab', 'queue')
+            ->call('open', $post->ulid)
+            ->call('askNote', 'reject')
+            ->assertSet('noteOpen', true)
+            ->call('setTab', 'mine')
+            ->assertSet('current', $mine->ulid)
+            ->assertSet('noteOpen', false)
+            ->assertSet('noteKey', null)
+            ->assertHasNoErrors()
+            ->assertDontSee(__('admin.inbox.err_gone'));
+    });
+});
+
+it('never says a post left the queue when the queue could not be read', function (string $step): void {
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer, $step): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        $post = submittedPost(inboxCollection(), $author);
+        $failing = false;
+        DB::connection()->beforeExecuting(function (string $query, array $bindings, Connection $connection) use (&$failing): void {
+            if ($failing && str_contains($query, '"workflow_state" in')) {
+                $connection->select('select 1 / 0');
+            }
+        });
+
+        $inbox = Livewire::actingAs($reviewer->fresh())
+            ->test(ReviewInbox::class)->set('tab', 'queue')
+            ->call('open', $post->ulid)
+            ->call('askNote', 'reject')
+            ->assertSet('noteOpen', true);
+        $failing = true;
+        $inbox = match ($step) {
+            'typing' => $inbox->set('note', 'Thiếu ảnh'),
+            'sending' => $inbox->call('apply', 'reject', $post->ulid),
+            default => $inbox->call('askNote', 'reject'),
+        };
+        $failing = false;
+
+        $inbox->assertSee(__('admin.inbox.err_load_title'))
+            ->assertSet('noteOpen', false)
+            ->assertHasNoErrors()
+            ->assertDontSee(__('admin.inbox.err_gone'));
+        expect($post->fresh()->workflow_state)->toBe('pending');
+    });
+})->with(['typing', 'sending', 'asking']);
+
+it('shows a post as still waiting after its approval met a taken address', function (): void {
+    $author = User::factory()->create();
+    $approver = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $approver): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        grantRole($approver, 'approver', ['entries.review', 'entries.approve']);
+        $category = inboxCollection();
+        $clash = submittedPost($category, $author, 'Bài trùng', 'trung-duong-dan');
+        $first = submittedPost($category, $author, 'Bài đầu', 'trung-duong-dan');
+        app(ApplyEntryWorkflowTransition::class)->handle($first->fresh(), 'vi', $approver->fresh(), 'approve');
+
+        Livewire::actingAs($approver->fresh())
+            ->test(ReviewInbox::class)->set('tab', 'queue')
+            ->call('open', $clash->ulid)
+            ->assertSeeHtml('data-inbox-act="approve"')
+            ->call('apply', 'approve', $clash->ulid)
+            ->assertSee(__('admin.inbox.err_slug'))
+            ->assertSet('current', $clash->ulid)
+            ->assertSeeHtml('data-inbox-act="approve"')
+            ->assertSeeHtml('data-inbox-act="reject"');
+        expect($clash->fresh()->workflow_state)->toBe('pending');
+    });
+});
+
 it('forgets the dialog when the browser closes it (Esc, ✕ or the backdrop)', function (): void {
     $author = User::factory()->create();
     $reviewer = User::factory()->create();
