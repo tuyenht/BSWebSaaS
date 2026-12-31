@@ -30,6 +30,7 @@ use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\AuthenticateUpdateSession;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
+use App\Modules\Admin\Http\Middleware\RequireUnlockedScreen;
 use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
@@ -136,6 +137,7 @@ use App\Modules\Admin\Support\Mail\SiteSmtpTransport;
 use App\Modules\Admin\Support\Mail\UnsentTransport;
 use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
 use App\Modules\Admin\Support\NoticeWords;
+use App\Modules\Admin\Support\ScreenLock;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\SentInvitations;
@@ -184,6 +186,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Auth\Events\CurrentDeviceLogout;
 use Illuminate\Auth\Events\Login as SignedIn;
+use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\View\View as ViewContract;
@@ -536,6 +539,8 @@ final class AdminServiceProvider extends ServiceProvider
         Event::listen(SignedIn::class, SentInvitations::close(...));
         // A sign-in taken back with its request's transaction leaves no entry in the index.
         Event::listen(CurrentDeviceLogout::class, TrackSignedInDevice::signedOutHere(...));
+        // Signing out ends the lock of the screen with the session.
+        Event::listen(Logout::class, ScreenLock::signedOut(...));
 
         // The dynamic menu (content_sections ∩ permissions) for every admin layout render.
         View::composer('admin::layouts.app', function (ViewContract $view): void {
@@ -594,10 +599,10 @@ final class AdminServiceProvider extends ServiceProvider
         // level: the guest login and the authed admin share this single route. AuthenticateUpdateSession (a no-op
         // for a guest) signs out a session whose password changed elsewhere, as on the admin pages.
         // On the console, staff without an authenticator app may update only their account page;
-        // so may a member without it on a website that asks for it.
+        // so may a member without it on a website that asks for it. A session whose screen is locked may update nothing.
         // The address limit and those checks of the sign-in let the account recovery pages through (AccountRecoveryPages).
         Livewire::setUpdateRoute(fn (array $handle) => Route::post('/livewire/update', $handle)
-            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, AuthenticateUpdateSession::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class, RequireWebsiteAuthenticator::class]));
+            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, AuthenticateUpdateSession::class, TrackSignedInDevice::class, RequireUnlockedScreen::class, RequireConsoleAuthenticator::class, RequireWebsiteAuthenticator::class]));
 
         // A website that stops being open (paused, suspended, archived, being set up) also stops the tabs opened
         // before: for each component of an update Livewire runs these two again, when the route of the page it was

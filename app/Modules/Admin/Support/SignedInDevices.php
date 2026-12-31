@@ -130,6 +130,12 @@ final readonly class SignedInDevices
         return substr(hash_hmac('sha256', 'signed-in-password|'.Cast::string($user->getAuthPassword()), self::secret()), 0, 16);
     }
 
+    /** Names the member a page was drawn for, so that the page can say it again in a request (ScreenLockController). */
+    public static function memberTag(User $user): string
+    {
+        return substr(hash_hmac('sha256', 'page-member|'.Cast::int($user->getKey()), self::secret()), 0, 16);
+    }
+
     public static function isKey(string $value): bool
     {
         return preg_match('/\A[0-9a-f]{32}\z/', $value) === 1;

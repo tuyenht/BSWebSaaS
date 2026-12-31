@@ -49,6 +49,9 @@ use Throwable;
  * The website switcher's list (admin.websites.mine) is the one read that goes on without it: the member leaves
  * for another website of theirs, also from the page that refuses them here. It opens nothing, and the request
  * stays marked PAUSED, so that it counts as no visit either (RecordAdminVisit).
+ * A locked screen (RequireUnlockedScreen) neither opens nor is refused here: whoever it is goes on to that check,
+ * later in the same group, which answers with the lock box; so do «Khóa màn hình» and «Mở khóa» themselves, which
+ * are no visit. The page loaded after the unlock opens the website or refuses, as above.
  * On an open website it reads nothing: only a request EnsureSiteActive marked paused is looked at.
  */
 final readonly class ResumePausedSite
@@ -63,6 +66,7 @@ final readonly class ResumePausedSite
         private ResumeIdleSite $resume,
         private PauseReason $pauses,
         private EnsureTenantMember $members,
+        private RequireUnlockedScreen $screen,
     ) {}
 
     /**
@@ -71,6 +75,11 @@ final readonly class ResumePausedSite
     public function handle(Request $request, Closure $next): Response
     {
         if ($request->attributes->get(EnsureSiteActive::PAUSED) !== true) {
+            return $next($request);
+        }
+
+        // a locked session's update was refused by the update route before Livewire ran this check
+        if (! LivewireUpdate::beingServed() && ($request->routeIs(...RequireUnlockedScreen::OPEN_ROUTES) || $this->screen->holds($request))) {
             return $next($request);
         }
 
