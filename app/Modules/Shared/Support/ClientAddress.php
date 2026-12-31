@@ -60,7 +60,9 @@ final class ClientAddress
     /** Whether all of an address or range (as NetworkAddress keeps it) lies in one of Cloudflare's edge ranges. */
     public static function insideCloudflareEdge(string $range): bool
     {
-        [$first, $bits] = [...explode('/', $range), null];
+        $parts = explode('/', $range);
+        $first = $parts[0];
+        $bits = $parts[1] ?? null;
         foreach (Cast::strings(config('services.cloudflare.edge_ranges')) as $edge) {
             if ($first !== '' && IpUtils::checkIp($first, $edge) && ($bits === null || (int) $bits >= (int) (explode('/', $edge)[1] ?? PHP_INT_MAX))) {
                 return true;
