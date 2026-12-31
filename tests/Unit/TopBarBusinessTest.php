@@ -45,3 +45,15 @@ it('keeps words that hold no number and prefers the hotline the footer shows', f
     expect(topBar($items, ['hotline' => '1900 1234', 'phone' => '0988 888 888']))
         ->toBe([['Gọi tư vấn', 'tel:19001234']]);
 });
+
+it('follows the choice stored on an item', function (): void {
+    $items = [
+        ['kind' => 'phone', 'text' => 'Đặt hàng: 0900 000 000', 'value' => '0900000000', 'sync' => false],
+        ['kind' => 'phone', 'sync' => true],
+    ];
+
+    expect(topBar($items, ['phone' => '0988 888 888']))->toBe([
+        ['Đặt hàng: 0900 000 000', 'tel:0900000000'],
+        ['0988 888 888', 'tel:0988888888'],
+    ])->and(topBar($items, null))->toBe([['Đặt hàng: 0900 000 000', 'tel:0900000000']]);
+});

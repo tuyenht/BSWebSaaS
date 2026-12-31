@@ -94,7 +94,7 @@ final class StorefrontChrome
 
     /**
      * @param  mixed  $raw  the stored `storefront.header` value (an array when set)
-     * @return array{top_bar: list<array{kind: string, text: string, href: string|null, from: string, below: string|null}>, text_size: bool, sticky: bool, mobile_corner: string, drawer_products: bool, drawer_tone: string, drawer_accent: string, search: bool}|null
+     * @return array{top_bar: list<array{kind: string, text: string, href: string|null, from: string, below: string|null, sync: bool|null}>, text_size: bool, sticky: bool, mobile_corner: string, drawer_products: bool, drawer_tone: string, drawer_accent: string, search: bool}|null
      */
     public static function header(mixed $raw, string $locale, string $default): ?array
     {
@@ -111,12 +111,16 @@ final class StorefrontChrome
             if (! is_array($item) || ! in_array($item['kind'] ?? null, self::TOP_BAR_KINDS, true)) {
                 continue;
             }
+            $kind = (string) $item['kind'];
+            // «Lấy từ»: true = the company information, false = the words typed here, absent = an item
+            // stored before the choice existed (withBusiness() decides).
+            $sync = $kind !== 'link' && is_bool($item['sync'] ?? null) ? $item['sync'] : null;
             $text = self::text($item['text'] ?? null, $locale, $default, self::MAX_TOP_BAR_TEXT);
-            if ($text === null) {
+            if ($text === null && $sync !== true) {
                 continue;
             }
+            $text ??= '';
 
-            $kind = (string) $item['kind'];
             $href = match ($kind) {
                 'phone' => SafeLink::tel($item['value'] ?? null),
                 'email' => SafeLink::mailto($item['value'] ?? null),
@@ -130,7 +134,7 @@ final class StorefrontChrome
             $from = in_array($item['from'] ?? null, self::BREAKPOINTS, true) ? (string) $item['from'] : 'xs';
             $below = in_array($item['phone_only_below'] ?? null, ['sm', 'md', 'lg'], true) ? (string) $item['phone_only_below'] : null;
 
-            $items[] = ['kind' => $kind, 'text' => $text, 'href' => $href, 'from' => $from, 'below' => $below];
+            $items[] = ['kind' => $kind, 'text' => $text, 'href' => $href, 'from' => $from, 'below' => $below, 'sync' => $sync];
         }
 
         return [
@@ -151,11 +155,12 @@ final class StorefrontChrome
     }
 
     /**
-     * The top bar says what «Thông tin chung» says: the first address, phone and email item each take
-     * the company's own value once it is filled in, so changing it there changes the bar too. The label
-     * written before a colon ("Hotline: …") stays; an item whose words hold no number or address of
-     * their own ("Gọi tư vấn") keeps them and only dials or writes to the company's. Later items of a
-     * kind (a second line, a sales mailbox) and every item with no company value stay as stored.
+     * The top bar says what «Thông tin chung» says: an item that takes it from there, and among the
+     * items with no choice stored the first address, phone and email, show the company's own value once
+     * it is filled in, so changing it there changes the bar too. The label written before a colon
+     * ("Hotline: …") stays; words that hold no number or address of their own ("Gọi tư vấn") stay and
+     * only dial or write to the company's. An item set to its own words, and any item with no company
+     * value, stays as stored; one with neither is not shown.
      *
      * @param  array<string, mixed>  $header  a normalised header (header())
      * @param  array<string, mixed>|null  $business  the business identity in the page's language
@@ -168,11 +173,14 @@ final class StorefrontChrome
         foreach (Cast::arr($header['top_bar'] ?? null) as $item) {
             $item = Cast::arr($item);
             $kind = Cast::string($item['kind'] ?? null);
-            if ($business !== null && ! isset($taken[$kind])) {
-                $taken[$kind] = true;
+            $sync = $item['sync'] ?? null;
+            if ($business !== null && ($sync === true || ($sync === null && ! isset($taken[$kind])))) {
                 $item = self::businessItem($item, $kind, $business);
             }
-            $items[] = $item;
+            $taken[$kind] = true;
+            if (Cast::string($item['text'] ?? null) !== '') {
+                $items[] = $item;
+            }
         }
         $header['top_bar'] = $items;
 
@@ -205,7 +213,7 @@ final class StorefrontChrome
         }
 
         $text = Cast::string($item['text'] ?? null);
-        $holdsValue = match ($kind) {
+        $holdsValue = $text === '' || match ($kind) {
             'phone' => preg_match('/\d{3}/', $text) === 1,
             'email' => str_contains($text, '@'),
             default => true,
