@@ -218,12 +218,14 @@ test('a covered tab that is given another member’s page asks the server for it
     assert.deepEqual(moves, ['reload']);
     assert.equal(covered(), true);
     assert.equal(mark().key, 'k1');
-    // A proof given before the new page is there is the first member's, and is written down as theirs.
+    // A proof given before the new page is there is the first member's: written down as theirs, it opens no other's page.
     answer = () => json({ result: 'confirmed' }, 200);
     box.value = 'theirs';
     await box.unlock();
     assert.equal(sent.at(-1).body.member, 'm1');
     assert.equal(mark().by, 'm1');
+    assert.deepEqual(moves, ['reload', 'reload']);
+    assert.equal(covered(), true);
     box.destroy();
     open();
 });

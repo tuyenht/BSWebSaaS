@@ -36,6 +36,7 @@ let boxes = 0;
 let covered = false;
 let coveredFor = null; // the key it was covered for
 let coveredBy = null; // the member whose page was covered
+let leaving = false; // the page on show must not be shown: it is asked for again
 let back = null; // where the focus was
 let scrolled = [0, 0]; // and the page
 let unlocks = 0; // this tab's own, for a browser that keeps nothing
@@ -96,7 +97,7 @@ function uncover() {
     unlocks += 1;
     pending = false;
     window.clearTimeout(retry);
-    if (box.alone) {
+    if (box.alone || leaving) {
         window.location.reload(); // the page asked for; the box stays until it is there
 
         return;
@@ -240,7 +241,8 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             // a page left while covered comes back as it was drawn then, open but not modal
             this.$root.removeAttribute('open');
             this.listen();
-            if ((page && boxes > 1) || (covered && member !== coveredBy)) {
+            leaving = (page && boxes > 1) || (covered && member !== coveredBy);
+            if (leaving) {
                 // Shown by wire:navigate, perhaps from an answer fetched earlier, or another member's page under this
                 // one's cover: ask the server for the page itself. It also drops the pages Livewire keeps for Back.
                 document.documentElement.setAttribute(COVERED, '');
