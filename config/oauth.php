@@ -48,7 +48,7 @@ return [
                     'prompt' => 'consent',
                     'trigger_onepick' => 'true',
                     'allow_multiple' => 'true',
-                    'mimetypes' => 'image/jpeg,image/png,image/webp,image/gif',
+                    'mimetypes' => 'image/jpeg,image/png,image/webp,image/gif,application/pdf',
                 ],
             ],
             'token_auth' => 'body',

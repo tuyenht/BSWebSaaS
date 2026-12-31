@@ -6,6 +6,7 @@ use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
+use App\Modules\Admin\Http\Controllers\GoogleDriveImportController;
 use App\Modules\Admin\Http\Controllers\GoogleDrivePickController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
 use App\Modules\Admin\Http\Controllers\LeadExportController;
@@ -728,6 +729,12 @@ Route::prefix(config('admin.prefix', 'admin'))
         // Google Drive as a picture source: a form post that leads to Google (404 while the platform has no
         // app ready for it). Counted per member, apart from their uploads.
         Route::post('/media/sources/drive', [GoogleDrivePickController::class, 'start'])->middleware(['can:media.upload', 'throttle:10,1,media-pick'])->name('admin.media.sources.drive');
+        // What came of the pick, asked by the picker; the pick code travels in the body. Each has a count of its
+        // own per member: the state every 2 seconds in two tabs, and a full pick with its busy files tried again.
+        Route::post('/media/sources/status', [GoogleDriveImportController::class, 'status'])->middleware(['can:media.upload', 'throttle:70,1,media-pick-status'])->name('admin.media.sources.status');
+        Route::post('/media/sources/files', [GoogleDriveImportController::class, 'files'])->middleware(['can:media.upload', 'throttle:60,1,media-pick-files'])->name('admin.media.sources.files');
+        Route::post('/media/sources/import', [GoogleDriveImportController::class, 'import'])->middleware(['can:media.upload', 'throttle:150,1,media-pick-import'])->name('admin.media.sources.import');
+        Route::post('/media/sources/forget', [GoogleDriveImportController::class, 'forget'])->middleware(['can:media.upload', 'throttle:30,1,media-pick-forget'])->name('admin.media.sources.forget');
 
         Route::post('/support/leave', [SupportSignInController::class, 'leave'])->name('admin.support.leave');
     });
@@ -873,6 +880,11 @@ $storefrontPage = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, 'site.active',
     ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
+// The same with the state page of a site that is not open (ShowSiteStatePage) in place of a bare refusal.
+$storefrontSearch = [
+    StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
+    ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
+];
 
 // ── Per-tenant sitemap + robots (same middleware as storefront; registered BEFORE the
 //    fallback so these explicit routes win). public/robots.txt is deleted; this route
@@ -897,12 +909,13 @@ Route::get('/robots.txt', function (Request $request, SiteSeo $seo) {
 
 // The website's index for AI tools (LlmsTxtController): the default language unprefixed, every other
 // public language under its prefix, like the search page's addresses. Before the catch-all page route,
-// which refuses any address with a dot in it.
+// which refuses any address with a dot in it. It names the website's pages, so while the website is not open
+// (maintenance too) it answers like them.
 Route::get(PageFormat::INDEX_PATH, LlmsTxtController::class)
-    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
 Route::get('/{locale}'.PageFormat::INDEX_PATH, LlmsTxtController::class)
     ->where('locale', '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?')
-    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
 
 // The website's IndexNow key, read by the search engines to check that an announcement of its pages
 // (AnnounceSitePages) comes from it. Only this website's own key answers; any other name of that shape
@@ -936,10 +949,6 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    language under its prefix (the default's prefix a 301 to the unprefixed address; a first part that
 //    is no public language is an ordinary address the storefront serves, e.g. a post under /tv/). The storefront's own middleware, so a site that is not open shows its state
 //    page here too; its slug is reserved, so no content can take the address (PathBuilder). ─────────
-$storefrontSearch = [
-    StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-    ConditionalGet::class, CountAiToolReads::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
-];
 Route::get(PathBuilder::SEARCH_PATH, SearchController::class)
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
 Route::get('/{locale}'.PathBuilder::SEARCH_PATH, SearchController::class)

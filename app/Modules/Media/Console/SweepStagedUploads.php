@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\Storage;
  */
 final class SweepStagedUploads extends Command
 {
-    /** Longer than any staged file can still be used (the claims in PresignMediaUpload and ExternalImageFetcher). */
+    /** Longer than any staged file can still be used (the claims in PresignMediaUpload, ExternalImageFetcher and ImportDriveFile). */
     public const int GRACE_SECONDS = 3600;
 
     #[\Override]

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Concerns;
 
+use App\Modules\Admin\Support\Media\PictureSources;
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaUsageLocator;
 use App\Modules\Cms\Support\SitePersonName;
@@ -583,7 +584,7 @@ trait WithMediaLibraryPicker
     |------------------------------------------------------------------------
     */
 
-    /** Upload-tab screen: null = source grid; 'device', 'camera' or 'url' (clouds in a later phase). */
+    /** Upload-tab screen: null = source grid; 'device', 'camera', 'gdrive' or 'url' (the other clouds in a later phase). */
     public ?string $pickerSource = null;
 
     public string $pickerUrlInput = '';
@@ -615,7 +616,16 @@ trait WithMediaLibraryPicker
 
             return;
         }
-        if ($source === 'url') { // clouds join in phase 5
+        if ($source === 'gdrive') {
+            // the pictures come from the member's own Google account and become real media
+            abort_unless(Gate::allows('media.upload'), 403);
+            app(SupportSession::class)->forbid();
+            abort_unless(app(PictureSources::class)->driveReady(), 404);
+            $this->pickerSource = $source;
+
+            return;
+        }
+        if ($source === 'url') { // the other sources are not open yet
             $this->pickerSource = 'url';
         }
     }
