@@ -20,7 +20,7 @@ use Illuminate\Database\Eloquent\Builder;
  * checked() looks at the input only (no database): at most MAX_ITEMS items; each an object with
  * only the known fields (FIELDS) and a title; a `key` (a short slug, unique in the list); texts as
  * a plain string or a {locale: text} map of at most StorefrontChrome::MAX_FOOTER_TEXT characters;
- * a whole number of m²; a map link the footer may show; a map search text of at most
+ * a whole number of m²; a phone number that can be dialled; a map link the footer may show; a map search text of at most
  * MAX_MAP_QUERY characters; latitude −90…90 and longitude −180…180 given together, with at most
  * MAX_DECIMALS decimals; `approximate` true or false.
  *
@@ -38,7 +38,7 @@ use Illuminate\Database\Eloquent\Builder;
  * Refusals are SettingsChangeRejected with `field` = "factories", "factories.N" or
  * "factories.N.<field>" (N from 0) and `reason`: branches_invalid, branches_too_many,
  * branch_invalid, field_invalid, key_invalid, key_duplicate, title_required, text_invalid,
- * area_invalid, map_url_invalid, map_query_invalid, lat_invalid, lng_invalid,
+ * area_invalid, phone_invalid, map_url_invalid, map_query_invalid, lat_invalid, lng_invalid,
  * coordinates_invalid, approximate_invalid, image_invalid.
  *
  * Holds no state: every method is static, so it is Octane-safe.
@@ -57,7 +57,7 @@ final class BranchList
     /** The fields an item may carry: the footer's own, then the branch details. */
     public const array FIELDS = [
         'title', 'area_m2', 'name', 'address', 'map_url',
-        'key', 'full_name', 'locality', 'image_media_id', 'map_query', 'lat', 'lng', 'approximate',
+        'key', 'full_name', 'locality', 'phone', 'image_media_id', 'map_query', 'lat', 'lng', 'approximate',
     ];
 
     private const array TEXTS = ['title', 'name', 'address', 'full_name', 'locality'];
@@ -118,6 +118,11 @@ final class BranchList
                 throw new SettingsChangeRejected('area_invalid', "{$at}.area_m2");
             }
 
+            $phone = $item['phone'] ?? null;
+            if ($phone !== null && ! self::isPhone($phone)) {
+                throw new SettingsChangeRejected('phone_invalid', "{$at}.phone");
+            }
+
             $mapUrl = $item['map_url'] ?? null;
             if ($mapUrl !== null) {
                 $href = SafeLink::href($mapUrl, $mapHosts);
@@ -147,6 +152,12 @@ final class BranchList
         }
 
         return $items;
+    }
+
+    /** Digits with the usual separators, long enough to dial (no letters: tel: would silently drop them). */
+    public static function isPhone(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/\A\+?[0-9 .()\-]{3,30}\z/', trim($value)) === 1 && SafeLink::tel($value) !== null;
     }
 
     /**
