@@ -194,8 +194,9 @@ it('stops a slow read inside the website\'s transaction and leaves both the tran
 
 it('reads the list, a next page and a span of days by the website\'s index, and only the months of the span', function (): void {
     // mid-afternoon at the website: just after its midnight «today» holds a row or two, and the time index alone is
-    // then the cheaper way to them
-    $this->travelTo(CarbonImmutable::now('Asia/Ho_Chi_Minh')->setTime(15, 0));
+    // then the cheaper way to them. Mid-month too: on its first days the month's own part of the log holds so few
+    // rows that reading all of it is the cheaper way.
+    $this->travelTo(CarbonImmutable::now('Asia/Ho_Chi_Minh')->day(15)->setTime(15, 0));
     $admin = DB::connection('pgsql_admin');
     $admin->statement(<<<'SQL'
         insert into audit_logs (ulid, action, actor_id, site_id, meta, created_at)
