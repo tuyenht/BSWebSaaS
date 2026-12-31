@@ -393,6 +393,8 @@ it('tells which line is wrong and why, and saves nothing until it is right', fun
     'too wide a range' => ['128.0.0.0/1', ['Dòng 1: «128.0.0.0/1» là một dải quá rộng', 'nên nhiều người lạ sẽ xem được website đang bảo trì.']],
     'an address of Cloudflare' => ["203.0.113.24\n104.16.0.9", ['Dòng 2: «104.16.0.9» là địa chỉ của Cloudflare']],
     'a range inside Cloudflare’s' => ['104.16.0.0/16', ['Dòng 1: «104.16.0.0/16» là địa chỉ của Cloudflare']],
+    'a wider range that starts at Cloudflare’s' => ['104.16.0.0/12', ['Dòng 1: «104.16.0.0/12» là một dải rộng, gồm cả địa chỉ của Cloudflare']],
+    'a wider range with some of Cloudflare’s' => ['162.156.0.0/14', ['Dòng 1: «162.156.0.0/14» là một dải rộng, gồm cả địa chỉ của Cloudflare']],
     'a character that shows nothing' => ["203.0.113.24\n\0", ['Dòng 2:', 'chưa đúng dạng địa chỉ mạng.']],
     'a wrong end after the slash' => ['203.0.113.0/33', ['Dòng 1: «203.0.113.0/33» có phần sau dấu / chưa đúng.']],
     'markup, shown as text' => ['<script>x</script>', ['Dòng 1: «<script>x</script>» chưa đúng dạng địa chỉ mạng.']],
@@ -402,6 +404,34 @@ it('tells which line is wrong and why, and saves nothing until it is right', fun
     '100 KB of spaces around an address' => [str_repeat(' ', 102400).'203.0.113.24', ['Danh sách quá dài.']],
 ]);
 
+it('saves the page with a range of Cloudflare the list already held, and takes no new one', function (): void {
+    advSeenSaved(['162.156.0.0/14', '203.0.113.24']);
+    $owner = blockLibraryUser(1, 'owner');
+
+    $lw = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->set('messages.vi', 'Đang nâng cấp.')->call('save')->assertReturned(true)->assertHasNoErrors()
+        ->set('addresses', "162.156.0.0/14\n203.0.113.24\n104.16.0.0/12")->assertHasErrors('addresses')->call('save')->assertReturned(false));
+    expect(advStored()['addresses'])->toBe(['162.156.0.0/14', '203.0.113.24'])->and(advStored()['messages'])->toBe(['vi' => 'Đang nâng cấp.']);
+
+    // once taken off and saved, it is a new one like any other
+    app(Tenancy::class)->enter(1, fn () => $lw->set('addresses', '203.0.113.24')->call('save')->assertReturned(true)
+        ->set('addresses', "203.0.113.24\n162.156.0.0/14")->assertHasErrors('addresses')->call('save')->assertReturned(false));
+    expect(advStored()['addresses'])->toBe(['203.0.113.24']);
+});
+
+it('saves words and embed code that differ only as text from those stored', function (): void {
+    $owner = blockLibraryUser(1, 'owner');
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'maintenance', 'value' => ['on' => false, 'messages' => ['vi' => '01'], 'reopens_at' => null]]);
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'embed_code', 'value' => [
+            'on' => true, 'code' => ['head' => '1', 'body_top' => '', 'body_end' => '', 'foot' => ''], 'acknowledged_at' => '2026-11-01T00:00:00Z', 'acknowledged_by' => $owner->id,
+        ]]);
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('messages.vi', '1')->set('code.head', '1.0')->call('save')->assertReturned(true);
+    });
+
+    expect(advStored()['messages'])->toBe(['vi' => '1'])->and(advStored(1, 'embed_code')['code']['head'])->toBe('1.0');
+});
+
 it('takes fifty addresses, a repeated one not counted', function (): void {
     $owner = blockLibraryUser(1, 'owner');
     $fifty = array_map(fn (int $n): string => '203.0.113.'.$n, range(1, 50));
@@ -410,6 +440,16 @@ it('takes fifty addresses, a repeated one not counted', function (): void {
         ->call('toggleMaintenance')->set('addresses', implode("\n", [...$fifty, '203.0.113.7']))->call('save')->assertReturned(true));
 
     expect(advStored()['addresses'])->toBe($fifty);
+});
+
+it('says the list has no effect only on a domain whose own Cloudflare hides who asks', function (): void {
+    config(['tenancy.base_domains' => ['platform.test'], 'tenancy.primary_base' => 'platform.test', 'services.cloudflare.edge_ranges' => ['198.51.100.0/24']]);
+    advSeenSaved(['203.0.113.24']);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+    $page = fn (string $ip): string => (string) $this->withServerVariables(['REMOTE_ADDR' => $ip])->get('http://a.test/admin/settings/advanced')->assertOk()->getContent();
+
+    expect($page('198.51.100.9'))->toContain('Danh sách này không có tác dụng ở tên miền đang mở')
+        ->and($page('203.0.113.24'))->not->toContain('data-adv-seen-unknown')->toContain('id="adv-seen"');
 });
 
 it('takes the addresses only as one text from the browser', function (string $property, mixed $value): void {
