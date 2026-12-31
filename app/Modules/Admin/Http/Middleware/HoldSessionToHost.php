@@ -35,8 +35,8 @@ final readonly class HoldSessionToHost
     /** Request attribute: this request's session was ended here. */
     public const string ENDED = 'session.ended_on_host';
 
-    /** Asks whether the session is signed in: no use of it. */
-    private const array NO_USE = ['admin.session.state', 'platform.session.state'];
+    /** Asks whether the session is signed in, or covers the screen, which a page also does by itself: no use of it. */
+    private const array NO_USE = ['admin.session.state', 'platform.session.state', 'admin.session.lock'];
 
     /** Answers that are no use of the session: not signed in, the form token expired, the screen is locked. */
     private const array NO_USE_ANSWERS = [Response::HTTP_UNAUTHORIZED, 419, Response::HTTP_LOCKED];
@@ -53,7 +53,7 @@ final readonly class HoldSessionToHost
         $elsewhere = ! SessionHost::holds($request);
         if (! $elsewhere && ! SessionIdle::over($request)) {
             $response = $next($request);
-            if (! $request->routeIs(...self::NO_USE) && ! in_array($response->getStatusCode(), self::NO_USE_ANSWERS, true)) {
+            if (self::isUse($request, $response->getStatusCode())) {
                 SessionIdle::used($request);
             }
 
@@ -67,6 +67,14 @@ final readonly class HoldSessionToHost
         $request->attributes->set(self::ENDED, true);
 
         return $next($request);
+    }
+
+    private static function isUse(Request $request, int $status): bool
+    {
+        return ! $request->routeIs(...self::NO_USE)
+            && ! in_array($status, self::NO_USE_ANSWERS, true)
+            // whoever fails to open a locked screen is not shown to be its member
+            && ($status === Response::HTTP_OK || ! $request->routeIs('admin.session.unlock'));
     }
 
     /** A support session ends on record, on its own website. A record that fails never keeps the session. */

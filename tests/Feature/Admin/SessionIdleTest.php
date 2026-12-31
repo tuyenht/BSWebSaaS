@@ -262,6 +262,40 @@ it('counts neither the question whether it is signed in nor what a locked screen
     sessIdleSend($this, $sid, 'http://a.test/admin/account')->assertRedirect('http://a.test/admin/login');
 })->with(['the question' => ['/session/state', false, 200], 'a locked screen' => ['/account', true, 423]]);
 
+it('counts neither the lock of the screen nor a refused «Mở khóa», only a screen opened again', function (string $path, string $password, int $status, bool $use): void {
+    sessIdleAfter(15);
+    $member = sessIdleMember();
+    $sid = sessIdleSignIn($member);
+    if ($path === 'unlock') {
+        app(ScreenLock::class)->lock($member, $sid);
+    }
+
+    $this->travel(600)->seconds();
+    sessIdleForget();
+    $this->withCredentials()->withCookie((string) config('session.cookie'), $sid)
+        ->postJson('http://a.test/admin/session/'.$path, ['member' => SignedInDevices::memberTag($member), 'way' => 'password', 'value' => $password])
+        ->assertStatus($status);
+
+    $this->travel(301)->seconds();
+    $page = sessIdleSend($this, $sid, 'http://a.test/admin/account');
+    $use ? $page->assertOk() : $page->assertRedirect('http://a.test/admin/login');
+})->with([
+    'the lock' => ['lock', '', 204, false],
+    'a wrong password' => ['unlock', 'sai-mat-khau', 422, false],
+    'the right one' => ['unlock', 'password', 200, true],
+]);
+
+it('counts the console\'s question whether it is signed in as no use', function (): void {
+    sessIdleAfter(15);
+    $console = (string) config('tenancy.platform_host');
+    $sid = sessIdleSignIn(sessIdleOperator(), $console);
+
+    $this->travel(600)->seconds();
+    sessIdleSend($this, $sid, "http://{$console}/session/state")->assertOk();
+    $this->travel(301)->seconds();
+    sessIdleSend($this, $sid, "http://{$console}/tenants")->assertRedirect("http://{$console}/login");
+});
+
 it('counts an answer as use unless it says not signed in, form token expired or screen locked', function (int $status, bool $use): void {
     $request = Request::create('http://a.test/admin/account');
     $request->setLaravelSession(app('session.store'));
