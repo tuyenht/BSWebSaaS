@@ -97,6 +97,7 @@ it('says the length in force under the first field, and nothing is wrong yet', f
 })->with(['reset', 'member', 'staff'])->with([
     'as shipped' => [null, 'Ít nhất 10 ký tự. Dễ nhớ mà khó đoán: ghép 3–4 từ.'],
     'fourteen' => [14, 'Ít nhất 14 ký tự. Dễ nhớ mà khó đoán: ghép 3–4 từ.'],
+    'longer than four words' => [21, 'Ít nhất 21 ký tự. Có thể dùng một câu dễ nhớ.'],
 ]);
 
 it('says what is wrong right under the length, which stays, and puts the cursor there', function (string $page): void {
