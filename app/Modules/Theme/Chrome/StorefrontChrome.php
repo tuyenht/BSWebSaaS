@@ -94,7 +94,7 @@ final class StorefrontChrome
 
     /**
      * @param  mixed  $raw  the stored `storefront.header` value (an array when set)
-     * @return array{top_bar: list<array{kind: string, text: string, href: string|null, from: string, below: string|null}>, text_size: bool, sticky: bool, mobile_corner: string, drawer_products: bool, drawer_tone: string, drawer_accent: string, search: bool}|null
+     * @return array{top_bar: list<array{kind: string, text: string, href: string|null, from: string, below: string|null, sync: bool|null}>, text_size: bool, sticky: bool, mobile_corner: string, drawer_products: bool, drawer_tone: string, drawer_accent: string, search: bool}|null
      */
     public static function header(mixed $raw, string $locale, string $default): ?array
     {
@@ -111,12 +111,16 @@ final class StorefrontChrome
             if (! is_array($item) || ! in_array($item['kind'] ?? null, self::TOP_BAR_KINDS, true)) {
                 continue;
             }
+            $kind = (string) $item['kind'];
+            // «Lấy từ»: true = the company information, false = the words typed here, absent = an item
+            // stored before the choice existed (withBusiness() decides).
+            $sync = $kind !== 'link' && is_bool($item['sync'] ?? null) ? $item['sync'] : null;
             $text = self::text($item['text'] ?? null, $locale, $default, self::MAX_TOP_BAR_TEXT);
-            if ($text === null) {
+            if ($text === null && $sync !== true) {
                 continue;
             }
+            $text ??= '';
 
-            $kind = (string) $item['kind'];
             $href = match ($kind) {
                 'phone' => SafeLink::tel($item['value'] ?? null),
                 'email' => SafeLink::mailto($item['value'] ?? null),
@@ -130,7 +134,7 @@ final class StorefrontChrome
             $from = in_array($item['from'] ?? null, self::BREAKPOINTS, true) ? (string) $item['from'] : 'xs';
             $below = in_array($item['phone_only_below'] ?? null, ['sm', 'md', 'lg'], true) ? (string) $item['phone_only_below'] : null;
 
-            $items[] = ['kind' => $kind, 'text' => $text, 'href' => $href, 'from' => $from, 'below' => $below];
+            $items[] = ['kind' => $kind, 'text' => $text, 'href' => $href, 'from' => $from, 'below' => $below, 'sync' => $sync];
         }
 
         return [
@@ -148,6 +152,79 @@ final class StorefrontChrome
             // "Có tìm kiếm": the site search (header button, the 404 page's box, /tim-kiem) is on unless switched off.
             'search' => self::searchOn($raw),
         ];
+    }
+
+    /**
+     * The top bar says what «Thông tin chung» says: an item that takes it from there, and among the
+     * items with no choice stored the first address, phone and email, show the company's own value once
+     * it is filled in, so changing it there changes the bar too. The label written before a colon
+     * ("Hotline: …") stays; a phone or email item whose words hold no number or mailbox of their own
+     * ("Gọi tư vấn") keeps them and only dials or writes to the company's. An item set to its own words, and any item with no company
+     * value, stays as stored; one with neither is not shown.
+     *
+     * @param  array<string, mixed>  $header  a normalised header (header())
+     * @param  array<string, mixed>|null  $business  the business identity in the page's language
+     * @return array<string, mixed>
+     */
+    public static function withBusiness(array $header, ?array $business): array
+    {
+        $taken = [];
+        $items = [];
+        foreach (Cast::arr($header['top_bar'] ?? null) as $item) {
+            $item = Cast::arr($item);
+            $kind = Cast::string($item['kind'] ?? null);
+            $sync = $item['sync'] ?? null;
+            if ($business !== null && ($sync === true || ($sync === null && ! isset($taken[$kind])))) {
+                $item = self::businessItem($item, $kind, $business);
+            }
+            $taken[$kind] = true;
+            if (Cast::string($item['text'] ?? null) !== '') {
+                $items[] = $item;
+            }
+        }
+        $header['top_bar'] = $items;
+
+        return $header;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $item
+     * @param  array<string, mixed>  $business
+     * @return array<array-key, mixed>
+     */
+    private static function businessItem(array $item, string $kind, array $business): array
+    {
+        $value = match ($kind) {
+            // The number the footer shows.
+            'phone' => $business['hotline'] ?? $business['phone'] ?? null,
+            'email', 'address' => $business[$kind] ?? null,
+            default => null,
+        };
+        $value = PlainText::singleLine(Cast::string($value));
+        if (! PlainText::hasVisible($value)) {
+            return $item;
+        }
+        if ($kind !== 'address') {
+            $href = $kind === 'phone' ? SafeLink::tel($value) : SafeLink::mailto($value);
+            if ($href === null) {
+                return $item;
+            }
+            $item['href'] = $href;
+        }
+
+        $text = Cast::string($item['text'] ?? null);
+        $holdsValue = $text === '' || match ($kind) {
+            // A number however it is grouped ("09 00 00 00 00", "1022"), opening hours set aside; "24/7" is not one.
+            'phone' => preg_match('/\d(?:[\s.\-()]*\d){3,}/', (string) preg_replace('/\b\d{1,2}[:.h]\d{2}\b/u', '', $text)) === 1,
+            'email' => str_contains($text, '@'),
+            default => true,
+        };
+        if ($holdsValue) {
+            $label = preg_match('/\A(?:[^:：]|(?<=\d):(?=\d\d(?!\d))){1,60}(?:(?<!\d)[:：]|[:：](?!\d\d(?!\d)))\s*/u', $text, $found) === 1 ? $found[0] : '';
+            $item['text'] = $label.$value;
+        }
+
+        return $item;
     }
 
     /**

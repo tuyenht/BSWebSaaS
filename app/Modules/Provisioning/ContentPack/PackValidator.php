@@ -382,6 +382,12 @@ final readonly class PackValidator
     private function chromeHeader(string $at, array $value, Pack $pack, array &$errors): void
     {
         $stored = Cast::arr(Cast::arr($value['top_bar'] ?? null)['items'] ?? null);
+        foreach ($stored as $index => $item) {
+            $sync = Cast::arr($item)['sync'] ?? null;
+            if ($sync !== null && ! is_bool($sync)) {
+                $errors[] = "{$at}: top-bar item ".((int) $index + 1)." has a 'sync' that is not true or false.";
+            }
+        }
         foreach ($pack->locales as $locale) {
             $read = StorefrontChrome::header($value, $locale, $pack->defaultLocale);
             if ($read === null || count($read['top_bar']) !== count($stored)) {
@@ -390,7 +396,8 @@ final readonly class PackValidator
                 continue;
             }
             foreach ($read['top_bar'] as $index => $shown) {
-                if (in_array($shown['kind'], ['phone', 'email'], true) && $shown['href'] === null) {
+                // An item that follows the company information takes its link from there, so it may store none.
+                if (in_array($shown['kind'], ['phone', 'email'], true) && $shown['href'] === null && $shown['sync'] !== true) {
                     $errors[] = "{$at}: top-bar item ".($index + 1)." has a {$shown['kind']} value the header cannot link.";
                 }
             }
