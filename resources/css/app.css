@@ -727,24 +727,38 @@
 }
 /* In the writing frame a video is a preview card (board 06; admin-rich-editor-video.js): a dark box in
    its shape, a play disc, the options' line and «Xóa». The card is dark in both themes, so its colours
-   are fixed; its words ride on data attributes, so none of them is part of the text. */
+   are fixed; its words ride on data attributes, so none of them is part of the text. The disc and the
+   line have a row each, so the line never runs over the disc: the disc is in the middle while there is room,
+   moves up for a line of many words (a narrow screen, larger text), and only then the card grows taller. */
 .jodit-wysiwyg .video-embed[data-bs-card] {
+    display: grid;
+    grid-template-rows: 1fr auto 1fr;
     margin: 0 0 14px;
-    overflow: hidden;
     border-radius: 6px;
-    background: #1b1e24 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='54' height='54'%3E%3Ccircle cx='27' cy='27' r='27' fill='%23fff' fill-opacity='.92'/%3E%3Cpath fill='%23212529' transform='translate(14.5 14.5) scale(1.0417)' d='M19.376 12.4158L8.77735 19.4816C8.54759 19.6348 8.23715 19.5727 8.08397 19.3429C8.02922 19.2608 8 19.1643 8 19.0656V4.93408C8 4.65794 8.22386 4.43408 8.5 4.43408C8.59871 4.43408 8.69522 4.4633 8.77735 4.51806L19.376 11.5838C19.6057 11.737 19.6678 12.0474 19.5146 12.2772C19.478 12.3321 19.4309 12.3792 19.376 12.4158Z'/%3E%3C/svg%3E") center no-repeat;
+    background: #1b1e24;
     cursor: pointer;
     user-select: none;
+}
+/* a cell takes its width from what it holds, and a card alone in one has none: that of a player */
+.jodit-wysiwyg :is(td, th) .video-embed[data-bs-card] {
+    min-width: 300px;
 }
 .jodit-wysiwyg .video-embed[data-bs-card] jodit-media {
     display: none;
 }
+.jodit-wysiwyg .video-embed[data-bs-card]::before {
+    content: "";
+    grid-row: 2;
+    justify-self: center;
+    width: 54px;
+    height: 54px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='54' height='54'%3E%3Ccircle cx='27' cy='27' r='27' fill='%23fff' fill-opacity='.92'/%3E%3Cpath fill='%23212529' transform='translate(14.5 14.5) scale(1.0417)' d='M19.376 12.4158L8.77735 19.4816C8.54759 19.6348 8.23715 19.5727 8.08397 19.3429C8.02922 19.2608 8 19.1643 8 19.0656V4.93408C8 4.65794 8.22386 4.43408 8.5 4.43408C8.59871 4.43408 8.69522 4.4633 8.77735 4.51806L19.376 11.5838C19.6057 11.737 19.6678 12.0474 19.5146 12.2772C19.478 12.3321 19.4309 12.3792 19.376 12.4158Z'/%3E%3C/svg%3E");
+}
 .jodit-wysiwyg .video-embed[data-bs-card]::after {
     content: attr(data-bs-line);
-    position: absolute;
-    bottom: 11px;
-    left: 12px;
-    max-width: calc(100% - 24px);
+    grid-row: 3;
+    place-self: end start;
+    margin: 6px 12px 11px;
     padding: 4px 9px;
     border-radius: 4px;
     background: rgb(0 0 0 / 0.55);
@@ -768,6 +782,15 @@
     font-weight: 600;
     line-height: 1.4;
     cursor: pointer;
+}
+
+/* A box that holds words or a second video beside its player is no card: it shows all of it, one under the other. */
+.jodit-wysiwyg .video-embed[data-bs-mixed] {
+    aspect-ratio: auto;
+}
+.jodit-wysiwyg .video-embed[data-bs-mixed] iframe {
+    height: auto;
+    aspect-ratio: 16 / 9;
 }
 
 /* The editor's "Trình bày" panel under each block: groups of choices, each setting a shared

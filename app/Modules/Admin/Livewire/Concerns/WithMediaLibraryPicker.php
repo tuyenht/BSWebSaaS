@@ -220,7 +220,7 @@ trait WithMediaLibraryPicker
             return;
         }
 
-        $this->dispatch('admin-editor-replace-video', edit: $this->videoEditing, html: null);
+        $this->dispatch('admin-editor-replace-video', edit: $this->videoEditing, html: null, gone: __('catalog.video_gone'));
         $this->resetVideoDialog();
         $this->showVideoDialog = false;
     }
@@ -276,7 +276,8 @@ trait WithMediaLibraryPicker
         if ($this->videoEditing === null) {
             $this->dispatch('admin-editor-insert-html', html: $html);
         } else {
-            $this->dispatch('admin-editor-replace-video', edit: $this->videoEditing, html: $html);
+            // what the editor says once it is done, or when the card is no longer in the text
+            $this->dispatch('admin-editor-replace-video', edit: $this->videoEditing, html: $html, saved: __('catalog.video_saved'), gone: __('catalog.video_gone'));
         }
         $this->resetVideoDialog();
         $this->showVideoDialog = false;

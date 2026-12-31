@@ -5,6 +5,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Support\VideoEmbed;
 use App\Modules\Tenancy\Context\Tenancy;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -60,7 +61,9 @@ it('keeps the start second and the private hash when only an option is changed',
             ->set('videoLoop', true)
             ->call('insertVideo')
             ->assertDispatched('admin-editor-replace-video', fn (string $name, array $params): bool => $params['edit'] === 3
-                && str_contains($params['html'], 'src="'.e($expected).'"'))
+                && str_contains($params['html'], 'src="'.e($expected).'"')
+                // what the editor says when it is done, or when the card is no longer in the text
+                && $params['saved'] === __('catalog.video_saved') && $params['gone'] === __('catalog.video_gone'))
             ->assertNotDispatched('admin-editor-insert-html')
             ->assertSet('showVideoDialog', false)
             ->assertSet('videoEditing', null);
@@ -102,8 +105,16 @@ it('tells the editor to take out the pressed video', function (): void {
         $dialog
             ->call('openVideoEdit', 9, EDIT_YT, 'video-embed')
             ->call('removeEmbeddedVideo')
-            ->assertDispatched('admin-editor-replace-video', edit: 9, html: null)
+            ->assertDispatched('admin-editor-replace-video', edit: 9, html: null, gone: __('catalog.video_gone'))
             ->assertSet('showVideoDialog', false);
+    });
+});
+
+it('refuses a browser that sets which video is being edited', function (): void {
+    videoDialog(function (Testable $dialog): void {
+        $dialog->call('openVideoEdit', 5, EDIT_YT, 'video-embed');
+
+        expect(fn () => $dialog->set('videoEditing', 6))->toThrow(CannotUpdateLockedPropertyException::class);
     });
 });
 

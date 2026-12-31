@@ -29,7 +29,7 @@ import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
 import { engines, formText, keepNewest } from './admin-area-words.js';
 import { clearText, countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, sameText, showBarOnAutoplay, simpleHtml, simplify, unquote, pointInside } from './admin-rich-editor-text.js';
-import { bindVideoCards, changeVideo, holdVideos, videoCards, videoEvents, videoOf } from './admin-rich-editor-video.js';
+import { bindVideoCards, changeVideo, guardCards, holdVideos, leaveCards, videoCards, videoEvents, videoOf } from './admin-rich-editor-video.js';
 import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
@@ -113,11 +113,11 @@ function answerVideo(params) {
     videoEdit = null;
     const at = pressedVideo(edit);
     if (!at) {
-        toast(edit.frame.videoWords.gone);
+        toast(params.gone);
 
         return;
     }
-    at.frame.changeVideo(at.card, typeof params.html === 'string' ? params.html : null);
+    at.frame.changeVideo(at.card, typeof params.html === 'string' ? params.html : null, params.saved);
 }
 
 // Livewire.on callbacks receive the PHP dispatch(...named args) as one params object.
@@ -237,9 +237,8 @@ function saveToolbarPref(full) {
     }
 }
 
-function editorOptions(placeholder, videoWords) {
+function editorOptions(placeholder) {
     return {
-        events: videoEvents(videoWords),
         toolbar: false,
         statusbar: false,
         ...(placeholder ? { placeholder } : { showPlaceholder: false }),
@@ -262,9 +261,8 @@ function editorOptions(placeholder, videoWords) {
         sourceEditor: 'area',
         beautifyHTML: false,
         // A picture is set in the frame's own image sheet (size, alignment, caption, link), not by
-        // dragging: drag handles stay on tables and plain video files only.
-        // (a video is a card with its own dialog: admin-rich-editor-video.js)
-        allowResizeTags: new Set(['table', 'video']),
+        // dragging: drag handles stay on videos and tables only.
+        allowResizeTags: new Set(['iframe', 'table', 'jodit', 'video']),
     };
 }
 
@@ -311,7 +309,9 @@ function mountFrame(wrap) {
     // field before the editor reads it, so the stored text stays as it is until the writer changes it.
     const videoWords = words.video || {};
     el.value = holdVideos(showBarOnAutoplay(el.value), videoWords);
-    const editor = Jodit.make(el, editorOptions(el.dataset.richPlaceholder, videoWords));
+    // The cards are this frame's own: the builder's text areas take editorOptions as they are.
+    const editor = Jodit.make(el, { ...editorOptions(el.dataset.richPlaceholder), events: videoEvents(videoWords) });
+    guardCards(editor);
     const body = editor.editor;
     // The writing area is what a screen reader lands on: give it the field's name.
     const name = el.getAttribute('aria-label') || document.querySelector(`label[for="${el.id}"]`)?.textContent?.trim();
@@ -408,21 +408,13 @@ function mountFrame(wrap) {
     };
 
     // ── the video card (board 06) ──
-    frame.insertEmbed = (html) => {
-        const had = new Set(videoCards(body));
-        insert(holdVideos(html, videoWords));
-        // a card holds no caret: a video put at the end gets an empty paragraph to write on in
-        const card = videoCards(body).find((c) => !had.has(c));
-        if (card && !card.nextElementSibling) {
-            const p = card.ownerDocument.createElement('p');
-            p.append(card.ownerDocument.createElement('br'));
-            card.after(p);
-            editor.synchronizeValues();
-        }
-    };
-    frame.changeVideo = (card, html) => {
-        changeVideo(editor, card, html, videoWords)?.focus();
-        toast(html === null ? videoWords.removed : videoWords.saved);
+    // guardCards puts it between the lines and the caret on the text after it
+    frame.insertEmbed = (html) => insert(holdVideos(html, videoWords));
+    frame.changeVideo = (card, html, saved) => {
+        const next = changeVideo(editor, card, html, videoWords);
+        frame.save();
+        next?.focus();
+        toast(html === null ? videoWords.removed : saved);
     };
     const openVideo = (card) => {
         const { src, className } = videoOf(card);
@@ -434,7 +426,7 @@ function mountFrame(wrap) {
         const host = wrap.closest('[wire\\:id]');
         window.Livewire.find(host.getAttribute('wire:id')).openVideoEdit(videoEdit.token, src, className);
     };
-    const unbindVideoCards = bindVideoCards(wrap, body, {
+    const unbindVideoCards = bindVideoCards(wrap, editor, {
         open: openVideo,
         remove: (card) => frame.changeVideo(card, null),
         usable: () => editor.getMode() === Jodit.constants.MODE_WYSIWYG && !editor.getReadOnly?.() && !el.disabled,
@@ -1096,6 +1088,9 @@ function mountFrame(wrap) {
     // browser can report a caret at the very start of the body, which would replace the kept one.
     const onSel = () => {
         if (document.activeElement === body && liveRange()) {
+            if (liveRange().collapsed) {
+                leaveCards(editor);
+            }
             frame.save();
             readTag();
         }
