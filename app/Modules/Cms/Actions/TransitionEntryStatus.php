@@ -211,10 +211,11 @@ final readonly class TransitionEntryStatus
 
     private function handleLocked(Entry $entry, EntryStatus $target, User $actor, ?DateTimeInterface $publishAt): void
     {
-        $this->lockAndAuthorize($entry, $actor);
         if ($target === EntryStatus::Scheduled) {
-            $entry->unsetRelation('taxonomies');   // its section is judged below: categories loaded before the lock may be stale
+            // the member's right and the post's section are judged by its category once locked, not by one loaded before
+            $entry->unsetRelation('taxonomies');
         }
+        $this->lockAndAuthorize($entry, $actor);
 
         // Every target here takes a live entry off the website (none is `published`): the live Home
         // page would leave «/» answering 404 (RouteResolver serves published entries only), so it is

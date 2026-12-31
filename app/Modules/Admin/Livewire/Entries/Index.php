@@ -2180,7 +2180,7 @@ final class Index extends Component
             first: function () use ($ulids): void {
                 $this->lockPageTree();
                 if ($ulids !== null && count($ulids) > self::BULK_LIMIT && $this->entryType === 'post') {
-                    // more than one lot: every document and its file are locked before the first of them
+                    // more than one lot: every post and the files of them all are locked before the first
                     LegalDocumentFiles::holdRun(array_values(Entry::withTrashed()->whereIn('ulid', $ulids)->get(['id', 'type'])->all()));
                 }
             },

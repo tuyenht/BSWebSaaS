@@ -18,7 +18,6 @@ use App\Modules\Tenancy\Context\DueSites;
 use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -29,8 +28,9 @@ use Throwable;
  * minute so a page goes live within a minute of its slot.
  *
  * A lock conflict (deadlock, serialization failure, a lock not free within LOCK_TIMEOUT) ends that site's
- * batch: it is momentary, so it is not counted against one entry. So does a statement refused because an earlier failure aborted the
- * transaction: nothing more can run in it (both: Shared\Support\ConcurrencyError). The site is rolled back
+ * batch: it is momentary, so it is not counted against one entry. So does a statement refused because an
+ * earlier failure aborted the transaction: nothing more can run in it (all three: Shared\Support\ConcurrencyError).
+ * The site is rolled back
  * as one and its entries stay due for the next minute's run; the sites after it are swept as usual. Any other fault outside one entry's work (the read of the due rows, the commit, a step
  * after it) costs that site only too, but is a failure: reported with the site's id, and the run ends with
  * a failure code (Tenancy::eachSite).
@@ -62,9 +62,6 @@ class PublishDueEntries extends Command
      * pack being loaded) may hold one for minutes; the websites after it are published on time all the same.
      */
     private const string LOCK_TIMEOUT = '3s';
-
-    /** lock_not_available: a lock wait reached LOCK_TIMEOUT. */
-    private const string LOCK_NOT_AVAILABLE = '55P03';
 
     #[\Override]
     protected $signature = 'entries:publish-due';
@@ -181,7 +178,7 @@ class PublishDueEntries extends Command
     /** A lock conflict, or a lock that was not free within LOCK_TIMEOUT. */
     private static function isMomentary(Throwable $e): bool
     {
-        return ConcurrencyError::is($e) || ($e instanceof QueryException && ($e->errorInfo[0] ?? null) === self::LOCK_NOT_AVAILABLE);
+        return ConcurrencyError::is($e) || ConcurrencyError::lockNotFree($e);
     }
 
     /** @return 'published'|'skipped'|'held'|'taken'|'expired'|'incomplete'|'blocked'|'closed'|'not_due' */

@@ -96,12 +96,12 @@ final class AuditService
             }
             $entry->getConnection()->transaction(fn (): bool => $entry->save());
         } catch (Throwable $e) {
-            // Inside a transaction its owner hears of a lock conflict, so that no change is kept without
+            // Inside a transaction its owner hears of a lock conflict, or of a lock not free in time, so that no change is kept without
             // its row, of a transaction already aborted, and of one that went with the connection: all of
             // it is undone, and what came after would be saved on its own. At level 0 no change waits on
             // the insert: stay best-effort there.
             $open->goneThrows($e);
-            if (ConcurrencyError::is($e) && (new AuditLog)->getConnection()->transactionLevel() > 0) {
+            if ((ConcurrencyError::is($e) || ConcurrencyError::lockNotFree($e)) && (new AuditLog)->getConnection()->transactionLevel() > 0) {
                 throw $e;
             }
 
