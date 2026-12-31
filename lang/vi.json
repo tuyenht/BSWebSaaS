@@ -8035,6 +8035,7 @@
     "admin.chrome.show_contact": "Hiện địa chỉ, số điện thoại và email ở chân trang",
     "admin.chrome.last_line": "Khách thấy ở cuối trang",
     "admin.chrome.menu_note": "Các cột liên kết lấy từ trình đơn đặt ở vị trí «Chân trang»; chưa có thì hiện liên kết của trình đơn chính.",
+    "admin.chrome.menu_note_own": "Các cột liên kết lấy từ trình đơn đặt ở vị trí «Chân trang»; chưa có thì chân trang không có cột liên kết.",
     "admin.chrome.menu_link": "Sửa ở Trình đơn",
     "admin.chrome.br_h": "Chi nhánh / Nhà máy",
     "admin.chrome.br_count": ":n/:max nơi",

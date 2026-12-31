@@ -15,12 +15,14 @@ use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Chrome\FloatingContact;
 use App\Modules\Theme\Chrome\SiteVerification;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Chrome\TrialNotices;
 use App\Modules\Theme\Chrome\WebAnalytics;
 use App\Modules\Theme\Theming\StorefrontSettings;
+use Carbon\CarbonImmutable;
 
 /**
  * The page chrome of a storefront page — its header, footer, menus and business identity — read
@@ -99,12 +101,19 @@ final readonly class PageChrome
         $trial = $this->trialNotices->forPage();
         app(PageEndTime::class)->until($trial['adFrom']);
 
+        $footerMenu = $footer === null ? [] : $menus[$footer['region']] ?? [];
+        if (($footer['columns_fallback'] ?? null) === 'primary') {
+            $footerMenu = StorefrontChrome::footerColumns($footerMenu, $menus['primary'] ?? [], Cast::string(__('storefront.nav_footer', [], $locale)));
+        }
+
         return [
             'trial' => $trial,
             'menu' => $menus['primary'] ?? [],
             'mobileMenu' => $mobileMenu,
-            // A footer whose area has no menu keeps the main menu's links, as the classic footer lists them.
-            'footerMenu' => $footer === null ? [] : StorefrontChrome::footerColumns($menus[$footer['region']] ?? [], $menus['primary'] ?? [], Cast::string(__('storefront.nav_footer', [], $locale))),
+            // The rich footer's link columns (`columns_fallback` above: the main menu's links where its area has none).
+            'footerMenu' => $footerMenu,
+            // The copyright year where the website is (its time zone rides with the settings: no query of its own).
+            'footerYear' => (int) CarbonImmutable::now(SiteTime::zoneFrom($this->settings->get('general', 'timezone')))->format('Y'),
             'header' => $header,
             // The notice bar above the header, in the page's language (read with the header's setting; null = none).
             'noticeBar' => StorefrontChrome::notice($this->settings->get('storefront', 'notice'), $locale),

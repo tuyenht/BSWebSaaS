@@ -96,6 +96,10 @@ final class SetSiteChrome
                     }
                     $next['factories'] = BranchList::stored($factories, $default);
                 }
+                // A footer first created here keeps showing the main menu's links while its area has no menu.
+                if (! $row->exists && $next !== $value) {
+                    $next['columns_fallback'] = 'primary';
+                }
                 if (self::save($row, $value, $next)) {
                     $parts[] = 'footer';
                     if ($factories !== null) {

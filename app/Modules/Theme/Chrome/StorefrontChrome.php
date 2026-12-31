@@ -269,7 +269,7 @@ final class StorefrontChrome
     /**
      * @param  mixed  $raw  the stored `storefront.footer` value (an array when set)
      * @param  list<string>  $mapHosts  hosts a map link may point at (empty = any web host)
-     * @return array{about: string|null, region: string, license_issuer: string|null, show_contact: bool, factories: list<array{title: string, area: int|null, name: string|null, address: string|null, map_url: string|null, directions_url: string|null}>, start_year: int|null, holder: string|null, credit: array{label: string, url: string|null}|null}|null
+     * @return array{about: string|null, region: string, columns_fallback: 'primary'|null, license_issuer: string|null, show_contact: bool, factories: list<array{title: string, area: int|null, name: string|null, address: string|null, map_url: string|null, directions_url: string|null}>, start_year: int|null, holder: string|null, credit: array{label: string, url: string|null}|null}|null
      */
     public static function footer(mixed $raw, string $locale, string $default, array $mapHosts = []): ?array
     {
@@ -326,6 +326,7 @@ final class StorefrontChrome
         return [
             'about' => self::text($raw['about'] ?? null, $locale, $default, self::MAX_FOOTER_TEXT),
             'region' => is_string($region) && preg_match(self::REGION_PATTERN, $region) === 1 ? $region : 'footer',
+            'columns_fallback' => ($raw['columns_fallback'] ?? null) === 'primary' ? 'primary' : null,
             'license_issuer' => self::text($legal['license_issuer'] ?? null, $locale, $default, self::MAX_FOOTER_TEXT),
             'show_contact' => ($legal['show_contact'] ?? true) !== false,
             'factories' => $factories,
@@ -336,8 +337,9 @@ final class StorefrontChrome
     }
 
     /**
-     * The rich footer's link columns: the menu of its area, else the main menu's top-level links in one
-     * column under $heading (what the classic footer lists), so a footer never loses its links. An item
+     * The link columns of a rich footer that falls back to the main menu (`columns_fallback: 'primary'`):
+     * the menu of its area, else the main menu's top-level links in one column under $heading (what
+     * the classic footer lists), so such a footer never loses its links. An item
      * with no page of its own links nowhere and is left out. Pure: no query.
      *
      * @param  array<mixed>  $menu  the resolved menu of the footer's area

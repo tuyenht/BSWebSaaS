@@ -231,7 +231,7 @@
                         <label class="flex min-h-control cursor-pointer items-start gap-2.5 self-start py-1.5 @min-[45rem]/ch:mt-6"><input type="checkbox" class="tick-box mt-0.5" wire:model.live="footer.show_contact"><span>{{ __('admin.chrome.show_contact') }}</span></label>
                     </div>
                     <div class="{{ $preview }}"><span class="mb-0.5 block text-caption font-semibold text-text-muted">{{ __('admin.chrome.last_line') }}</span>{!! $bold($line, $holder) !!}@if ($own('credit') !== '') - {!! $bold(__('storefront.credit', ['name' => '§'], $locale), $own('credit')) !!}@endif</div>
-                    <p class="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-muted"><span>{{ __('admin.chrome.menu_note') }}</span>@if ($canMenus)<a class="{{ $link }}" href="{{ route('admin.menus.index') }}" wire:navigate>{{ __('admin.chrome.menu_link') }}<x-bs-admin::icon name="ri-arrow-right" :class="$glyph" /></a>@endif</p>
+                    <p class="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-muted"><span>{{ __($mainMenuLinks ? 'admin.chrome.menu_note' : 'admin.chrome.menu_note_own') }}</span>@if ($canMenus)<a class="{{ $link }}" href="{{ route('admin.menus.index') }}" wire:navigate>{{ __('admin.chrome.menu_link') }}<x-bs-admin::icon name="ri-arrow-right" :class="$glyph" /></a>@endif</p>
                 </div>
             </section>
 

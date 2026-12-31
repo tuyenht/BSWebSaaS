@@ -128,3 +128,14 @@ it('names the reason of each refusal and writes nothing', function (string $reas
     'other map host' => ['map_url_invalid', [], [], null, [['title' => 'a', 'map_url' => 'https://example.com/m']]],
     'half a point' => ['coordinates_invalid', [], [], null, [['title' => 'a', 'lat' => 21.0]]],
 ]);
+
+it('marks a footer it creates to fall back to the main menu, keeps the mark, and leaves an older footer unmarked', function (): void {
+    $member = chromeMember();
+    chromeSave($member, [], ['about' => ['vi' => 'Mới']]);
+    chromeSave($member, [], ['about' => ['vi' => 'Sửa']]);
+    expect(chromeRow('footer'))->toEqual(['about' => ['vi' => 'Sửa'], 'columns_fallback' => 'primary']);
+
+    chromePut('footer', ['about' => 'Cũ']);
+    chromeSave($member, [], ['about' => ['vi' => 'Khác']]);
+    expect(chromeRow('footer'))->not->toHaveKey('columns_fallback');
+});

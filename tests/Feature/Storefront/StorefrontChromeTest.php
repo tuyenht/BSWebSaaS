@@ -624,7 +624,7 @@ it('gives a page led by a title band a single h1, the band’s, defaulting to th
 it('keeps the main menu’s links in the footer of a site with no footer menu, and hides the address with the other contacts', function (): void {
     $siteId = sfcSite();
     $footerHtml = function (bool $contacts) use ($siteId): string {
-        sfcSetting($siteId, 'footer', ['legal' => ['show_contact' => $contacts]]);
+        sfcSetting($siteId, 'footer', ['columns_fallback' => 'primary', 'legal' => ['show_contact' => $contacts]]);
         $html = (string) $this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent();
         expect(preg_match('~<footer class="sf-footer".*?</footer>~s', $html, $m))->toBe(1);
 
@@ -634,4 +634,23 @@ it('keeps the main menu’s links in the footer of a site with no footer menu, a
     expect($footerHtml(false))->toContain('<h2 class="sf-footer__heading">')->toContain(__('storefront.nav_footer', [], 'vi'))->toContain('class="sf-footer__link"')
         ->not->toContain('Số 1 Đường Thử')
         ->and($footerHtml(true))->toContain('Số 1 Đường Thử');
+});
+
+it('adds no link column to a footer that does not fall back to the main menu', function (): void {
+    $siteId = sfcSite();
+    sfcSetting($siteId, 'footer', ['legal' => ['show_contact' => true]]);
+
+    $html = (string) $this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent();
+
+    expect($html)->toContain('<footer class="sf-footer"')->not->toContain('sf-footer__heading');
+});
+
+it('prints the footer’s year as it is where the website is', function (): void {
+    $siteId = sfcSite();
+    sfcSetting($siteId, 'footer', ['copyright' => ['start_year' => 2019]]);
+    $this->travelTo('2026-12-31 18:00:00 UTC'); // 01:00 on 1 January in Vietnam
+
+    $html = (string) $this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent();
+
+    expect($html)->toContain(e(explode('§', __('storefront.copyright_range', ['from' => 2019, 'to' => 2027, 'name' => '§'], 'vi'))[0]));
 });

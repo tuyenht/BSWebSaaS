@@ -8035,6 +8035,7 @@
     "admin.chrome.show_contact": "在页脚显示地址、电话和邮箱",
     "admin.chrome.last_line": "访客在页面底部看到",
     "admin.chrome.menu_note": "链接栏取自放置在“页脚”位置的菜单；没有时显示主菜单的链接。",
+    "admin.chrome.menu_note_own": "链接栏取自放置在“页脚”位置的菜单；没有时页脚不显示链接栏。",
     "admin.chrome.menu_link": "在菜单中编辑",
     "admin.chrome.br_h": "分支机构 / 工厂",
     "admin.chrome.br_count": ":n/:max 处",

@@ -38,7 +38,7 @@
     $sfHours = \App\Modules\Theme\Chrome\StorefrontChrome::hours($brand['business_hours'] ?? null, $brand['opening_hours'] ?? null);
     $sfMoit = \App\Modules\Shared\Support\SafeLink::href($brand['moit_url'] ?? null);
     $sfMoit = $sfMoit !== null && preg_match('~\Ahttps?://~i', $sfMoit) === 1 ? $sfMoit : null;
-    $sfYear = (int) date('Y');
+    $sfYear = $footerYear;
     $sfHolder = $footer['holder'] ?? $sfName;
     $sfMark = "\u{E000}";   // placeholder for a bold name inside a translated sentence
     $sfCopyright = $footer['start_year'] !== null && $footer['start_year'] < $sfYear

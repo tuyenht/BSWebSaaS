@@ -8035,6 +8035,7 @@
     "admin.chrome.show_contact": "フッターに住所・電話番号・メールを表示する",
     "admin.chrome.last_line": "ページ下部の表示",
     "admin.chrome.menu_note": "リンクの列は「フッター」に配置したメニューから表示されます。ない場合はメインメニューのリンクを表示します。",
+    "admin.chrome.menu_note_own": "リンクの列は「フッター」に配置したメニューから表示されます。ない場合、フッターにリンクの列は表示されません。",
     "admin.chrome.menu_link": "メニューで編集",
     "admin.chrome.br_h": "支店・工場",
     "admin.chrome.br_count": ":n/:max か所",

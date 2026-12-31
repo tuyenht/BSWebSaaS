@@ -104,6 +104,10 @@ final class SiteChromeSettings extends Component
     #[Locked]
     public string $savedAt = '';
 
+    /** Whether this website's footer lists the main menu's links while its own area has no menu. */
+    #[Locked]
+    public bool $mainMenuLinks = true;
+
     public function mount(): void
     {
         if (! $this->allowed()) {
@@ -411,6 +415,8 @@ final class SiteChromeSettings extends Component
             [$header, $footer, $pictures, $codes, $default] = DB::transaction(function () use ($locales): array {
                 [$header, $footer] = $this->stored();
                 $header ??= [];
+                // a footer never saved gets the fallback with its first save
+                $this->mainMenuLinks = $footer === null || ($footer['columns_fallback'] ?? null) === 'primary';
                 $footer ??= [];
                 $ids = array_filter(array_map(static fn (mixed $b): mixed => Cast::arr($b)['image_media_id'] ?? null, Cast::arr($footer['factories'] ?? null)), is_int(...));
                 $pictures = [];
