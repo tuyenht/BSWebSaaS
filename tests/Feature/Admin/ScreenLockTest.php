@@ -378,8 +378,10 @@ it('counts wrong tries with the other places that ask again, never an empty or m
     expect($rows())->toBe(1);
     $this->travel(ConfirmIdentity::DECAY + 1)->seconds();
     foreach (range(1, ConfirmIdentity::ATTEMPTS) as $try) {
+        expect($rows())->toBe(1);
         slockUnlock($this, $member, 'sai')->assertExactJson(['result' => 'wrong']);
     }
+    expect($rows())->toBe(2);   // with the last try there was
     slockUnlock($this, $member, 'sai')->assertJson(['result' => 'throttled']);
     expect($rows())->toBe(2);
 });

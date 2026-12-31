@@ -56,17 +56,13 @@ final readonly class ScreenLockController
         }
 
         $check = $way === 'code' ? $confirm->code($user, $value) : $confirm->password($user, $value);
-        if ($check === IdentityCheck::Throttled) {
-            $seconds = $confirm->retryIn($user);
-            // one row until the wait is over, never one per refused press
-            if (Cache::add('screen-lock-throttled:'.Cast::int($user->getKey()), true, $seconds)) {
+        if ($check !== IdentityCheck::Confirmed) {
+            // on record with the wrong try that uses them up: one row until the wait is over, never one per press
+            if ($confirm->spent($user) && Cache::add('screen-lock-throttled:'.Cast::int($user->getKey()), true, $confirm->retryIn($user))) {
                 Audit::record('auth.screen_lock.throttled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
             }
 
-            return self::answer(['result' => $check->value, 'seconds' => $seconds], 422);
-        }
-        if ($check !== IdentityCheck::Confirmed) {
-            return self::answer(['result' => $check->value], 422);
+            return self::answer(['result' => $check->value] + ($check === IdentityCheck::Throttled ? ['seconds' => $confirm->retryIn($user)] : []), 422);
         }
         $this->lock->unlock($user, $request->session()->getId());
 

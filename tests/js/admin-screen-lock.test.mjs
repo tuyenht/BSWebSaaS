@@ -247,6 +247,86 @@ test('a lock that was lost never locks a later sign-in whose page is open, nor w
     assert.equal(covered(), true);
 });
 
+test('a lock ended while the live token is asked for is not sent again', async () => {
+    open();
+    answer = () => new Response(null, { status: tokens.at(-1) === 'tok' ? 419 : 204 });
+    live = { signedIn: true, get token() { fromOtherTab({ key: 'k2', by: null, locked: false }); return 'new'; } };
+    lock();
+    await settle();
+    assert.deepEqual(tokens, ['tok']);
+});
+
+test('a lock refused with the live token as well is still told later', async () => {
+    open();
+    answer = () => new Response(null, { status: 419 });
+    live = { signedIn: true, token: 'new' };
+    lock();
+    await settle();
+    answer = () => new Response(null, { status: 204 });
+    window.dispatchEvent(new window.Event('online'));
+    await settle();
+    assert.equal(tokens.length, 3);
+});
+
+test('a lock still to be told is told after an unlock that was refused for the member', async () => {
+    open();
+    answer = () => new Response('', { status: 500 });
+    lock();
+    await settle();
+    live = { signedIn: true, token: 'new' };
+    answer = (url) => new Response(null, { status: url === '/lock' ? 204 : 419 });
+    box.value = 'x';
+    await box.unlock();
+    await settle();
+    assert.deepEqual(sent.map((one) => one.url), ['/lock', '/unlock', '/unlock', '/lock']);
+});
+
+test('locked again while the first request is unanswered: the server is told again, before any unlock', async () => {
+    open();
+    const answers = [];
+    answer = (url) => (url === '/lock' ? new Promise((done) => answers.push(() => done(new Response(null, { status: 204 })))) : json({ result: 'confirmed' }, 200));
+    lock();
+    await settle();
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false, opened: 1 });
+    assert.equal(covered(), false);
+    lock();
+    box.value = 'right';
+    const unlocking = box.unlock();
+    answers.shift()();
+    await settle();
+    assert.deepEqual(sent.map((one) => one.url), ['/lock', '/lock']);
+    assert.equal(covered(), true);
+    answers.shift()();
+    await unlocking;
+    assert.deepEqual(sent.map((one) => one.url), ['/lock', '/lock', '/unlock']);
+    assert.equal(covered(), false);
+});
+
+test('a page swapped in while the right proof is on its way opens with it, another member’s never', async () => {
+    for (const member of ['m1', 'm2']) {
+        window.localStorage.clear();
+        open();
+        answer = () => new Response(null, { status: 204 });
+        lock();
+        await settle();
+        let arrive;
+        answer = () => new Promise((done) => (arrive = () => done(json({ result: 'confirmed' }, 200))));
+        const first = box;
+        first.value = 'right';
+        const unlocking = first.unlock();
+        await settle();
+        first.destroy();
+        first.$root = document.createElement('dialog'); // it went with the old page
+        open({ member });
+        arrive();
+        await unlocking;
+        assert.equal(covered(), member !== 'm1', member);
+        assert.deepEqual([mark().locked, mark().by], [false, 'm1']);
+        box.destroy();
+    }
+    arrived();
+});
+
 test('a lock refused because nobody is signed in any more is not sent again', async () => {
     live = { signedIn: false, token: null };
     for (const status of [401, 419]) {

@@ -442,7 +442,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->middleware(RequireUnlockedScreen::class)->name('admin.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('admin.session.expired');
-        // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
+        // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest);
+        // «Khóa màn hình» asks for the form token when the page's own is an old one.
         Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('admin.session.state');
         Route::get('/otp/challenge', EmailOtpChallenge::class)->middleware(RequireUnlockedScreen::class)->name('admin.otp.challenge');
 

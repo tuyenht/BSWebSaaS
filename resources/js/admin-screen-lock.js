@@ -45,6 +45,7 @@ let scrolled = [0, 0]; // and the page
 let unlocks = 0; // this tab's own, for a browser that keeps nothing
 const sentAt = new WeakMap(); // which unlock an answer's request came after
 let pending = false; // the server has not taken the lock yet
+let presses = 0; // an answer to an earlier press says nothing of a later one
 let sending = null;
 let retry = null;
 
@@ -190,12 +191,15 @@ function send() {
 
         return;
     }
+    const pressed = presses;
     sending ??= ask(urls.lock, null, untaken)
         .then((answer) => answer.ok || answer.status === 401 || (answer.status === 419 && !untaken()), () => false)
         .then((ok) => {
             sending = null;
-            if (ok) {
+            if (ok && pressed === presses) {
                 pending = false;
+            } else if (ok && pending && covered) {
+                send();
             } else if (pending && covered) {
                 retry = window.setTimeout(() => pending && covered && send(), RETRY_MS);
             }
@@ -205,6 +209,7 @@ function send() {
 /** Covers the tabs of this admin and locks the session on the server. */
 export function lock() {
     if (box) {
+        presses += 1;
         cover(box.key);
         writeMark(box.key, true);
         send();
@@ -407,7 +412,9 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
                 return;
             }
             this.state = 'busy';
-            await sending; // a lock on its way must not arrive after the unlock
+            while (sending) {
+                await sending; // a lock on its way must not arrive after the unlock
+            }
             if (!covered) {
                 this.state = '';
 
@@ -424,10 +431,15 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             } catch {
                 // no answer, or one without a result: told apart by its status below
             }
-            if (covered && onShow(this)) {
-                this.answered(answer?.status ?? 0, body);
+            // a page swapped in meanwhile: its box takes over what its own member has just confirmed
+            const confirmed = body?.result === 'confirmed';
+            const shown = onShow(this) ? this : (confirmed && box?.member === coveredBy ? box : null);
+            if (covered && shown) {
+                shown.answered(answer?.status ?? 0, body);
+            } else if (covered && confirmed) {
+                writeMark(coveredFor, false, coveredBy);
             }
-            if (covered && untold && body?.result !== 'confirmed' && answer?.status !== 401) {
+            if (covered && untold && !confirmed && answer?.status !== 401) {
                 send();
             }
         },
