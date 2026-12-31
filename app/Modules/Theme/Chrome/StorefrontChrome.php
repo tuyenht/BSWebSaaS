@@ -158,8 +158,8 @@ final class StorefrontChrome
      * The top bar says what «Thông tin chung» says: an item that takes it from there, and among the
      * items with no choice stored the first address, phone and email, show the company's own value once
      * it is filled in, so changing it there changes the bar too. The label written before a colon
-     * ("Hotline: …") stays; words that hold no number or address of their own ("Gọi tư vấn") stay and
-     * only dial or write to the company's. An item set to its own words, and any item with no company
+     * ("Hotline: …") stays; a phone or email item whose words hold no number or mailbox of their own
+     * ("Gọi tư vấn") keeps them and only dials or writes to the company's. An item set to its own words, and any item with no company
      * value, stays as stored; one with neither is not shown.
      *
      * @param  array<string, mixed>  $header  a normalised header (header())
@@ -214,12 +214,13 @@ final class StorefrontChrome
 
         $text = Cast::string($item['text'] ?? null);
         $holdsValue = $text === '' || match ($kind) {
-            'phone' => preg_match('/\d{3}/', $text) === 1,
+            // A number however it is grouped ("09 00 00 00 00"); "24/7" and opening hours are not one.
+            'phone' => preg_match('/\d(?:[\s.\-()]*\d){5,}/', $text) === 1,
             'email' => str_contains($text, '@'),
             default => true,
         };
         if ($holdsValue) {
-            $label = preg_match('/\A[^:：]{1,60}[:：]\s*/u', $text, $found) === 1 ? $found[0] : '';
+            $label = preg_match('/\A(?:[^:：]|(?<=\d):(?=\d)){1,60}(?:(?<!\d)[:：]|[:：](?!\d))\s*/u', $text, $found) === 1 ? $found[0] : '';
             $item['text'] = $label.$value;
         }
 
