@@ -468,6 +468,82 @@ test('a late proof while a second one is on its way: no lock behind a right one,
     }
 });
 
+test('nothing sends the lock behind a proof on its way: not the connection’s return, not a page swapped in', async () => {
+    for (const swapped of [false, true]) {
+        window.localStorage.clear();
+        const { held, first } = await lockedAgain(() => new Response(null, { status: 204 }));
+        const next = heldBack({ result: 'confirmed' });
+        box.value = 'typed again';
+        const second = box.unlock();
+        await settle();
+        answer = () => new Response(null, { status: 204 });
+        if (swapped) {
+            pageLeft();
+            open();
+        }
+        held.arrive();
+        await first;
+        window.dispatchEvent(new window.Event('online'));
+        await settle();
+        next.arrive();
+        await second;
+        await settle();
+        assert.deepEqual(urlsSent(), ['/lock', '/unlock']);
+        assert.equal(covered(), false);
+        box.destroy();
+    }
+});
+
+test('two proofs for one lock, the first one wrong: the lock waits for the second as well', async () => {
+    open();
+    answer = () => new Response('', { status: 500 });
+    lock();
+    await settle();
+    sent.length = 0;
+    const wrong = heldBack({ result: 'wrong' }, 422);
+    box.value = 'x';
+    const first = box.unlock();
+    await settle();
+    pageLeft();
+    open();
+    const right = heldBack({ result: 'confirmed' });
+    box.value = 'right';
+    const second = box.unlock();
+    await settle();
+    answer = () => new Response(null, { status: 204 });
+    wrong.arrive();
+    await first;
+    await settle();
+    right.arrive();
+    await second;
+    await settle();
+    assert.deepEqual(urlsSent(), ['/unlock', '/unlock']);
+    assert.equal(covered(), false);
+});
+
+test('a proof whose answer is lost may have opened the session: the server is told of the lock again', async () => {
+    const lost = [() => Promise.reject(new Error('lost')), () => new Response('', { status: 502 }), () => new Response('{"resu', { status: 200 })];
+    for (const [i, reply] of lost.entries()) {
+        window.localStorage.clear();
+        open();
+        answer = (url) => (url === '/lock' ? new Response(null, { status: 204 }) : reply());
+        lock();
+        await settle();
+        box.value = 'right';
+        await box.unlock();
+        await settle();
+        assert.deepEqual(urlsSent(), ['/lock', '/unlock', '/lock'], `answer ${i}`);
+        assert.equal(box.state, 'failed');
+        assert.equal(covered(), true);
+        sent.length = 0;
+        answer = () => json({ result: 'confirmed' }, 200);
+        await box.unlock();
+        assert.equal(covered(), false);
+        sent.length = 0;
+        box.destroy();
+    }
+});
+
 test('a page that comes after the right answer had no box to go to is open', async () => {
     open();
     lock();

@@ -46,6 +46,7 @@ let unlocks = 0; // this tab's own, for a browser that keeps nothing
 const sentAt = new WeakMap(); // which unlock an answer's request came after
 let pending = false; // the server has not taken the lock yet
 let covers = 0; // a proof opens the cover it was typed on, never a later one
+const proofs = []; // the covers whose proof is on its way
 let presses = 0; // an answer to an earlier press says nothing of a later one
 let sending = null;
 let retry = null;
@@ -192,6 +193,9 @@ function send() {
         pending = false;
 
         return;
+    }
+    if (proofs.includes(covers)) {
+        return; // never behind a proof that may open the page: unlock() sends it when that one has not
     }
     const pressed = presses;
     sending ??= ask(urls.lock, null, untaken)
@@ -432,6 +436,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             const untold = pending; // the server has not taken the lock: it is sent again unless this opens the page
             pending = false;
             window.clearTimeout(retry);
+            proofs.push(at);
             let answer = null;
             let body = null;
             try {
@@ -440,16 +445,14 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             } catch {
                 // no answer, or one without a result: told apart by its status below
             }
+            proofs.splice(proofs.indexOf(at), 1);
             const confirmed = body?.result === 'confirmed';
+            // the server may have opened the session: it did, or its answer is lost
+            const opened = !answer || answer.status === 200 || answer.status >= 500;
             if (!same()) {
-                if (covered && confirmed) {
-                    // it may have reached the server after the later lock, which is told again: now, or when the
-                    // unlock that is on its way has been answered, never behind that one
-                    presses += 1;
-                    pending = true;
-                    if (box?.state !== 'busy') {
-                        send();
-                    }
+                if (covered && opened) {
+                    presses += 1; // perhaps after the later lock, which is told again
+                    send();
                 }
 
                 return;
@@ -461,7 +464,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             } else if (confirmed) {
                 writeMark(coveredFor, false, coveredBy);
             }
-            if (covered && (untold || pending) && !confirmed && answer?.status !== 401) {
+            if (covered && (untold || pending || opened) && !confirmed && answer?.status !== 401) {
                 send();
             }
         },
