@@ -298,6 +298,7 @@ final class AuditCatalog
         'platform.brand.look_changed',
         'platform.security.turnstile_login',
         'platform.security.passkey_first',
+        'platform.security.sign_in_rules',
         'platform.oauth_social.status',
         'platform.oauth_social.keys',
         'platform.oauth_social.switch',

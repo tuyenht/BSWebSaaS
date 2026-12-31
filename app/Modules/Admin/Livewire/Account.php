@@ -17,6 +17,7 @@ use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SignInRules;
 use App\Modules\Admin\Support\SocialAuth;
 use App\Modules\Admin\Support\SocialLinkGrant;
 use App\Modules\Admin\Theme\AdminChromeResolver;
@@ -100,8 +101,6 @@ final class Account extends Component
      * floating contact button does.
      */
     private const string PHONE_HOME = '84';
-
-    public const int PASSWORD_MIN = 10;
 
     /** Wrong passwords or codes allowed per member before a pause of DECAY seconds. */
     public const int ATTEMPTS = 5;
@@ -1758,6 +1757,7 @@ final class Account extends Component
             'keepsAuthenticator' => $this->tab === 'security' && $this->keepsAuthenticator($user),
             // whose rule the lines name: the platform's for its staff, else the website's
             'staffAccount' => $this->tab === 'security' && $this->isPlatformStaff($user),
+            'passwordMin' => $this->tab === 'security' ? app(SignInRules::class)->passwordMin() : 0,
             'twoFactorSince' => $twoFactorSince,
             'codesLeft' => $codesLeft,
             'emailCapText' => $this->emailCapText(),
@@ -2432,11 +2432,12 @@ final class Account extends Component
             $errors['current_password'] = __('admin.account.pw_current_required');
         }
 
+        $min = app(SignInRules::class)->passwordMin();
         $length = mb_strlen($this->password);
         if ($length === 0) {
-            $errors['password'] = __('admin.account.pw_new_required');
-        } elseif ($length < self::PASSWORD_MIN) {
-            $errors['password'] = __('admin.account.pw_new_short', ['count' => self::PASSWORD_MIN - $length]);
+            $errors['password'] = __('admin.account.pw_new_required', ['min' => $min]);
+        } elseif ($length < $min) {
+            $errors['password'] = __('admin.account.pw_new_short', ['min' => $min, 'count' => $min - $length]);
         } elseif ($this->current_password !== '' && $this->password === $this->current_password) {
             $errors['password'] = __('admin.account.pw_new_same');
         }
