@@ -327,6 +327,96 @@ test('a page swapped in while the right proof is on its way opens with it, anoth
     arrived();
 });
 
+// The answer to `box.unlock()` is held back until `arrive()`.
+function heldBack(body, status = 200) {
+    const held = {};
+    answer = () => new Promise((done) => (held.arrive = () => done(status === 204 ? new Response(null, { status }) : json(body, status))));
+
+    return held;
+}
+// The box goes with the page it was drawn on.
+function pageLeft() {
+    box.destroy();
+    box.$root = document.createElement('dialog');
+}
+// Member 1 opens the lock in another tab and signs out there; member 2 signs in, and locks a page of their own here.
+function lockedByNext() {
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false, opened: 1 });
+    assert.equal(covered(), false);
+    pageLeft();
+    open({ key: 'k2', member: 'm2' });
+    fromOtherTab({ key: 'k2', by: null, locked: true, opened: 1 });
+    assert.equal(covered(), true);
+}
+
+test('the late answer to one member never opens the page the next member has locked', async () => {
+    open();
+    lock();
+    await settle();
+    const held = heldBack({ result: 'confirmed' });
+    box.value = 'right';
+    const unlocking = box.unlock();
+    await settle();
+    lockedByNext();
+    sent.length = 0;
+    answer = () => new Response(null, { status: 204 });
+    held.arrive();
+    await unlocking;
+    await settle();
+    assert.equal(covered(), true);
+    assert.deepEqual([mark().key, mark().locked, mark().by], ['k2', true, null]);
+    assert.deepEqual(sent.map((one) => one.url), ['/lock'], 'the server is told once more that it is locked');
+});
+
+test('what one member typed is never sent in the name of the next', async () => {
+    open();
+    lock();
+    await settle();
+    sent.length = 0;
+    answer = () => new Response(null, { status: 419 });
+    live = { signedIn: true, get token() { lockedByNext(); return 'new'; } };
+    box.value = 'of member 1';
+    await box.unlock();
+    assert.deepEqual(sent.map((one) => one.body.member), ['m1']);
+    assert.equal(covered(), true);
+    assert.deepEqual(moves, []);
+});
+
+test('an unlock pressed before a second lock does not open that one', async () => {
+    open();
+    const held = heldBack(null, 204);
+    lock();
+    await settle();
+    box.value = 'right';
+    const unlocking = box.unlock(); // waits for the lock on its way
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false, opened: 1 });
+    assert.equal(covered(), false);
+    answer = (url) => (url === '/lock' ? new Response(null, { status: 204 }) : json({ result: 'confirmed' }, 200));
+    lock();
+    held.arrive();
+    await unlocking;
+    await settle();
+    assert.equal(covered(), true);
+    assert.equal(box.off, false, 'and can be opened');
+    assert.deepEqual(sent.map((one) => one.url), ['/lock', '/lock']);
+});
+
+test('a page that comes after the right answer had no box to go to is open', async () => {
+    open();
+    lock();
+    await settle();
+    const held = heldBack({ result: 'confirmed' });
+    box.value = 'right';
+    const unlocking = box.unlock();
+    await settle();
+    pageLeft();
+    held.arrive();
+    await unlocking;
+    assert.equal(covered(), true);
+    open();
+    assert.equal(covered(), false);
+});
+
 test('a lock refused because nobody is signed in any more is not sent again', async () => {
     live = { signedIn: false, token: null };
     for (const status of [401, 419]) {

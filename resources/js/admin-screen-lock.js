@@ -45,6 +45,7 @@ let scrolled = [0, 0]; // and the page
 let unlocks = 0; // this tab's own, for a browser that keeps nothing
 const sentAt = new WeakMap(); // which unlock an answer's request came after
 let pending = false; // the server has not taken the lock yet
+let covers = 0; // a proof opens the cover it was typed on, never a later one
 let presses = 0; // an answer to an earlier press says nothing of a later one
 let sending = null;
 let retry = null;
@@ -85,6 +86,7 @@ function cover(key) {
     const first = !covered;
     if (first) {
         covered = true;
+        covers += 1;
         coveredFor = key;
         coveredBy = box.member;
         back = document.activeElement;
@@ -289,6 +291,9 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             const mark = readMark();
             if (page || covered) {
                 cover(key);
+                if (!page) {
+                    follow(); // opened while no box was on show
+                }
             } else if (mark?.locked && mark.key === key) {
                 // the page came before the server knew of the lock
                 cover(key);
@@ -411,12 +416,16 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
 
                 return;
             }
+            const at = covers;
+            const same = () => covered && covers === at; // a later cover has begun afresh
             this.state = 'busy';
             while (sending) {
                 await sending; // a lock on its way must not arrive after the unlock
             }
-            if (!covered) {
-                this.state = '';
+            if (!same()) {
+                if (!covered) {
+                    this.state = '';
+                }
 
                 return;
             }
@@ -426,17 +435,24 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             let answer = null;
             let body = null;
             try {
-                answer = await ask(unlockUrl, { way: this.byCode ? 'code' : 'password', value }, () => covered);
+                answer = await ask(unlockUrl, { way: this.byCode ? 'code' : 'password', value }, same);
                 body = await answer.json();
             } catch {
                 // no answer, or one without a result: told apart by its status below
             }
-            // a page swapped in meanwhile: its box takes over what its own member has just confirmed
             const confirmed = body?.result === 'confirmed';
+            if (!same()) {
+                if (covered && confirmed) {
+                    send(); // it may have reached the server after the later lock
+                }
+
+                return;
+            }
+            // a page swapped in meanwhile: its box takes over what its own member has just confirmed
             const shown = onShow(this) ? this : (confirmed && box?.member === coveredBy ? box : null);
-            if (covered && shown) {
+            if (shown) {
                 shown.answered(answer?.status ?? 0, body);
-            } else if (covered && confirmed) {
+            } else if (confirmed) {
                 writeMark(coveredFor, false, coveredBy);
             }
             if (covered && untold && !confirmed && answer?.status !== 401) {
