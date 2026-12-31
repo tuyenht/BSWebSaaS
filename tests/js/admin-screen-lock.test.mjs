@@ -153,7 +153,9 @@ test('covers first, then tells the server, and gives the focus and the text back
     assert.equal(window.scrollY, 200);
     assert.equal($('text').value, 'typed');
     assert.equal(box.value, '');
-    assert.deepEqual(mark(), { key: 'k1', by: 'm1', locked: false, opened: 1 });
+    const { at, ...rest } = mark();
+    assert.deepEqual(rest, { key: 'k1', by: 'm1', locked: false, opened: 1 });
+    assert.ok(Math.abs(Date.now() - at) < 5_000);
 });
 
 test('keeps the cover when the lock request is lost, and sends it again when the connection returns', async () => {
@@ -642,7 +644,7 @@ test('a lock pressed on a page left by an earlier member covers the later one’
     await box.unlock();
     assert.equal(sent.at(-1).body.member, 'm2');
     assert.equal(covered(), false);
-    assert.deepEqual(mark(), { key: 'k1', by: 'm2', locked: false, opened: 1 });
+    assert.deepEqual(mark(), { at: mark().at, key: 'k1', by: 'm2', locked: false, opened: 1 });
 });
 
 test('a page of the first member restored by Back while the later one is locked stays covered after their unlock', () => {

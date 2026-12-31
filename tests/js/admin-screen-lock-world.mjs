@@ -197,7 +197,7 @@ class Tab {
             XMLHttpRequest: class { send() {} },
             MutationObserver: class {
                 constructor(run) { this.run = run; }
-                observe(el, { attributeFilter }) { if (el === html) { (attributeFilter.includes('data-idle-lock') ? tab.redrawn : observers).push(this.run); } }
+                observe(el, { attributeFilter, subtree }) { if (el === html) { (subtree && attributeFilter.includes('data-idle-lock') ? tab.redrawn : observers).push(this.run); } }
                 disconnect() {}
             },
             localStorage: { getItem: (key) => { if (w.refuses) { throw new Error('refused'); } return w.store.get(key) ?? null; }, setItem: (key, value) => window.live && w.put(tab, key, value) },

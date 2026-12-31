@@ -267,7 +267,47 @@ test('an unlock begins the count again in each tab, also where the last use cann
     assert.deepEqual(covered(w), [false, false]);
 });
 
-test('a kept record that no page wrote is not believed', async () => {
+test('a covered tab that hears late of an unlock counts from the unlock', async () => {
+    for (const back of [false, true]) {
+        const w = await start(15);
+        const [tab, other] = w.tabs;
+        w.wait(15 * MINUTE);
+        await settle();
+        assert.deepEqual(covered(w), [true, true]);
+        other.sleep();
+        await open(tab);
+        const opened = w.now;
+        tab.away = true;
+        w.now += 180 * MINUTE;
+        if (back) {
+            other.asleep = false;
+            other.missed.clear();
+            other.window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+        } else {
+            other.wake();
+        }
+        await settle();
+        assert.equal(other.covered, true);
+        assert.equal(w.session.locked, true);
+        assert.equal(kept(w).at, opened);
+    }
+});
+
+test('a choice saved while the screen is locked is counted in each tab from the unlock', async () => {
+    const w = await start(0);
+    const [tab, other] = w.tabs;
+    tab.window.bsLockScreen();
+    await settle();
+    assert.deepEqual(covered(w), [true, true]);
+    tab.save(15);
+    await open(tab);
+    assert.deepEqual(w.tabs.map(({ clocks }) => clocks.size), [1, 1]);
+    tab.away = true;
+    w.wait(15 * MINUTE);
+    assert.equal(other.covered, true);
+});
+
+test('a kept record with a value below zero or no number is not believed', async () => {
     for (const wrong of [{ minutes: -1 }, { page: -1 }, { at: -5 }, { minutes: '15' }, { at: null }]) {
         const w = new World(15);
         w.store.set(USE, JSON.stringify({ key: 'k1', minutes: 15, page: 0, at: w.now, ...wrong }));

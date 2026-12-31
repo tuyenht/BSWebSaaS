@@ -28,7 +28,7 @@
 //    the server drew it) says the minutes for every tab. Times are compared, never ticks counted, and before
 //    anything counts as use, so a computer that slept is locked by the first move. A time ahead of the clock is now.
 //    Counting begins again with an unlock and with the first page of another session. The key that finds the time up
-//    goes no further. A tab left from an earlier sign-in follows the newest page's minutes, also when that says none.
+//    goes no further (one typed in the page builder's preview still acts there). A tab left from an earlier sign-in follows the newest page's minutes, also when that says none.
 //
 // The state is the tab's, not the component's: wire:navigate changes the body, and the new page's box takes it over.
 
@@ -77,26 +77,28 @@ function readMark() {
     try {
         const mark = JSON.parse(window.localStorage.getItem(MARK));
 
-        return typeof mark?.key === 'string' ? { key: mark.key, by: mark.by ?? null, locked: mark.locked === true, opened: Number(mark.opened) || 0 } : null;
+        return typeof mark?.key === 'string' ? { key: mark.key, by: mark.by ?? null, locked: mark.locked === true, opened: Number(mark.opened) || 0, at: Number(mark.at) || 0 } : null;
     } catch {
         return null;
     }
 }
 
-// `by`: the member who has just proved who they are, on an unlock alone.
+// `by`: the member who has just proved who they are, on an unlock alone; `at`: when.
 function writeMark(key, locked, by = null) {
+    let at;
     if (by !== null) {
         learn();
-        idle.at = Date.now();
+        idle.at = at = Date.now();
         keepUse();
     }
     try {
-        window.localStorage.setItem(MARK, JSON.stringify({ key, locked, by, opened: (readMark()?.opened ?? 0) + (by === null ? 0 : 1) }));
+        window.localStorage.setItem(MARK, JSON.stringify({ key, locked, by, opened: (readMark()?.opened ?? 0) + (by === null ? 0 : 1), at }));
     } catch {
         // storage blocked: the other tabs are covered by their next answer from the server
     }
 }
 
+// A record whose `page` is ahead of the server's time is believed until that time is reached.
 function readUse() {
     try {
         const kept = shared ? JSON.parse(window.localStorage.getItem(USE)) : null;
@@ -217,7 +219,6 @@ function uncover() {
         return;
     }
     unlocks += 1;
-    idle.at = Date.now(); // also where the tab that unlocked could not tell it
     pending = false;
     window.clearTimeout(retry);
     if (box.alone || leaving) {
@@ -250,7 +251,9 @@ function follow(restored = false) {
         cover(mark.key);
     } else if (covered) {
         if (mark.key === coveredFor && mark.by === box.member) {
+            idle.at = Math.max(idle.at, mark.at); // when it was opened, not when this tab hears of it
             uncover();
+            check();
         }
     } else if (restored && mark.key !== box.key) {
         // another session since: only the server says what it may see
