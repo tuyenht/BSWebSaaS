@@ -121,5 +121,5 @@ it('keeps the notice of a failed save within the bar’s 60% of the screen, so t
 it('keeps what the keyboard reaches clear of the bar and of the phone’s contact strip', function (): void {
     [$base] = ccsParts();
 
-    expect(ccsRule($base, 'html'))->toContain('scroll-padding-bottom: calc(var(--sf-dock-h, 0px) + var(--sf-consent-h, 0px));');
+    expect(ccsRule($base, 'html:has(.sf-cookie-room)'))->toContain('scroll-padding-bottom: calc(var(--sf-dock-h, 0px) + var(--sf-consent-h, 0px));');
 });

@@ -200,7 +200,7 @@
 }
 
 /* What a visitor reaches with Tab scrolls clear of the bar, and of the phone's contact strip under it. */
-html {
+html:has(.sf-cookie-room) {
     scroll-padding-bottom: calc(var(--sf-dock-h, 0px) + var(--sf-consent-h, 0px));
 }
 

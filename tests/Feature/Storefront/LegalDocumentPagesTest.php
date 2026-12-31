@@ -357,7 +357,8 @@ it('turns the table into cards where its words have too little room, which large
 
     // measured in rem against the list itself: a media query would not see the size of the text
     expect($html)->toContain('.sf-legal__list{container-type:inline-size}')
-        ->and($html)->toMatch('#@container \(max-width:[\d.]+rem\)\{\s*\.sf-legal__table\{display:none\}\s*\.sf-legal__cards\{display:flex\}#')
+        // the cards win only when their rule comes after the one that shows the table
+        ->and($html)->toMatch('#\.sf-legal__table\{display:table\}.*@container \(max-width:[\d.]+rem\)\{\s*\.sf-legal__table\{display:none\}\s*\.sf-legal__cards\{display:flex\}#s')
         ->and($html)->toMatch('#<div class="sf-legal__list">\s*<table class="sf-legal__table">.*</table>\s*<ul class="sf-legal__cards">.*</ul>\s*</div>#s');
 });
 
