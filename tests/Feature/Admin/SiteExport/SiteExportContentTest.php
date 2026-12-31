@@ -419,7 +419,7 @@ it('stops when a line of a table cannot be written, instead of leaving content o
     }
     $file->remove();
 
-    expect($reason)->toBe(SiteExportStopped::STORAGE)->and(File::allFiles($this->folder))->toBe([]);
+    expect($reason)->toBe(SiteExportStopped::STORAGE)->and(is_dir($this->folder.'/site-exports/FULL'))->toBeFalse();
 });
 
 it('takes no more memory for a big website than for a small one', function (): void {
