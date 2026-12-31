@@ -11,14 +11,17 @@ use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
+use App\Modules\Storefront\Support\CategoryContent;
 use App\Modules\Storefront\Support\ThankYouPages;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Illuminate\Support\Facades\DB;
 
 /**
  * What the suggestions under a search box may show while the visitor types (SearchSuggestions draws
- * them): the categories whose names hold every word typed, and the newest posts, pages and products
+ * them): the categories whose names hold every word typed and that have something to read (the sitemap's
+ * rule, CategoryContent), and the newest posts, pages and products
  * whose title (a product's name or code) holds them, ROWS of each at most. The same word tables and
  * rules as the search page (SiteSearch): every word must match a stored word, the last one its start,
  * accents or none; only what a visitor may open (published, not in the Trash, publish time reached,
@@ -32,7 +35,10 @@ use Illuminate\Support\Facades\DB;
  *   words were stored) comes before the other products; a walk orders the newest ones it saw that way.
  *
  * Four statements at most (the word counts with the categories, the posts and pages, the products), one
- * more while the plan hides posts and every word is over SiteSearch::GATHER, each
+ * more while the plan hides posts and every word is over SiteSearch::GATHER. A matched category that is not
+ * surely filled (filled) costs one more, after CategoryContent's few small reads (the products section's
+ * category, the document sections' categories and the first one of each, whether a product is published):
+ * a category without an item of its own and without a description, the root of the products section often. Each
  * naming the site (`site_id = ?`) besides RLS, each bounded; a row brings its title, its stored address
  * and the storage key of its picture (a post's or page's cover, a product's first photo: read with the
  * few rows found, never a query of its own), never an id that leaves the server.
@@ -41,6 +47,9 @@ final readonly class SiteSuggest
 {
     /** Most rows of each kind (and of the suggestions shown). */
     public const int ROWS = 5;
+
+    /** Most matched categories looked at for the ROWS that have something to read. */
+    private const int CANDIDATES = 20;
 
     public function __construct(
         private CurrentSite $current,
@@ -98,14 +107,19 @@ final readonly class SiteSuggest
             }
         }
 
-        // the post and product categories whose own words hold every word typed (driven by the first), with a page in the language
+        // the post and product categories whose own words hold every word typed (driven by the first), with a page in the
+        // language: CANDIDATES of them, each as its id when it surely has something to read, else as minus its id. «Surely»
+        // is two of the conditions CategoryContent accepts by themselves (an item of its own, a description), so it never
+        // disagrees with that rule; the others are asked of it afterwards (filled)
         [$first, $values] = self::match('w.word', $q, 0);
         // none the website's plan hides
         [$named, $namedBindings] = app(HiddenSections::class)->categoriesSql('w.taxonomy_id');
-        $cats = 'array(select w.taxonomy_id from taxonomy_search_words w'
+        $cats = 'array(select case when bool_or(tt.public_own_count > 0 or coalesce(tt.description, \'\') ~ \'[^[:space:]]\') then w.taxonomy_id else -w.taxonomy_id end'
+            .' from taxonomy_search_words w'
             ." join taxonomies t on t.site_id = ? and t.id = w.taxonomy_id and t.vocabulary in ('post_cat', 'product_cat')"
+            .' join taxonomy_translations tt on tt.site_id = ? and tt.taxonomy_id = w.taxonomy_id and tt.locale = ?'
             ." where w.site_id = ? and w.locale = ? and {$first}{$named}";
-        $b = [...$b, $site, $site, $locale, ...$values, ...$namedBindings];
+        $b = [...$b, $site, $site, $locale, $site, $locale, ...$values, ...$namedBindings];
         foreach (array_keys($q->words) as $i) {
             if ($i === 0) {
                 continue;
@@ -120,10 +134,10 @@ final readonly class SiteSuggest
         $select[] = $cats;
         [$hidden, $hiddenBindings] = $this->documents->hiddenNow();
         $select[] = "{$hidden} as hidden";
-        $b = [...$b, $site, $locale, ...$openBindings, self::ROWS, ...$hiddenBindings];
+        $b = [...$b, $site, $locale, ...$openBindings, self::CANDIDATES, ...$hiddenBindings];
 
         $row = (array) DB::selectOne('select '.implode(', ', $select), $b);
-        $plan = ['entries' => [], 'products' => [], 'categories' => self::intArray($row['categories'] ?? null), 'hidden' => (bool) ($row['hidden'] ?? false)];
+        $plan = ['entries' => [], 'products' => [], 'categories' => $this->filled(self::intArray($row['categories'] ?? null), $locale), 'hidden' => (bool) ($row['hidden'] ?? false)];
         foreach (array_keys($q->words) as $i) {
             $plan['entries'][] = Cast::int($row["e{$i}"] ?? 0);
             $plan['products'][] = Cast::int($row["p{$i}"] ?? 0);
@@ -132,6 +146,51 @@ final readonly class SiteSuggest
         $plan['entries'] = app(SiteSearch::class)->openCounts($q, $locale, $plan['entries']);
 
         return $plan;
+    }
+
+    /**
+     * The first ROWS of the candidates that have something to read, in their order. CategoryContent, the sitemap's
+     * rule, is asked in one statement, and only about the unsure ones that stand before the ROWS-th sure one: none
+     * there, nothing is read. With more than CANDIDATES matches, nearly all of the first ones empty, fewer than ROWS
+     * come out although a later match has something to read.
+     *
+     * @param  list<int>  $candidates  a category's id when it surely has something to read, else minus its id (plan)
+     * @return list<int>
+     */
+    private function filled(array $candidates, string $locale): array
+    {
+        $unsure = [];
+        $sure = 0;
+        foreach ($candidates as $candidate) {
+            if ($candidate < 0) {
+                $unsure[] = -$candidate;
+            } elseif (++$sure === self::ROWS) {
+                break;
+            }
+        }
+        $read = [];
+        if ($unsure !== []) {
+            $site = $this->current->id();
+            // the rule names the row `taxonomies` and its translation
+            [$filled, $filledBindings] = app(CategoryContent::class)->sql('taxonomy_translations', app(SiteLocale::class)->default());
+            $rows = DB::select(
+                'select taxonomies.id from taxonomies join taxonomy_translations on taxonomy_translations.site_id = ?'
+                .' and taxonomy_translations.taxonomy_id = taxonomies.id and taxonomy_translations.locale = ?'
+                ." where taxonomies.site_id = ? and taxonomies.id = any (?::bigint[]) and {$filled}",
+                [$site, $locale, $site, '{'.implode(',', $unsure).'}', ...$filledBindings],
+            );
+            foreach ($rows as $row) {
+                $read[Cast::int(((array) $row)['id'] ?? 0)] = true;
+            }
+        }
+        $out = [];
+        foreach ($candidates as $candidate) {
+            if ($candidate > 0 || isset($read[-$candidate])) {
+                $out[] = abs($candidate);
+            }
+        }
+
+        return array_slice($out, 0, self::ROWS);
     }
 
     /**
