@@ -24,6 +24,9 @@ Dùng một dự án Google Cloud **riêng**, không dùng chung với dự án 
    - Authorized redirect URIs: `https://<platform host>/oauth/callback`, đúng từng ký tự, không dấu `*`.
    - Authorized JavaScript origins: để trống.
 
+> **Chưa kiểm với Google thật:** cửa sổ chọn ảnh mở bằng đường dẫn (`trigger_onepick`) đi cùng client loại
+> Web application. Làm hết các bước với một dự án thử, chọn được ảnh rồi mới lập dự án cho khách.
+
 ## 2. Nhập khoá vào hệ thống
 
 Chạy lệnh này trên máy chủ ứng dụng, trong một cửa sổ gõ được:

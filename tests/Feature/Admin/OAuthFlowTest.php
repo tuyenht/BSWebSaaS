@@ -417,13 +417,13 @@ it('names no origin from a signed state older than an hour, or with no app key s
     expect(OAuthState::origin($state))->toBeNull();
 });
 
-it('lands on the console sign-in page for a signed state whose host is no verified site domain', function (string $origin): void {
+it('lands on the console sign-in page for a signed state whose host is no verified site domain', function (string $origin, ?string $purpose): void {
     DB::connection('pgsql_admin')->table('domains')->insert([
         'site_id' => 1, 'hostname' => 'waiting.example', 'kind' => 'custom', 'is_primary' => false,
         'created_at' => now(), 'updated_at' => now(),
     ]);
 
-    $location = (string) $this->get('http://'.config('tenancy.platform_host').'/oauth/callback?state='.urlencode(OAuthState::mint($origin)))
+    $location = (string) $this->get('http://'.config('tenancy.platform_host').'/oauth/callback?state='.urlencode(OAuthState::mint($origin, $purpose)))
         ->headers->get('Location');
 
     expect($location)->toBe(consoleSignIn('state_mismatch'))
@@ -431,10 +431,13 @@ it('lands on the console sign-in page for a signed state whose host is no verifi
 })->with([
     'attached but not verified' => ['https://waiting.example'],
     'not attached at all' => ['https://evil.example'],
-]);
+])->with(['a sign-in' => null, 'a pick of pictures' => 'drive_pick']);
 
 it('reads back only a bare origin from a signed state value', function (string $origin, ?string $expected): void {
-    expect(OAuthState::origin(OAuthState::mint($origin)))->toBe($expected);
+    [$plain, $pick] = [OAuthState::mint($origin), OAuthState::mint($origin, 'drive_pick')];
+    expect([OAuthState::origin($plain), OAuthState::purpose($plain)])->toBe([$expected, null])
+        ->and([OAuthState::origin($pick), OAuthState::purpose($pick)])->toBe([$expected, 'drive_pick'])
+        ->and(OAuthState::purpose($pick.'x'))->toBeNull();
 })->with([
     'plain host' => ['http://a.test', 'http://a.test'],
     'two padding chars' => ['https://ab.example', 'https://ab.example'],
