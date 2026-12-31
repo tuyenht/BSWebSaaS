@@ -675,7 +675,7 @@ final class AdvancedSettings extends Component
                     if (count($seen) > SiteMaintenance::MAX_ADDRESSES) {
                         throw new SettingsChangeRejected('many', 'addresses'); // with those another tab added since
                     }
-                    $mtChanged = $mt != ($savedMt ?? ['on' => false, 'messages' => [], 'reopens_at' => null]);
+                    $mtChanged = ! self::sameValue($mt, $savedMt ?? ['on' => false, 'messages' => [], 'reopens_at' => null]);
                     if ($mtChanged) {
                         $repository->put(SiteMaintenance::GROUP, SiteMaintenance::KEY, $mt);
                     }
@@ -688,7 +688,7 @@ final class AdvancedSettings extends Component
                     $savedCode = $repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY);
                     $was = SiteEmbedCode::shape($savedCode);
                     $code = $this->storedCode($was, $confirmed);
-                    $codeChanged = $code != ($savedCode ?? ['on' => false, 'code' => ['head' => '', 'body_top' => '', 'body_end' => '', 'foot' => ''], 'acknowledged_at' => null, 'acknowledged_by' => null]);
+                    $codeChanged = ! self::sameValue($code, $savedCode ?? ['on' => false, 'code' => ['head' => '', 'body_top' => '', 'body_end' => '', 'foot' => ''], 'acknowledged_at' => null, 'acknowledged_by' => null]);
                     if ($codeChanged) {
                         $repository->put(SiteEmbedCode::GROUP, SiteEmbedCode::KEY, $code);
                     }
@@ -719,7 +719,7 @@ final class AdvancedSettings extends Component
                     if ($on && ($addresses === [] || (! self::inSupport() && ! AdminAddressLimit::covers($addresses, request()->ip())))) {
                         throw new SettingsChangeRejected('changed_since', 'ip');
                     }
-                    if ($ip != ($savedIp ?? ['on' => false, 'entries' => []])) {
+                    if (! self::sameValue($ip, $savedIp ?? ['on' => false, 'entries' => []])) {
                         app(EdgeCachePause::class)->during(fn () => $repository->put(AdminAddressLimit::GROUP, AdminAddressLimit::KEY, $ip));
                         $ipWritten = ['value' => $ip, 'was' => $wasIp];
                     }
@@ -1051,11 +1051,27 @@ final class AdvancedSettings extends Component
                 $out[$address] ??= $note;
             }
         }
-        if ($out == $now) {
+        if (self::sameValue($out, $now)) {
             return $saved; // the same rows in another order are no change
         }
 
         return array_map(static fn (string $address, string $note): array => ['address' => $address, 'note' => $note], array_keys($out), array_values($out));
+    }
+
+    /**
+     * Whether two stored values are the same, whatever the order of their keys (jsonb keeps its own). Text is
+     * compared as text: `==` would call «01» and «1», or a phone number with and without its «+», the same.
+     */
+    private static function sameValue(mixed $a, mixed $b): bool
+    {
+        if (! is_array($a) || ! is_array($b)) {
+            return $a === $b;
+        }
+        if (array_diff_key($a, $b) !== [] || array_diff_key($b, $a) !== []) {
+            return false;
+        }
+
+        return array_all($a, static fn (mixed $value, int|string $key): bool => self::sameValue($value, $b[$key]));
     }
 
     /** A drafted row that is no address, or a new one of Cloudflare's: storedIps() leaves it out. */

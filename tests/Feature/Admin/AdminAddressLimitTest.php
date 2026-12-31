@@ -879,3 +879,19 @@ it('saves the whole list of a page opened before the loaded list was kept', func
     expect(array_column($merge(null), 'address'))->toBe(['203.0.113.7'])                                     // what it took off is off
         ->and(array_column($merge(['203.0.113.7' => '']), 'address'))->toBe(['203.0.113.7', '203.0.113.8']); // not loaded here: added since
 });
+
+it('saves a note that differs only as text from the one stored', function (): void {
+    ipLimit(['127.0.0.1']);
+    $owner = blockLibraryUser(1, 'owner');
+    foreach (['01', '1', '0901234567', '+0901234567'] as $note) {
+        app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('ips.0.note', $note)->call('save')->assertReturned(true));
+        expect(iplNotes()['127.0.0.1'])->toBe($note);
+    }
+});
+
+it('lets a tab write a note after another tab took off an address of Cloudflare both had loaded', function (): void {
+    config(['services.cloudflare.edge_ranges' => ['198.51.100.0/24']]);
+    iplTwoTabs(['198.51.100.0/24', '127.0.0.1'], fn ($a) => $a->call('removeIpRow', $a->get('ips.0.id')), fn ($b) => $b->set('ips.1.note', 'Máy chủ'))
+        ->assertReturned(true)->assertHasNoErrors();
+    expect(iplNotes())->toBe(['127.0.0.1' => 'Máy chủ']);
+});
