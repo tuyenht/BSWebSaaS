@@ -6,6 +6,7 @@ namespace App\Modules\Theme\Chrome;
 
 use App\Modules\Media\Services\MediaLibraryUrls;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Theming\StorefrontSettings;
@@ -36,9 +37,10 @@ final readonly class BranchMap
 
     /**
      * The branches that can be shown on a map (a search text or a coordinate pair), each with its
-     * three map addresses. Pure but for the settings read (memoized per request): no query of its own.
+     * three map addresses and `tel`, the link that dials its own number (null: the caller uses the company's,
+     * callLink()). Pure but for the settings read (memoized per request): no query of its own.
      *
-     * @return list<array{title: string, short: string, full_name: string, locality: string, area: string|null, role: string|null, address: string|null, approximate: bool, embed: string, dir: string, open: string}>
+     * @return list<array{title: string, short: string, full_name: string, locality: string, area: string|null, role: string|null, address: string|null, tel: string|null, approximate: bool, embed: string, dir: string, open: string}>
      */
     public function places(string $locale): array
     {
@@ -56,6 +58,7 @@ final readonly class BranchMap
                 'area' => self::area($branch['area']),
                 'role' => $branch['name'],
                 'address' => $branch['address'],
+                'tel' => SafeLink::tel($branch['phone']),
                 'approximate' => $branch['approximate'],
             ] + $urls;
         }
@@ -159,7 +162,7 @@ final readonly class BranchMap
     }
 
     /**
-     * @return list<array{key: string|null, title: string, full_name: string|null, locality: string|null, area: int|null, name: string|null, address: string|null, map_url: string|null, map_query: string|null, lat: float|null, lng: float|null, approximate: bool, image_media_id: int|null}>
+     * @return list<array{key: string|null, title: string, full_name: string|null, locality: string|null, area: int|null, name: string|null, address: string|null, phone: string|null, map_url: string|null, map_query: string|null, lat: float|null, lng: float|null, approximate: bool, image_media_id: int|null}>
      */
     private function branches(string $locale): array
     {

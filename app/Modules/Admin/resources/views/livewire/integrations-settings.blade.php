@@ -150,6 +150,10 @@
                         if ($group === 'advanced' && $serverSide) {
                             $onCount++;
                         }
+                        if ($group === 'analytics' && $cloudflareOn) {
+                            $onCount++;
+                            $needCount += trim($cloudflareToken) === '' ? 1 : 0;
+                        }
                         $title = $group === 'verify' ? __('admin.int.group') : __('admin.int.g.'.$group);
                         $desc = $group === 'verify' ? __('admin.int.group_desc') : __('admin.int.g.'.$group.'_desc');
                     @endphp
@@ -269,6 +273,9 @@
                                     @foreach (array_diff($keys, [TrackingProviders::WEBHOOK]) as $key)
                                         @include('admin::livewire.integrations.tool-row', ['key' => $key, 't' => $tools[$key], 'def' => TrackingProviders::get($key)])
                                     @endforeach
+                                    @if ($group === 'analytics')
+                                        @include('admin::livewire.integrations.cloudflare-row')
+                                    @endif
                                     @if ($group === 'advanced')
                                         @include('admin::livewire.integrations.server-row')
                                         @include('admin::livewire.integrations.tool-row', ['key' => TrackingProviders::WEBHOOK, 't' => $tools[TrackingProviders::WEBHOOK], 'def' => TrackingProviders::get(TrackingProviders::WEBHOOK)])
