@@ -586,7 +586,7 @@ it('locks the files a load writes together with the files of the published docum
     mediaLoad();
     ContentPacks::in($this->siteId, function (): void {
         // only a website with the library asks for the files of its published documents
-        ContentSection::query()->create(['key' => DocumentLibrary::KEY, 'label' => 'Thư viện tài liệu', 'entry_type' => 'post', 'sort_order' => 90, 'is_enabled' => true]);
+        ContentSection::query()->create(['key' => DocumentLibrary::KEY, 'label' => 'Thư viện tài liệu', 'entry_type' => 'post', 'sort_order' => 90]);
         $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now()->subDay()]);
         $file = Media::query()->create(['collection' => 'library', 'slug' => 'catalogue', 'hash' => hash('sha256', 'catalogue'), 'disk' => 'r2',
             'storage_key' => "s{$this->siteId}/library/catalogue-abcdef123456.pdf", 'original_filename' => 'catalogue.pdf', 'mime' => 'application/pdf', 'size' => 1024]);
