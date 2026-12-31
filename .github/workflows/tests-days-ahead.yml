@@ -25,8 +25,9 @@ jobs:
     name: Three days ahead, or as many as asked
     uses: ./.github/workflows/ci.yml
     with:
-      # -1 for a 0: ci.yml refuses it, where an empty distance would run every job on today's date.
-      clock_ahead_days: ${{ github.event_name == 'schedule' && 3 || inputs.days || -1 }}
+      # -1 for a 0: ci.yml refuses it, where an empty distance would run every job on today's date. fromJSON: a number
+      # typed by hand may arrive as text, which ci.yml's own input would not take.
+      clock_ahead_days: ${{ github.event_name == 'schedule' && 3 || fromJSON(inputs.days || '-1') || -1 }}
 
   # One open issue at a time: a further red night is added to it. This job runs no code of the repository.
   tell:
