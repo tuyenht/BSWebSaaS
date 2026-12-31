@@ -7985,6 +7985,7 @@
     "admin.set.sd.chrome": "顶部信息行、页脚和分支机构。",
     "admin.set.desc.chrome": "顶部信息行、手机上的页眉、页脚以及分支机构和工厂列表。",
     "admin.chrome.title": "页眉与页脚",
+    "admin.chrome.noperm_title": "此页面尚未向网站开放",
     "admin.chrome.noperm_body": "此页面目前仅限平台管理员使用。如需修改页眉或页脚，请联系网站服务提供方。",
     "admin.chrome.error_title": "未能加载页眉和页脚设置",
     "admin.chrome.error_body": "网络较慢或服务器繁忙。网站仍显示上次保存的内容，请几秒后重试。",

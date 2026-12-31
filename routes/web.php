@@ -563,8 +563,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         // The website switcher's rows, asked for when its panel opens: any member, their own websites alone. The one
         // read a paused website answers without being reopened (ResumePausedSite).
         Route::get('/websites/mine', MemberWebsitesController::class)->middleware('throttle:60,1,member-websites')->name('admin.websites.mine');
-        // Header, top bar, footer words and branches: the platform's super admins only, checked by the component
-        // (anyone else gets the no-permission card).
+        // Header, top bar, footer words and branches: the platform's super admins only, on a website through a
+        // support session; checked by the component (anyone else gets the no-permission card).
         Route::get('/settings/header-footer', SiteChromeSettings::class)->name('admin.settings.chrome');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');

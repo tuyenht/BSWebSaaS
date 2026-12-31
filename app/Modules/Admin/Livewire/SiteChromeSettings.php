@@ -10,12 +10,10 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
+use App\Modules\Admin\Support\Settings\SiteChromeAccess;
 use App\Modules\Admin\Support\Settings\SiteChromeDraft;
 use App\Modules\Admin\Support\SettingsRepository;
-use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
-use App\Modules\Rbac\Support\PlatformAccess;
-use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -44,7 +42,7 @@ use Livewire\Component;
  * A website that never saved its header or footer shows the classic one; the first save of either turns it
  * into the rich one, so that save asks first (confirmFirst).
  *
- * For the platform's super admins alone, until the screen is redesigned for customers: allowed() is
+ * For the platform's super admins alone, until the screen is redesigned for customers (SiteChromeAccess):
  * asked when the page opens and again before anything a later request sends (hydrate), on top of each
  * action's own settings.manage. Anyone else, a website's owner included, gets the no-permission card
  * and nothing is read.
@@ -363,11 +361,7 @@ final class SiteChromeSettings extends Component
     {
         $title = __('admin.chrome.title');
         if (! $this->allowed()) {
-            $member = auth()->user();
-            $view = view('admin::livewire.site-chrome-settings', [
-                'allowed' => false,
-                'role' => $member instanceof User ? (RoleLabel::topOf($member) ?? '') : '',
-            ]);
+            $view = view('admin::livewire.site-chrome-settings', ['allowed' => false]);
             $view->title($title);
 
             return $view;
@@ -822,8 +816,6 @@ final class SiteChromeSettings extends Component
 
     private function allowed(): bool
     {
-        $user = auth()->user();
-
-        return $user instanceof User && Gate::allows('settings.manage') && app(PlatformAccess::class)->isSuperAdmin($user);
+        return app(SiteChromeAccess::class)->allowed();
     }
 }

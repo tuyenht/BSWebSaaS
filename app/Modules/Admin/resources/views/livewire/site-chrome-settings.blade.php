@@ -42,8 +42,8 @@
             </header>
             <div class="{{ $cardBox }} items-start p-5">
                 <x-bs-admin::icon name="ri-forbid" class="size-6 text-text-muted" />
-                <h2 class="{{ $h2 }}">{{ __('admin.pl.noperm_title') }}</h2>
-                <p class="m-0 text-text-muted">{{ __('admin.chrome.noperm_body', ['role' => $role !== '' ? $role : __('admin.domains_noperm_role_none')]) }}</p>
+                <h2 class="{{ $h2 }}">{{ __('admin.chrome.noperm_title') }}</h2>
+                <p class="m-0 text-text-muted">{{ __('admin.chrome.noperm_body') }}</p>
             </div>
         </div>
     @else
