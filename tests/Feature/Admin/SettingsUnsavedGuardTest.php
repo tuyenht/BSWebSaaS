@@ -2,6 +2,7 @@
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Livewire\Livewire;
@@ -32,11 +33,19 @@ function udAdmin(): User
     return $admin->fresh();
 }
 
-it('renders the dialog on a section that passes its change count, named after that section', function (string $path, string $label, ?Closure $given = null): void {
+function udSuperAdmin(): User
+{
+    $admin = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $admin->assignRole('super_admin'));
+
+    return $admin->fresh();
+}
+
+it('renders the dialog on a section that passes its change count, named after that section', function (string $path, string $label, ?Closure $given = null, ?Closure $who = null): void {
     if ($given instanceof Closure) {
         $given();
     }
-    $html = $this->actingAs(udAdmin())->get('http://a.test'.$path)->assertOk()
+    $html = $this->actingAs($who instanceof Closure ? $who() : udAdmin())->get('http://a.test'.$path)->assertOk()
         ->assertSee('data-bs-lazy="bsUnsaved"', false)
         ->assertSee('data-unsaved-count="0"', false)
         ->assertSee('role="dialog"', false)
@@ -56,7 +65,7 @@ it('renders the dialog on a section that passes its change count, named after th
     'seo' => ['/admin/settings/seo', 'Google & mạng xã hội'],
     'website appearance' => ['/admin/settings/appearance', 'Giao diện website'],
     'floating contact' => ['/admin/settings/floating-contact', 'Nút liên hệ nổi'],
-    'header and footer' => ['/admin/settings/header-footer', 'Đầu trang & chân trang'],
+    'header and footer' => ['/admin/settings/header-footer', 'Đầu trang & chân trang', null, fn () => udSuperAdmin()],
     'integrations' => ['/admin/settings/integrations', 'Tích hợp & Theo dõi'],
     'admin panel appearance' => ['/admin/settings/admin-ui', 'Giao diện trang quản trị'],
     'catalog' => ['/admin/settings/catalog', 'Sản phẩm'],
