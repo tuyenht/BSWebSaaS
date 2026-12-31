@@ -758,10 +758,10 @@ it('locks every document and file of «Hoàn tác» before the first lot, when i
  *
  * @return array{user: User, news: Taxonomy, group: Taxonomy, post: Entry, file: Media}
  */
-function dlbComing(): array
+function dlbComing(string $from = 'posts'): array
 {
     $user = dlbUser();
-    $news = dlbGroup('posts');
+    $news = dlbGroup($from);
     $post = dlbPost($news, ['status' => 'published', 'published_at' => now()->subDay()]);
     $file = dlbFile('catalogue');
     Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'entry', 'mediable_id' => $post->id, 'site_id' => 1, 'collection' => LegalDocumentFiles::COLLECTION, 'sort_order' => 0]);
@@ -833,6 +833,21 @@ it('keeps in the Trash the only file of a post that comes into the library, unti
     expect($found)->toBe([])
         ->and($free())->toBe([$made['file']->id]);
 })->with(['its category moves', 'its category is deleted'])->with(['the post is on the website' => false, 'the post is in the Trash' => true]);
+
+it('holds no file for a category of official documents that may not move into the library', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $made = dlbComing(LegalDocumentSection::KEY);
+        $this->actingAs($made['user']);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        expect(dlbReason(fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true)))->toBe('section_locked');
+        DB::disableQueryLog();
+        $log = array_column(DB::getQueryLog(), 'query');
+        // refused whatever the files are: no post and no file waits for it
+        expect(array_filter($log, static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_contains($sql, 'for key share')))->toBe([])
+            ->and(array_filter($log, static fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_ends_with($sql, 'for update')))->toBe([]);
+    });
+});
 
 it('locks every post of a category that goes, then their files, before it writes a category', function (): void {
     app(Tenancy::class)->enter(1, function (): void {

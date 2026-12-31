@@ -172,11 +172,12 @@ final readonly class LegalDocumentFiles
     /**
      * For a change that can turn posts on the website into documents of the library: the published posts with a stored
      * document (in the Trash too) are locked in the order of their ids, then their files as holdAll() holds them. A
-     * file on its way to the Trash is waited for, so the change then counts its post as one without a file. One that is
-     * in the Trash stays there until the change is done, also when the post has no other: taken out and sent back
-     * meanwhile, it would be counted as a file the post no longer has. A post without a stored document has no file
-     * to lose. The caller asks before it writes a category: a save holds its
-     * post first, then its categories.
+     * file on its way to the Trash is waited for, so the change then counts its post as one without a file. One that
+     * lies in the Trash is held there until the change is done, also when the post has no other: taken out and sent
+     * back meanwhile, it could be counted as a file the post no longer has. One that somebody is taking back out at
+     * that very moment is not held (holdAll() says why nothing is waited for): sent back before the change is done,
+     * it can still be counted so. A post without a stored document has no file to lose. The caller asks before it
+     * writes a category: a save holds its post first, then its categories.
      *
      * @param  list<int>|null  $categories  only the posts filed first under one of these; null: every one
      * @param  list<string>  $also  storage keys of other files the change goes on to hold: locked together with these, in one order
