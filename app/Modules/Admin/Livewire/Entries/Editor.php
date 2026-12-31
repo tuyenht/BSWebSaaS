@@ -1441,7 +1441,8 @@ final class Editor extends Component
      * the row. A category may have moved to another section since, and that section decides whether the save is held
      * back for an approval, whether the post is still where the form was opened, and what it may be filed under; the
      * checks after this read them anew. A member's category limits follow the tree too, so a limited member is
-     * asked about again here.
+     * asked about again here; whether a member is limited at all is the answer from before the wait where it was no
+     * (CategoryScopes::forgetReach), as asking again would cost every save a query.
      *
      * @throws ValidationException the post, or the category picked, is no longer inside the member's limits
      */
@@ -1456,10 +1457,10 @@ final class Editor extends Component
 
         $user = $this->user();
         $scopes = app(CategoryScopes::class);
+        $scopes->forgetReach();
         if (! $scopes->isLimited($user)) {
             return;
         }
-        $scopes->forget();
         if (! $scopes->coversEntry($user, $entry) || ! $scopes->coversId($user, $this->categoryId)) {
             throw ValidationException::withMessages(['categoryId' => $scopes->refusal($user)]);
         }
@@ -2778,6 +2779,9 @@ final class Editor extends Component
             // A tab that still shows the tier-1 button after the flow was switched on: the
             // draft is saved, and the next render swaps in the approval block.
             $this->addError('workflow', __('entries.workflow_governed'));
+        } catch (AuthorizationException $refused) {
+            // no longer this member's to publish: what was saved stays
+            $this->addError('workflow', SectionReadOnlyException::said($refused) ?? EntryRefusal::for($this->user(), $entry, 'status'));
         } catch (Throwable $e) {
             $this->addError('workflow', $this->conflict($e));   // what was saved stays; the step that met the other write is taken back
         }
@@ -4676,6 +4680,10 @@ final class Editor extends Component
                 $live = Entry::query()->whereKey($entry->id)->lockForUpdate()->first();
                 if ($live === null) {
                     return ['gone', ''];
+                }
+                app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
+                if (! Gate::forUser($this->user())->allows('delete', $live)) {
+                    return ['held', EntryRefusal::for($this->user(), $live, 'delete')];
                 }
                 if ($live->type === 'page' && Entry::query()->where('type', 'page')->where('parent_id', $live->id)->exists()) {
                     return ['kids', ''];

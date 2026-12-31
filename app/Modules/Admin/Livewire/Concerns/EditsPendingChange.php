@@ -45,6 +45,7 @@ use App\Modules\Workflow\Services\WorkflowTrail;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 use Throwable;
@@ -303,6 +304,11 @@ trait EditsPendingChange
             $this->changeRefused($refused->reason, $refused->path, $refused->locale);
 
             return false;
+        } catch (AuthorizationException $refused) {
+            // the category left the member's limits after this save had asked: said as that question says it
+            $this->askSectionsAgain($entry);
+
+            throw ValidationException::withMessages(['workflow' => $refused->getMessage()]);
         }
         $this->changeMemo = $saved;
         $this->changeSeen = $saved->version();

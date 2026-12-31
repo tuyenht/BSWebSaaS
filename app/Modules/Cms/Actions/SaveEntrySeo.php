@@ -6,6 +6,7 @@ namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Support\TranslationStatus;
 use App\Modules\Identity\Models\User;
@@ -60,6 +61,7 @@ final readonly class SaveEntrySeo
     {
         return DB::transaction(function () use ($entry, $actor, $locale, $title, $description, $seen): ?string {
             $locked = Entry::query()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
+            app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
             if (! Gate::forUser($actor)->allows('update', $locked)) {
                 throw new AuthorizationException(__('entries.err_update_forbidden'));
             }

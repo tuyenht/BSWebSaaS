@@ -12,6 +12,7 @@ use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DefaultLanguageText;
 use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\EntryNotifier;
@@ -99,6 +100,7 @@ final readonly class ApplyEntryWorkflowTransition
             // caller see the first one's result and be refused, which is the point.
             Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->refresh();
+            app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
             $wasLive = $entry->status === 'published';
             $onTime = $entry->status === 'scheduled' && $entry->scheduled_by === $actor->id
                 && $entry->published_at instanceof DateTimeInterface && $entry->published_at <= now();

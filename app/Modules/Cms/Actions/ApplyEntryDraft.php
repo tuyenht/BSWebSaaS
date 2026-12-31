@@ -11,6 +11,7 @@ use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryNotifier;
@@ -65,8 +66,9 @@ final readonly class ApplyEntryDraft
                 Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
                 $entry->refresh();
                 // The screen asked for the post's section before this waited, and its category may have moved to
-                // another one since: the approval flow and the address below follow the section it is in now.
+                // another one since: the approval flow, the address and the publisher's limits below follow where it is now.
                 $this->sections->flush();
+                app(CategoryScopes::class)->forgetReach();
 
                 // Judged again on the row as it is now: someone may have re-filed the post while
                 // this waited, outside the publisher's category limits.

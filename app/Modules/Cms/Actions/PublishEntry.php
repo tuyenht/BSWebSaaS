@@ -11,6 +11,7 @@ use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DefaultLanguageText;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
@@ -100,6 +101,7 @@ final readonly class PublishEntry
         // racing a delete could put a trashed entry on the website.
         Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
         $entry->refresh();
+        app(CategoryScopes::class)->forgetReach();   // the member's limits as they are now, not as the screen read them
 
         $translation = $entry->translationFor($locale)
             ?? throw new RuntimeException("Entry {$entry->id} has no '{$locale}' translation to publish.");
