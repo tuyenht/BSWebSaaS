@@ -34,7 +34,7 @@
         'prefs' => ['ri-settings-3', $t('tab_prefs')],
     ];
     $lockId = $readOnly ? 'ac-lockwhy' : null;
-    // every two-step sign-in change asks for the password again: without one its buttons are off and point at the reason
+    // a new password and every two-step sign-in change ask for the password again: without one their buttons are off and point at the reason
     $tfaDis = $noPassword ? 'true' : null;
     $tfaWhy = $lockId ?? ($noPassword ? 'ac-tfa-nopw' : null);
     $tfaDialog = fn (string $kind) => $noPassword ? null : new \Illuminate\Support\HtmlString("openDialog('{$kind}')");
@@ -261,9 +261,9 @@
                                     <label class="ac-lab" for="ac-pw-cur">{{ $t('pw_current') }} <span class="font-bold text-danger-text" aria-hidden="true">*</span></label>
                                     <div class="ac-pw">
                                         <input id="ac-pw-cur" class="field" :type="show.cur ? 'text' : 'password'" type="password" autocomplete="current-password"
-                                               wire:model="current_password" @disabled($readOnly)
+                                               wire:model="current_password" @disabled($readOnly || $noPassword)
                                                @error('current_password') aria-invalid="true" aria-describedby="ac-pw-cur-h" @enderror>
-                                        <button type="button" @click="show.cur = ! show.cur" :aria-pressed="show.cur" @disabled($readOnly)
+                                        <button type="button" @click="show.cur = ! show.cur" :aria-pressed="show.cur" @disabled($readOnly || $noPassword)
                                                 aria-label="{{ $t('pw_show') }}" :title="show.cur ? @js($t('pw_hide')) : @js($t('pw_show'))">
                                             <x-bs-admin::icon name="ri-eye" class="{{ $glyph }}" x-show="! show.cur" />
                                             <x-bs-admin::icon name="ri-eye-off" class="{{ $glyph }}" x-show="show.cur" x-cloak />
@@ -278,9 +278,9 @@
                                         <label class="ac-lab" for="ac-pw-new">{{ $t('pw_new') }} <span class="font-bold text-danger-text" aria-hidden="true">*</span></label>
                                         <div class="ac-pw">
                                             <input id="ac-pw-new" class="field" :type="show.nw ? 'text' : 'password'" type="password" autocomplete="new-password"
-                                                   wire:model="password" @disabled($readOnly)
+                                                   wire:model="password" @disabled($readOnly || $noPassword)
                                                    @error('password') aria-invalid="true" @enderror aria-describedby="ac-pw-new-h ac-pw-new-s">
-                                            <button type="button" @click="show.nw = ! show.nw" :aria-pressed="show.nw" @disabled($readOnly)
+                                            <button type="button" @click="show.nw = ! show.nw" :aria-pressed="show.nw" @disabled($readOnly || $noPassword)
                                                     aria-label="{{ $t('pw_show') }}" :title="show.nw ? @js($t('pw_hide')) : @js($t('pw_show'))">
                                                 <x-bs-admin::icon name="ri-eye" class="{{ $glyph }}" x-show="! show.nw" />
                                                 <x-bs-admin::icon name="ri-eye-off" class="{{ $glyph }}" x-show="show.nw" x-cloak />
@@ -304,9 +304,9 @@
                                         <label class="ac-lab" for="ac-pw-cf">{{ $t('pw_confirm') }} <span class="font-bold text-danger-text" aria-hidden="true">*</span></label>
                                         <div class="ac-pw">
                                             <input id="ac-pw-cf" class="field" :type="show.cf ? 'text' : 'password'" type="password" autocomplete="new-password"
-                                                   wire:model="password_confirmation" @disabled($readOnly)
+                                                   wire:model="password_confirmation" @disabled($readOnly || $noPassword)
                                                    @error('password_confirmation') aria-invalid="true" aria-describedby="ac-pw-cf-h" @enderror>
-                                            <button type="button" @click="show.cf = ! show.cf" :aria-pressed="show.cf" @disabled($readOnly)
+                                            <button type="button" @click="show.cf = ! show.cf" :aria-pressed="show.cf" @disabled($readOnly || $noPassword)
                                                     aria-label="{{ $t('pw_show') }}" :title="show.cf ? @js($t('pw_hide')) : @js($t('pw_show'))">
                                                 <x-bs-admin::icon name="ri-eye" class="{{ $glyph }}" x-show="! show.cf" />
                                                 <x-bs-admin::icon name="ri-eye-off" class="{{ $glyph }}" x-show="show.cf" x-cloak />
@@ -320,13 +320,15 @@
                                 <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-information" class="mt-0.5 {{ $small }}" /><span>{{ $t('pw_others') }}</span></p>
                             </div>
                             <div class="ac-foot">
-                                <x-bs-admin::button wire:click="changePassword" wire:loading.attr="disabled" wire:target="changePassword" :disabled="$readOnly" :aria-describedby="$lockId">
+                                <x-bs-admin::button :wire:click="$noPassword ? null : 'changePassword'" wire:loading.attr="disabled" wire:target="changePassword" :disabled="$readOnly" :aria-disabled="$tfaDis" :aria-describedby="$lockId ?? ($noPassword ? 'ac-pw-nopw' : null)">
                                     <x-bs-admin::icon name="ri-lock-password" class="{{ $small }}" />
                                     <span wire:loading.remove wire:target="changePassword">{{ $t('pw_submit') }}</span>
                                     <span wire:loading wire:target="changePassword">{{ $t('pw_submitting') }}</span>
                                 </x-bs-admin::button>
                                 @if ($readOnly)
                                     <span class="ac-why"><x-bs-admin::icon name="ri-lock" class="mt-0.5 {{ $small }}" />{{ $t('ro_body') }}</span>
+                                @elseif ($noPassword)
+                                    <span class="ac-why" id="ac-pw-nopw"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" />{{ $t('pk_why_no_password') }}</span>
                                 @endif
                             </div>
                         </section>

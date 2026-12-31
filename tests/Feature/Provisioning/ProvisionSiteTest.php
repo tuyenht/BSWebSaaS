@@ -8,6 +8,8 @@ use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
+use App\Modules\Identity\Actions\ConfirmIdentity;
+use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
@@ -29,6 +31,7 @@ use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Hash;
 
 /*
  * P0.6 — ProvisionSite is the SaaS control-plane primitive: it builds An Vinh (and
@@ -173,13 +176,29 @@ function provisionStaff(string $email): User
     return $staff;
 }
 
+it('leaves an owner nobody chose a password for without one, and keeps the password that was chosen', function (): void {
+    $this->artisan('site:provision', ['--name' => 'An Vinh', '--host' => 'anvinh.platform.test', '--new-tenant' => 'An Vinh', '--owner-email' => 'owner@anvinh.test'])
+        ->expectsQuestion('Owner password (leave blank: the owner sets one with the forgot-password link)', '')
+        ->assertSuccessful();
+    $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
+
+    expect($owner->getAuthPassword())->toBe('')
+        ->and($owner->email_verified_at)->not->toBeNull()
+        ->and(app(ConfirmIdentity::class)->password($owner, 'anything'))->toBe(IdentityCheck::NoPassword);
+
+    $this->artisan('site:provision', ['--name' => 'Sao Mai', '--host' => 'saomai.platform.test', '--new-tenant' => 'Sao Mai', '--owner-email' => 'chu@saomai.test'])
+        ->expectsQuestion('Owner password (leave blank: the owner sets one with the forgot-password link)', 'mat-khau-da-chon-2026')
+        ->assertSuccessful();
+    expect(Hash::check('mat-khau-da-chon-2026', User::query()->firstWhere('email', 'chu@saomai.test')->getAuthPassword()))->toBeTrue();
+});
+
 it('makes nothing for an owner who is on the platform\'s staff', function (): void {
     $staff = provisionStaff('nhan-vien@example.test');
 
     expect(fn () => provisionAnVinh('Nhan-Vien@example.test'))->toThrow(OwnerIsPlatformStaffException::class);
 
     $this->artisan('site:provision', ['--name' => 'An Vinh', '--host' => 'anvinh.platform.test', '--new-tenant' => 'An Vinh', '--owner-email' => 'nhan-vien@example.test'])
-        ->expectsQuestion('Owner password (leave blank to auto-generate)', '')
+        ->expectsQuestion('Owner password (leave blank: the owner sets one with the forgot-password link)', '')
         ->expectsOutputToContain(__('provisioning.owner_is_staff'))
         ->assertFailed();
 

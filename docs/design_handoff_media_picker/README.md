@@ -23,7 +23,7 @@ Các file trong gói này là **bản thiết kế tham chiếu viết bằng HT
 ## Kiến trúc tích hợp đề xuất (map vào codebase hiện có)
 - **Livewire component**: mở rộng trait `App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker` + partial `admin::partials.media-picker-modal` thành modal mới này. Giữ nguyên cơ chế: `openImagePicker(mode)`, `pickImage`, dispatch `admin-editor-insert-image`, re-gate `media.view` mọi đường.
 - **Upload**: tab "Thiết bị của tôi" dùng pipeline Uppy hiện có (presign → PUT R2 → register, fallback XHR local) trong `resources/js/media-uppy.js`; render Uppy KHÔNG dùng Dashboard mặc định mà style theo thiết kế (dropzone + progress rows). Đặt island trong `wire:ignore`.
-- **Nguồn cloud (Dropbox/Drive/Photos/OneDrive/Box/Unsplash/Camera)**: chuẩn Uppy Companion (`@uppy/dropbox`, `@uppy/google-drive`, `@uppy/google-photos`, `@uppy/onedrive`, `@uppy/box`, `@uppy/unsplash`, `@uppy/webcam`) — cần deploy Companion server hoặc dùng Transloadit-hosted Companion; OAuth keys cấu hình trong `config/services.php`. UI mỗi nguồn theo thiết kế (mục Screens), dữ liệu file list lấy từ Companion API.
+- **Nguồn cloud (Dropbox/Drive/Photos/OneDrive/Box/Unsplash/Camera)**: chuẩn Uppy Companion (`@uppy/dropbox`, `@uppy/google-drive`, `@uppy/google-photos`, `@uppy/onedrive`, `@uppy/box`, `@uppy/unsplash`, `@uppy/webcam`) — cần deploy Companion server hoặc dùng Transloadit-hosted Companion; OAuth keys cấu hình trong `config/services.php`. UI mỗi nguồn theo thiết kế (mục Screens), dữ liệu file list lấy từ Companion API. **Đã đổi với Google Drive:** không dùng Companion, người dùng chọn tệp trong cửa sổ của Google (`OAUTH-SETUP.md`); mọi câu nhắc Companion bên dưới không áp cho Google Drive.
 - **Thư mục**: cần migration mới `media_folders` (id, site_id, **name** (Unicode tự do), **slug** (ASCII, unique theo site), position) + cột `folder_id` nullable trên `media`. RLS/BelongsToSite như các bảng khác.
   - **Quy tắc slug (BẮT BUỘC)**: sinh tự động từ name bằng transliteration ASCII (tiếng Việt bỏ dấu: "Sản phẩm" → `san-pham`; đ/Đ → d). Nếu kết quả rỗng (tên toàn chữ tượng hình Trung/Nhật/Hàn, emoji…) → fallback `folder-{n}` và cảnh báo cho user sửa tay. Slug chỉ chấp nhận `[a-z0-9-]`, unique theo site (đụng → hậu tố -2, -3…). Form "Thư mục mới" trong thiết kế có preview slug realtime + nút sửa + cảnh báo vàng khi fallback — làm đúng như vậy.
   - **Link ảnh KHÔNG được phụ thuộc slug thư mục**: ảnh vẫn lưu/serve theo `storage_key` hiện có (R2). Slug chỉ dùng cho URL trang quản trị & query filter. Đổi tên/slug thư mục không bao giờ làm vỡ link ảnh đã chèn — viết test khẳng định điều này.
@@ -141,7 +141,7 @@ Bố cục 2 cột:
 ## Files
 - `MediaPicker.dc.html` — thiết kế chính (markup + hành vi mô phỏng).
 - `Image Picker.dc.html` — trang trình bày canvas.
-- `OAUTH-SETUP.md` — cấu hình Uppy Companion + OAuth từng nguồn cloud (Docker service, env, redirect URI, scope).
+- `OAUTH-SETUP.md` — cấu hình khoá Google cho nguồn Google Drive (không dùng Companion); các nguồn cloud khác để sau.
 
 ## Gợi ý thứ tự triển khai
 1. Migration `media_folders` + `media.folder_id` + `media.position`.

@@ -15,6 +15,8 @@ use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\RouteSync;
+use App\Modules\Cms\Support\DocumentLibrary;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
@@ -538,6 +540,43 @@ it('answers the search suggestions on one small fixed query budget, whatever row
         ->and($many)->toBe($few)
         ->and($many)->toBeLessThanOrEqual($budget);
 });
+
+it('reads the sitemap’s rule for the search suggestions only for a category not surely filled, on a fixed budget', function (bool $sections, int $budget): void {
+    app(Tenancy::class)->enter(1, function () use ($sections): void {
+        $category = function (string $name, int $position): Taxonomy {
+            $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => $position]);
+            $category->translations()->create(['locale' => 'vi', 'name' => $name, 'slug' => 'muc-'.$category->id]);
+            app(TaxonomyPaths::class)->refreshBranch($category->id);
+            SiteRoute::query()->create(['locale' => 'vi', 'path' => '/muc-'.$category->id, 'taxonomy_id' => $category->id]);
+
+            return $category;
+        };
+        $category('Khuôn trống', 0);
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now()->subMinute(), 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Khuôn bài', 'slug' => 'khuon-bai', 'status' => 'published']);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/khuon-bai', 'entry_id' => $entry->id]);
+        $entry->assignCategories([$category('Khuôn tin', 1)->id]);
+        if ($sections) {
+            foreach (['products', LegalDocumentSection::KEY, DocumentLibrary::KEY] as $order => $key) {
+                ContentSection::query()->updateOrCreate(['key' => $key], ['label' => $key, 'entry_type' => $key === 'products' ? null : 'post',
+                    'taxonomy_id' => $category("Mục {$order}", $order + 2)->id, 'permission_prefix' => 'entries', 'sort_order' => $order + 1]);
+            }
+        }
+    });
+
+    $json = [];
+    $count = countQueries(function () use (&$json): void {
+        $json = $this->get('http://a.test/tim-kiem/goi-y?q=khuon')->assertOk()->json();
+    });
+
+    expect(array_column($json['items'], 'label'))->toBe(['Khuôn tin', 'Khuôn bài'])
+        ->and($count)->toBe($budget);
+})->with([
+    // 12 without the rule (no product and no dated row, unlike above); then the products section, the document sections'
+    // categories and the rule's statement; with the sections, also each one's first category and whether a product is out
+    'no section of products or documents' => [false, 15],
+    'products and both sections of documents' => [true, 18],
+]);
 
 it('renders a stats block of plain numbers with no query of its own, and a years item with the one settings read', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
