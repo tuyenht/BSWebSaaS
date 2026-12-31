@@ -11956,6 +11956,7 @@
     "admin.adv.ip.err_everywhere": "“:value” is every address on the internet, so the limit would block no one. Enter your office’s address or network range.",
     "admin.adv.ip.err_wide": "“:value” is too wide a range: it holds millions of addresses in other places, so the limit would block almost no one. Enter your office’s address, or a narrower range, for example 203.0.113.0/24.",
     "admin.adv.ip.err_list": "Add at least one network address, or turn this limit off.",
+    "admin.adv.ip.changed_since": "Not saved: the list was just changed somewhere else. Together with your changes it would hold no address, or not the one you are using. Reload the page, then make your changes in the latest list.",
     "admin.adv.ip.err_many": "The list holds at most :max addresses. Put computers on the same network into one range, for example 203.0.113.0/24.",
     "admin.adv.rf.title": "Refresh the website",
     "admin.adv.rf.name": "Refresh the website now",

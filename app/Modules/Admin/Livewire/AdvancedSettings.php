@@ -164,6 +164,10 @@ final class AdvancedSettings extends Component
     /** @var list<array{id: int, address: string, note: string}> the drafted addresses, each with a stable id */
     public array $ips = [];
 
+    /** @var array<string, string> address → note, as this tab loaded them: a save writes what it changed, not the whole list */
+    #[Locked]
+    public array $loadedIps = [];
+
     /** The address-limit switch as drafted; changed only through toggleIp(). */
     #[Locked]
     public bool $ipOn = false;
@@ -694,20 +698,32 @@ final class AdvancedSettings extends Component
                 $ipWritten = null;
                 if ($ipPart) {
                     $savedIp = $repository->get(AdminAddressLimit::GROUP, AdminAddressLimit::KEY);
-                    // switched off since in another tab, or switched on here while the domain still told who asks
-                    if ($this->ipOn && ! self::addressKnown() && ! AdminAddressLimit::shape($savedIp)['on']) {
+                    $wasIp = AdminAddressLimit::shape($savedIp);
+                    // a switch this tab left alone stays as another tab saved it since
+                    $on = in_array('ip.on', $changed, true) ? $this->ipOn : $wasIp['on'];
+                    // switched on here while the domain still told who asks
+                    if ($on && ! $wasIp['on'] && ! self::addressKnown()) {
                         throw new SettingsChangeRejected('address_unknown', 'ip');
                     }
                     $checked = $this->storedIps();
-                    $this->savedLimit = AdminAddressLimit::shape($savedIp);
-                    $ip = ['on' => $this->ipOn, 'entries' => $this->storedIps()];
+                    $this->savedLimit = $wasIp;
+                    $mine = $this->storedIps();
                     // an address of Cloudflare's removed in another tab while this save waited: asked again, never dropped unseen
-                    if ($this->ipOn && $ip['entries'] !== $checked) {
+                    if ($on && $mine !== $checked) {
                         throw new SettingsChangeRejected('busy', 'ip');
+                    }
+                    $ip = ['on' => $on, 'entries' => $this->mergedIps($wasIp['entries'], $mine)];
+                    // checkIps() saw this tab's list; what is written may hold less or more than that
+                    $addresses = array_column($ip['entries'], 'address');
+                    if (count($addresses) > AdminAddressLimit::MAX_ENTRIES) {
+                        throw new SettingsChangeRejected('many', 'ip');
+                    }
+                    if ($on && ($addresses === [] || (! self::inSupport() && ! AdminAddressLimit::covers($addresses, request()->ip())))) {
+                        throw new SettingsChangeRejected('changed_since', 'ip');
                     }
                     if ($ip != ($savedIp ?? ['on' => false, 'entries' => []])) {
                         app(EdgeCachePause::class)->during(fn () => $repository->put(AdminAddressLimit::GROUP, AdminAddressLimit::KEY, $ip));
-                        $ipWritten = ['value' => $ip, 'was' => AdminAddressLimit::shape($savedIp)];
+                        $ipWritten = ['value' => $ip, 'was' => $wasIp];
                     }
                 }
 
@@ -753,10 +769,14 @@ final class AdvancedSettings extends Component
 
                 return false;
             }
-            if ($e->reason === 'many') {
+            if ($e->reason === 'many' || $e->reason === 'changed_since') {
                 $this->askCode = false; // the confirm dialog would lie over the fault
                 $this->codeAsked = false;
-                $this->addError('addresses', __('admin.adv.mt.seen_many_since', ['max' => SiteMaintenance::MAX_ADDRESSES]));
+                match (true) {
+                    $e->reason === 'changed_since' => $this->addError('ip.list', __('admin.adv.ip.changed_since')),
+                    $e->field === 'ip' => $this->addError('ip.list', __('admin.adv.mt.seen_many_since', ['max' => AdminAddressLimit::MAX_ENTRIES])),
+                    default => $this->addError('addresses', __('admin.adv.mt.seen_many_since', ['max' => SiteMaintenance::MAX_ADDRESSES])),
+                };
                 $this->notify(__('admin.adv.toast_invalid'), 'error');
                 $this->dispatch('adv-first-error');
 
@@ -996,6 +1016,34 @@ final class AdvancedSettings extends Component
         }
 
         return $out;
+    }
+
+    /**
+     * What this tab changed in the list, applied to what is saved now: an address another tab took off since
+     * never comes back with this one's rows, one it added stays, and a note is this tab's only where it wrote it.
+     *
+     * @param  list<array{address: string, note: string}>  $saved
+     * @param  list<array{address: string, note: string}>  $mine  storedIps()
+     * @return list<array{address: string, note: string}>
+     */
+    private function mergedIps(array $saved, array $mine): array
+    {
+        $now = array_column($saved, 'note', 'address');
+        $out = [];
+        foreach ($mine as ['address' => $address, 'note' => $note]) {
+            $loaded = $this->loadedIps[$address] ?? null;
+            if ($loaded !== null && ! array_key_exists($address, $now)) {
+                continue;
+            }
+            $out[$address] = $loaded === $note ? $now[$address] : $note;
+        }
+        foreach ($now as $address => $note) {
+            if (! array_key_exists($address, $this->loadedIps)) {
+                $out[$address] ??= $note;
+            }
+        }
+
+        return array_map(static fn (string $address, string $note): array => ['address' => $address, 'note' => $note], array_keys($out), array_values($out));
     }
 
     private function errorBag(): MessageBag
@@ -1426,6 +1474,7 @@ final class AdvancedSettings extends Component
         $this->ipSavedOn = $ip['on'];
         $this->savedLimit = null;
         $this->ips = [];
+        $this->loadedIps = array_column($ip['entries'], 'note', 'address');
         foreach ($ip['entries'] as $entry) {
             $this->ips[] = ['id' => ++$this->ipSeq, 'address' => $entry['address'], 'note' => $entry['note']];
         }
