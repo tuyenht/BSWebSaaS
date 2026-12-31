@@ -42,7 +42,7 @@ const num = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const put = (text, values) => Object.entries(values).reduce((s, [k, v]) => s.split(':' + k).join(String(v)), text);
 
 /**
- * @param {{ item?: string, main: string, on: boolean, locked: boolean, left: number, lots?: number, per?: number, w: Record<string, string> } | null} ai
+ * @param {{ item?: string, main: string, on: boolean, locked: boolean, lockMark?: string, left: number, lots?: number, per?: number, w: Record<string, string> } | null} ai
  *   the open item (or the host's own aiItem()), the main box's key, what the server drew
  *   (FillsFormWithAi::aiFormBar), the bought words among those left, the words one item takes (14 unless given) and the words; null when the
  *   editor offers no translation.
@@ -294,7 +294,8 @@ export function aiFill(ai) {
         },
 
         aiLocked() {
-            toast(ai.w.locked);
+            // a refusal: the lock's mark, and it stays until closed, as in the editors' language bar
+            toast(ai.w.locked, { icon: ai.lockMark, stay: true, close: ai.w.close });
         },
     };
 }

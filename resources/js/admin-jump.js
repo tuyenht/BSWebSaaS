@@ -9,6 +9,7 @@
 // RULE for `data-jump-on`: a switch so marked is pressed once on arrival when it is off and enabled. Put it
 // ONLY on a switch that changes an unsaved draft, never on one that saves at once.
 //
+// Content drawn above the place just after the jump (a part loaded by `wire:init`) is scrolled past again.
 // The person comes first: a click, a key or a scroll of theirs ends the jump, and so does leaving the page.
 // Going back or forward in history, or loading the page again, never jumps again (JUMPED). `node --test tests/js/admin-jump.test.mjs`.
 import { seek, stopSeeking } from './admin-show-switch.js';
@@ -90,6 +91,7 @@ export function jump() {
         return focusOf(target);
     }, {
         tries: TRIES,
+        follow: true,
         scroll: () => ({
             block: 'center',
             behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',

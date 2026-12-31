@@ -19,6 +19,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Js;
@@ -394,6 +395,9 @@ it('draws the lock on a plan without AI words, or nothing where upgrades are not
         $page = caiPage($this->editor)->assertSeeHtml('data-ai-locked')->assertSee(__('media.drw.ai_lock_note'))->assertDontSeeHtml('data-ai-translate')->assertDontSeeHtml('data-ai-quota')
             // an editor of categories does not handle the payments: whom to ask, and no button
             ->assertSeeHtml('data-plan-lock-ask')->assertSee(__('admin.pu.ask_billing'))->assertDontSeeHtml('data-plan-lock-cta')->assertDontSee(__('admin.plan_lock.cta'));
+        // the lock's mark of the message, as the page hands it to the script
+        preg_match('/ d="([^"]+)"/', Blade::render('<x-bs-admin::icon name="ri-lock" />'), $lock);
+        expect($page->html())->toMatch('/lockMark.{0,400}'.preg_quote($lock[1], '/').'/s');
         expect($page->html())->toContain(trim((string) Js::from(__('form_builder.ai.lock_toast_ask')), "'"));
         expect(caiCall($page, 'aiFill', caiItem($this->category->ulid), 'en')['message'])->toBe(__('catalog.ai.locked'));
         app(UpgradeInvitation::class)->set(false);
