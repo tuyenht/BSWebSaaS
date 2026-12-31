@@ -38,7 +38,7 @@
     </main>
     <footer class="bp-foot">
         <div class="bp-wrap">
-            <span>© {{ now()->year }} {{ $brand['company'] }}</span>
+            <span>© {{ now(\App\Modules\Tenancy\Context\SiteTime::DEFAULT_ZONE)->year }} {{ $brand['company'] }}</span>
             @if ($brand['privacy'] !== null)<a href="{{ $brand['privacy'] }}">{{ __('price_page.privacy') }}</a>@endif
             @if ($brand['terms'] !== null)<a href="{{ $brand['terms'] }}">{{ __('price_page.terms') }}</a>@endif
         </div>

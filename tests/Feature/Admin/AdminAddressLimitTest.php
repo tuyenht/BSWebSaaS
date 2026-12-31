@@ -502,7 +502,7 @@ it('keeps a limit saved with an address of Cloudflare as it is, and lets its own
 
     // a list that would shut them out is not saved, with no address to offer
     [, $update] = iplUpdate($this, '198.51.100.9', ['ips.0.address' => '203.0.113.0/24'], ['save']);
-    expect($update['effects']['html'])->toContain('Chưa lưu: danh sách này sẽ chặn chính bạn.')->toContain('Danh sách không còn địa chỉ nào cho bạn vào từ tên miền này')->not->toContain('data-adv-ip-lock-add')
+    expect($update['effects']['html'])->toContain('Chưa lưu: danh sách này có thể chặn chính bạn.')->toContain('Danh sách đang thiếu 198.51.100.0/24')->not->toContain('data-adv-ip-lock-add')
         ->and(ipStored()['entries'])->toHaveCount(2)->and(ipStored()['entries'][0]['address'])->toBe('198.51.100.0/24');
 
     // told to switch it off, and that it stays off here; once it is off on the page, only the latter
@@ -515,6 +515,94 @@ it('keeps a limit saved with an address of Cloudflare as it is, and lets its own
 
     iplUpdate($this, '198.51.100.9', [], ['toggleIp', 'save']);
     expect(ipStored()['on'])->toBeFalse();
+});
+
+it('takes no address of Cloudflare off the list from a domain where the next visit may come from it', function (): void {
+    iplOwnCloudflare();
+    ipLimit(['198.51.100.0/25', '198.51.100.128/25', '203.0.113.24']);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+
+    // this request comes from the first of the two
+    [, $update] = iplUpdate($this, '198.51.100.9', ['ips.1.address' => '203.0.113.88'], ['save']);
+    expect($update['effects']['html'])->toContain('data-adv-err="ip-lock"')->toContain('Danh sách đang thiếu 198.51.100.128/25')
+        ->and(array_column(ipStored()['entries'], 'address'))->toBe(['198.51.100.0/25', '198.51.100.128/25', '203.0.113.24']);
+
+    // any other address may go, and from one of their own so may Cloudflare's
+    iplUpdate($this, '198.51.100.9', ['ips.2.address' => '203.0.113.0/24'], ['save']);
+    expect(array_column(ipStored()['entries'], 'address'))->toBe(['198.51.100.0/25', '198.51.100.128/25', '203.0.113.0/24']);
+    iplUpdate($this, '203.0.113.24', ['ips.1.address' => '203.0.113.88'], ['save']);
+    expect(array_column(ipStored()['entries'], 'address'))->toBe(['198.51.100.0/25', '203.0.113.88', '203.0.113.0/24']);
+});
+
+it('says the limit is off since, when another tab switched it off and this one took off an address of Cloudflare', function (): void {
+    iplOwnCloudflare();
+    ipLimit(['198.51.100.0/24', '203.0.113.24']);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+
+    [, $update] = iplUpdate($this, '198.51.100.9', ['ips.0.address' => '203.0.113.88'], ['save'], null, fn () => ipLimit(['203.0.113.24'], false));
+    expect($update['effects']['html'])->toContain('data-adv-err="ip-list"')->toContain('Chưa lưu: giới hạn này đang tắt')->toContain('data-adv-ip-chip="off"')->not->toContain('data-adv-err="ip-lock"')
+        ->and(ipStored())->toEqual(['on' => false, 'entries' => [['address' => '203.0.113.24', 'note' => '']]]);
+});
+
+it('holds on to an address of Cloudflare another tab puts back while this save takes it off', function (): void {
+    iplOwnCloudflare();
+    ipLimit(['198.51.100.0/25', '198.51.100.128/25', '203.0.113.24']);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+    $theirs = ipStored();
+    $waited = 0;
+    DB::listen(function (QueryExecuted $query) use (&$waited, $theirs): void {
+        if ($waited === 0 && str_contains($query->sql, 'for no key update')) {
+            $waited++;
+            DB::connection('pgsql_admin')->table('site_settings')->where(['site_id' => 1, 'group_name' => AdminAddressLimit::GROUP, 'key' => AdminAddressLimit::KEY])
+                ->update(['value' => json_encode($theirs)]);
+        }
+    });
+
+    // gone from the stored list when this save is checked, back in it once the lock is held
+    [, $update] = iplUpdate($this, '198.51.100.9', ['ips.1.address' => '203.0.113.88'], ['save'], null, function () use (&$waited): void {
+        $waited = 1;
+        ipLimit(['198.51.100.0/25', '203.0.113.24']);
+        $waited = 0;
+    });
+
+    expect($waited)->toBe(1)->and(ipStored())->toEqual($theirs)->and($update['effects']['html'])->toContain('data-adv-err="ip-list"');
+});
+
+it('is not switched on with an address of Cloudflare left in the list, and keeps it while it is off', function (): void {
+    iplOwnCloudflare();
+    ipLimit(['198.51.100.0/24', '203.0.113.24'], false);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+
+    [, $update] = iplUpdate($this, '203.0.113.24', [], ['toggleIp', 'save']);
+    expect($update['effects']['html'])->toContain('địa chỉ của Cloudflare')->toContain('Chưa lưu được')
+        ->and(ipStored())->toEqual(['on' => false, 'entries' => [['address' => '198.51.100.0/24', 'note' => ''], ['address' => '203.0.113.24', 'note' => '']]]);
+
+    // another part saved while it is off leaves the row alone; without it the limit goes on
+    advSeenRow();
+    iplUpdate($this, '203.0.113.24', ['ips.1.note' => 'Văn phòng', 'addresses' => '203.0.113.88'], ['save']);
+    expect(ipStored()['entries'])->toHaveCount(2);
+    iplUpdate($this, '203.0.113.24', ['ips.0.address' => '203.0.113.88'], ['toggleIp', 'save']);
+    expect(ipStored()['on'])->toBeTrue()->and(array_column(ipStored()['entries'], 'address'))->toBe(['203.0.113.88', '203.0.113.24']);
+});
+
+it('saves nothing when another tab switches the limit off while this save switches it on with an address of Cloudflare', function (): void {
+    config(['services.cloudflare.edge_ranges' => ['198.51.100.0/24']]);
+    ipLimit(['198.51.100.0/24', '203.0.113.24'], false);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+    $theirs = ['on' => false, 'entries' => [['address' => '198.51.100.0/24', 'note' => ''], ['address' => '203.0.113.24', 'note' => '']]];
+    $waited = 0;
+    DB::listen(function (QueryExecuted $query) use (&$waited, $theirs): void {
+        if ($waited === 0 && str_contains($query->sql, 'for no key update')) {
+            $waited++;
+            DB::connection('pgsql_admin')->table('site_settings')->where(['site_id' => 1, 'group_name' => AdminAddressLimit::GROUP, 'key' => AdminAddressLimit::KEY])
+                ->update(['value' => json_encode($theirs)]);
+        }
+    });
+
+    // on in another tab since this page was opened, off again just before this save gets the lock
+    [, $update] = iplUpdate($this, '203.0.113.24', [], ['toggleIp', 'save'], null, fn () => ipLimit(['198.51.100.0/24', '203.0.113.24']));
+
+    expect($waited)->toBe(1)->and(ipStored())->toEqual($theirs)->and($update['effects']['html'])->toContain('data-adv-err="ip-list"');
 });
 
 it('gives no advice to switch the limit off to a member who cannot, nor to a support session', function (string $who): void {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Entries;
 
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
+use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Shared\Support\Cast;
 
 /**
@@ -18,7 +19,9 @@ final class PageMoveWords
     {
         return match ($refused->reason) {
             'too_deep' => self::depth($refused->height),
-            'path_taken' => Cast::string(__('entries.move_path_taken', ['path' => $refused->path])),
+            // an address the website keeps for its own files or search: no other page has it, so the path of this page or of one above it must change
+            'path_taken' => Cast::string(__($refused->getPrevious() instanceof RouteConflictException && $refused->getPrevious()->reserved()
+                ? 'entries.move_path_reserved' : 'entries.move_path_taken', ['path' => $refused->path])),
             // the schedule that is locked: the page's own, or that of a page under it, by its name
             'page_scheduled', 'subpage_scheduled' => $refused->sentence,
             default => Cast::string(__('entries.move_refused_'.$refused->reason)),

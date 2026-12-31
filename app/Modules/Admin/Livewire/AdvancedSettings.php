@@ -764,8 +764,9 @@ final class AdvancedSettings extends Component
                         throw new SettingsChangeRejected('address_unknown', 'ip');
                     }
                     $this->savedLimit = $wasIp;
-                    // checkIps() lets anything pass while this tab has the limit off; on since, it would drop those rows unseen
-                    if ($on && ! $this->ipOn && $this->hasFaultyIp()) {
+                    // checkIps() lets anything pass while this tab has the limit off, and judged the switch as it was
+                    // stored then: changed since, a row it let pass would be dropped unseen
+                    if ($on && $this->hasFaultyIp()) {
                         throw new SettingsChangeRejected('changed_since', 'ip');
                     }
                     $ip = ['on' => $on, 'entries' => $this->mergedIps($wasIp['entries'], $this->storedIps())];
@@ -774,7 +775,7 @@ final class AdvancedSettings extends Component
                     if (count($addresses) > AdminAddressLimit::MAX_ENTRIES) {
                         throw new SettingsChangeRejected('many', 'ip');
                     }
-                    if ($on && ($addresses === [] || (! self::inSupport() && ! AdminAddressLimit::covers($addresses, request()->ip())))) {
+                    if ($on && ($addresses === [] || $this->shutsOut($addresses))) {
                         throw new SettingsChangeRejected('changed_since', 'ip');
                     }
                     if (! self::sameValue($ip, $savedIp ?? ['on' => false, 'entries' => []])) {
@@ -1014,15 +1015,54 @@ final class AdvancedSettings extends Component
         };
     }
 
-    /** edgeFault() for the admin limit, whose list keeps those it had when this page opened, or has now (they may be how its owner gets in). */
+    /**
+     * edgeFault() for the admin limit, whose list keeps those it had when this page opened, or has now (they may
+     * be how its owner gets in). Not when the limit is switched on here: nobody gets in by them today, and from
+     * then on they would let in everyone who comes through that Cloudflare.
+     */
     private function newEdgeFault(string $address): ?string
     {
         $fault = self::edgeFault($address);
-        if ($fault === null || array_key_exists($address, $this->loadedIps ?? [])) {
+        if ($fault === null) {
             return null;
         }
+        if ($this->ipOn && in_array('ip.on', $this->unsavedFields(), true) && ! $this->savedLimit()['on']) {
+            return $fault;
+        }
 
-        return in_array($address, array_column($this->savedLimit()['entries'], 'address'), true) ? null : $fault;
+        return array_key_exists($address, $this->loadedIps ?? []) || in_array($address, array_column($this->savedLimit()['entries'], 'address'), true) ? null : $fault;
+    }
+
+    /**
+     * Whether the limit with $addresses would shut out the person saving it. Where their own address is unknown
+     * each request may come from another of Cloudflare's, so there every one the saved list holds must stay.
+     *
+     * @param  list<string>  $addresses
+     */
+    private function shutsOut(array $addresses): bool
+    {
+        if (self::inSupport()) {
+            return false;
+        }
+        if (! AdminAddressLimit::covers($addresses, request()->ip())) {
+            return true;
+        }
+
+        return ! self::addressKnown() && $this->edgeTakenOff($addresses) !== [];
+    }
+
+    /**
+     * The addresses of Cloudflare's in the saved limit that $addresses lacks.
+     *
+     * @param  list<string>  $addresses
+     * @return list<string>
+     */
+    private function edgeTakenOff(array $addresses): array
+    {
+        return array_values(array_filter(
+            array_diff(array_column($this->savedLimit()['entries'], 'address'), $addresses),
+            static fn (string $address): bool => self::edgeFault($address) !== null,
+        ));
     }
 
     /**
@@ -1217,12 +1257,17 @@ final class AdvancedSettings extends Component
             if ($this->ipTried) {
                 $this->addError('ip.list', __('admin.adv.ip.err_many', ['max' => AdminAddressLimit::MAX_ENTRIES]));
             }
-        } elseif ($valid !== [] && ! self::inSupport() && ! AdminAddressLimit::covers($valid, request()->ip())) {
-            // the very address this save comes from must stay in, or the save locks its owner out
+        } elseif ($valid !== [] && $this->shutsOut($valid)) {
             $ok = false;
             if ($this->ipTried) {
                 $me = self::myAddress();
-                $this->addError('ip.lock', $me === null ? __('admin.adv.ip.lock_unknown') : __('admin.adv.ip.lock', ['ip' => $me]));
+                if ($me === null && ! $this->savedLimit()['on']) {
+                    // switched off in another tab since: it cannot go on again here
+                    $this->ipSavedOn = false;   // as it is stored: the chip and the box above say the same as the error
+                    $this->addError('ip.list', Cast::string(__('admin.adv.ip.unknown_undo')));
+                } else {
+                    $this->addError('ip.lock', $me === null ? __('admin.adv.ip.lock_unknown', ['list' => implode(', ', $this->edgeTakenOff($valid))]) : __('admin.adv.ip.lock', ['ip' => $me]));
+                }
             }
         }
 
@@ -1308,8 +1353,8 @@ final class AdvancedSettings extends Component
      * The typed list: each address once, as NetworkAddress keeps it, and the first fault of each line
      * (by its number in the box). Addresses on one line may stand apart by spaces, commas or semicolons.
      * An address of Cloudflare's own, or a range with some of them, is a fault (`edge`, `edge_wide`): on a customer's domain behind their own
-     * Cloudflare it is what the app sees in place of the visitor's (ClientAddress::known). Reading
-     * stops at too much text (`long`), or too many addresses or lines with a fault (`many`).
+     * Cloudflare it is what the app sees in place of the visitor's (ClientAddress::known). One the list
+     * held when this page opened is none: it would hold up every later save of the page. Reading stops at too much text (`long`), or too many addresses or lines with a fault (`many`).
      *
      * @return array{kept: list<string>, faults: array<int, array{text: string, error: string}>, stop: 'long'|'many'|null}
      */
@@ -1327,7 +1372,7 @@ final class AdvancedSettings extends Component
                 $address = NetworkAddress::normalize($text);
                 if (! $address['ok']) {
                     $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => $address['error']];
-                } elseif (($edge = self::edgeFault($address['address'])) !== null) {
+                } elseif (! in_array($address['address'], $this->loadedAddresses, true) && ($edge = self::edgeFault($address['address'])) !== null) {
                     $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => $edge];
                 } elseif (! in_array($address['address'], $kept, true)) {
                     $kept[] = $address['address'];

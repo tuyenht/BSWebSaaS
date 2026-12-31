@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\Entries\PageMoveWords;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Actions\MovePage;
 use App\Modules\Cms\Actions\PublishEntry;
@@ -240,6 +241,33 @@ it('refuses a nested move onto an address another page holds and leaves the tree
 
         expect($page->fresh()?->parent_id)->toBeNull()
             ->and(SiteRoute::query()->where('entry_id', $page->id)->value('path'))->toBe('/logo');
+    });
+});
+
+it('gives the real reason when the website keeps the address a nested move would give', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        mpPublisher();
+        mpNested();
+        $parent = mpPage('fonts');   // a draft: nothing stands at /fonts
+        $page = mpPage('bao-gia', status: 'published');
+
+        try {
+            app(MovePage::class)->handle($page, $parent, 0);
+            $this->fail('the move was not refused');
+        } catch (PageMoveRejectedException $refused) {
+            expect(PageMoveWords::why($refused))->toBe(__('entries.move_path_reserved', ['path' => '/fonts/bao-gia']));
+        }
+
+        expect(SiteRoute::query()->where('entry_id', $page->id)->value('path'))->toBe('/bao-gia');
+
+        // to the top level: there its own path is the kept one
+        $fonts = mpPage('fonts', $page, 'published');
+        try {
+            app(MovePage::class)->handle($fonts, null, 0);
+            $this->fail('the move was not refused');
+        } catch (PageMoveRejectedException $refused) {
+            expect(PageMoveWords::why($refused))->toBe(__('entries.move_path_reserved', ['path' => '/fonts']));
+        }
     });
 });
 

@@ -7,6 +7,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Validation\LayoutSlotInput;
 use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
@@ -65,10 +66,10 @@ function slotsFresh(): void
     }
 }
 
-/** A page with the year masked: the footer prints the machine clock's year, the content dates the test clock's. */
+/** A page with the year masked: the footer and the content's dates print the test clock's, files the machine clock's. */
 function slotsHtml(string $path, string $host = 'mau.platform.test'): string
 {
-    $html = str_replace(array_unique([date('Y'), now()->format('Y')]), '{year}', test()->get('http://'.$host.$path)->assertOk()->getContent());
+    $html = str_replace(array_unique([date('Y'), CarbonImmutable::now(SiteTime::DEFAULT_ZONE)->format('Y')]), '{year}', test()->get('http://'.$host.$path)->assertOk()->getContent());
 
     return (string) preg_replace('~/_view/[0-9A-Z]{26}~', '/_view/{entry}', $html); // the page's own view address
 }

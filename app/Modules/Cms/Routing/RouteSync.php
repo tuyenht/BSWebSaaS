@@ -19,7 +19,7 @@ use Illuminate\Database\Eloquent\Builder;
  * A→B→A rename cannot loop). A path resolves to exactly one target — a clash with a
  * DIFFERENT target raises RouteConflictException (a friendly "slug taken", not a DB 500);
  * this covers entry-vs-entry AND entry-vs-taxonomy (A2), and a path the platform keeps for a page of
- * its own (PathBuilder::RESERVED_PATHS: the site search) is refused the same way, unless the target already stands
+ * its own (PathBuilder::isReserved(): the site search, its file folders) is refused the same way, unless the target already stands
  * there (content from before the address was reserved keeps it). Runs inside the tenant context
  * (BelongsToSite + RLS scope every query to the site).
  */
@@ -279,7 +279,7 @@ final readonly class RouteSync
     }
 
     /** Whether the target's own route in $locale is already at $path. */
-    private function standsAt(string $locale, string $path, string $ownColumn, int $ownId): bool
+    public function standsAt(string $locale, string $path, string $ownColumn, int $ownId): bool
     {
         return SiteRoute::query()
             ->where('locale', $locale)

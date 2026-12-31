@@ -282,6 +282,10 @@
       "js": 1420,
       "css": 0
     },
+    "resources/js/media-picker-gdrive.js": {
+      "js": 3866,
+      "css": 0
+    },
     "resources/js/media-picker-uploader.js": {
       "js": 76850,
       "css": 920

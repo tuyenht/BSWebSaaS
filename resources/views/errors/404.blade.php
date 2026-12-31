@@ -70,7 +70,7 @@
     </main>
 
     <footer class="site-footer" role="contentinfo">
-        <div class="site-footer__bottom">{{ __('storefront.rights', ['year' => now()->year, 'name' => $brandName], $noticeLang) }}</div>
+        <div class="site-footer__bottom">{{ __('storefront.rights', ['year' => now(\App\Modules\Tenancy\Context\SiteTime::DEFAULT_ZONE)->year, 'name' => $brandName], $noticeLang) }}</div>
     </footer>
 </body>
 </html>
