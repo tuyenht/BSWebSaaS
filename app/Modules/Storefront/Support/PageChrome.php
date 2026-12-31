@@ -8,9 +8,11 @@ use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Navigation\MenuResolver;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\Markdown\PageFormat;
+use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Chrome\FloatingContact;
@@ -101,7 +103,8 @@ final readonly class PageChrome
             'trial' => $trial,
             'menu' => $menus['primary'] ?? [],
             'mobileMenu' => $mobileMenu,
-            'footerMenu' => $footer === null ? [] : ($menus[$footer['region']] ?? []),
+            // A footer whose area has no menu keeps the main menu's links, as the classic footer lists them.
+            'footerMenu' => $footer === null ? [] : StorefrontChrome::footerColumns($menus[$footer['region']] ?? [], $menus['primary'] ?? [], Cast::string(__('storefront.nav_footer', [], $locale))),
             'header' => $header,
             // The notice bar above the header, in the page's language (read with the header's setting; null = none).
             'noticeBar' => StorefrontChrome::notice($this->settings->get('storefront', 'notice'), $locale),
@@ -126,8 +129,11 @@ final readonly class PageChrome
             // Site-ownership meta tags (Google, Bing, Facebook), read with the other storefront settings.
             'verification' => SiteVerification::tags($this->settings->get('storefront', 'verification')),
             // The site's Cloudflare Web Analytics token, for the beacon that closes the page (null = none,
-            // or the admin's preview, which is no visitor's page view).
-            'webAnalytics' => PreviewMode::on() ? null : WebAnalytics::token($this->settings->get('storefront', 'web_analytics')),
+            // or the admin's preview, which is no visitor's page view). Like every tracking tool it runs only
+            // while the plan has them (the plan's answer comes with the settings: no query of its own).
+            'webAnalytics' => PreviewMode::on() || ! SiteIntegrations::allowedFrom($this->settings->plan(SiteIntegrations::FEATURE_INTEGRATIONS))
+                ? null
+                : WebAnalytics::token($this->settings->get('storefront', 'web_analytics')),
             // The logo and footer home links stay in the page's language (/en for an English page).
             'homeUrl' => $this->paths->publicUrl('/', $locale),
             // The website's llms.txt in the page's language, named by the head of a page AI tools may read (PageReadings).

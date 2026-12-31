@@ -258,6 +258,13 @@ it('without the plan’s tracking tools is not switched on or changed, and may b
     });
     icfStore(['cloudflare_token' => ICF_TOKEN]);
 
+    // the saved token shows as paused, not as running: the website does not print it
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $html = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->html();
+        $row = substr($html, (int) strpos($html, 'data-int-cloudflare'), 9000);
+        expect($row)->toContain('data-paused-chip')->toContain('data-paused-status')->not->toContain(__('admin.int.conn_browser'));
+    });
+
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->set('cloudflareToken', ICF_OTHER)->call('save')->assertSet('toast', __('admin.int.tools_locked'));

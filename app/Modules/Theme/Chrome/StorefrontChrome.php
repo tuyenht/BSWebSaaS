@@ -336,18 +336,42 @@ final class StorefrontChrome
     }
 
     /**
+     * The rich footer's link columns: the menu of its area, else the main menu's top-level links in one
+     * column under $heading (what the classic footer lists), so a footer never loses its links. An item
+     * with no page of its own links nowhere and is left out. Pure: no query.
+     *
+     * @param  array<mixed>  $menu  the resolved menu of the footer's area
+     * @param  array<mixed>  $main  the resolved main menu
+     * @return array<mixed>
+     */
+    public static function footerColumns(array $menu, array $main, string $heading): array
+    {
+        if ($menu !== []) {
+            return $menu;
+        }
+        $links = [];
+        foreach ($main as $item) {
+            if (is_array($item) && ($item['url'] ?? '#') !== '#') {
+                $links[] = ['children' => []] + $item;
+            }
+        }
+
+        return $links === [] ? [] : [['label' => $heading, 'url' => '#', 'active' => false, 'children' => $links]];
+    }
+
+    /**
      * The site's branches and factories with every field, for a branch map or card list: the same
      * `storefront.footer.factories` list the footer reads (the footer keeps its own shorter shape and
      * its first MAX_FACTORIES), up to MAX_BRANCHES, an item without a title left out as the footer
      * does. Each value is read defensively, as footer() does: texts in the page's language, a map
      * link that passes SafeLink, a key that is a slug and not taken by an earlier item, a map search
-     * text of at most MAX_MAP_QUERY characters, coordinates only as an in-range pair, the picture as
+     * text of at most MAX_MAP_QUERY characters, a phone number that can be dialled, coordinates only as an in-range pair, the picture as
      * the library id the settings check stored (resolved by the caller, in one query for the list).
      * Pure: no query.
      *
      * @param  mixed  $raw  the stored `storefront.footer` value (an array when set)
      * @param  list<string>  $mapHosts  hosts a map link may point at (empty = any web host)
-     * @return list<array{key: string|null, title: string, full_name: string|null, locality: string|null, area: int|null, name: string|null, address: string|null, map_url: string|null, map_query: string|null, lat: float|null, lng: float|null, approximate: bool, image_media_id: int|null}>
+     * @return list<array{key: string|null, title: string, full_name: string|null, locality: string|null, area: int|null, name: string|null, address: string|null, phone: string|null, map_url: string|null, map_query: string|null, lat: float|null, lng: float|null, approximate: bool, image_media_id: int|null}>
      */
     public static function branches(mixed $raw, string $locale, string $default, array $mapHosts = []): array
     {
@@ -378,6 +402,7 @@ final class StorefrontChrome
             $lat = self::degrees($item['lat'] ?? null, 90);
             $lng = self::degrees($item['lng'] ?? null, 180);
             $image = $item['image_media_id'] ?? null;
+            $phone = $item['phone'] ?? null;
 
             $branches[] = [
                 'key' => $key,
@@ -387,6 +412,7 @@ final class StorefrontChrome
                 'area' => is_int($area) && $area >= 1 && $area <= 10_000_000 ? $area : null,
                 'name' => self::text($item['name'] ?? null, $locale, $default, self::MAX_FOOTER_TEXT),
                 'address' => self::text($item['address'] ?? null, $locale, $default, self::MAX_FOOTER_TEXT),
+                'phone' => is_string($phone) && SafeLink::tel($phone) !== null ? trim($phone) : null,
                 'map_url' => self::external($item['map_url'] ?? null, $mapHosts),
                 'map_query' => $query,
                 'lat' => $lat !== null && $lng !== null ? $lat : null,

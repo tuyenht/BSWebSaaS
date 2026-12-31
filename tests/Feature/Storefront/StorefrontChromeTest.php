@@ -620,3 +620,17 @@ it('gives a page led by a title band a single h1, the band’s, defaulting to th
         ->toContain('<h2 class="page-band__title">Phần hai</h2>')
         ->not->toContain('page__title');
 });
+
+it('keeps the main menu’s links in the footer of a site with no footer menu, and hides the address with the other contacts', function (): void {
+    $siteId = sfcSite();
+    sfcSetting($siteId, 'footer', ['legal' => ['show_contact' => false]]);
+    $html = (string) $this->get('http://mau.platform.test/')->assertOk()->getContent();
+    $footer = substr($html, (int) strpos($html, '<footer class="sf-footer'));
+
+    expect($footer)->toContain('<h2 class="sf-footer__heading">')->toContain(__('storefront.nav_footer', [], 'vi'))->toContain('class="sf-footer__link"')
+        ->not->toContain(__('storefront.head_office', [], 'vi').':');
+
+    sfcSetting($siteId, 'footer', ['legal' => ['show_contact' => true]]);
+    app()->forgetScopedInstances();
+    expect((string) $this->get('http://mau.platform.test/')->getContent())->toContain(__('storefront.head_office', [], 'vi').':');
+});

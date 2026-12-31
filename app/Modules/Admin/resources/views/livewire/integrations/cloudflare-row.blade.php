@@ -7,6 +7,9 @@
     $state = $cloudflareOn ? __('admin.int.off') : __('admin.int.on');
     $empty = trim($cloudflareToken) === '';
     $connected = $cloudflareOn && \App\Modules\Theme\Chrome\WebAnalytics::valid(trim($cloudflareToken));
+    // switched on, but the plan has no tracking tools: the website does not print it (PageChrome)
+    $held = $paused && $cloudflareOn;
+    $live = $connected && ! $held;
 @endphp
 <div @class(['rounded-lg border px-3.5 py-3', 'border-primary-text/25 bg-surface-muted' => $cloudflareOn, 'border-border bg-surface' => ! $cloudflareOn])
      x-data="{ me: 't-cloudflare', tested: false }" wire:key="int-cloudflare" data-int-cloudflare>
@@ -44,6 +47,9 @@
                                    placeholder="0123456789abcdef0123456789abcdef" aria-describedby="int-cloudflare-hint" aria-label="{{ __('admin.int.field_aria', ['field' => $fieldLabel, 'name' => $name]) }}" />
             </div>
             <div class="flex flex-wrap items-center gap-2.5">
+                @if ($held)
+                    @include('admin::livewire.integrations.paused-chip')
+                @endif
                 @if ($connected)
                     <span class="{{ $badge }} bg-success-soft font-semibold text-success-text"><x-bs-admin::icon name="ri-checkbox-circle-fill" class="{{ $small }}" />{{ __('admin.int.valid') }}</span>
                 @endif
@@ -64,16 +70,20 @@
                 </div>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <p class="flex items-center gap-1.5 text-caption {{ $connected ? 'text-success-text' : 'text-text-muted' }}">
-                    <x-bs-admin::icon :name="$connected ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />{{ $connected ? __('admin.int.conn_browser') : __('admin.int.status_wait') }}
-                </p>
-                @if ($connected)
+                @if ($held)
+                    @include('admin::livewire.integrations.paused-status')
+                @else
+                    <p class="flex items-center gap-1.5 text-caption {{ $live ? 'text-success-text' : 'text-text-muted' }}">
+                        <x-bs-admin::icon :name="$live ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />{{ $live ? __('admin.int.conn_browser') : __('admin.int.status_wait') }}
+                    </p>
+                @endif
+                @if ($live)
                     <button type="button" class="{{ $testBtn }}" x-on:click="tested = true" aria-label="{{ __('admin.int.test_btn_aria', ['name' => $name]) }}">
                         <x-bs-admin::icon name="ri-flask" class="{{ $chipIcon }}" />{{ __('admin.int.test_btn') }}
                     </button>
                 @endif
             </div>
-            @if ($connected)
+            @if ($live)
                 {{-- always there, so that the words are announced when they appear --}}
                 <div role="status">
                     <template x-if="tested">
