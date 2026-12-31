@@ -1808,11 +1808,23 @@ export function builder(cfg) {
         toggleMenu() {
             this.menu = !this.menu;
             if (this.menu) {
-                // the checked frame size when the sizes are shown (1023px and below), else the first item
-                this.$nextTick(() => {
+                // the frame after the one that shows it: until then it has no place on the screen and takes no focus
+                this.$nextTick(() => requestAnimationFrame(() => {
+                    if (!this.menu) {
+                        return;
+                    }
+                    // it hangs from the right edge of «⋯», which stands at the left of the screen once enlarged
+                    // text has wrapped the bar: moved in as far as it would run out there
+                    const box = this.$refs.menu;
+                    box.style.marginRight = '';
+                    const left = box.getBoundingClientRect().left;
+                    if (left < 8) {
+                        box.style.marginRight = `${left - 8}px`;
+                    }
+                    // the checked frame size when the sizes are shown (1023px and below), else the first item
                     const items = this.menuItems();
                     (items.find((el) => el.getAttribute('aria-checked') === 'true') || items[0])?.focus();
-                });
+                }));
             }
         },
 
