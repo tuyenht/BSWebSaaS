@@ -55,6 +55,12 @@
         'minutes' => __('admin.rte.minutes'), 'pick' => __('admin.rte.block_pick'),
         'colorText' => __('admin.rte.color_text_one'), 'colorBg' => __('admin.rte.color_bg_one'),
         'sheet' => ['para' => __('admin.rte.g_style'), 'size' => __('admin.rte.size'), 'color' => __('admin.rte.color')],
+        // the preview card of a video (admin-rich-editor-video.js)
+        'video' => [
+            'edit' => __('catalog.video_edit_title'), 'remove' => __('catalog.video_card_delete'), 'removeTitle' => __('catalog.video_delete'),
+            'autoplay' => __('catalog.video_card_autoplay'), 'loop' => __('catalog.video_card_loop'), 'noControls' => __('catalog.video_card_no_controls'),
+            'saved' => __('catalog.video_saved'), 'removed' => __('catalog.video_removed'), 'gone' => __('catalog.video_gone'),
+        ],
         'img' => [
             'titleNew' => __('admin.rte.img_title_new'), 'titleEdit' => __('admin.rte.img_title_edit'), 'unnamed' => __('admin.rte.img_unnamed'),
             'save' => __('admin.rte.img_save'), 'insert' => __('admin.rte.img_insert'),

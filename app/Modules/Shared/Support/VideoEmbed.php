@@ -25,12 +25,13 @@ final class VideoEmbed
 
     /**
      * $autoplay starts the video muted (browsers block audible autoplay), $loop plays it again from
-     * the start, $controls false hides the player's bar, $ratio is one of RATIOS (anything else draws 16:9).
+     * the start, $controls false hides the player's bar, $ratio is one of RATIOS (anything else draws 16:9),
+     * $keepPlace carries the address's youtube start second or vimeo private hash into the player.
      */
-    public static function html(string $url, bool $autoplay = false, bool $loop = false, bool $controls = true, string $ratio = '16/9'): ?string
+    public static function html(string $url, bool $autoplay = false, bool $loop = false, bool $controls = true, string $ratio = '16/9', bool $keepPlace = false): ?string
     {
         // a video that starts on its own keeps its bar, so a visitor can always pause it
-        $src = self::embedSrc(trim($url), $autoplay, $loop, $controls || $autoplay);
+        $src = self::embedSrc(trim($url), $autoplay, $loop, $controls || $autoplay, $keepPlace);
         if ($src === null) {
             return null;
         }
@@ -129,17 +130,23 @@ final class VideoEmbed
         return $player;
     }
 
-    private static function embedSrc(string $url, bool $autoplay, bool $loop, bool $controls): ?string
+    private static function embedSrc(string $url, bool $autoplay, bool $loop, bool $controls, bool $keepPlace): ?string
     {
         $video = self::parse($url);
         if ($video === null) {
             return null;
         }
-        ['provider' => $provider, 'id' => $id] = $video;
+        ['provider' => $provider, 'id' => $id, 'start' => $start, 'hash' => $hash] = $video;
 
         $options = $provider === 'youtube'
             ? ['rel=0', ...($autoplay ? ['autoplay=1', 'mute=1'] : []), ...($loop ? ['loop=1', "playlist={$id}"] : []), ...($controls ? [] : ['controls=0'])]
             : [...($autoplay ? ['autoplay=1', 'muted=1'] : []), ...($loop ? ['loop=1'] : []), ...($controls ? [] : ['controls=0'])];
+        if ($keepPlace && $start !== null) {
+            $options[] = "start={$start}";
+        }
+        if ($keepPlace && $hash !== null) {
+            $options[] = "h={$hash}";
+        }
         $base = $provider === 'youtube' ? "https://www.youtube-nocookie.com/embed/{$id}" : "https://player.vimeo.com/video/{$id}";
 
         return $base.($options !== [] ? '?'.implode('&', $options) : '');

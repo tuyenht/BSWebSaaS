@@ -158,21 +158,85 @@ trait WithMediaLibraryPicker
     /** One of VideoEmbed::RATIOS' keys. */
     public string $videoRatio = '16/9';
 
+    /**
+     * Set while the dialog edits a video already in the text: the editor's own number for the card
+     * that was pressed, sent back with the answer so it changes that card and no other.
+     */
+    #[Locked]
+    public ?int $videoEditing = null;
+
     /** The dialog's fields, whose errors it clears (never the host form's). */
     private const array VIDEO_FIELDS = ['videoUrl', 'videoAutoplay', 'videoLoop', 'videoControls', 'videoRatio'];
 
     public function openVideoDialog(): void
     {
         abort_unless(Gate::allows('media.view'), 403);
-        $this->reset('videoUrl', 'videoAutoplay', 'videoLoop', 'videoControls', 'videoRatio');
-        $this->resetErrorBag(self::VIDEO_FIELDS);
+        $this->resetVideoDialog();
         $this->showVideoDialog = true;
+    }
+
+    /**
+     * The dialog for a video in the text, opened from its card: the address and the options are read
+     * here from the frame's player address, by VideoEmbed's strict reading. $src and $classes are the
+     * pressed frame's address and its wrapper's classes; an address that is no youtube or vimeo video
+     * opens an empty field that says so.
+     */
+    public function openVideoEdit(mixed $edit, mixed $src, mixed $classes = ''): void
+    {
+        abort_unless(Gate::allows('media.view'), 403);
+        if (! is_int($edit) || $edit < 1 || ! is_string($src) || strlen($src) > 2048 || ! is_string($classes)) {
+            return;
+        }
+
+        $this->resetVideoDialog();
+        $this->videoEditing = $edit;
+        $this->showVideoDialog = true;
+
+        $src = str_starts_with($src, '//') ? 'https:'.$src : $src;
+        $player = VideoEmbed::player($src);
+        if ($player === null) {
+            $this->addError('videoUrl', __('catalog.video_unsupported'));
+
+            return;
+        }
+
+        $flags = VideoEmbed::flags($src);
+        $this->videoUrl = $player['watch'];
+        $this->videoAutoplay = $flags['autoplay'];
+        $this->videoLoop = $flags['loop'];
+        $this->videoControls = $flags['controls'] || $flags['autoplay'];
+        foreach (VideoEmbed::RATIOS as $ratio => $modifier) {
+            if ($modifier !== null && in_array($modifier, explode(' ', $classes), true)) {
+                $this->videoRatio = $ratio;
+            }
+        }
+    }
+
+    /** «Xóa video» in the dialog: the editor takes out the card it was opened from. */
+    public function removeEmbeddedVideo(): void
+    {
+        abort_unless(Gate::allows('media.view'), 403);
+        if ($this->videoEditing === null) {
+            return;
+        }
+
+        $this->dispatch('admin-editor-replace-video', edit: $this->videoEditing, html: null);
+        $this->resetVideoDialog();
+        $this->showVideoDialog = false;
     }
 
     public function closeVideoDialog(): void
     {
         $this->resetErrorBag(self::VIDEO_FIELDS);
         $this->showVideoDialog = false;
+        $this->videoEditing = null;
+        $this->dispatch('admin-editor-video-closed');
+    }
+
+    private function resetVideoDialog(): void
+    {
+        $this->reset('videoUrl', 'videoAutoplay', 'videoLoop', 'videoControls', 'videoRatio', 'videoEditing');
+        $this->resetErrorBag(self::VIDEO_FIELDS);
     }
 
     /** Build the canonical responsive embed server-side and hand it to the editor island. */
@@ -199,7 +263,8 @@ trait WithMediaLibraryPicker
             return;
         }
 
-        $html = VideoEmbed::html($this->videoUrl, $this->videoAutoplay, $this->videoLoop, $this->videoControls, $this->videoRatio);
+        // an edit keeps the start second or private hash of the address the field shows
+        $html = VideoEmbed::html($this->videoUrl, $this->videoAutoplay, $this->videoLoop, $this->videoControls, $this->videoRatio, keepPlace: $this->videoEditing !== null);
         if ($html === null) {
             // A full web address the embedder cannot play names what it can play; anything else is not an address yet.
             $isAddress = preg_match('~^https?://~i', trim($this->videoUrl)) === 1;
@@ -208,9 +273,12 @@ trait WithMediaLibraryPicker
             return;
         }
 
-        $this->dispatch('admin-editor-insert-html', html: $html);
-        $this->reset('videoUrl', 'videoAutoplay', 'videoLoop', 'videoControls', 'videoRatio');
-        $this->resetErrorBag(self::VIDEO_FIELDS);
+        if ($this->videoEditing === null) {
+            $this->dispatch('admin-editor-insert-html', html: $html);
+        } else {
+            $this->dispatch('admin-editor-replace-video', edit: $this->videoEditing, html: $html);
+        }
+        $this->resetVideoDialog();
         $this->showVideoDialog = false;
     }
 

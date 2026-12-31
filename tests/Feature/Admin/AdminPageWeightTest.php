@@ -89,7 +89,9 @@ it('keeps the post editor within its page weight', function (): void {
         // then «Màn hình đã khóa» (board 01) on every page of a website's admin: the whole box, because it must cover the page with no
         // network too: its states, words and six icons (11.6 KB, 2.9 KB as sent, none per row), and its row in the
         // user menu; 360.3 KB with both
-        ->and($weight['kb'])->toBeLessThanOrEqual(361.0)
+        // then the words of the video preview card in the writing frame (board 06): its line's options, «Xóa» and the
+        // three messages after a change, carried with the frame's other words; 361.6 KB
+        ->and($weight['kb'])->toBeLessThanOrEqual(361.6)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
