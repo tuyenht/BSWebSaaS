@@ -24,8 +24,8 @@ use Throwable;
  * A number that is missing, not a whole number or out of its range reads as its default, and so do all when
  * the row cannot be read: nobody is kept from signing in, or signed out, by a fault here. Read from the row
  * where it is used; only what keeps to a query budget takes its number from a shared copy that every change
- * drops: the public sign-up form (sharedPasswordMin()) and the admin's pages (idleMinutes()). Only the
- * platform's super admin changes them.
+ * drops: the public sign-up form and the length the account page names (sharedPasswordMin()), and the admin's
+ * pages (idleMinutes()). Only the platform's super admin changes them.
  */
 final readonly class SignInRules
 {
@@ -46,10 +46,13 @@ final readonly class SignInRules
         self::IDLE_MINUTES => ['min' => 15, 'max' => 120, 'default' => 120],
     ];
 
-    /** Where the number in force is kept as last found. */
+    /** Where the number in force is kept as a page last found it. */
     private const array SHARED_CACHE = [self::PASSWORD_MIN => 'security:password-min', self::IDLE_MINUTES => 'security:idle-minutes'];
 
-    /** Seconds a copy may be used when a change could not drop it. */
+    /**
+     * Seconds an old copy may go on when a change could not drop it, or when a page that had read the row
+     * before the change stored its number after it.
+     */
     private const int SHARED_SECONDS = 60;
 
     public function __construct(private PlatformSettings $platform) {}
@@ -60,7 +63,8 @@ final readonly class SignInRules
     }
 
     /**
-     * passwordMin() without reading a table, for a form anyone may open and send. A copy that holds no number
+     * passwordMin() without reading a table, for a form anyone may open and send and for a number a page only
+     * shows; never what decides on the account page, where passwordMin() is asked again. A copy that holds no number
      * the length may be is read anew, and the default a failed read leaves is never kept as the copy. A store
      * that fails is reported and does without the copy.
      */

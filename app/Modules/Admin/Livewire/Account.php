@@ -468,7 +468,8 @@ final class Account extends Component
         }
 
         if (Validator::make(['password' => $this->password], ['password' => [Password::defaults()]])->fails()) {
-            $this->addError('password', __('admin.account.pw_breached'));
+            // the length may have been raised since it was looked at above: then that is the reason, not a leak
+            $this->addError('password', $this->passwordErrors()['password'] ?? __('admin.account.pw_breached'));
 
             return;
         }
@@ -1757,7 +1758,7 @@ final class Account extends Component
             'keepsAuthenticator' => $this->tab === 'security' && $this->keepsAuthenticator($user),
             // whose rule the lines name: the platform's for its staff, else the website's
             'staffAccount' => $this->tab === 'security' && $this->isPlatformStaff($user),
-            'passwordMin' => $this->tab === 'security' ? app(SignInRules::class)->passwordMin() : 0,
+            'passwordMin' => $this->tab === 'security' ? app(SignInRules::class)->sharedPasswordMin() : 0,
             'twoFactorSince' => $twoFactorSince,
             'codesLeft' => $codesLeft,
             'emailCapText' => $this->emailCapText(),

@@ -4,11 +4,13 @@ use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Tenancy\Actions\ChangeDefaultSiteLocale;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /*
@@ -107,7 +109,7 @@ it('keeps the plain 404 for a scanner’s path, read before any setting, in the 
         ->toContain('<html lang="'.$lang.'">')
         ->toContain(__('storefront.not_found.title', [], $lang).' — Xưởng Trang Cũ')
         ->toContain(__('storefront.not_found.message', [], $lang))
-        ->toContain(__('storefront.rights', ['year' => now()->year, 'name' => 'Xưởng Trang Cũ'], $lang))
+        ->toContain(__('storefront.rights', ['year' => CarbonImmutable::now(SiteTime::DEFAULT_ZONE)->format('Y'), 'name' => 'Xưởng Trang Cũ'], $lang))
         ->not->toContain('style=')
         ->and($sql)->not->toContain('"site_settings"')
         ->and($sql)->not->toContain('"menu_assignments"');

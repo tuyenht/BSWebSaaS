@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\SignInRules;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
@@ -727,7 +728,9 @@ it('renders the member\'s own account page within its query budget', function ()
     $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=prefs')->assertOk());
     // «Bảo mật» asks once whether the member is platform staff, who may not turn the app off, and
     // reads the member's passkeys on this host in one query (measured 18, the prefs tab 16), and the
-    // website's switch that decides what the passkey card says (+1).
+    // website's switch that decides what the passkey card says (+1). The shortest length of a password
+    // comes from its shared copy, filled here as any earlier visit fills it.
+    app(SignInRules::class)->sharedPasswordMin();
     $security = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk());
 
     expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 3); // +1: the payment band under the top bar, one read

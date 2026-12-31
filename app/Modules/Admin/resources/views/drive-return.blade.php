@@ -1,7 +1,7 @@
-{{-- The end of a pick in Google Drive (board 13), in the window Google was opened in: whether the files
-     arrived, and the way to close it. It says nothing about who is looking. The message on the channel is
+{{-- The end of a pick in Google Drive (board 13), in the window Google was opened in, or of a start the server
+     did not take: whether the files arrived, and the way to close it. It says nothing about who is looking. The message on the channel is
      one fixed word, a hint to the picker to ask the server now; the token leaves the address bar, and after
-     files that arrived `done` stands there, so a reload says the same. The script is here because the page loads no script bundle; the admin sends no content policy. --}}
+     files that arrived `done` stands there, so a reload of it says the same. The script is here because the page loads no script bundle; the admin sends no content policy. --}}
 <!doctype html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full" @foreach ($chrome as $attr => $value) {{ $attr }}="{{ $value }}" @endforeach>
 <head>
