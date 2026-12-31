@@ -1,8 +1,8 @@
-# Release file: prod 7f1d94e9 → e37ce796 (main). No migration, no one-off command; the engine (scripts/deploy/deploy.sh) does
+# Release file: prod 7f1d94e9 → ff78d16c (main). No migration, no one-off command; the engine (scripts/deploy/deploy.sh) does
 # every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/7f1d94e9-e37ce796.sh
-# Range (`git log 7f1d94e9..e37ce796`): #2591, #2594, #2596, #2599, #2601, #2605, #2606, #2609, #2611, #2612, #2613, #2616; and
-#   #2602, #2604 (tests), #2600 (the release file before this one).
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/7f1d94e9-ff78d16c.sh
+# Range (`git log 7f1d94e9..ff78d16c`): #2591, #2594, #2596, #2599, #2601, #2605, #2606, #2609, #2611, #2612, #2613, #2616; and
+#   #2602, #2604, #2620 (tests), #2600 (the release file before this one).
 #
 # The database does not change and PgBouncer is not started again. No settings name is added or read anew (config/bs-ai.php loses
 #   one the code no longer reads, eval.prices), no package changes, no scheduled command is added or taken away. AiCatalogSeeder.php
@@ -14,7 +14,7 @@
 #   - «Tài khoản của tôi», for a person without the authenticator app, on a worker that had not opened it: the likeliest of all;
 #   - the code step of the sign-in, for such a person, on a worker that had not shown it. The code counted: opening the admin again works;
 #   - starting or finishing the connection of the website's mailbox;
-#   - «Tích hợp & Theo dõi» on a website whose plan lacks the tools; «Khách liên hệ» of a trial at or near its limit of mails; and,
+#   - «Tích hợp & Theo dõi» on a website whose plan lacks the tools or sending from the server; «Khách liên hệ» of a trial at or near its limit of mails; and,
 #     only while the platform invites to a higher plan, «Đường dẫn» where the plan locks it, «Tổng quan» of a trial near its room
 #     limit, and a section outside the plan;
 #   - the AI's texts for the plans on «Giá & bán hàng» and, rarely, an AI call on a worker that had only opened «Điều phối AI».
@@ -27,8 +27,8 @@
 # What visitors get: nothing changes. The files of the public pages change in their comments only, their stylesheet not at all.
 #
 # What the people of a website get:
-#   - «Bảo mật & Nâng cao», «Bắt buộc thành viên bật xác thực 2 lớp» (#2609, #2613): only the website's owner turns it on, with the
-#     app on for the own account, never during a support visit. From a member's next sign-in on, one without the app opens only
+#   - «Bảo mật & Nâng cao», «Bắt buộc thành viên bật xác thực 2 lớp» (#2609, #2613): only the website's owner, or the platform's operator, turns it on,
+#     with the app on for the own account, never during a support visit. From a member's next sign-in on, one without the app opens only
 #     «Tài khoản của tôi» until it is on, and one who has it cannot turn it off there meanwhile. A session from before goes on.
 #     The platform's own console and a live support visit are not asked. It is kept for each website on its own, off without a row,
 #     and there is no switch for the whole platform: SIGN-IN STAYS AS IT IS UNTIL AN OWNER TURNS IT ON. The older code never writes
@@ -92,7 +92,7 @@
 #   People check (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
 OLD=7f1d94e9c1dc9373d68c2e6e9e3643c4a7fbae49
-TARGET=e37ce79685a92de6475f245fa819b11a8ab79439
+TARGET=ff78d16c7af1053af7059bdae59bcb7a9db77baa
 HOST=ckanvinh.vn
 # asked in step 0 (old code) and step 8, each with the same answer, whatever it is: the public pages, the sitemap,
 # robots.txt, llms.txt, the search and its suggestions, an unknown address, an address behind the default language's code (/vi/…)
@@ -307,7 +307,7 @@ rel_before() { # steps 0 and 5, while the old code serves: a stop here leaves th
     s=$(sed -nE "$REL_ENV_ON" "$PROD/.env" | paste -sd' ') || die "không đọc được tên các khóa trong .env"
     [ -z "$s" ] || die ".env trên máy chủ có dòng $s không phải false, 0 hay để trống, trong khi bản này được duyệt cho lúc phần đó tắt. Website vẫn chạy bản cũ. Anh bỏ dòng đó khỏi .env rồi chạy lại từ bước này; hoặc nhắn AI làm tệp khai báo cho lúc nó bật"
     echo "OK   AI viết bài, AI viết lại đoạn văn, AI soát chữ, AI học văn phong và kết nối Claude Code sẽ vẫn tắt (.env không bật)"
-    rel_app "$old"
+    rel_app 'Website vẫn chạy bản cũ, và bản cũ không có chỗ tắt công tắc này. Nhắn AI xem dòng đó từ đâu ra trước khi lên'
 }
 rel_lists() { # the pages of the website that show lists, each with the address of every card (post, project, product), in the
     # order of the page, asked inside the server
