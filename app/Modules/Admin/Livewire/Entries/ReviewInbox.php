@@ -767,6 +767,7 @@ final class ReviewInbox extends Component
             return null;
         } catch (Throwable $e) {
             $this->addError('inbox', $this->conflict($e));
+            $this->waitingMemo = null;   // as in move()
 
             return null;
         }
@@ -812,7 +813,10 @@ final class ReviewInbox extends Component
         } catch (EntryNotGovernedException) {
             return Cast::string(__('admin.wfb.err_not_governed'));
         } catch (Throwable $e) {
-            return $this->conflict($e);
+            $said = $this->conflict($e);
+            $this->waitingMemo = null;   // the post in hand carries the move that was taken back: read it anew
+
+            return $said;
         }
 
         return null;

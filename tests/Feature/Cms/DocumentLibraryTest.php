@@ -33,6 +33,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryCategoryWriter;
+use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentPublication;
@@ -1352,11 +1353,12 @@ function dlbAddressesFollow(): void
 }
 
 /** Run $work once, the first time a query like $like has run on this request's own connection. */
-function dlbOnce(string $like, Closure $work): void
+function dlbOnce(string $like, Closure $work, ?string $bound = null): void
 {
     $done = false;
-    DB::listen(static function (QueryExecuted $query) use ($like, $work, &$done): void {
-        if (! $done && $query->connectionName !== 'pgsql_beside' && str_contains($query->sql, $like)) {
+    DB::listen(static function (QueryExecuted $query) use ($like, $work, $bound, &$done): void {
+        if (! $done && $query->connectionName !== 'pgsql_beside' && str_contains($query->sql, $like)
+            && ($bound === null || in_array($bound, $query->bindings, true))) {
             $done = true;
             $work();
         }
@@ -1735,6 +1737,10 @@ it('takes the whole step back when only its record or its notice met another wri
         dlbOnce('insert into "'.$at.'"', static function () use (&$met): void {
             $met = true;
             DB::statement("do $$ begin raise exception 'met another change' using errcode = '40P01'; end $$");
+        }, match (true) {   // the line of the move itself: a new date of publishing leaves one of its own, earlier
+            $at !== 'audit_logs' => null,
+            $change => EntryDraftAudit::APPLIED,
+            default => EntryStatusAudit::ACTION,
         });
         $run();
 
@@ -1749,6 +1755,22 @@ it('takes the whole step back when only its record or its notice met another wri
         Exceptions::assertReportedCount(1);
     });
 })->with(['approve', 'approve for later', 'unschedule', 'approve a change', 'apply a change'])->with(['audit_logs', 'site_notifications']);
+
+it('keeps the reason of a return, and the post at its stage, when the return met another write', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $post = dlbPost(dlbGroup('posts'), ['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => User::factory()->create()->id]);
+        $page = Livewire::actingAs(dlbUser())->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $post->ulid)
+            ->call('askNote', 'reject')->set('note', 'Thiếu ảnh');
+        dlbOnce('insert into "audit_logs"', static fn () => DB::statement("do $$ begin raise exception 'met another change' using errcode = '40P01'; end $$"), EntryStatusAudit::ACTION);
+
+        $page->call('apply', 'reject')->assertHasErrors('inbox')->assertSet('noteOpen', true)->assertSet('noteKey', 'reject')->assertSet('note', 'Thiếu ảnh');
+        expect($post->fresh()->workflow_state)->toBe('pending');
+
+        $page->call('apply', 'reject')->assertHasNoErrors()->assertSet('noteOpen', false);
+        expect($post->fresh()->workflow_state)->not->toBe('pending');
+    });
+});
 
 it('logs no fault when a person or a bulk run is asked to try again because a category changed section', function (string $road): void {
     $made = app(Tenancy::class)->enter(1, static function (): array {
