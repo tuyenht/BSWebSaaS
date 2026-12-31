@@ -1489,11 +1489,8 @@ body.sorting .pb-rows__end {
         background: transparent;
     }
 
-    & .jodit-workplace {
-        background: transparent;
-    }
-
-    & .jodit-container .jodit-wysiwyg,
+    /* one step above the engine's own sheet, which loads later with 8px around the words (its white page: admin-rich-editor.css) */
+    & .jodit-container:not(.jodit_inline) .jodit-wysiwyg,
     & .jodit-container .jodit-placeholder {
         padding: 22px 24px;
         font-size: var(--text-body);
