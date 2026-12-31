@@ -185,7 +185,7 @@ final readonly class PlanTextsAiRun
             latencyMs: $slot->latencyMs(),
             userId: Cast::int($actor->getKey()),
         ));
-        AiProviderSpend::recorded($channel, $cost);
+        AiProviderSpend::recorded($channel, $use->keyId(), $cost);
     }
 
     /**

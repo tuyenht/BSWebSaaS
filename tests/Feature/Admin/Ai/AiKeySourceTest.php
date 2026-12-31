@@ -16,6 +16,7 @@ use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Shared\Contracts\AiKeySource;
+use App\Modules\Shared\Events\AiDailyCeilingReached;
 use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
@@ -115,12 +116,12 @@ function aksSpent(AiProvider $provider, int $micro, ?string $day = null, string 
     aksSpentOn($channel->id, $micro, $day);
 }
 
-function aksSpentOn(int $channel, int $micro, ?string $day = null): void
+function aksSpentOn(int $channel, int $micro, ?string $day = null, ?int $key = null): void
 {
     // two rows, as the ledger splits a day
     foreach ([intdiv($micro, 2), $micro - intdiv($micro, 2)] as $stripe => $part) {
         DB::connection('pgsql_admin')->table('ai_usage_daily')->insert([
-            'day' => $day ?? now('UTC')->toDateString(), 'channel_id' => $channel, 'task' => 'translate', 'stripe' => $stripe, 'calls' => 1, 'cost_micro_usd' => $part,
+            'day' => $day ?? now('UTC')->toDateString(), 'channel_id' => $channel, 'key_id' => $key, 'task' => 'translate', 'stripe' => $stripe, 'calls' => 1, 'cost_micro_usd' => $part,
         ]);
     }
 }
@@ -493,6 +494,55 @@ it('counts what a retired channel cost, not the shared connection\'s nor another
     aksNext();
     expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(aksCall())->toBeNull();
 });
+
+it('counts what a stored key paid on the shared connection, once, and for its own provider only', function (): void {
+    $provider = aksProvider(['daily_budget_micro_usd' => 1_000]);
+    $key = aksKey($provider, 'test-key-stored-1234');
+    $other = aksKey(aksProvider(['vendor' => 'openai', 'driver' => 'openai']), 'test-key-openai-1234');
+    aksSpentOn(0, 50_000, key: $other->id);
+    aksSpentOn(0, 999, key: $key->id);
+    aksNext();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue();
+
+    // a channel says whose the cost is, whatever the key
+    $model = AiModel::query()->create(['model_key' => 'model-of-another', 'display_name' => 'A model', 'lab' => 'openai', 'capabilities' => '{text}']);
+    aksSpentOn(AiModelChannel::query()->create(['model_id' => $model->id, 'provider_id' => $other->provider_id, 'model_ref' => 'x', 'status' => 'active'])->id, 700, key: $key->id);
+    aksNext();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue();
+
+    aksSpent($provider, 1);
+    aksNext();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(aksCall())->toBeNull();
+});
+
+it('tells the operator once that a provider is stopped, also when no cost brought it there', function (bool $page): void {
+    Event::fake([AiDailyCeilingReached::class]);
+    $provider = aksProvider(['daily_budget_micro_usd' => null]);
+    aksKey($provider, 'test-key-stored-1234');
+    aksSpent($provider, 12_000);
+    aksNext();
+    $find = static function () use ($page): void {
+        aksNext();
+        $page ? AiGateway::enabled(AiTask::Translate) : aksCall();
+    };
+    $find();
+    Event::assertNotDispatched(AiDailyCeilingReached::class);
+
+    AiProvider::query()->whereKey($provider->id)->update(['daily_budget_micro_usd' => 10_000]);
+    DB::beginTransaction();
+    $find();
+    DB::rollBack();
+    Event::assertNotDispatched(AiDailyCeilingReached::class);
+    $find();
+    $find();
+    Event::assertDispatchedTimes(AiDailyCeilingReached::class, 1);
+    Event::assertDispatched(fn (AiDailyCeilingReached $e): bool => [$e->threshold, $e->provider, $e->spentMicroUsd, $e->ceilingMicroUsd] === ['reached', $provider->name, 12_000, 10_000]);
+
+    // turned off by a person: nothing to tell them
+    AiProvider::query()->whereKey($provider->id)->update(['daily_budget_micro_usd' => 0]);
+    $find();
+    Event::assertDispatchedTimes(AiDailyCeilingReached::class, 1);
+})->with(['found by a page' => true, 'found by a call' => false]);
 
 it('uses the key of another organisation of the provider when one is at its ceiling, never the server\'s', function (): void {
     $full = aksProvider(['daily_budget_micro_usd' => 1_000]);

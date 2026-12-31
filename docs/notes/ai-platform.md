@@ -135,7 +135,7 @@ Mỗi lần gọi đi đúng một đường:
 |---|---|
 | Chưa có dòng nhà cung cấp | Cấu hình máy chủ (`config/ai.php`) |
 | Tạm dừng hoặc đã bỏ | Không gọi, kể cả khi máy chủ có khoá |
-| Đang chạy, chi phí trong ngày (UTC) đã chạm trần `daily_budget_micro_usd` | Như tạm dừng, tới hết ngày UTC; phần đang chạy dở được chạy xong. Trần trống: không giới hạn |
+| Đang chạy, chi phí trong ngày (UTC) đã chạm trần `daily_budget_micro_usd` | Như tạm dừng, tới hết ngày UTC; phần đang chạy dở được chạy xong. Trần trống: không giới hạn. Không tính được lượt gọi bằng khoá máy chủ khi cùng `driver` có nhiều dòng hoặc dòng đó có địa chỉ riêng |
 | Đang chạy, chưa từng đưa khoá nào vào dùng | Cấu hình máy chủ |
 | Đang chạy, có khoá lưu | Khoá đang bật, chưa thu hồi, chưa hết hạn; **cũ nhất** trong loại `any`/`interactive`, hết mới tới `batch` |
 | Có khoá lưu nhưng không khoá nào dùng được | Không gọi, không quay về cấu hình máy chủ |
@@ -311,7 +311,7 @@ gói và hạn mức ảnh của hai gói này. Console có cột «Một websit
 | Phân quyền console | Chỉ **Quản trị nền tảng** thêm/sửa nhà cung cấp, khoá, tuyến; **Nhân viên thanh toán** xem giá vốn, lãi theo gói, chỉnh số hạn mức gói; **Nhân viên hỗ trợ** xem nhật ký dùng AI của một website (không thấy khoá). Mọi thay đổi ghi nhật ký kiểm toán |
 | Khoá API | Mã hoá khi lưu, không hiện lại, chỉ thay; nút «Kiểm tra kết nối»; nhắc trước ngày hết hạn khoá; thu hồi = tắt nhà cung cấp, tuyến tự chuyển dự phòng |
 | Sức khoẻ | Tỷ lệ lỗi, độ trễ theo nhà cung cấp/model; ngắt mạch tự động; báo (chuông + mail) khi một việc không còn tuyến nào chạy được |
-| Chi phí | Trần ngày theo nhà cung cấp và tổng; báo ở 80%; vượt thì tạm dừng việc tốn kém nhất trước (ảnh), giữ việc rẻ; báo cáo tháng: giá vốn · doanh thu gói · lãi theo gói và theo website |
+| Chi phí | Trần ngày theo nhà cung cấp: báo ở 80%, chạm trần thì ngừng dùng nhà cung cấp đó tới hết ngày UTC (mục 2.3); chưa có trần tổng, chưa giữ riêng việc rẻ; báo cáo tháng: giá vốn · doanh thu gói · lãi theo gói và theo website |
 | Hạn mức khách | Số theo gói trong màn Gói (FeatureRegistry), ghi đè theo website khi cần (đã có đường ghi `site:feature`); mua thêm = lô có hạn dùng |
 | Bảo trì | Bảng giá model cập nhật bằng dòng mới có ngày hiệu lực; đổi model chính luôn qua đối chiếu |
 | Cách tính lãi | Phần % giá gói tính cho AI và tỷ giá USD→đồng sửa ngay trong console (Quản trị nền tảng); giá gói + hạn mức đọc từ bảng gói dùng chung, không nhập lại. Lưu ở đâu (khoá cấu hình nền tảng hay bảng có ngày hiệu lực) quyết cùng P1 — COUNCIL |

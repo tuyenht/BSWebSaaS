@@ -68,6 +68,18 @@ final readonly class AiProviderEditor
     }
 
     /**
+     * Whether the provider is no longer what a person saw. The order of the keys says nothing, so the whole is compared
+     * loosely; the ceiling is not, as 0 (no call at all) and null (no ceiling) would be the same.
+     *
+     * @param  Seen  $now
+     * @param  Seen  $seen
+     */
+    private static function differs(array $now, array $seen): bool
+    {
+        return $now != $seen || $now['ceiling'] !== $seen['ceiling'];
+    }
+
+    /**
      * The jobs whose AI calls go to this provider now, and stop when it is paused: each call names one provider
      * (config/bs-ai.php) and has no other to turn to, whatever routes are entered.
      *
@@ -166,7 +178,7 @@ final readonly class AiProviderEditor
                 $provider = $this->find($ulid, lock: true);
                 $stored = $this->keys($provider);
                 $new = AiKeyVault::pending(AiProviderKey::query()->where('provider_id', $provider->id)->whereIn('ulid', $added))->get();
-                if ($this->seen($provider, $stored) != $seen || $new->count() !== count($added)) {
+                if (self::differs($this->seen($provider, $stored), $seen) || $new->count() !== count($added)) {
                     return AiProviderResult::Stale;
                 }
                 $kept = $stored->concat($new)->filter(fn (AiProviderKey $key): bool => array_key_exists($key->ulid, $keys));
@@ -246,7 +258,7 @@ final readonly class AiProviderEditor
      */
     public function undoPause(User $actor, string $ulid, array $seen): AiProviderResult
     {
-        return $this->turn($actor, $ulid, 'active', fn (AiProvider $provider): ?AiProviderResult => $this->seen($provider) != $seen ? AiProviderResult::Stale : null);
+        return $this->turn($actor, $ulid, 'active', fn (AiProvider $provider): ?AiProviderResult => self::differs($this->seen($provider), $seen) ? AiProviderResult::Stale : null);
     }
 
     /** @param  \Closure(AiProvider): ?AiProviderResult  $refuses  asked under the lock */

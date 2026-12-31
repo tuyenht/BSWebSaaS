@@ -602,7 +602,7 @@ final readonly class AiGateway
 
     /**
      * One more call of this website reached the AI and wrote nothing (a cache error is only reported). Not
-     * counted when there was no key to call with: that is the platform's matter, and ends with a new key.
+     * counted when no call could be made (no key, a pause, the provider's daily ceiling): that is the platform's matter.
      */
     public function failed(AiTask $task, int $siteId): void
     {

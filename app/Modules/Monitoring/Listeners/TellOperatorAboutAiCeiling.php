@@ -4,28 +4,45 @@ declare(strict_types=1);
 
 namespace App\Modules\Monitoring\Listeners;
 
+use App\Modules\Monitoring\Jobs\SendErrorNotice;
 use App\Modules\Monitoring\Support\NoticeMailer;
 use App\Modules\Shared\Events\AiDailyCeilingReached;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
  * Mails the platform's operator, on the monitoring mailer, when an AI provider comes near its daily spending
  * ceiling and when it reaches it. The spending side sends each at most once a day for one ceiling (AiDailyCeilingReached).
- * Queued: the AI call that crossed the line may be a person's request, which never waits for the mail server.
- * Never throws.
+ * Queued beside the error notices: the AI call that crossed the line may be a person's request, which never waits for
+ * the mail server. A mail that cannot be sent is tried again, as no other one follows that day; the last failure is
+ * written to the log. Never throws, so a broken mail server is not reported by a mail of its own.
  */
-final readonly class TellOperatorAboutAiCeiling implements ShouldQueue
+final class TellOperatorAboutAiCeiling implements ShouldQueue
 {
-    public function __construct(private NoticeMailer $mailer) {}
+    use InteractsWithQueue;
+
+    /** Seconds before the second and the third try. */
+    private const array WAITS = [60, 600];
+
+    public string $connection = SendErrorNotice::CONNECTION;
+
+    public string $queue = SendErrorNotice::QUEUE;
+
+    public int $tries = 3;
+
+    public int $timeout = 30;
+
+    public function __construct(private readonly NoticeMailer $mailer) {}
+
+    public function shouldQueue(AiDailyCeilingReached $event): bool
+    {
+        return NoticeMailer::enabled();
+    }
 
     public function handle(AiDailyCeilingReached $event): void
     {
-        if (! NoticeMailer::enabled()) {
-            return;
-        }
-
         try {
             $replace = [
                 'provider' => $event->provider,
@@ -38,6 +55,12 @@ final readonly class TellOperatorAboutAiCeiling implements ShouldQueue
                 $this->mailer->t("monitoring.ai_ceiling.body.{$event->threshold}", $replace),
             );
         } catch (Throwable $e) {
+            $wait = self::WAITS[$this->attempts() - 1] ?? null;
+            if ($wait !== null) {
+                $this->release($wait);
+
+                return;
+            }
             Log::warning('monitoring: AI ceiling notice could not be sent', ['threshold' => $event->threshold, 'error' => $e::class]);
         }
     }

@@ -542,6 +542,18 @@ it('refuses a save by a person who saw another ceiling', function (): void {
         ->and($this->claude->refresh()->daily_budget_micro_usd)->toBe(3_000_000)->and(apeAudit())->toBe([]);
 });
 
+it('refuses it too when the ceiling went between none and no call at all', function (?int $saw, ?int $now): void {
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => $saw]);
+    $seen = app(AiProviderEditor::class)->seen($this->claude->refresh());
+    AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => $now]);
+
+    expect(apeCeiling($this->admin, $this->claude, $saw, $seen))->toBe(AiProviderResult::Stale)
+        ->and($this->claude->refresh()->daily_budget_micro_usd)->toBe($now);
+
+    AiProvider::query()->whereKey($this->claude->id)->update(['status' => 'paused']);
+    expect(app(AiProviderEditor::class)->undoPause($this->admin, $this->claude->ulid, [...$seen, 'status' => 'paused']))->toBe(AiProviderResult::Stale);
+})->with(['none, now nothing' => [null, 0], 'nothing, now none' => [0, null]]);
+
 it('leaves the ceiling as it is when the dialog, which does not show it, is saved', function (): void {
     AiProvider::query()->whereKey($this->claude->id)->update(['daily_budget_micro_usd' => 3_000_000]);
     apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->set('pvName', 'Claude')->call('saveProvider')->assertHasNoErrors();

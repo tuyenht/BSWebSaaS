@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 use App\Modules\Monitoring\Listeners\TellOperatorAboutAiCeiling;
 use App\Modules\Shared\Events\AiDailyCeilingReached;
-use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Events\CallQueuedListener;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 
 /*
  * The operator hears, on the monitoring mailer, when an AI provider nears its daily spending ceiling and when it
- * reaches it. The spending side sends each once a day; a mail that cannot be sent never throws.
+ * reaches it. The spending side sends each once a day; a mail that cannot be sent is tried again and never throws.
  */
 
 beforeEach(function (): void {
@@ -24,7 +26,7 @@ afterEach(function (): void {
 it('mails the operator the provider, the percent and the ceiling, in the language of the notices', function (string $threshold, int $spent, int $ceiling, string $percent, string $usd): void {
     $before = count(monitoringMails());
 
-    event(new AiDailyCeilingReached($threshold, 'Claude A', '2027-03-10', $spent, $ceiling));
+    app(TellOperatorAboutAiCeiling::class)->handle(new AiDailyCeilingReached($threshold, 'Claude A', '2027-03-10', $spent, $ceiling));
 
     $mails = array_slice(monitoringMails(), $before);
     expect($mails)->toHaveCount(1);
@@ -35,7 +37,6 @@ it('mails the operator the provider, the percent and the ceiling, in the languag
     ['near', 8_499_999, 10_000_000, '84', '10'],
     ['reached', 10_512_345, 10_500_000, '100', '10,5'],
     ['reached', 2_469_000_000, 1_234_000_001, '200', '1.234,000001'],
-    ['reached', 5, 0, '100', '0'],
 ]);
 
 it('says in every language what stops and until when, and fills every blank', function (string $locale, string $hour): void {
@@ -45,17 +46,34 @@ it('says in every language what stops and until when, and fills every blank', fu
     }
 })->with([['en', '7 a.m.'], ['vi', '7 giờ sáng'], ['ja', '午前7時'], ['zh', '早上 7 点']]);
 
-it('never throws when the notice cannot be sent, nor keeps the caller waiting for the mail server', function (): void {
+it('tries a notice that cannot be sent twice more, then writes it to the log, and never throws', function (int $attempt, ?int $wait): void {
     Mail::shouldReceive('mailer')->andThrow(new RuntimeException('down'));
+    Log::spy();
+    $listener = app(TellOperatorAboutAiCeiling::class)->withFakeQueueInteractions();
+    $listener->job->attempts = $attempt;
+
+    $listener->handle(new AiDailyCeilingReached('reached', 'Claude A', '2027-03-10', 5, 5));
+    if ($wait === null) {
+        $listener->assertNotReleased();
+        Log::shouldHaveReceived('warning')->once();
+    } else {
+        $listener->assertReleased($wait);
+        Log::shouldNotHaveReceived('warning');
+    }
+})->with([[1, 60], [2, 600], [3, null]]);
+
+it('waits on the queue of the notices, never in the request that crossed the ceiling', function (): void {
+    Queue::fake();
 
     event(new AiDailyCeilingReached('reached', 'Claude A', '2027-03-10', 5, 5));
-    expect(is_a(TellOperatorAboutAiCeiling::class, ShouldQueue::class, true))->toBeTrue();
+    Queue::assertPushedOn('monitoring', CallQueuedListener::class, fn (CallQueuedListener $job): bool => $job->class === TellOperatorAboutAiCeiling::class && $job->tries === 3);
+    expect(Queue::pushed(CallQueuedListener::class))->toHaveCount(1);
 });
 
 it('sends nothing while the notices are off', function (): void {
     config(['monitoring.to' => '']);
-    $before = count(monitoringMails());
+    Queue::fake();
 
     event(new AiDailyCeilingReached('reached', 'Claude A', '2027-03-10', 5, 5));
-    expect(monitoringMails())->toHaveCount($before);
+    Queue::assertNothingPushed();
 });
