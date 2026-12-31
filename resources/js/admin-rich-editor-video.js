@@ -294,9 +294,12 @@ function lastBefore(body, node) {
 /**
  * The rule for a selection that ends at the very start of the block after a video, as a triple click on the line
  * above it or Shift+Down makes it: it looks like that line alone, so it ends with that line and the videos between
- * stay. One that ends past that start, or holds nothing but videos, is left as it is. Returns whether it moved.
+ * stay. So does one that ends at the start of a block with a card in it (a table with a video in a cell) when the
+ * browser itself is to cut it or type over it (`redraws`): it draws that block anew, into the line, and leaves out
+ * what a card does not show, the video's address. One that ends past that start, or holds nothing but videos, is
+ * left as it is. Returns whether it moved.
  */
-export function spareCards(editor) {
+export function spareCards(editor, redraws = false) {
     const body = editor.editor;
     const range = editor.s.sel?.rangeCount ? editor.s.sel.getRangeAt(0) : null;
     if (!range || range.collapsed || !body.contains(range.commonAncestorContainer)) {
@@ -304,8 +307,14 @@ export function spareCards(editor) {
     }
     const { endContainer: end, endOffset: at } = range;
     const passed = end.nodeType === 3 ? [end.data.slice(0, at)] : [...end.childNodes].slice(0, at).map((node) => (node.nodeType === 3 ? node.data : 'x'));
-    let near = passed.every((text) => NOTHING.test(text)) ? lastBefore(body, end) : null;
-    if (!isVideo(near)) {
+    // in front of a table or a rule, which has no words to start with, the browser ends it between the blocks
+    let next = /^(?:HR|TABLE)$/.test(end.childNodes[at]?.nodeName) ? end.childNodes[at] : end;
+    let near = next !== end || passed.every((text) => NOTHING.test(text)) ? lastBefore(body, next) : null;
+    while (near && !beside(next, 'previousSibling')) {
+        next = next.parentNode;
+    }
+    const between = isVideo(near);
+    if (!between && !(redraws && near && next.nodeType === 1 && next.querySelector(CARD))) {
         return false;
     }
     while (isVideo(near)) {
@@ -323,7 +332,8 @@ export function spareCards(editor) {
     }
     const rest = line.cloneContents();
     [...rest.querySelectorAll('.video-embed')].filter(isVideo).forEach((video) => video.remove());
-    if (BLANK.test(rest.textContent) && !rest.querySelector('hr, iframe, img, table, video')) {
+    // (an empty line in front of a table is let go of too: the browser would draw the table into it)
+    if ((between || !next.outerHTML.includes('<table')) && BLANK.test(rest.textContent) && !rest.querySelector('hr, iframe, img, table, video')) {
         return false;
     }
     editor.s.selectRange(line);
@@ -485,7 +495,7 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
     // stops at the last words, and the video is not in it.
     let all = false;
     let line = false; // the last press in the text was a triple click, which chooses one line
-    const spare = () => !all && spareCards(editor);
+    const spare = (redraws) => !all && spareCards(editor, redraws);
     editor.events.on('beforeCommand', (command) => {
         if (command === 'delete') {
             spare();
@@ -537,12 +547,21 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
         } else if (!own && plain && (event.key.length === 1 || /^(?:Enter|Process)$/.test(event.key))) {
             // «Process» is a letter on its way through an input method
             leaveCards(editor, true);
-            spare();
+            spare(true);
+            // over more than one cell the browser's letter drops the table as its cut does, see onCarry
+            const chosen = range();
+            if (chosen && !chosen.collapsed && !inOneCell(chosen.commonAncestorContainer) && inCardTable(chosen)) {
+                editor.execCommand('delete');
+            }
         }
     };
+    const inOneCell = (node) => /^T[DH]$/.test((node.nodeType === 1 ? node : node.parentElement).closest('table, td, th')?.nodeName);
+    const inCardTable = ({ startContainer, endContainer }) => [...body.querySelectorAll('table')]
+        .some((table) => table.querySelector(CARD) && (table.contains(startContainer) || table.contains(endContainer)));
     // Text with a card in it is cut, copied or dragged out in its stored form: the browser's own copy leaves
     // out what a card does not show, and that is the video's address. So is a cut that starts or ends in a table
-    // that holds a card: the browser's own cut drops the whole table once no cell has words, and the video with it.
+    // that holds a card, in a table inside one of its cells too: the browser's own cut drops the whole table once no
+    // cell has words, and the video with it.
     // Every other cut is the browser's: where whole lines stood it leaves the caret on an empty line, which the
     // engine's delete does not.
     const onCarry = (event) => {
@@ -550,19 +569,18 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
             return;
         }
         leaveCards(editor);
-        // A copy only after a triple click: that line pasted over itself would put the video there twice. Lines chosen
-        // in any other way may be the whole text, and a copy without its last video would not say so.
-        if (event.type === 'cut' || (event.type === 'copy' && line)) {
-            spare();
-        }
+        // A copy only of the one line of a triple click: pasted over itself it would put the video there twice. Lines
+        // chosen in any other way may be the whole text, and a copy without its last video would not say so.
+        // What is dragged away the browser cuts once it is dropped; what it carries was written before this.
+        const copy = event.type === 'copy';
+        const spared = (!copy || (line && !/\n/.test(String(editor.s.sel).trim()))) && spare(!copy);
         const chosen = range();
         const data = event.clipboardData || event.dataTransfer;
         if (!data || !chosen || chosen.collapsed) {
             return;
         }
         const box = partOf(chosen, body);
-        const inTable = (node) => !!(node.nodeType === 1 ? node : node.parentElement).closest('table')?.querySelector(CARD);
-        const held = event.type === 'cut' && (inTable(chosen.startContainer) || inTable(chosen.endContainer));
+        const held = event.type === 'dragstart' ? spared : !copy && inCardTable(chosen);
         if (!held && !box.querySelector(CARD)) {
             return;
         }
@@ -576,7 +594,14 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
             editor.execCommand('delete');
         }
     };
-    const heard = { click: onClick, mousedown: onDown, keydown: onKey, copy: onCarry, cut: onCarry, dragstart: onCarry };
+    // The same cut when what was dragged is dropped: the browser takes it out of its old place, then puts it in.
+    const onInput = (event) => {
+        if (event.inputType === 'deleteByDrag' && body.contains(event.target) && usable() && inCardTable(range())) {
+            take(event);
+            editor.execCommand('delete');
+        }
+    };
+    const heard = { click: onClick, mousedown: onDown, keydown: onKey, copy: onCarry, cut: onCarry, dragstart: onCarry, beforeinput: onInput };
     Object.entries(heard).forEach(([name, fn]) => wrap.addEventListener(name, fn, true));
 
     return () => Object.entries(heard).forEach(([name, fn]) => wrap.removeEventListener(name, fn, true));

@@ -80,6 +80,10 @@ test('a selection dragged out carries the video in its stored form', async () =>
     at.body.focus();
     choose(lines[0], lines[1]);
     assert.ok(clip(lines[0], 'dragstart')['text/html'].includes(A));
+    // the line above the video alone: the browser's own data still holds the box of the video, with no address
+    chooseText(at.body, ['Một', 0], ['Hai', 0]);
+    assert.equal(clip(lines[0], 'dragstart')['text/html'], 'Một');
+    assert.equal(window.getSelection().toString(), 'Một');
 });
 
 test('a part of a table, list or quote with a video in it is carried with what stands around it', async () => {
@@ -145,11 +149,42 @@ test('the words of a cell are cut and the table stays when all it still holds is
     assert.equal(at.carrier.value, text);
 });
 
+test('a letter typed over more than one cell of a table that holds a video leaves the table and the video', async () => {
+    const text = `<p>Một</p><table><tbody><tr><td>Hai ba</td><td>${A}</td></tr></tbody></table><p>Ba</p>`;
+    for (const [from, left] of [['Một', ''], ['Hai', 'Hai ba']]) {
+        const at = mount(text);
+        await drawn();
+        chooseText(at.body, [from, 0], ['Hai', 6]);
+        key(place(), 'x');
+        // the browser puts the letter where the caret is; over the words of one cell it does it all by itself
+        assert.equal(window.getSelection().toString(), left);
+        assert.equal(here().collapsed, !left);
+        await wait();
+        assert.equal(videosIn(at.carrier.value), 'A');
+        assert.equal(at.carrier.value.includes('<td>'), true);
+    }
+});
+
+test('the words of a cell dragged away leave the table and the video in it', async () => {
+    const text = `<table><tbody><tr><td>Một hai</td><td>${A}</td></tr></tbody></table><p>Ba</p>`;
+    const at = mount(text);
+    await drawn();
+    chooseText(at.body, ['Một', 0], ['Một', 7]);
+    // what the browser asks before it takes them out of their old place; a kept answer lets it drop the table
+    const asked = (el) => el.dispatchEvent(new window.InputEvent('beforeinput', { inputType: 'deleteByDrag', bubbles: true, cancelable: true }));
+    assert.equal(asked(place()), false);
+    await wait();
+    assert.equal(at.carrier.value, text.replace('Một hai', '<br>'));
+    chooseText(at.body, ['Ba', 0], ['Ba', 2]);
+    assert.equal(asked(place()), true, 'words of a line are the browser’s');
+});
+
 test('a cut that starts or ends in a table that holds a video keeps the table and the video', async () => {
     const table = (cells) => `<table><tbody><tr>${cells}</tr></tbody></table>`;
     for (const [name, text, then] of [
         ['from a line into it', `<p>Một</p>${table(`<td>Hai</td><td>${A}</td>`)}<p>Cuối</p>`, '<p>Một</p><table><tbody><tr><td>Hai</td></tr></tbody></table>'],
         ['from it to a line', `${table(`<td>${A}</td><td>Một</td>`)}<p>Hai</p><p>Cuối</p>`, '<table><tbody><tr><td>Một</td></tr></tbody></table><p>Hai</p>'],
+        ['from a line into a table in one of its cells', `<p>Một</p>${table(`<td>${table('<td>Hai</td>')}</td><td>${A}</td>`)}<p>Cuối</p>`, `<p>Một</p>${table(`<td>${table('<td>Hai</td>')}</td>`)}`],
     ]) {
         const at = mount(text);
         await drawn();
@@ -178,13 +213,16 @@ test('two whole lines cut, then typed: the words stand where the lines were, and
 test('all lines chosen by a plain press and copied: the video at the end is in the clipboard', async () => {
     const text = `<p>Một hai</p><p>Ba bốn</p>${A}<p><br></p>`;
     const triple = (p) => down(p, { detail: 3 });
-    for (const [name, choosing, copied] of [
+    for (const [name, choosing, copied, written] of [
         ['a plain press', (p) => down(p), 'A'],
         ['a triple click', triple, ''],
         ['a triple click, then the menu', (p) => [triple(p), down(p, { button: 2 })], ''],
         ['a triple click, then a plain press', (p) => [triple(p), down(p)], 'A'],
         ['a triple click, then a key that moves the caret', (p) => [triple(p), key(p, 'End')], 'A'],
         ['a triple click, then Ctrl+A', (p) => [triple(p), ctrlA(p)], 'A'],
+        // no press and no key says so, only what is chosen: more than one line
+        ['a triple click, then «Select all» in a menu', triple, 'A', 'Một hai\n\nBa bốn\n\n'],
+        ['a triple click, as the browser writes its line', triple, '', 'Ba bốn\n\n'],
     ]) {
         const at = mount(text);
         await drawn();
@@ -196,7 +234,12 @@ test('all lines chosen by a plain press and copied: the video at the end is in t
         range.setEnd(lines[2], 0);
         window.getSelection().removeAllRanges();
         window.getSelection().addRange(range);
+        if (written) {
+            // the browser writes a chosen text with a line break after each line, which jsdom does not
+            window.getSelection().toString = () => written;
+        }
         const html = clip(lines[0], 'copy')['text/html'] || '';
+        delete window.getSelection().toString;
         assert.equal(videosIn(html), copied, name);
         assert.equal(html.startsWith('<p>Một hai</p><p>Ba bốn</p>'), copied === 'A', name);
         assert.equal(at.text(), text, name);
@@ -242,6 +285,90 @@ test('a selection that ends where the line after a video starts is that of the l
                 await undo();
                 assert.equal(at.carrier.value, text, `${name}, ${way}`);
             }
+        }
+    }
+});
+
+// What the browser chooses for a triple click on the line of these words: up to the front of the block after it.
+const chooseLine = (body, words, end, offset) => {
+    chooseText(body, [words, 0], [words, 0]);
+    const range = here().cloneRange();
+    range.setEnd(end, offset);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+};
+const front = (node) => [node.parentNode, [...node.parentNode.childNodes].indexOf(node)];
+
+test('a line chosen up to the front of a block that holds a video ends with that line before the browser cuts it, drags it away or types over it', async () => {
+    const table = `<table><tbody><tr><td>Ba</td><td>${A}</td></tr></tbody></table>`;
+    const blocks = {
+        'a table': [`<p>Một hai</p>${table}<p>Cuối</p>`, 'table'],
+        'a table on its own line of the source': [`<h2>Một hai</h2>\n${table}\n<p>Cuối</p>`, 'table'],
+        'a table at the start of the next item': [`<ul><li>Một hai</li><li>\n${table}</li></ul>`, 'table'],
+        'a table in a cell': [`<p>Một hai</p><table><tbody><tr><td>${table}</td><td>x</td></tr></tbody></table>`, 'table'],
+        'the first cell': [`<p>Một hai</p>${table}`, 'td'],
+        'a quote': [`<p>Một hai</p><blockquote>Ba${A}</blockquote>`, 'blockquote'],
+    };
+    for (const [name, [text, tag]] of Object.entries(blocks)) {
+        for (const way of ['cut', 'dragstart', 'x', 'Process']) {
+            const at = mount(text);
+            await drawn();
+            const next = at.body.querySelector(tag);
+            chooseLine(at.body, 'Một hai', ...(tag === 'table' ? front(next) : [next, 0]));
+            const { startContainer: words } = here();
+            if (way === 'cut') {
+                assert.deepEqual(clip(place(), way), {}, `${name}: no video in it, the cut is the browser’s`);
+                await wait();
+                assert.equal(at.carrier.value, text.replace('Một hai', '<br>'), name);
+            } else {
+                (way === 'dragstart' ? clip : key)(place(), way);
+                assert.ok(here().endContainer === words && here().endOffset === 7, `${name}, ${way}`);
+            }
+        }
+    }
+});
+
+test('an empty line chosen up to the front of a table that holds a video: a letter goes on that line, Delete takes it out', async () => {
+    for (const way of ['x', 'Delete']) {
+        const at = mount(`<p>Một</p><p><br></p><table><tbody><tr><td>Ba</td><td>${A}</td></tr></tbody></table>`);
+        await drawn();
+        const line = at.body.querySelectorAll('p')[1];
+        at.body.focus();
+        const range = doc.createRange();
+        range.setStart(line, 0);
+        range.setEnd(...front(at.body.querySelector('table')));
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+        if (way === 'x') {
+            key(line, way);
+            assert.ok(here().collapsed && here().startContainer === line);
+        } else {
+            press(way);
+            await wait();
+            assert.equal(at.carrier.value.includes('<br>'), false);
+            assert.equal(videosIn(at.carrier.value), 'A');
+        }
+    }
+});
+
+test('a video between a line and a table or a rule stays when only the line is chosen', async () => {
+    for (const [tag, block] of [['table', '<table><tbody><tr><td>Ba</td><td>x</td></tr></tbody></table>'], ['hr', '<hr>']]) {
+        const text = `<p>Một hai</p>${A}${block}<p>Cuối</p>`;
+        for (const way of ['Delete', 'cut', 'x']) {
+            const at = mount(text);
+            await drawn();
+            chooseLine(at.body, 'Một hai', ...front(at.body.querySelector(tag)));
+            if (way === 'cut') {
+                assert.deepEqual(clip(place(), way), {}, tag);
+            } else if (way === 'x') {
+                key(place(), way);
+                assert.equal(here().endContainer.data, 'Một hai', tag);
+                continue;
+            } else {
+                press(way);
+            }
+            await wait();
+            assert.equal(at.carrier.value, text.replace('Một hai', '<br>'), `${tag}, ${way}`);
         }
     }
 });
