@@ -77,6 +77,7 @@ trait EditsAiPrices
         if ($this->prUlid === '' || ! $prices->mayBegin($this->prFrom)) {
             return;
         }
+        $this->resetErrorBag(); // another day may ask for other fields: what was wrong is told again as it is saved
         $before = $prices->before($prices->find($this->prUlid), $this->prFrom);
         if ($before !== null && ($this->fillPrices($before) || $this->prRefilled !== '')) {
             $this->prRefilled = $this->prFrom;

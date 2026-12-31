@@ -293,6 +293,11 @@ it('says that the amounts changed with the day, and saves none that was not on t
     expect(apxPrices($flash))->toHaveCount(2);
     $screen->call('savePrice', $screen->get('prTyped'))->assertSet('prOpen', false)->assertSet('prRefilled', '');
     expect(apxPrices($flash))->toHaveCount(3);
+
+    // an amount typed on while the save was on its way, with no day changed
+    apxTyped($this->admin, $this->haiku, ['in' => '25'])->call('savePrice', ['in' => '2', 'out' => '5', 'write' => '', 'read' => ''])
+        ->assertHasErrors('prFrom')->assertSet('prTyped.in', '25')->assertSeeHtml('wire:loading.attr="readonly"');
+    expect(apxPrices($this->haiku))->toHaveCount(1);
 });
 
 it('adds nothing for a day that ends while it waits for its turn', function (): void {
@@ -365,6 +370,10 @@ it('asks for a search price only on a day that has one', function (): void {
     $later = apxTyped($this->admin, $bedrock, ['search' => ''], '2026-12-25');
     expect($asked($later))->toBe('true');
     $later->call('savePrice')->assertHasErrors('prTyped.search');
+    // what was wrong on that day is not on another; no day at all is asked about as today
+    expect($asked($later->set('prFrom', '')))->toBeNull()
+        ->and($asked($later->set('prFrom', '2027-02-30')))->toBeNull();
+    $later->assertHasErrors('prTyped.search')->set('prFrom', '2026-12-24')->assertHasNoErrors();
 
     $today = apxTyped($this->admin, $bedrock, ['in' => '3'])->assertSet('prTyped.search', '');
     expect($asked($today))->toBeNull();
