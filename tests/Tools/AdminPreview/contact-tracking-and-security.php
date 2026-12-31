@@ -195,6 +195,29 @@ return function (Preview $preview): void {
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
 
+    // «Đầu trang & chân trang»: nothing set yet, then a filled top bar, footer and two branches.
+    foreach (['site-chrome-empty' => false, 'site-chrome' => true] as $name => $filled) {
+        if ($filled) {
+            app(Tenancy::class)->enter(1, function (): void {
+                SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'header'], ['value' => ['top_bar' => ['items' => [
+                    ['kind' => 'address', 'text' => ['vi' => 'Xuân Sơn, Sơn Tây, Hà Nội'], 'from' => 'md', 'sync' => false],
+                    ['kind' => 'phone', 'sync' => true],
+                    ['kind' => 'link', 'text' => ['vi' => 'Bảng giá'], 'url' => '/bang-gia', 'from' => 'lg'],
+                ]]]]);
+                SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'footer'], ['value' => [
+                    'about' => ['vi' => 'Gia công cơ khí chính xác.'], 'copyright' => ['start_year' => 2019], 'credit' => ['label' => 'Bảo Sơn'],
+                    'factories' => [
+                        ['key' => 'nha-may-1', 'title' => ['vi' => 'NHÀ MÁY 1'], 'address' => ['vi' => 'Xuân Sơn, Sơn Tây'], 'area_m2' => 2000, 'approximate' => true],
+                        ['key' => 'nha-may-2', 'title' => ['vi' => 'NHÀ MÁY 2']],
+                    ],
+                ]]);
+            });
+        }
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/header-footer')->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+
     // "Tích hợp & Theo dõi": Google verified, Bing switched on but empty, Facebook off.
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'verification'], ['value' => [
         'google' => ['on' => true, 'token' => 'abcDEF1234567890abcdEF-_xyz'],

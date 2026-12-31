@@ -173,8 +173,12 @@ final class SetSiteChrome
         }
     }
 
-    /** @param  array<string, mixed>  $footer */
-    private static function checkFooter(array $footer): void
+    /**
+     * @param  array<string, mixed>  $footer
+     *
+     * @throws SettingsChangeRejected
+     */
+    public static function checkFooter(array $footer): void
     {
         foreach ($footer as $path => $value) {
             $reason = match (true) {
@@ -195,8 +199,10 @@ final class SetSiteChrome
      *
      * @param  list<array<string, mixed>>  $items
      * @param  array<array-key, mixed>  $stored
+     *
+     * @throws SettingsChangeRejected
      */
-    private static function checkTopBar(array $items, array $stored): void
+    public static function checkTopBar(array $items, array $stored): void
     {
         if (count($items) > StorefrontChrome::MAX_TOP_BAR_ITEMS) {
             throw new SettingsChangeRejected('items_too_many', 'top_bar');
