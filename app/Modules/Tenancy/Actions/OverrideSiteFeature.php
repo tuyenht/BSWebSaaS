@@ -6,6 +6,7 @@ namespace App\Modules\Tenancy\Actions;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Events\SiteFeatureOverridden;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -213,6 +214,8 @@ final readonly class OverrideSiteFeature
         } else {
             $this->recordHistory($key, $value, $actorUserId, $putBack['reason']);
         }
+
+        event(new SiteFeatureOverridden(app(CurrentSite::class)->id(), $key, $value));
 
         return $was;
     }
