@@ -212,6 +212,11 @@ return function (Preview $preview): void {
     $html = $this->actingAs($top)->get($platform.'/settings/general')->assertOk()->getContent();
     expect($html)->toContain('id="platform-sidebar"', 'data-guide-support');
     file_put_contents($dir.'/system-info.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // the platform's «Đăng nhập & bảo mật»: the switches and the two numbers of the sign-in
+    $this->flushSession();
+    $html = $this->actingAs($top)->get($platform.'/settings/security')->assertOk()->getContent();
+    expect($html)->toContain('id="platform-sidebar"', 'id="ls-pw-min"', 'id="ls-tries"');
+    file_put_contents($dir.'/system-login-security.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     // the platform's «Thương hiệu trắng»
     $this->flushSession();
     $html = $this->actingAs($top)->get($platform.'/settings/branding')->assertOk()->getContent();
