@@ -6,15 +6,21 @@ use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
+use App\Modules\Tenancy\Actions\SyncSiteFeatures;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /*
  * A website whose plan includes «Văn bản» gets the section, its category and the ready-made kinds, once:
  * nothing is written again, deleted kinds stay deleted, an address already taken is left to its owner,
- * and one website that fails never stops the others.
+ * and one website that fails never stops the others. Turning the feature on opens the section once that
+ * change has committed; a daily run of the command covers a website that gets the feature from its plan.
  */
 
 beforeEach(function (): void {
@@ -252,4 +258,113 @@ it('leaves an address that a redirect sends on, or that a page not yet published
 
         expect($paths)->toContain('/van-ban-2', '/thong-bao-2', '/luat')->not->toContain('/van-ban', '/thong-bao');
     });
+});
+
+/** Give website $siteId its own value of $key, as staff do. */
+function olsTurn(int $siteId, bool|int|null $value, string $key = LegalDocumentSection::FEATURE): void
+{
+    app(Tenancy::class)->enter($siteId, function () use ($key, $value): void {
+        app(OverrideSiteFeature::class)->handle($key, $value, null, 'Tặng kèm');
+    });
+}
+
+it('opens the section as soon as the feature is turned on, on that website only', function (): void {
+    olsTurn(1, true);
+
+    expect(olsKinds(1))->toBe(OLS_KINDS)
+        ->and(olsCount('content_sections', 1))->toBe(1)
+        ->and(array_sum(olsRows(2)))->toBe(0);
+});
+
+it('opens it when the platform writes the value of what the customer pays for', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        app(SyncSiteFeatures::class)->handle([LegalDocumentSection::FEATURE => true], 'Mua kèm');
+    });
+
+    expect(olsKinds(1))->toBe(OLS_KINDS);
+});
+
+it('opens it only after the change commits, leaving no website entered', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        app(OverrideSiteFeature::class)->handle(LegalDocumentSection::FEATURE, true, null, 'Tặng kèm');
+
+        expect(ContentSection::query()->where('key', LegalDocumentSection::KEY)->exists())->toBeFalse()
+            ->and(app(CurrentSite::class)->id())->toBe(1);
+    });
+
+    expect(olsCount('content_sections', 1))->toBe(1)
+        ->and(app(CurrentSite::class)->hasId())->toBeFalse()
+        ->and(DB::transactionLevel())->toBe(0);
+});
+
+it('waits for the outermost transaction, and opens nothing when it rolls back', function (bool $commits): void {
+    try {
+        DB::transaction(function () use ($commits): void {
+            olsTurn(1, true);
+            expect(olsCount('content_sections', 1))->toBe(0);
+            if (! $commits) {
+                throw new RuntimeException('undone');
+            }
+        });
+    } catch (RuntimeException $e) {
+        expect($e->getMessage())->toBe('undone');
+    }
+
+    expect(olsCount('content_sections', 1))->toBe($commits ? 1 : 0)
+        ->and(olsCount('taxonomies', 1))->toBe($commits ? 12 : 0);
+})->with(['committed' => true, 'rolled back' => false]);
+
+it('keeps one section when turned off and on again, deleted and renamed kinds left as staff made them', function (): void {
+    olsTurn(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $root = ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id;
+        $kinds = Taxonomy::query()->where('parent_id', $root)->orderBy('position')->get();
+        $kinds[0]->delete();
+        $kinds[1]->translationFor('vi')->update(['name' => 'Nghị định mới']);
+    });
+    olsTurn(1, false);
+    $before = olsRows(1);
+
+    olsTurn(1, true);
+
+    expect(olsKinds(1))->toBe(['Nghị định mới', ...array_slice(OLS_KINDS, 2)])
+        ->and(olsRows(1))->toBe($before);
+});
+
+it('opens nothing for another feature, or for this one turned off or cleared', function (string $key, ?bool $value): void {
+    // the row written past the action: the website has the feature and no section yet
+    olsSwitch(1);
+
+    olsTurn(1, $value, $key);
+
+    expect(array_sum(olsRows(1)))->toBe(0);
+})->with([
+    'another feature' => ['sections.news', true],
+    'turned off again' => [LegalDocumentSection::FEATURE, false],
+    'cleared' => [LegalDocumentSection::FEATURE, null],
+]);
+
+it('keeps the feature on and logs when the section cannot be opened', function (): void {
+    Log::spy();
+    DB::connection('pgsql_admin')->statement('alter table taxonomies add constraint ols_refuse_site_1 check (site_id <> 1) not valid');
+
+    try {
+        olsTurn(1, true);
+    } finally {
+        DB::connection('pgsql_admin')->statement('alter table taxonomies drop constraint ols_refuse_site_1');
+    }
+
+    expect(DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', LegalDocumentSection::FEATURE)->value('value'))->toBe('true')
+        ->and(olsCount('content_sections', 1))->toBe(0)
+        ->and(app(CurrentSite::class)->hasId())->toBeFalse()
+        ->and(DB::transactionLevel())->toBe(0);
+    Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => $context['site_id'] === 1 && $context['exception'] instanceof Throwable)->once();
+});
+
+it('runs the command once a day for the websites whose plan gives the feature', function (): void {
+    $event = collect(app(Schedule::class)->events())->sole(fn ($event): bool => str_contains((string) $event->command, 'cms:open-legal-documents'));
+
+    expect($event->expression)->toBe('7 19 * * *')
+        ->and($event->timezone)->toBe('UTC')
+        ->and($event->withoutOverlapping)->toBeTrue();
 });

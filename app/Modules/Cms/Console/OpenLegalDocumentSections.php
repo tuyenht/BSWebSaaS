@@ -13,8 +13,9 @@ use Throwable;
 
 /**
  * Creates the «Văn bản» section and its ready-made kinds (OpenLegalDocumentSection) on every website
- * whose plan includes it and that does not have it yet. Safe to re-run. Not scheduled, and to be run
- * only once the section's admin screens and its public pages are live: the section appears in the admin
+ * whose plan includes it and that does not have it yet. Safe to re-run. Scheduled daily
+ * (routes/console.php) for websites that get the feature from a plan; a website's own value opens the
+ * section as soon as it is turned on (OpenLegalDocumentsOnFeatureOn). The section appears in the admin
  * menu and its categories on the website the moment they are created.
  *
  * One website at a time, each in its own tenant transaction, so a website that fails is rolled back
@@ -28,7 +29,7 @@ final class OpenLegalDocumentSections extends Command
         {--dry-run : Count the websites that would get the section and write nothing}';
 
     #[\Override]
-    protected $description = 'Create the «Văn bản» section and its kinds on websites whose plan includes it (safe to re-run; only once its admin screens and public pages are live)';
+    protected $description = 'Create the «Văn bản» section and its kinds on websites whose plan includes it (safe to re-run)';
 
     public function handle(Tenancy $tenancy, OpenLegalDocumentSection $open): int
     {

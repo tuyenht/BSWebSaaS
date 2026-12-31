@@ -30,6 +30,7 @@ use App\Modules\Cms\Listeners\AddPublishedPageToMenu;
 use App\Modules\Cms\Listeners\CopyInvitationCategoryScopes;
 use App\Modules\Cms\Listeners\ForgetMemberCategoryScopes;
 use App\Modules\Cms\Listeners\KeepCustomRolesWithinCategoryScope;
+use App\Modules\Cms\Listeners\OpenLegalDocumentsOnFeatureOn;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -76,6 +77,7 @@ use App\Modules\Rbac\Events\SiteMembershipChanged;
 use App\Modules\Shared\Contracts\CounterReconciler;
 use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Contracts\PublishedFiles;
+use App\Modules\Tenancy\Events\SiteFeatureOverridden;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Event;
@@ -213,6 +215,9 @@ final class CmsServiceProvider extends ServiceProvider
         Event::listen(static fn (InvitationAccepted $event) => app(CopyInvitationCategoryScopes::class)->handle($event));
         // A limited actor never makes a custom role work on their axis when it did not before.
         Event::listen(static fn (CustomRolePermissionsAdding $event) => app(KeepCustomRolesWithinCategoryScope::class)->handle($event));
+
+        // A website that turns «Văn bản» on gets the section once that has committed.
+        Event::listen(static fn (SiteFeatureOverridden $event) => app(OpenLegalDocumentsOnFeatureOn::class)->handle($event));
 
         // "Tự thêm trang mới": a published page joins the menus that asked for new pages.
         Event::listen(EntryPublished::class, AddPublishedPageToMenu::class);
