@@ -287,6 +287,7 @@ it('says that the amounts changed with the day, and saves none that was not on t
         ->and($line($screen->set('prFrom', '2027-01-02')))->toBe('') // the amounts are those already there
         ->and($line($screen->set('prFrom', '2026-12-20')))->toBe($said('20/12/2026'))
         ->and($line($screen->set('prFrom', '2026-12-21')))->toBe($said('21/12/2026'))
+        ->and(substr_count(strip_tags($screen->html()), $said('21/12/2026')))->toBe(2) // on the screen, and read out
         ->and($screen->html())->toContain('savePrice({ ...$wire.prTyped })');
 
     $screen->call('savePrice', $seen)->assertSet('prOpen', true)->assertHasErrors('prFrom')->assertSee(__('admin.aic.pr_wrong_seen'))->assertSet('prTyped.in', '0,75');

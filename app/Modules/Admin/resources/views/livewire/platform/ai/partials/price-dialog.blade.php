@@ -71,8 +71,12 @@
                 error="none" :aria-invalid="$toCorrect('prFrom') !== null ? 'true' : null" :aria-describedby="$toCorrect('prFrom')" />
         </div>
     </div>
+    @php $refilled = $prRefilled !== '' ? __('admin.aic.pr_refilled', ['date' => $date($time->toStorage($prRefilled))]) : ''; @endphp
+    @if ($refilled !== '')
+        <p aria-hidden="true" class="{{ $hint }} mt-2">{{ $refilled }}</p>
+    @endif
     {{-- always there, so that a screen reader says the line as it comes --}}
-    <p id="ai-g-refilled" role="status" class="{{ $hint }} mt-2 empty:mt-0">@if ($prRefilled !== ''){{ __('admin.aic.pr_refilled', ['date' => $date($time->toStorage($prRefilled))]) }}@endif</p>
+    <x-bs-admin::sr-live id="ai-g-refilled">{{ $refilled }}</x-bs-admin::sr-live>
     </div>
 
     @if ($caches !== [])
