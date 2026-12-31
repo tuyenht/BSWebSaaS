@@ -427,6 +427,19 @@ it('sends no browser on to Google\'s answer twice, nor after twenty minutes', fu
     expect(gdpTicket($member, $code))->toBeNull();
 });
 
+it('keeps a pick whose files were chosen past the time one may wait', function (): void {
+    $member = gdpMember();
+    $code = gdpPickCode();
+    gdpIn($member, function (PickTickets $tickets, Request $request) use ($code): void {
+        $tickets->open($request, $code, 'drive', null);
+        $tickets->ready($tickets->ofCode($request, $code), GDP_TOKEN, 3599, GDP_IDS);
+    });
+    $this->travel(25)->minutes();
+    expect(gdpTicket($member, $code)?->state)->toBe(PickState::Ready);
+    $this->travel(6)->minutes();
+    expect(gdpTicket($member, $code))->toBeNull();
+});
+
 it('keeps the browser\'s nonce past the slowest pick, and a sign-in at ten minutes', function (): void {
     $this->freezeSecond();
     gdpSignInKeys();
