@@ -20,13 +20,14 @@
         'too_large' => __('media.up_err_too_large', ['max' => $max]),
         'unexpected' => __('media.up_err_unexpected'),
     ];
-    foreach (['no_download', 'not_found', 'fetch_failed', 'pick_expired', 'busy'] as $reason) {
+    foreach (['no_download', 'not_found', 'fetch_failed', 'pick_expired', 'busy', 'stopped'] as $reason) {
         $gdMsgs[$reason] = __('media.drive_err_'.$reason);
     }
     $gdLabels = [
         'blocked' => __('media.drive_note_blocked'), 'cancelled' => __('media.drive_note_cancelled'), 'expired' => __('media.drive_note_expired'),
         'tooMany' => __('media.drive_note_too_many', ['max' => $maxFiles, 'count' => ':count']),
-        'organisation' => __('media.drive_note_organisation'), 'silent' => __('media.drive_note_silent'),
+        'organisation' => __('media.drive_note_organisation'), 'silent' => __('media.drive_note_silent'), 'stopped' => __('media.drive_err_stopped'),
+        'waitHint' => __('media.drive_wait_hint'), 'reopened' => __('media.drive_reopened_hint'),
         'start' => __('media.drive_title'), 'retry' => __('media.up_retry'), 'retryFile' => __('media.drive_retry_file', ['name' => ':name']),
         'headRun' => __('media.drive_head_run', ['n' => ':n', 'ok' => ':ok']), 'headDone' => __('media.drive_head_done', ['n' => ':n', 'ok' => ':ok']),
         'waiting' => __('media.drive_waiting'), 'running' => __('media.drive_running'), 'done' => __('media.picker_device_done'), 'failed' => __('media.drive_failed'),
@@ -75,7 +76,7 @@
     <div data-gd-state="wait" class="mp-gstate my-auto max-w-[440px] gap-3" role="status" aria-live="polite" hidden>
         <span aria-hidden="true" class="mp-gwait"><x-bs-admin::icon name="ri-loader-4" class="mp-gspin size-[1em]" /></span>
         <p data-gd-wait-text tabindex="-1" class="m-0 text-[calc(0.9375rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('media.drive_wait') }}</p>
-        <p class="m-0 text-[calc(0.8125rem+var(--user-text-boost))] text-text-muted">{{ __('media.drive_wait_hint') }}</p>
+        <p data-gd-wait-hint class="m-0 text-[calc(0.8125rem+var(--user-text-boost))] text-text-muted">{{ __('media.drive_wait_hint') }}</p>
         <div class="flex w-full flex-wrap justify-center gap-2">
             <button type="button" data-gd-reopen class="mp-gbtn o"><x-bs-admin::icon name="ri-external-link" class="size-[1em] shrink-0" />{{ __('media.drive_reopen') }}</button>
             <button type="button" data-gd-cancel class="mp-gbtn g">{{ __('media.picker_cancel') }}</button>

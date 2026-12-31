@@ -93,7 +93,8 @@ final readonly class GoogleDrivePickController
         $data = OAuthRoundTrip::take($request->query('token'));
         $cookie = $data === null ? null : OAuthNonces::spend($request, Cast::string($data['nonce'] ?? null), OAuthRoundTrip::nonceMinutes());
         $ticket = $data === null || $cookie === null ? null : $this->ticketOf($request, $data);
-        $received = false;
+        // the page of a pick that ended well, reloaded: it keeps the sentence and says nothing else
+        $received = $request->query('token') === null && $request->query('done') === '1';
         if ($data !== null && $ticket !== null) {
             $this->settle($ticket, $data);
             $received = $this->tickets->ofKey($request, Cast::string($data['ticket'] ?? null))?->state === PickState::Ready;

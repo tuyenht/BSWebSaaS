@@ -111,7 +111,7 @@ final readonly class GoogleDriveImportController
                 throw new MediaRejectedException('file_invalid');
             }
             $ulid = $this->alreadyHere($ticket, $place)
-                ?? $this->slots->run(Cast::int(Auth::id()), fn (): string => $this->bring($ticket, $place, $id));
+                ?? $this->slots->run(Cast::int(Auth::id()), fn (): string => $this->bring($ticket, $place, $id, self::sent($request, 'pictures') === true));
         } catch (MediaRejectedException $e) {
             return response()->json(['message' => $e->userMessage(), 'reason' => $e->reason], 422);
         } catch (DriveFileRefusedException $e) {
@@ -141,8 +141,11 @@ final readonly class GoogleDriveImportController
         return response()->noContent();
     }
 
-    /** @return string the ulid of the library file */
-    private function bring(PickTicket $ticket, int $place, string $id): string
+    /**
+     * @param  bool  $picturesOnly  the file is for a picture field, which takes no PDF
+     * @return string the ulid of the library file
+     */
+    private function bring(PickTicket $ticket, int $place, string $id, bool $picturesOnly): string
     {
         $started = hrtime(true);
         $token = Cast::string($ticket->accessToken);
@@ -156,6 +159,9 @@ final readonly class GoogleDriveImportController
             throw in_array($file['error'], MediaRejectedException::REASONS, true) && $file['error'] !== DriveFileRefusedException::FETCH_FAILED
                 ? new MediaRejectedException($file['error'])
                 : new DriveFileRefusedException($file['error']);
+        }
+        if ($picturesOnly && ! str_starts_with($file['mime'], 'image/')) {
+            throw new MediaRejectedException('unsupported_type');
         }
         $media = $this->importFile->handle(
             $token, $id, $file['name'], $file['size'], self::SECONDS - (hrtime(true) - $started) / 1e9,

@@ -829,7 +829,8 @@ it('answers the way back with a page that only says whether the files arrived', 
         ->assertHeader('Referrer-Policy', 'no-referrer')
         ->assertSee($arrived ? 'Đã nhận ảnh.' : 'Chưa nhận được ảnh.')->assertSee('Đóng cửa sổ')
         ->assertSee('<meta name="robots" content="noindex, nofollow">', false)->assertSee('<html lang="vi"', false)
-        ->assertSee('history.replaceState', false)->assertSee("channel.postMessage('back')", false);
+        ->assertSee("history.replaceState(null, '', location.pathname + '".($arrived ? '?done=1' : '')."')", false)
+        ->assertSee(sprintf('<div class="mp-gstate gap-3" role="%s">', $arrived ? 'status' : 'alert'), false)->assertSee("channel.postMessage('back')", false);
 
     expect((string) $page->headers->get('Cache-Control'))->toContain('no-store');
     foreach ([$token, $code, GDP_TOKEN, GDP_CODE, GDP_IDS[0], $member->email] as $hidden) {
@@ -841,4 +842,12 @@ it('answers the way back with a page that only says whether the files arrived', 
 it('answers a guest with the same page', function (): void {
     $this->get('http://a.test/admin/media/sources/return?token='.str_repeat('x', 48))->assertOk()
         ->assertViewHas('received', false)->assertHeader('Referrer-Policy', 'no-referrer')->assertSee('Chưa nhận được ảnh.');
+});
+
+it('says the same when the page of a pick that ended well is loaded again', function (): void {
+    $return = 'http://a.test/admin/media/sources/return';
+
+    $this->get($return.'?done=1')->assertOk()->assertSee('Đã nhận ảnh.');
+    $this->get($return)->assertOk()->assertSee('Chưa nhận được ảnh.');
+    $this->get($return.'?done=1&token='.str_repeat('x', 48))->assertOk()->assertSee('Chưa nhận được ảnh.');
 });

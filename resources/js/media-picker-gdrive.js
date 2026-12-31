@@ -19,6 +19,10 @@ const MAX_WAIT = 30000;
 const TRIES = 4; // failed questions in a row before the pane says Google has not answered
 // the form that opens the pick may still be on its way when the first question arrives
 const START_GRACE = 15000;
+// a request without an answer by then is given up; the server spends about 20 seconds on one file
+const GIVE_UP = 20000;
+const GIVE_UP_IMPORT = 60000;
+const AGAIN = ['fetch_failed', 'busy', 'storage_failed', 'upload_session_invalid', 'unexpected'];
 const LOCKED = 'data-bs-covered'; // on <html> while the locked screen covers the tab (admin-screen-lock.js)
 
 /** 40 letters or digits, each equally likely: a byte past the last whole run of the alphabet is drawn again. */
@@ -56,7 +60,7 @@ export function createPickerGdrive(el) {
     const rowsEl = find('rows');
     const note = find('note');
 
-    let pick = null; // {code, abort, begunAt}
+    let pick = null; // {code, begunAt, abort: that of the request on its way}
     let state = 'start';
     let step = null; // what the next tick asks: askStatus, askFiles or importNext
     let timer = null;
@@ -64,6 +68,7 @@ export function createPickerGdrive(el) {
     let locked = false;
     let asking = false; // one request at a time
     let fails = 0;
+    let pauses = 0; // «busy» answers in a row, which say nothing about the connection
     let rows = [];
     let owed = false; // a file settled since the page was last told
     let channel = null;
@@ -108,11 +113,13 @@ export function createPickerGdrive(el) {
         tooMany: ['warn', 'warn', 'alert'],
         organisation: ['warn', 'building', 'alert'],
         silent: ['err', 'offline', 'alert'],
+        stopped: ['warn', 'warn', 'alert'],
     };
 
     /** Back to the start, the pick forgotten, with the sentence of what happened (none after «Hủy»). */
     function backToStart(name = null, count = 0) {
         forget();
+        owed = false;
         rows = [];
         rowsEl.replaceChildren();
         const [kind, iconName, role] = NOTES[name] ?? [null, null, null];
@@ -136,13 +143,13 @@ export function createPickerGdrive(el) {
         timer = null;
         step = null;
         locked = asking = false;
-        busyUntil = fails = 0;
+        busyUntil = fails = pauses = 0;
         channel?.close();
         channel = null;
         if (pick) {
             const { code, abort } = pick;
             pick = null;
-            abort.abort();
+            abort?.abort();
             // keepalive: it also goes while the page is being left
             send(el.dataset.forgetUrl, { pick: code }, { keepalive: true }).catch(() => {});
         }
@@ -151,9 +158,11 @@ export function createPickerGdrive(el) {
     /** One request of the pick in hand; null when its answer no longer matters. */
     async function call(url, body) {
         const mine = pick;
+        const abort = mine.abort = new AbortController();
+        const giveUp = setTimeout(() => abort.abort(), url === el.dataset.importUrl ? GIVE_UP_IMPORT : GIVE_UP);
         let answer;
         try {
-            const res = await send(url, { pick: mine.code, ...body }, { signal: mine.abort.signal });
+            const res = await send(url, { pick: mine.code, ...body }, { signal: abort.signal });
             window.bsSessionTouch?.(res);
             if (res.status === 423) {
                 answer = { kind: 'locked' };
@@ -170,6 +179,8 @@ export function createPickerGdrive(el) {
             }
         } catch {
             answer = { kind: 'network' };
+        } finally {
+            clearTimeout(giveUp);
         }
 
         return pick === mine ? answer : null;
@@ -209,9 +220,11 @@ export function createPickerGdrive(el) {
             locked = true;
             step = again; // the pick stays; the lock's end, or a return to the tab, asks again
         } else if (answer.kind === 'busy') {
-            busyUntil = Date.now() + Math.min(MAX_WAIT, answer.wait * 2 ** fails++);
+            busyUntil = Date.now() + Math.min(MAX_WAIT, answer.wait * 2 ** pauses++);
             later(again, busyUntil - Date.now());
-        } else if (answer.kind === 'stop' || ((answer.kind === 'network' || answer.kind === 'server') && ++fails >= TRIES)) {
+        } else if (answer.kind === 'stop') {
+            backToStart('stopped');
+        } else if ((answer.kind === 'network' || answer.kind === 'server') && ++fails >= TRIES) {
             backToStart('silent');
         } else if (answer.kind !== 'ok') {
             later(again, EVERY * fails);
@@ -300,7 +313,7 @@ export function createPickerGdrive(el) {
         }
         row.st = 'run';
         draw(row);
-        const answer = await call(el.dataset.importUrl, { index: row.index });
+        const answer = await call(el.dataset.importUrl, { index: row.index, pictures: Boolean(el.dataset.picturesOnly) });
         if (!answer) {
             return;
         }
@@ -321,12 +334,12 @@ export function createPickerGdrive(el) {
         if (answer.kind === 'ok' && status === 200 && data.ulid) {
             settle(row, 'done');
         } else if (answer.kind === 'ok' && status === 422 && data.reason !== 'pick_expired') {
-            settle(row, 'err', data.message || msgs.unexpected, ['fetch_failed', 'busy'].includes(data.reason));
+            settle(row, 'err', msgs[data.reason] && data.reason !== 'too_large' ? msgs[data.reason] : data.message || msgs.unexpected, AGAIN.includes(data.reason));
         } else if (answer.kind === 'network' || answer.kind === 'server') {
             settle(row, 'err', data.message || msgs.unexpected, true);
         } else {
             // the pick is over (or this page may no longer ask): nothing left of it can come
-            const msg = answer.kind === 'stop' ? msgs.unexpected : msgs.pick_expired;
+            const msg = answer.kind === 'stop' ? msgs.stopped : msgs.pick_expired;
             rows.forEach((r) => {
                 if (r === row || r.st === 'wait') {
                     settle(r, 'err', msg);
@@ -362,7 +375,7 @@ export function createPickerGdrive(el) {
         }
         owed = false;
         const failed = rows.filter((r) => r.st === 'err').length;
-        if (failed === 0) {
+        if (!rows.some((r) => r.retry)) {
             forget();
         }
         window.Livewire?.dispatch('media-uploaded', { failed });
@@ -454,17 +467,20 @@ export function createPickerGdrive(el) {
 
             return;
         }
-        try {
-            win.opener = null;
-        } catch {
-            // a window left on Google's page by an earlier pick refuses; the form below still goes to it
-        }
+        const reopened = pick !== null && state === 'wait';
         forget();
         rows = [];
         owed = false;
         rowsEl.replaceChildren();
-        pick = { code, abort: new AbortController(), begunAt: Date.now() };
+        pick = { code, begunAt: Date.now(), abort: null };
         submit(code);
+        try {
+            // after the form: WebKit looks for the window by its name only while it has its opener
+            win.opener = null;
+        } catch {
+            // the window is on Google's page already and has none
+        }
+        find('wait-hint').textContent = reopened ? labels.reopened : labels.waitHint;
         if (window.BroadcastChannel) {
             channel = new window.BroadcastChannel(CHANNEL);
             channel.onmessage = hint;
@@ -525,6 +541,8 @@ export function createPickerGdrive(el) {
         backToStart();
         startBtn.focus();
     });
+    // Livewire may bring back the pane as an earlier island left it, with a pick that is over
+    backToStart();
     if (document.activeElement === document.body) {
         startBtn.focus();
     }

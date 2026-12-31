@@ -25,8 +25,8 @@ window.BroadcastChannel = class {
 
 const { createPickerGdrive, pickCode } = await import('../../resources/js/media-picker-gdrive.js');
 
-const msgs = { unsupported_type: 'sai loại', too_large: 'nặng :size', unexpected: 'lỗi', no_download: 'không tải được', not_found: 'mất', fetch_failed: 'chưa lấy', pick_expired: 'hết hạn', busy: 'bận' };
-const labels = { blocked: 'bị chặn', cancelled: 'đã đóng', expired: 'hết lượt', tooMany: 'quá 20, bạn chọn :count', organisation: 'tổ chức', silent: 'chưa trả lời', start: 'Chọn', retry: 'Thử lại', retryFile: 'Thử lại :name', headRun: 'Đang đưa :n · :ok', headDone: 'Đã thêm :ok trên :n.', waiting: 'Đang chờ', running: 'Đang đưa vào', done: 'Xong', failed: 'Chưa thêm được', meta: ':size · đã vào', metaNoSize: 'đã vào', nth: 'Tệp số :n' };
+const msgs = { unsupported_type: 'sai loại', too_large: 'nặng :size', unexpected: 'lỗi', no_download: 'không tải được', not_found: 'mất', fetch_failed: 'chưa lấy', pick_expired: 'hết hạn', busy: 'bận', stopped: 'tải lại trang' };
+const labels = { blocked: 'bị chặn', cancelled: 'đã đóng', expired: 'hết lượt', tooMany: 'quá 20, bạn chọn :count', organisation: 'tổ chức', silent: 'chưa trả lời', stopped: 'tải lại trang', waitHint: 'không thấy cửa sổ?', reopened: 'ở cửa sổ vừa mở', start: 'Chọn', retry: 'Thử lại', retryFile: 'Thử lại :name', headRun: 'Đang đưa :n · :ok', headDone: 'Đã thêm :ok trên :n.', waiting: 'Đang chờ', running: 'Đang đưa vào', done: 'Xong', failed: 'Chưa thêm được', meta: ':size · đã vào', metaNoSize: 'đã vào', nth: 'Tệp số :n' };
 
 let calls; // every request: {name, body, init}
 let answers; // name → queue of answers (the last one stays)
@@ -93,13 +93,20 @@ test('a blocked window says so and starts nothing', () => {
 });
 
 test('a click opens the window, cuts its opener and posts a fresh code of 40 letters or digits', () => {
+    const submit = window.HTMLFormElement.prototype.submit;
+    let openerAtSubmit;
+    window.HTMLFormElement.prototype.submit = function () { openerAtSubmit = popup.opener; submit.call(this); };
     press('start');
+    window.HTMLFormElement.prototype.submit = submit;
+    assert.equal(openerAtSubmit, 'us'); // cut after the form: without it WebKit opens a second window
     assert.equal(opened[0][1], 'bs-drive-pick');
     assert.equal(popup.opener, null);
     assert.equal(state(), 'wait');
     assert.match(submitted[0].pick, /^[A-Za-z0-9]{40}$/);
     assert.deepEqual([submitted[0].target, submitted[0].action, submitted[0]._token, submitted[0].folder], ['bs-drive-pick', '/sources/drive', 'tok', '']);
+    assert.equal(q('[data-gd-wait-hint]').textContent, 'không thấy cửa sổ?');
     press('reopen');
+    assert.equal(q('[data-gd-wait-hint]').textContent, 'ở cửa sổ vừa mở');
     assert.notEqual(submitted[1].pick, submitted[0].pick);
     assert.deepEqual(sent('forget').map((c) => [c.body.pick, c.init.keepalive]), [[submitted[0].pick, true]]);
     assert.notEqual(pickCode(), pickCode());
@@ -133,7 +140,7 @@ test('waiting, then ready: the files come one at a time and the page is told onc
     assert.equal(q('.mp-upmsg').textContent, 'nặng 20,0 MB');
     assert.equal(q('[data-gd-head]').textContent, 'Đã thêm 2 trên 3.');
     assert.deepEqual(events, [['media-uploaded', { failed: 1 }]]);
-    assert.equal(sent('forget').length, 0); // kept while the list has a failure
+    assert.equal(sent('forget').length, 1); // the one failure cannot be tried again: nothing is left to ask for
     assert.equal(q('[data-gd-more]').hidden, false);
 });
 
@@ -143,7 +150,7 @@ test('a picture field asks for no PDF; the library page takes it', async () => {
     ready({}, pdf);
     answers.import = [ok()];
     await go();
-    assert.deepEqual(sent('import').map((c) => c.body.index), [0]);
+    assert.deepEqual(sent('import').map((c) => [c.body.index, c.body.pictures]), [[0, true]]);
     assert.deepEqual(rows(), [['ảnh 1.jpg', 'Xong'], ['thực đơn.pdf', 'Chưa thêm được']]);
     assert.equal(q('.mp-upmsg').textContent, 'sai loại');
     el.dataset.picturesOnly = '';
@@ -151,6 +158,7 @@ test('a picture field asks for no PDF; the library page takes it', async () => {
     await pass(2000);
     await run();
     assert.deepEqual(rows()[1], ['thực đơn.pdf', 'Xong']);
+    assert.equal(sent('import').at(-1).body.pictures, false);
 });
 
 test('all in: the pick is forgotten and the event carries no failure', async () => {
@@ -224,12 +232,12 @@ test('a locked screen stops the questions and keeps the pick until it is open', 
 });
 
 for (const [name, answer] of [['a page in place of JSON', { ...reply(200, {}), headers: { get: () => 'text/html' } }], ['419', reply(419, {})], ['403', reply(403, {})], ['a redirect', { ...reply(200, {}), redirected: true }]]) {
-    test(`${name} ends the questions with «Google chưa trả lời»`, async () => {
+    test(`${name} ends the questions and asks to load the page again`, async () => {
         answers.status = [answer];
         await go();
         await pass(60000);
-        assert.equal(noteText(), 'chưa trả lời');
-        assert.equal(q('[data-gd-start-label]').textContent, 'Thử lại');
+        assert.equal(noteText(), 'tải lại trang');
+        assert.equal(q('[data-gd-start-label]').textContent, 'Chọn');
         assert.equal(sent('status').length, 1);
     });
 }
@@ -241,6 +249,52 @@ test('a few lost questions are borne before the note', async () => {
     assert.equal(state(), 'wait');
     await pass(10000);
     assert.equal(noteText(), 'chưa trả lời');
+});
+
+test('a request that never answers is given up: a question after 20 seconds, a file after 60', async () => {
+    const never = () => new Promise((_, no) => calls.at(-1).init.signal.addEventListener('abort', () => no(new TypeError('aborted'))));
+    ready({});
+    answers.status.unshift(never);
+    answers.import = [never];
+    press('start');
+    await pass(2000);
+    await pass(19000);
+    assert.equal(sent('status').length, 1);
+    await pass(1000);
+    await pass(2000);
+    await run();
+    assert.equal(state(), 'list');
+    await pass(59000);
+    assert.deepEqual(rows(), [['ảnh 1.jpg', 'Đang đưa vào']]);
+    await pass(1000);
+    await run();
+    assert.deepEqual(rows(), [['ảnh 1.jpg', 'Chưa thêm được']]);
+    assert.ok(q('.mp-upx.rt'));
+});
+
+test('pauses the server asked for do not count as lost questions', async () => {
+    ready({});
+    const busy = reply(429, {}, { 'Retry-After': '1' });
+    answers.files.unshift(busy, busy, busy, busy, () => Promise.reject(new TypeError('offline')));
+    answers.import = [ok()];
+    await go();
+    for (let i = 0; i < 6; i++) await pass(30000);
+    await run();
+    assert.equal(state(), 'list');
+});
+
+test('a pane brought back as an earlier island left it is at the start again', async () => {
+    ready({});
+    answers.import = [reply(422, { reason: 'too_large', message: 'nặng' })];
+    await go();
+    assert.equal(state(), 'list');
+    pane.destroy();
+    pane = createPickerGdrive(el);
+    assert.equal(state(), 'start');
+    assert.equal(noteText(), null);
+    assert.equal(rows().length, 0);
+    press('start');
+    assert.equal(state(), 'wait');
 });
 
 test('an answer for an older code is ignored', async () => {
@@ -271,7 +325,7 @@ test('«Hủy» forgets without a note; leaving stops the questions and closes t
 test('a part that failed can be tried again where that can help, and the busy one comes by itself', async () => {
     ready({}, {}, {});
     answers.import = [
-        reply(422, { reason: 'fetch_failed', message: 'chưa lấy' }),
+        reply(422, { reason: 'storage_failed', message: 'chưa lưu' }),
         reply(429, { reason: 'busy' }, { 'Retry-After': '2' }),
         ok(),
         reply(422, { reason: 'storage_full', message: 'hết chỗ' }),
@@ -281,6 +335,7 @@ test('a part that failed can be tried again where that can help, and the busy on
     assert.deepEqual(rows().map((r) => r[1]), ['Chưa thêm được', 'Đang chờ', 'Đang chờ']);
     await pass(2000);
     await run();
+    assert.equal(sent('forget').length, 0); // kept while a file can be tried again
     assert.equal(el.querySelectorAll('.mp-upx.rt').length, 1);
     assert.equal(q('.mp-upx.rt').getAttribute('aria-label'), 'Thử lại ảnh 1.jpg');
     q('.mp-upx.rt').click();
