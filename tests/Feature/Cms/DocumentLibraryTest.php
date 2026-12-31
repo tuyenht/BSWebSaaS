@@ -1179,7 +1179,7 @@ it('puts no post on the website while its category comes into the library, and n
 
     app(Tenancy::class)->enter(1, static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true));
 
-    expect($stopped)->toContain('lock timeout')->toContain('pg_advisory_xact_lock_shared(');
+    expect($stopped)->toContain('A change of the categories was still under way');
     app(Tenancy::class)->enter(1, function () use ($publish, $made): void {
         expect($made['news']->fresh()->parent_id)->toBe($made['group']->id)
             ->and(dlbRefused($publish))->toBeTrue()

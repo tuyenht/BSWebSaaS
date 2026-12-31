@@ -99,7 +99,7 @@ final readonly class LegalDocumentPublication
      * after the post's row, and before the first write to a category: a change holds the lock while it waits for
      * those. Many hold it together, so posts never wait for each other here. A move of a category with thousands of
      * posts can hold it for long: who waits SECTIONS_WAIT for it is told to try again, instead of keeping a web
-     * worker. A shorter limit the transaction has already is kept, and the setting is as before afterwards.
+     * worker. A limit the transaction has already is kept, and the setting is as before afterwards.
      *
      * @throws DeadlockException it was not free in time: nothing is wrong with the post, try again
      */
@@ -116,7 +116,7 @@ final readonly class LegalDocumentPublication
             );
         } catch (QueryException $e) {
             throw ConcurrencyError::lockNotFree($e)
-                ? new DeadlockException('A change of the categories was still under way after '.self::SECTIONS_WAIT.': try again.', previous: $e)
+                ? new DeadlockException('A change of the categories was still under way: try again.', previous: $e)
                 : $e;
         }
     }
