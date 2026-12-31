@@ -119,6 +119,10 @@ final class AdvancedSettings extends Component
     /** The network addresses that still see the website under maintenance, one per line as typed. */
     public string $addresses = '';
 
+    /** @var list<string> the addresses as this tab loaded them: a save writes what it added and took off, not the whole box */
+    #[Locked]
+    public array $loadedAddresses = [];
+
     /** The switch as drafted; changed only through toggleMaintenance(). */
     #[Locked]
     public bool $maintenanceOn = false;
@@ -664,6 +668,9 @@ final class AdvancedSettings extends Component
                     $wasMt = SiteMaintenance::shape($savedMt);
                     $mt = $this->stored($wasMt, $changed);
                     $seen = $mt['addresses'] ?? [];
+                    if (count($seen) > SiteMaintenance::MAX_ADDRESSES) {
+                        throw new SettingsChangeRejected('many', 'addresses'); // with those another tab added since
+                    }
                     $mtChanged = $mt != ($savedMt ?? ['on' => false, 'messages' => [], 'reopens_at' => null]);
                     if ($mtChanged) {
                         $repository->put(SiteMaintenance::GROUP, SiteMaintenance::KEY, $mt);
@@ -741,6 +748,15 @@ final class AdvancedSettings extends Component
                 $this->codeAsked = false;
                 $this->ipSavedOn = false;   // as it is stored: the chip and the box above say the same as the error
                 $this->addError('ip.list', Cast::string(__('admin.adv.ip.unknown_undo')));
+                $this->notify(__('admin.adv.toast_invalid'), 'error');
+                $this->dispatch('adv-first-error');
+
+                return false;
+            }
+            if ($e->reason === 'many') {
+                $this->askCode = false; // the confirm dialog would lie over the fault
+                $this->codeAsked = false;
+                $this->addError('addresses', __('admin.adv.mt.seen_many_since', ['max' => SiteMaintenance::MAX_ADDRESSES]));
                 $this->notify(__('admin.adv.toast_invalid'), 'error');
                 $this->dispatch('adv-first-error');
 
@@ -1336,7 +1352,8 @@ final class AdvancedSettings extends Component
      * What is saved: the switch, the words of each language (those of a language switched off since
      * are kept, for when it comes back), the reopen time in UTC and the addresses, when there are any.
      * A field this tab left as it was loaded keeps what is saved now: a website another tab closed or
-     * opened since is never switched back from here.
+     * opened since is never switched back from here. Of the addresses, what this tab added and took off
+     * is applied to what is saved now: one another tab took off since never comes back with the box.
      *
      * @param  array{on: bool, messages: array<string, string>, reopens_at: CarbonImmutable|null, addresses: list<string>}  $was  what is saved now
      * @param  list<string>  $changed  the fields this tab changed
@@ -1362,7 +1379,14 @@ final class AdvancedSettings extends Component
             $time = trim($this->reopenTime);
             $reopens = $date !== '' && $time !== '' ? $this->instant($date.' '.$time) : null;
         }
-        $addresses = in_array('addresses', $changed, true) ? $this->readAddresses()['kept'] : $was['addresses'];
+        $addresses = $was['addresses'];
+        if (in_array('addresses', $changed, true)) {
+            $box = $this->readAddresses()['kept'];
+            $addresses = array_values(array_unique([
+                ...array_diff($box, array_diff($this->loadedAddresses, $was['addresses'])),
+                ...array_diff($was['addresses'], $this->loadedAddresses),
+            ]));
+        }
 
         return [
             'on' => in_array('on', $changed, true) ? $this->maintenanceOn : $was['on'],
@@ -1388,6 +1412,7 @@ final class AdvancedSettings extends Component
         $this->reopenTime = $local?->format('H:i') ?? '';
         $this->savedReopen = $local?->format('Y-m-d H:i') ?? '';
         $this->addresses = implode("\n", $shape['addresses']);
+        $this->loadedAddresses = $shape['addresses'];
 
         $code = SiteEmbedCode::shape($rows->first(static fn (SiteSetting $row): bool => $row->group_name === SiteEmbedCode::GROUP && $row->key === SiteEmbedCode::KEY)?->value);
         $this->codeOn = $code['on'];

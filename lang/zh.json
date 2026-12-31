@@ -11852,6 +11852,7 @@
     "admin.adv.mt.seen_edge_wide": "“:value”是一个较大的范围，除了您办公室的网络，还包含网站前面的 Cloudflare 服务的地址。请输入网络运营商分配给您办公室的 IP 地址，或更小的范围。",
     "admin.adv.mt.seen_unknown": "此列表在您当前打开的域名上不起作用：该域名经过另一个 Cloudflare 账户，因此系统无法得知访问者的网络地址。",
     "admin.adv.mt.seen_long": "列表太长。每行只输入一个地址，最多 :max 个地址。",
+    "admin.adv.mt.seen_many_since": "刚有地址在别处被添加，合计超过 :max 个。请只复制您新增的地址，重新加载页面后再填入最新列表。",
     "admin.adv.when_need_date": "请同时选择日期；如果不想显示时间，请清除时刻。",
     "admin.adv.when_need_time": "请同时选择时刻；如果不想显示时间，请清除日期。",
     "admin.adv.when_past": "这个时间已经过去。请选择之后的时间，或留空。",
