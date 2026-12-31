@@ -279,7 +279,7 @@
             </div>
         @else
         {{-- Staged changes on a phone: discard or save them all at once (from 600px the head's cluster does) --}}
-        <div wire:ignore.self x-show="dirtyCount() > 0" style="display: none"
+        <div wire:ignore.self data-toast-clear x-show="dirtyCount() > 0" style="display: none"
              class="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-4 py-3 shadow-card min-[600px]:hidden">
             <p class="m-0 flex items-center gap-1.5 text-small font-semibold text-warning-text">
                 <x-bs-admin::icon name="ri-error-warning" :class="$glyph" />{{ __('admin.wf.dirty') }}

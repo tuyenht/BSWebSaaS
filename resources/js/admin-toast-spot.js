@@ -241,7 +241,8 @@ function hold(root, on) {
 }
 
 // the dialog's visible box changing size (a message shown inside it, a field growing) re-places the toast
-function track(els) {
+function track(all) {
+    const els = [...new Set(all)];
     if (!ro || (els.length === sized.length && els.every((el, i) => el === sized[i]))) {
         return;
     }
@@ -254,7 +255,8 @@ function track(els) {
 const NOT_TYPED = /^(checkbox|radio|button|submit|reset|image|range|color|file)$/;
 const typedIn = (el) => !!el && el.nodeType === 1 && (el.isContentEditable || el.matches('textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]') || (el.matches('input') && !NOT_TYPED.test(el.type)));
 
-// `top`: the dialog on top now (one look per frame for every toast)
+// `top`: the dialog on top now (one look per frame for every toast). Returns what to follow for this toast:
+// the boxes whose size, once it changes, can move it.
 function place(root, top) {
     const doc = root.ownerDocument;
     const win = doc.defaultView;
@@ -269,10 +271,11 @@ function place(root, top) {
     const vw = doc.documentElement.clientWidth || win.innerWidth;
     const vh = doc.documentElement.clientHeight || win.innerHeight;
     let spot = { mode: 'def' };
+    let follow = [];
     if (dlg) {
         const t = rectOf(box);
         const card = dialogCard(dlg, vw, vh);
-        track(card.els);
+        follow = card.els;
         const keep = !!dlg.closest('[data-toast-keep]');
         const foot = keep ? dlg.querySelector('[data-toast-foot]') : null;
         const head = keep ? [...dlg.children].find(shown) : null;
@@ -290,18 +293,16 @@ function place(root, top) {
                 spot = { mode: 'keep' };
             }
         }
-    } else if (box) {
+    } else if (box && !top) {
         const bars = [...doc.querySelectorAll(BAR)];
         // a bar shown, hidden or growing, or the page above it growing, moves the bar
-        track([doc.body, ...bars]);
+        follow = [doc.body, ...bars];
         const t = rectOf(box);
         const under = bars.filter(shown).map(rectOf).filter((r) => touches(t, r));
         const over = Math.min(...under.map((r) => r.top));
         if (under.length && over - GAP - (t.bottom - t.top) >= GAP) {
             spot = { mode: 'up', bottom: Math.ceil(vh - over + GAP) };
         }
-    } else {
-        track([]);
     }
     if (spot.mode === 'up') {
         root.style.setProperty('--toast-over', spot.bottom + 'px');
@@ -322,6 +323,8 @@ function place(root, top) {
     } else if (was === 'under') {
         hold(root, false);
     }
+
+    return follow;
 }
 
 // a node that is a dialog or holds one (its opening, closing or moving can change where the toast stands)
@@ -414,7 +417,8 @@ function schedule() {
         }
         ensure();
         current = topDialog(document);
-        watched.forEach((_, root) => place(root, current));
+        // followed together: one toast must not let go of what another one needs
+        track([...watched.keys()].flatMap((root) => place(root, current)));
     });
 }
 

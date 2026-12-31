@@ -66,13 +66,17 @@ it('marks every bar of buttons stuck to the bottom of an admin page as one a toa
     $bars = 0;
     foreach (File::allFiles(app_path('Modules/Admin/resources/views')) as $file) {
         $blade = $file->getContents();
-        preg_match_all('/class(?:="|\' => \')[^"\n]*(?:(?<![\w:-])sticky bottom-0|lt:sticky [^"\n]*lt:bottom-0|(?<![\w-])ped-bbar)/', $blade, $found, PREG_OFFSET_CAPTURE);
-        foreach ($found[0] as [$text, $at]) {
+        preg_match_all('/class(?:="|\' => \'|\(\[\s*\')([^"\n]*)/', $blade, $found, PREG_OFFSET_CAPTURE);
+        foreach ($found[1] as [$classes, $at]) {
+            $stuck = preg_match('/(?<![\w:-])sticky\b/', $classes) && preg_match('/(?<![\w:-])bottom-\d/', $classes);
+            if (! $stuck && ! preg_match('/lt:sticky .*lt:bottom-\d|(?<![\w-])ped-bbar/', $classes)) {
+                continue;
+            }
             $bars++;
             $before = substr($blade, 0, $at);
             expect(str_contains(substr($before, (int) strrpos($before, '<div')), 'data-toast-clear'))->toBeTrue($file->getRelativePathname());
         }
     }
 
-    expect($bars)->toBeGreaterThanOrEqual(10);
+    expect($bars)->toBeGreaterThanOrEqual(11);
 });
