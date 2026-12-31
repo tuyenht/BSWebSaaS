@@ -11,14 +11,17 @@ use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
+use App\Modules\Storefront\Support\CategoryContent;
 use App\Modules\Storefront\Support\ThankYouPages;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Illuminate\Support\Facades\DB;
 
 /**
  * What the suggestions under a search box may show while the visitor types (SearchSuggestions draws
- * them): the categories whose names hold every word typed, and the newest posts, pages and products
+ * them): the categories whose names hold every word typed and that have something to read (the sitemap's
+ * rule, CategoryContent), and the newest posts, pages and products
  * whose title (a product's name or code) holds them, ROWS of each at most. The same word tables and
  * rules as the search page (SiteSearch): every word must match a stored word, the last one its start,
  * accents or none; only what a visitor may open (published, not in the Trash, publish time reached,
@@ -32,7 +35,9 @@ use Illuminate\Support\Facades\DB;
  *   words were stored) comes before the other products; a walk orders the newest ones it saw that way.
  *
  * Four statements at most (the word counts with the categories, the posts and pages, the products), one
- * more while the plan hides posts and every word is over SiteSearch::GATHER, each
+ * more while the plan hides posts and every word is over SiteSearch::GATHER, besides the few small reads
+ * CategoryContent makes before the first one (the products section's category, the document sections'
+ * categories, whether a product is published), each
  * naming the site (`site_id = ?`) besides RLS, each bounded; a row brings its title, its stored address
  * and the storage key of its picture (a post's or page's cover, a product's first photo: read with the
  * few rows found, never a query of its own), never an id that leaves the server.
@@ -98,29 +103,34 @@ final readonly class SiteSuggest
             }
         }
 
-        // the post and product categories whose own words hold every word typed (driven by the first), with a page in the language
+        // the post and product categories whose own words hold every word typed (driven by the first), with a page in the
+        // language that has something to read. Each is judged once, inside the limit, so an empty one takes no place.
         [$first, $values] = self::match('w.word', $q, 0);
         // none the website's plan hides
         [$named, $namedBindings] = app(HiddenSections::class)->categoriesSql('w.taxonomy_id');
-        $cats = 'array(select w.taxonomy_id from taxonomy_search_words w'
-            ." join taxonomies t on t.site_id = ? and t.id = w.taxonomy_id and t.vocabulary in ('post_cat', 'product_cat')"
-            ." where w.site_id = ? and w.locale = ? and {$first}{$named}";
-        $b = [...$b, $site, $site, $locale, ...$values, ...$namedBindings];
+        $matched = "select w.taxonomy_id from taxonomy_search_words w where w.site_id = ? and w.locale = ? and {$first}{$named}";
+        $matchedBindings = [$site, $locale, ...$values, ...$namedBindings];
         foreach (array_keys($q->words) as $i) {
             if ($i === 0) {
                 continue;
             }
             [$also, $more] = self::match('o.word', $q, $i);
-            $cats .= " and exists (select 1 from taxonomy_search_words o where o.site_id = ? and o.locale = ? and o.taxonomy_id = w.taxonomy_id and {$also})";
-            $b = [...$b, $site, $locale, ...$more];
+            $matched .= " and exists (select 1 from taxonomy_search_words o where o.site_id = ? and o.locale = ? and o.taxonomy_id = w.taxonomy_id and {$also})";
+            $matchedBindings = [...$matchedBindings, $site, $locale, ...$more];
         }
-        [$open, $openBindings] = $this->documents->openCategory('w.taxonomy_id');
-        $cats .= ' and exists (select 1 from routes r where r.site_id = ? and r.locale = ? and r.taxonomy_id = w.taxonomy_id) and '.$open
-            .' group by w.taxonomy_id, t.position order by t.position, w.taxonomy_id limit ?) as categories';
-        $select[] = $cats;
+        [$open, $openBindings] = $this->documents->openCategory('taxonomies.id');
+        // the sitemap's rule, which names the row `taxonomies` and its translation
+        [$filled, $filledBindings] = app(CategoryContent::class)->sql('taxonomy_translations', app(SiteLocale::class)->default());
+        // the matched ids as an array: the categories are read by their key, so only they are judged
+        $select[] = 'array(select taxonomies.id from taxonomies'
+            .' join taxonomy_translations on taxonomy_translations.site_id = ? and taxonomy_translations.taxonomy_id = taxonomies.id and taxonomy_translations.locale = ?'
+            ." where taxonomies.site_id = ? and taxonomies.id = any (array({$matched})) and taxonomies.vocabulary in ('post_cat', 'product_cat')"
+            .' and exists (select 1 from routes r where r.site_id = ? and r.locale = ? and r.taxonomy_id = taxonomies.id)'
+            ." and {$open} and {$filled} order by taxonomies.position, taxonomies.id limit ?) as categories";
+        $b = [...$b, $site, $locale, $site, ...$matchedBindings, $site, $locale, ...$openBindings, ...$filledBindings, self::ROWS];
         [$hidden, $hiddenBindings] = $this->documents->hiddenNow();
         $select[] = "{$hidden} as hidden";
-        $b = [...$b, $site, $locale, ...$openBindings, self::ROWS, ...$hiddenBindings];
+        $b = [...$b, ...$hiddenBindings];
 
         $row = (array) DB::selectOne('select '.implode(', ', $select), $b);
         $plan = ['entries' => [], 'products' => [], 'categories' => self::intArray($row['categories'] ?? null), 'hidden' => (bool) ($row['hidden'] ?? false)];
