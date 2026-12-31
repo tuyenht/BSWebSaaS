@@ -11956,7 +11956,7 @@
     "admin.adv.ip.err_everywhere": "«:value» là mọi địa chỉ trên internet, nên giới hạn sẽ không chặn ai. Nhập địa chỉ hoặc dải mạng của văn phòng bạn.",
     "admin.adv.ip.err_wide": "«:value» là một dải quá rộng, gồm hàng triệu địa chỉ ở những nơi khác, nên giới hạn gần như không chặn được ai. Nhập địa chỉ của văn phòng bạn, hoặc một dải hẹp hơn, ví dụ 203.0.113.0/24.",
     "admin.adv.ip.err_list": "Thêm ít nhất một địa chỉ mạng, hoặc tắt giới hạn này.",
-    "admin.adv.ip.changed_since": "Chưa lưu: danh sách vừa được sửa ở nơi khác. Ghép với phần bạn vừa sửa thì danh sách không còn địa chỉ nào, hoặc thiếu địa chỉ bạn đang dùng. Tải lại trang rồi sửa trên danh sách mới nhất.",
+    "admin.adv.ip.changed_since": "Chưa lưu: phần giới hạn này vừa được sửa ở nơi khác, nên không ghép được với phần bạn vừa sửa. Tải lại trang rồi sửa trên danh sách mới nhất.",
     "admin.adv.ip.err_many": "Danh sách có tối đa :max địa chỉ. Gộp các máy cùng một mạng thành một dải, ví dụ 203.0.113.0/24.",
     "admin.adv.rf.title": "Làm mới website",
     "admin.adv.rf.name": "Làm mới website ngay",

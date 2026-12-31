@@ -164,9 +164,9 @@ final class AdvancedSettings extends Component
     /** @var list<array{id: int, address: string, note: string}> the drafted addresses, each with a stable id */
     public array $ips = [];
 
-    /** @var array<string, string> address → note, as this tab loaded them: a save writes what it changed, not the whole list */
+    /** @var array<string, string>|null address → note, as this tab loaded them: a save writes what it changed, not the whole list (null: a page opened before this was kept) */
     #[Locked]
-    public array $loadedIps = [];
+    public ?array $loadedIps = null;
 
     /** The address-limit switch as drafted; changed only through toggleIp(). */
     #[Locked]
@@ -705,14 +705,12 @@ final class AdvancedSettings extends Component
                     if ($on && ! $wasIp['on'] && ! self::addressKnown()) {
                         throw new SettingsChangeRejected('address_unknown', 'ip');
                     }
-                    $checked = $this->storedIps();
                     $this->savedLimit = $wasIp;
-                    $mine = $this->storedIps();
-                    // an address of Cloudflare's removed in another tab while this save waited: asked again, never dropped unseen
-                    if ($on && $mine !== $checked) {
-                        throw new SettingsChangeRejected('busy', 'ip');
+                    // checkIps() lets anything pass while this tab has the limit off; on since, it would drop those rows unseen
+                    if ($on && ! $this->ipOn && $this->hasFaultyIp()) {
+                        throw new SettingsChangeRejected('changed_since', 'ip');
                     }
-                    $ip = ['on' => $on, 'entries' => $this->mergedIps($wasIp['entries'], $mine)];
+                    $ip = ['on' => $on, 'entries' => $this->mergedIps($wasIp['entries'], $this->storedIps())];
                     // checkIps() saw this tab's list; what is written may hold less or more than that
                     $addresses = array_column($ip['entries'], 'address');
                     if (count($addresses) > AdminAddressLimit::MAX_ENTRIES) {
@@ -772,6 +770,9 @@ final class AdvancedSettings extends Component
             if ($e->reason === 'many' || $e->reason === 'changed_since') {
                 $this->askCode = false; // the confirm dialog would lie over the fault
                 $this->codeAsked = false;
+                if ($e->field === 'ip') {
+                    $this->ipSavedOn = $this->savedLimit()['on'];   // as it is stored: the chip and the box above say the same as the error
+                }
                 match (true) {
                     $e->reason === 'changed_since' => $this->addError('ip.list', __('admin.adv.ip.changed_since')),
                     $e->field === 'ip' => $this->addError('ip.list', __('admin.adv.mt.seen_many_since', ['max' => AdminAddressLimit::MAX_ENTRIES])),
@@ -945,12 +946,15 @@ final class AdvancedSettings extends Component
         };
     }
 
-    /** edgeFault() for the admin limit, whose saved list keeps those it has (they may be how its owner gets in). */
+    /** edgeFault() for the admin limit, whose list keeps those it had when this page opened, or has now (they may be how its owner gets in). */
     private function newEdgeFault(string $address): ?string
     {
         $fault = self::edgeFault($address);
+        if ($fault === null || array_key_exists($address, $this->loadedIps ?? [])) {
+            return null;
+        }
 
-        return $fault !== null && in_array($address, array_column($this->savedLimit()['entries'], 'address'), true) ? null : $fault;
+        return in_array($address, array_column($this->savedLimit()['entries'], 'address'), true) ? null : $fault;
     }
 
     /**
@@ -1028,6 +1032,9 @@ final class AdvancedSettings extends Component
      */
     private function mergedIps(array $saved, array $mine): array
     {
+        if ($this->loadedIps === null) {
+            return $mine;
+        }
         $now = array_column($saved, 'note', 'address');
         $out = [];
         foreach ($mine as ['address' => $address, 'note' => $note]) {
@@ -1035,15 +1042,33 @@ final class AdvancedSettings extends Component
             if ($loaded !== null && ! array_key_exists($address, $now)) {
                 continue;
             }
-            $out[$address] = $loaded === $note ? $now[$address] : $note;
+            // added in both tabs: a note left empty here is none of this tab's
+            $untouched = $loaded === null ? $note === '' && array_key_exists($address, $now) : $loaded === $note;
+            $out[$address] = $untouched ? $now[$address] : $note;
         }
         foreach ($now as $address => $note) {
             if (! array_key_exists($address, $this->loadedIps)) {
                 $out[$address] ??= $note;
             }
         }
+        if ($out == $now) {
+            return $saved; // the same rows in another order are no change
+        }
 
         return array_map(static fn (string $address, string $note): array => ['address' => $address, 'note' => $note], array_keys($out), array_values($out));
+    }
+
+    /** A drafted row that is no address, or a new one of Cloudflare's: storedIps() leaves it out. */
+    private function hasFaultyIp(): bool
+    {
+        foreach ($this->ips as $row) {
+            $address = AdminAddressLimit::normalize($row['address']);
+            if (! $address['ok'] || $this->newEdgeFault($address['address']) !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function errorBag(): MessageBag
