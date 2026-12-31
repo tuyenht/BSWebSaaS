@@ -443,7 +443,13 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             const confirmed = body?.result === 'confirmed';
             if (!same()) {
                 if (covered && confirmed) {
-                    send(); // it may have reached the server after the later lock
+                    // it may have reached the server after the later lock, which is told again: now, or when the
+                    // unlock that is on its way has been answered, never behind that one
+                    presses += 1;
+                    pending = true;
+                    if (box?.state !== 'busy') {
+                        send();
+                    }
                 }
 
                 return;
@@ -455,7 +461,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             } else if (confirmed) {
                 writeMark(coveredFor, false, coveredBy);
             }
-            if (covered && untold && !confirmed && answer?.status !== 401) {
+            if (covered && (untold || pending) && !confirmed && answer?.status !== 401) {
                 send();
             }
         },

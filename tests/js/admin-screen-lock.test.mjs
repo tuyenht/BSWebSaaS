@@ -118,6 +118,18 @@ afterEach(async () => {
     box = null;
 });
 
+// Stays the first test: only the first box of a document can be the lock page itself.
+test('the lock page stays, whatever an earlier unlock left behind in this browser', async () => {
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', by: 'm1', locked: false, opened: 1 }));
+    open({ page: true });
+    await settle();
+    assert.equal(covered(), true);
+    assert.deepEqual(moves, []);
+    assert.equal(mark().locked, true);
+    box.destroy();
+    arrived();
+});
+
 test('covers first, then tells the server, and gives the focus and the text back on unlocking', async () => {
     open();
     $('text').focus();
@@ -399,6 +411,61 @@ test('an unlock pressed before a second lock does not open that one', async () =
     assert.equal(covered(), true);
     assert.equal(box.off, false, 'and can be opened');
     assert.deepEqual(sent.map((one) => one.url), ['/lock', '/lock']);
+});
+
+// An unlock of member 1 is on its way; another tab opens the lock, and it is locked again here.
+async function lockedAgain(second) {
+    open();
+    lock();
+    await settle();
+    const held = heldBack({ result: 'confirmed' });
+    box.value = 'right';
+    const first = box.unlock();
+    await settle();
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false, opened: 1 });
+    sent.length = 0;
+    answer = second;
+    lock();
+    await settle();
+
+    return { held, first };
+}
+const urlsSent = () => sent.map((one) => one.url);
+
+test('a late proof under a second lock still on its way: the server is told of the lock once more', async () => {
+    let taken;
+    const { held, first } = await lockedAgain(() => new Promise((done) => (taken = () => done(new Response(null, { status: 204 })))));
+    answer = () => new Response(null, { status: 204 });
+    held.arrive();
+    await first;
+    taken();
+    await settle();
+    assert.deepEqual(urlsSent(), ['/lock', '/lock']);
+    assert.equal(covered(), true);
+});
+
+test('a late proof while a second one is on its way: no lock behind a right one, one after a wrong one', async () => {
+    for (const [result, status, after] of [['confirmed', 200, ['/lock', '/unlock']], ['wrong', 422, ['/lock', '/unlock', '/lock']]]) {
+        window.localStorage.clear();
+        const { held, first } = await lockedAgain(() => new Response(null, { status: 204 }));
+        const next = heldBack({ result }, status);
+        box.value = 'typed again';
+        const second = box.unlock();
+        await settle();
+        answer = () => new Response(null, { status: 204 });
+        held.arrive();
+        await first;
+        assert.equal(box.state, 'busy');
+        next.arrive();
+        await second;
+        await settle();
+        assert.deepEqual(urlsSent(), after);
+        assert.equal(covered(), result === 'wrong');
+        assert.equal(box.state, result === 'wrong' ? 'wrong' : '');
+        if (result === 'confirmed') {
+            box.destroy();
+        }
+    }
 });
 
 test('a page that comes after the right answer had no box to go to is open', async () => {
