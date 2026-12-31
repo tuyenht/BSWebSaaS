@@ -62,7 +62,15 @@ export function addsOf(type, props, texts, { say, max, pics }) {
         for (let n = 1; n <= cols; n++) {
             held.includes(n) || out.push({ path: `cols.${n}.add`, kind: 'col', text: say('add_col', { n }) });
         }
-        list(props.items).forEach((x, n) => pics && x?.kind === 'image' && out.push({ path: `items.${n}.image`, kind: 'part', text: say('add_photo'), ...whose(say('add_photo'), say('add_part', { n: held[n] })) }));
+        // two pictures of one column are told apart by their number in it
+        const pictures = (n) => list(props.items).map((x, k) => k).filter((k) => props.items[k]?.kind === 'image' && held[k] === held[n]);
+        list(props.items).forEach((x, n) => {
+            if (pics && x?.kind === 'image') {
+                const same = pictures(n);
+                const who = say('add_part', { n: held[n] }) + (same.length > 1 ? ` ${same.indexOf(n) + 1}` : '');
+                out.push({ path: `items.${n}.image`, kind: 'part', text: say('add_photo'), ...whose(say('add_photo'), who) });
+            }
+        });
     } else if (type === 'pricing' && texts.includes('plans.*.features')) {
         list(props.plans).forEach((p, n) => lines(p?.features).length < max && out.push({ path: `plans.${n}.features`, kind: 'line', text: say('add_line'), ...whose(say('add_line'), p?.name) }));
     }

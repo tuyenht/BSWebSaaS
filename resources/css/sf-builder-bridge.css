@@ -628,7 +628,7 @@ html :is(.site-header, .sf-header--sticky) {
 
 /*
  | What a «Bố cục cột» block still has to fill keeps its place in this frame (columns.blade.php, board 27):
- | a picture's part with none chosen yet, and each column of a block with nothing to show, on a phone too.
+ | a picture's part with none chosen yet, and each column with no part of a block with nothing to show, on a phone too.
  */
 [data-pb-nopic] {
     box-sizing: border-box;

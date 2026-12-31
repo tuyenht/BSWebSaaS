@@ -61,6 +61,8 @@ test('a picture’s part of a column offers its place, named by its column, to a
     assert.deepEqual(offered.map((a) => [a.kind, a.path, a.text, a.name]), [
         ['part', 'items.1.image', 'add_photo', 'add_photo: add_part:2'], ['part', 'items.2.image', 'add_photo', 'add_photo: add_part:1'],
     ], 'a part past the last column is named by that one');
+    const twice = addsOf('columns', { cols: '2', items: ['1', '2', '1'].map((col) => ({ kind: 'image', col })) }, [], opt);
+    assert.deepEqual(twice.map((a) => a.name), ['add_photo: add_part:1 1', 'add_photo: add_part:2', 'add_photo: add_part:1 2'], 'two in one column have a number each');
     assert.ok(offered.every((a) => addShape({ i: 0, path: a.path }, 1)));
     assert.deepEqual(of('columns', props, { pics: false }), []);
 });

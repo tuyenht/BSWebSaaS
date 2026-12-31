@@ -461,7 +461,7 @@ it('keeps the place of a column’s picture not chosen yet, and the columns of a
     $shared = app(Tenancy::class)->enter(1, function () use ($columns, $picture): string {
         $shared = ContentBlock::query()->create(['key' => 'cot', 'name' => 'Cột chung', 'region' => 'inline', 'status' => 'published']);
         ContentBlockTranslation::query()->create(['content_block_id' => $shared->id, 'locale' => 'vi', 'body' => ['blocks' => [
-            $columns('2', ['kind' => 'heading', 'col' => '1', 'text' => 'Cột của khối chung'], $picture),
+            $columns('2', ['kind' => 'heading', 'col' => '1', 'text' => 'Cột của khối chung'], $picture) + ['_pb_own' => true],
             $columns('3'),
         ]]]);
 
@@ -472,6 +472,8 @@ it('keeps the place of a column’s picture not chosen yet, and the columns of a
         $columns('3'),
         $columns('2', $picture) + ['disabled' => true],
         ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => $shared]],
+        // a heading with no words is a part of its column: the editor offers no place there
+        $columns('2', ['kind' => 'heading', 'col' => '1', 'text' => ' ']),
     ];
     $home = app(Tenancy::class)->enter(1, fn () => StorefrontCards::page('/', 'Trang chủ', $blocks)->ulid);
 
@@ -481,7 +483,7 @@ it('keeps the place of a column’s picture not chosen yet, and the columns of a
     expect($html)->toMatch('~<div data-pb-nopic="1"></div>\s*<p class="sf-cols__text">Dưới ảnh~')
         // a hidden block and a shared one are drawn as the website would
         ->and(substr_count($html, 'data-pb-nopic='))->toBe(1)
-        ->and(substr_count($html, 'data-pb-hole='))->toBe(3)
+        ->and(substr_count($html, 'data-pb-hole='))->toBe(4)
         ->and($html)->toMatch('~data-pb-i="1"(?:(?!data-pb-i).)*sf-cols__grid--3(?:(?!data-pb-i).)*data-pb-hole~s')
         ->toContain('Cột của khối chung');
 

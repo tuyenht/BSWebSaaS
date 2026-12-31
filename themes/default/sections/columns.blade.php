@@ -5,8 +5,8 @@
     columns put it back. A part with nothing to show draws nothing: blank words, a picture that did not
     resolve, a button without words or a safe link. With no part to draw the block prints nothing.
     In the page builder's frame alone ($sfHold, BlockRenderer) a picture's part with no picture keeps its
-    place, marked with the part's number (`data-pb-nopic`), and a block with nothing to draw keeps its empty
-    columns (`data-pb-hole`): sf-builder-bridge.css draws both, sf-builder-add.js lays the buttons on them.
+    place, marked with the part's number (`data-pb-nopic`), and a block with nothing to draw keeps its columns,
+    each with no part at all marked (`data-pb-hole`): sf-builder-bridge.css draws both, sf-builder-add.js lays the buttons on them.
     A picture has its own words (`alt`), none when it only decorates; with a link it is the link's name, so
     the library's words, then a general one, stand in for a blank. `ratio` counts for two columns only.
     Every text is escaped; `text` keeps its line breaks and its
@@ -18,9 +18,12 @@
     // The parts past the last column, kept apart so they follow that column's own.
     $sfPast = [];
     $sfHold = ($sfHold ?? false) === true;
+    $sfHeld = [];
     foreach (\App\Modules\Theme\Components\SectionProps::items($props, 'items', \App\Modules\Theme\Components\SectionProps::COLUMNS_MAX_ITEMS) as $sfN => $sfItem) {
         $sfKind = \App\Modules\Theme\Components\SectionProps::choice($sfItem, 'kind', \App\Modules\Theme\Components\SectionProps::COLUMNS_KINDS, 'text');
         $sfText = \App\Modules\Theme\Components\SectionProps::text($sfItem, 'text');
+        $sfCol = (int) \App\Modules\Theme\Components\SectionProps::choice($sfItem, 'col', \App\Modules\Theme\Components\SectionProps::COLUMNS_PLACES);
+        $sfHeld[min($sfCol, $sfCols)] = true;
         $sfPart = match ($sfKind) {
             'heading' => $sfText === '' ? null : [
                 'level' => \App\Modules\Theme\Components\SectionProps::choice($sfItem, 'level', \App\Modules\Theme\Components\SectionProps::COLUMNS_LEVELS, 'h3'),
@@ -50,7 +53,6 @@
             && ! in_array($sfPart['icon'], \App\Modules\Theme\Components\BlockIcons::glyphs(\App\Modules\Theme\Components\BlockIcons::FEATURES), true))) {
             continue;
         }
-        $sfCol = (int) \App\Modules\Theme\Components\SectionProps::choice($sfItem, 'col', \App\Modules\Theme\Components\SectionProps::COLUMNS_PLACES);
         if ($sfCol > $sfCols) {
             $sfPast[] = ['kind' => $sfKind] + $sfPart;
         } else {
@@ -67,7 +69,7 @@
 @component('theme::partials.sf-band', ['bg' => \App\Modules\Theme\Components\SectionProps::choice($props, 'bg', \App\Modules\Theme\Components\SectionProps::BG), 'class' => 'sf-cols'])
 <div class="sf-cols__grid sf-cols__grid--{{ $sfCols }}{{ $sfRatio === 'equal' ? '' : ' sf-cols__grid--'.$sfRatio }}">
 @foreach ($sfColumns as $sfPlace => $sfParts)
-<div class="sf-cols__col{{ $sfParts === [] ? ' sf-cols__col--empty' : '' }}"@if ($sfBare) data-pb-hole=""@endif>
+<div class="sf-cols__col{{ $sfParts === [] ? ' sf-cols__col--empty' : '' }}"@if ($sfBare && ! isset($sfHeld[$sfPlace])) data-pb-hole=""@endif>
 @foreach ($sfParts as $part)
 @switch($part['kind'])
 @case('heading')
