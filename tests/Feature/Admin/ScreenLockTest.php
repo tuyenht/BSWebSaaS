@@ -224,7 +224,10 @@ it('refuses what acts with the sign-in outside the group, and leaves the way out
 
     $this->actingAs($member)->getJson('http://a.test/admin/session/state')->assertOk()->assertJson(['signedIn' => true]);
     $this->actingAs($member)->get('http://a.test/admin/session-expired')->assertOk();
-    $this->actingAs($member)->get('http://a.test/admin/locale?set=en')->assertRedirect();
+    // the language of the page, never the one kept for the account
+    $this->actingAs($member)->withHeader('X-Livewire-Navigate', '1')->get('http://a.test/admin/locale?set=en')->assertRedirect()->assertSessionHas('locale', 'en');
+    $this->flushHeaders();
+    expect($member->fresh()?->preferences['locale'] ?? null)->toBeNull();
     $this->actingAs($member)->get('http://a.test/admin/reset-password?token=abc&email=x@example.test')->assertOk();
     $this->actingAs($member)->post('http://a.test/admin/logout')->assertRedirect('http://a.test/admin/login');
     $this->assertGuest();
@@ -367,33 +370,46 @@ it('counts wrong tries with the other places that ask again, never an empty or m
     $answer = slockUnlock($this, $member, SLOCK_PASSWORD)->assertStatus(422)->assertJson(['result' => 'throttled']);
     expect($answer->json('seconds'))->toBeGreaterThan(0)->toBeLessThanOrEqual(ConfirmIdentity::DECAY)
         ->and(slockLocked($member))->toBeTrue();
+
+    // on record once for each wait
+    $rows = fn (): int => DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.screen_lock.throttled')->where('actor_id', $member->id)->count();
+    expect($rows())->toBe(1);
+    slockUnlock($this, $member, 'sai')->assertStatus(422)->assertJson(['result' => 'throttled']);
+    expect($rows())->toBe(1);
+    $this->travel(ConfirmIdentity::DECAY + 1)->seconds();
+    foreach (range(1, ConfirmIdentity::ATTEMPTS) as $try) {
+        slockUnlock($this, $member, 'sai')->assertExactJson(['result' => 'wrong']);
+    }
+    slockUnlock($this, $member, 'sai')->assertJson(['result' => 'throttled']);
+    expect($rows())->toBe(2);
 });
 
 it('gives the box the ways the account has, and no other', function (bool $password, bool $app): void {
     $member = slockMember(password: $password, secret: $app ? app(TwoFactorService::class)->generateSecret() : null);
     $this->actingAs($member)->get('http://a.test/admin/account')->assertOk()
-        ->assertSee('\\u0022password\\u0022:'.json_encode($password).',\\u0022app\\u0022:'.json_encode($app), false);
+        ->assertSee('\\u0022password\\u0022:'.json_encode($password).',\\u0022app\\u0022:'.json_encode($app), false)
+        ->{$password || $app ? 'assertSee' : 'assertDontSee'}('data-lock-menu', false);   // no way to unlock: not offered
     if (! $password) {
         slockUnlock($this, $member, 'x')->assertStatus(422)->assertExactJson(['result' => 'no_password']);
     }
 })->with(['neither' => [false, false], 'the code alone' => [false, true], 'the password alone' => [true, false], 'both' => [true, true]]);
 
-it('takes a lock and an unlock only from a page drawn for the member who is signed in', function (): void {
+it('takes an unlock only from a page drawn for the member who is signed in, and a lock from any page of the browser', function (): void {
     $member = slockMember();
     $other = slockMember();
     $this->actingAs($member)->get('http://a.test/admin/account')->assertOk()
         ->assertSee('\\u0022member\\u0022:\\u0022'.SignedInDevices::memberTag($member).'\\u0022', false);
 
-    foreach ([['member' => SignedInDevices::memberTag($other)], ['member' => [SignedInDevices::memberTag($member)]], ['member' => ''], []] as $page) {
-        $this->actingAs($member)->postJson('http://a.test/admin/session/lock', $page)->assertStatus(419);
-    }
-    expect(slockLocked($member))->toBeFalse();
-
-    slockLock($this, $member)->assertNoContent();
+    // the token a page left from an earlier sign-in asks for, to lock what is signed in now
+    $this->actingAs($member)->getJson('http://a.test/admin/session/state')->assertOk()->assertExactJson(['signedIn' => true, 'token' => session()->token()]);
+    $this->actingAs($member)->postJson('http://a.test/admin/session/lock', ['member' => SignedInDevices::memberTag($other)])->assertNoContent();
+    expect(slockLocked($member))->toBeTrue();
     foreach (range(1, ConfirmIdentity::ATTEMPTS + 1) as $try) {   // none of them counts as a try
         $this->actingAs($member)->postJson('http://a.test/admin/session/unlock', ['member' => SignedInDevices::memberTag($other), 'way' => 'password', 'value' => $try % 2 === 0 ? SLOCK_PASSWORD : 'sai'])->assertStatus(419);
     }
-    $this->actingAs($member)->postJson('http://a.test/admin/session/unlock', ['way' => 'password', 'value' => SLOCK_PASSWORD])->assertStatus(419);
+    foreach ([['member' => [SignedInDevices::memberTag($member)]], ['member' => ''], []] as $page) {
+        $this->actingAs($member)->postJson('http://a.test/admin/session/unlock', $page + ['way' => 'password', 'value' => SLOCK_PASSWORD])->assertStatus(419);
+    }
     expect(slockLocked($member))->toBeTrue();
     slockUnlock($this, $member, SLOCK_PASSWORD)->assertOk();
 });

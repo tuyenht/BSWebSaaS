@@ -158,11 +158,12 @@ export function expiredUrl(base, signIn = false) {
 // { signedIn, token } (the token only when signed in), or null when the server gave no usable answer.
 // A plain read, not activity: the countdown does not start over for it. It says it is the exit
 // (X-Bs-Exit): a "signed out" answer then also makes the server forget the page to come back to
-// (SessionController::state), so the next person to sign in here starts at the first page.
-export async function serverState(url) {
+// (SessionController::state), so the next person to sign in here starts at the first page. The lock of the screen
+// asks without it (`exit` false).
+export async function serverState(url, exit = true) {
     try {
         const response = await fetch(url, {
-            headers: { Accept: 'application/json', 'X-Bs-Exit': '1' },
+            headers: { Accept: 'application/json', ...(exit ? { 'X-Bs-Exit': '1' } : {}) },
             credentials: 'same-origin',
             cache: 'no-store',
             redirect: 'manual',

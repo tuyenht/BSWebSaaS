@@ -18,6 +18,7 @@
         'home' => route('admin.dashboard'),
         'lock' => route('admin.session.lock'),
         'unlock' => route('admin.session.unlock'),
+        'state' => route('admin.session.state'),
         'password' => \App\Modules\Shared\Support\Cast::string($member?->getAuthPassword()) !== '',
         'app' => $member?->hasAuthenticatorApp() ?? false,
         'words' => [
@@ -27,6 +28,7 @@
             'codeWrong' => __('leads.export_code_wrong'),
             'throttled' => __('leads.export_throttled'),
             'offline' => __('admin.lock.offline'),
+            'failed' => __('admin.lock.failed'),
         ],
     ]);
     $quiet = 'flex min-h-control w-full items-center justify-center rounded px-3 py-2 text-body font-medium transition-colors hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-60';
@@ -62,8 +64,8 @@
                     </div>
                 </template>
                 <template x-if="message">
-                    <div id="sl-msg" x-bind:role="state === 'throttled' ? 'status' : 'alert'" class="mt-2 flex items-start gap-1.5 text-start text-small" x-bind:class="state === 'offline' ? 'text-text' : 'text-danger-text'">
-                        <x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-4 shrink-0" x-show="state === 'missing' || state === 'wrong'" />
+                    <div id="sl-msg" x-bind:role="state === 'throttled' ? 'status' : 'alert'" class="mt-2 flex items-start gap-1.5 text-start text-small" x-bind:class="['offline', 'failed'].includes(state) ? 'text-text' : 'text-danger-text'">
+                        <x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-4 shrink-0" x-show="['missing', 'wrong', 'failed'].includes(state)" />
                         <x-bs-admin::icon name="ri-time" class="mt-0.5 size-4 shrink-0" x-show="state === 'throttled'" />
                         <x-bs-admin::icon name="ri-wifi-off" class="mt-0.5 size-4 shrink-0" x-show="state === 'offline'" />
                         <span x-text="message"></span>
@@ -83,7 +85,7 @@
         <template x-if="wipe">
             <div role="alertdialog" aria-labelledby="sl-ask" aria-describedby="sl-ask-note" class="text-start">
                 <p id="sl-ask" class="mb-1.5 text-body font-semibold text-text-strong">{{ __('errors.warn.wipe_ask') }}</p>
-                <p id="sl-ask-note" class="mb-3.5 text-small text-text-muted">{{ __('admin.lock.wipe_note') }}</p>
+                <p id="sl-ask-note" class="mb-3.5 text-small text-text-muted" x-text="noWay ? @js(__('admin.lock.wipe_note_no_way')) : @js(__('admin.lock.wipe_note'))">{{ __('admin.lock.wipe_note') }}</p>
                 <x-bs-admin::button variant="outline" color="neutral" class="w-full" data-lock-first x-on:click="stay()">{{ __('admin.back') }}</x-bs-admin::button>
                 <x-bs-admin::button color="danger" class="mt-2 w-full" x-on:click="signOut()">
                     <x-bs-admin::icon name="ri-delete-bin" class="size-4" />{{ __('errors.warn.wipe_ask_go') }}

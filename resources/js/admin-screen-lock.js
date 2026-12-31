@@ -3,15 +3,17 @@
 // page without the admin's frame (a preview) has no box: it stays as it is, and is refused when it is loaded again.
 //
 //  - lock() covers this tab first, then tells the server; a request that fails is sent again (when the
-//    connection returns, every RETRY_MS, and after an unlock that did not succeed) while the cover stays, until the
-//    session it was about is over. window.bsLockScreen is the menu's call.
+//    connection returns, every RETRY_MS, and after an unlock that did not succeed) while the cover stays, until
+//    nobody is signed in or a later sign-in has opened its page. A page whose form token is no longer the session's
+//    (a new password, or a sign-in in another tab, since it was opened) asks for the live one and sends again: what
+//    shows as locked is locked, whoever is signed in by then. window.bsLockScreen is the menu's call.
 //  - The lock is kept in localStorage as { key, locked, by, opened }: `key` names the session it is about, `by` the
 //    member whose proof the server has just taken (an unlock alone writes it, everything else leaves it empty),
 //    `opened` counts the unlocks of this browser. Other tabs, a page
 //    restored by Back and a page loaded before the server knew are covered by it. A tab opens again only for the
 //    key it was covered for and by its own member's proof, so a later sign-in on this device never uncovers the page of an
 //    earlier one, and a covered tab that is given another member's page is loaded again; signing out
-//    leaves the lock kept for the same reason, and a page of another session replaces it. Each request names the
+//    leaves the lock kept for the same reason, and a page of another session replaces it. An unlock names the
 //    member the page was drawn for, and the server refuses it for anyone else signed in since.
 //  - An answer 423 with the header X-Bs-Screen-Locked covers the tab, unless a tab unlocked since the request was
 //    sent: it then tells of a lock that is over. A page without the box (a sign-in page opened before the lock) is
@@ -23,7 +25,7 @@
 // The state is the tab's, not the component's: wire:navigate changes the body, and the new page's box takes it over.
 
 import { hasAny as hasKept } from './admin-kept-keys.js';
-import { EXIT_WAIT_MS, expiredUrl, takeFocus } from './admin-session.js';
+import { EXIT_WAIT_MS, expiredUrl, serverState, takeFocus } from './admin-session.js';
 
 export const MARK = 'bs-admin-lock';
 export const HEADER = 'X-Bs-Screen-Locked';
@@ -33,6 +35,7 @@ const SHOWN_MS = 50;
 
 let box = null; // the box of the page on show; none on a page without one
 let boxes = 0;
+let urls = {}; // the addresses the box asks
 let covered = false;
 let coveredFor = null; // the key it was covered for
 let coveredBy = null; // the member whose page was covered
@@ -137,13 +140,13 @@ function follow(restored = false) {
     }
 }
 
-function post(url, body = null) {
+function post(url, body, token) {
     return window.fetch(url, {
         method: 'POST',
         headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content ?? '',
+            'X-CSRF-TOKEN': token ?? document.querySelector('meta[name="csrf-token"]')?.content ?? '',
         },
         body: JSON.stringify({ member: coveredBy, ...body }),
         credentials: 'same-origin',
@@ -153,22 +156,48 @@ function post(url, body = null) {
     });
 }
 
+// Refused for its form token, a request that still stands is sent once more with the live session's. 401: nobody is
+// signed in any more; 503: the server did not say.
+async function ask(url, body, stands) {
+    const answer = await post(url, body);
+    if (answer.status !== 419 || !stands()) {
+        return answer;
+    }
+    const live = await serverState(urls.state, false);
+    if (!live?.signedIn) {
+        return { ok: false, status: live ? 401 : 503, json: async () => null };
+    }
+
+    return stands() ? post(url, body, live.token) : answer;
+}
+
+// The lock is still to be told. An unlock in another tab, or a page opened by a later sign-in, ends it: the mark is no
+// longer a locked one.
+function untaken() {
+    return pending && covered && readMark()?.locked !== false;
+}
+
 // The session the page belongs to is over, or another member's is there now.
 function ended(status) {
     return status === 401 || status === 419;
 }
 
-function send(url) {
+function send() {
     pending = true;
     window.clearTimeout(retry);
-    sending ??= post(url)
-        .then((answer) => answer.ok || ended(answer.status), () => false)
+    if (!untaken()) {
+        pending = false;
+
+        return;
+    }
+    sending ??= ask(urls.lock, null, untaken)
+        .then((answer) => answer.ok || answer.status === 401 || (answer.status === 419 && !untaken()), () => false)
         .then((ok) => {
             sending = null;
             if (ok) {
                 pending = false;
             } else if (pending && covered) {
-                retry = window.setTimeout(() => pending && covered && send(url), RETRY_MS);
+                retry = window.setTimeout(() => pending && covered && send(), RETRY_MS);
             }
         });
 }
@@ -178,7 +207,7 @@ export function lock() {
     if (box) {
         cover(box.key);
         writeMark(box.key, true);
-        send(box.urls.lock);
+        send();
     }
 }
 
@@ -197,19 +226,18 @@ export function refused(answer) {
     return true;
 }
 
-export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unlockUrl, password, app, words }) {
+export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unlockUrl, state: stateUrl, password, app, words }) {
     return {
         alone: page,
         key,
         member,
-        urls: { lock: lockUrl, unlock: unlockUrl },
         hasPassword: password,
         hasApp: app,
         chosenCode: false,
         value: '',
         show: false,
         wipe: false,
-        // '' | missing | wrong | throttled | busy | offline
+        // '' | missing | wrong | throttled | busy | offline | failed
         state: '',
         seconds: 0,
         _until: 0,
@@ -233,11 +261,12 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
                 return words.throttled.replace(':seconds', this.seconds);
             }
 
-            return this.state === 'offline' ? words.offline : '';
+            return words[this.state] ?? '';
         },
 
         init() {
             box = this;
+            urls = { lock: lockUrl, unlock: unlockUrl, state: stateUrl };
             boxes += 1;
             // a page left while covered comes back as it was drawn then, open but not modal
             this.$root.removeAttribute('open');
@@ -258,7 +287,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             } else if (mark?.locked && mark.key === key) {
                 // the page came before the server knew of the lock
                 cover(key);
-                send(lockUrl);
+                send();
             }
             if (page || (mark && mark.key !== key && !covered)) {
                 writeMark(key, page);
@@ -390,7 +419,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             let answer = null;
             let body = null;
             try {
-                answer = await post(unlockUrl, { way: this.byCode ? 'code' : 'password', value });
+                answer = await ask(unlockUrl, { way: this.byCode ? 'code' : 'password', value }, () => covered);
                 body = await answer.json();
             } catch {
                 // no answer, or one without a result: told apart by its status below
@@ -398,8 +427,8 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             if (covered && onShow(this)) {
                 this.answered(answer?.status ?? 0, body);
             }
-            if (covered && untold && body?.result !== 'confirmed' && !ended(answer?.status)) {
-                send(lockUrl);
+            if (covered && untold && body?.result !== 'confirmed' && answer?.status !== 401) {
+                send();
             }
         },
 
@@ -428,7 +457,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
                     window.location.reload();
                 }
             } else {
-                this.say('offline');
+                this.say('failed');
             }
         },
 
@@ -499,7 +528,7 @@ window.addEventListener('pageshow', (event) => {
 });
 window.addEventListener('online', () => {
     if (covered && pending && box) {
-        send(box.urls.lock);
+        send();
     }
 });
 

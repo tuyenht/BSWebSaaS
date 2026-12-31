@@ -19,12 +19,21 @@ Object.defineProperty(globalThis, 'navigator', { value: window.navigator, config
 
 window.scrollTo = (x, y) => Object.assign(window, { pageXOffset: x, pageYOffset: y, scrollX: x, scrollY: y });
 const sent = [];
+const tokens = []; // the form token of each request to lock or unlock
+let live = null; // what the server says of the session: { signedIn, token }, or null for no usable answer
 let answer = () => new Response(null, { status: 204 });
 window.fetch = async (url, options) => {
+    if (url === '/state') {
+        assert.equal(options.headers['X-Bs-Exit'], undefined, 'no exit');
+
+        return live === null ? new Response('', { status: 503 }) : json(live, 200);
+    }
+    tokens.push(options?.headers?.['X-CSRF-TOKEN']);
     sent.push({ url, body: options?.body ? JSON.parse(options.body) : null, covered: document.documentElement.hasAttribute('data-bs-covered') });
 
     return answer(url);
 };
+globalThis.fetch = (...request) => window.fetch(...request); // one and the same in a browser
 const handlers = {};
 window.Alpine = { data() {} };
 window.Livewire = { hook() {}, interceptRequest: (fn) => (handlers.requests ??= []).push(fn) };
@@ -62,8 +71,8 @@ let box = null;
 function open(config = {}) {
     // Alpine gives every call a `this` of its own over the same data
     const data = screenLock({
-        page: false, key: 'k1', member: 'm1', home: '/admin', lock: '/lock', unlock: '/unlock', password: true, app: true,
-        words: { missing: 'pw?', wrong: 'pw!', codeMissing: 'code?', codeWrong: 'code!', throttled: 'wait :seconds s', offline: 'offline' }, ...config,
+        page: false, key: 'k1', member: 'm1', home: '/admin', lock: '/lock', unlock: '/unlock', state: '/state', password: true, app: true,
+        words: { missing: 'pw?', wrong: 'pw!', codeMissing: 'code?', codeWrong: 'code!', throttled: 'wait :seconds s', offline: 'offline', failed: 'failed' }, ...config,
     });
     Object.assign(data, { $root: dialog, $nextTick: (fn) => fn(), $refs: { out: $('form') } });
     box = new Proxy(data, {});
@@ -88,6 +97,8 @@ const restored = () => window.dispatchEvent(Object.assign(new window.Event('page
 beforeEach(() => {
     online = true;
     sent.length = 0;
+    tokens.length = 0;
+    live = null;
     answer = () => new Response(null, { status: 204 });
     window.localStorage.clear();
     moves.length = 0;
@@ -178,7 +189,66 @@ test('a lock the server did not take is sent again after an unlock that did not 
     assert.equal(covered(), false);
 });
 
-test('a lock refused because the session is over is not sent again', async () => {
+// ── a page whose form token is no longer the session's: a new password, or a sign-in in another tab ──
+
+test('a lock pressed on a page with an old form token is told with the live one: what shows as locked is locked', async () => {
+    open();
+    answer = () => new Response(null, { status: tokens.at(-1) === 'tok' ? 419 : 204 });
+    live = { signedIn: true, token: 'new' };
+    lock();
+    await settle();
+    assert.deepEqual([sent.map((one) => one.url), tokens], [['/lock', '/lock'], ['tok', 'new']]);
+    window.dispatchEvent(new window.Event('online'));
+    await settle();
+    assert.equal(sent.length, 2, 'the server has it');
+    assert.equal(covered(), true);
+
+    // the way back asks in the same manner, and the proof is looked at once
+    answer = () => (tokens.at(-1) === 'tok' ? new Response('', { status: 419 }) : json({ result: 'confirmed' }, 200));
+    box.value = 'right';
+    await box.unlock();
+    assert.deepEqual(tokens.slice(2), ['tok', 'new']);
+    assert.deepEqual(sent.at(-1).body, { member: 'm1', way: 'password', value: 'right' });
+    assert.equal(covered(), false);
+    assert.deepEqual(moves, []);
+});
+
+test('it is told later when the server does not say which token is live', async () => {
+    open();
+    answer = () => new Response(null, { status: tokens.at(-1) === 'tok' ? 419 : 204 });
+    lock();
+    await settle();
+    assert.deepEqual(tokens, ['tok']);
+    live = { signedIn: true, token: 'new' };
+    window.dispatchEvent(new window.Event('online'));
+    await settle();
+    assert.deepEqual(tokens, ['tok', 'tok', 'new']);
+    assert.equal(covered(), true);
+});
+
+test('a lock that was lost never locks a later sign-in whose page is open, nor what was unlocked since', async () => {
+    open();
+    answer = () => { throw new TypeError('no network'); };
+    lock();
+    await settle();
+    let refuse;
+    answer = () => new Promise((done) => (refuse = () => done(new Response('', { status: 419 }))));
+    window.dispatchEvent(new window.Event('online'));
+    await settle();
+    fromOtherTab({ key: 'k2', by: null, locked: false }); // while the request is on its way
+    refuse();
+    await settle();
+    live = { signedIn: true, token: 'new' };
+    for (let i = 0; i < 2; i += 1) {
+        window.dispatchEvent(new window.Event('online'));
+        await settle();
+    }
+    assert.deepEqual(tokens, ['tok', 'tok']);
+    assert.equal(covered(), true);
+});
+
+test('a lock refused because nobody is signed in any more is not sent again', async () => {
+    live = { signedIn: false, token: null };
     for (const status of [401, 419]) {
         open();
         sent.length = 0;
@@ -299,6 +369,7 @@ test('nor when another tab opened this one while the unlock was on its way', asy
 });
 
 test('nor after an unlock refused because the session is over', async () => {
+    live = { signedIn: false, token: null };
     open();
     answer = () => new Response('', { status: 500 });
     lock();
@@ -391,7 +462,7 @@ test('on the lock page a refusal goes to the admin’s own page, which says why'
     open(); // the first box of a visit is the one a reload would draw
     lock();
     await settle();
-    const alone = screenLock({ page: true, key: 'k1', member: 'm1', home: '/admin', lock: '/lock', unlock: '/unlock', password: true, app: true, words: {} });
+    const alone = screenLock({ page: true, key: 'k1', member: 'm1', home: '/admin', lock: '/lock', unlock: '/unlock', state: '/state', password: true, app: true, words: {} });
     alone.answered(403, null);
     assert.deepEqual(moves, ['/admin']);
 });
@@ -489,7 +560,10 @@ test('says what is wrong: empty, wrong, too often, offline, and what the server 
     online = true;
     answer = () => new Response('<h1>fault</h1>', { status: 500 });
     await box.unlock();
-    assert.equal(box.message, 'offline');
+    assert.equal(box.message, 'failed');
+    answer = () => { throw new TypeError('no answer'); };
+    await box.unlock();
+    assert.equal(box.message, 'failed', 'the browser says it is online');
     answer = () => json({ result: 'throttled', seconds: 1 });
     await box.unlock();
     assert.equal(box.message, 'wait 1 s');
@@ -641,6 +715,7 @@ test('an unlock of a session that ended goes to the notice of it, another refusa
     open();
     lock();
     await settle();
+    live = { signedIn: true, token: 'another member’s' };
     for (const [status, way] of [[401, 'assign'], [419, 'assign'], [403, 'reload'], [423, 'reload']]) {
         moves.length = 0;
         answer = () => new Response('', { status });
@@ -654,7 +729,7 @@ test('an unlock of a session that ended goes to the notice of it, another refusa
         answer = () => new Response('', { status });
         Object.assign(box, { state: '', value: 'right' });
         await box.unlock();
-        assert.deepEqual([moves.length, box.state], [0, 'offline'], String(status));
+        assert.deepEqual([moves.length, box.state], [0, 'failed'], String(status));
     }
 });
 

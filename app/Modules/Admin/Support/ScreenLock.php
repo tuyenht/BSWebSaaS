@@ -39,6 +39,12 @@ final readonly class ScreenLock
         Redis::del(self::markOf($user, $sessionId));
     }
 
+    /** Whether the member has a proof the box can ask for: a password, or the code of the app. */
+    public static function canOpen(?User $user): bool
+    {
+        return $user !== null && (Cast::string($user->getAuthPassword()) !== '' || $user->hasAuthenticatorApp());
+    }
+
     /** Whether the session is locked. One command: a mark that is there starts its TTL again. */
     public function locked(User $user, string $sessionId): bool
     {
