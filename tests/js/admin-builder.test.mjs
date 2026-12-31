@@ -4701,6 +4701,37 @@ test('«Lên» and «Xuống» pressed again while the block is on its way move 
     await last;
     assert.deepEqual([end.calls.length, end.b.sel, end.b.busy], [1, 2, false], 'nothing past the end of the page');
 
+    const past = rig(3, 1);
+    const over = past.b.move(1, -1);
+    await past.tick();
+    past.b.move(1, -1);
+    past.b.move(1, 1);
+    await past.next();
+    await past.next();
+    await over;
+    assert.deepEqual([past.calls, past.b.sel], [[['up', 1], ['down', 0]], 1], 'a press past the end takes nothing from the next one');
+
+    const other = rig(3, 0);
+    const mine = other.b.move(0, 1);
+    await other.tick();
+    other.b.sel = 1;
+    await other.next();
+    await mine;
+    assert.equal(other.b.sel, 0, 'the neighbour chosen meanwhile stays the chosen one, where it is now');
+
+    const keys = rig(5, 1);
+    const focused = [];
+    keys.b.rowFocus = (at, step) => focused.push([at, step]);
+    const held = keys.b.move(1, 1);
+    await keys.tick();
+    keys.b.move(1, 1);
+    await keys.next();
+    assert.deepEqual(focused, [[2, 1]], 'on its way still, the focus is already on the row where the block is');
+    await keys.next();
+    await held;
+    await keys.tick();
+    assert.deepEqual(focused, [[2, 1], [3, 1]]);
+
     const lost = rig(6, 1);
     const cut = lost.b.move(1, 1);
     await lost.tick();

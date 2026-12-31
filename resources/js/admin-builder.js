@@ -680,7 +680,7 @@ export function builder(cfg) {
         // «Mã trang» (bsPageCode below): its drawer is open
         code: false,
         busy: false,
-        // the block «Lên» / «Xuống» is moving: where it is now, and the presses that came while it was on its way
+        // the block «Lên» / «Xuống» is moving: { at: where it is now, to: where the presses so far take it }
         moving: null,
         // «Lưu & thu nhỏ» alone is on its way: its button says «Đang lưu…»
         saving: false,
@@ -2733,37 +2733,42 @@ export function builder(cfg) {
             if (!Number.isInteger(i)) {
                 return;
             }
+            // (a press past either end of the page has nowhere to go)
+            const there = (k) => Math.max(0, Math.min(this.liveCount() - 1, k));
             if (this.busy) {
                 if (this.moving?.at === i) {
-                    this.moving.more += step;
+                    this.moving.to = there(this.moving.to + step);
                 }
 
                 return;
             }
-            const was = document.activeElement;
+            let was = document.activeElement;
             this.busy = true;
-            this.moving = { at: i, more: step };
+            this.moving = { at: i, to: there(i + step) };
             let done = false;
             let at = i;
             try {
-                while (this.moving.more !== 0) {
-                    step = Math.sign(this.moving.more);
-                    this.moving.more -= step;
-                    const from = at;
-                    const to = Math.max(0, Math.min(this.liveCount() - 1, from + step));
-                    if (done && to === from) {
-                        break; // the end of the page: what was pressed further has nowhere to go
-                    }
+                while (!done || at !== this.moving.to) {
                     await this.flush();
+                    step = Math.sign(this.moving.to - at) || step;
+                    const from = at;
+                    const to = there(from + step);
                     await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](from);
                     done = true;
                     this.track();
                     this.itemFollow((k) => followSort(k, from, to));
+                    this.sel = followSort(this.sel, from, to);
                     at = to;
-                    if (this.sel === from) {
-                        this.sel = at;
-                    }
                     this.moving.at = at;
+                    if (!fromBar && at !== this.moving.to) {
+                        // the row's buttons went along: the focus too, so the next Enter counts as well
+                        this.$nextTick(() => {
+                            if (!this.leftFor(was)) {
+                                this.rowFocus(at, step);
+                                was = document.activeElement;
+                            }
+                        });
+                    }
                 }
             } catch (err) {
                 this.lost(err);
@@ -2788,9 +2793,14 @@ export function builder(cfg) {
 
                     return;
                 }
-                const to = this.$root.querySelector(`[data-pb-move="${at}:${step}"]`);
-                (shownEl(to) && !to.disabled ? to : this.$root.querySelector(`[data-pb-pick="${at}"]`))?.focus();
+                this.rowFocus(at, step);
             });
+        },
+
+        // the focus on «Lên» / «Xuống» of the block at `at` in the list, or on its name when that button is off or not shown
+        rowFocus(at, step) {
+            const to = this.$root.querySelector(`[data-pb-move="${at}:${step}"]`);
+            (shownEl(to) && !to.disabled ? to : this.$root.querySelector(`[data-pb-pick="${at}"]`))?.focus();
         },
 
         // «Xóa» (board 27, L13): no question in the builder; «Đã xóa khối “…”» with «Hoàn tác» instead.
