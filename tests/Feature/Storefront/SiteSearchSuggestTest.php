@@ -372,6 +372,19 @@ it('keeps empty categories from using up the places of the filled ones', functio
     expect(sgGroups('a.test', 'khuon'))->toBe(array_map(fn (int $n): string => "Khuôn đầy {$n}", range(1, SiteSuggest::ROWS)));
 });
 
+it('finds a filled category behind nineteen empty ones and looks no further than twenty', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        foreach (range(1, 19) as $n) {
+            sgCategory("Khuôn trống {$n}");
+        }
+        sgCategory('Khuôn đầy', description: 'Giới thiệu.')->update(['position' => 1]);
+    });
+    expect(sgGroups('a.test', 'khuon'))->toBe(['Khuôn đầy']);
+
+    app(Tenancy::class)->enter(1, fn () => sgCategory('Khuôn trống 20'));
+    expect(sgGroups('a.test', 'khuon'))->toBe([]);
+});
+
 it('leaves out an empty category between filled ones and keeps their order', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $first = sgCategory('Khuôn một', description: 'Giới thiệu.');

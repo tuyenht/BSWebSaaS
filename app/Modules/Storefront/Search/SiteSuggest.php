@@ -37,7 +37,8 @@ use Illuminate\Support\Facades\DB;
  * Four statements at most (the word counts with the categories, the posts and pages, the products), one
  * more while the plan hides posts and every word is over SiteSearch::GATHER. A matched category that is not
  * surely filled (filled) costs one more, after CategoryContent's few small reads (the products section's
- * category, the document sections' categories, whether a product is published). Each
+ * category, the document sections' categories and the first one of each, whether a product is published):
+ * a category without an item of its own and without a description, the root of the products section often. Each
  * naming the site (`site_id = ?`) besides RLS, each bounded; a row brings its title, its stored address
  * and the storage key of its picture (a post's or page's cover, a product's first photo: read with the
  * few rows found, never a query of its own), never an id that leaves the server.
