@@ -3,9 +3,11 @@
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -219,6 +221,7 @@ it('refuses every change from a member who is not the owner', function (string $
     'a message' => ['set', ['messages.vi', 'x']],
     'the day' => ['set', ['reopenDate', '2030-01-01']],
     'the hour' => ['set', ['reopenTime', '10:00']],
+    'the addresses that still see the website' => ['set', ['addresses', '203.0.113.24']],
     'toggleCode' => ['toggleCode', []],
     'a confirmed save' => ['save', [true]],
     'a code box' => ['set', ['code.foot', '<script></script>']],
@@ -237,6 +240,7 @@ it('refuses the switch from the browser side too', function (string $property, m
     'the switch' => ['maintenanceOn', true],
     'read-only' => ['readOnly', false],
     'the saved switch' => ['savedOn', true],
+    'the loaded addresses' => ['loadedAddresses', []],
     'the saved time' => ['savedReopen', '2020-01-01 00:00'],
     'the code switch' => ['codeOn', true],
     'the running code' => ['codeRunning', true],
@@ -292,6 +296,303 @@ it('puts settings.manage on every action, not only in boot()', function (string 
     $attrs = (new ReflectionMethod(AdvancedSettings::class, $method))->getAttributes(Authorize::class);
     expect($attrs)->toHaveCount(1)->and($attrs[0]->getArguments()[0])->toBe('settings.manage');
 })->with(['toggleMaintenance', 'toggleCode', 'toggleSupport', 'togglePasskey', 'allowPasskey', 'save', 'resetChanges', 'dismissToast']);
+
+// ── «Máy vẫn xem được website khi bảo trì» ───────────────────────────────────
+
+/** @return list<array{action: string, meta: mixed}> the maintenance audit rows after $after */
+function advMaintenanceAudits(int $after): array
+{
+    return app(Tenancy::class)->enter(1, fn () => AuditLog::query()->where('id', '>', $after)->orderBy('id')->get(['action', 'meta'])
+        ->filter(fn (AuditLog $row): bool => str_starts_with((string) $row->action, 'settings.maintenance.'))
+        ->map(fn (AuditLog $row): array => ['action' => (string) $row->action, 'meta' => $row->meta])->values()->all());
+}
+
+/** @param list<string> $addresses */
+function advSeenSaved(array $addresses, bool $on = true): void
+{
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => $on, 'messages' => ['vi' => 'Bảo trì'], 'reopens_at' => null, 'addresses' => $addresses]]));
+}
+
+it('shows the addresses that still see the website only while maintenance is on, and keeps them when it is turned off', function (): void {
+    edgeCacheRecorder();
+    $owner = blockLibraryUser(1, 'owner');
+    $before = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)
+            ->assertDontSeeHtml('id="adv-seen"')
+            ->call('toggleMaintenance')
+            ->assertSee('Máy vẫn xem được website khi bảo trì')
+            ->assertSee('Mỗi dòng một địa chỉ IP — dãy số nhận ra mạng của văn phòng bạn, để người ở đó chưa đăng nhập vẫn xem được. Để trống: chỉ thành viên đã đăng nhập.')
+            ->assertSeeHtml('placeholder="113.161.42.10"')
+            ->assertSeeHtml('<label for="adv-seen"')
+            ->assertSeeHtml('aria-describedby="adv-seen-h"')
+            // Windows line endings, blank lines, spaces, commas, one address twice (written as IPv6 too)
+            ->set('addresses', "  203.0.113.24 \r\n\r\n203.0.113.24/32, ::ffff:203.0.113.24\r\n2001:DB8:1234:5678:9::1/64\t;198.51.100.0/24\r\n")
+            ->assertHasNoErrors()
+            ->call('save')->assertReturned(true)
+            ->assertSet('addresses', "203.0.113.24\n2001:db8:1234:5678::/64\n198.51.100.0/24")
+            // blank lines and line endings are no change of their own
+            ->set('addresses', "203.0.113.24\r\n\r\n 2001:db8:1234:5678::/64\r\n198.51.100.0/24\r\n")
+            ->call('save')->assertReturned(true)
+            ->call('toggleMaintenance')->assertDontSeeHtml('id="adv-seen"')
+            ->call('save')->assertReturned(true);
+    });
+
+    expect(advStored())->toEqual(['on' => false, 'messages' => [], 'reopens_at' => null, 'addresses' => ['203.0.113.24', '2001:db8:1234:5678::/64', '198.51.100.0/24']])
+        ->and(advStored(2))->toBeNull();
+    $audits = advMaintenanceAudits($before);
+    expect(array_column($audits, 'action'))->toBe(['settings.maintenance.on', 'settings.maintenance.addresses_changed', 'settings.maintenance.off'])
+        // how many, never which
+        ->and($audits[1]['meta'])->toEqual(['count' => 3, 'added' => 3, 'removed' => 0]);
+});
+
+it('records a changed list while maintenance stays on, purges the pages, and leaves the key out once it is empty', function (): void {
+    edgeCacheRecorder();
+    Bus::fake([PurgeEdgeLine::class]);
+    advSeenSaved(['203.0.113.24', '198.51.100.7']);
+    forgetEdgePurgeLine();
+    countEdgeLine();
+    $owner = blockLibraryUser(1, 'owner');
+    $before = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->set('addresses', "203.0.113.24\n192.0.2.0/24")->call('save')->assertReturned(true));
+    expect(edgeLineSites())->toBe([1])->and(advStored()['addresses'])->toBe(['203.0.113.24', '192.0.2.0/24']);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('addresses', ' ')->call('save')->assertReturned(true));
+    expect(advStored())->toEqual(['on' => true, 'messages' => ['vi' => 'Bảo trì'], 'reopens_at' => null]);
+
+    $audits = advMaintenanceAudits($before);
+    expect(array_column($audits, 'action'))->toBe(['settings.maintenance.addresses_changed', 'settings.maintenance.addresses_changed'])
+        ->and($audits[0]['meta'])->toEqual(['count' => 2, 'added' => 1, 'removed' => 1])
+        ->and($audits[1]['meta'])->toEqual(['count' => 0, 'added' => 0, 'removed' => 2]);
+});
+
+it('tells which line is wrong and why, and saves nothing until it is right', function (string $typed, array $says): void {
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $typed, $says): void {
+        $lw = Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleMaintenance')->set('messages.vi', 'Đang nâng cấp.')->set('addresses', $typed)->assertHasErrors('addresses');
+        foreach ($says as $text) {
+            $lw->assertSee($text);
+        }
+        $lw->assertSeeHtml('aria-describedby="adv-seen-err adv-seen-h"')
+            ->call('save')->assertReturned(false)->assertHasErrors('addresses')->assertSee('Chưa lưu được: hãy sửa các ô đang báo lỗi.')
+            // the box stays in view while it holds a fault, also with the switch off
+            ->call('toggleMaintenance')->assertSeeHtml('id="adv-seen"')
+            ->call('save')->assertReturned(false)
+            ->set('addresses', '203.0.113.24')->assertHasNoErrors()->call('save')->assertReturned(true);
+    });
+
+    expect(advStored()['addresses'])->toBe(['203.0.113.24']);
+})->with([
+    'two wrong lines, counted as they stand in the box' => ["203.0.113.24\r\n\r\n113.161.42\r\nvăn phòng", ['Dòng 3: «113.161.42» chưa đúng dạng địa chỉ mạng.', 'Dòng 4: «văn» chưa đúng dạng địa chỉ mạng.']],
+    'every address' => ['0.0.0.0/0', ['Dòng 1: «0.0.0.0/0» là mọi địa chỉ trên internet, nên ai cũng sẽ xem được website đang bảo trì.']],
+    'every IPv6 address' => ["203.0.113.24\n::/0", ['Dòng 2: «::/0» là mọi địa chỉ trên internet']],
+    'too wide a range' => ['128.0.0.0/1', ['Dòng 1: «128.0.0.0/1» là một dải quá rộng', 'nên nhiều người lạ sẽ xem được website đang bảo trì.']],
+    'an address of Cloudflare' => ["203.0.113.24\n104.16.0.9", ['Dòng 2: «104.16.0.9» là địa chỉ của Cloudflare']],
+    'a range inside Cloudflare’s' => ['104.16.0.0/16', ['Dòng 1: «104.16.0.0/16» là địa chỉ của Cloudflare']],
+    'a character that shows nothing' => ["203.0.113.24\n\0", ['Dòng 2:', 'chưa đúng dạng địa chỉ mạng.']],
+    'a wrong end after the slash' => ['203.0.113.0/33', ['Dòng 1: «203.0.113.0/33» có phần sau dấu / chưa đúng.']],
+    'markup, shown as text' => ['<script>x</script>', ['Dòng 1: «<script>x</script>» chưa đúng dạng địa chỉ mạng.']],
+    'control characters' => ["203.0.113.24\u{0007}", ['Dòng 1:']],
+    '51 addresses' => [implode("\n", array_map(fn (int $n): string => '203.0.113.'.$n, range(1, 51))), ['Danh sách có tối đa 50 địa chỉ.']],
+    '100 KB of text' => [str_repeat('9', 102400), ['Danh sách quá dài.']],
+    '100 KB of spaces around an address' => [str_repeat(' ', 102400).'203.0.113.24', ['Danh sách quá dài.']],
+]);
+
+it('takes fifty addresses, a repeated one not counted', function (): void {
+    $owner = blockLibraryUser(1, 'owner');
+    $fifty = array_map(fn (int $n): string => '203.0.113.'.$n, range(1, 50));
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->call('toggleMaintenance')->set('addresses', implode("\n", [...$fifty, '203.0.113.7']))->call('save')->assertReturned(true));
+
+    expect(advStored()['addresses'])->toBe($fifty);
+});
+
+it('takes the addresses only as one text from the browser', function (string $property, mixed $value): void {
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)->set($property, $value)->assertStatus(422));
+
+    expect(advStored())->toBeNull();
+})->with([
+    'a list' => ['addresses', ['203.0.113.24']],
+    'nothing' => ['addresses', null],
+    'a part of it' => ['addresses.0', '203.0.113.24'],
+]);
+
+it('never writes back a list this tab left alone: an address taken off in another tab stays off', function (): void {
+    advSeenSaved(['203.0.113.24', '198.51.100.7']);
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $older = Livewire::actingAs($owner)->test(AdvancedSettings::class);
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('addresses', '203.0.113.24')->call('save')->assertReturned(true);
+        $older->set('messages.vi', 'Đang nâng cấp.')->call('save')->assertReturned(true)->assertSet('addresses', '203.0.113.24');
+    });
+
+    expect(advStored()['addresses'])->toBe(['203.0.113.24'])->and(advStored()['messages'])->toBe(['vi' => 'Đang nâng cấp.']);
+});
+
+it('applies what this tab added and took off to the list another tab changed since', function (): void {
+    advSeenSaved(['203.0.113.24', '198.51.100.7', '192.0.2.5']);
+    $owner = blockLibraryUser(1, 'owner');
+    $before = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $older = Livewire::actingAs($owner)->test(AdvancedSettings::class);
+        // the other tab takes 198.51.100.7 off and adds 203.0.113.50
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('addresses', "203.0.113.24\n192.0.2.5\n203.0.113.50")->call('save')->assertReturned(true);
+        // this one, whose box still shows it, takes 192.0.2.5 off and adds 203.0.113.60
+        $older->set('addresses', "203.0.113.24\n198.51.100.7\n203.0.113.60")->call('save')->assertReturned(true)
+            ->assertSet('addresses', "203.0.113.24\n203.0.113.60\n203.0.113.50");
+    });
+
+    expect(advStored()['addresses'])->toBe(['203.0.113.24', '203.0.113.60', '203.0.113.50'])
+        ->and(array_map(fn (array $row): array => $row['meta'], advMaintenanceAudits($before)))->toEqual([
+            ['count' => 3, 'added' => 1, 'removed' => 1], ['count' => 3, 'added' => 1, 'removed' => 1],
+        ]);
+});
+
+it('saves nothing when both tabs together list more addresses than it may hold, and says so', function (): void {
+    $some = fn (int $from, int $to): array => array_map(fn (int $n): string => '203.0.113.'.$n, range($from, $to));
+    advSeenSaved($some(1, 10));
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $some): void {
+        $older = Livewire::actingAs($owner)->test(AdvancedSettings::class);
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('addresses', implode("\n", $some(1, 40)))->call('save')->assertReturned(true);
+        // saved from the dialog that confirms the extra code: it closes, so the fault can be read
+        $older->set('addresses', implode("\n", [...$some(1, 10), ...$some(41, 51)]))
+            ->call('toggleCode')->set('code.head', '<script>window.x = 1;</script>')->call('save')->assertReturned(false)->assertSet('askCode', true)
+            ->call('save', true)->assertReturned(false)->assertHasErrors('addresses')->assertSet('askCode', false)
+            ->assertSee('Danh sách vừa được thêm địa chỉ ở nơi khác, cộng lại nhiều hơn 50.');
+    });
+
+    expect(advStored()['addresses'])->toBe($some(1, 40));
+});
+
+it('never writes back what this tab left alone: the switch, the words and the reopen time', function (string $first, array $second): void {
+    CarbonImmutable::setTestNow('2026-12-01 03:00:00');
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => json_decode($first, true)]));
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $second): void {
+        $older = Livewire::actingAs($owner)->test(AdvancedSettings::class);
+        $newer = Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleMaintenance');
+        foreach ($second as $field => $value) {
+            $newer->set($field, $value);
+        }
+        $newer->call('save')->assertReturned(true);
+        $older->set('addresses', '203.0.113.24')->call('save')->assertReturned(true);
+    });
+    $was = json_decode($first, true);
+
+    expect(advStored())->toEqual([
+        'on' => ! $was['on'],
+        'messages' => isset($second['messages.vi']) ? ['vi' => $second['messages.vi']] : $was['messages'],
+        'reopens_at' => isset($second['reopenDate']) ? '2026-12-20T01:00:00Z' : $was['reopens_at'],
+        'addresses' => ['203.0.113.24'],
+    ]);
+})->with([
+    'the website was opened elsewhere' => ['{"on":true,"messages":{"vi":"Bảo trì"},"reopens_at":"2026-12-10T01:00:00Z"}', []],
+    'the website was closed elsewhere, with words and a time' => ['{"on":false,"messages":{},"reopens_at":null}', ['messages.vi' => 'Đang nâng cấp.', 'reopenDate' => '2026-12-20', 'reopenTime' => '08:00']],
+]);
+
+it('keeps the words of a language switched on after this tab was opened', function (array $typed, array $kept): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => true, 'messages' => ['vi' => 'Bảo trì', 'en' => 'Back soon.', 'ja' => '準備中'], 'reopens_at' => null]]));
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $typed, $kept): void {
+        $tab = Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertDontSee('Lời nhắn — English');
+        foreach (['en', 'ja'] as $locale) {
+            DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => $locale, 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        app(SiteLocale::class)->forget();
+
+        $tab->set('addresses', '203.0.113.24')->assertSee('Lời nhắn — English');
+        foreach ($typed as [$field, $value]) {
+            $tab->set($field, $value);
+        }
+        $tab->call('save')->assertReturned(true)->assertSet('messages', $kept);
+    });
+
+    expect(advStored())->toEqual(['on' => true, 'messages' => $kept, 'reopens_at' => null, 'addresses' => ['203.0.113.24']]);
+})->with([
+    'nothing typed for either' => [[], ['vi' => 'Bảo trì', 'en' => 'Back soon.', 'ja' => '準備中']],
+    // the browser sends the words of every language when a box is typed in for the first time
+    'words typed for one of two' => [[['messages', ['vi' => 'Bảo trì', 'en' => 'Open again on Monday.']]], ['vi' => 'Bảo trì', 'en' => 'Open again on Monday.', 'ja' => '準備中']],
+    'typed, then cleared' => [[['messages', ['vi' => 'Bảo trì', 'en' => 'Open']], ['messages.en', '']], ['vi' => 'Bảo trì', 'en' => 'Back soon.', 'ja' => '準備中']],
+]);
+
+it('deletes the words of a language whose box was emptied', function (): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => true, 'messages' => ['vi' => 'Bảo trì', 'en' => 'Back soon.'], 'reopens_at' => null]]));
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->assertSet('messages', ['vi' => 'Bảo trì', 'en' => 'Back soon.'])
+        ->set('messages.en', '')->call('save')->assertReturned(true));
+
+    expect(advStored()['messages'])->toBe(['vi' => 'Bảo trì']);
+});
+
+it('keeps the words of a language switched off and on again while other words are typed', function (): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => true, 'messages' => ['vi' => 'Bảo trì', 'ja' => '準備中'], 'reopens_at' => null]]));
+    $switchOn = function (string $locale): void {
+        DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => $locale, 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+        app(SiteLocale::class)->forget();
+    };
+    $switchOn('ja');
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $switchOn): void {
+        $tab = Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertSet('messages', ['vi' => 'Bảo trì', 'ja' => '準備中']);
+        DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->where('locale', 'ja')->delete();
+        $switchOn('en');
+
+        // the browser sends the words of every language it holds when a box is typed in for the first time
+        $tab->set('messages', [...$tab->get('messages'), 'en' => 'Back soon.']);
+        $switchOn('ja');
+        $switchOn('zh');
+        $tab->set('messages', [...$tab->get('messages'), 'zh' => '维护中'])->call('save')->assertReturned(true);
+    });
+
+    expect(advStored()['messages'])->toEqual(['vi' => 'Bảo trì', 'ja' => '準備中', 'en' => 'Back soon.', 'zh' => '维护中']);
+});
+
+it('lets support change the list for the owner, recorded as the switch is', function (): void {
+    advSeenSaved(['198.51.100.7']);
+    $owner = blockLibraryUser(1, 'owner');
+    $before = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
+    $session = app('session')->driver();
+    $session->flush();
+    request()->setLaravelSession($session);
+    auth()->login($owner);
+    $staff = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    app(SupportSession::class)->start($staff, $owner, 1, 'Kiểm tra', now()->addMinutes(30), null);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('addresses', '203.0.113.24')->call('save')->assertReturned(true));
+    $session->flush();
+
+    expect(advStored()['addresses'])->toBe(['203.0.113.24'])
+        ->and(array_column(advMaintenanceAudits($before), 'action'))->toBe(['settings.maintenance.addresses_changed']);
+});
+
+it('shows a member who is not the owner the addresses read-only', function (): void {
+    advSeenSaved(['203.0.113.24']);
+    $admin = blockLibraryUser(1, 'admin');
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $html = Livewire::actingAs($admin)->test(AdvancedSettings::class)->assertSet('addresses', '203.0.113.24')->html();
+        expect(preg_match('~<textarea id="adv-seen"[^>]*\breadonly\b[^>]*>~', $html))->toBe(1)->and($html)->not->toContain('113.161.42.10');
+    });
+});
 
 // ── «Mã nhúng thêm» ─────────────────────────────────────────────────────────
 

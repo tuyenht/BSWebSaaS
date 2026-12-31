@@ -960,7 +960,8 @@ foreach (['', '/{locale}'] as $documentFilePrefix) {
 //    same languages and addresses as the search page. A site that is not open is refused by
 //    site.active (no state page: the box simply shows no suggestion); never indexed. No session: the
 //    answer is the same for every visitor, so the edge may keep it a short while (EdgeCacheHeaders'
-//    suggest rules: the typed words are the only query key it keeps). ───
+//    suggest rules: the typed words are the only query key it keeps); under maintenance only a listed
+//    network address is answered, and never kept. ───
 $storefrontSuggest = [ServeOnPrimaryDomain::class, SetCurrentSite::class, 'site.active', EdgeCacheHeaders::class.':suggest'];
 Route::get(PathBuilder::SUGGEST_PATH, SearchSuggestController::class)
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSuggest);
