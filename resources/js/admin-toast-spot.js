@@ -1,6 +1,9 @@
-// Where a toast stands while a dialog is open (x-bs-admin::toast; window.bsToastSpot). A toast is drawn
-// over every layer of the admin, so at its usual spot (the bottom centre) it can cover a dialog's own
-// buttons — on a phone a question is a sheet from the bottom whose «Ở lại» sits exactly there, and a tap
+// Where a toast stands (x-bs-admin::toast; window.bsToastSpot): clear of the buttons under it. With no
+// dialog open, a bar of buttons at the bottom of the page ([data-toast-clear]: a save bar, the bar of the
+// rows picked) lifts the toast to 8px above it while the toast would lie over it. Its height alone does not
+// say where it is: at the end of the page the footer pushes a sticky bar up.
+// While a dialog is open: a toast is drawn over every layer of the admin, so at its usual spot (the bottom
+// centre) it can cover a dialog's own buttons — on a phone a question is a sheet from the bottom whose «Ở lại» sits exactly there, and a tap
 // on it reached the toast. While a toast shows, it is placed clear of the dialog on top. It moves only
 // when, at its usual spot, it really lies over one of the dialog's controls (a button, a field, a link
 // that a tap there would reach, by more than a sliver); then, in this order:
@@ -18,6 +21,7 @@
 const GAP = 8;
 const MIN_SIDE = 280;
 const MIN_OVER = 4; // a sliver thinner than this (a rounding pixel at an edge) is not lying over a control
+const BAR = '[data-toast-clear]';
 const DIALOG = '[aria-modal="true"], [data-bs-modal]';
 const CONTROL = 'button, a[href], input:not([type="hidden"]), select, textarea, summary, label, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"], [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
 
@@ -237,7 +241,8 @@ function hold(root, on) {
 }
 
 // the dialog's visible box changing size (a message shown inside it, a field growing) re-places the toast
-function track(els) {
+function track(all) {
+    const els = [...new Set(all)];
     if (!ro || (els.length === sized.length && els.every((el, i) => el === sized[i]))) {
         return;
     }
@@ -250,7 +255,8 @@ function track(els) {
 const NOT_TYPED = /^(checkbox|radio|button|submit|reset|image|range|color|file)$/;
 const typedIn = (el) => !!el && el.nodeType === 1 && (el.isContentEditable || el.matches('textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]') || (el.matches('input') && !NOT_TYPED.test(el.type)));
 
-// `top`: the dialog on top now (one look per frame for every toast)
+// `top`: the dialog on top now (one look per frame for every toast). Returns what to follow for this toast:
+// the boxes whose size, once it changes, can move it.
 function place(root, top) {
     const doc = root.ownerDocument;
     const win = doc.defaultView;
@@ -265,10 +271,11 @@ function place(root, top) {
     const vw = doc.documentElement.clientWidth || win.innerWidth;
     const vh = doc.documentElement.clientHeight || win.innerHeight;
     let spot = { mode: 'def' };
+    let follow = [];
     if (dlg) {
         const t = rectOf(box);
         const card = dialogCard(dlg, vw, vh);
-        track(card.els);
+        follow = card.els;
         const keep = !!dlg.closest('[data-toast-keep]');
         const foot = keep ? dlg.querySelector('[data-toast-foot]') : null;
         const head = keep ? [...dlg.children].find(shown) : null;
@@ -286,8 +293,16 @@ function place(root, top) {
                 spot = { mode: 'keep' };
             }
         }
-    } else {
-        track([]);
+    } else if (box && !top) {
+        const bars = [...doc.querySelectorAll(BAR)];
+        // a bar shown, hidden or growing, or the page above it growing, moves the bar
+        follow = [doc.body, ...bars];
+        const t = rectOf(box);
+        const under = bars.filter(shown).map(rectOf).filter((r) => touches(t, r));
+        const over = Math.min(...under.map((r) => r.top));
+        if (under.length && over - GAP - (t.bottom - t.top) >= GAP) {
+            spot = { mode: 'up', bottom: Math.ceil(vh - over + GAP) };
+        }
     }
     if (spot.mode === 'up') {
         root.style.setProperty('--toast-over', spot.bottom + 'px');
@@ -308,10 +323,13 @@ function place(root, top) {
     } else if (was === 'under') {
         hold(root, false);
     }
+
+    return follow;
 }
 
 // a node that is a dialog or holds one (its opening, closing or moving can change where the toast stands)
 const holdsDialog = (n) => n.nodeType === 1 && (n.matches(DIALOG) || !!n.querySelector(DIALOG));
+const holdsBar = (n) => n.nodeType === 1 && (n.matches(BAR) || !!n.querySelector(BAR));
 // …or a change inside the dialog on top now (a morph swapping its footer, a button shown or hidden)
 const inCurrent = (n) => !!current && current.isConnected && current.contains(n);
 
@@ -320,11 +338,18 @@ function changed(records) {
         if (inToast(r.target)) {
             continue; // the toast's own changes (its spot, its text) do not move a dialog
         }
-        if (inCurrent(r.target) || (r.type === 'childList' ? [...r.addedNodes, ...r.removedNodes].some(holdsDialog) : r.attributeName === 'aria-modal' || holdsDialog(r.target))) {
+        if (inCurrent(r.target) || (r.type === 'childList' ? [...r.addedNodes, ...r.removedNodes].some((n) => holdsDialog(n) || holdsBar(n)) : r.attributeName === 'aria-modal' || holdsDialog(r.target))) {
             schedule();
 
             return;
         }
+    }
+}
+
+// scrolling to the end of the page moves a bar at its bottom (a dialog open: the page behind it stands still)
+function scrolled() {
+    if (!current) {
+        schedule();
     }
 }
 
@@ -350,6 +375,7 @@ function start() {
     ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null;
     sized = [];
     window.addEventListener('resize', schedule);
+    document.addEventListener('scroll', scrolled, { capture: true, passive: true });
     document.addEventListener('transitionend', settled, true);
     document.addEventListener('focusin', focused, true);
 }
@@ -363,6 +389,7 @@ function stop() {
     current = null;
     sized = [];
     window.removeEventListener('resize', schedule);
+    document.removeEventListener('scroll', scrolled, true);
     document.removeEventListener('transitionend', settled, true);
     document.removeEventListener('focusin', focused, true);
 }
@@ -390,7 +417,8 @@ function schedule() {
         }
         ensure();
         current = topDialog(document);
-        watched.forEach((_, root) => place(root, current));
+        // followed together: one toast must not let go of what another one needs
+        track([...watched.keys()].flatMap((root) => place(root, current)));
     });
 }
 
