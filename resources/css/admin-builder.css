@@ -165,10 +165,12 @@ html.pb-lock body {
     gap: 8px;
 }
 
-/* the language of this version, beside «Đang sửa trang …» (board 27 .pb3-ctxlang) */
+/* the language of this version, beside «Đang sửa trang …» (board 27 .pb3-ctxlang); wraps when it is wider than
+   its place, never under the buttons beside it */
 .pb-lang {
     display: inline-flex;
     align-items: center;
+    max-width: calc(100% - 8px);
     gap: 4px;
     margin-inline-start: 8px;
     padding: 1px 8px;
@@ -177,7 +179,6 @@ html.pb-lock body {
     background: var(--color-surface);
     font-size: var(--text-caption);
     font-weight: 600;
-    white-space: nowrap;
     color: var(--color-primary-text);
     cursor: default;
 }
@@ -1116,6 +1117,24 @@ body.sorting .pb-rows__end {
 
     &.pb-btbtn--del {
         color: var(--color-danger-text);
+    }
+}
+
+/* text enlarged on a phone (`rem` grown, the screen not): the buttons grown with it would cover most of the page
+   left in view and run out at the side. The bar is its buttons alone, in one row, each the size of a finger;
+   the block's name is still in the list of blocks and in the bar's spoken name */
+@container (min-width: 240.02px) and (max-width: 15rem) {
+    .pb-btb__n {
+        display: none;
+    }
+
+    .pb-btb__b {
+        grid-auto-columns: 44px;
+    }
+
+    .pb-btbtn {
+        width: 44px;
+        height: 44px;
     }
 }
 
@@ -2253,14 +2272,24 @@ body.sorting .pb-rows__end {
 /* the head on a phone (board 27): three rows at most. «Đang sửa …» with «Thu nhỏ»; «Soạn thảo | Trình dựng»
    with the main button; then the tools. The sentences leave the eye and are still read */
 @media (max-width: 640px) {
+    /* text enlarged: the bars above can take the whole screen, so the layer scrolls and the page keeps a part of it
+       (nothing at the usual text size, 220px at twice that) */
+    .pb-ov {
+        overflow: hidden auto;
+    }
+
+    .pb-main {
+        min-height: clamp(0px, (1rem - 16px) * 14, 220px);
+    }
+
     .pb-ctx {
-        flex-wrap: nowrap;
         gap: 6px 8px;
         padding: 6px 10px;
     }
 
+    /* on a line of its own once «Thu nhỏ» leaves it too little room for its words */
     .pb-ctx__t {
-        flex: 1 1 0;
+        flex: 1 1 9.5rem;
     }
 
     .pb-ctx__a {
@@ -2339,6 +2368,16 @@ body.sorting .pb-rows__end {
     .pb-status,
     .pb-morew {
         order: 5;
+    }
+
+    /* the menu hangs from the bar, not from «⋯»: with text enlarged «⋯» can stand at the left edge */
+    .pb-morew {
+        position: static;
+
+        & .pb-menu {
+            top: calc(100% - 3px);
+            right: 10px;
+        }
     }
 
     .pb-hist {

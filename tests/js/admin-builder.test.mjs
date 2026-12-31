@@ -1614,6 +1614,20 @@ test('the veil over a page whose next version is slow to come lets a press throu
     assert.match(css, /\n\.pb-veil \{[^}&]*pointer-events: none;/);
 });
 
+test('with the text enlarged on a phone the builder keeps a part of the page, and nothing of its bars is out of reach', () => {
+    const css = readFileSync(new URL('../../resources/css/admin-builder.css', import.meta.url), 'utf8');
+    const phone = css.slice(css.indexOf('@media (max-width: 640px) {\n    '), css.indexOf('@media (max-width: 480px)'));
+    // the layer scrolls once its bars fill the screen; at the usual size (1rem = 16px) the page has no least height
+    assert.match(phone, /\.pb-ov \{\s*overflow: hidden auto;/);
+    assert.match(phone, /\.pb-main \{\s*min-height: clamp\(0px, \(1rem - 16px\) \* 14, 220px\);/);
+    // «⋯» can stand at the left edge: its menu hangs from the bar
+    assert.match(phone, /\.pb-morew \{\s*position: static;/);
+    // the chosen block's buttons in one row of 44px, after the rule they replace
+    const large = css.indexOf('@container (min-width: 240.02px) and (max-width: 15rem) {');
+    assert.ok(large > css.indexOf('\n.pb-btbtn {'));
+    assert.match(css.slice(large), /^@[^@]*\.pb-btbtn \{\s*width: 44px;\s*height: 44px;/);
+});
+
 test('a press begun before the page has its buttons is made on the one under it, once', async (t) => {
     const { w, doc, sent, tell, layer } = await bridge(t, [0, 1]);
     globalThis.MouseEvent = w.MouseEvent;
