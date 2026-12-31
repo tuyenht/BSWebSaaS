@@ -211,7 +211,7 @@ it('explains a name another website is still proving through site:provision', fu
         '--new-tenant' => 'Alpha',
         '--owner-email' => 'intruder@example.test',
     ])
-        ->expectsQuestion('Owner password (leave blank to auto-generate)', '')
+        ->expectsQuestion('Owner password (leave blank: the owner sets one with the forgot-password link)', '')
         ->expectsOutput(__('provisioning.hostname_pending_verification', ['host' => 'shop.newbase.test']))
         ->assertFailed();
 
