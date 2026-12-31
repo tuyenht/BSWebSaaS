@@ -1,0 +1,52 @@
+name: Tests days ahead
+
+# The Pest suite as if it were a few days later. A test that counts days from today can hold for months and break on
+# a month's last day; every pull request is then red until it is mended (a billing test on 31/12/2026). Here such a
+# test shows while there is still time. A red run opens an issue; it holds up no pull request and no deploy: both
+# look at ci.yml, which keeps today's date.
+#
+# By hand: `gh workflow run tests-days-ahead.yml --ref <branch> -f days=<1 to 28>`; it opens no issue.
+on:
+  schedule:
+    # 04:10 in Vietnam (UTC+7), after the nightly run of ci.yml.
+    - cron: '10 21 * * *'
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'How many days ahead (1 to 28)'
+        type: number
+        default: 3
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Three days ahead, or as many as asked
+    uses: ./.github/workflows/ci.yml
+    with:
+      # -1 for a 0: ci.yml refuses it, where an empty distance would run every job on today's date. fromJSON: a number
+      # typed by hand may arrive as text, which ci.yml's own input would not take.
+      clock_ahead_days: ${{ github.event_name == 'schedule' && 3 || fromJSON(inputs.days || '-1') || -1 }}
+
+  # One open issue at a time: a further red night is added to it. This job runs no code of the repository.
+  tell:
+    name: Open an issue
+    needs: tests
+    # Not failure(): a Pest job stopped at its time limit counts as cancelled, and that is a red night too.
+    if: ${{ !cancelled() && needs.tests.result != 'success' && github.event_name == 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open the issue, or add to the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='Tests fail three days ahead'
+          body="The test suite is red when the clock is three days ahead: $RUN. If it is a test that counts days from today, mend it before that day comes: on that day it stops every pull request. If ci.yml is red on the same commit too, it is an ordinary failure."
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$open" ]; then gh issue comment "$open" --body "$body"; else gh issue create --title "$title" --body "$body" --label 'phong:Design'; fi
