@@ -967,6 +967,7 @@ it('never says a post left the queue when the queue could not be read', function
         $failing = true;
         $inbox = match ($step) {
             'typing' => $inbox->set('note', 'Thiếu ảnh'),
+            'saving' => $inbox->update(calls: [['method' => 'saveSeo', 'params' => [], 'path' => '']], updates: ['seoTitle' => 'Chữ vừa gõ']),
             'sending' => $inbox->call('apply', 'reject', $post->ulid),
             default => $inbox->call('askNote', 'reject'),
         };
@@ -975,10 +976,14 @@ it('never says a post left the queue when the queue could not be read', function
         $inbox->assertSee(__('admin.inbox.err_load_title'))
             ->assertSet('noteOpen', false)
             ->assertHasNoErrors()
-            ->assertDontSee(__('admin.inbox.err_gone'));
+            ->assertDontSee(__('admin.inbox.err_gone'))
+            ->assertSee(__('admin.inbox.err_load_body'));
         expect($post->fresh()->workflow_state)->toBe('pending');
+
+        // «Thử lại» brings the post back with what is stored in the Google boxes, not with words that were never saved
+        $inbox->call('reloadInbox')->assertSet('current', $post->ulid)->assertSet('seoTitle', '');
     });
-})->with(['typing', 'sending', 'asking']);
+})->with(['typing', 'saving', 'sending', 'asking']);
 
 it('shows a post as still waiting after its approval met a taken address', function (): void {
     $author = User::factory()->create();

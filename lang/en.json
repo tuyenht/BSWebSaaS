@@ -5584,7 +5584,7 @@
     "admin.inbox.bulk_done": "Approved and published :count posts",
     "admin.inbox.bulk_failed": ":count posts could not be published and stay where they were:",
     "admin.inbox.err_load_title": "The review inbox could not be loaded",
-    "admin.inbox.err_load_body": "The server did not answer. No post was lost; try again in a few seconds.",
+    "admin.inbox.err_load_body": "The server did not answer. No post was lost; try again in a few seconds. If you had just typed or clicked something, check it once the inbox shows again: it may not have been saved.",
     "admin.inbox.retry": "Try again",
     "admin.inbox.loading": "Loading the posts waiting for you…",
     "admin.inbox.note_return": "The post goes back to the writer at the “:label” step. Nothing written is lost.",

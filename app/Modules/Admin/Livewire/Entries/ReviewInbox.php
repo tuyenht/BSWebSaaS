@@ -990,7 +990,7 @@ final class ReviewInbox extends Component
         // on screen, never on whichever post heads the list by then. A post that left the list gives
         // way to the first one, and below the two-pane width the list shows again with the reason.
         if ($this->current === null || ! $visible->contains('ulid', $this->current)) {
-            $left = $this->current !== null;   // else the person asked for another list
+            $left = $this->current !== null;   // else none was open any more: another list was asked for, or that post was just handled
             if ($left) {
                 $this->showList();
             }
@@ -1007,6 +1007,9 @@ final class ReviewInbox extends Component
             $this->trailShown = self::TRAIL_PAGE;
         }
         $entry = $this->currentEntry();
+        if ($this->loadFailed) {
+            $this->seoFor = null;   // what was typed there may not be saved: the boxes come back with what is stored
+        }
         if ($entry instanceof Entry && $this->seoFor !== $entry->ulid) {
             $this->fillSeo($entry);
         }

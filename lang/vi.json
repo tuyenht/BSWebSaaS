@@ -5584,7 +5584,7 @@
     "admin.inbox.bulk_done": "Đã duyệt đăng :count bài",
     "admin.inbox.bulk_failed": ":count bài chưa duyệt đăng được, vẫn ở chỗ cũ:",
     "admin.inbox.err_load_title": "Chưa tải được hộp duyệt",
-    "admin.inbox.err_load_body": "Máy chủ chưa trả lời. Không có bài nào bị mất, bạn bấm thử lại sau vài giây.",
+    "admin.inbox.err_load_body": "Máy chủ chưa trả lời. Không có bài nào bị mất, bạn bấm thử lại sau vài giây. Nếu bạn vừa nhập hoặc bấm gì, hãy xem lại khi hộp duyệt hiện ra: có thể phần đó chưa được lưu.",
     "admin.inbox.retry": "Thử lại",
     "admin.inbox.loading": "Đang lấy danh sách bài chờ…",
     "admin.inbox.note_return": "Bài quay về cho người viết ở bước “:label”. Chữ đã viết không mất.",
