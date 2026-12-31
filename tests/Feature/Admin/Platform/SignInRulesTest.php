@@ -138,6 +138,19 @@ it('takes a kept copy of the length only when it is a length the setting allows'
     'text' => ['x', 14], 'empty' => ['', 14], 'no' => [false, 14], 'a list' => [[12], 14],
 ]);
 
+it('reads the length from the row when the store of its copy fails', function (): void {
+    Exceptions::fake();
+    sirStore(['password_min' => 14]);
+    $store = Cache::getFacadeRoot();
+    Cache::shouldReceive('get')->once()->andThrow(new RuntimeException('staged'));
+    Cache::shouldReceive('put')->once()->andThrow(new RuntimeException('staged'));
+    $min = app(SignInRules::class)->sharedPasswordMin();
+    Cache::swap($store);
+
+    expect($min)->toBe(14);
+    Exceptions::assertReportedCount(2);
+});
+
 it('goes on with ten characters when the length cannot be read, and keeps no copy of that', function (): void {
     Exceptions::fake();
     sirStore(['password_min' => 14]);
@@ -207,6 +220,8 @@ it('refuses what is no whole number in range with one plain sentence, saves noth
     $page = Livewire::actingAs(sirSuperAdmin())->test(LoginSecuritySettings::class)
         ->set('tries', 4)->set('passwordMin', $typed)
         ->assertHasErrors('passwordMin')
+        // the save bar knows the fields are checked as they are left, so it says so before a save
+        ->assertSeeHtml('aria-disabled="true"')
         ->set('turnstileLogin', false)
         ->call('save')
         ->assertHasErrors('passwordMin')->assertHasNoErrors('tries')

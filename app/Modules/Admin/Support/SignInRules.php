@@ -55,12 +55,13 @@ final readonly class SignInRules
 
     /**
      * passwordMin() without reading a table, for a form anyone may open and send. A copy that holds no number
-     * the length may be is read anew, and the default a failed read leaves is never kept as the copy.
+     * the length may be is read anew, and the default a failed read leaves is never kept as the copy. A store
+     * that fails is reported and does without the copy.
      */
     public function sharedPasswordMin(): int
     {
         // Valkey gives a stored number back as text
-        $copy = filter_var(Cache::get(self::SHARED_CACHE), FILTER_VALIDATE_INT);
+        $copy = filter_var(rescue(static fn (): mixed => Cache::get(self::SHARED_CACHE)), FILTER_VALIDATE_INT);
         if (is_int($copy) && self::allows(self::PASSWORD_MIN, $copy)) {
             return $copy;
         }
@@ -72,7 +73,7 @@ final readonly class SignInRules
 
             return self::RANGES[self::PASSWORD_MIN]['default'];
         }
-        Cache::put(self::SHARED_CACHE, $min, self::SHARED_SECONDS);
+        rescue(static fn (): bool => Cache::put(self::SHARED_CACHE, $min, self::SHARED_SECONDS));
 
         return $min;
     }
