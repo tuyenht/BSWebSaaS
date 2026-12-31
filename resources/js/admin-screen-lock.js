@@ -491,7 +491,7 @@ window.addEventListener('storage', (event) => {
     }
 });
 window.addEventListener('pageshow', (event) => {
-    if (event.persisted && leaving) {
+    if (event.persisted && (leaving || (covered && !box))) {
         window.location.reload(); // left before the page it asked for was there
     } else if (event.persisted) {
         follow(true);
@@ -505,12 +505,12 @@ window.addEventListener('online', () => {
 
 // wire:navigate puts another body and its <html> attributes in place: hidden again before it is painted.
 new window.MutationObserver(() => {
-    if (covered && !document.documentElement.hasAttribute(COVERED)) {
+    if ((covered || leaving) && !document.documentElement.hasAttribute(COVERED)) {
         document.documentElement.setAttribute(COVERED, '');
     }
 }).observe(document.documentElement, { attributes: true, attributeFilter: [COVERED], childList: true });
 document.addEventListener('livewire:navigated', () => {
-    if (covered && !box) {
+    if ((covered || leaving) && !box) {
         window.location.reload(); // a page without the box
     }
 });

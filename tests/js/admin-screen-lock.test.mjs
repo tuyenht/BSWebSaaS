@@ -674,10 +674,12 @@ test('a page without the box is loaded again while the tab is covered, and left 
     box.destroy();
     document.dispatchEvent(new window.Event('livewire:navigated'));
     assert.deepEqual(moves, ['reload']);
+    restored(); // left before that page was there, and shown again by Back
+    assert.deepEqual(moves, ['reload', 'reload']);
     open();
 });
 
-test('a restored page of another session is hidden and loaded again', () => {
+test('a restored page of another session is hidden and loaded again', async () => {
     open();
     window.localStorage.setItem(MARK, JSON.stringify({ key: 'k2', by: 'm2', locked: false }));
     restored();
@@ -688,6 +690,12 @@ test('a restored page of another session is hidden and loaded again', () => {
     assert.deepEqual(moves, ['reload', 'reload']);
     assert.equal(covered(), true);
     assert.equal(mark().key, 'k2');
+    box.destroy(); // and one without the box, whose own attributes wire:navigate puts in place
+    document.documentElement.removeAttribute('data-bs-covered');
+    await settle();
+    assert.equal(covered(), true);
+    document.dispatchEvent(new window.Event('livewire:navigated'));
+    assert.deepEqual(moves, ['reload', 'reload', 'reload']);
     arrived();
 });
 
