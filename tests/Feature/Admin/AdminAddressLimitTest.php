@@ -506,7 +506,7 @@ it('shows another holder of settings.manage the list read-only', function (): vo
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(AdvancedSettings::class)
         ->assertSet('readOnly', true)
-        ->assertSee('Chỉ Chủ website làm mới được website và đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm, việc bắt buộc thành viên bật xác thực 2 lớp, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
+        ->assertSee('Chỉ Chủ website làm mới được website và đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm, việc tự khóa màn hình khi không dùng, việc bắt buộc thành viên bật xác thực 2 lớp, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
         ->assertSeeHtml('data-adv-ip-row="2"')
         ->assertDontSeeHtml('data-adv-ip-remove')->assertDontSeeHtml('data-adv-ip-add-row')->assertDontSeeHtml('data-adv-ip-add-me')
         ->assertSee('Đã có trong danh sách'));

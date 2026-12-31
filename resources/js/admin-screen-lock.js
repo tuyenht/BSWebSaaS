@@ -7,9 +7,9 @@
 //    nobody is signed in or a later sign-in has opened its page. A page whose form token is no longer the session's
 //    (a new password, or a sign-in in another tab, since it was opened) asks for the live one and sends again: what
 //    shows as locked is locked, whoever is signed in by then. window.bsLockScreen is the menu's call.
-//  - The lock is kept in localStorage as { key, locked, by, opened }: `key` names the session it is about, `by` the
+//  - The lock is kept in localStorage as { key, locked, by, opened, at }: `key` names the session it is about, `by` the
 //    member whose proof the server has just taken (an unlock alone writes it, everything else leaves it empty),
-//    `opened` counts the unlocks of this browser. Other tabs, a page
+//    `opened` counts the unlocks of this browser, `at` is when that proof was given. Other tabs, a page
 //    restored by Back and a page loaded before the server knew are covered by it. A tab opens again only for the
 //    key it was covered for and by its own member's proof, so a later sign-in on this device never uncovers the page of an
 //    earlier one, and a covered tab that is given another member's page is loaded again; signing out
@@ -22,6 +22,15 @@
 //    reach (admin-screen-lock.css). Keys and focus events never get past the window while it is up, so no dialog's own
 //    trap, shortcut or «close on Esc» behind it acts. What is typed and open stays as it is.
 //
+//  - Without use for the minutes the website's owner chose (IdleLock, `data-idle-lock` on the page), check() locks
+//    the screen. Use is a key, words put in, a press, a touch, the wheel or a pointer that moves, in any admin tab of
+//    this browser; the time of the last one is kept in localStorage as { key, minutes, page, at }, where the newest page (`page`: when
+//    the server drew it) says the minutes for every tab. Times are compared, never ticks counted, and before
+//    anything counts as use, so a computer that slept is locked by the first move. A time ahead of the clock is now.
+//    Counting begins again with an unlock and with the first page of another session. The key that finds the time up
+//    goes no further (one typed in the page builder's preview still acts there). A tab left from an earlier sign-in
+//    follows the newest page's minutes, also when that says none.
+//
 // The state is the tab's, not the component's: wire:navigate changes the body, and the new page's box takes it over.
 
 import { hasAny as hasKept } from './admin-kept-keys.js';
@@ -30,6 +39,9 @@ import { EXIT_WAIT_MS, expiredUrl, serverState, takeFocus } from './admin-sessio
 export const MARK = 'bs-admin-lock';
 export const HEADER = 'X-Bs-Screen-Locked';
 export const RETRY_MS = 15_000;
+export const USE = 'bs-admin-use';
+export const CHECK_MS = 5_000; // between two looks at the time, and between two writes of it
+const SAME_MS = 1_000;
 const COVERED = 'data-bs-covered';
 const SHOWN_MS = 50;
 
@@ -50,6 +62,12 @@ const proofs = []; // the covers whose proof is on its way
 let presses = 0; // an answer to an earlier press says nothing of a later one
 let sending = null;
 let retry = null;
+let idle = { key: null, minutes: 0, page: 0, at: 0 }; // as kept for the tabs; this tab's own where storage is refused
+let shared = true;
+let wrote = 0; // the last use written down: a page that only loads does not hold the next one back
+let looked = 0;
+let spot = null; // where the pointer was: the page moving under it is no use
+let clock = null;
 
 // Alpine hands each call a `this` of its own, so two of them are compared by their element.
 function onShow(one) {
@@ -60,18 +78,120 @@ function readMark() {
     try {
         const mark = JSON.parse(window.localStorage.getItem(MARK));
 
-        return typeof mark?.key === 'string' ? { key: mark.key, by: mark.by ?? null, locked: mark.locked === true, opened: Number(mark.opened) || 0 } : null;
+        return typeof mark?.key === 'string' ? { key: mark.key, by: mark.by ?? null, locked: mark.locked === true, opened: Number(mark.opened) || 0, at: Number(mark.at) || 0 } : null;
     } catch {
         return null;
     }
 }
 
-// `by`: the member who has just proved who they are, on an unlock alone.
-function writeMark(key, locked, by = null) {
+// `by`: the member who has just proved who they are, on an unlock alone; `at`: when.
+function writeMark(key, locked, by = null, at = undefined) {
+    if (by !== null) {
+        learn();
+        idle.at = Math.max(idle.at, at);
+        keepUse();
+    }
     try {
-        window.localStorage.setItem(MARK, JSON.stringify({ key, locked, by, opened: (readMark()?.opened ?? 0) + (by === null ? 0 : 1) }));
+        window.localStorage.setItem(MARK, JSON.stringify({ key, locked, by, opened: (readMark()?.opened ?? 0) + (by === null ? 0 : 1), at }));
     } catch {
         // storage blocked: the other tabs are covered by their next answer from the server
+    }
+}
+
+// A record whose `page` is ahead of the server's time is believed until that time is reached.
+function readUse() {
+    try {
+        const kept = shared ? JSON.parse(window.localStorage.getItem(USE)) : null;
+
+        return [kept?.minutes, kept?.page, kept?.at].every((n) => Number.isFinite(n) && n >= 0) ? kept : null;
+    } catch {
+        return null;
+    }
+}
+
+function keepUse() {
+    if (!idle.minutes && !readUse()) {
+        return; // off, and nothing to take back
+    }
+    wrote = idle.at;
+    try {
+        window.localStorage.setItem(USE, JSON.stringify(idle));
+        shared = true;
+    } catch {
+        shared = false; // this tab counts for itself
+    }
+}
+
+// The newest page's minutes and the last use in any tab. Answers the time it is.
+function learn() {
+    const now = Date.now();
+    const kept = readUse();
+    const at = Math.max(idle.at, kept?.at ?? 0);
+    idle = { ...(kept?.page >= idle.page ? kept : idle), at: Math.min(at, now) };
+    let changed = at > now;
+    document.querySelectorAll('[data-idle-lock]').forEach((el) => {
+        const [minutes, page] = el.getAttribute('data-idle-lock').split(':').map(Number);
+        if (box && page > idle.page) {
+            idle = { key: box.key, minutes, page, at: idle.key === box.key && idle.minutes ? idle.at : now };
+            changed = true;
+        }
+    });
+    if (changed || (idle.at > (kept?.at ?? 0) && Math.abs(now - wrote) >= CHECK_MS)) {
+        keepUse();
+    }
+    if (!idle.minutes) {
+        window.clearInterval(clock);
+        clock = null;
+    } else {
+        clock ??= window.setInterval(check, CHECK_MS);
+    }
+
+    return now;
+}
+
+// Locks when the time without use is up. True while it is being counted.
+function check() {
+    if (!box || box.alone || covered || leaving) {
+        return false;
+    }
+    const now = learn();
+    // a tab left from an earlier sign-in lets the live session's tabs lock first
+    const wait = idle.key === box.key ? 0 : 2 * CHECK_MS;
+    if (idle.minutes && now - idle.at >= idle.minutes * 60_000 + wait) {
+        window.bsLockScreen();
+
+        return false;
+    }
+
+    return idle.minutes > 0;
+}
+
+// What the page must not get when it is the use that finds the time up: a key, or a click with no press before it.
+const HELD = ['keydown', 'click'];
+
+/** Something the person did. Events of scripts, and a pointer that rests while the page moves, are none. */
+export function used(event) {
+    const now = Date.now();
+    const open = !covered;
+    if (Math.abs(now - looked) < SAME_MS || !event.isTrusted) {
+        return;
+    }
+    if (event.type === 'pointermove') {
+        const was = spot;
+        spot = `${event.screenX}:${event.screenY}`;
+        if (was === null || was === spot) {
+            return;
+        }
+    }
+    looked = now;
+    if (check()) {
+        idle.at = now;
+        if (Math.abs(now - wrote) >= CHECK_MS) {
+            keepUse();
+        }
+    } else if (open && covered && HELD.includes(event.type)) {
+        event.stopImmediatePropagation(); // neither a shortcut or a button of the page nor a letter in the box
+        event.preventDefault();
     }
 }
 
@@ -134,7 +254,9 @@ function follow(restored = false) {
         cover(mark.key);
     } else if (covered) {
         if (mark.key === coveredFor && mark.by === box.member) {
+            idle.at = Math.max(idle.at, mark.at || Date.now()); // when the proof was given, not when this tab hears of it
             uncover();
+            check();
         }
     } else if (restored && mark.key !== box.key) {
         // another session since: only the server says what it may see
@@ -306,6 +428,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             if (page || (mark && mark.key !== key && !covered)) {
                 writeMark(key, page);
             }
+            check();
             if (!covered) {
                 document.documentElement.removeAttribute(COVERED);
             }
@@ -421,6 +544,8 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
                 return;
             }
             const at = covers;
+            const given = Date.now();
+            const before = lastUnlock();
             const same = () => covered && covers === at; // a later cover has begun afresh
             this.state = 'busy';
             while (sending) {
@@ -449,10 +574,16 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             const confirmed = body?.result === 'confirmed';
             // the server may have opened the session: it did, or its answer is lost
             const opened = !answer || answer.status === 200 || answer.status >= 500;
-            if (!same()) {
+            // opened and locked again in another tab since, and this tab has not heard of it yet
+            const again = confirmed && same() && lastUnlock() !== before && readMark()?.locked;
+            if (!same() || again) {
                 if (covered && opened) {
                     presses += 1; // perhaps after the later lock, which is told again
                     send();
+                }
+                if (again) {
+                    this.value = '';
+                    this.say('');
                 }
 
                 return;
@@ -460,20 +591,21 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             // a page swapped in meanwhile: its box takes over what its own member has just confirmed
             const shown = onShow(this) ? this : (confirmed && box?.member === coveredBy ? box : null);
             if (shown) {
-                shown.answered(answer?.status ?? 0, body);
+                shown.answered(answer?.status ?? 0, body, given);
             } else if (confirmed) {
-                writeMark(coveredFor, false, coveredBy);
+                writeMark(coveredFor, false, coveredBy, given);
             }
             if (covered && (untold || pending || opened) && !confirmed && answer?.status !== 401) {
                 send();
             }
         },
 
-        answered(status, body) {
+        answered(status, body, given) {
             if (status === 200 && body?.result === 'confirmed') {
                 window.bsSessionTouch?.({ status });
-                writeMark(coveredFor, false, coveredBy);
+                writeMark(coveredFor, false, coveredBy, given);
                 uncover();
+                check(); // an answer heard late: the time may be up since
             } else if (ended(status)) {
                 window.location.assign(expiredUrl(document.querySelector('meta[name="bs-session-expired"]')?.content ?? ''));
             } else if (status === 422 && body?.result === 'throttled') {
@@ -554,6 +686,8 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
 window.addEventListener('storage', (event) => {
     if (event.key === MARK) {
         follow();
+    } else if (event.key === USE) {
+        check(); // perhaps other minutes
     }
 });
 window.addEventListener('pageshow', (event) => {
@@ -563,6 +697,12 @@ window.addEventListener('pageshow', (event) => {
         follow(true);
     }
 });
+['focus', 'pageshow'].forEach((type) => window.addEventListener(type, check));
+document.addEventListener('visibilitychange', check);
+// `input` and `click`: dictation and reading aids send no key and no press.
+['keydown', 'input', 'pointerdown', 'click', 'pointermove', 'wheel', 'touchstart', 'touchmove'].forEach((type) => window.addEventListener(type, used, { capture: true, passive: !HELD.includes(type) }));
+// The row of the setting, drawn again by «Lưu»: from there on it is counted, with no other sign of life.
+new window.MutationObserver(check).observe(document.documentElement, { attributes: true, attributeFilter: ['data-idle-lock'], subtree: true });
 window.addEventListener('online', () => {
     if (covered && pending && box) {
         send();
@@ -599,6 +739,7 @@ window.XMLHttpRequest.prototype.send = function (...body) {
 };
 window.bsScreenRefused = refused;
 window.bsLockScreen = lock;
+window.bsScreenUsed = () => used({ isTrusted: true });
 
 document.addEventListener('alpine:init', () => window.Alpine.data('bsScreenLock', screenLock));
 document.addEventListener('livewire:init', () => {
