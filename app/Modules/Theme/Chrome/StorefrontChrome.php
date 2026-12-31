@@ -151,6 +151,74 @@ final class StorefrontChrome
     }
 
     /**
+     * The top bar says what «Thông tin chung» says: the first address, phone and email item each take
+     * the company's own value once it is filled in, so changing it there changes the bar too. The label
+     * written before a colon ("Hotline: …") stays; an item whose words hold no number or address of
+     * their own ("Gọi tư vấn") keeps them and only dials or writes to the company's. Later items of a
+     * kind (a second line, a sales mailbox) and every item with no company value stay as stored.
+     *
+     * @param  array<string, mixed>  $header  a normalised header (header())
+     * @param  array<string, mixed>|null  $business  the business identity in the page's language
+     * @return array<string, mixed>
+     */
+    public static function withBusiness(array $header, ?array $business): array
+    {
+        $taken = [];
+        $items = [];
+        foreach (Cast::arr($header['top_bar'] ?? null) as $item) {
+            $item = Cast::arr($item);
+            $kind = Cast::string($item['kind'] ?? null);
+            if ($business !== null && ! isset($taken[$kind])) {
+                $taken[$kind] = true;
+                $item = self::businessItem($item, $kind, $business);
+            }
+            $items[] = $item;
+        }
+        $header['top_bar'] = $items;
+
+        return $header;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $item
+     * @param  array<string, mixed>  $business
+     * @return array<array-key, mixed>
+     */
+    private static function businessItem(array $item, string $kind, array $business): array
+    {
+        $value = match ($kind) {
+            // The number the footer shows.
+            'phone' => $business['hotline'] ?? $business['phone'] ?? null,
+            'email', 'address' => $business[$kind] ?? null,
+            default => null,
+        };
+        $value = PlainText::singleLine(Cast::string($value));
+        if (! PlainText::hasVisible($value)) {
+            return $item;
+        }
+        if ($kind !== 'address') {
+            $href = $kind === 'phone' ? SafeLink::tel($value) : SafeLink::mailto($value);
+            if ($href === null) {
+                return $item;
+            }
+            $item['href'] = $href;
+        }
+
+        $text = Cast::string($item['text'] ?? null);
+        $holdsValue = match ($kind) {
+            'phone' => preg_match('/\d{3}/', $text) === 1,
+            'email' => str_contains($text, '@'),
+            default => true,
+        };
+        if ($holdsValue) {
+            $label = preg_match('/\A[^:：]{1,60}[:：]\s*/u', $text, $found) === 1 ? $found[0] : '';
+            $item['text'] = $label.$value;
+        }
+
+        return $item;
+    }
+
+    /**
      * The notice bar's text for a page in `$locale` (the `storefront.notice` setting): null while the bar is
      * off or that language has no text. Another language's text is never shown in its place.
      *
