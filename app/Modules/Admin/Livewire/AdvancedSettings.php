@@ -521,8 +521,10 @@ final class AdvancedSettings extends Component
 
         $known = $this->locales();
         if ($locale === null || str_contains($locale, '.') || ! in_array($locale, $known, true)) {
+            // words shown for a language switched off since then stay with this tab: it may be switched on again
+            $shown = array_filter(array_keys($this->messages), fn (int|string $lc): bool => isset($this->savedState['messages.'.$lc]));
             $kept = [];
-            foreach ($known as $lc) {
+            foreach (array_unique([...$known, ...$shown]) as $lc) {
                 $kept[$lc] = is_string($this->messages[$lc] ?? null) ? $this->messages[$lc] : '';
             }
             $this->messages = $kept;

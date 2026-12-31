@@ -489,6 +489,42 @@ it('keeps the words of a language switched on after this tab was opened', functi
     'typed, then cleared' => [[['messages', ['vi' => 'Bảo trì', 'en' => 'Open']], ['messages.en', '']], ['vi' => 'Bảo trì', 'en' => 'Back soon.', 'ja' => '準備中']],
 ]);
 
+it('deletes the words of a language whose box was emptied', function (): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => true, 'messages' => ['vi' => 'Bảo trì', 'en' => 'Back soon.'], 'reopens_at' => null]]));
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->assertSet('messages', ['vi' => 'Bảo trì', 'en' => 'Back soon.'])
+        ->set('messages.en', '')->call('save')->assertReturned(true));
+
+    expect(advStored()['messages'])->toBe(['vi' => 'Bảo trì']);
+});
+
+it('keeps the words of a language switched off and on again while other words are typed', function (): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => true, 'messages' => ['vi' => 'Bảo trì', 'ja' => '準備中'], 'reopens_at' => null]]));
+    $switchOn = function (string $locale): void {
+        DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => $locale, 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+        app(SiteLocale::class)->forget();
+    };
+    $switchOn('ja');
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $switchOn): void {
+        $tab = Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertSet('messages', ['vi' => 'Bảo trì', 'ja' => '準備中']);
+        DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->where('locale', 'ja')->delete();
+        $switchOn('en');
+
+        // the browser sends the words of every language it holds when a box is typed in for the first time
+        $tab->set('messages', [...$tab->get('messages'), 'en' => 'Back soon.']);
+        $switchOn('ja');
+        $switchOn('zh');
+        $tab->set('messages', [...$tab->get('messages'), 'zh' => '维护中'])->call('save')->assertReturned(true);
+    });
+
+    expect(advStored()['messages'])->toEqual(['vi' => 'Bảo trì', 'ja' => '準備中', 'en' => 'Back soon.', 'zh' => '维护中']);
+});
+
 it('lets support change the list for the owner, recorded as the switch is', function (): void {
     advSeenSaved(['198.51.100.7']);
     $owner = blockLibraryUser(1, 'owner');
