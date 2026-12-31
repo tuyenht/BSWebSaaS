@@ -13,6 +13,7 @@ use App\Modules\Admin\Support\Media\PictureSources;
 use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\OAuthNonces;
 use App\Modules\Admin\Support\OAuthRoundTrip;
+use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Jobs\DeleteLargeMediaFolder;
@@ -23,6 +24,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
 use Throwable;
 
@@ -81,19 +83,27 @@ final readonly class GoogleDrivePickController
     /**
      * The end of a pick. The token and the flow's nonce are spent whatever follows. Anything that does not match
      * the start leaves the ticket as it was, and Google's code is never exchanged. Someone whose session ended
-     * meanwhile is sent to the sign-in page.
+     * meanwhile gets the same small page as anyone else.
+     *
+     * The answer is a page of its own for the window Google was opened in: whether the files arrived, and a
+     * button that closes it. It names no account, file or code, and is kept by no cache.
      */
-    public function finish(Request $request): RedirectResponse
+    public function finish(Request $request): Response
     {
         $data = OAuthRoundTrip::take($request->query('token'));
         $cookie = $data === null ? null : OAuthNonces::spend($request, Cast::string($data['nonce'] ?? null), OAuthRoundTrip::nonceMinutes());
         $ticket = $data === null || $cookie === null ? null : $this->ticketOf($request, $data);
+        $received = false;
         if ($data !== null && $ticket !== null) {
             $this->settle($ticket, $data);
+            $received = $this->tickets->ofKey($request, Cast::string($data['ticket'] ?? null))?->state === PickState::Ready;
         }
 
-        // A small page of its own («you can close this window») takes this place once its board is drawn.
-        $answer = redirect()->route($request->user() === null ? 'admin.login' : 'admin.media.index');
+        $member = $request->user();
+        $answer = response()->view('admin::drive-return', [
+            'received' => $received,
+            'chrome' => app(AdminChromeResolver::class)->attributes($member instanceof User ? $member : null),
+        ])->withHeaders(['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer', 'X-Robots-Tag' => 'noindex, nofollow']);
 
         return $cookie === null ? $answer : $answer->withCookie($cookie);
     }

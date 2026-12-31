@@ -105,6 +105,8 @@
                             @include('admin::partials.media-picker-url-pane')
                         @elseif ($pickerSource === 'device')
                             @include('admin::partials.media-picker-device-pane')
+                        @elseif ($pickerSource === 'gdrive')
+                            @include('admin::partials.media-picker-gdrive-pane')
                         @elseif ($pickerSource === 'camera')
                             @include('admin::partials.media-picker-camera-pane')
                         @else

@@ -12,6 +12,8 @@
     ['key' => 'box',      'icon' => 'ri-inbox-archive', 'label' => 'Box',           'color' => '#0061D5'],
 ])
 @php($canUpload = auth()->user()?->can('media.upload'))
+{{-- Google Drive opens only while the platform's app for it is ready and the member may add pictures of their own: never in a support session. --}}
+@php($driveOpen = $canUpload && ! app(\App\Modules\Identity\Support\SupportSession::class)->active() && app(\App\Modules\Admin\Support\Media\PictureSources::class)->driveReady())
 <div class="mp-srcwrap flex flex-1 flex-col">
 <div class="mp-srcpad flex flex-1 p-[18px]">
     {{-- The whole dashed box doubles as a quick-upload dropzone for media.upload users: dropped
@@ -39,8 +41,9 @@
         <div class="mp-srcstrip mx-auto grid w-full max-w-[640px] grid-cols-3 gap-3" role="list" aria-label="{{ __('media.picker_sources_label') }}">
             @foreach ($sources as $source)
                 <div role="listitem" wire:key="mp-src-{{ $source['key'] }}" class="flex min-w-0">
-                <button type="button" disabled title="{{ __('media.picker_source_soon') }}"
-                        class="relative flex min-w-0 flex-1 cursor-not-allowed flex-col items-center gap-2 rounded-[13px] border border-border bg-surface px-2 py-[13px] opacity-60">
+                @php($open = $source['key'] === 'gdrive' && $driveOpen)
+                <button type="button" @if ($open) wire:click="openPickerSource('gdrive')" @else disabled title="{{ __('media.picker_source_soon') }}" @endif
+                        class="relative flex min-w-0 flex-1 flex-col items-center gap-2 rounded-[13px] border border-border bg-surface px-2 py-[13px] {{ $open ? 'cursor-pointer hover:bg-surface-hover' : 'cursor-not-allowed opacity-60' }}">
                     <span class="flex size-11 items-center justify-center rounded-xl"
                           style="background: {{ $source['color'] }}1a; color: {{ $source['color'] }};">
                         <x-bs-admin::icon :name="$source['icon']" class="size-[22px]" />
