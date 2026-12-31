@@ -85,13 +85,13 @@
             </div>
             @if ($live)
                 {{-- always there, so that the words are announced when they appear --}}
-                <div role="status">
+                <x-bs-admin::alert color="info" role="status" x-bind:class="{ 'sr-only': ! tested }">
                     <template x-if="tested">
-                        <p class="{{ $callout }} flex items-start gap-2">
+                        <span class="flex items-start gap-2 text-caption leading-normal">
                             <x-bs-admin::icon name="ri-information" class="{{ $chipIcon }} mt-px" /><span class="min-w-0 flex-1">{{ __('admin.int.cfwa.test') }}</span>
-                        </p>
+                        </span>
                     </template>
-                </div>
+                </x-bs-admin::alert>
             @endif
         </div>
     @endif

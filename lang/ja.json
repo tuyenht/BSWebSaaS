@@ -15217,6 +15217,7 @@
     "catalog.ai.done_again": ":lang版を翻訳し直しました — AI語数 :words 語を使用。翻訳し直した内容は下書きとして保存され、「公開」を押すまでお客様には以前の版が表示されます。",
     "admin.audit.act.settings.consent_policy_page.changed": "Cookie 通知のプライバシーページを変更",
     "admin.audit.act.settings.notice_bar.changed": "ウェブサイトのお知らせバーを変更",
+    "admin.audit.act.settings.chrome.changed": "ウェブサイトのヘッダーとフッターを変更",
     "admin.audit.act.settings.ai_voice.changed": "AI が使うサイトの文体を変更",
     "admin.audit.act.settings.ai_voice.deleted": "サイトの文体を削除",
     "admin.audit.act.settings.ai_voice.learning_started": "サイトの文体の学習を開始",

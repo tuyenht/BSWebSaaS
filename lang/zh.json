@@ -15217,6 +15217,7 @@
     "catalog.ai.done_again": "已重新翻译 :lang 版本 — 使用 :words 个 AI 字词。重新翻译的内容保存为草稿，在您点击“发布”之前，顾客看到的仍是旧版本。",
     "admin.audit.act.settings.consent_policy_page.changed": "更改了 Cookie 通知的隐私政策页面",
     "admin.audit.act.settings.notice_bar.changed": "更改了网站的通知栏",
+    "admin.audit.act.settings.chrome.changed": "更改了网站的页眉和页脚",
     "admin.audit.act.settings.ai_voice.changed": "更改了 AI 使用的网站文风",
     "admin.audit.act.settings.ai_voice.deleted": "删除了网站文风",
     "admin.audit.act.settings.ai_voice.learning_started": "开始学习网站的文风",

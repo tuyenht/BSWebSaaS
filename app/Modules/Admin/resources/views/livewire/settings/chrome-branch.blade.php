@@ -39,7 +39,7 @@
                 @php $err = $errors->first("branches.$id.$field"); @endphp
                 <div>
                     <label class="{{ $lab }}" for="ch-{{ $id }}-{{ $field }}"><span>{{ __('admin.chrome.br.'.$field) }}</span>@if ($field === 'title')<span class="text-danger-text" aria-hidden="true">*</span>@endif</label>
-                    <input id="ch-{{ $id }}-{{ $field }}" type="text" class="{{ $input }}" wire:key="ch-{{ $id }}-{{ $field }}-{{ $locale }}" wire:model.live.blur="branches.{{ $id }}.{{ $field }}.{{ $locale }}" @if ($field === 'title') aria-required="true" @endif placeholder="{{ __('admin.chrome.br_ph.'.$field) }}" @if ($err !== '') aria-invalid="true" @endif @if ($err !== '' || $hinted !== '') aria-describedby="ch-{{ $id }}-{{ $field }}-d" @endif>
+                    <input id="ch-{{ $id }}-{{ $field }}" type="text" class="field {{ $input }}" wire:key="ch-{{ $id }}-{{ $field }}-{{ $locale }}" wire:model.live.blur="branches.{{ $id }}.{{ $field }}.{{ $locale }}" @if ($field === 'title') aria-required="true" @endif placeholder="{{ __('admin.chrome.br_ph.'.$field) }}" @if ($err !== '') aria-invalid="true" @endif @if ($err !== '' || $hinted !== '') aria-describedby="ch-{{ $id }}-{{ $field }}-d" @endif>
                     @if ($err !== '')<x-bs-admin::field-error id="ch-{{ $id }}-{{ $field }}-d" class="mt-1">{{ $err }}</x-bs-admin::field-error>@elseif ($hinted !== '')<p id="ch-{{ $id }}-{{ $field }}-d" class="{{ $hint }}">{{ __('admin.chrome.br_hint.'.$field) }}</p>@endif
                 </div>
             @endforeach
@@ -47,7 +47,7 @@
         @php $err = $errors->first("branches.$id.address"); @endphp
         <div>
             <label class="{{ $lab }}" for="ch-{{ $id }}-address">{{ __('admin.chrome.br.address') }}</label>
-            <input id="ch-{{ $id }}-address" type="text" class="{{ $input }}" wire:key="ch-{{ $id }}-address-{{ $locale }}" wire:model.live.blur="branches.{{ $id }}.address.{{ $locale }}" placeholder="{{ __('admin.chrome.br_ph.address') }}" @if ($err !== '') aria-invalid="true" aria-describedby="ch-{{ $id }}-address-d" @endif>
+            <input id="ch-{{ $id }}-address" type="text" class="field {{ $input }}" wire:key="ch-{{ $id }}-address-{{ $locale }}" wire:model.live.blur="branches.{{ $id }}.address.{{ $locale }}" placeholder="{{ __('admin.chrome.br_ph.address') }}" @if ($err !== '') aria-invalid="true" aria-describedby="ch-{{ $id }}-address-d" @endif>
             @if ($err !== '')<x-bs-admin::field-error id="ch-{{ $id }}-address-d" class="mt-1">{{ $err }}</x-bs-admin::field-error>@endif
         </div>
         <div class="{{ $three }}">
@@ -55,7 +55,7 @@
                 @php $err = $errors->first("branches.$id.$field"); @endphp
                 <div>
                     <label class="{{ $lab }}" for="ch-{{ $id }}-{{ $field }}">{{ __('admin.chrome.br.'.$field) }}</label>
-                    <input id="ch-{{ $id }}-{{ $field }}" type="text" class="{{ $input }}" wire:model.live.blur="branches.{{ $id }}.{{ $field }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($err !== '') aria-invalid="true" @endif aria-describedby="ch-{{ $id }}-{{ $field }}-d">
+                    <input id="ch-{{ $id }}-{{ $field }}" type="text" class="field {{ $input }}" wire:model.live.blur="branches.{{ $id }}.{{ $field }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($err !== '') aria-invalid="true" @endif aria-describedby="ch-{{ $id }}-{{ $field }}-d">
                     @if ($err !== '')<x-bs-admin::field-error id="ch-{{ $id }}-{{ $field }}-d" class="mt-1">{{ $err }}</x-bs-admin::field-error>@else<p id="ch-{{ $id }}-{{ $field }}-d" class="{{ $hint }}">{{ __('admin.chrome.br_hint.'.$field) }}</p>@endif
                 </div>
             @endforeach
@@ -82,7 +82,7 @@
                     @php $err = $errors->first("branches.$id.$field"); @endphp
                     <div>
                         <label class="{{ $lab }}" for="ch-{{ $id }}-{{ $field }}"><span>{{ __('admin.chrome.br.'.$field) }}</span>@if ($field === 'map_query')<span class="ms-auto text-caption font-normal tabular-nums {{ $queryLen > \App\Modules\Admin\Support\Settings\BranchList::MAX_MAP_QUERY ? 'text-danger-text' : 'text-text-muted' }}">{{ $queryLen }}/{{ \App\Modules\Admin\Support\Settings\BranchList::MAX_MAP_QUERY }}</span>@endif</label>
-                        <input id="ch-{{ $id }}-{{ $field }}" type="text" class="{{ $input }}" wire:model.live.blur="branches.{{ $id }}.{{ $field }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($err !== '') aria-invalid="true" @endif aria-describedby="ch-{{ $id }}-{{ $field }}-d">
+                        <input id="ch-{{ $id }}-{{ $field }}" type="text" class="field {{ $input }}" wire:model.live.blur="branches.{{ $id }}.{{ $field }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($err !== '') aria-invalid="true" @endif aria-describedby="ch-{{ $id }}-{{ $field }}-d">
                         @if ($err !== '')<x-bs-admin::field-error id="ch-{{ $id }}-{{ $field }}-d" class="mt-1">{{ $err }}</x-bs-admin::field-error>@else<p id="ch-{{ $id }}-{{ $field }}-d" class="{{ $hint }}">{{ __('admin.chrome.br_hint.'.$field) }}@if ($field === 'map_url' && $mapHosts !== '') {{ __('admin.chrome.br_hint.map_url_hosts', ['hosts' => $mapHosts]) }}@endif</p>@endif
                     </div>
                 @endforeach

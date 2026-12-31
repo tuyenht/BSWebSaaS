@@ -15217,6 +15217,7 @@
     "catalog.ai.done_again": "Đã dịch lại bản :lang — dùng :words từ AI. Bản dịch lại lưu thành bản nháp; khách vẫn thấy bản cũ cho tới khi bấm «Đăng».",
     "admin.audit.act.settings.consent_policy_page.changed": "Đổi trang chính sách của thông báo cookie",
     "admin.audit.act.settings.notice_bar.changed": "Đổi thanh thông báo đầu trang của website",
+    "admin.audit.act.settings.chrome.changed": "Đổi đầu trang và chân trang của website",
     "admin.audit.act.settings.ai_voice.changed": "Đổi văn phong của website cho AI viết",
     "admin.audit.act.settings.ai_voice.deleted": "Xóa văn phong của website",
     "admin.audit.act.settings.ai_voice.learning_started": "Bắt đầu học văn phong của website",

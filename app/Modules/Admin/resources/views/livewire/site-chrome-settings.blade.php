@@ -13,7 +13,7 @@
     $cardBox = 'flex flex-col gap-2 rounded-md border border-border bg-surface shadow-card';
     $lab = 'mb-1.5 flex flex-wrap items-baseline gap-x-1.5 text-small font-semibold text-text-strong';
     $hint = 'm-0 mt-1 text-small text-text-muted';
-    $input = 'field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text';
+    $input = 'block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text';
     $seg = 'inline-flex max-w-full flex-wrap overflow-hidden rounded border border-border-input bg-surface';
     $segItem = 'inline-flex min-h-control cursor-pointer items-center gap-1.5 px-3 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-hit has-[:checked]:bg-primary has-[:checked]:font-semibold has-[:checked]:text-white has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-primary-text';
     $two = 'grid grid-cols-1 gap-3 @min-[45rem]/ch:grid-cols-2';
@@ -54,15 +54,15 @@
          x-on:chrome-first-error.window="$nextTick(() => first())"
          x-on:chrome-branch-added.window="open = $event.detail.id; $nextTick(() => document.getElementById('ch-' + $event.detail.id + '-title')?.focus())">
         @if ($failed)
-            <div role="alert" class="{{ $cardBox }} items-start p-5">
-                <x-bs-admin::icon name="ri-wifi-off" class="size-6 text-danger-text" />
-                <h2 class="{{ $h2 }}">{{ __('admin.chrome.error_title') }}</h2>
-                <p class="m-0 text-text-muted">{{ __('admin.chrome.error_body') }}</p>
-                <x-bs-admin::button variant="outline" color="primary" wire:click="retry" wire:loading.attr="disabled" wire:target="retry">
-                    <x-bs-admin::icon name="ri-refresh" :class="$glyph" />
-                    <span>{{ __('admin.pl.retry') }}</span>
-                </x-bs-admin::button>
-            </div>
+            <x-bs-admin::state-card state="error" icon="ri-wifi-off" align="start" :title="__('admin.chrome.error_title')">
+                <p>{{ __('admin.chrome.error_body') }}</p>
+                <x-slot:actions>
+                    <x-bs-admin::button variant="outline" color="primary" wire:click="retry" wire:loading.attr="disabled" wire:target="retry">
+                        <x-bs-admin::icon name="ri-refresh" :class="$glyph" />
+                        <span>{{ __('admin.pl.retry') }}</span>
+                    </x-bs-admin::button>
+                </x-slot:actions>
+            </x-bs-admin::state-card>
         @else
             @if (count($locales) > 1)
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -115,7 +115,7 @@
                             <div class="{{ $three }}">
                                 <div>
                                     <label class="{{ $lab }}" for="ch-{{ $id }}-k">{{ __('admin.chrome.f_kind') }}</label>
-                                    <select id="ch-{{ $id }}-k" class="{{ $input }}" wire:model.live="top.{{ $id }}.kind">
+                                    <select id="ch-{{ $id }}-k" class="field {{ $input }}" wire:model.live="top.{{ $id }}.kind">
                                         @if (! $known)<option value="{{ $kind }}">{{ $kindName }}</option>@endif
                                         @foreach (SiteChromeDraft::KINDS as $k)<option value="{{ $k }}">{{ __('admin.chrome.kind.'.$k) }}</option>@endforeach
                                     </select>
@@ -132,7 +132,7 @@
                                 @endif
                                 <div>
                                     <label class="{{ $lab }}" for="ch-{{ $id }}-f">{{ __('admin.chrome.f_show') }}</label>
-                                    <select id="ch-{{ $id }}-f" class="{{ $input }}" wire:model.live="top.{{ $id }}.show">
+                                    <select id="ch-{{ $id }}-f" class="field {{ $input }}" wire:model.live="top.{{ $id }}.show">
                                         @foreach (array_keys(SiteChromeDraft::SHOWS) as $v)<option value="{{ $v }}">{{ __('admin.chrome.show.'.str_replace('+', '_', $v)) }}</option>@endforeach
                                         @if ($t['show'] === SiteChromeDraft::SHOW_OTHER)<option value="{{ SiteChromeDraft::SHOW_OTHER }}">{{ __('admin.chrome.show.other') }}</option>@endif
                                     </select>
@@ -144,13 +144,13 @@
                                 <div class="{{ $two }}">
                                     <div>
                                         <label class="{{ $lab }}" for="ch-{{ $id }}-text"><span>{{ __($kind === 'link' ? 'admin.chrome.f_link_text' : 'admin.chrome.f_text') }}</span><span class="text-danger-text" aria-hidden="true">*</span><span class="ms-auto text-caption font-normal tabular-nums {{ mb_strlen($words) > StorefrontChrome::MAX_TOP_BAR_TEXT ? 'text-danger-text' : 'text-text-muted' }}">{{ mb_strlen($words) }}/{{ StorefrontChrome::MAX_TOP_BAR_TEXT }}</span></label>
-                                        <input id="ch-{{ $id }}-text" type="text" class="{{ $input }}" wire:key="ch-{{ $id }}-text-{{ $locale }}" wire:model.live.blur="top.{{ $id }}.text.{{ $locale }}" aria-required="true" @if ($known) placeholder="{{ __('admin.chrome.ex.'.$kind) }}" @endif @if ($textBad) aria-invalid="true" @endif aria-describedby="ch-{{ $id }}-text-d">
+                                        <input id="ch-{{ $id }}-text" type="text" class="field {{ $input }}" wire:key="ch-{{ $id }}-text-{{ $locale }}" wire:model.live.blur="top.{{ $id }}.text.{{ $locale }}" aria-required="true" @if ($known) placeholder="{{ __('admin.chrome.ex.'.$kind) }}" @endif @if ($textBad) aria-invalid="true" @endif aria-describedby="ch-{{ $id }}-text-d">
                                         @if ($textBad)<x-bs-admin::field-error id="ch-{{ $id }}-text-d" class="mt-1">{{ $errors->first("top.$id.text") }}</x-bs-admin::field-error>@else<p id="ch-{{ $id }}-text-d" class="{{ $hint }}">{{ __('admin.chrome.h_text') }}</p>@endif
                                     </div>
                                     @if ($known && $kind !== 'address')
                                         <div>
                                             <label class="{{ $lab }}" for="ch-{{ $id }}-value"><span>{{ __('admin.chrome.value.'.$kind) }}</span><span class="text-danger-text" aria-hidden="true">*</span></label>
-                                            <input id="ch-{{ $id }}-value" type="text" class="{{ $input }}" wire:model.live.blur="top.{{ $id }}.value" aria-required="true" placeholder="{{ ['phone' => '0912345678', 'email' => __('admin.fc.ph_email'), 'link' => '/bang-gia'][$kind] }}" inputmode="{{ ['phone' => 'tel', 'email' => 'email', 'link' => 'url'][$kind] }}" dir="ltr" spellcheck="false" autocapitalize="off" @if ($valueBad) aria-invalid="true" @endif aria-describedby="ch-{{ $id }}-value-d">
+                                            <input id="ch-{{ $id }}-value" type="text" class="field {{ $input }}" wire:model.live.blur="top.{{ $id }}.value" aria-required="true" placeholder="{{ ['phone' => '0912345678', 'email' => __('admin.fc.ph_email'), 'link' => '/bang-gia'][$kind] }}" inputmode="{{ ['phone' => 'tel', 'email' => 'email', 'link' => 'url'][$kind] }}" dir="ltr" spellcheck="false" autocapitalize="off" @if ($valueBad) aria-invalid="true" @endif aria-describedby="ch-{{ $id }}-value-d">
                                             @if ($valueBad)<x-bs-admin::field-error id="ch-{{ $id }}-value-d" class="mt-1">{{ $errors->first("top.$id.value") }}</x-bs-admin::field-error>@else<p id="ch-{{ $id }}-value-d" class="{{ $hint }}">{{ __('admin.chrome.value_hint.'.$kind) }}</p>@endif
                                         </div>
                                     @endif
@@ -224,7 +224,7 @@
                         ] as [$field, $model, $ph, $extra])
                             <div>
                                 <label class="{{ $lab }}" for="ch-{{ $field }}">{{ __('admin.chrome.'.$field) }}</label>
-                                <input id="ch-{{ $field }}" type="text" class="{{ $input }}{{ $field === 'year' ? ' max-w-45' : '' }}" wire:key="ch-{{ $field }}-{{ $model }}" wire:model.live.blur="footer.{{ $model }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($errors->has("footer.$field")) aria-invalid="true" @endif aria-describedby="ch-{{ $field }}-d">
+                                <input id="ch-{{ $field }}" type="text" class="field {{ $input }}{{ $field === 'year' ? ' max-w-45' : '' }}" wire:key="ch-{{ $field }}-{{ $model }}" wire:model.live.blur="footer.{{ $model }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($errors->has("footer.$field")) aria-invalid="true" @endif aria-describedby="ch-{{ $field }}-d">
                                 @if ($errors->has("footer.$field"))<x-bs-admin::field-error id="ch-{{ $field }}-d" class="mt-1">{{ $errors->first("footer.$field") }}</x-bs-admin::field-error>@else<p id="ch-{{ $field }}-d" class="{{ $hint }}">{{ __('admin.chrome.'.$field.'_hint') }}</p>@endif
                             </div>
                         @endforeach
@@ -261,9 +261,7 @@
                 </div>
             </section>
 
-            @if ($savedAt !== '' && $dirty === [])
-                <p role="status" class="m-0 flex items-center gap-1.5 text-caption text-success-text"><x-bs-admin::icon name="ri-checkbox-circle" class="size-4 shrink-0" />{{ __('admin.chrome.saved_at', ['time' => $savedAt]) }}</p>
-            @endif
+            <x-bs-admin::saved-note>@if ($savedAt !== '' && $dirty === []){{ __('admin.chrome.saved_at', ['time' => $savedAt]) }}@endif</x-bs-admin::saved-note>
         @endif
     </div>
     </x-bs-admin::settings-shell>

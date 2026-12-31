@@ -15217,6 +15217,7 @@
     "catalog.ai.done_again": "Translated the :lang version again — used :words AI words. The new translation is saved as a draft; customers keep seeing the old version until you press «Publish».",
     "admin.audit.act.settings.consent_policy_page.changed": "Changed the cookie notice's privacy page",
     "admin.audit.act.settings.notice_bar.changed": "Changed the website's notice bar",
+    "admin.audit.act.settings.chrome.changed": "Changed the website's header and footer",
     "admin.audit.act.settings.ai_voice.changed": "Changed the website's writing style for AI",
     "admin.audit.act.settings.ai_voice.deleted": "Deleted the website's writing style",
     "admin.audit.act.settings.ai_voice.learning_started": "Started learning the website's writing style",
