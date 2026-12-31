@@ -91,7 +91,7 @@ it('keeps the post editor within its page weight', function (): void {
         // user menu; 360.3 KB with both
         // then the words of the video preview card in the writing frame (board 06): its line's options, «Xóa» and the
         // message after a removal, carried with the frame's other words because the card is drawn in the browser
-        // (0.4 KB, 361.4 KB with them); the messages after a save come with the server's answer
+        // (0.4 KB, 361.4 KB with them, 0.4 KB left to the limit); the messages after a save come with the server's answer
         ->and($weight['kb'])->toBeLessThanOrEqual(361.8)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
