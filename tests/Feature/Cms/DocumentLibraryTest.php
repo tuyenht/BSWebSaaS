@@ -26,6 +26,7 @@ use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryStatusAudit;
@@ -955,6 +956,165 @@ it('locks every post of an approval or a due run in the order of the ids, one wi
         ->and($locks[0]['query'])->toContain('order by "id" asc')->not->toContain('"mediables"') // all of them, not those with a file
         ->and(app(Tenancy::class)->enter(1, static fn (): string => Entry::query()->findOrFail($ids[1])->status))->toBe('published');
 })->with(['approvePicked', 'due']);
+
+/**
+ * Run $work as another request would while this one is under way: on a connection of its own, with nothing this
+ * request remembers of the sections, and giving up a lock after 300 ms. Only inside the website's transaction.
+ */
+function dlbBeside(Closure $work): mixed
+{
+    config(['database.connections.pgsql_beside' => config('database.connections.pgsql')]);
+    $mine = DB::getDefaultConnection();
+    $sections = app(SectionResolver::class);
+    app()->forgetInstance(SectionResolver::class);
+    DB::setDefaultConnection('pgsql_beside');
+    try {
+        return app(Tenancy::class)->enter(1, static function () use ($work): mixed {
+            DB::statement("set local lock_timeout = '300ms'");
+
+            return $work();
+        });
+    } finally {
+        DB::setDefaultConnection($mine);
+        app()->instance(SectionResolver::class, $sections);
+        app(CurrentSite::class)->setId(1);
+    }
+}
+
+/** What stopped $work beside this request, or 'nothing'. */
+function dlbStopped(Closure $work): string
+{
+    try {
+        dlbBeside($work);
+    } catch (Throwable $stopped) {
+        return $stopped::class.': '.$stopped->getMessage();
+    }
+
+    return 'nothing';
+}
+
+/**
+ * The website of dlbComing(), a draft without a file in its category, and a live post without one in another section.
+ *
+ * @return array{user: User, news: Taxonomy, group: Taxonomy, draft: Entry, live: Entry}
+ */
+function dlbBare(): array
+{
+    $made = dlbComing();
+
+    return ['user' => $made['user'], 'news' => $made['news'], 'group' => $made['group'], 'draft' => dlbPost($made['news']),
+        'live' => dlbPost(dlbGroup('tin-khac'), ['status' => 'published', 'published_at' => now()->subDay()])];
+}
+
+it('lets no category into the library while a post without a file is being put on the website in it', function (string $road): void {
+    $made = app(Tenancy::class)->enter(1, dlbBare(...));
+    $this->actingAs($made['user']);
+    $move = static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true);
+    $filed = false;
+    $stopped = null;
+    $reads = 0;
+    // the moment after the post's own check: it goes live, or the section of its new category has been read: in
+    // one query, or in two (the category's own, then those above it)
+    DB::listen(static function (QueryExecuted $query) use ($road, $move, &$filed, &$reads, &$stopped): void {
+        if ($stopped !== null || $query->connectionName === 'pgsql_beside') {
+            return;
+        }
+        $filed = $filed || str_starts_with($query->sql, 'insert into "entry_taxonomies"');
+        if ($filed && str_contains($query->sql, 'content_section_categories')) {
+            $reads += str_contains($query->sql, 'recursive') ? 2 : 1;
+        }
+        if ($road === 'published' ? str_starts_with($query->sql, 'update "entries"') && in_array('published', $query->bindings, true) : $reads >= 2) {
+            $stopped = '';
+            $stopped = dlbStopped($move);
+        }
+    });
+
+    app(Tenancy::class)->enter(1, static fn () => match ($road) {
+        'published' => app(PublishEntry::class)->handle($made['draft']->fresh(), 'vi', $made['user']),
+        're-filed' => app(EntryCategoryWriter::class)->assign($made['live']->fresh(), [$made['news']->id], $made['user']),
+    });
+
+    expect($stopped)->toContain('lock timeout');
+    app(Tenancy::class)->enter(1, function () use ($move, $made): void {
+        expect(dlbReason($move))->toBe('documents_no_file')
+            ->and($made['news']->fresh()->parent_id)->toBe($made['news']->parent_id)
+            ->and(app(LegalDocumentPublication::class)->unfinishedOnline())->toBe([]);
+    });
+})->with(['published', 're-filed']);
+
+it('puts no post on the website while its category comes into the library, and none without a file after', function (): void {
+    $made = app(Tenancy::class)->enter(1, dlbBare(...));
+    $this->actingAs($made['user']);
+    // found anew: a model reads through the connection it came by
+    $publish = static fn () => app(PublishEntry::class)->handle(Entry::query()->findOrFail($made['draft']->id), 'vi', $made['user']);
+    $stopped = null;
+    // the moment after the move has counted the posts that lack something
+    DB::listen(static function (QueryExecuted $query) use ($publish, &$stopped): void {
+        if ($stopped === null && $query->connectionName !== 'pgsql_beside' && str_starts_with($query->sql, 'select count(*)') && str_contains($query->sql, 'as "unfinished"')) {
+            $stopped = '';
+            $stopped = dlbStopped($publish);
+        }
+    });
+
+    app(Tenancy::class)->enter(1, static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true));
+
+    expect($stopped)->toContain('lock timeout');
+    app(Tenancy::class)->enter(1, function () use ($publish, $made): void {
+        expect($made['news']->fresh()->parent_id)->toBe($made['group']->id)
+            ->and(dlbRefused($publish))->toBeTrue()
+            ->and($made['draft']->fresh()->status)->toBe('draft');
+    });
+});
+
+it('asks for the section of a post as it is now, not as the request read it earlier', function (string $road): void {
+    $made = app(Tenancy::class)->enter(1, dlbBare(...));
+    $this->actingAs($made['user']);
+
+    app(Tenancy::class)->enter(1, function () use ($made, $road): void {
+        expect(app(SectionResolver::class)->forCategory($made['news']->fresh())['key'] ?? null)->toBe('posts');
+        dlbBeside(static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true));
+
+        expect($made['news']->fresh()->parent_id)->toBe($made['group']->id)
+            ->and(dlbRefused(static fn () => match ($road) {
+                'published' => app(PublishEntry::class)->handle($made['draft']->fresh(), 'vi', $made['user']),
+                're-filed' => app(EntryCategoryWriter::class)->assign($made['live']->fresh(), [$made['news']->id], $made['user']),
+            }))->toBeTrue()
+            ->and(app(LegalDocumentPublication::class)->unfinishedOnline())->toBe([]);
+    });
+})->with(['published', 're-filed']);
+
+it('waits for a change of the sections before it writes a category, as such a change goes', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $made = dlbBare();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        app(EntryCategoryWriter::class)->assign($made['draft']->fresh(), [$made['group']->id], $made['user']);
+        DB::disableQueryLog();
+        $sql = array_column(DB::getQueryLog(), 'query');
+        $first = static fn (string $like): ?int => array_key_first(array_filter($sql, static fn (string $query): bool => preg_match($like, $query) === 1));
+
+        expect($first('/^update "?taxonomies/i'))->not->toBeNull()
+            ->and($first('/pg_advisory_xact_lock_shared/'))->not->toBeNull()
+            ->and($first('/pg_advisory_xact_lock_shared/'))->toBeLessThan($first('/^insert into "entry_taxonomies/'))
+            ->and($first('/pg_advisory_xact_lock_shared/'))->toBeLessThan($first('/^update "?taxonomies/i'));
+    });
+});
+
+it('names the posts of a change to its files by their category, not one by one', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $made = dlbComing();
+        $this->actingAs($made['user']);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        app(MoveTaxonomy::class)->handle($made['news'], $made['group'], 0, true);
+        DB::disableQueryLog();
+        $files = array_values(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $query): bool => str_contains($query, 'from "media"') && str_contains($query, 'for key share')));
+
+        expect($files)->toHaveCount(2)
+            ->and($files[0])->toContain('from "entries"')
+            ->and($files[1])->toContain('from "entries"')->toEndWith('for key share skip locked');
+    });
+});
 
 it('says in the question which files stay for a published document, and moves the others', function (): void {
     app(Tenancy::class)->enter(1, function (): void {

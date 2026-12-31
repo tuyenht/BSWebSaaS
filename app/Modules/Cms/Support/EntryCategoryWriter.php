@@ -29,6 +29,11 @@ use Illuminate\Support\Facades\Gate;
  * of the «Văn bản» section needs a document's facts there (LegalDocumentPublication): without them the
  * write is refused, and so is a post filed into a section the website's plan does not give (SectionWrites),
  * whoever acts. Runs inside the caller's transaction and tenant context.
+ *
+ * A post that gets another main category takes the lock that rule is asked under
+ * (LegalDocumentPublication::holdSections()) before it changes the categories' totals: a change of the sections
+ * holds that lock while it waits for the categories. For a live post the rule itself takes it, before the totals
+ * are written; for any other it is taken here, as the same transaction may go on to publish the post.
  */
 final class EntryCategoryWriter
 {
@@ -48,6 +53,10 @@ final class EntryCategoryWriter
         $written = $this->resolve($entry, $categoryIds, $actor);
         app(SectionWrites::class)->guardFiling($entry, $written);
         if ($entry->status !== 'published') {
+            // no read for it: a post whose categories are not loaded takes the lock
+            if ($entry->type === 'post' && ! ($entry->relationLoaded('taxonomies') && $entry->primaryCategory()?->id === ($written[0] ?? null))) {
+                LegalDocumentPublication::holdSections();
+            }
             $entry->assignCategories($written);
             $entry->unsetRelation('taxonomies');
 

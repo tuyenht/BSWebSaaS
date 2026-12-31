@@ -203,14 +203,17 @@ final readonly class LegalDocumentFiles
     }
 
     /**
+     * The files are those of the posts $entries names, asked again and not listed by id, as they can be many. A post
+     * locked here leaves them only when its last stored file is deleted for good, and then has none to hold. One
+     * that came since the lock is among them, and only its files are held.
+     *
      * @param  Builder<Entry>  $entries
      * @param  list<string>  $also  as holdFiles() says; none is held here when there is no post
      */
     private static function holdPosts(Builder $entries, array $also = []): void
     {
-        $posts = $entries->orderBy('id')->lockForUpdate()->pluck('id')->all();
-        if ($posts !== []) {
-            self::holdFiles(self::rows()->whereIntegerInRaw('mediable_id', $posts), $also, trashAlone: true);
+        if ((clone $entries)->orderBy('id')->lockForUpdate()->pluck('id')->all() !== []) {
+            self::holdFiles(self::rows()->whereIn('mediable_id', $entries->select('id')), $also, trashAlone: true);
         }
     }
 

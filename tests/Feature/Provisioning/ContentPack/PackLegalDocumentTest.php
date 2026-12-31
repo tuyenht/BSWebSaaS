@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\LegalDocumentDetail;
@@ -8,6 +9,7 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Provisioning\ContentPack\Applier;
@@ -16,10 +18,12 @@ use App\Modules\Provisioning\ContentPack\PackRejected;
 use App\Modules\Provisioning\ContentPack\Plan;
 use App\Modules\Provisioning\ContentPack\PlanItem;
 use App\Modules\Provisioning\ContentPack\Planner;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Tests\Fixtures\ContentPacks;
 use Tests\Fixtures\StorefrontCards;
 
@@ -286,4 +290,71 @@ it('holds the file of a document whose publishing was under way when the load be
     [$exit, $output] = ContentPacks::load();
 
     expect($exit)->toBe(0, $output)->and($free)->toBe([]);
+});
+
+/** A whole load as another request runs it, on a connection of its own that gives up a lock after 300 ms. @return array{0: int, 1: string} */
+function pldLoadBeside(int $siteId): array
+{
+    config(['database.connections.pgsql_beside' => config('database.connections.pgsql')]);
+    $mine = DB::getDefaultConnection();
+    DB::listen(static function (QueryExecuted $query): void {
+        if ($query->connectionName === 'pgsql_beside' && str_contains($query->sql, 'set_config')) {
+            DB::connection('pgsql_beside')->statement("set local lock_timeout = '300ms'");
+        }
+    });
+    DB::setDefaultConnection('pgsql_beside');
+    try {
+        return ContentPacks::load();
+    } finally {
+        DB::setDefaultConnection($mine);
+        app(CurrentSite::class)->setId($siteId);
+    }
+}
+
+it('makes no document library while a post without a file is being put on the website in its category', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    $post = pldStaffPost($this->siteId, 'thong-bao', 'draft');
+    pldPack($this->folder, ['items' => [pldSection(DocumentLibrary::KEY, PLD_CATEGORY)]]);
+    $user = User::factory()->create();
+    Gate::before(static fn (): bool => true);
+    $load = null;
+    DB::listen(function (QueryExecuted $query) use (&$load): void {
+        if ($load === null && $query->connectionName !== 'pgsql_beside' && str_starts_with($query->sql, 'update "entries"') && in_array('published', $query->bindings, true)) {
+            $load = [];
+            $load = pldLoadBeside($this->siteId);
+        }
+    });
+
+    ContentPacks::in($this->siteId, fn () => app(PublishEntry::class)->handle(Entry::query()->findOrFail($post), 'vi', $user));
+
+    expect($load[0] ?? null)->not->toBe(0)
+        ->and($load[1] ?? '')->toContain('lock timeout')
+        ->and(pldSections($this->siteId))->not->toContain(DocumentLibrary::KEY);
+
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->not->toBe(0)->and($output)->toContain('documents of the library without a file: 1 (');
+});
+
+it('holds no document for a load on a website without the library, when the pack makes none', function (): void {
+    pldPack($this->folder);
+    ContentPacks::load();
+    pldAttach($this->siteId, pldStaffPost($this->siteId, 'thong-bao'));
+    $held = [];
+    DB::listen(static function (QueryExecuted $query) use (&$held): void {
+        if (str_contains($query->sql, 'from "entries"') && str_contains($query->sql, '"mediables"') && str_ends_with($query->sql, 'for update')) {
+            $held[] = $query->sql;
+        }
+    });
+
+    pldPack($this->folder, ['items' => [pldSection('noi_quy', PLD_CATEGORY)]]);
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output)
+        ->and(pldSections($this->siteId))->toContain('noi_quy')
+        ->and($held)->toBe([]);
+
+    // the library itself, on a category of its own: from now on every load that writes a category holds them
+    pldPack($this->folder, ['items' => [pldSection('noi_quy', PLD_CATEGORY), pldSection(DocumentLibrary::KEY, PLD_OUTSIDE)]]);
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output)->and($held)->toHaveCount(2);
 });

@@ -354,9 +354,10 @@ final class SectionResolver
 
     /**
      * The section of each category in $ids, nearest category first: those a section is built on
-     * directly in one query; for the rest, their ancestors read from the stored ltree path (one
-     * query for every category, read fresh so a path rewritten earlier in this transaction counts),
-     * then the sections built on those ancestors (one more). A category whose path does not match
+     * directly, and those built on the ancestors of a row in $known, in one query; for the rest, their
+     * ancestors read from the stored ltree path (one query for every category, read fresh so a path
+     * rewritten earlier in this transaction counts), then the sections built on those ancestors (one
+     * more). A category whose path does not match
      * its parent_id (not written yet, or rewritten after it was read) walks its parent chain,
      * one query per level for all such categories together; a visited-set guards against a loop.
      *
@@ -371,7 +372,8 @@ final class SectionResolver
         }
 
         $out = [];
-        $direct = $this->sections->boundToEach($ids);
+        $asked = array_values(array_unique(array_merge($ids, ...array_values(array_map(fn (Taxonomy $row): array => $this->chainOf($row) ?? [], $known)))));
+        $direct = $this->sections->boundToEach($asked);
         $rest = [];
         foreach ($ids as $id) {
             if (isset($direct[$id])) {
@@ -407,7 +409,8 @@ final class SectionResolver
             $chains[$id] = $chain;
         }
 
-        $bound = $chains === [] ? [] : $this->sections->boundToEach(array_values(array_unique(array_merge([], ...array_values($chains)))));
+        $above = array_values(array_diff(array_unique(array_merge([], ...array_values($chains))), $asked));
+        $bound = $direct + ($above === [] ? [] : $this->sections->boundToEach($above));
         foreach ($rest as $id) {
             $out[$id] = null;
             foreach ($chains[$id] ?? [] as $ancestor) {
