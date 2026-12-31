@@ -11850,6 +11850,7 @@
     "admin.adv.mt.seen_wide": "«:value» là một dải quá rộng, gồm hàng triệu địa chỉ ở những nơi khác, nên nhiều người lạ sẽ xem được website đang bảo trì. Nhập địa chỉ của văn phòng bạn, hoặc một dải hẹp hơn, ví dụ 203.0.113.0/24.",
     "admin.adv.mt.seen_edge": "«:value» là địa chỉ của Cloudflare, dịch vụ đứng trước website, không phải mạng của văn phòng bạn. Nhập địa chỉ IP mà nhà mạng cấp cho văn phòng bạn.",
     "admin.adv.mt.seen_long": "Danh sách quá dài. Mỗi dòng chỉ nhập một địa chỉ, tối đa :max địa chỉ.",
+    "admin.adv.mt.seen_many_since": "Một thẻ khác vừa thêm địa chỉ, cộng lại nhiều hơn :max. Chép lại phần bạn vừa nhập rồi tải lại trang để xem danh sách mới nhất.",
     "admin.adv.when_need_date": "Chọn cả ngày, hoặc xóa giờ nếu không muốn ghi thời gian.",
     "admin.adv.when_need_time": "Chọn cả giờ, hoặc xóa ngày nếu không muốn ghi thời gian.",
     "admin.adv.when_past": "Thời gian này đã qua. Chọn một lúc sau bây giờ, hoặc để trống.",
