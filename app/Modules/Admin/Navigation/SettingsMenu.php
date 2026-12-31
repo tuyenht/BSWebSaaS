@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Navigation;
 
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Ai\AiPostDrafts;
+use App\Modules\Admin\Support\Settings\SiteChromeAccess;
 use App\Modules\Admin\Support\SiteOwner;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Billing\Policies\CustomerBillingPolicy;
@@ -179,13 +180,17 @@ final class SettingsMenu
         // only the owner changes); another holder of settings.manage who opens the address reads it.
         $advanced = $manage && ($active === 'advanced' || SiteOwner::is(auth()->user()));
 
+        // Đầu trang & chân trang is for the platform's super admins, support sessions of theirs included,
+        // until it is redesigned for customers; the page refuses everyone else.
+        $chrome = app(SiteChromeAccess::class)->allowed();
+
         // Thanh toán & hóa đơn: the page itself opens for any member and tells whom to ask, so it stays while
         // it is open.
         $billing = $active === 'billing' || self::billing();
 
         $groups[] = self::group('general', $manage ? [
             self::item('general', 'admin.settings.general', 'admin.gs.title', 'ri-information-2'),
-            self::item('chrome', 'admin.settings.chrome', 'admin.chrome.title', 'ri-layout-top-2'),
+            $chrome ? self::item('chrome', 'admin.settings.chrome', 'admin.chrome.title', 'ri-layout-top-2') : null,
             self::item('appearance', 'admin.settings.appearance', 'admin.website_look', 'ri-palette'),
             self::item('admin-ui', 'admin.settings.admin-ui', 'admin.admin_ui', 'ri-layout-4'),
             self::item('langs', 'admin.settings.languages', 'admin.lng.title', 'ri-translate-2'),
