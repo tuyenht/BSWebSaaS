@@ -21,9 +21,11 @@ use Throwable;
  *
  * The rows of a call are those of its model's channels through the provider called, matched by its laravel/ai
  * driver as StoredAiKeys matches it, retired ones left out. There may be several (two accounts at one vendor, two
- * names of one model). A call whose channel is known (channel()) has that one's price; for any other the price counts
- * only when all of them have the same one in force. A column of 0 is a price nobody entered (the table's default): a row without its input
- * or its output price prices no text. A price that was entered and does not count is reported, once a request.
+ * names of one model). A price counts only when all the channels a call can have gone through (candidates()), or every
+ * channel of the model when that is not asked, have the same one in force; with no such channel the call has no price
+ * here, whatever another provider's says, and nothing is reported. A column of 0
+ * is a price nobody entered (the table's default): a row without its input or its output price prices no text. A price
+ * that was entered and does not count is reported, once a request.
  * A stored key names its provider, so the call's channel is that provider's; the server configuration's key names
  * none, so it says whose the channel is only while the driver has one provider entered and that one has no address
  * of its own (channel()).
@@ -49,11 +51,11 @@ final class StoredModelPrices implements ModelPrices
 
     public function __construct(private readonly BoundedRead $bounded) {}
 
-    public function inForce(string $provider, string $model, CarbonInterface $at, ?int $channel = null): ?ModelPrice
+    public function inForce(string $provider, string $model, CarbonInterface $at, ?array $among = null): ?ModelPrice
     {
         $rows = [];
         foreach ($this->channels($provider, $model) as $entered) {
-            if ($channel === null || $entered['id'] === $channel) {
+            if ($among === null || in_array($entered['id'], $among, true)) {
                 $rows[] = array_find($entered['prices'], static fn (array $row): bool => $row['from'] <= $at);
             }
         }
@@ -62,7 +64,7 @@ final class StoredModelPrices implements ModelPrices
             $price = $row['price'] ?? null;
             if ($price === null || $agreed === null || ! $agreed->equals($price)) {
                 if (array_filter($rows) !== []) {
-                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. Of the channels compared (the call's own, or every one of the model when that is not known) not all have the same one, an input or output price is missing, or a price is out of range."));
+                    $this->tell("{$provider} {$model}", new RuntimeException("AI model {$model} through {$provider}: the price entered in ai_model_prices is not used. Of the channels the call can have gone through (every one of the model when that is not asked) not all have the same one, an input or output price is missing, or a price is out of range."));
                 }
 
                 return null;
@@ -85,6 +87,14 @@ final class StoredModelPrices implements ModelPrices
         ));
 
         return count($own) === 1 ? $own[0]['id'] : null;
+    }
+
+    public function candidates(string $provider, string $model, ?int $owner): array
+    {
+        return array_column(array_filter(
+            $this->channels($provider, $model),
+            static fn (array $channel): bool => $owner === null ? ! $channel['address'] : $channel['owner'] === $owner,
+        ), 'id');
     }
 
     /** @return list<array{id: int, owner: int, owners: int, address: bool, prices: list<array{from: CarbonImmutable, price: ModelPrice|null}>}> */

@@ -16,6 +16,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use Database\Seeders\AiCatalogSeeder;
+use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
@@ -441,9 +442,10 @@ it('writes money from whole micro-dollars', function (int $micro, string $vi, st
     [1_234_567_890, '1.234,57 USD', '1,234.57 USD'],
 ]);
 
-it('reads each tab in a fixed number of queries, however much is stored', function (string $tab): void {
+it('reads each tab in a fixed number of queries, however much is stored', function (string $tab, ?int $ceiling, int $most): void {
     $this->travelTo('2026-12-20 05:00:00');
     $this->seed(AiCatalogSeeder::class);
+    AiProvider::query()->update(['daily_budget_micro_usd' => $ceiling]);
     $count = function () use ($tab): int {
         app(PlatformAccess::class)->forgetMemo();
         DB::flushQueryLog();
@@ -470,5 +472,221 @@ it('reads each tab in a fixed number of queries, however much is stored', functi
         aicMonthly(100 + $i, '2026-12-01', 1_000);
     }
 
-    expect($count())->toBe($before)->toBeLessThanOrEqual(10);
-})->with(['overview', 'providers', 'models', 'routes']);
+    expect($count())->toBe($before)->toBeLessThanOrEqual($most);
+})->with(['overview', 'providers', 'models', 'routes'])->with(['no ceiling' => [null, 10], 'ceilings, which need the cost of the day' => [1_000, 11]]);
+
+it('tells each provider\'s cost of today and how it stands to its ceiling, and what needs attention for it', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+    $claude = aicChannel('anthropic', 'claude-haiku-4-5-20251001');
+    $image = aicChannel('openai', 'gpt-image-2');
+    $today = now('UTC')->toDateString();
+    aicDaily($claude->id, 'label', $today, 500_000);
+    aicDaily($claude->id, 'rewrite', $today, 299_999, 3);
+    aicDaily($claude->id, 'label', now('UTC')->subDay()->toDateString(), 9_000_000);
+    aicDaily(0, 'label', $today, 9_000_000);
+    $of = function (?int $ceiling, string $status = 'active') use ($claude): array {
+        AiProvider::query()->whereKey($claude->provider_id)->update(['daily_budget_micro_usd' => $ceiling, 'status' => $status, 'name' => 'Claude']);
+        $catalog = app(AiConsoleData::class)->catalog();
+        $day = app(AiConsoleData::class)->today($catalog);
+
+        return [$day[$claude->provider_id], $catalog->ceilingAttention($day), $day];
+    };
+
+    [$own, $items, $day] = $of(null);
+    expect($own)->toBe(['spent' => 799_999, 'state' => null])->and($items)->toBe([])
+        ->and($day[$image->provider_id])->toBe(['spent' => 0, 'state' => null]);
+    expect(array_slice($of(1_000_000), 0, 2))->toBe([['spent' => 799_999, 'state' => null], []]);
+    aicDaily($claude->id, 'translate', $today, 1);
+    expect(array_slice($of(1_000_000), 0, 2))->toBe([['spent' => 800_000, 'state' => 'near'], [['kind' => 'ceiling_near', 'subject' => 'Claude', 'channel' => null, 'provider' => $claude->provider_id]]]);
+    expect(array_slice($of(800_000), 0, 2))->toBe([['spent' => 800_000, 'state' => 'reached'], [['kind' => 'ceiling_reached', 'subject' => 'Claude', 'channel' => null, 'provider' => $claude->provider_id]]]);
+    // a paused provider is not stopped by its ceiling
+    expect($of(800_000, 'paused')[1])->toBe([]);
+});
+
+/** The seeded Anthropic provider, named «Claude», with $spent today and the daily ceiling $ceiling. */
+function aicSpent(int $spent, ?int $ceiling): AiProvider
+{
+    $channel = aicChannel('anthropic', 'claude-haiku-4-5-20251001');
+    DB::connection('pgsql_admin')->table('ai_usage_daily')->where('channel_id', $channel->id)->delete();
+    aicDaily($channel->id, 'translate', now('UTC')->toDateString(), $spent);
+    AiProvider::query()->whereKey($channel->provider_id)->update(['daily_budget_micro_usd' => $ceiling, 'name' => 'Claude', 'no_training' => true, 'dpa_signed_at' => '2026-12-01']);
+
+    return $channel->provider->refresh();
+}
+
+/** Another provider of $provider's vendor, running, with one key in use. */
+function aicTwin(AiProvider $provider, User $by): AiProvider
+{
+    $twin = $provider->replicate(['ulid']);
+    $twin->forceFill(['name' => 'Claude 2', 'org_ref' => 'org-2', 'daily_budget_micro_usd' => null, 'second_org_ack_by' => $by->id, 'second_org_ack_at' => now(), 'second_org_ack_text_version' => 1])->save();
+    DB::connection('pgsql_admin')->table('ai_provider_keys')->insert([
+        'ulid' => str_repeat('2', 26), 'provider_id' => $twin->id, 'label' => 'Khoá', 'scope' => 'workspace', 'purpose' => 'any', 'secret_encrypted' => 'cipher',
+        'cipher_version' => 1, 'fingerprint' => str_repeat('2', 64), 'last4' => '2222', 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    return $twin;
+}
+
+it('shows what each provider cost today beside its ceiling, and warns from 80% on', function (int $spent, ?int $ceiling, string $words, string $width, bool $warns, bool $capped): void {
+    $this->travelTo('2026-12-20 05:00:00');
+    $this->seed(AiCatalogSeeder::class);
+    $claude = aicSpent($spent, $ceiling);
+    $page = HTMLDocument::createFromString(aicScreen($this->admin, 'providers')->html(), LIBXML_NOERROR);
+    $row = $page->querySelector('[wire\\:key="provider-'.$claude->ulid.'"]');
+    $cell = $row?->querySelector('[data-ai-spend]');
+    $bar = $cell?->querySelector('i');
+
+    expect(trim((string) preg_replace('/\s+/u', ' ', (string) $cell?->textContent)))->toBe(__('admin.aic.col_spend').': '.$words)
+        ->and($bar?->getAttribute('style'))->toBe('width:'.$width)
+        ->and(str_contains((string) $bar?->getAttribute('class'), 'bg-warning-base'))->toBe($warns)
+        ->and(str_contains((string) $row?->textContent, __('admin.aic.capped')))->toBe($capped)
+        ->and(str_contains((string) $row?->textContent, __('admin.aic.running')))->toBe(! $capped);
+})->with([
+    '79%' => [7_900_000, 10_000_000, '7,9 USD / 10 USD', '79%', false, false],
+    'just under 80%' => [7_999_999, 10_000_000, '8 USD / 10 USD', '79%', false, false],
+    '80%' => [8_000_000, 10_000_000, '8 USD / 10 USD', '80%', true, false],
+    'just under the ceiling' => [9_999_999, 10_000_000, '10 USD / 10 USD', '99%', true, false],
+    '100%' => [10_000_000, 10_000_000, '10 USD / 10 USD', '100%', true, true],
+    'past it' => [12_500_000, 10_000_000, '12,5 USD / 10 USD', '100%', true, true],
+    'a ceiling of nothing' => [1_000_000, 0, '1 USD / 0 USD', '100%', true, true],
+    'none' => [8_000_000, null, '8 USD · không đặt trần', '0%', false, false],
+]);
+
+it('keeps the other tabs when the cost of today cannot be read, and says so on the overview', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+    $claude = aicSpent(800_000, 1_000_000);
+    aicTwin($claude, $this->admin)->forceFill(['daily_budget_micro_usd' => 0])->save(); // at its own ceiling: it takes no calls
+    DB::connection()->beforeExecuting(function (string $query, array $bindings): void {
+        if (str_contains($query, 'as provider_id, sum(cost_micro_usd) as spent')) {
+            throw new QueryException('pgsql', $query, $bindings, new PDOException('canceling statement due to statement timeout'));
+        }
+    });
+
+    $screen = aicScreen($this->admin, 'providers')->assertSet('failed', false);
+    $page = HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR);
+    expect($page->querySelector('[wire\\:key="provider-'.$claude->ulid.'"]')?->textContent)
+        ->toContain('— / 1 USD', __('admin.aic.cap_unread'), __('admin.aic.pv_edit'), __('admin.aic.paused'))->not->toContain(__('admin.aic.running'))
+        ->and((string) $page->getElementById('ai-panel-tab-overview')?->textContent)->not->toMatch('/\d/');
+    $screen->call('editProvider', $claude->ulid)->assertSee(__('admin.aic.cap_pauses'))->assertDontSee(__('admin.aic.cap_moves'));
+    aicScreen($this->admin, 'models')->assertSet('failed', false);
+    aicScreen($this->admin)->assertSet('failed', true)->assertDontSee(__('admin.aic.attention_none'));
+});
+
+it('finds a provider near its ceiling by itself, not by a name that reads as the same number', function (): void {
+    $this->travelTo('2027-02-01 05:00:00'); // no dated price to come
+    $this->seed(AiCatalogSeeder::class);
+    $first = aicSpent(900_000, null);
+    aicTwin($first, $this->admin)->forceFill(['name' => '10.0', 'daily_budget_micro_usd' => 0])->save();
+    $first->forceFill(['name' => '10'])->save();
+    aicScreen($this->admin)->assertSee(__('admin.aic.attn_ceiling', ['name' => '10.0', 'n' => 100]));
+});
+
+it('says a paused provider is paused, also at its ceiling', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+    $claude = aicSpent(2_000_000, 1_000_000);
+    $claude->forceFill(['status' => 'paused'])->save();
+    $row = HTMLDocument::createFromString(aicScreen($this->admin, 'providers')->html(), LIBXML_NOERROR)->querySelector('[wire\\:key="provider-'.$claude->ulid.'"]');
+    expect($row?->textContent)->toContain(__('admin.aic.paused'), '2 USD / 1 USD')->not->toContain(__('admin.aic.capped'));
+    aicScreen($this->admin)->assertDontSee(__('admin.aic.attn_ceiling', ['name' => 'Claude', 'n' => 200]));
+});
+
+it('names a provider near its ceiling or at it, and what stops then', function (int $spent, ?int $percent): void {
+    $this->travelTo('2027-02-01 05:00:00'); // no dated price to come
+    $this->seed(AiCatalogSeeder::class);
+    AiProvider::query()->update(['no_training' => true, 'dpa_signed_at' => '2026-12-01']);
+    aicSpent($spent, 1_000_000);
+    $jobs = implode(', ', array_map(fn (string $job): string => __('admin.aic.job_'.$job), ['translate', 'seo', 'label', 'post']));
+    $stops = trans_choice('admin.aic.cap_stops', 4, ['name' => 'Claude', 'n' => 4, 'jobs' => $jobs]);
+    if ($percent === null) {
+        aicScreen($this->admin)->assertSee(__('admin.aic.attention_none'))->assertDontSee($stops);
+
+        return;
+    }
+
+    aicScreen($this->admin)->assertSeeInOrder([__('admin.aic.attention_count', ['n' => 1]), __('admin.aic.attn_ceiling', ['name' => 'Claude', 'n' => $percent]), $stops, __('admin.aic.go_providers_data')])
+        ->assertDontSee(__('admin.aic.cap_moves'));
+    // the count stands on the overview's tab whichever tab is open
+    $tab = HTMLDocument::createFromString(aicScreen($this->admin, 'models')->html(), LIBXML_NOERROR)->getElementById('ai-panel-tab-overview');
+    expect((string) $tab?->textContent)->toMatch('/\b1\b/');
+    // the billing staff are told too, and have no tab to be sent to
+    aicScreen(aicPerson('billing'))->assertSee(__('admin.aic.attn_ceiling', ['name' => 'Claude', 'n' => $percent]))->assertDontSee(__('admin.aic.go_providers_data'));
+})->with(['79%' => [799_999, null], '80%' => [800_000, 80], 'just under the ceiling' => [999_999, 99], '100%' => [1_000_000, 100], 'past it' => [1_260_000, 126]]);
+
+it('sends no cost of today to whoever may not see costs', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+    aicSpent(8_430_000, 10_000_000);
+    DB::enableQueryLog();
+    $screen = aicScreen(aicPerson('support'), 'providers')->assertDontSee('8,43')->assertDontSee(__('admin.aic.attn_ceiling', ['name' => 'Claude', 'n' => 84]))
+        ->assertViewHas('spend', [])->assertViewHas('catalog', null);
+    expect(json_encode($screen->snapshot))->not->toContain('8430000')
+        ->and(array_filter(DB::getQueryLog(), fn (array $q): bool => str_contains($q['query'], 'ai_usage_daily')))->toBe([]);
+    DB::disableQueryLog();
+    $screen->call('openTab', 'providers')->assertForbidden();
+});
+
+it('says the jobs go on with another provider only while one can take their calls', function (Closure $change, bool $moves): void {
+    $this->seed(AiCatalogSeeder::class);
+    $twin = aicTwin(aicSpent(900_000, 1_000_000), $this->admin);
+    $change($twin);
+    $screen = aicScreen($this->admin)->assertSee(__('admin.aic.attn_ceiling', ['name' => 'Claude', 'n' => 90]));
+    $moves ? $screen->assertSee(__('admin.aic.cap_moves'))->assertDontSee(__('admin.aic.job_post').') ')
+        : $screen->assertDontSee(__('admin.aic.cap_moves'))->assertSee(trans_choice('admin.aic.cap_stops', 4, ['name' => 'Claude', 'n' => 4,
+            'jobs' => implode(', ', array_map(fn (string $job): string => __('admin.aic.job_'.$job), ['translate', 'seo', 'label', 'post']))]));
+})->with([
+    'one that runs with a key' => [fn () => null, true],
+    'below its own ceiling' => [fn (AiProvider $twin) => $twin->forceFill(['daily_budget_micro_usd' => 5_000_000])->save(), true],
+    'at its own ceiling' => [fn (AiProvider $twin) => $twin->forceFill(['daily_budget_micro_usd' => 0])->save(), false],
+    'paused' => [fn (AiProvider $twin) => $twin->forceFill(['status' => 'paused'])->save(), false],
+    'of another vendor' => [fn (AiProvider $twin) => $twin->forceFill(['driver' => 'openai'])->save(), false],
+    'its key off' => [fn () => DB::connection('pgsql_admin')->table('ai_provider_keys')->update(['status' => 'off']), false],
+    'its key expired' => [fn () => DB::connection('pgsql_admin')->table('ai_provider_keys')->update(['expires_at' => now()->subDay()]), false],
+]);
+
+it('names no job for a provider near its ceiling that none runs on', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+    foreach (['translate', 'seo_pair', 'rewrite', 'write_post', 'check', 'learn_voice'] as $task) {
+        config(["bs-ai.{$task}.provider" => 'openai']);
+    }
+    aicSpent(1_000_000, 1_000_000);
+    aicScreen($this->admin)->assertSeeInOrder([__('admin.aic.attn_ceiling', ['name' => 'Claude', 'n' => 100]), __('admin.aic.cap_pauses')])->assertDontSee(__('admin.aic.cap_moves'));
+});
+
+it('gives the month a ceiling only when every running provider has one, and names one that has none', function (): void {
+    $this->travelTo('2026-12-20 05:00:00');
+    $this->seed(AiCatalogSeeder::class);
+    aicMonthly(1, '2026-12-01', 6_000_000);
+    $claude = aicSpent(0, null);
+    $none = __('admin.aic.kpi_no_month_ceiling', ['name' => 'Claude']);
+    aicScreen($this->admin)->assertSee($none)->assertDontSee('× 30')->assertDontSee(__('admin.aic.kpi_no_ceiling'));
+
+    // the paused ones have none either, and spend nothing
+    $claude->forceFill(['daily_budget_micro_usd' => 500_000])->save();
+    aicScreen($this->admin)->assertSee(__('admin.aic.kpi_ceiling', ['amount' => '15 USD']))->assertSee(__('admin.aic.kpi_meter', ['n' => 40]))->assertDontSee($none);
+
+    AiProvider::query()->where('driver', 'openai')->update(['status' => 'active']);
+    aicScreen($this->admin)->assertSee(__('admin.aic.kpi_no_month_ceiling', ['name' => 'OpenAI']))->assertDontSee('× 30')->assertDontSee(__('admin.aic.kpi_no_ceiling'));
+});
+
+it('reads an amount a person types as whole micro-dollars, and refuses one that could be another amount', function (string $typed, int|false|null $micro): void {
+    expect(AiMoney::micro($typed))->toBe($micro);
+})->with([
+    ['', null], ['   ', null], ['0', 0], ['10', 10_000_000], ['10.5', 10_500_000], ['10,5', 10_500_000], [" 10,50\u{A0}", 10_500_000],
+    ['0.000001', 1], ['1.123456', 1_123_456], ['0,125', 125_000], ['1234.567', 1_234_567_000], ['1.0000', 1_000_000], ['1.1250', 1_125_000],
+    ['100000', 100_000_000_000], ['100000.00', 100_000_000_000],
+    // three digits after one mark: a thousand, or one with three decimals
+    ['1.000', false], ['1,000', false], ['12.500', false], ['100,000', false], ['10.125', false],
+    ['1.000,50', false], ['1,000.50', false], ['1.000.000', false], ['1 000', false], ['10..5', false],
+    ['-1', false], ['+1', false], ['1e3', false], ['10 USD', false], ['$10', false], ['0x1A', false], ['١٠', false],
+    ['.5', false], ['10.', false], ['1.1234567', false], ["10\n5", false],
+    ['100000.000001', false], ['100001', false], ['99999999999999999999999999', false],
+]);
+
+it('writes a stored amount for the field so that it is read back as the same amount', function (int $micro, string $vi, string $en): void {
+    foreach (['vi' => $vi, 'en' => $en] as $locale => $written) {
+        app()->setLocale($locale);
+        expect(AiMoney::typed($micro))->toBe($written)->and(AiMoney::micro($written))->toBe($micro);
+    }
+})->with([
+    [0, '0', '0'], [1, '0,000001', '0.000001'], [10_000_000, '10', '10'], [10_500_000, '10,5', '10.5'],
+    [1_125_000, '1,1250', '1.1250'], [125_000, '0,1250', '0.1250'], [1_000_000_000, '1000', '1000'], [100_000_000_000, '100000', '100000'],
+]);
