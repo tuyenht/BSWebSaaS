@@ -92,19 +92,28 @@ final class LoadingAwareConnection extends PhpRedisConnection
      * The client throws a refusal inside a pipeline, but not when all its commands answer with a list: each
      * of those gives false, which reads as «nothing stored».
      *
+     * After any refusal the connection is opened anew: the client may have stopped reading in the middle of
+     * the answers, and the next command would get the answer of another one.
+     *
      * @param  Redis  $pipeline
      * @return array<array-key, mixed>|false
      */
     #[\Override]
     protected function executePipeline($pipeline, callable $callback): array|false
     {
-        $results = parent::executePipeline($pipeline, $callback);
+        try {
+            $results = parent::executePipeline($pipeline, $callback);
 
-        if (is_array($results) && in_array(false, $results, true) && self::isLoading($error = $this->client->getLastError())) {
-            throw new RedisException((string) $error);
+            if (is_array($results) && in_array(false, $results, true) && self::isLoading($error = $this->client->getLastError())) {
+                throw new RedisException((string) $error);
+            }
+
+            return $results;
+        } catch (RedisException $refusal) {
+            rescue(fn () => $this->rebuildClient(), null, false);
+
+            throw $refusal;
         }
-
-        return $results;
     }
 
     private static function isLoading(?string $error): bool

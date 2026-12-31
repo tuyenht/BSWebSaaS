@@ -70,7 +70,7 @@ function cslFreshConnections(): void
 
 function cslForgetKeys(): void
 {
-    Redis::connection()->del('csl:text', 'csl:number', 'csl:hash', 'csl:list', 'csl:lock', 'queues:csl', 'queues:csl:notify');
+    Redis::connection()->del('csl:text', 'csl:number', 'csl:hash', 'csl:list', 'csl:lock', 'csl:own:1', 'csl:own:2', 'csl:own:3', 'csl:own:4', 'queues:csl', 'queues:csl:notify');
 
     $cache = Redis::connection('cache');
     $prefix = (string) $cache->client()->getOption(\Redis::OPT_PREFIX);
@@ -255,6 +255,27 @@ it('fails a pipeline of list reads the server refuses once it is open, never an 
     expect($message)->toStartWith('LOADING ')
         ->and(cslAsked($this->server))->toBe(['PING', 'HGETALL!', 'HGETALL!'])
         ->and($redis->pipeline(fn ($pipe) => $pipe->hgetall('csl:hash')))->toEqual([['a' => '1']]);
+});
+
+it('reads no answer of another command after a transaction in a pipeline was refused', function (): void {
+    $redis = Redis::connection();
+    foreach (range(1, 4) as $number) {
+        $redis->set("csl:own:{$number}", "của {$number}");
+    }
+
+    [$message] = cslFailure(fn () => $redis->pipeline(function ($pipe): void {
+        cslRefuse($this->server, 1);
+        $pipe->multi();
+        $pipe->get('csl:own:1');
+        $pipe->get('csl:own:2');
+        $pipe->exec();
+        $pipe->get('csl:own:3');
+    }));
+    cslRefuse($this->server, 0);
+
+    expect($message)->not->toBeNull()
+        ->and($redis->get('csl:own:4'))->toBe('của 4')
+        ->and($redis->get('csl:own:1'))->toBe('của 1');
 });
 
 it('puts several jobs on the queue once each while the server is loading', function (): void {
