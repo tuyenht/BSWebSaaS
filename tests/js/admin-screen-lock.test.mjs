@@ -108,7 +108,7 @@ test('covers first, then tells the server, and gives the focus and the text back
     assert.equal(covered(), true);
     assert.equal(dialog.open, true);
     assert.equal(document.activeElement, $('pw'));
-    assert.deepEqual(mark(), { key: 'k1', member: 'm1', locked: true, opened: 0 });
+    assert.deepEqual(mark(), { key: 'k1', by: null, locked: true, opened: 0 });
     await settle();
     assert.deepEqual(sent, [{ url: '/lock', body: { member: 'm1' }, covered: true }]);
 
@@ -122,7 +122,7 @@ test('covers first, then tells the server, and gives the focus and the text back
     assert.equal(window.scrollY, 200);
     assert.equal($('text').value, 'typed');
     assert.equal(box.value, '');
-    assert.deepEqual(mark(), { key: 'k1', member: 'm1', locked: false, opened: 1 });
+    assert.deepEqual(mark(), { key: 'k1', by: 'm1', locked: false, opened: 1 });
 });
 
 test('keeps the cover when the lock request is lost, and sends it again when the connection returns', async () => {
@@ -181,19 +181,30 @@ test('a lock refused because the session is over is not sent again', async () =>
         await settle();
         assert.equal(sent.length, 1, String(status));
         assert.equal(covered(), true);
-        fromOtherTab({ key: 'k1', member: 'm1', locked: false });
+        fromOtherTab({ key: 'k1', by: 'm1', locked: false });
         box.destroy();
     }
 });
 
 // ── another member signed in on this browser ──
 
+test('a page that only comes on show writes no proof, and without one no other tab opens', () => {
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k2', by: null, locked: false }));
+    open(); // the first member's page, kept for Back, in a tab that is not covered
+    assert.deepEqual(mark(), { key: 'k1', by: null, locked: false, opened: 0 });
+    lock();
+    fromOtherTab({ key: 'k1', by: null, locked: false });
+    assert.equal(covered(), true);
+    fromOtherTab({ key: 'k1', locked: false });
+    assert.equal(covered(), true);
+});
+
 test('an unlock by another member opens no page of the first one, whichever session the mark names', () => {
     open();
     lock();
-    fromOtherTab({ key: 'k1', member: 'm2', locked: false, opened: 1 });
+    fromOtherTab({ key: 'k1', by: 'm2', locked: false, opened: 1 });
     assert.equal(covered(), true);
-    fromOtherTab({ key: 'k1', member: 'm1', locked: false, opened: 1 });
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false, opened: 1 });
     assert.equal(covered(), false);
 });
 
@@ -213,22 +224,22 @@ test('a covered tab that is given another member’s page asks the server for it
 
 test('a lock pressed on a page left by an earlier member covers the later one’s tabs, and their unlock opens only theirs', async () => {
     open({ key: 'k2', member: 'm2' });
-    fromOtherTab({ key: 'k1', member: 'm1', locked: true });
+    fromOtherTab({ key: 'k1', by: null, locked: true });
     assert.equal(covered(), true);
     answer = () => json({ result: 'confirmed' }, 200);
     box.value = 'theirs';
     await box.unlock();
     assert.equal(sent.at(-1).body.member, 'm2');
     assert.equal(covered(), false);
-    assert.deepEqual(mark(), { key: 'k1', member: 'm2', locked: false, opened: 1 });
+    assert.deepEqual(mark(), { key: 'k1', by: 'm2', locked: false, opened: 1 });
 });
 
 test('a page of the first member restored by Back while the later one is locked stays covered after their unlock', () => {
     open();
-    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k2', member: 'm2', locked: true }));
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k2', by: null, locked: true }));
     restored();
     assert.equal(covered(), true);
-    fromOtherTab({ key: 'k2', member: 'm2', locked: false, opened: 1 });
+    fromOtherTab({ key: 'k2', by: 'm2', locked: false, opened: 1 });
     assert.equal(covered(), true);
 });
 
@@ -250,6 +261,23 @@ test('a lock the server did not take is sent again also when another page came d
     await unlocking;
     await settle();
     assert.deepEqual(sent.map((one) => one.url), ['/lock', '/unlock', '/lock']);
+});
+
+test('nor when another tab opened this one while the unlock was on its way', async () => {
+    open();
+    answer = () => new Response('', { status: 500 });
+    lock();
+    await settle();
+    let arrive;
+    answer = () => new Promise((done) => (arrive = () => done(json({ result: 'wrong' }))));
+    box.value = 'x';
+    const unlocking = box.unlock();
+    await settle();
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false, opened: 1 });
+    arrive();
+    await unlocking;
+    await settle();
+    assert.deepEqual(sent.map((one) => one.url), ['/lock', '/unlock']);
 });
 
 test('nor after an unlock refused because the session is over', async () => {
@@ -281,12 +309,12 @@ test('the lock on its way is answered before the unlock is sent', async () => {
 
 test('another tab covers and uncovers this one', () => {
     open();
-    fromOtherTab({ key: 'k1', member: 'm1', locked: true });
+    fromOtherTab({ key: 'k1', by: null, locked: true });
     assert.equal(covered(), true);
     assert.equal(sent.length, 0);
-    fromOtherTab({ key: 'k2', member: 'm2', locked: false }); // a later sign-in on this device
+    fromOtherTab({ key: 'k2', by: 'm2', locked: false }); // a later sign-in on this device
     assert.equal(covered(), true);
-    fromOtherTab({ key: 'k1', member: 'm1', locked: false });
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false });
     assert.equal(covered(), false);
 });
 
@@ -302,7 +330,7 @@ test('any answer 423 with the header covers the tab, one sent before the last un
     answer = () => locked423();
     await window.fetch('/admin/x');
     assert.equal(covered(), true);
-    fromOtherTab({ key: 'k1', member: 'm1', locked: false });
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false });
     assert.equal(covered(), false);
     late();
     await old;
@@ -350,35 +378,35 @@ test('on the lock page a refusal goes to the admin’s own page, which says why'
 
 test('a page restored by Back is covered while locked, and stays so after a sign-out and another sign-in', () => {
     open();
-    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', member: 'm1', locked: true }));
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', by: null, locked: true }));
     restored();
     assert.equal(covered(), true);
-    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k9', member: 'm2', locked: false }));
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k9', by: 'm2', locked: false }));
     restored();
     assert.equal(covered(), true);
-    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', member: 'm1', locked: false }));
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', by: 'm1', locked: false }));
     restored();
     assert.equal(covered(), false);
 });
 
 test('a page drawn before the server knew is covered and the lock sent; one of a new session is not', async () => {
-    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', member: 'm1', locked: true }));
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', by: null, locked: true }));
     open();
     assert.equal(covered(), true);
     await settle();
     assert.deepEqual(sent.map((one) => one.url), ['/lock']);
-    fromOtherTab({ key: 'k1', member: 'm1', locked: false });
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false });
 
     box.destroy();
-    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', member: 'm1', locked: true }));
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', by: null, locked: true }));
     open({ key: 'k2', member: 'm2' });
     assert.equal(covered(), false);
-    assert.deepEqual(mark(), { key: 'k2', member: 'm2', locked: false, opened: 0 });
+    assert.deepEqual(mark(), { key: 'k2', by: null, locked: false, opened: 0 });
 });
 
 test('the box of the page that comes under the cover takes it over', () => {
     open();
-    fromOtherTab({ key: 'k1', member: 'm1', locked: true });
+    fromOtherTab({ key: 'k1', by: null, locked: true });
     box.destroy();
     dialog.close?.();
     dialog.removeAttribute('open');
@@ -477,7 +505,7 @@ test('signing out asks first only when this device keeps text, and leaves the lo
 test('a page left while covered and brought back after the unlock is open and usable, and «Mở khóa» never stays busy', async () => {
     dialog.setAttribute('open', '');
     document.documentElement.setAttribute('data-bs-covered', '');
-    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', member: 'm1', locked: false, opened: 1 }));
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', by: 'm1', locked: false, opened: 1 }));
     open();
     assert.equal(dialog.hasAttribute('open'), false);
     assert.equal(covered(), false);
@@ -492,12 +520,12 @@ test('a page brought back while still covered opens its box again as a modal one
     dialog.showModal = () => { modal.push(dialog.open); dialog.setAttribute('open', ''); };
     try {
         open();
-        fromOtherTab({ key: 'k1', member: 'm1', locked: true });
+        fromOtherTab({ key: 'k1', by: null, locked: true });
         box.destroy();
         open(); // its box is drawn open
         assert.deepEqual(modal, [false, false]);
         assert.equal(covered(), true);
-        fromOtherTab({ key: 'k1', member: 'm1', locked: false });
+        fromOtherTab({ key: 'k1', by: 'm1', locked: false });
     } finally {
         delete dialog.showModal;
     }
@@ -510,7 +538,7 @@ test('an answer 423 in a covered tab moves no focus and writes nothing', async (
     lock();
     await settle();
     $('out').focus();
-    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', member: 'm1', locked: false, opened: 1 })); // the other tab's unlock, its event on the way
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k1', by: 'm1', locked: false, opened: 1 })); // the other tab's unlock, its event on the way
     answer = () => locked423();
     await window.fetch('/admin/poll');
     assert.equal(document.activeElement, $('out'));
@@ -524,7 +552,7 @@ test('a late 423 to a request sent before another tab unlocked covers nothing; a
     let late;
     answer = () => new Promise((done) => (late = () => done(locked423())));
     const old = window.fetch('/admin/slow');
-    fromOtherTab({ key: 'k1', member: 'm1', locked: false, opened: 1 });
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false, opened: 1 });
     late();
     window.bsSessionTouch(await old); // handed on by the script that asked
     assert.equal(covered(), false);
@@ -532,7 +560,7 @@ test('a late 423 to a request sent before another tab unlocked covers nothing; a
     answer = () => locked423();
     await window.fetch('/admin/x');
     assert.equal(covered(), true);
-    assert.deepEqual(mark(), { key: 'k1', member: 'm1', locked: true, opened: 1 });
+    assert.deepEqual(mark(), { key: 'k1', by: null, locked: true, opened: 1 });
 });
 
 test('the same for an upload, which is no fetch', () => {
@@ -541,7 +569,7 @@ test('the same for an upload, which is no fetch', () => {
     xhr.send();
     Object.defineProperty(xhr, 'status', { value: 423 });
     xhr.getResponseHeader = (name) => (name === HEADER ? '1' : null);
-    fromOtherTab({ key: 'k1', member: 'm1', locked: false, opened: 1 });
+    fromOtherTab({ key: 'k1', by: 'm1', locked: false, opened: 1 });
     window.bsSessionTouch(xhr);
     assert.equal(covered(), false);
 });
@@ -562,7 +590,7 @@ test('a lock request the server did not take is sent again after a while, and no
         t.mock.timers.tick(1);
         await settle();
         assert.equal(sent.length, 2);
-        fromOtherTab({ key: 'k1', member: 'm1', locked: false, opened: 1 });
+        fromOtherTab({ key: 'k1', by: 'm1', locked: false, opened: 1 });
         t.mock.timers.tick(RETRY_MS * 2);
         await settle();
         assert.equal(sent.length, 2);
@@ -622,7 +650,7 @@ test('a page without the box is loaded again while the tab is covered, and left 
     document.dispatchEvent(new window.Event('livewire:navigated'));
     assert.deepEqual(moves, []);
     open();
-    fromOtherTab({ key: 'k1', member: 'm1', locked: true });
+    fromOtherTab({ key: 'k1', by: null, locked: true });
     box.destroy();
     document.dispatchEvent(new window.Event('livewire:navigated'));
     assert.deepEqual(moves, ['reload']);
@@ -631,7 +659,7 @@ test('a page without the box is loaded again while the tab is covered, and left 
 
 test('a restored page of another session is hidden and loaded again', () => {
     open();
-    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k2', member: 'm2', locked: false }));
+    window.localStorage.setItem(MARK, JSON.stringify({ key: 'k2', by: 'm2', locked: false }));
     restored();
     assert.deepEqual(moves, ['reload']);
     assert.equal(document.documentElement.hasAttribute('data-bs-covered'), true);

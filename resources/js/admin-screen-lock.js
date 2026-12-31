@@ -5,10 +5,11 @@
 //  - lock() covers this tab first, then tells the server; a request that fails is sent again (when the
 //    connection returns, every RETRY_MS, and after an unlock that did not succeed) while the cover stays, until the
 //    session it was about is over. window.bsLockScreen is the menu's call.
-//  - The lock is kept in localStorage as { key, member, locked, opened }: `key` names the session it is about, `member`
-//    whose page wrote it, `opened` counts the unlocks of this browser. Other tabs, a page
+//  - The lock is kept in localStorage as { key, locked, by, opened }: `key` names the session it is about, `by` the
+//    member whose proof the server has just taken (an unlock alone writes it, everything else leaves it empty),
+//    `opened` counts the unlocks of this browser. Other tabs, a page
 //    restored by Back and a page loaded before the server knew are covered by it. A tab opens again only for the
-//    key it was covered for and by its own member, so a later sign-in on this device never uncovers the page of an
+//    key it was covered for and by its own member's proof, so a later sign-in on this device never uncovers the page of an
 //    earlier one, and a covered tab that is given another member's page is loaded again; signing out
 //    leaves the lock kept for the same reason, and a page of another session replaces it. Each request names the
 //    member the page was drawn for, and the server refuses it for anyone else signed in since.
@@ -52,15 +53,16 @@ function readMark() {
     try {
         const mark = JSON.parse(window.localStorage.getItem(MARK));
 
-        return typeof mark?.key === 'string' ? { key: mark.key, member: mark.member, locked: mark.locked === true, opened: Number(mark.opened) || 0 } : null;
+        return typeof mark?.key === 'string' ? { key: mark.key, by: mark.by ?? null, locked: mark.locked === true, opened: Number(mark.opened) || 0 } : null;
     } catch {
         return null;
     }
 }
 
-function writeMark(key, locked, unlocked = 0) {
+// `by`: the member who has just proved who they are, on an unlock alone.
+function writeMark(key, locked, by = null) {
     try {
-        window.localStorage.setItem(MARK, JSON.stringify({ key, member: box?.member, locked, opened: (readMark()?.opened ?? 0) + unlocked }));
+        window.localStorage.setItem(MARK, JSON.stringify({ key, locked, by, opened: (readMark()?.opened ?? 0) + (by === null ? 0 : 1) }));
     } catch {
         // storage blocked: the other tabs are covered by their next answer from the server
     }
@@ -123,7 +125,7 @@ function follow(restored = false) {
     if (mark.locked) {
         cover(mark.key);
     } else if (covered) {
-        if (mark.key === coveredFor && mark.member === box.member) {
+        if (mark.key === coveredFor && mark.by === box.member) {
             uncover();
         }
     } else if (restored && mark.key !== box.key) {
@@ -400,7 +402,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
         answered(status, body) {
             if (status === 200 && body?.result === 'confirmed') {
                 window.bsSessionTouch?.({ status });
-                writeMark(coveredFor, false, 1);
+                writeMark(coveredFor, false, member);
                 uncover();
             } else if (ended(status)) {
                 window.location.assign(expiredUrl(document.querySelector('meta[name="bs-session-expired"]')?.content ?? ''));
