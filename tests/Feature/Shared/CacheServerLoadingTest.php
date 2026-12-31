@@ -25,6 +25,9 @@ use Tests\Fixtures\LocalServer;
 /** The limit in these tests, in seconds: pauses of 25, 50, 100 and then what is left. */
 const CSL_LIMIT = 0.3;
 
+/** What the names of the page's own cache keys start with. */
+const CSL_CACHE = 'csl-cache-';
+
 /** @var LocalServer|null */
 $loadingServer = null;
 
@@ -68,6 +71,12 @@ function cslFreshConnections(): void
 function cslForgetKeys(): void
 {
     Redis::connection()->del('csl:text', 'csl:number', 'csl:hash', 'csl:list', 'csl:lock', 'queues:csl', 'queues:csl:notify');
+
+    $cache = Redis::connection('cache');
+    $prefix = (string) $cache->client()->getOption(\Redis::OPT_PREFIX);
+    foreach ($cache->keys(CSL_CACHE.'*') as $key) {
+        $cache->del(substr($key, strlen($prefix)));
+    }
 }
 
 /** The server refuses the next $times data commands. */
@@ -126,7 +135,7 @@ it('opens a page that starts while the server is loading', function (): void {
     $user = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
 
-    config(['cache.default' => 'redis']);
+    config(['cache.default' => 'redis', 'cache.prefix' => CSL_CACHE]);   // the real store, never the keys of the app beside it
     Cache::clearResolvedInstance('cache');
     app()->forgetInstance('cache');
     app()->forgetInstance(PermissionRegistrar::class);
@@ -231,6 +240,22 @@ it('waits before a pipeline or a transaction opens, and runs what is in it once'
         ->and(array_slice(cslAsked($this->server), 0, 3))->toBe(['PING!', 'PING!', 'PING'])
         ->and($redis->get('csl:number'))->toBe('2');
 })->with(['pipeline', 'transaction']);
+
+it('fails a pipeline of list reads the server refuses once it is open, never an empty answer', function (): void {
+    $redis = Redis::connection();
+    $redis->hset('csl:hash', 'a', '1');
+    $this->server->clearLog();
+
+    [$message] = cslFailure(fn () => $redis->pipeline(function ($pipe): void {
+        cslRefuse($this->server, 2);   // the server restarts between the question and the commands
+        $pipe->hgetall('csl:hash');
+        $pipe->hgetall('csl:hash');
+    }));
+
+    expect($message)->toStartWith('LOADING ')
+        ->and(cslAsked($this->server))->toBe(['PING', 'HGETALL!', 'HGETALL!'])
+        ->and($redis->pipeline(fn ($pipe) => $pipe->hgetall('csl:hash')))->toEqual([['a' => '1']]);
+});
 
 it('puts several jobs on the queue once each while the server is loading', function (): void {
     cslRefuse($this->server, 2);

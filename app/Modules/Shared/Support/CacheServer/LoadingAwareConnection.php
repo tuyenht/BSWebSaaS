@@ -16,7 +16,8 @@ use RedisException;
  *
  * - A single command is asked again, a blocking read or a script too: the server refuses the whole command.
  * - A pipeline or a transaction is never run twice, because the commands behind the first refusal may have
- *   run. The server is asked one harmless question before it opens, and that question waits.
+ *   run. The server is asked one harmless question before it opens, and that question waits. A server that restarts after that
+ *   question still refuses what is in it: then it fails, and is never read as «nothing stored».
  * - Inside an open pipeline or transaction nothing waits: a refused command has already ended the transaction.
  * - scan, hscan, sscan, zscan and subscribe do not pass here (Laravel calls the client directly).
  */
@@ -85,6 +86,25 @@ final class LoadingAwareConnection extends PhpRedisConnection
         }
 
         return parent::retryOnceOnLostConnection($callback);
+    }
+
+    /**
+     * The client throws a refusal inside a pipeline, but not when all its commands answer with a list: each
+     * of those gives false, which reads as «nothing stored».
+     *
+     * @param  Redis  $pipeline
+     * @return array<array-key, mixed>|false
+     */
+    #[\Override]
+    protected function executePipeline($pipeline, callable $callback): array|false
+    {
+        $results = parent::executePipeline($pipeline, $callback);
+
+        if (is_array($results) && in_array(false, $results, true) && self::isLoading($error = $this->client->getLastError())) {
+            throw new RedisException((string) $error);
+        }
+
+        return $results;
     }
 
     private static function isLoading(?string $error): bool
