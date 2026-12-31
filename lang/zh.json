@@ -11850,7 +11850,7 @@
     "admin.adv.mt.seen_wide": "“:value”的范围太大，包含其他地方的数百万个地址，许多无关的人都能看到维护中的网站。请输入您办公室的地址，或更小的地址段，例如 203.0.113.0/24。",
     "admin.adv.mt.seen_edge": "“:value”是网站前面的 Cloudflare 服务的地址，不是您办公室的网络。请输入网络运营商分配给您办公室的 IP 地址。",
     "admin.adv.mt.seen_long": "列表太长。每行只输入一个地址，最多 :max 个地址。",
-    "admin.adv.mt.seen_many_since": "另一个标签页刚添加了地址，合计超过 :max 个。请先复制您输入的内容，再重新加载页面查看最新列表。",
+    "admin.adv.mt.seen_many_since": "刚有地址在别处被添加，合计超过 :max 个。请只复制您新增的地址，重新加载页面后再填入最新列表。",
     "admin.adv.when_need_date": "请同时选择日期；如果不想显示时间，请清除时刻。",
     "admin.adv.when_need_time": "请同时选择时刻；如果不想显示时间，请清除日期。",
     "admin.adv.when_past": "这个时间已经过去。请选择之后的时间，或留空。",

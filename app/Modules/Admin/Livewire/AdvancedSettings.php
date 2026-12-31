@@ -726,6 +726,8 @@ final class AdvancedSettings extends Component
                 return false;
             }
             if ($e->reason === 'many') {
+                $this->askCode = false; // the confirm dialog would lie over the fault
+                $this->codeAsked = false;
                 $this->addError('addresses', __('admin.adv.mt.seen_many_since', ['max' => SiteMaintenance::MAX_ADDRESSES]));
                 $this->notify(__('admin.adv.toast_invalid'), 'error');
                 $this->dispatch('adv-first-error');

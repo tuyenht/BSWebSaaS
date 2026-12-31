@@ -465,8 +465,11 @@ it('saves nothing when both tabs together list more addresses than it may hold, 
     app(Tenancy::class)->enter(1, function () use ($owner, $some): void {
         $older = Livewire::actingAs($owner)->test(AdvancedSettings::class);
         Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('addresses', implode("\n", $some(1, 40)))->call('save')->assertReturned(true);
-        $older->set('addresses', implode("\n", [...$some(1, 10), ...$some(41, 51)]))->call('save')->assertReturned(false)->assertHasErrors('addresses')
-            ->assertSee('Một thẻ khác vừa thêm địa chỉ, cộng lại nhiều hơn 50.');
+        // saved from the dialog that confirms the extra code: it closes, so the fault can be read
+        $older->set('addresses', implode("\n", [...$some(1, 10), ...$some(41, 51)]))
+            ->call('toggleCode')->set('code.head', '<script>window.x = 1;</script>')->call('save')->assertReturned(false)->assertSet('askCode', true)
+            ->call('save', true)->assertReturned(false)->assertHasErrors('addresses')->assertSet('askCode', false)
+            ->assertSee('Danh sách vừa được thêm địa chỉ ở nơi khác, cộng lại nhiều hơn 50.');
     });
 
     expect(advStored()['addresses'])->toBe($some(1, 40));
