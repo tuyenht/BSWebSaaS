@@ -87,9 +87,24 @@ final readonly class OAuthRoundTrip
         return $token;
     }
 
+    /** What the cache keeps for this state value, once (once()); null when it keeps nothing. */
+    public static function takeState(mixed $state): mixed
+    {
+        return is_string($state) ? self::once('oauth-state:'.$state) : null;
+    }
+
     /**
-     * What hold() left under this token, once: of two requests with the same token only the first gets it
-     * (add() is an atomic set-if-absent). Nothing is written for a token that holds nothing.
+     * What the cache keeps under this key, once: of two requests that ask at the same moment only the first
+     * gets it (add() is an atomic set-if-absent; reading and forgetting alone are two steps). Nothing is
+     * written for a key that keeps nothing.
+     */
+    public static function once(string $key): mixed
+    {
+        return Cache::has($key) && Cache::add($key.':used', 1, self::RETURN_TTL * 2) ? Cache::pull($key) : null;
+    }
+
+    /**
+     * What hold() left under this token, once (once()).
      *
      * @return array<array-key, mixed>|null
      */
@@ -98,11 +113,7 @@ final readonly class OAuthRoundTrip
         if (! is_string($token) || preg_match('/\A[A-Za-z0-9]{48}\z/', $token) !== 1) {
             return null;
         }
-        $key = self::key($token);
-        if (! Cache::has($key) || ! Cache::add($key.':used', 1, self::RETURN_TTL * 2)) {
-            return null;
-        }
-        $held = Cache::pull($key);
+        $held = self::once(self::key($token));
         $data = is_string($held) ? json_decode(SecretCipher::decrypt($held), true) : null;
 
         return is_array($data) ? $data : null;

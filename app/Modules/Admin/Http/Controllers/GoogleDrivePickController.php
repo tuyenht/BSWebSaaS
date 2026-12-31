@@ -56,8 +56,9 @@ final readonly class GoogleDrivePickController
      * A form post from the picker, answered by a redirect to Google. Browsers hold such a redirect to the page's
      * form-action; the admin sends no content policy (AddSecurityHeaders), so nothing has to name Google.
      *
-     * `pick`: the pick code the picker was given, good for one start. `folder`: the slug of the folder the
-     * pictures are for. A code or a folder this website does not have is «not found».
+     * `pick`: the picker's pick code (PickTickets::mint()), good for one start. `folder`: the slug of the folder the
+     * pictures are for. What has not the shape of a code, a code used before
+     * and a folder this website does not have are «not found».
      */
     public function start(Request $request): RedirectResponse
     {
@@ -81,7 +82,8 @@ final readonly class GoogleDrivePickController
 
     /**
      * The end of a pick. The token and the flow's nonce are spent whatever follows. Anything that does not match
-     * the start leaves the ticket as it was, and Google's code is never exchanged.
+     * the start leaves the ticket as it was, and Google's code is never exchanged. Someone whose session ended
+     * meanwhile is sent to the sign-in page.
      */
     public function finish(Request $request): RedirectResponse
     {
@@ -93,7 +95,7 @@ final readonly class GoogleDrivePickController
         }
 
         // A small page of its own («you can close this window») takes this place once its board is drawn.
-        $answer = redirect()->route('admin.media.index');
+        $answer = redirect()->route($request->user() === null ? 'admin.login' : 'admin.media.index');
 
         return $cookie === null ? $answer : $answer->withCookie($cookie);
     }

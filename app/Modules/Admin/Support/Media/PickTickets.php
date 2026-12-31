@@ -28,6 +28,12 @@ final readonly class PickTickets
     /** The longest a ticket lives. Longer than the way out and back may take (OAuthRoundTrip). */
     public const int MINUTES = 30;
 
+    /**
+     * How long a code that began a pick stays used, in seconds: longer than any flow it began can still come
+     * back, so what an earlier pick left on its way never meets a later one.
+     */
+    private const int USED = self::MINUTES * 60 * 2;
+
     private const string CODE = '/\A[A-Za-z0-9]{40}\z/';
 
     /** A new pick code. */
@@ -36,6 +42,7 @@ final readonly class PickTickets
         return Str::random(40);
     }
 
+    /** Whether this has the shape of a pick code; it says nothing of whether the server minted it. */
     public static function isCode(mixed $code): bool
     {
         return is_string($code) && preg_match(self::CODE, $code) === 1;
@@ -47,7 +54,7 @@ final readonly class PickTickets
         return hash('sha256', $code);
     }
 
-    /** Opens the ticket of a pick that starts now; false when the code is none of ours or was used already. */
+    /** Opens the ticket of a pick that starts now; false when it is no pick code or began one before, even one forgotten since. */
     public function open(Request $request, string $code, string $source, ?int $folderId): bool
     {
         $holder = self::holder($request);
@@ -55,8 +62,13 @@ final readonly class PickTickets
             return false;
         }
         $seconds = self::MINUTES * 60;
+        $at = self::at(self::keyOf($code));
+        // add() is an atomic set-if-absent: of two starts with one code only the first opens a ticket
+        if (! Cache::add($at.':used', 1, self::USED)) {
+            return false;
+        }
 
-        return Cache::add(self::at(self::keyOf($code)), self::seal([
+        return Cache::put($at, self::seal([
             ...$holder,
             'source' => $source,
             'folder' => $folderId,

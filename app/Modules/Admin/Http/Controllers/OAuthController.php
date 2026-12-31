@@ -69,7 +69,7 @@ use Throwable;
  * without that page: a sign-in with a provider account whose verified email is the member's own keeps
  * that account as linked (finishLogin).
  *
- * Security: state + return tokens are single-use (Cache::pull); social login NEVER auto-
+ * Security: state + return tokens are single-use (OAuthRoundTrip::once()); social login NEVER auto-
  * provisions — the provider-verified email must already be a member of the origin site.
  * The state and the return token of a link or a sender connection, and every login token, carry the
  * account's signInFingerprint(): when the account's address or password changed since (an email change
@@ -188,7 +188,7 @@ final readonly class OAuthController
     public function callback(Request $request): RedirectResponse
     {
         $state = $request->query('state');
-        $data = is_string($state) ? Cache::pull('oauth-state:'.$state) : null;
+        $data = OAuthRoundTrip::takeState($state);
 
         // Expired, already used or never ours: the flow is over, but the person still goes back to
         // the sign-in page of the website they started from when the value itself proves which.
@@ -263,7 +263,7 @@ final readonly class OAuthController
     public function finish(Request $request): RedirectResponse
     {
         $token = $request->query('token');
-        $data = is_string($token) ? Cache::pull('oauth-login:'.$token) : null;
+        $data = is_string($token) ? OAuthRoundTrip::once('oauth-login:'.$token) : null;
 
         // The login token completes only in the browser that began the flow: its payload carries the
         // hash of that browser's nonce (fail closed). The nonce is spent whatever happens next; those

@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\OAuthRoundTrip;
 use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SocialAuth;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
@@ -289,7 +290,7 @@ it('refuses a paused website', function (): void {
         ->and(DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('status'))->toBe('paused');
 });
 
-it('takes only a pick code of ours, once', function (): void {
+it('takes only what is shaped as a pick code, once', function (): void {
     $member = gdpMember();
     foreach ([null, '', 'short', str_repeat('a', 39).'-', str_repeat('a', 41), str_repeat('a', 20)."\n".str_repeat('a', 20), ['x']] as $bad) {
         $this->actingAs($member)->post('http://a.test/admin/media/sources/drive', ['pick' => $bad])->assertNotFound();
@@ -372,7 +373,9 @@ it('settles a ticket once and never brings back one that was forgotten', functio
         $tickets->open($request, $gone = PickTickets::mint(), 'drive', null);
         $waiting = $tickets->ofCode($request, $gone);
         $tickets->forget($waiting);
-        expect($tickets->ready($waiting, GDP_TOKEN, 3599, GDP_IDS, false))->toBeFalse()->and($tickets->ofCode($request, $gone))->toBeNull();
+        expect($tickets->ready($waiting, GDP_TOKEN, 3599, GDP_IDS, false))->toBeFalse()->and($tickets->ofCode($request, $gone))->toBeNull()
+            // nor does its code begin another pick, while an answer to the first may still be on its way
+            ->and($tickets->open($request, $gone, 'drive', null))->toBeFalse()->and($tickets->ofCode($request, $gone))->toBeNull();
     });
 });
 
@@ -397,6 +400,12 @@ it('sends no browser on to Google\'s answer twice, nor after twenty minutes', fu
     $used = gdpAsked(gdpStart($this, $member, PickTickets::mint()))['state'];
     gdpCallback($this, $used)->assertRedirectContains('/admin/media/sources/return?token=');
     gdpCallback($this, $used)->assertRedirect('http://a.test/admin/login?oauth_error=state_mismatch');
+
+    // another request that found the state before the first one forgot it gets nothing either
+    $kept = Cache::get('oauth-state:'.($twice = gdpAsked(gdpStart($this, $member, PickTickets::mint()))['state']));
+    gdpCallback($this, $twice)->assertRedirectContains('/admin/media/sources/return?token=');
+    Cache::put('oauth-state:'.$twice, $kept, 600);
+    gdpCallback($this, $twice)->assertRedirect('http://a.test/admin/login?oauth_error=state_mismatch');
 
     [$slow, $late] = [gdpStart($this, $member, PickTickets::mint()), gdpStart($this, $member, $code = PickTickets::mint())];
     $this->travel(19)->minutes();
@@ -521,7 +530,7 @@ it('exchanges nothing in another browser, session or website, nor for another me
     'a guest' => [function ($test, User $member, string $return, string $nonce): void {
         auth()->logout();
         $test->flushSession();
-        $test->withCookie('oauth_login_nonce', $nonce)->get($return)->assertForbidden();
+        $test->withCookie('oauth_login_nonce', $nonce)->get($return)->assertRedirect('http://a.test/admin/login');
     }],
     'a support session' => [fn ($test, User $member, string $return, string $nonce) => $test->withSession(gdpSupport($member))->withCookie('oauth_login_nonce', $nonce)->get($return)->assertRedirect(GDP_LIBRARY)],
     'a paused website' => [function ($test, User $member, string $return, string $nonce): void {
@@ -532,9 +541,32 @@ it('exchanges nothing in another browser, session or website, nor for another me
         app(Tenancy::class)->enter(1, fn () => $member->roles()->detach());
         app(PermissionRegistrar::class)->forgetCachedPermissions();
         app(TeamContext::class)->forget();
-        gdpBack($test, $member->fresh(), $return, $nonce)->assertForbidden();
+        gdpBack($test, $member->fresh(), $return, $nonce)->assertRedirect(GDP_LIBRARY);
+    }],
+    'a website that now asks for the authenticator app' => [function ($test, User $member, string $return, string $nonce): void {
+        app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('admin_access', 'require_authenticator', ['enabled' => true]));
+        gdpBack($test, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY);
     }],
 ]);
+
+it('exchanges nothing for a pick that is already over', function (string $ended): void {
+    $member = gdpMember();
+    [$return, $nonce] = gdpThroughGoogle($this, $member, $code = PickTickets::mint());
+    gdpIn($member, function (PickTickets $tickets, Request $request) use ($code, $ended): void {
+        $ticket = $tickets->ofCode($request, $code);
+        match ($ended) {
+            'cancelled' => $tickets->cancel($ticket),
+            'failed' => $tickets->fail($ticket, PickTicket::PROVIDER),
+            'ready' => $tickets->ready($ticket, 'ya29.the-first-token', 3599, [GDP_IDS[0]], false),
+        };
+    });
+    // answered, so that a request made all the same is counted
+    gdpGoogle();
+    gdpBack($this, $member, $return, $nonce)->assertRedirect(GDP_LIBRARY);
+
+    Http::assertNothingSent();
+    expect(gdpTicket($member, $code)?->state->value)->toBe($ended);
+})->with(['cancelled', 'failed', 'ready']);
 
 it('exchanges nothing once the member signs in another way', function (array $change): void {
     $member = gdpMember();

@@ -475,9 +475,9 @@ Route::prefix(config('admin.prefix', 'admin'))
 
         // A pick of pictures in Google Drive ends here, on the website's own host, after the same checks of the
         // signed-in session: the controller exchanges Google's code only for the member, the browser and the
-        // session that began it (admin.media.sources.drive, below).
+        // session that began it, and only while the member may add pictures (admin.media.sources.drive, below).
         Route::get('/media/sources/return', [GoogleDrivePickController::class, 'finish'])
-            ->middleware(['auth.session', TrackSignedInDevice::class, RequireUnlockedScreen::class, 'can:media.upload', 'throttle:30,1,media-pick-return'])
+            ->middleware(['auth.session', TrackSignedInDevice::class, RequireUnlockedScreen::class, 'throttle:30,1,media-pick-return'])
             ->name('admin.media.sources.return');
 
         // Support sign-in: the console's single-use link lands here (a GET — CSP form-action 'self'

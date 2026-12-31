@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Sets the keys of the platform's Google app for picking pictures (PictureSources) and turns Google Drive on:
  * asks for the client id, then for the client secret without showing it. --off and --on switch Google Drive
- * and keep the keys. --show, or no option where nobody can answer, tells the state.
+ * and keep the keys. --show, or --no-interaction without another option, tells the state.
  *
  * The secret is stored encrypted and never printed; of the client id only its last characters are. Anything
  * refused leaves what is set as it was, and the same again writes nothing. A change is written in one

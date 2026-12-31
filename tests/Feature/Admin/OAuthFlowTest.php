@@ -174,6 +174,20 @@ it('signs no platform staff in on a website\'s host, answering as for any failed
     'super_admin with the app' => ['super_admin', true],
 ]);
 
+it('signs in with a token once, also when another request still finds it', function (): void {
+    $user = User::factory()->create();
+    $kept = ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', 'the-nonce'), 'provider' => 'google', 'trusted' => true];
+    Cache::put('oauth-login:tok-twice', $kept, 120);
+    $this->withCookie('oauth_login_nonce', 'the-nonce')->get('http://a.test/admin/oauth/finish?token=tok-twice');
+    $this->assertAuthenticatedAs($user);
+
+    auth()->logout();
+    Cache::put('oauth-login:tok-twice', $kept, 120);
+    $this->withCookie('oauth_login_nonce', 'the-nonce')->get('http://a.test/admin/oauth/finish?token=tok-twice')
+        ->assertRedirectContains('/admin/login');
+    $this->assertGuest();
+});
+
 it('refuses oauth finish when the browser presents no nonce cookie', function (): void {
     $user = User::factory()->create();
     Cache::put('oauth-login:tok-nocookie', ['uid' => $user->getKey(), 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', 'real-nonce')], 120);
