@@ -15794,6 +15794,8 @@
     "admin.aic.pv_cap_example": "Example: 10",
     "admin.aic.pv_cap_hint": "The ceiling is for a day in UTC and starts again at 07:00 Vietnam time. You are told at 80%. :then Leave empty for no ceiling.",
     "admin.aic.pv_cap_wrong": "Enter a number above 0 and up to 100000, without a thousands mark, for example 20. Leave it empty for no ceiling.",
+    "admin.aic.pv_cap_misses": "This ceiling has no effect yet:",
+    "admin.aic.pv_cap_misses_why": "AI is running on the server's key. Add a key for this provider.",
     "admin.aic.pv_keys": "API keys · :n",
     "admin.aic.pv_key_hidden": "encrypted, cannot be viewed again",
     "admin.aic.pv_key_unchecked": "not tested",

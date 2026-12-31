@@ -15794,6 +15794,8 @@
     "admin.aic.pv_cap_example": "例如：10",
     "admin.aic.pv_cap_hint": "上限按 UTC 的一天计算，越南时间 07:00 重新计算。达到 80% 时会提醒。:then 留空表示不设上限。",
     "admin.aic.pv_cap_wrong": "请输入大于 0 且不超过 100000 的数字，不要使用千位分隔符，例如 20；如不设上限，请留空。",
+    "admin.aic.pv_cap_misses": "此上限尚未生效：",
+    "admin.aic.pv_cap_misses_why": "AI 正在使用服务器的密钥。请为该供应商添加密钥。",
     "admin.aic.pv_keys": "API 密钥 · :n 个",
     "admin.aic.pv_key_hidden": "已加密，无法再次查看",
     "admin.aic.pv_key_unchecked": "未测试",

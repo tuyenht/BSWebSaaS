@@ -63,6 +63,10 @@ trait EditsAiProviders
     #[Locked]
     public bool $pvServerKey = false;
 
+    /** As the dialog opened, a daily ceiling would miss calls of this provider (AiProviderEditor::ceilingMissesCalls()). */
+    #[Locked]
+    public bool $pvCeilingMisses = false;
+
     public string $pvName = '';
 
     /** The daily ceiling in USD as it is typed (AiMoney::micro()); '' for none. */
@@ -335,6 +339,7 @@ trait EditsAiProviders
         $this->pvTurnOn = $turnOn;
         $this->pvOrg = $provider->org_ref === 'default' ? '' : $provider->org_ref;
         $this->pvServerKey = $keys->isEmpty() && $this->editor()->onServerKey($provider);
+        $this->pvCeilingMisses = $this->editor()->ceilingMissesCalls($provider);
         $this->pvName = $provider->name;
         $this->pvCeiling = $this->pvSeen['ceiling'] === null ? '' : AiMoney::typed($this->pvSeen['ceiling']);
         $this->pvNoTrain = $this->pvSeen['no_training'];
@@ -346,7 +351,7 @@ trait EditsAiProviders
 
     private function closeDraft(): void
     {
-        $this->reset('pvOpen', 'pvUlid', 'pvSeen', 'pvTurnOn', 'pvOrg', 'pvServerKey', 'pvName', 'pvCeiling', 'pvNoTrain', 'pvDpa', 'pvKeys', 'pvTest');
+        $this->reset('pvOpen', 'pvUlid', 'pvSeen', 'pvTurnOn', 'pvOrg', 'pvServerKey', 'pvCeilingMisses', 'pvName', 'pvCeiling', 'pvNoTrain', 'pvDpa', 'pvKeys', 'pvTest');
         $this->resetErrorBag();
     }
 

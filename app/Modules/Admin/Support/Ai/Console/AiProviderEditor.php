@@ -11,6 +11,9 @@ use App\Modules\Admin\Support\Ai\AiKeyVault;
 use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiProviderCall;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\ConfiguredAiKeys;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -108,6 +111,17 @@ final readonly class AiProviderEditor
     {
         return $this->server->mayCall($provider->driver)
             && ! AiKeyVault::stored(AiProviderKey::query()->where('provider_id', $provider->id))->exists();
+    }
+
+    /**
+     * Whether a daily ceiling of the provider would stop nothing it should: it runs, on the server configuration's key,
+     * and the calls of a job that goes to it name no channel, so their cost counts toward no ceiling (AiProviderSpend).
+     */
+    public function ceilingMissesCalls(AiProvider $provider): bool
+    {
+        return $provider->status === 'active' && $this->source->onServerKey($provider->driver)
+            && array_any(AiTask::cases(), static fn (AiTask $task): bool => AiProviderCall::providerOf($task->value) === $provider->driver
+                && AiGateway::enabled($task) && ! AiGateway::channelKnownOnServerKey($task));
     }
 
     /** Stores a key that waits for save(); null when it is stored already. */
