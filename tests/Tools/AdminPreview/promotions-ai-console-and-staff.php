@@ -103,7 +103,15 @@ return function (Preview $preview): void {
         DB::connection('pgsql_admin')->table('ai_usage_daily')->insert(['day' => $aiConsoleMonth, 'channel_id' => $channelId, 'task' => $task, 'stripe' => 0, 'calls' => 1, 'cost_micro_usd' => $micro]);
     }
     $aiConsoleShot('ai-console', AiConsoleAccess::OVERVIEW, 'admin.aic.split_rest');
+    // no daily ceiling, then 84% of one, then one reached
     $aiConsoleShot('ai-console-providers', AiConsoleAccess::PROVIDERS, 'admin.aic.keys_note');
+    DB::connection('pgsql_admin')->table('ai_usage_daily')->insert(['day' => now('UTC')->toDateString(), 'channel_id' => $aiConsoleChannel->id, 'task' => 'translate', 'stripe' => 0, 'calls' => 1, 'cost_micro_usd' => 420_000]);
+    foreach (['near' => 500_000, 'reached' => 420_000] as $state => $ceiling) {
+        $aiConsoleChannel->provider->forceFill(['daily_budget_micro_usd' => $ceiling])->save();
+        $aiConsoleShot('ai-console-ceiling-'.$state, AiConsoleAccess::OVERVIEW, 'admin.aic.go_providers_data');
+        $aiConsoleShot('ai-console-providers-ceiling-'.$state, AiConsoleAccess::PROVIDERS, $state === 'near' ? 'admin.aic.running' : 'admin.aic.capped');
+    }
+    $aiConsoleChannel->provider->forceFill(['daily_budget_micro_usd' => null])->save();
     // the dialog open on a provider that runs without its commitments, then the question before a pause
     $aiConsoleProvider = $aiConsoleChannel->provider;
     $aiConsoleDraft = [
@@ -117,12 +125,17 @@ return function (Preview $preview): void {
     $aiConsoleStates = [
         'ai-console-provider-edit' => $aiConsoleDraft,
         'ai-console-provider-first-key' => ['pvKeys' => [], 'pvServerKey' => true] + $aiConsoleDraft,
+        'ai-console-provider-ceiling-error' => ['pvCeiling' => '0'] + $aiConsoleDraft,
         'ai-console-provider-pause' => ['pauseOpen' => true, 'pauseUlid' => $aiConsoleProvider->ulid, 'pauseName' => $aiConsoleProvider->name, 'pauseJobs' => ['translate', 'post']],
         'ai-console-provider-undo' => ['toast' => __('admin.aic.pv_paused_toast', ['name' => $aiConsoleProvider->name]), 'toastSeq' => 1, 'undo' => []],
     ];
     foreach ($aiConsoleStates as $name => $state) {
         $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/ai-console-providers.html'), LIBXML_NOERROR);
-        $now = HTMLDocument::createFromString('<!doctype html><body>'.Livewire::withQueryParams(['tab' => AiConsoleAccess::PROVIDERS])->actingAs($top)->test(AiConsoleIndex::class, $state)->html(), LIBXML_NOERROR)->body?->firstElementChild;
+        $screen = Livewire::withQueryParams(['tab' => AiConsoleAccess::PROVIDERS])->actingAs($top)->test(AiConsoleIndex::class, $state);
+        if (($state['pvCeiling'] ?? '') === '0') {
+            $screen->call('saveProvider')->assertHasErrors('pvCeiling');
+        }
+        $now = HTMLDocument::createFromString('<!doctype html><body>'.$screen->html(), LIBXML_NOERROR)->body?->firstElementChild;
         $was = null;
         foreach ($page->getElementsByTagName('div') as $div) {
             if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.ai.index"')) {
