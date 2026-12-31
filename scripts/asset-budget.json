@@ -231,11 +231,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 60565,
+      "js": 62519,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 52400,
+      "js": 53849,
       "css": 0
     },
     "resources/js/admin-new-plan.js": {
@@ -323,7 +323,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 51300,
+      "js": 52747,
       "css": 0
     },
     "resources/js/admin-site-switcher.js": {
