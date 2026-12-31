@@ -4927,7 +4927,7 @@
     "entries.move_depth_branch_l1": "页面最多三级。此分支有 :n 级，只能放在第 1 级页面之下。",
     "entries.move_depth_branch_top": "页面最多三级。此分支有 :n 级，只能放在最外层。",
     "entries.move_path_taken": "路径 :path 已被其他页面使用 — 请先修改其中一个页面的路径。",
-    "entries.move_path_reserved": "无法移动：路径 :path 留给网站自带的部分。请先修改上级页面的路径。",
+    "entries.move_path_reserved": "无法移动：路径 :path 留给网站自带的部分。请先修改此页面或其上方某个页面的路径。",
     "entries.move_path_taken_label": "已有页面使用路径 :path",
     "entries.mv_title": "将“:name”移动到哪里？",
     "entries.mv_search": "查找要放入的页面",

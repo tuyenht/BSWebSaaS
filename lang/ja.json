@@ -4927,7 +4927,7 @@
     "entries.move_depth_branch_l1": "ページは最大3階層までです。この枝は :n 階層あるため、第1階層のページの下にのみ置けます。",
     "entries.move_depth_branch_top": "ページは最大3階層までです。この枝は :n 階層あるため、最上位にのみ置けます。",
     "entries.move_path_taken": "パス :path は別のページが使っています — 先にどちらかのページのパスを変更してください。",
-    "entries.move_path_reserved": "移動できません。パス :path はサイトに組み込みの部分用です。先に上位ページのパスを変更してください。",
+    "entries.move_path_reserved": "移動できません。パス :path はサイトに組み込みの部分用です。先にこのページ、またはその上位にあるページのパスを変更してください。",
     "entries.move_path_taken_label": "パス :path を使うページがすでにあります",
     "entries.mv_title": "「:name」をどこへ移動しますか？",
     "entries.mv_search": "移動先のページを検索",

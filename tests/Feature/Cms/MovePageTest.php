@@ -244,7 +244,7 @@ it('refuses a nested move onto an address another page holds and leaves the tree
     });
 });
 
-it('names the parent\'s path when the website keeps the address a nested move would give', function (): void {
+it('gives the real reason when the website keeps the address a nested move would give', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         mpPublisher();
         mpNested();
@@ -259,6 +259,15 @@ it('names the parent\'s path when the website keeps the address a nested move wo
         }
 
         expect(SiteRoute::query()->where('entry_id', $page->id)->value('path'))->toBe('/bao-gia');
+
+        // to the top level: there its own path is the kept one
+        $fonts = mpPage('fonts', $page, 'published');
+        try {
+            app(MovePage::class)->handle($fonts, null, 0);
+            $this->fail('the move was not refused');
+        } catch (PageMoveRejectedException $refused) {
+            expect(PageMoveWords::why($refused))->toBe(__('entries.move_path_reserved', ['path' => '/fonts']));
+        }
     });
 });
 
