@@ -199,6 +199,11 @@
     height: var(--sf-consent-h, 0px);
 }
 
+/* What a visitor reaches with Tab scrolls clear of the bar, and of the phone's contact strip under it. */
+html:has(.sf-cookie-room) {
+    scroll-padding-bottom: calc(var(--sf-dock-h, 0px) + var(--sf-consent-h, 0px));
+}
+
 @media (max-width: 767.98px) {
     /* At most 60% of the screen, the contact strip included. Only where that would show less than two lines of
        the words or cut a button (large text, a short window) the sheet takes the height those need
