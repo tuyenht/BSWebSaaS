@@ -33,7 +33,7 @@ afterEach(function (): void {
     Livewire::flushState();
 });
 
-function scMember(array $permissions = ['settings.manage'], int $site = 1): User
+function chromeScreenMember(array $permissions = ['settings.manage'], int $site = 1): User
 {
     $user = User::factory()->create();
     app(Tenancy::class)->enter($site, fn () => grantRole($user, 'site-admin', $permissions));
@@ -41,29 +41,29 @@ function scMember(array $permissions = ['settings.manage'], int $site = 1): User
     return $user->fresh();
 }
 
-function scPut(string $key, array $value, int $site = 1): void
+function chromeScreenPut(string $key, array $value, int $site = 1): void
 {
     app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => $key], ['value' => $value]));
 }
 
-function scGet(string $key, int $site = 1): ?array
+function chromeScreenGet(string $key, int $site = 1): ?array
 {
     return app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->where('group_name', 'storefront')->where('key', $key)->first()?->value);
 }
 
-function scAudits(): int
+function chromeScreenAudits(): int
 {
     return app(Tenancy::class)->enter(1, fn (): int => AuditLog::query()->where('action', 'settings.chrome.changed')->count());
 }
 
-function scEnglish(): void
+function chromeScreenEnglish(): void
 {
     app(Tenancy::class)->enter(1, fn () => SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]));
     app(SiteLocaleContext::class)->forget();
 }
 
 /** Values in every shape an older writer may have left. */
-function scAwkward(): array
+function chromeScreenAwkward(): array
 {
     $picture = app(Tenancy::class)->enter(1, fn (): int => (int) Media::factory()->create(['mime' => 'image/webp'])->id);
     $header = [
@@ -82,41 +82,41 @@ function scAwkward(): array
             ['title' => ['vi' => 'NHÀ MÁY 2', 'zh' => '二厂'], 'approximate' => true],
         ],
     ];
-    scPut('header', $header);
-    scPut('footer', $footer);
+    chromeScreenPut('header', $header);
+    chromeScreenPut('footer', $footer);
 
     return [$header, $footer];
 }
 
 /** @param  Closure(Testable): void  $do */
-function scScreen(Closure $do, ?User $who = null, int $site = 1): void
+function chromeScreenOn(Closure $do, ?User $who = null, int $site = 1): void
 {
-    $who ??= scMember(site: $site);
+    $who ??= chromeScreenMember(site: $site);
     app(Tenancy::class)->enter($site, fn () => $do(Livewire::actingAs($who)->test(SiteChromeSettings::class)));
 }
 
 it('leaves everything as stored on an untouched save, whatever shape it is in', function (): void {
-    scEnglish();
-    [$header, $footer] = scAwkward();
+    chromeScreenEnglish();
+    [$header, $footer] = chromeScreenAwkward();
 
-    scScreen(fn (Testable $lw) => $lw->call('setLocale', 'en')->call('save')->assertHasNoErrors()->assertReturned(true));
+    chromeScreenOn(fn (Testable $lw) => $lw->call('setLocale', 'en')->call('save')->assertHasNoErrors()->assertReturned(true));
 
-    expect(scGet('header'))->toEqual($header)
-        ->and(scGet('footer'))->toEqual($footer)
-        ->and(scAudits())->toBe(0);
+    expect(chromeScreenGet('header'))->toEqual($header)
+        ->and(chromeScreenGet('footer'))->toEqual($footer)
+        ->and(chromeScreenAudits())->toBe(0);
 });
 
 it('writes only the value that was edited', function (Closure $edit, Closure $expected): void {
-    scEnglish();
-    [$header, $footer] = scAwkward();
+    chromeScreenEnglish();
+    [$header, $footer] = chromeScreenAwkward();
 
-    scScreen(function (Testable $lw) use ($edit): void {
+    chromeScreenOn(function (Testable $lw) use ($edit): void {
         $edit($lw, $lw->instance()->order);
         $lw->call('save')->assertHasNoErrors();
     });
 
     $expected($header, $footer);
-    expect(scGet('header'))->toEqual($header)->and(scGet('footer'))->toEqual($footer)->and(scAudits())->toBe(1);
+    expect(chromeScreenGet('header'))->toEqual($header)->and(chromeScreenGet('footer'))->toEqual($footer)->and(chromeScreenAudits())->toBe(1);
 })->with([
     'a switch of the header' => [
         fn (Testable $lw) => $lw->set('header.sticky', false),
@@ -158,26 +158,26 @@ it('writes only the value that was edited', function (Closure $edit, Closure $ex
 
 it('shows an item with no source stored as the storefront reads it, and keeps that when it moves', function (): void {
     app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->updateOrCreate([], ['hotline' => '0988 777 666']));
-    scPut('header', ['top_bar' => ['items' => [
+    chromeScreenPut('header', ['top_bar' => ['items' => [
         ['kind' => 'phone', 'text' => 'Hotline: 0912 000 111', 'value' => '0912000111'],
         ['kind' => 'phone', 'text' => '0912 000 222', 'value' => '0912000222'],
     ]]]);
 
-    scScreen(function (Testable $lw): void {
+    chromeScreenOn(function (Testable $lw): void {
         [$a, $b] = $lw->instance()->order['top'];
         $lw->assertSet("top.{$a}.sync", '1')->assertSet("top.{$b}.sync", '0')->assertSee('Hotline: 0988 777 666')
             ->call('move', 'top', $b, -1)->call('save')->assertHasNoErrors();
     });
 
-    $items = scGet('header')['top_bar']['items'];
+    $items = chromeScreenGet('header')['top_bar']['items'];
     expect($items[0]['value'])->toBe('0912000222')->and($items[0]['sync'])->toBeFalse()
         ->and($items[1]['value'])->toBe('0912000111')->and($items[1]['sync'])->toBeTrue();
 });
 
 it('adds a top bar item and a branch with a key of its own', function (): void {
-    scPut('footer', ['factories' => [['key' => 'nha-may-1', 'title' => 'Nhà máy 1']]]);
+    chromeScreenPut('footer', ['factories' => [['key' => 'nha-may-1', 'title' => 'Nhà máy 1']]]);
 
-    scScreen(function (Testable $lw): void {
+    chromeScreenOn(function (Testable $lw): void {
         $lw->call('addTop')->call('addBranch')->assertDispatched('chrome-branch-added');
         $t = $lw->instance()->order['top'][0];
         $b = $lw->instance()->order['branches'][1];
@@ -186,32 +186,32 @@ it('adds a top bar item and a branch with a key of its own', function (): void {
             ->call('save')->assertHasNoErrors();
     });
 
-    expect(scGet('header')['top_bar']['items'])->toEqual([['kind' => 'link', 'text' => ['vi' => 'Bảng giá'], 'url' => '/bang-gia', 'from' => 'xs']])
-        ->and(scGet('footer')['factories'])->toEqual([
+    expect(chromeScreenGet('header')['top_bar']['items'])->toEqual([['kind' => 'link', 'text' => ['vi' => 'Bảng giá'], 'url' => '/bang-gia', 'from' => 'xs']])
+        ->and(chromeScreenGet('footer')['factories'])->toEqual([
             ['key' => 'nha-may-1', 'title' => 'Nhà máy 1'],
             ['key' => 'nha-may-1-2', 'title' => ['vi' => 'Nhà máy 1'], 'lat' => 21.1, 'lng' => 105.0],
         ]);
 });
 
 it('drops a value of the kind before when the kind changes', function (): void {
-    scAwkward();
-    scScreen(function (Testable $lw): void {
+    chromeScreenAwkward();
+    chromeScreenOn(function (Testable $lw): void {
         $id = $lw->instance()->order['top'][0];
         $lw->set("top.{$id}.kind", 'link')->assertSet("top.{$id}.value", '')->assertSet("top.{$id}.sync", '0')
             ->call('save')->assertHasErrors("top.{$id}.value")->assertDispatched('chrome-first-error')
             ->set("top.{$id}.value", '/lien-he')->assertHasNoErrors()->call('save');
     });
-    expect(scGet('header')['top_bar']['items'][0])->toEqual(['kind' => 'link', 'text' => 'Hotline: 0912 000 111', 'url' => '/lien-he', 'from' => 'sm', 'phone_only_below' => 'lg', 'extra' => 'x']);
+    expect(chromeScreenGet('header')['top_bar']['items'][0])->toEqual(['kind' => 'link', 'text' => 'Hotline: 0912 000 111', 'url' => '/lien-he', 'from' => 'sm', 'phone_only_below' => 'lg', 'extra' => 'x']);
 });
 
 it('refuses a value it cannot keep, at its own field, and writes nothing', function (string $field, string $value, ?string $at = null): void {
-    [$header, $footer] = scAwkward();
-    scScreen(function (Testable $lw) use ($field, $value, $at): void {
+    [$header, $footer] = chromeScreenAwkward();
+    chromeScreenOn(function (Testable $lw) use ($field, $value, $at): void {
         $o = $lw->instance()->order;
         $name = fn (string $f): string => strtr($f, ['{T}' => $o['top'][1], '{L}' => $o['top'][2], '{B}' => $o['branches'][0], '{C}' => $o['branches'][1]]);
         $lw->set($name($field), $value)->call('save')->assertReturned(false)->assertHasErrors($name($at ?? $field));
     });
-    expect(scGet('header'))->toEqual($header)->and(scGet('footer'))->toEqual($footer)->and(scAudits())->toBe(0);
+    expect(chromeScreenGet('header'))->toEqual($header)->and(chromeScreenGet('footer'))->toEqual($footer)->and(chromeScreenAudits())->toBe(0);
 })->with([
     'a year of the future' => ['footer.year', '2999'],
     'a year in words' => ['footer.year', '20l9'],
@@ -230,10 +230,10 @@ it('refuses a value it cannot keep, at its own field, and writes nothing', funct
 ]);
 
 it('removes a row, offers it back, and holds the limits of the lists', function (): void {
-    scPut('header', ['top_bar' => ['items' => array_fill(0, 4, ['kind' => 'link', 'text' => 'A', 'url' => '/a'])]]);
-    scPut('footer', ['factories' => array_map(fn (int $i): array => ['title' => "N{$i}"], range(1, 12))]);
+    chromeScreenPut('header', ['top_bar' => ['items' => array_fill(0, 4, ['kind' => 'link', 'text' => 'A', 'url' => '/a'])]]);
+    chromeScreenPut('footer', ['factories' => array_map(fn (int $i): array => ['title' => "N{$i}"], range(1, 12))]);
 
-    scScreen(function (Testable $lw): void {
+    chromeScreenOn(function (Testable $lw): void {
         $before = $lw->instance()->order;
         $lw->call('addTop')->call('addBranch')->assertSet('order', $before)
             ->call('move', 'top', $before['top'][0], -1)->call('move', 'top', 'zz', 1)->call('move', 'nope', 'zz', 1)->call('remove', 'top', 'zz')->assertSet('order', $before)
@@ -246,75 +246,75 @@ it('removes a row, offers it back, and holds the limits of the lists', function 
 });
 
 it('refuses a list somebody else changed meanwhile, and keeps the draft', function (): void {
-    scAwkward();
-    scScreen(function (Testable $lw): void {
+    chromeScreenAwkward();
+    chromeScreenOn(function (Testable $lw): void {
         $id = $lw->instance()->order['branches'][0];
         $lw->set("branches.{$id}.area_m2", '1800');
         SiteSetting::query()->where('key', 'footer')->first()->update(['value' => ['factories' => [['title' => 'Khác']]]]);
         $lw->call('save')->assertReturned(false)->assertSee('Có người vừa sửa danh sách này')->assertSet("branches.{$id}.area_m2", '1800')
             ->call('resetChanges')->assertSee('Khác');
     });
-    expect(scGet('footer')['factories'])->toBe([['title' => 'Khác']]);
+    expect(chromeScreenGet('footer')['factories'])->toBe([['title' => 'Khác']]);
 });
 
 it('puts a picture of the library on a branch by its key, never its row id', function (): void {
-    [, $footer] = scAwkward();
+    [, $footer] = chromeScreenAwkward();
     $new = app(Tenancy::class)->enter(1, fn () => Media::factory()->create(['mime' => 'image/webp']));
 
-    scScreen(function (Testable $lw) use ($new, $footer): void {
+    chromeScreenOn(function (Testable $lw) use ($new, $footer): void {
         $id = $lw->instance()->order['branches'][1];
         expect(json_encode([$lw->instance()->branches, $lw->instance()->loaded, $lw->instance()->images]))->not->toContain('image_media_id');
         $lw->call('chooseImage', $id)->assertSet('showImagePicker', true)->call('pickImage', $new->id)
             ->assertSet("images.{$id}", $new->storage_key)->call('save')->assertHasNoErrors();
-    }, scMember(['settings.manage', 'media.view']));
+    }, chromeScreenMember(['settings.manage', 'media.view']));
 
-    $stored = scGet('footer')['factories'];
+    $stored = chromeScreenGet('footer')['factories'];
     expect($stored[1]['image_media_id'])->toBe($new->id)->and($stored[0])->toEqual($footer['factories'][0]);
 });
 
 it('opens the library only for who may see it', function (): void {
-    scAwkward();
-    scScreen(fn (Testable $lw) => $lw->call('chooseImage', $lw->instance()->order['branches'][0])->assertForbidden());
+    chromeScreenAwkward();
+    chromeScreenOn(fn (Testable $lw) => $lw->call('chooseImage', $lw->instance()->order['branches'][0])->assertForbidden());
 });
 
 it('shows a member without the right the card, and reads nothing', function (): void {
-    scAwkward();
-    $who = scMember(['content.view']);
+    chromeScreenAwkward();
+    $who = chromeScreenMember(['content.view']);
     $this->actingAs($who)->get('http://a.test/admin/settings/header-footer')->assertOk()
         ->assertSee('Bạn chưa có quyền sửa cài đặt')->assertDontSee('NHÀ MÁY 1')->assertDontSee('Hotline: 0912 000 111');
-    scScreen(fn (Testable $lw) => $lw->assertSet('loaded', [])->assertSet('branches', []), $who);
+    chromeScreenOn(fn (Testable $lw) => $lw->assertSet('loaded', [])->assertSet('branches', []), $who);
 });
 
 it('refuses every action to a member without the right', function (string $action, array $with): void {
-    [$header, $footer] = scAwkward();
-    scScreen(fn (Testable $lw) => $lw->call($action, ...$with)->assertForbidden(), scMember(['content.view']));
-    expect(scGet('header'))->toEqual($header)->and(scGet('footer'))->toEqual($footer);
+    [$header, $footer] = chromeScreenAwkward();
+    chromeScreenOn(fn (Testable $lw) => $lw->call($action, ...$with)->assertForbidden(), chromeScreenMember(['content.view']));
+    expect(chromeScreenGet('header'))->toEqual($header)->and(chromeScreenGet('footer'))->toEqual($footer);
 })->with([
     ['save', []], ['resetChanges', []], ['retry', []], ['setLocale', ['vi']], ['addTop', []], ['addBranch', []],
     ['move', ['top', 't0', 1]], ['remove', ['top', 't0']], ['undoRemove', []], ['chooseImage', ['b0']],
 ]);
 
 it('refuses a field sent by a member without the right', function (): void {
-    scScreen(fn (Testable $lw) => $lw->set('header.sticky', false)->assertForbidden(), scMember(['content.view']));
+    chromeScreenOn(fn (Testable $lw) => $lw->set('header.sticky', false)->assertForbidden(), chromeScreenMember(['content.view']));
 });
 
 it('reads and writes the website it is on, and no other', function (): void {
-    scAwkward();
-    scPut('footer', ['about' => 'Site hai'], 2);
+    chromeScreenAwkward();
+    chromeScreenPut('footer', ['about' => 'Site hai'], 2);
 
-    scScreen(function (Testable $lw): void {
+    chromeScreenOn(function (Testable $lw): void {
         $lw->assertDontSee('NHÀ MÁY 1')->assertSet('order', ['top' => [], 'branches' => []])
             ->call('addBranch');
         $id = $lw->instance()->order['branches'][0];
         $lw->set("branches.{$id}.title.".app(SiteLocaleContext::class)->default(), 'Kho')->call('save')->assertHasNoErrors();
     }, site: 2);
 
-    expect(scGet('footer')['factories'])->toHaveCount(2)
-        ->and(scGet('footer', 2)['about'])->toBe('Site hai')->and(scGet('footer', 2)['factories'])->toHaveCount(1);
+    expect(chromeScreenGet('footer')['factories'])->toHaveCount(2)
+        ->and(chromeScreenGet('footer', 2)['about'])->toBe('Site hai')->and(chromeScreenGet('footer', 2)['factories'])->toHaveCount(1);
 });
 
 it('is in the settings menu right after the general information', function (): void {
-    $html = (string) $this->actingAs(scMember())->get('http://a.test/admin/settings/general')->assertOk()->getContent();
+    $html = (string) $this->actingAs(chromeScreenMember())->get('http://a.test/admin/settings/general')->assertOk()->getContent();
     expect(strpos($html, '/admin/settings/header-footer'))->toBeGreaterThan(0)
         ->toBeLessThan(strrpos($html, '/admin/settings/appearance'));
 });
