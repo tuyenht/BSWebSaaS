@@ -401,7 +401,12 @@ it('refuses a category change that would bring live posts without facts under th
         $live->update(['status' => 'draft']);
         expect($reason($detach))->toBe('document_kind_required');   // a draft keeps a type too
         ldpPost($category);
-        expect($reason($move))->toBe('section_locked')   // its posts may join the section, the category itself may not
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        expect($reason($move))->toBe('section_locked');   // its posts may join the section, the category itself may not
+        DB::disableQueryLog();
+        // refused whatever the files are, so none of them is held for it
+        expect(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_contains($sql, 'from "media"') && str_contains($sql, 'for key share')))->toBe([])
             ->and($category->fresh()->parent_id)->toBeNull()
             ->and($reason($delete))->toBeNull()
             ->and($post->fresh()->primaryCategory()?->id)->toBe($documents->id);

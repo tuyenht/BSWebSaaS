@@ -50,6 +50,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\WorkflowState;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -802,6 +803,36 @@ it('waits for the move to the Trash of a file whose post comes into the library'
             ->and($made['news']->fresh()->parent_id)->toBe($made['news']->parent_id);
     });
 })->with(['its category moves', 'its category is deleted, its posts re-filed', 'its category is merged into a group', 'its category is deleted, a group moves up']);
+
+it('keeps in the Trash the only file of a post that comes into the library, until the change is done', function (string $change, bool $postInTrash): void {
+    $made = app(Tenancy::class)->enter(1, function () use ($postInTrash): array {
+        $made = dlbComing();
+        $made['file']->delete();
+        $postInTrash && $made['post']->delete();
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    $admin = DB::connection('pgsql_admin');
+    // the file as somebody who takes it back out of the Trash would find it: held, or free
+    $free = static fn (): array => $admin->table('media')->where('id', $made['file']->id)->lock('for update skip locked')->pluck('id')->all();
+    expect($free())->toBe([$made['file']->id]);
+    $found = null;
+    DB::listen(function (QueryExecuted $query) use (&$found, $free): void {
+        if ($found === null && $query->connectionName !== 'pgsql_admin' && preg_match('/^\s*(update|insert into|delete from) "?(entry_)?taxonomies/i', $query->sql) === 1) {
+            $found = $free();
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($made, $change): void {
+        expect(dlbReason(static fn () => match ($change) {
+            'its category moves' => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true),
+            'its category is deleted' => app(DeleteTaxonomy::class)->handle($made['news']->fresh(), CategoryItemsOnDelete::Reassign, $made['group']->fresh(), evenIfSectionChanges: true),
+        }))->toBe('documents_no_file');
+    });
+    expect($found)->toBe([])
+        ->and($free())->toBe([$made['file']->id]);
+})->with(['its category moves', 'its category is deleted'])->with(['the post is on the website' => false, 'the post is in the Trash' => true]);
 
 it('locks every post of a category that goes, then their files, before it writes a category', function (): void {
     app(Tenancy::class)->enter(1, function (): void {

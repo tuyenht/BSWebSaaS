@@ -154,26 +154,28 @@ final readonly class LegalDocumentFiles
     /**
      * @param  Builder<Mediable>  $rows  the document rows of the posts whose files are held, as holdAll() says
      * @param  list<string>  $also  storage keys of other files held in the same read, so all of them are locked in one order
+     * @param  bool  $trashAlone  hold the files in the Trash also when there is no other: for a caller that counts the files later on
      */
-    private static function holdFiles(Builder $rows, array $also = []): bool
+    private static function holdFiles(Builder $rows, array $also = [], bool $trashAlone = false): bool
     {
         $rows->select('media_id');
         $live = Media::query()->where(static fn (Builder $files) => $files->whereIn('id', clone $rows)
             ->when($also !== [], static fn (Builder $files) => $files->orWhereIn('storage_key', $also)))
             ->orderBy('id')->lock('for key share')->pluck('id');
-        if ($live->isEmpty()) {
-            return false;
+        if ($live->isNotEmpty() || $trashAlone) {
+            Media::onlyTrashed()->whereIn('id', $rows)->orderBy('id')->lock('for key share skip locked')->pluck('id');
         }
-        Media::onlyTrashed()->whereIn('id', $rows)->orderBy('id')->lock('for key share skip locked')->pluck('id');
 
-        return true;
+        return $live->isNotEmpty();
     }
 
     /**
      * For a change that can turn posts on the website into documents of the library: the published posts with a stored
      * document (in the Trash too) are locked in the order of their ids, then their files as holdAll() holds them. A
-     * file on its way to the Trash is waited for, so the change then counts its post as one without a file. A post
-     * without a stored document has no file to lose. The caller asks before it writes a category: a save holds its
+     * file on its way to the Trash is waited for, so the change then counts its post as one without a file. One that is
+     * in the Trash stays there until the change is done, also when the post has no other: taken out and sent back
+     * meanwhile, it would be counted as a file the post no longer has. A post without a stored document has no file
+     * to lose. The caller asks before it writes a category: a save holds its
      * post first, then its categories.
      *
      * @param  list<int>|null  $categories  only the posts filed first under one of these; null: every one
@@ -207,7 +209,7 @@ final readonly class LegalDocumentFiles
     {
         $posts = $entries->orderBy('id')->lockForUpdate()->pluck('id')->all();
         if ($posts !== []) {
-            self::holdFiles(self::rows()->whereIntegerInRaw('mediable_id', $posts), $also);
+            self::holdFiles(self::rows()->whereIntegerInRaw('mediable_id', $posts), $also, trashAlone: true);
         }
     }
 
