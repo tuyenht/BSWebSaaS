@@ -15,6 +15,13 @@ on:
     # 02:30 in Vietnam (UTC+7). Off the hour: GitHub delays schedules queued at :00.
     - cron: '30 19 * * *'
   workflow_dispatch:
+  # Only the Pest jobs, with the runner's clock ahead: called by tests-days-ahead.yml, whose runs are its own and
+  # are not a full run for a deploy.
+  workflow_call:
+    inputs:
+      clock_ahead_days:
+        type: number
+        required: true
 
 # The job token only reads the repository: no job writes to it, and the token is handed to every
 # step, including the dependency installs that run third-party code. A job that ever needs more
@@ -26,7 +33,7 @@ permissions:
 # is never stopped once it has started; a second one for the same ref waits its turn, and a third
 # replaces the one still waiting.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ inputs.clock_ahead_days && 'days-ahead-' || '' }}${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Runners are pinned, not `ubuntu-latest`: GitHub moves that label to Ubuntu 26 from 19/10/2026,
@@ -135,7 +142,7 @@ jobs:
   static:
     name: Static checks (pint · phpstan · lang)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && !inputs.clock_ahead_days && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -383,6 +390,21 @@ jobs:
           echo '<?php register_shutdown_function(static fn () => fwrite(STDERR, "\nPeak memory of a PHP process of this step: ".intdiv(memory_get_peak_usage(true), 1048576)."M of ".ini_get("memory_limit")."\n"));' > "$RUNNER_TEMP/peak.php"
           php -d memory_limit=4G -d auto_prepend_file="$RUNNER_TEMP/peak.php" vendor/bin/pest --testsuite=Arch
 
+      # tests-days-ahead.yml only. The lanes' database servers follow: a container has the runner's clock. It comes
+      # after every step that downloads something, as those need the real time; the run page shows this step as days
+      # long. No more than 28 days: GitHub's own certificates can be out of date for a clock moved far, and the runner
+      # would lose its connection. Should that happen within 28 days, ask for fewer.
+      - name: Move the clock ahead
+        id: clock
+        if: ${{ matrix.shard != 'arch' && inputs.clock_ahead_days }}
+        env:
+          DAYS: ${{ inputs.clock_ahead_days }}
+        run: |
+          if ! [[ "$DAYS" =~ ^[1-9][0-9]?$ ]] || [ "$DAYS" -gt 28 ]; then echo "clock_ahead_days must be 1 to 28: $DAYS"; exit 1; fi
+          sudo timedatectl set-ntp false
+          sudo date -u -s "+$DAYS days"
+          echo "moved=true" >> "$GITHUB_OUTPUT"
+
       - name: Pest (unit · feature · query-budget) lanes of job ${{ matrix.shard }}
         if: matrix.shard != 'arch'
         env:
@@ -396,6 +418,15 @@ jobs:
           total=$(((JOBS - 1) * PEST_LANES))
           first=$(((JOB - 1) * PEST_LANES + 1))
           scripts/ci-pest-lanes.sh "$first" "$((first + PEST_LANES - 1))" "$total"
+
+      # The later steps, and the runner itself, talk to GitHub again: back to the real time first.
+      - name: Put the clock back
+        if: ${{ always() && steps.clock.outputs.moved == 'true' }}
+        env:
+          DAYS: ${{ inputs.clock_ahead_days }}
+        run: |
+          sudo date -u -s "$DAYS days ago"
+          sudo timedatectl set-ntp true
 
       # Every lane's log in full, in a group of its own, whether the lanes passed, failed or were stopped.
       - name: Lane logs
@@ -411,7 +442,7 @@ jobs:
   guardrails:
     name: Guardrails (pint · phpstan · pest · migrate)
     needs: [changes, static, pest, deploy-engine]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && !inputs.clock_ahead_days && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
@@ -430,7 +461,7 @@ jobs:
   deploy-engine:
     name: Deploy engine (its own suite)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    if: ${{ !cancelled() && !inputs.clock_ahead_days && needs.changes.outputs.engine != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -447,7 +478,7 @@ jobs:
   frontend:
     name: Frontend build (Vite + Tailwind)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && !inputs.clock_ahead_days && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -521,7 +552,7 @@ jobs:
   cwv:
     name: Core Web Vitals + a11y (Lighthouse · axe)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.pages != 'false' }}
+    if: ${{ !cancelled() && !inputs.clock_ahead_days && needs.changes.outputs.pages != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -847,7 +878,7 @@ jobs:
   admin-a11y:
     name: Admin a11y (axe · rendered screens)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.pages != 'false' }}
+    if: ${{ !cancelled() && !inputs.clock_ahead_days && needs.changes.outputs.pages != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
