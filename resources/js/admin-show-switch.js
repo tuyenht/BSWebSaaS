@@ -23,6 +23,19 @@ function placeOf(el) {
     return top;
 }
 
+// In a column that stays on screen (sticky or fixed) scrolling leaves the place where it is in the window, so the
+// sum above would read every scroll as new content and follow the page to its end.
+function pinned(el) {
+    for (let box = el; box; box = box.parentElement) {
+        const position = box.ownerDocument.defaultView?.getComputedStyle(box).position;
+        if (position === 'sticky' || position === 'fixed') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /**
  * Looks for what `find` answers until it has taken the focus and still holds it at the next look (something
  * else on the page may take it back), then ends for good. Also ends when the tries run out, when `root` has
@@ -46,7 +59,7 @@ export function seek(root, find, { ready = null, tries = TRIES, scroll = () => (
         }
         const el = held ?? find();
         if (asks > 0 && el && document.activeElement === el) {
-            if (!follow) {
+            if (!follow || pinned(el)) {
                 return;
             }
             held = el;

@@ -235,6 +235,17 @@ test('content drawn above the place after the jump moves the page to it again', 
     assert.equal(scrolls.length, 1, 'a place that stays is not scrolled to again');
 });
 
+test('a place in a column that stays on screen is not followed', async (t) => {
+    for (const position of ['sticky', 'fixed']) {
+        t.mock.timers.reset();
+        const { field, spot } = await landed(t);
+        field.parentElement.style.position = position;
+        spot.top = 294;
+        looks(t, 6);
+        assert.equal(scrolls.length, 0, position);
+    }
+});
+
 test('a person who has scrolled or typed is not moved by late content', async (t) => {
     for (const event of ['wheel', 'keydown', 'touchstart', 'pointerdown']) {
         t.mock.timers.reset();
