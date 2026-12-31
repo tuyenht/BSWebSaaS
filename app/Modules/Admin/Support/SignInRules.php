@@ -20,9 +20,9 @@ use Throwable;
  *
  * platform_settings group `security`, key `sign_in_rules`: {"password_min": int, "tries": int}. A number that
  * is missing, not a whole number or out of its range reads as its default, and so do both when the row
- * cannot be read: nobody is kept from signing in by this setting. Read from the row where it is used; only
- * the public sign-up form, which keeps to its query budget, takes the length from a shared copy that every
- * change drops (sharedPasswordMin()). Only the platform's super admin changes them.
+ * cannot be read: nobody is kept from signing in by this setting. Read from the row where it is used; the
+ * public sign-up form and the length the account page names, which keep to their query budgets, take it from
+ * a shared copy that every change drops (sharedPasswordMin()). Only the platform's super admin changes them.
  */
 final readonly class SignInRules
 {
