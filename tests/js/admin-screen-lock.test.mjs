@@ -75,6 +75,14 @@ function fromOtherTab(value) {
     window.localStorage.setItem(MARK, JSON.stringify(value));
     window.dispatchEvent(new window.StorageEvent('storage', { key: MARK }));
 }
+// The tests share one document. The page that was asked for would start anew: here a covered tab that gets its own
+// member's page does, and is opened after the test.
+function arrived() {
+    open();
+    fromOtherTab({ key: 'k1', by: null, locked: true });
+    box.destroy();
+    open();
+}
 const restored = () => window.dispatchEvent(Object.assign(new window.Event('pageshow'), { persisted: true }));
 
 beforeEach(() => {
@@ -226,6 +234,8 @@ test('a covered tab that is given another member’s page asks the server for it
     assert.equal(mark().by, 'm1');
     assert.deepEqual(moves, ['reload', 'reload']);
     assert.equal(covered(), true);
+    restored(); // left before the new page was there, and shown again by Back
+    assert.deepEqual(moves, ['reload', 'reload', 'reload']);
     box.destroy();
     open();
 });
@@ -653,7 +663,7 @@ test('a lock page shown by wire:navigate asks the server for the page itself', (
     assert.deepEqual(moves, ['reload']);
     assert.equal(covered(), true);
     assert.equal(sent.length, 0);
-    document.documentElement.removeAttribute('data-bs-covered'); // the browser has gone
+    arrived();
 });
 
 test('a page without the box is loaded again while the tab is covered, and left alone otherwise', () => {
@@ -672,8 +682,13 @@ test('a restored page of another session is hidden and loaded again', () => {
     window.localStorage.setItem(MARK, JSON.stringify({ key: 'k2', by: 'm2', locked: false }));
     restored();
     assert.deepEqual(moves, ['reload']);
-    assert.equal(document.documentElement.hasAttribute('data-bs-covered'), true);
-    document.documentElement.removeAttribute('data-bs-covered'); // the browser has gone
+    assert.equal(covered(), true);
+    box.destroy();
+    open(); // a page kept by Livewire, drawn before the one asked for is there
+    assert.deepEqual(moves, ['reload', 'reload']);
+    assert.equal(covered(), true);
+    assert.equal(mark().key, 'k2');
+    arrived();
 });
 
 test('the style hides everything but the box while covered, and keeps it off the paper', () => {

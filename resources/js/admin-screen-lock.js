@@ -131,6 +131,7 @@ function follow(restored = false) {
         }
     } else if (restored && mark.key !== box.key) {
         // another session since: only the server says what it may see
+        leaving = true;
         document.documentElement.setAttribute(COVERED, '');
         window.location.reload();
     }
@@ -241,7 +242,8 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             // a page left while covered comes back as it was drawn then, open but not modal
             this.$root.removeAttribute('open');
             this.listen();
-            leaving = (page && boxes > 1) || (covered && member !== coveredBy);
+            // A page drawn while an uncovered one is asked for again waits as well.
+            leaving = (leaving && !covered) || (page && boxes > 1) || (covered && member !== coveredBy);
             if (leaving) {
                 // Shown by wire:navigate, perhaps from an answer fetched earlier, or another member's page under this
                 // one's cover: ask the server for the page itself. It also drops the pages Livewire keeps for Back.
@@ -489,7 +491,9 @@ window.addEventListener('storage', (event) => {
     }
 });
 window.addEventListener('pageshow', (event) => {
-    if (event.persisted) {
+    if (event.persisted && leaving) {
+        window.location.reload(); // left before the page it asked for was there
+    } else if (event.persisted) {
         follow(true);
     }
 });
