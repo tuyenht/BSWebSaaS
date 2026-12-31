@@ -53,10 +53,12 @@ final readonly class AiProviderCall
         return in_array(self::driverOf($name), self::DRIVERS, true);
     }
 
-    public static function send(Agent&HasStructuredOutput $agent, string $prompt, string $task, string $model, int $timeout): StructuredAgentResponse
+    /** $meter: the running part's; it learns that a call was sent, and with which key, whatever comes of the call. */
+    public static function send(Agent&HasStructuredOutput $agent, string $prompt, string $task, string $model, int $timeout, ?AiUsageMeter $meter = null): StructuredAgentResponse
     {
         $name = self::providerOf($task);
         $key = app(AiKeySource::class)->keyFor($name);
+        $meter?->sent($key?->keyId, $key?->providerId);
         $response = $key === null
             ? $agent->prompt($prompt, provider: $name, model: $model, timeout: $timeout)
             : self::withStoredKey($agent, $prompt, $name, $model, $timeout, $key);

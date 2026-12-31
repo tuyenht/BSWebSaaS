@@ -138,6 +138,8 @@ final readonly class AiKeyVault
 
         return new AiStoredKey(
             $this->cipher->decrypt($key->ulid, $provider['ulid'], $provider['base_url'], Cast::string($row['secret_encrypted'] ?? null), Cast::int($row['cipher_version'] ?? null)),
+            $key->id,
+            $key->provider_id,
             $provider['base_url'],
         );
     }

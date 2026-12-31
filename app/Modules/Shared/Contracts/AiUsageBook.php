@@ -55,7 +55,8 @@ interface AiUsageBook
      * of every provider call of the attempt and their cost (micro-USD) are recorded with it, whatever
      * $status is: the provider billed them even when nothing was charged. $inputTokens counts all the
      * input tokens; $cacheReadTokens and $cacheWriteTokens the part of them read from and written to
-     * the prompt cache (priced on their own in $costMicroUsd).
+     * the prompt cache (priced on their own in $costMicroUsd). $channelId: the catalog channel the calls went
+     * through, and $keyId: the stored key they used; null when none was, or it is not known for certain.
      */
     public function settle(
         AiHold $hold,
@@ -69,6 +70,8 @@ interface AiUsageBook
         int $costMicroUsd = 0,
         int $cacheReadTokens = 0,
         int $cacheWriteTokens = 0,
+        ?int $channelId = null,
+        ?int $keyId = null,
     ): ?int;
 
     /** Lets $hold go at once (never throws: a failure is reported and left to the hold's expiry). */

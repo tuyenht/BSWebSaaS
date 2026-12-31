@@ -160,20 +160,21 @@ final readonly class PlanTextsAiRun
         return $done;
     }
 
-    /** The attempt and its cost, in the platform's own part of the AI ledger. */
+    /** The attempt, its cost, its channel and its key, in the platform's own part of the AI ledger. */
     private function record(AiSlot $slot, User $actor, bool $ok): void
     {
         $use = $slot->usage;
+        $channel = AiGateway::channelOf(AiTask::Translate, $use);
         $this->ledger->settlePlatform(new AiAttempt(
             ulid: Str::upper($slot->attempt()),
             requestUlid: Str::upper($slot->attempt()),
             attempt: 1,
             task: AiTask::Translate->recordedAs(),
-            channelId: AiQuotaBook::ENV_CHANNEL,
-            keyId: null,
+            channelId: $channel ?? AiQuotaBook::ENV_CHANNEL,
+            keyId: $use->keyId(),
             status: $ok ? 'ok' : 'failed',
             period: $this->ai->period(),
-            costMicroUsd: AiGateway::costMicroUsd(AiTask::Translate, $use->inputTokens(), $use->outputTokens(), $use->cacheReadTokens(), $use->cacheWriteTokens(), $slot->startedAt()),
+            costMicroUsd: AiGateway::costMicroUsd(AiTask::Translate, $use->inputTokens(), $use->outputTokens(), $use->cacheReadTokens(), $use->cacheWriteTokens(), $slot->startedAt(), $channel),
             errorCode: $ok ? null : 'no_answer',
             inputTokens: $use->inputTokens(),
             outputTokens: $use->outputTokens(),
