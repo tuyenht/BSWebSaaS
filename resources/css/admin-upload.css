@@ -32,21 +32,22 @@
 .mp-upmain { flex: 1 1 auto; min-width: 0; }
 .mp-upr {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 8px;
     min-width: 0;
     font-size: calc(0.8125rem + var(--user-text-boost));
     color: var(--color-text);
 }
-.mp-upnm { display: block; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.mp-upnm { display: block; flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
 .mp-ups {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
     gap: 4px;
     font-size: calc(0.75rem + var(--user-text-boost));
     font-weight: 600;
-    white-space: nowrap;
 }
 .mp-up[data-st='run'] .mp-ups { color: var(--color-text-muted); }
 .mp-up[data-st='done'] .mp-ups { color: var(--color-success-text); }
@@ -308,4 +309,84 @@
 @container (width < 40rem) {
     :root:is([data-text-size='lg'], [data-text-size='xl'], [data-text-size='xxl']) .mp-more-col { display: none; }
     :root:is([data-text-size='lg'], [data-text-size='xl'], [data-text-size='xxl']) .mp-more-sub { display: block; }
+}
+
+/* «Google Drive» (board 13): the chosen files come from Google's own window */
+.mp-gstate { display: flex; flex-direction: column; align-items: center; width: 100%; box-sizing: border-box; text-align: center; }
+.mp-gstate[hidden], .mp-gnote[hidden], .mp-gbtn [hidden] { display: none; }
+.mp-gtile {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 72px;
+    height: 72px;
+    border-radius: 18px;
+    font-size: calc(2.25rem + var(--user-text-boost));
+    background: color-mix(in srgb, var(--mp-c-gdrive, #1a73e8) 10%, transparent);
+    color: var(--mp-c-gdrive, #1a73e8);
+}
+.mp-gwait {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    font-size: calc(1.625rem + var(--user-text-boost));
+    background: color-mix(in srgb, var(--color-primary-text) 8%, transparent);
+    color: var(--color-primary-text);
+}
+.mp-gwait.ok { background: color-mix(in srgb, var(--color-success-base) 12%, transparent); color: var(--color-success-text); }
+.mp-gwait.bad { background: color-mix(in srgb, var(--color-danger) 10%, transparent); color: var(--color-danger-text); }
+.mp-gspin { animation: mp-gspin 1s linear infinite; }
+@keyframes mp-gspin { to { transform: rotate(360deg); } }
+.mp-gnote {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    border-radius: 6px;
+    text-align: left;
+    font-size: calc(0.875rem + var(--user-text-boost));
+    line-height: 1.5;
+    color: var(--color-text-strong);
+    overflow-wrap: anywhere;
+}
+.mp-gnote > [data-gd-note-icon] { flex: none; font-size: calc(1.125rem + var(--user-text-boost)); line-height: 1.3; }
+.mp-gnote > [data-gd-note-icon] > svg { display: block; width: 1em; height: 1.3em; }
+.mp-gnote[data-k='info'] { background: color-mix(in srgb, var(--color-primary-text) 8%, var(--color-surface)); }
+.mp-gnote[data-k='info'] > [data-gd-note-icon] { color: var(--color-primary-text); }
+.mp-gnote[data-k='warn'] { background: color-mix(in srgb, var(--color-warning) 16%, var(--color-surface)); }
+.mp-gnote[data-k='warn'] > [data-gd-note-icon] { color: var(--color-warning-text); }
+.mp-gnote[data-k='err'] { background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface)); color: var(--color-danger-text); }
+.mp-gbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: var(--spacing-control);
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 0 20px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font: inherit;
+    font-size: calc(0.875rem + var(--user-text-boost));
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: center;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.mp-gbtn.p { background: var(--color-primary); color: var(--color-on-primary); }
+.mp-gbtn.o { border-color: var(--color-border-input); background: var(--color-surface); color: var(--color-primary-text); }
+.mp-gbtn.g { background: transparent; color: var(--color-text); }
+.mp-gbtn > svg, .mp-gbtn [data-gd-start-icon] { flex: none; }
+.mp-upbar.mp-gbar > span { width: 40%; animation: mp-gslide 1.2s ease-in-out infinite alternate; }
+@keyframes mp-gslide { to { transform: translateX(150%); } }
+@media (prefers-reduced-motion: reduce) {
+    .mp-gspin, .mp-upbar.mp-gbar > span { animation: none; }
 }

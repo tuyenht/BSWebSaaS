@@ -67,7 +67,7 @@
             </div>
 
             <footer class="auth-footer">
-                <p>&copy; {{ now()->year }}
+                <p>&copy; {{ now(\App\Modules\Tenancy\Context\SiteTime::DEFAULT_ZONE)->year }}
                     <a href="{{ config('admin.brand.company_url') }}" target="_blank" rel="noopener noreferrer">{{ config('admin.brand.company') }}</a>.
                     {{ __('auth.rights') }}</p>
             </footer>
