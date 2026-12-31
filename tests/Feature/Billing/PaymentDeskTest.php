@@ -120,9 +120,10 @@ it('keeps an order waiting for its 7 late days and the 3 staff have to confirm, 
 });
 
 it('keeps in front of staff, for 3 days, the order whose money came on the last evening of its late days', function (string $purpose): void {
+    // opened before the clock is set: the database dates the order by its own clock and refuses one due before it was made
+    $ulid = pdkOrder('GGGG8888');
     $this->travelTo(CarbonImmutable::parse('2026-12-25 01:00', 'UTC'));
     $staff = pdkStaff();
-    $ulid = pdkOrder('GGGG8888');
     DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $purpose): void {
         $admin->statement('set local session_replication_role = replica');
         if ($purpose === 'new') {
