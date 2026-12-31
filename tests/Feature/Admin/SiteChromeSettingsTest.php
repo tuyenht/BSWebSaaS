@@ -494,22 +494,22 @@ it('is seen, opened and saved by a super admin signed in for support, on record 
         ->and($saved->meta)->toEqual(['parts' => ['header']]);
 });
 
-it('stays closed under support to staff who are no super admin, and to a member without settings.manage', function (string $role, array $permissions): void {
+it('stays closed under support to staff who are no super admin, and to a member without settings.manage', function (string $role, array $permissions, string $why): void {
     chromeScreenSearchable();
     [$header, $footer] = chromeScreenAwkward();
     $member = chromeScreenOwner($permissions);
     chromeScreenEnter(chromeScreenStaff($role), $member);
 
     expect(chromeScreenSearch('chân trang'))->not->toContain('/admin/settings/header-footer');
-    $page = (string) chromeScreenVisit('/admin/settings/header-footer')->assertOk()->assertSee('Màn này chưa mở cho website')->assertDontSee('NHÀ MÁY 1')->getContent();
+    $page = (string) chromeScreenVisit('/admin/settings/header-footer')->assertOk()->assertSee('Màn này chưa mở cho website')->assertSee($why)->assertDontSee('NHÀ MÁY 1')->getContent();
     expect($page)->not->toContain('href="http://a.test/admin/settings/header-footer"');
     chromeScreenPost($page, 'save', updates: ['header.sticky' => false])->assertForbidden();
 
     $this->assertAuthenticatedAs($member);   // refused by the screen: the support session itself goes on
     expect(chromeScreenGet('header'))->toEqual($header)->and(chromeScreenGet('footer'))->toEqual($footer)->and(chromeScreenAudits())->toBe(0);
 })->with([
-    'support staff, as the owner' => ['support', ['settings.manage', 'media.view', 'menus.manage']],
-    'a super admin, as a member without the right' => ['super_admin', ['entries.view']],
+    'support staff, as the owner' => ['support', ['settings.manage', 'media.view', 'menus.manage'], 'chỉ dành cho quản trị nền tảng'],
+    'a super admin, as a member without the right' => ['super_admin', ['entries.view'], 'chưa có quyền sửa cài đặt'],
 ]);
 
 it('refuses a page opened under support once the staff member is no longer a super admin', function (): void {

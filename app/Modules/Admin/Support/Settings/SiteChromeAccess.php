@@ -40,6 +40,12 @@ final readonly class SiteChromeAccess
         return $this->platform->isSuperAdmin($user) || $this->superAdminBehind();
     }
 
+    /** A super admin is working here, but the member they stand for may not change settings. */
+    public function memberLacksRight(): bool
+    {
+        return ! Gate::allows('settings.manage') && $this->superAdminBehind();
+    }
+
     /** @throws AuthorizationException */
     public function authorize(): void
     {
