@@ -83,7 +83,7 @@
                     <div>
                         <label class="{{ $lab }}" for="ch-{{ $id }}-{{ $field }}"><span>{{ __('admin.chrome.br.'.$field) }}</span>@if ($field === 'map_query')<span class="ms-auto text-caption font-normal tabular-nums {{ $queryLen > \App\Modules\Admin\Support\Settings\BranchList::MAX_MAP_QUERY ? 'text-danger-text' : 'text-text-muted' }}">{{ $queryLen }}/{{ \App\Modules\Admin\Support\Settings\BranchList::MAX_MAP_QUERY }}</span>@endif</label>
                         <input id="ch-{{ $id }}-{{ $field }}" type="text" class="{{ $input }}" wire:model.live.blur="branches.{{ $id }}.{{ $field }}" placeholder="{{ $ph }}" @foreach ($extra as $a => $v) {{ $a }}="{{ $v }}" @endforeach @if ($err !== '') aria-invalid="true" @endif aria-describedby="ch-{{ $id }}-{{ $field }}-d">
-                        @if ($err !== '')<x-bs-admin::field-error id="ch-{{ $id }}-{{ $field }}-d" class="mt-1">{{ $err }}</x-bs-admin::field-error>@else<p id="ch-{{ $id }}-{{ $field }}-d" class="{{ $hint }}">{{ __('admin.chrome.br_hint.'.$field) }}</p>@endif
+                        @if ($err !== '')<x-bs-admin::field-error id="ch-{{ $id }}-{{ $field }}-d" class="mt-1">{{ $err }}</x-bs-admin::field-error>@else<p id="ch-{{ $id }}-{{ $field }}-d" class="{{ $hint }}">{{ __('admin.chrome.br_hint.'.$field) }}@if ($field === 'map_url' && $mapHosts !== '') {{ __('admin.chrome.br_hint.map_url_hosts', ['hosts' => $mapHosts]) }}@endif</p>@endif
                     </div>
                 @endforeach
             </div>

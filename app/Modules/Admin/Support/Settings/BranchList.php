@@ -18,7 +18,8 @@ use Illuminate\Database\Eloquent\Builder;
  * content-pack loader, and meant for the settings screen too, so both store the same shape.
  *
  * checked() looks at the input only (no database): at most MAX_ITEMS items; each an object with
- * only the known fields (FIELDS) and a title; a `key` (a short slug, unique in the list); texts as
+ * only the known fields (FIELDS) and a title (in the website's default language when the caller names it:
+ * a page in any other language falls back to that one alone); a `key` (a short slug, unique in the list); texts as
  * a plain string or a {locale: text} map of at most StorefrontChrome::MAX_FOOTER_TEXT characters;
  * a whole number of m²; a phone number that can be dialled; a map link the footer may show; a map search text of at most
  * MAX_MAP_QUERY characters; latitude −90…90 and longitude −180…180 given together, with at most
@@ -37,7 +38,7 @@ use Illuminate\Database\Eloquent\Builder;
  *
  * Refusals are SettingsChangeRejected with `field` = "factories", "factories.N" or
  * "factories.N.<field>" (N from 0) and `reason`: branches_invalid, branches_too_many,
- * branch_invalid, field_invalid, key_invalid, key_duplicate, title_required, text_invalid,
+ * branch_invalid, field_invalid, key_invalid, key_duplicate, title_required, default_required, text_invalid,
  * area_invalid, phone_invalid, map_url_invalid, map_query_invalid, lat_invalid, lng_invalid,
  * coordinates_invalid, approximate_invalid, image_invalid.
  *
@@ -67,7 +68,7 @@ final class BranchList
      *
      * @throws SettingsChangeRejected
      */
-    public static function checked(mixed $factories): array
+    public static function checked(mixed $factories, ?string $default = null): array
     {
         if ($factories === null) {
             return [];
@@ -111,6 +112,9 @@ final class BranchList
             }
             if (! self::hasText($item['title'] ?? null)) {
                 throw new SettingsChangeRejected('title_required', "{$at}.title");
+            }
+            if ($default !== null && SiteChromeDraft::current($item['title'] ?? null, $default, $default) === '') {
+                throw new SettingsChangeRejected('default_required', "{$at}.title");
             }
 
             $area = $item['area_m2'] ?? null;
@@ -168,9 +172,9 @@ final class BranchList
      *
      * @throws SettingsChangeRejected
      */
-    public static function stored(mixed $factories): array
+    public static function stored(mixed $factories, ?string $default = null): array
     {
-        $items = self::checked($factories);
+        $items = self::checked($factories, $default);
 
         $keys = [];
         $ids = [];

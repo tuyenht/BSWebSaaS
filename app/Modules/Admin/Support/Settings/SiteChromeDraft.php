@@ -200,18 +200,19 @@ final class SiteChromeDraft
     }
 
     /**
-     * The footer paths whose input changed, with their new stored value (null = the key goes away).
+     * The footer paths whose input changed, with their new stored value (null = the key goes away). Words
+     * come as the changed languages alone (textChanges), for the write to put into the text as it is then.
      *
      * @param  array<string, mixed>  $draft
      * @param  array<string, mixed>  $loaded
      * @return array<string, mixed>
      */
-    public static function footerChanges(mixed $stored, array $draft, array $loaded, string $default): array
+    public static function footerChanges(array $draft, array $loaded): array
     {
         $out = [];
         foreach (self::FOOTER_TEXTS as $field => $path) {
             if (! self::same($draft[$field] ?? null, $loaded[$field] ?? null)) {
-                $out[$path] = self::mergeText(data_get(Cast::arr($stored), $path), Cast::arr($draft[$field] ?? null), Cast::arr($loaded[$field] ?? null), $default);
+                $out[$path] = self::textChanges(Cast::arr($draft[$field] ?? null), Cast::arr($loaded[$field] ?? null));
             }
         }
         if (! self::same($draft['year'] ?? null, $loaded['year'] ?? null)) {
@@ -391,16 +392,44 @@ final class SiteChromeDraft
      */
     private static function mergeText(mixed $stored, array $draft, array $loaded, string $default): ?array
     {
-        $text = is_array($stored) ? $stored : (is_string($stored) && trim($stored) !== '' ? [$default => $stored] : []);
+        return self::putText($stored, self::textChanges($draft, $loaded), $default);
+    }
+
+    /**
+     * The languages whose words were edited, with their new words ('' = the language's words go away).
+     *
+     * @param  array<array-key, mixed>  $draft
+     * @param  array<array-key, mixed>  $loaded
+     * @return array<string, string>
+     */
+    private static function textChanges(array $draft, array $loaded): array
+    {
+        $out = [];
         foreach ($draft as $locale => $new) {
             $new = trim(Cast::string($new));
-            if ($new === trim(Cast::string($loaded[$locale] ?? null))) {
-                continue;
+            if ($new !== trim(Cast::string($loaded[$locale] ?? null))) {
+                $out[(string) $locale] = $new;
             }
-            if ($new === '') {
+        }
+
+        return $out;
+    }
+
+    /**
+     * A stored text with textChanges() put in, every other language as stored; null when no words are left.
+     *
+     * @param  array<array-key, mixed>  $changes
+     * @return array<array-key, mixed>|null
+     */
+    public static function putText(mixed $stored, array $changes, string $default): ?array
+    {
+        $text = is_array($stored) ? $stored : (is_string($stored) && trim($stored) !== '' ? [$default => $stored] : []);
+        foreach ($changes as $locale => $words) {
+            $words = trim(Cast::string($words));
+            if ($words === '') {
                 unset($text[$locale]);
             } else {
-                $text[$locale] = $new;
+                $text[$locale] = $words;
             }
         }
 

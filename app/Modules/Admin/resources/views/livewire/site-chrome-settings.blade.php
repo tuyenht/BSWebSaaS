@@ -139,7 +139,7 @@
                                 </div>
                             </div>
                             @if ($synced)
-                                <div class="{{ $preview }}"><span class="mb-0.5 block text-caption font-semibold text-text-muted">{{ __('admin.chrome.company_now') }}</span>{{ ($companyValues[$id] ?? '') !== '' ? $companyValues[$id] : __('admin.chrome.company_empty') }}</div>
+                                <div class="{{ $preview }}"><span class="mb-0.5 block text-caption font-semibold text-text-muted">{{ __(($companyHas[$id] ?? false) || ($companyValues[$id] ?? '') === '' ? 'admin.chrome.company_now' : 'admin.chrome.company_words') }}</span>{{ ($companyValues[$id] ?? '') !== '' ? $companyValues[$id] : __('admin.chrome.company_empty') }}</div>
                             @else
                                 <div class="{{ $two }}">
                                     <div>
@@ -268,6 +268,13 @@
     </div>
     </x-bs-admin::settings-shell>
     <x-bs-admin::toast :message="$toast" :tone="$toastTone" :seq="$toastSeq" dismiss="dismissToast" :undo="$undo !== null ? 'undoRemove' : null" />
+    {{-- Before the first save on a website that still shows the classic header or footer. --}}
+    <x-bs-admin::confirm-dialog model="askFirst" :title="__('admin.chrome.first_title')" icon="ri-layout-top" warning :ok="__('admin.chrome.first_ok')" ok-icon="ri-check" confirm="confirmFirst" cancel="cancelFirst">
+        @foreach ($first as $part)
+            <x-bs-admin::confirm-line :icon="$part === 'header' ? 'ri-layout-top' : 'ri-layout-bottom'">{{ __('admin.chrome.first_'.$part) }}</x-bs-admin::confirm-line>
+        @endforeach
+        <x-bs-admin::confirm-line icon="ri-information">{{ __('admin.chrome.first_back') }}</x-bs-admin::confirm-line>
+    </x-bs-admin::confirm-dialog>
     @if (! $failed && $canPick)
         @include('admin::partials.media-picker-modal', ['pickedIds' => []])
     @endif

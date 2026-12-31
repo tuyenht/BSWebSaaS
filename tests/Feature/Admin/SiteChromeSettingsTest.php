@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -347,4 +348,97 @@ it('is in the settings menu right after the general information', function (): v
     $html = (string) $this->actingAs(chromeScreenMember())->get('http://a.test/admin/settings/general')->assertOk()->getContent();
     expect(strpos($html, '/admin/settings/header-footer'))->toBeGreaterThan(0)
         ->toBeLessThan(strrpos($html, '/admin/settings/appearance'));
+});
+
+it('asks before the first save turns a classic header or footer into the rich one', function (string $field, mixed $value, string $row): void {
+    chromeScreenOn(function (Testable $lw) use ($field, $value, $row): void {
+        $lw->set($field, $value)->call('save')->assertReturned(false)->assertSet('askFirst', true)
+            ->assertSee(__('admin.chrome.first_'.$row))->assertDontSee(__('admin.chrome.first_'.($row === 'header' ? 'footer' : 'header')));
+        expect(chromeScreenGet($row))->toBeNull();
+        $lw->call('cancelFirst')->assertSet('askFirst', false)->assertSet($field, $value);
+        expect(chromeScreenGet($row))->toBeNull();
+        $lw->call('save')->call('confirmFirst')->assertReturned(true)->assertSet('askFirst', false);
+        expect(chromeScreenGet($row))->not->toBeNull();
+        // from now on the site has the rich one: no question
+        $lw->set($field, is_bool($value) ? ! $value : 'Khác')->call('save')->assertReturned(true);
+    });
+})->with([
+    'header' => ['header.text_size', true, 'header'],
+    'footer' => ['footer.about.vi', 'Gia công cơ khí', 'footer'],
+]);
+
+it('checks the fields before it asks, and again when the answer comes', function (): void {
+    chromeScreenOn(function (Testable $lw): void {
+        $lw->set('footer.year', '20l9')->call('save')->assertSet('askFirst', false)->assertHasErrors('footer.year')
+            ->call('confirmFirst')->assertReturned(false)->assertHasErrors('footer.year');
+    });
+    expect(chromeScreenGet('footer'))->toBeNull();
+});
+
+it('lets go of what was typed on an item that takes the company information', function (string $field, string $value): void {
+    chromeScreenPut('header', ['top_bar' => ['items' => []]]);
+    chromeScreenOn(function (Testable $lw) use ($field, $value): void {
+        $lw->call('addTop');
+        $id = $lw->instance()->order['top'][0];
+        $lw->set("top.{$id}.sync", '0')->set("top.{$id}.{$field}", $value)->set("top.{$id}.sync", '1')
+            ->call('save')->assertHasNoErrors()->assertReturned(true);
+    });
+    expect(chromeScreenGet('header')['top_bar']['items'])->toEqual([['kind' => 'phone', 'sync' => true, 'from' => 'xs']]);
+})->with([
+    'no phone number' => ['value', 'abc'],
+    'too long a text' => ['text.vi', str_repeat('a', 121)],
+]);
+
+it('says whose words an item shows while the company information has none', function (): void {
+    chromeScreenPut('header', ['top_bar' => ['items' => [['kind' => 'address', 'text' => 'Xuân Sơn cũ', 'sync' => true]]]]);
+    chromeScreenOn(fn (Testable $lw) => $lw->assertSee(__('admin.chrome.company_words'))->assertSee('Xuân Sơn cũ')->assertDontSee(__('admin.chrome.company_now')));
+});
+
+it('names the main language when only another one has words', function (): void {
+    chromeScreenEnglish();
+    chromeScreenPut('footer', ['factories' => [['key' => 'a', 'title' => ['vi' => 'Nhà máy 1', 'en' => 'Factory 1']]]]);
+    chromeScreenOn(function (Testable $lw): void {
+        $id = $lw->instance()->order['branches'][0];
+        $lw->set("branches.{$id}.title.vi", '')->call('save')->assertReturned(false)->assertHasErrors("branches.{$id}.title")
+            ->assertSee(__('admin.chrome.err.default_required', ['lang' => 'Tiếng Việt']));
+    });
+    expect(chromeScreenGet('footer')['factories'][0]['title'])->toEqual(['vi' => 'Nhà máy 1', 'en' => 'Factory 1']);
+});
+
+it('says which map links it takes, as the platform is set', function (array $hosts, string $url, bool $taken): void {
+    config(['cms.map_hosts' => $hosts]);
+    chromeScreenPut('footer', ['factories' => [['key' => 'a', 'title' => 'Nhà máy 1']]]);
+    $names = __('admin.chrome.br_hint.map_url_hosts', ['hosts' => implode(', ', $hosts)]);
+    chromeScreenOn(function (Testable $lw) use ($hosts, $url, $taken, $names): void {
+        $id = $lw->instance()->order['branches'][0];
+        $hosts === [] ? $lw->assertDontSee($names) : $lw->assertSee($names);
+        $lw->set("branches.{$id}.map_url", $url);
+        $taken ? $lw->assertHasNoErrors() : $lw->assertHasErrors("branches.{$id}.map_url")
+            ->assertSee($hosts === [] ? __('admin.chrome.err.map_url_invalid') : __('admin.chrome.err.map_url_hosts', ['hosts' => implode(', ', $hosts)]));
+    });
+})->with([
+    'no host set: any website' => [[], 'https://ban-do.example/m', true],
+    'no host set: no web link' => [[], 'ban do', false],
+    'a host set: that one' => [['maps.example', 'bando.example'], 'https://maps.example/m', true],
+    'a host set: another' => [['maps.example', 'bando.example'], 'https://www.google.com/maps', false],
+]);
+
+it('opens with the same few reads however long the lists are', function (): void {
+    $reads = function (int $items, int $branches): int {
+        $pictures = array_map(fn (int $i): int => chromeScreenPicture("anh-{$items}-{$i}")->id, range(1, $branches));
+        chromeScreenPut('header', ['top_bar' => ['items' => array_fill(0, $items, ['kind' => 'address', 'text' => 'Xuân Sơn', 'sync' => false])]]);
+        chromeScreenPut('footer', ['factories' => array_map(static fn (int $id): array => ['key' => "k{$id}", 'title' => "N{$id}", 'image_media_id' => $id], $pictures)]);
+        $member = chromeScreenMember(['settings.manage', 'media.view']);
+        app()->forgetScopedInstances();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        chromeScreenOn(fn (Testable $lw) => $lw->assertSet('failed', false), $member);
+        $count = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $count;
+    };
+    $few = $reads(1, 1);
+
+    expect($reads(4, 12))->toBe($few)->and($few)->toBeLessThanOrEqual(25);
 });

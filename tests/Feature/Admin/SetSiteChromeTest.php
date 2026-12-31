@@ -75,6 +75,23 @@ it('refuses a member without the settings permission', function (): void {
     chromeSave(chromeMember(['menus.manage']), ['sticky' => false]);
 })->throws(AuthorizationException::class);
 
+it('puts each language’s words into the text as it is now, whoever saved the others meanwhile', function (): void {
+    chromePut('footer', ['about' => 'Cũ']);
+    $member = chromeMember();
+    chromeSave($member, [], ['about' => ['en' => 'New'], 'credit.label' => ['vi' => 'Bảo Sơn']]);
+    chromeSave($member, [], ['about' => ['vi' => 'Mới']]);
+    expect(chromeRow('footer'))->toEqual(['about' => ['vi' => 'Mới', 'en' => 'New'], 'credit' => ['label' => ['vi' => 'Bảo Sơn']]]);
+
+    chromeSave($member, [], ['about' => ['vi' => ''], 'credit.label' => ['vi' => '']]);
+    expect(chromeRow('footer'))->toEqual(['about' => ['en' => 'New']]);
+});
+
+it('takes the year as it is where the website is', function (): void {
+    $this->travelTo('2026-12-31 18:00:00 UTC'); // 01:00 on 1 January in Vietnam
+    chromeSave(chromeMember(), [], ['copyright.start_year' => 2027]);
+    expect(chromeRow('footer')['copyright']['start_year'])->toBe(2027);
+});
+
 it('refuses a list another save changed meanwhile, and writes nothing', function (string $list): void {
     chromePut('header', ['top_bar' => ['items' => []]]);
     chromePut('footer', ['factories' => []]);
@@ -91,6 +108,8 @@ it('names the reason of each refusal and writes nothing', function (string $reas
         ->toThrow(fn (SettingsChangeRejected $e) => expect($e->reason)->toBe($reason));
     expect(chromeRow('header'))->toBeNull()->and(chromeRow('footer'))->toBeNull();
 })->with([
+    'item without the main language' => ['default_required', [], [], [['kind' => 'address', 'text' => ['en' => 'Hanoi']]], null],
+    'branch without the main language' => ['default_required', [], [], null, [['title' => ['en' => 'Factory 1']]]],
     'corner' => ['choice_invalid', ['mobile_corner' => 'x'], [], null, null],
     'unknown header key' => ['choice_invalid', ['search' => true], [], null, null],
     'long about' => ['text_invalid', [], ['about' => str_repeat('a', 301)], null, null],

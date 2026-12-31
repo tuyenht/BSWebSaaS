@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
@@ -38,6 +39,9 @@ use Livewire\Component;
  * Rows of the two lists are named by an id of this visit («t0», «b3»), whose order and whose place
  * in the stored list are kept in locked properties: the browser fills in fields, the actions move,
  * add and remove. A branch's picture is held by its library key, never by its row id.
+ *
+ * A website that never saved its header or footer shows the classic one; the first save of either turns it
+ * into the rich one, so that save asks first (confirmFirst).
  *
  * settings.manage on every request and every action; a member without it gets the no-permission
  * card and nothing is read.
@@ -92,6 +96,9 @@ final class SiteChromeSettings extends Component
 
     #[Locked]
     public bool $failed = false;
+
+    /** The question before a save that changes the look of the header or the footer is open. */
+    public bool $askFirst = false;
 
     /** «HH:MM» of the last save in this visit. */
     #[Locked]
@@ -254,6 +261,25 @@ final class SiteChromeSettings extends Component
     #[Authorize('settings.manage')]
     public function save(): bool
     {
+        return $this->attempt(false);
+    }
+
+    /** «Lưu và đổi kiểu»: the save the question was asked for, checked again from the start. */
+    #[Authorize('settings.manage')]
+    public function confirmFirst(): bool
+    {
+        return $this->attempt(true);
+    }
+
+    #[Authorize('settings.manage')]
+    public function cancelFirst(): void
+    {
+        $this->askFirst = false;
+    }
+
+    private function attempt(bool $agreed): bool
+    {
+        $this->askFirst = false;
         if ($this->failed) {
             return false;
         }
@@ -272,6 +298,11 @@ final class SiteChromeSettings extends Component
             }
             $this->notify(__('admin.chrome.toast_invalid', ['count' => count($problems)]), 'error');
             $this->dispatch('chrome-first-error');
+
+            return false;
+        }
+        if (! $agreed && $changes['first'] !== []) {
+            $this->askFirst = true;
 
             return false;
         }
@@ -337,12 +368,15 @@ final class SiteChromeSettings extends Component
             }
         }
         $companyValues = [];
+        $companyHas = [];
         foreach ($this->order['top'] as $id) {
             $row = $this->top[$id];
             $bar = StorefrontChrome::withBusiness(['top_bar' => [[
                 'kind' => $row['kind'] ?? '', 'text' => SiteChromeDraft::current($row['text'] ?? null, $this->locale, $locales->default()), 'href' => null, 'sync' => true,
             ]]], $business);
             $companyValues[$id] = Cast::string(data_get($bar, 'top_bar.0.text'));
+            // with no words of its own, an item shows only when the company has the value
+            $companyHas[$id] = StorefrontChrome::withBusiness(['top_bar' => [['kind' => $row['kind'] ?? '', 'text' => '', 'href' => null, 'sync' => true]]], $business)['top_bar'] !== [];
         }
 
         $view = view('admin::livewire.site-chrome-settings', [
@@ -351,10 +385,13 @@ final class SiteChromeSettings extends Component
             'locales' => $locales->enabled(),
             'defaultLocale' => $locales->default(),
             'companyValues' => $companyValues,
+            'companyHas' => $companyHas,
+            'first' => $this->askFirst && ! $this->failed ? $this->changes()['first'] : [],
+            'mapHosts' => implode(', ', Cast::strings(config('cms.map_hosts'))),
             'siteName' => Cast::string($business['name'] ?? null),
             'canPick' => Gate::allows('media.view'),
             'canMenus' => Gate::allows('menus.manage'),
-            'year' => (int) app(SiteTime::class)->now()->format('Y'),
+            'year' => SetSiteChrome::thisYear(),
         ]);
         $view->title($title);
 
@@ -366,12 +403,15 @@ final class SiteChromeSettings extends Component
     {
         $this->resetErrorBag();
         $this->savedAt = '';
+        $this->askFirst = false;
         $this->imageFor = '';
         $locales = app(SiteLocale::class);
         try {
             // a savepoint inside the request's tenancy transaction: a failed read leaves it usable
             [$header, $footer, $pictures, $codes, $default] = DB::transaction(function () use ($locales): array {
                 [$header, $footer] = $this->stored();
+                $header ??= [];
+                $footer ??= [];
                 $ids = array_filter(array_map(static fn (mixed $b): mixed => Cast::arr($b)['image_media_id'] ?? null, Cast::arr($footer['factories'] ?? null)), is_int(...));
                 $pictures = [];
                 foreach ($ids === [] ? [] : Media::withTrashed()->whereIn('id', array_values($ids))->pictures()->get(['id', 'storage_key']) as $media) {
@@ -419,12 +459,12 @@ final class SiteChromeSettings extends Component
         $this->loaded = ['header' => $this->header, 'footer' => $this->footer, 'top' => $this->top, 'branches' => $this->branches, 'order' => $this->order, 'images' => $this->images];
     }
 
-    /** @return array{0: array<string, mixed>, 1: array<string, mixed>} the header and the footer as stored now */
+    /** @return array{0: array<string, mixed>|null, 1: array<string, mixed>|null} the header and the footer as stored now, null for one never saved (the classic one shows) */
     private function stored(): array
     {
         $settings = app(SettingsRepository::class);
 
-        return [$settings->get('storefront', 'header') ?? [], $settings->get('storefront', 'footer') ?? []];
+        return [$settings->get('storefront', 'header'), $settings->get('storefront', 'footer')];
     }
 
     /** @return list<string> the cards that differ from what the page opened with */
@@ -468,21 +508,24 @@ final class SiteChromeSettings extends Component
 
     /**
      * What the save would write: only what differs; a list is whole, or null when it is as it was.
-     * `stale` when a changed list is no longer the stored one the page opened with.
+     * `stale` when a changed list is no longer the stored one the page opened with. `first` names the parts
+     * («header», «footer») this save would store for the first time, which turns them from classic to rich.
      *
-     * @return array{header: array<string, mixed>, footer: array<string, mixed>, top: list<array<string, mixed>>|null, branches: list<array<string, mixed>>|null, stale: bool, held: array<array-key, mixed>}
+     * @return array{header: array<string, mixed>, footer: array<string, mixed>, top: list<array<string, mixed>>|null, branches: list<array<string, mixed>>|null, stale: bool, held: array<array-key, mixed>, first: list<string>}
      */
     private function changes(): array
     {
         $dirty = $this->dirtyParts();
-        $out = ['header' => [], 'footer' => [], 'top' => null, 'branches' => null, 'stale' => false, 'held' => []];
+        $out = ['header' => [], 'footer' => [], 'top' => null, 'branches' => null, 'stale' => false, 'held' => [], 'first' => []];
         if ($dirty === []) {
             return $out;
         }
-        [$header, $footer] = $this->stored();
+        [$header, $footer] = [$rawHeader, $rawFooter] = $this->stored();
+        $header ??= [];
+        $footer ??= [];
         $default = app(SiteLocale::class)->default();
         $out['header'] = SiteChromeDraft::headerChanges($this->header, self::fields($this->loaded['header'] ?? null));
-        $out['footer'] = SiteChromeDraft::footerChanges($footer, $this->footer, self::fields($this->loaded['footer'] ?? null), $default);
+        $out['footer'] = SiteChromeDraft::footerChanges($this->footer, self::fields($this->loaded['footer'] ?? null));
 
         if (in_array('top', $dirty, true)) {
             $stored = array_values(Cast::arr(Cast::arr($header['top_bar'] ?? null)['items'] ?? null));
@@ -519,6 +562,12 @@ final class SiteChromeSettings extends Component
             }
             $out['branches'] = array_values($items);
         }
+        if ($rawHeader === null && ($out['header'] !== [] || $out['top'] !== null)) {
+            $out['first'][] = 'header';
+        }
+        if ($rawFooter === null && ($out['footer'] !== [] || $out['branches'] !== null)) {
+            $out['first'][] = 'footer';
+        }
 
         return $out;
     }
@@ -554,12 +603,13 @@ final class SiteChromeSettings extends Component
     /**
      * Every field in error, by the write's own rules: input name => message.
      *
-     * @param  array{header: array<string, mixed>, footer: array<string, mixed>, top: list<array<string, mixed>>|null, branches: list<array<string, mixed>>|null, stale: bool, held: array<array-key, mixed>}  $changes
+     * @param  array{header: array<string, mixed>, footer: array<string, mixed>, top: list<array<string, mixed>>|null, branches: list<array<string, mixed>>|null, stale: bool, held: array<array-key, mixed>, first: list<string>}  $changes
      * @return array<string, string>
      */
     private function problems(array $changes): array
     {
         $out = [];
+        $default = app(SiteLocale::class)->default();
         $try = function (callable $check, string $prefix = '', string $id = '') use (&$out): void {
             try {
                 $check();
@@ -573,10 +623,10 @@ final class SiteChromeSettings extends Component
             $out['top'] = __('admin.chrome.top_full', ['max' => StorefrontChrome::MAX_TOP_BAR_ITEMS]);
         }
         foreach ($changes['top'] ?? [] as $i => $item) {
-            $try(fn () => SetSiteChrome::checkTopBar([$item], $changes['held']), 'top', $this->order['top'][$i]);
+            $try(fn () => SetSiteChrome::checkTopBar([$item], $changes['held'], $default), 'top', $this->order['top'][$i]);
             if (! isset($out["top.{$this->order['top'][$i]}.value"]) && isset($out["top.{$this->order['top'][$i]}.text"]) && ($item['text'] ?? null) === null) {
                 // the words are missing: say at once whether the number, address or link is too
-                $try(fn () => SetSiteChrome::checkTopBar([['text' => '-'] + $item], []), 'top', $this->order['top'][$i]);
+                $try(fn () => SetSiteChrome::checkTopBar([['text' => '-'] + $item], [], $default), 'top', $this->order['top'][$i]);
             }
         }
         foreach ($changes['footer'] as $path => $value) {
@@ -588,7 +638,7 @@ final class SiteChromeSettings extends Component
         foreach ($changes['branches'] ?? [] as $i => $item) {
             // field by field, so one save names every field to fix; the title is asked for once
             $title = ['title' => $item['title'] ?? null];
-            $try(fn () => BranchList::checked([$title]), 'branches', $this->order['branches'][$i]);
+            $try(fn () => BranchList::checked([$title], $default), 'branches', $this->order['branches'][$i]);
             foreach ($item as $field => $value) {
                 $part = in_array($field, ['lat', 'lng'], true) ? array_intersect_key($item, ['lat' => 1, 'lng' => 1]) : [$field => $value];
                 if ($field !== 'title') {
@@ -653,9 +703,11 @@ final class SiteChromeSettings extends Component
     private function message(SettingsChangeRejected $e): string
     {
         $top = str_starts_with($e->field, 'top_bar');
+        $hosts = implode(', ', Cast::strings(config('cms.map_hosts')));
         $reason = match (true) {
+            $e->reason === 'map_url_invalid' && $hosts !== '' => 'map_url_hosts',
             $e->reason === 'coordinates_invalid' => str_ends_with($e->field, '.lat') ? 'lat_missing' : 'lng_missing',
-            in_array($e->reason, ['choice_invalid', 'text_required', 'text_invalid', 'phone_invalid', 'email_invalid', 'link_invalid', 'year_invalid', 'url_invalid',
+            in_array($e->reason, ['choice_invalid', 'text_required', 'text_invalid', 'default_required', 'phone_invalid', 'email_invalid', 'link_invalid', 'year_invalid', 'url_invalid',
                 'title_required', 'area_invalid', 'map_url_invalid', 'map_query_invalid', 'lat_invalid', 'lng_invalid', 'image_invalid'], true) => $e->reason,
             default => 'other',
         };
@@ -666,7 +718,9 @@ final class SiteChromeSettings extends Component
                 $top => StorefrontChrome::MAX_TOP_BAR_TEXT,
                 default => StorefrontChrome::MAX_FOOTER_TEXT,
             },
-            'year' => date('Y'),
+            'year' => SetSiteChrome::thisYear(),
+            'hosts' => $hosts,
+            'lang' => Locales::label(app(SiteLocale::class)->default()),
         ]);
     }
 
@@ -716,6 +770,13 @@ final class SiteChromeSettings extends Component
             $row = SiteChromeDraft::clean($this->top[$id] ?? null, $shape);
             foreach (['kind' => SiteChromeDraft::KINDS, 'show' => array_keys(SiteChromeDraft::SHOWS), 'sync' => ['0', '1']] as $field => $choices) {
                 $row[$field] = in_array($row[$field], $choices, true) ? $row[$field] : $shape[$field];
+            }
+            if ($row['sync'] === '1' && $row['kind'] !== 'link') {
+                // «Thông tin chung»: its own words and number are not on the screen, so what was typed there
+                // is let go; the stored ones stay while the kind does
+                $same = $row['kind'] === $shape['kind'];
+                $row['text'] = $same ? $shape['text'] : array_map(static fn (): string => '', Cast::arr($shape['text']));
+                $row['value'] = $same ? $shape['value'] : '';
             }
             $top[$id] = $row;
         }
