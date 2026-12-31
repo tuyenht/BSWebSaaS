@@ -5,10 +5,11 @@
 //  - lock() covers this tab first, then tells the server; a request that fails is sent again (when the
 //    connection returns, every RETRY_MS, and after an unlock that did not succeed) while the cover stays, until the
 //    session it was about is over. window.bsLockScreen is the menu's call.
-//  - The lock is kept in localStorage as { key, locked, opened }: `key` names the session it is about, `opened`
-//    counts the unlocks of this browser. Other tabs, a page
+//  - The lock is kept in localStorage as { key, member, locked, opened }: `key` names the session it is about, `member`
+//    whose page wrote it, `opened` counts the unlocks of this browser. Other tabs, a page
 //    restored by Back and a page loaded before the server knew are covered by it. A tab opens again only for the
-//    key it was covered for, so a later sign-in on this device never uncovers the page of an earlier one; signing out
+//    key it was covered for and by its own member, so a later sign-in on this device never uncovers the page of an
+//    earlier one, and a covered tab that is given another member's page is loaded again; signing out
 //    leaves the lock kept for the same reason, and a page of another session replaces it. Each request names the
 //    member the page was drawn for, and the server refuses it for anyone else signed in since.
 //  - An answer 423 with the header X-Bs-Screen-Locked covers the tab, unless a tab unlocked since the request was
@@ -33,6 +34,7 @@ let box = null; // the box of the page on show; none on a page without one
 let boxes = 0;
 let covered = false;
 let coveredFor = null; // the key it was covered for
+let coveredBy = null; // the member whose page was covered
 let back = null; // where the focus was
 let scrolled = [0, 0]; // and the page
 let unlocks = 0; // this tab's own, for a browser that keeps nothing
@@ -50,7 +52,7 @@ function readMark() {
     try {
         const mark = JSON.parse(window.localStorage.getItem(MARK));
 
-        return typeof mark?.key === 'string' ? { key: mark.key, locked: mark.locked === true, opened: Number(mark.opened) || 0 } : null;
+        return typeof mark?.key === 'string' ? { key: mark.key, member: mark.member, locked: mark.locked === true, opened: Number(mark.opened) || 0 } : null;
     } catch {
         return null;
     }
@@ -58,7 +60,7 @@ function readMark() {
 
 function writeMark(key, locked, unlocked = 0) {
     try {
-        window.localStorage.setItem(MARK, JSON.stringify({ key, locked, opened: (readMark()?.opened ?? 0) + unlocked }));
+        window.localStorage.setItem(MARK, JSON.stringify({ key, member: box?.member, locked, opened: (readMark()?.opened ?? 0) + unlocked }));
     } catch {
         // storage blocked: the other tabs are covered by their next answer from the server
     }
@@ -77,6 +79,7 @@ function cover(key) {
     if (first) {
         covered = true;
         coveredFor = key;
+        coveredBy = box.member;
         back = document.activeElement;
         scrolled = [window.scrollX, window.scrollY];
     }
@@ -120,7 +123,7 @@ function follow(restored = false) {
     if (mark.locked) {
         cover(mark.key);
     } else if (covered) {
-        if (mark.key === coveredFor) {
+        if (mark.key === coveredFor && mark.member === box.member) {
             uncover();
         }
     } else if (restored && mark.key !== box.key) {
@@ -138,7 +141,7 @@ function post(url, body = null) {
             'Content-Type': 'application/json',
             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content ?? '',
         },
-        body: JSON.stringify({ member: box?.member, ...body }),
+        body: JSON.stringify({ member: coveredBy, ...body }),
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'manual',
@@ -235,8 +238,9 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             // a page left while covered comes back as it was drawn then, open but not modal
             this.$root.removeAttribute('open');
             this.listen();
-            if (page && boxes > 1) {
-                // shown by wire:navigate, perhaps from an answer fetched earlier: ask the server for the page itself
+            if ((page && boxes > 1) || (covered && member !== coveredBy)) {
+                // Shown by wire:navigate, perhaps from an answer fetched earlier, or another member's page under this
+                // one's cover: ask the server for the page itself. It also drops the pages Livewire keeps for Back.
                 document.documentElement.setAttribute(COVERED, '');
                 window.location.reload();
 
@@ -385,11 +389,10 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             } catch {
                 // no answer, or one without a result: told apart by its status below
             }
-            if (!covered || !onShow(this)) {
-                return;
+            if (covered && onShow(this)) {
+                this.answered(answer?.status ?? 0, body);
             }
-            this.answered(answer?.status ?? 0, body);
-            if (untold && body?.result !== 'confirmed' && !ended(answer?.status)) {
+            if (covered && untold && body?.result !== 'confirmed' && !ended(answer?.status)) {
                 send(lockUrl);
             }
         },
