@@ -7984,7 +7984,7 @@
     "admin.set.sd.chrome": "Dòng thông tin trên cùng, chân trang và chi nhánh.",
     "admin.set.desc.chrome": "Dòng thông tin trên cùng, cách đầu trang hiện trên điện thoại, chân trang và danh sách chi nhánh / nhà máy.",
     "admin.chrome.title": "Đầu trang & chân trang",
-    "admin.chrome.noperm_body": "Nhóm quyền “:role” không có quyền quản lý cài đặt. Nhờ Chủ website cấp quyền nếu bạn cần sửa đầu trang hay chân trang.",
+    "admin.chrome.noperm_body": "Màn này đang tạm chỉ dành cho quản trị nền tảng. Cần đổi đầu trang hay chân trang, hãy liên hệ bên cung cấp website.",
     "admin.chrome.error_title": "Chưa tải được cài đặt đầu trang và chân trang",
     "admin.chrome.error_body": "Mạng chậm hoặc máy chủ đang bận. Website vẫn hiện như lần lưu trước — bấm Thử lại sau vài giây.",
     "admin.chrome.words_in": "Chữ khách đọc, bản",

@@ -7984,7 +7984,7 @@
     "admin.set.sd.chrome": "The top line, the footer and your branches.",
     "admin.set.desc.chrome": "The top line of information, how the header looks on phones, the footer and the list of branches and factories.",
     "admin.chrome.title": "Header & footer",
-    "admin.chrome.noperm_body": "The “:role” role cannot manage settings. Ask the website owner for access if you need to edit the header or footer.",
+    "admin.chrome.noperm_body": "For now this screen is for the platform administrator only. To change the header or footer, contact your website provider.",
     "admin.chrome.error_title": "The header and footer settings could not be loaded",
     "admin.chrome.error_body": "The network is slow or the server is busy. Your website still shows what was last saved. Try again in a few seconds.",
     "admin.chrome.words_in": "Words visitors read, in",
