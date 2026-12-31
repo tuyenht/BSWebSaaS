@@ -62,10 +62,21 @@ function chromeScreenEnglish(): void
     app(SiteLocaleContext::class)->forget();
 }
 
+function chromeScreenPicture(string $slug): Media
+{
+    $hash = hash('sha256', $slug);
+
+    return app(Tenancy::class)->enter(1, fn (): Media => Media::query()->create([
+        'collection' => 'brand', 'slug' => $slug, 'hash' => $hash, 'original_filename' => $slug.'.png',
+        'storage_key' => 's/brand/'.$slug.'-'.substr($hash, 0, 12).'.png',
+        'mime' => 'image/png', 'size' => 1_000, 'width' => 512, 'height' => 512,
+    ]));
+}
+
 /** Values in every shape an older writer may have left. */
 function chromeScreenAwkward(): array
 {
-    $picture = app(Tenancy::class)->enter(1, fn (): int => (int) Media::factory()->create(['mime' => 'image/webp'])->id);
+    $picture = chromeScreenPicture('xuong')->id;
     $header = [
         'search' => false, 'drawer_tone' => 'dark', 'own_key' => ['a' => 1],
         'top_bar' => ['note' => 'kept', 'items' => [
@@ -120,39 +131,58 @@ it('writes only the value that was edited', function (Closure $edit, Closure $ex
 })->with([
     'a switch of the header' => [
         fn (Testable $lw) => $lw->set('header.sticky', false),
-        function (array &$h): void { $h['sticky'] = false; },
+        function (array &$h): void {
+            $h['sticky'] = false;
+        },
     ],
     'one language of words stored without a language' => [
         fn (Testable $lw) => $lw->set('footer.about.en', 'About us'),
-        function (array &$h, array &$f): void { $f['about'] = ['vi' => 'Giới thiệu chung', 'en' => 'About us']; },
+        function (array &$h, array &$f): void {
+            $f['about'] = ['vi' => 'Giới thiệu chung', 'en' => 'About us'];
+        },
     ],
     'one language of a map' => [
         fn (Testable $lw, array $o) => $lw->set("top.{$o['top'][1]}.text.en", 'New'),
-        function (array &$h): void { $h['top_bar']['items'][1]['text']['en'] = 'New'; },
+        function (array &$h): void {
+            $h['top_bar']['items'][1]['text']['en'] = 'New';
+        },
     ],
     'the sizes' => [
         fn (Testable $lw, array $o) => $lw->set("top.{$o['top'][0]}.show", 'lg+md'),
-        function (array &$h): void { $h['top_bar']['items'][0] = [...$h['top_bar']['items'][0], 'from' => 'lg', 'phone_only_below' => 'md']; },
+        function (array &$h): void {
+            $h['top_bar']['items'][0] = [...$h['top_bar']['items'][0], 'from' => 'lg', 'phone_only_below' => 'md'];
+        },
     ],
     'the source of an item with none stored' => [
         fn (Testable $lw, array $o) => $lw->set("top.{$o['top'][0]}.sync", '0'),
-        function (array &$h): void { $h['top_bar']['items'][0]['sync'] = false; },
+        function (array &$h): void {
+            $h['top_bar']['items'][0]['sync'] = false;
+        },
     ],
     'an emptied year' => [
         fn (Testable $lw) => $lw->set('footer.year', ''),
-        function (array &$h, array &$f): void { unset($f['copyright']['start_year']); },
+        function (array &$h, array &$f): void {
+            unset($f['copyright']['start_year']);
+        },
     ],
     'the order of the branches' => [
         fn (Testable $lw, array $o) => $lw->call('move', 'branches', $o['branches'][1], -1),
-        function (array &$h, array &$f): void { $f['factories'] = array_reverse($f['factories']); },
+        function (array &$h, array &$f): void {
+            $f['factories'] = array_reverse($f['factories']);
+        },
     ],
     'an area, an emptied phone number' => [
         fn (Testable $lw, array $o) => $lw->set("branches.{$o['branches'][0]}.area_m2", ' 1800 ')->set("branches.{$o['branches'][0]}.phone", ''),
-        function (array &$h, array &$f): void { $f['factories'][0]['area_m2'] = 1800; unset($f['factories'][0]['phone']); },
+        function (array &$h, array &$f): void {
+            $f['factories'][0]['area_m2'] = 1800;
+            unset($f['factories'][0]['phone']);
+        },
     ],
     'a renamed branch keeps its key' => [
         fn (Testable $lw, array $o) => $lw->set("branches.{$o['branches'][0]}.title.vi", 'KHO'),
-        function (array &$h, array &$f): void { $f['factories'][0]['title'] = ['vi' => 'KHO']; },
+        function (array &$h, array &$f): void {
+            $f['factories'][0]['title'] = ['vi' => 'KHO'];
+        },
     ],
 ]);
 
@@ -226,7 +256,7 @@ it('refuses a value it cannot keep, at its own field, and writes nothing', funct
     'a latitude alone' => ['branches.{C}.lat', '21.1', 'branches.{C}.lng'],
     'a map link elsewhere' => ['branches.{B}.map_url', 'https://example.com/m'],
     'a phone number with letters' => ['branches.{B}.phone', 'goi 123'],
-    'an emptied title' => ['branches.{B}.title.vi', ''],
+    'an emptied title' => ['branches.{B}.title.vi', '', 'branches.{B}.title'],
 ]);
 
 it('removes a row, offers it back, and holds the limits of the lists', function (): void {
@@ -259,9 +289,9 @@ it('refuses a list somebody else changed meanwhile, and keeps the draft', functi
 
 it('puts a picture of the library on a branch by its key, never its row id', function (): void {
     [, $footer] = chromeScreenAwkward();
-    $new = app(Tenancy::class)->enter(1, fn () => Media::factory()->create(['mime' => 'image/webp']));
+    $new = chromeScreenPicture('kho');
 
-    chromeScreenOn(function (Testable $lw) use ($new, $footer): void {
+    chromeScreenOn(function (Testable $lw) use ($new): void {
         $id = $lw->instance()->order['branches'][1];
         expect(json_encode([$lw->instance()->branches, $lw->instance()->loaded, $lw->instance()->images]))->not->toContain('image_media_id');
         $lw->call('chooseImage', $id)->assertSet('showImagePicker', true)->call('pickImage', $new->id)
