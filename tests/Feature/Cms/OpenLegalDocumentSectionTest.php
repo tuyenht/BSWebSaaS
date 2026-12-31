@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -298,10 +299,16 @@ it('opens it only after the change commits, leaving no website entered', functio
 });
 
 it('waits for the outermost transaction, and opens nothing when it rolls back', function (bool $commits): void {
+    // seen on the app's own connection: a row written before the outer commit is not visible from another one
+    $written = 0;
+    DB::listen(function (QueryExecuted $query) use (&$written): void {
+        $written += str_starts_with($query->sql, 'insert into "content_sections"') ? 1 : 0;
+    });
+
     try {
-        DB::transaction(function () use ($commits): void {
+        DB::transaction(function () use ($commits, &$written): void {
             olsTurn(1, true);
-            expect(olsCount('content_sections', 1))->toBe(0);
+            expect($written)->toBe(0);
             if (! $commits) {
                 throw new RuntimeException('undone');
             }
@@ -310,7 +317,8 @@ it('waits for the outermost transaction, and opens nothing when it rolls back', 
         expect($e->getMessage())->toBe('undone');
     }
 
-    expect(olsCount('content_sections', 1))->toBe($commits ? 1 : 0)
+    expect($written)->toBe($commits ? 1 : 0)
+        ->and(olsCount('content_sections', 1))->toBe($commits ? 1 : 0)
         ->and(olsCount('taxonomies', 1))->toBe($commits ? 12 : 0);
 })->with(['committed' => true, 'rolled back' => false]);
 
@@ -329,6 +337,19 @@ it('keeps one section when turned off and on again, deleted and renamed kinds le
 
     expect(olsKinds(1))->toBe(['Nghị định mới', ...array_slice(OLS_KINDS, 2)])
         ->and(olsRows(1))->toBe($before);
+});
+
+it('opens it when the website\'s own «off» is taken away and its plan gives the feature', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $plan = $admin->table('plans')->insertGetId(['key' => 'ols-plan', 'name' => 'Gói có Văn bản', 'is_active' => true, 'sort_order' => 1, 'meta' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => 'true']);
+    $admin->table('tenants')->where('id', $admin->table('sites')->where('id', 1)->value('tenant_id'))->update(['plan_id' => $plan]);
+    olsTurn(1, false);
+    expect(olsCount('content_sections', 1))->toBe(0);
+
+    olsTurn(1, null);
+
+    expect(olsKinds(1))->toBe(OLS_KINDS);
 });
 
 it('opens nothing for another feature, or for this one turned off or cleared', function (string $key, ?bool $value): void {
