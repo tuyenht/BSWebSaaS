@@ -293,6 +293,41 @@ test('a covered tab that hears late of an unlock counts from the unlock', async 
     }
 });
 
+test('an answer heard long after the password was given does not leave the page open', async () => {
+    const w = await start(15);
+    const [tab, other] = w.tabs;
+    other.away = true;
+    w.wait(15 * MINUTE);
+    await settle();
+    const { fetch } = tab.window;
+    tab.window.fetch = async (...request) => {
+        const answer = await fetch(...request);
+        w.now += 180 * MINUTE;
+
+        return answer;
+    };
+    tab.unlock();
+    await settle();
+    assert.equal(tab.covered, true);
+    assert.equal(w.session.locked, true);
+});
+
+test('an unlock of a page from before the time of it was kept opens the other tabs', async () => {
+    const w = await start(15);
+    const [tab, other] = w.tabs;
+    w.wait(15 * MINUTE);
+    await settle();
+    const put = w.put.bind(w);
+    w.put = (from, key, value) => { // the older script: no last use, and no time in the mark
+        if (from === other || key !== USE) {
+            put(from, key, from === tab ? value.replace(/,"at":\d+}$/, '}') : value);
+        }
+    };
+    await open(tab);
+    assert.equal(other.covered, false);
+    assert.equal(w.session.locked, false);
+});
+
 test('a choice saved while the screen is locked is counted in each tab from the unlock', async () => {
     const w = await start(0);
     const [tab, other] = w.tabs;

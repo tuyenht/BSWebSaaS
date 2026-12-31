@@ -7,9 +7,9 @@
 //    nobody is signed in or a later sign-in has opened its page. A page whose form token is no longer the session's
 //    (a new password, or a sign-in in another tab, since it was opened) asks for the live one and sends again: what
 //    shows as locked is locked, whoever is signed in by then. window.bsLockScreen is the menu's call.
-//  - The lock is kept in localStorage as { key, locked, by, opened }: `key` names the session it is about, `by` the
+//  - The lock is kept in localStorage as { key, locked, by, opened, at }: `key` names the session it is about, `by` the
 //    member whose proof the server has just taken (an unlock alone writes it, everything else leaves it empty),
-//    `opened` counts the unlocks of this browser. Other tabs, a page
+//    `opened` counts the unlocks of this browser, `at` is when that proof was given. Other tabs, a page
 //    restored by Back and a page loaded before the server knew are covered by it. A tab opens again only for the
 //    key it was covered for and by its own member's proof, so a later sign-in on this device never uncovers the page of an
 //    earlier one, and a covered tab that is given another member's page is loaded again; signing out
@@ -28,7 +28,8 @@
 //    the server drew it) says the minutes for every tab. Times are compared, never ticks counted, and before
 //    anything counts as use, so a computer that slept is locked by the first move. A time ahead of the clock is now.
 //    Counting begins again with an unlock and with the first page of another session. The key that finds the time up
-//    goes no further (one typed in the page builder's preview still acts there). A tab left from an earlier sign-in follows the newest page's minutes, also when that says none.
+//    goes no further (one typed in the page builder's preview still acts there). A tab left from an earlier sign-in
+//    follows the newest page's minutes, also when that says none.
 //
 // The state is the tab's, not the component's: wire:navigate changes the body, and the new page's box takes it over.
 
@@ -84,11 +85,10 @@ function readMark() {
 }
 
 // `by`: the member who has just proved who they are, on an unlock alone; `at`: when.
-function writeMark(key, locked, by = null) {
-    let at;
+function writeMark(key, locked, by = null, at = undefined) {
     if (by !== null) {
         learn();
-        idle.at = at = Date.now();
+        idle.at = Math.max(idle.at, at);
         keepUse();
     }
     try {
@@ -251,7 +251,7 @@ function follow(restored = false) {
         cover(mark.key);
     } else if (covered) {
         if (mark.key === coveredFor && mark.by === box.member) {
-            idle.at = Math.max(idle.at, mark.at); // when it was opened, not when this tab hears of it
+            idle.at = Math.max(idle.at, mark.at || Date.now()); // when the proof was given, not when this tab hears of it
             uncover();
             check();
         }
@@ -557,6 +557,7 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             pending = false;
             window.clearTimeout(retry);
             proofs.push(at);
+            const given = Date.now();
             let answer = null;
             let body = null;
             try {
@@ -580,20 +581,21 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             // a page swapped in meanwhile: its box takes over what its own member has just confirmed
             const shown = onShow(this) ? this : (confirmed && box?.member === coveredBy ? box : null);
             if (shown) {
-                shown.answered(answer?.status ?? 0, body);
+                shown.answered(answer?.status ?? 0, body, given);
             } else if (confirmed) {
-                writeMark(coveredFor, false, coveredBy);
+                writeMark(coveredFor, false, coveredBy, given);
             }
             if (covered && (untold || pending || opened) && !confirmed && answer?.status !== 401) {
                 send();
             }
         },
 
-        answered(status, body) {
+        answered(status, body, given) {
             if (status === 200 && body?.result === 'confirmed') {
                 window.bsSessionTouch?.({ status });
-                writeMark(coveredFor, false, coveredBy);
+                writeMark(coveredFor, false, coveredBy, given);
                 uncover();
+                check(); // an answer heard late: the time may be up since
             } else if (ended(status)) {
                 window.location.assign(expiredUrl(document.querySelector('meta[name="bs-session-expired"]')?.content ?? ''));
             } else if (status === 422 && body?.result === 'throttled') {
