@@ -16,7 +16,8 @@ use Throwable;
  * the post's title in `post`) and of learning from them (learning: one is under way; day_used), and the codes of
  * AiPostDrafts::siteRefusal() (off, site, plan); for «Bảo mật & Nâng cao» own_app (members are asked for the
  * authenticator app by someone whose own is off) and address_unknown (the admin limit switched on from a domain
- * that does not tell who asks);
+ * that does not tell who asks), and of its two address lists, joined with what another tab saved since: many
+ * (more than a list may hold) and changed_since (the admin limit would hold no address, not the saver's own, or leave out a row typed here);
  * `field` the slot or section it is about. busy: another save of the site's settings held the lock longer than the screen waits
  * (SettingsWrite) — nothing was written, and trying again later works.
  */

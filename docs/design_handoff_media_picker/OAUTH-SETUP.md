@@ -1,82 +1,53 @@
-# OAuth & Uppy Companion — cấu hình sẵn cho các nguồn cloud
+# Lấy ảnh từ Google Drive: cấu hình khoá Google
 
-Các nguồn Dropbox / Google Drive / Google Photos / OneDrive / Box / Unsplash trong Media Picker
-dùng **Uppy Companion** (server trung gian của Uppy) để OAuth + tải tệp từ dịch vụ về pipeline upload.
-Camera (Webcam) và My Device KHÔNG cần Companion.
+Ảnh được chọn ngay trên trang của Google. Mọi website dùng chung một ứng dụng Google của nền tảng và một địa
+chỉ quay về, nên không phải khai từng tên miền của khách với Google. Không cần máy chủ trung gian, không cần
+biến môi trường.
 
-## 1. Kiến trúc
-- Self-host Companion bằng Docker (dự án đã có docker-compose) tại subdomain riêng, ví dụ `https://companion.baoson.net`.
-- Frontend Uppy trỏ `companionUrl` tới đó; sau khi user chọn tệp, Companion tải tệp và PUT vào endpoint upload hiện có (presign → R2 → register) hoặc trực tiếp lên R2 qua presigned URL.
-- Token OAuth do Companion giữ trong session/Redis — KHÔNG lưu vào DB Laravel.
+- **Google Drive**: cấu hình theo trang này.
+- **Google Photos** và các nguồn khác: để sau. Không bật API và không xin quyền trước cho chúng.
 
-## 2. Service Docker (thêm vào docker-compose.prod.yml)
-```yaml
-companion:
-  image: transloadit/companion:5
-  restart: unless-stopped
-  environment:
-    COMPANION_SECRET: ${COMPANION_SECRET}            # openssl rand -hex 32
-    COMPANION_PREAUTH_SECRET: ${COMPANION_PREAUTH_SECRET}
-    COMPANION_DOMAIN: companion.baoson.net
-    COMPANION_PROTOCOL: https
-    COMPANION_DATADIR: /mnt/companion-data
-    COMPANION_CLIENT_ORIGINS: https://admin.baoson.net   # CORS: chỉ admin
-    COMPANION_UPLOAD_URLS: https://admin.baoson.net/*    # chống SSRF: chỉ cho upload về app
-    COMPANION_REDIS_URL: redis://redis:6379/2
-    # --- provider keys (mục 3) ---
-    COMPANION_GOOGLE_KEY: ${COMPANION_GOOGLE_KEY}
-    COMPANION_GOOGLE_SECRET: ${COMPANION_GOOGLE_SECRET}
-    COMPANION_DROPBOX_KEY: ${COMPANION_DROPBOX_KEY}
-    COMPANION_DROPBOX_SECRET: ${COMPANION_DROPBOX_SECRET}
-    COMPANION_ONEDRIVE_KEY: ${COMPANION_ONEDRIVE_KEY}
-    COMPANION_ONEDRIVE_SECRET: ${COMPANION_ONEDRIVE_SECRET}
-    COMPANION_BOX_KEY: ${COMPANION_BOX_KEY}
-    COMPANION_BOX_SECRET: ${COMPANION_BOX_SECRET}
-    COMPANION_UNSPLASH_KEY: ${COMPANION_UNSPLASH_KEY}
-    COMPANION_UNSPLASH_SECRET: ${COMPANION_UNSPLASH_SECRET}
-  volumes:
-    - companion-data:/mnt/companion-data
+## 1. Tạo ứng dụng ở Google
+
+Dùng một dự án Google Cloud **riêng**, không dùng chung với dự án đăng nhập bằng Google. Nên có hai dự án, một
+để thử và một để chạy thật; làm các bước sau cho từng dự án.
+
+1. Vào `console.cloud.google.com`, tạo dự án mới.
+2. «APIs & Services → Library»: bật **Google Drive API** và **Google Picker API**.
+3. «Google Auth Platform → Branding»: tên nền tảng, email hỗ trợ, trang giới thiệu, chính sách riêng tư, điều
+   khoản. Trang giới thiệu và chính sách riêng tư phải cùng tên miền; trang giới thiệu không được chỉ là trang
+   đăng nhập.
+4. «Audience»: chọn **External**. Dự án thử để ở **Testing** và thêm email của người thử (tối đa 100).
+5. «Data Access»: thêm đúng một quyền `https://www.googleapis.com/auth/drive.file`. Quyền này chỉ mở những tệp
+   người dùng tự chọn.
+6. «Clients → Create client → **Web application**»:
+   - Authorized redirect URIs: `https://<platform host>/oauth/callback`, đúng từng ký tự, không dấu `*`.
+   - Authorized JavaScript origins: để trống.
+
+> **Chưa kiểm với Google thật:** cửa sổ chọn ảnh mở bằng đường dẫn (`trigger_onepick`) đi cùng client loại
+> Web application. Làm hết các bước với một dự án thử, chọn được ảnh rồi mới lập dự án cho khách.
+
+## 2. Nhập khoá vào hệ thống
+
+Chạy lệnh này trên máy chủ ứng dụng, trong một cửa sổ gõ được:
+
 ```
-Reverse proxy (Caddy/FrankenPHP hoặc CF Tunnel) trỏ `companion.baoson.net` → container :3020.
-
-## 3. Đăng ký từng nhà cung cấp (việc CON NGƯỜI phải làm — điền key vào .env)
-Redirect URI của Companion theo mẫu: `https://companion.baoson.net/<provider>/redirect`
-
-| Nguồn | Đăng ký tại | Redirect URI | Scope/API cần bật | Ghi chú |
-|---|---|---|---|---|
-| Google Drive | console.cloud.google.com → OAuth client (Web) | `/drive/redirect` | Google Drive API, scope `drive.readonly` | Cần OAuth consent screen; verify app nếu public |
-| Google Photos | cùng Google Cloud project, cùng client | `/googlephotos/redirect` | Photos Library API, scope `photoslibrary.readonly` | Dùng chung GOOGLE_KEY/SECRET |
-| Dropbox | dropbox.com/developers/apps | `/dropbox/redirect` | Scoped app: `files.metadata.read`, `files.content.read`, `account_info.read` | |
-| OneDrive | portal.azure.com → App registrations | `/onedrive/redirect` | Microsoft Graph: `Files.Read.All`, `User.Read`; account type: cá nhân + tổ chức | Key = Application (client) ID |
-| Box | app.box.com/developers/console | `/box/redirect` | OAuth 2.0 (user auth), scope Read | |
-| Unsplash | unsplash.com/developers | (không OAuth user) | Access Key làm COMPANION_UNSPLASH_KEY | Demo 50 req/h; xin production để tăng. BẮT BUỘC hiện attribution tác giả + trigger download endpoint khi chèn ảnh |
-
-## 4. .env bổ sung (đã dùng ở mục 2)
+php artisan media:google-picture-keys
 ```
-COMPANION_SECRET=
-COMPANION_PREAUTH_SECRET=
-COMPANION_GOOGLE_KEY=
-COMPANION_GOOGLE_SECRET=
-COMPANION_DROPBOX_KEY=
-COMPANION_DROPBOX_SECRET=
-COMPANION_ONEDRIVE_KEY=
-COMPANION_ONEDRIVE_SECRET=
-COMPANION_BOX_KEY=
-COMPANION_BOX_SECRET=
-COMPANION_UNSPLASH_KEY=
-COMPANION_UNSPLASH_SECRET=
-MEDIA_COMPANION_URL=https://companion.baoson.net
-```
-Expose `MEDIA_COMPANION_URL` cho JS qua config + data-attribute trên island (giống data-presign-url hiện tại).
 
-## 5. Frontend (media-uppy.js mở rộng)
-- Cài: `@uppy/dropbox @uppy/google-drive @uppy/google-photos @uppy/onedrive @uppy/box @uppy/unsplash @uppy/webcam`.
-- Mỗi plugin: `uppy.use(Dropbox, { companionUrl, companionAllowedHosts })` — KHÔNG dùng UI Dashboard mặc định; render danh sách tệp qua provider views API vào UI thiết kế (xem README mục 5–7).
-- Trạng thái "Đã kết nối" (chấm xanh trên tile nguồn): kiểm tra qua Companion session; "Ngắt kết nối" gọi `provider.logout()`.
-- Tệp import từ cloud đi qua pipeline register hiện có → magic-byte sniff server-side vẫn là gate thật.
+Lệnh hỏi Client ID, rồi hỏi Client secret (chữ không hiện khi gõ hoặc dán). Khoá được lưu dạng mã hoá trong cài
+đặt nền tảng và Google Drive được bật luôn. Không gửi khoá qua chat, email hay issue, và không ghi vào kho mã.
 
-## 6. Bảo mật bắt buộc
-- `COMPANION_CLIENT_ORIGINS` chỉ chứa origin admin; `COMPANION_UPLOAD_URLS` chỉ chứa endpoint upload của app (chống SSRF).
-- Companion đứng sau HTTPS; secret ≥ 32 bytes ngẫu nhiên.
-- Không log access token; Redis riêng DB index.
-- Quyền admin: chỉ user có `media.upload` thấy tab Tải lên (gate sẵn có).
+| Lệnh | Việc |
+|---|---|
+| `php artisan media:google-picture-keys --show` | Xem đã có khoá chưa, đang bật hay tắt |
+| `php artisan media:google-picture-keys --off` | Tắt Google Drive, giữ khoá |
+| `php artisan media:google-picture-keys --on` | Bật lại với khoá đã có |
+
+## 3. Mở cho mọi khách (dự án chạy thật)
+
+1. Search Console: xác minh tên miền của nền tảng bằng tài khoản là chủ hoặc người sửa dự án.
+2. Bấm **Publish app**, rồi **Verify Branding** để tên và logo của nền tảng hiện trên màn hình đồng ý của Google.
+3. Chính sách riêng tư nói rõ: lấy ảnh nào, để làm gì, lưu ở đâu, xoá thế nào.
+
+Quyền `drive.file` thuộc nhóm không nhạy cảm, nên Google không bắt xét duyệt ứng dụng trước khi mở.

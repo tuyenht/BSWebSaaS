@@ -7,6 +7,8 @@ use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Admin\Support\Media\PickState;
+use App\Modules\Admin\Support\Media\PictureSources;
 use App\Modules\Admin\Support\OAuthError;
 use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\OAuthNonces;
@@ -52,8 +54,8 @@ use Throwable;
  * (OAuthFlow::callbackUrl(), on the project's main domain) is registered with each provider
  * and shared by EVERY tenant — so an operator registers it once, not per-site.
  *
- * Flow: start() runs on the tenant host, stashes the ORIGIN host in a single-use, 10-min
- * server-side `state` (cache → cross-host safe), and sends the canonical redirect URI. The
+ * Flow: start() runs on the tenant host, stashes the ORIGIN host in a single-use, 10-min (20 for a pick
+ * of pictures, below) server-side `state` (cache → cross-host safe), and sends the canonical redirect URI. The
  * central callback() resolves the origin → its site → enters that tenant's context to read
  * its OAuth app + exchange the code. The member's session lives on the origin host, so nothing is
  * decided on the callback's host; it bounces back to the origin with a single-use token:
@@ -67,7 +69,7 @@ use Throwable;
  * without that page: a sign-in with a provider account whose verified email is the member's own keeps
  * that account as linked (finishLogin).
  *
- * Security: state + return tokens are single-use (Cache::pull); social login NEVER auto-
+ * Security: state + return tokens are single-use (OAuthRoundTrip::once()); social login NEVER auto-
  * provisions — the provider-verified email must already be a member of the origin site.
  * The state and the return token of a link or a sender connection, and every login token, carry the
  * account's signInFingerprint(): when the account's address or password changed since (an email change
@@ -82,9 +84,16 @@ use Throwable;
  * The customer sign-up host (no website either) starts one flow of its own, a new customer with Google
  * (SocialSignup): the callback exchanges the code with the platform's shared app and hands the answer
  * back to that host, for the browser that began.
+ *
+ * A member choosing pictures in Google Drive starts and ends in GoogleDrivePickController, on the website's
+ * host. The callback exchanges nothing for that purpose and reads no app: it hands Google's code over
+ * ({origin}/media/sources/return), and only that end, which knows who is signed in, exchanges it.
  */
 final readonly class OAuthController
 {
+    /** Characters of Google's list of picked files that are kept: several hundred ids, far more than a pick takes. */
+    private const int PICKED_IDS_MAX = 20_000;
+
     public function __construct(
         private OAuthFlow $flow,
         private OAuthRoundTrip $trip,
@@ -179,12 +188,19 @@ final readonly class OAuthController
     public function callback(Request $request): RedirectResponse
     {
         $state = $request->query('state');
-        $data = is_string($state) ? Cache::pull('oauth-state:'.$state) : null;
+        $data = OAuthRoundTrip::takeState($state);
 
         // Expired, already used or never ours: the flow is over, but the person still goes back to
         // the sign-in page of the website they started from when the value itself proves which.
         if (! is_array($data)) {
-            return $this->failBack(OAuthState::origin($state), OAuthError::StateMismatch);
+            $origin = OAuthState::origin($state);
+            if ($origin !== null && OAuthState::purpose($state) === PictureSources::DRIVE_PURPOSE
+                && $this->sites->resolve((string) parse_url($origin, PHP_URL_HOST)) !== null) {
+                // a pick signs no one in: its window ends where every pick ends, with nothing to hand over
+                return redirect()->away($this->originPath($origin, 'media/sources/return'));
+            }
+
+            return $this->failBack($origin, OAuthError::StateMismatch);
         }
 
         $origin = Cast::string($data['origin'] ?? null);
@@ -210,6 +226,10 @@ final readonly class OAuthController
         $console = $this->isConsole($origin);
         if ($console && $purpose !== 'connect') {
             return $this->failBack(null, OAuthError::Failed);
+        }
+
+        if ($purpose === PictureSources::DRIVE_PURPOSE) {
+            return $this->handOverPick($request, $origin, $host, $data);
         }
 
         if ($request->query('error') !== null || ! is_string($request->query('code'))) {
@@ -250,7 +270,7 @@ final readonly class OAuthController
     public function finish(Request $request): RedirectResponse
     {
         $token = $request->query('token');
-        $data = is_string($token) ? Cache::pull('oauth-login:'.$token) : null;
+        $data = is_string($token) ? OAuthRoundTrip::once('oauth-login:'.$token) : null;
 
         // The login token completes only in the browser that began the flow: its payload carries the
         // hash of that browser's nonce (fail closed). The nonce is spent whatever happens next; those
@@ -313,6 +333,45 @@ final readonly class OAuthController
         ]);
 
         return redirect()->intended(route('admin.dashboard'))->withCookie($cookie);
+    }
+
+    /**
+     * Google's answer to a pick of pictures waits, unexchanged, for the website it began on: only there can
+     * the browser, the session and the member be checked first. An error travels as the state it leads to,
+     * never in Google's words. An origin that is no verified domain of a site gets nothing, as in callback().
+     *
+     * @param  array<array-key, mixed>  $state  what the start kept
+     */
+    private function handOverPick(Request $request, string $origin, string $host, array $state): RedirectResponse
+    {
+        $resolved = $this->sites->resolve($host);
+        if ($resolved === null) {
+            return $this->failBack(null, OAuthError::Failed);
+        }
+        $code = $request->query('code');
+        $error = $request->query('error');
+        $failure = match (true) {
+            $error === 'access_denied' => PickState::Cancelled->value,
+            $error !== null || ! is_string($code) || preg_match('/\A[\x21-\x7E]{1,2048}\z/', $code) !== 1 => PickState::Failed->value,
+            default => null,
+        };
+        $token = OAuthRoundTrip::hold([
+            'origin' => $origin,
+            'site' => $resolved->siteId,
+            'provider' => $state['provider'] ?? null,
+            'purpose' => PictureSources::DRIVE_PURPOSE,
+            'user_id' => $state['user_id'] ?? null,
+            'account' => $state['account'] ?? null,
+            'nonce' => $state['nonce'] ?? null,
+            'ticket' => $state['ticket'] ?? null,
+            ...($failure !== null ? ['error' => $failure] : [
+                'code' => $code,
+                'verifier' => $state['verifier'] ?? null,
+                'picked_file_ids' => mb_substr(mb_scrub(Cast::string($request->query('picked_file_ids')), 'UTF-8'), 0, self::PICKED_IDS_MAX, 'UTF-8'),
+            ]),
+        ]);
+
+        return redirect()->away($this->originPath($origin, 'media/sources/return').'?token='.$token);
     }
 
     /** The code is exchanged with the platform's shared Google app; the sign-up host decides on the answer. */

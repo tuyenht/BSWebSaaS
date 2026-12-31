@@ -10,12 +10,14 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\DocumentLibrary;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\ContentPack\Ledger;
 use App\Modules\Provisioning\ContentPack\PackReader;
 use App\Modules\Provisioning\ContentPack\PackValidator;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Models\Workflow;
@@ -105,6 +107,30 @@ function psPost(int $siteId, string $slug): Entry
 }
 
 describe('the plan and the write', function (): void {
+    it('finds the library its feature opened to be the section it would make itself, and only over the same category', function (): void {
+        ContentPacks::in($this->siteId, fn () => app(OverrideSiteFeature::class)->handle(DocumentLibrary::FEATURE, true, null, 'Tặng kèm'));
+        $opened = psSection($this->siteId, DocumentLibrary::KEY);
+        expect($opened)->not->toBeNull();
+        ContentPacks::edit($this->folder, 'taxonomies.json', function (array $data): array {
+            $data['items'][] = ['key' => 'tax:post_cat/thu-vien-tai-lieu', 'name' => ['vi' => 'Thư viện tài liệu']];
+
+            return $data;
+        });
+        $library = ['key' => 'section:documents', 'label' => 'Thư viện tài liệu', 'entry_type' => 'post', 'category' => 'tax:post_cat/thu-vien-tai-lieu', 'sort_order' => $opened['sort_order']];
+
+        psSections($this->folder, [['category' => 'tax:post_cat/dich-vu'] + $library]);
+        [$exit, $output] = ContentPacks::run();
+        expect($exit)->toBe(1)->and(ContentPacks::verdict($output, 'section:documents'))->toBe('conflict');
+
+        psSections($this->folder, [$library]);
+        [$exit, $output] = ContentPacks::run();
+        expect($exit)->toBe(0, $output)->and(ContentPacks::verdict($output, 'section:documents'))->toBe('unchanged');
+
+        [$exit, $output] = ContentPacks::load();
+        expect($exit)->toBe(0, $output)
+            ->and(psSection($this->siteId, DocumentLibrary::KEY))->toBe($opened);
+    });
+
     it('creates the section the way provisioning does, bound to the category, with no post address moving', function (): void {
         ContentPacks::load();
         $routes = psRoutes($this->siteId);

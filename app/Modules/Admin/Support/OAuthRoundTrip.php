@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Media\PictureSources;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,6 +21,9 @@ final readonly class OAuthRoundTrip
     /** How long a person may take on the provider's screens, in seconds. */
     public const int STATE_TTL = 600;
 
+    /** The purposes that take longer there: choosing pictures is slower than signing in. */
+    private const array LONGER_STATE_TTL = [PictureSources::DRIVE_PURPOSE => 1200];
+
     /** How long the way back from the callback to the host the flow began on may take, in seconds. */
     public const int RETURN_TTL = 120;
 
@@ -32,11 +36,12 @@ final readonly class OAuthRoundTrip
      * The flow is bound to the browser that begins it: a random nonce goes into an HttpOnly cookie on this
      * host (OAuthNonces) and only its hash is kept on the server, so a token completes only in the browser
      * that holds its nonce. $account is how the account signs in now (User::signInFingerprint()), for a flow
-     * that may end only while that has not changed.
+     * that may end only while that has not changed. $ticket names what the flow left on the server for its
+     * end (PickTickets::keyOf()), for a flow that has such a thing.
      */
-    public function begin(Request $request, string $origin, string $provider, string $purpose, string $clientId, int|string|null $userId, ?string $account = null): RedirectResponse
+    public function begin(Request $request, string $origin, string $provider, string $purpose, string $clientId, int|string|null $userId, ?string $account = null, ?string $ticket = null): RedirectResponse
     {
-        $state = OAuthState::mint($origin);
+        $state = OAuthState::mint($origin, $purpose === PictureSources::DRIVE_PURPOSE ? $purpose : null);
         $verifier = Str::random(64);
         $nonce = Str::random(40);
 
@@ -48,7 +53,8 @@ final readonly class OAuthRoundTrip
             'user_id' => $userId,
             'account' => $account,
             'nonce' => hash('sha256', $nonce),
-        ], self::STATE_TTL);
+            'ticket' => $ticket,
+        ], self::stateSeconds($purpose));
 
         $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
 
@@ -57,14 +63,26 @@ final readonly class OAuthRoundTrip
         )->withCookie(OAuthNonces::add($request, $nonce, self::nonceMinutes()));
     }
 
+    /** How long after the start the answer of a flow of this purpose can still come back to its host, in seconds. */
+    public static function answerSeconds(string $purpose): int
+    {
+        return self::stateSeconds($purpose) + self::RETURN_TTL;
+    }
+
+    private static function stateSeconds(string $purpose): int
+    {
+        return self::LONGER_STATE_TTL[$purpose] ?? self::STATE_TTL;
+    }
+
     /**
      * The nonce cookie must outlive a token minted at the very end of the state's life and living
      * RETURN_TTL beyond it, or a slow consent screen leaves a valid token with no cookie to match.
-     * One minute of headroom.
+     * One minute of headroom. Every flow of a browser shares the one cookie and each writes it whole, so
+     * its life is that of the slowest purpose: a sign-in in another tab must not shorten a longer flow's.
      */
     public static function nonceMinutes(): int
     {
-        return intdiv(self::STATE_TTL + self::RETURN_TTL, 60) + 1;
+        return intdiv(max(self::STATE_TTL, ...array_values(self::LONGER_STATE_TTL)) + self::RETURN_TTL, 60) + 1;
     }
 
     /**
@@ -80,9 +98,25 @@ final readonly class OAuthRoundTrip
         return $token;
     }
 
+    /** What the cache keeps for this state value, once (once()); null when it keeps nothing. */
+    public static function takeState(mixed $state): mixed
+    {
+        return is_string($state) ? self::once('oauth-state:'.$state) : null;
+    }
+
     /**
-     * What hold() left under this token, once: of two requests with the same token only the first gets it
-     * (add() is an atomic set-if-absent). Nothing is written for a token that holds nothing.
+     * What the cache keeps under this key, once: of two requests that ask at the same moment only the first
+     * gets it (add() is an atomic set-if-absent; reading and forgetting alone are two steps). Nothing is
+     * written for a key that keeps nothing. The mark stands under a name no request can ask for: a key may hold
+     * what an address says.
+     */
+    public static function once(string $key): mixed
+    {
+        return Cache::has($key) && Cache::add('oauth-used:'.hash('sha256', $key), 1, self::RETURN_TTL * 2) ? Cache::pull($key) : null;
+    }
+
+    /**
+     * What hold() left under this token, once (once()).
      *
      * @return array<array-key, mixed>|null
      */
@@ -91,11 +125,7 @@ final readonly class OAuthRoundTrip
         if (! is_string($token) || preg_match('/\A[A-Za-z0-9]{48}\z/', $token) !== 1) {
             return null;
         }
-        $key = self::key($token);
-        if (! Cache::has($key) || ! Cache::add($key.':used', 1, self::RETURN_TTL * 2)) {
-            return null;
-        }
-        $held = Cache::pull($key);
+        $held = self::once(self::key($token));
         $data = is_string($held) ? json_decode(SecretCipher::decrypt($held), true) : null;
 
         return is_array($data) ? $data : null;

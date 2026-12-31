@@ -322,6 +322,8 @@
                     @endunless
                     <p id="adv-ip-hint" class="m-0 mt-1.5 max-w-[46rem] @min-[36rem]/adv:col-span-3 text-caption leading-relaxed text-text-muted">{{ __('admin.adv.ip.hint') }}</p>
                 </div>
+            @elseif ($errors->has('ip.list'))
+                <x-bs-admin::field-error id="adv-ip-list-err" tabindex="-1" data-adv-err="ip-list">{{ $errors->first('ip.list') }}</x-bs-admin::field-error>
             @endif
 
             <x-bs-admin::alert color="info" icon="ri-customer-service-2" role="note">

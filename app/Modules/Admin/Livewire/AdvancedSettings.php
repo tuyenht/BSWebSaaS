@@ -128,6 +128,10 @@ final class AdvancedSettings extends Component
     /** The network addresses that still see the website under maintenance, one per line as typed. */
     public string $addresses = '';
 
+    /** @var list<string> the addresses as this tab loaded them: a save writes what it added and took off, not the whole box */
+    #[Locked]
+    public array $loadedAddresses = [];
+
     /** The switch as drafted; changed only through toggleMaintenance(). */
     #[Locked]
     public bool $maintenanceOn = false;
@@ -168,6 +172,10 @@ final class AdvancedSettings extends Component
 
     /** @var list<array{id: int, address: string, note: string}> the drafted addresses, each with a stable id */
     public array $ips = [];
+
+    /** @var array<string, string>|null address → note, as this tab loaded them: a save writes what it changed, not the whole list (null: a page opened before this was kept) */
+    #[Locked]
+    public ?array $loadedIps = null;
 
     /** The address-limit switch as drafted; changed only through toggleIp(). */
     #[Locked]
@@ -722,7 +730,10 @@ final class AdvancedSettings extends Component
                     $wasMt = SiteMaintenance::shape($savedMt);
                     $mt = $this->stored($wasMt, $changed);
                     $seen = $mt['addresses'] ?? [];
-                    $mtChanged = $mt != ($savedMt ?? ['on' => false, 'messages' => [], 'reopens_at' => null]);
+                    if (count($seen) > SiteMaintenance::MAX_ADDRESSES) {
+                        throw new SettingsChangeRejected('many', 'addresses'); // with those another tab added since
+                    }
+                    $mtChanged = ! self::sameValue($mt, $savedMt ?? ['on' => false, 'messages' => [], 'reopens_at' => null]);
                     if ($mtChanged) {
                         $repository->put(SiteMaintenance::GROUP, SiteMaintenance::KEY, $mt);
                     }
@@ -735,7 +746,7 @@ final class AdvancedSettings extends Component
                     $savedCode = $repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY);
                     $was = SiteEmbedCode::shape($savedCode);
                     $code = $this->storedCode($was, $confirmed);
-                    $codeChanged = $code != ($savedCode ?? ['on' => false, 'code' => ['head' => '', 'body_top' => '', 'body_end' => '', 'foot' => ''], 'acknowledged_at' => null, 'acknowledged_by' => null]);
+                    $codeChanged = ! self::sameValue($code, $savedCode ?? ['on' => false, 'code' => ['head' => '', 'body_top' => '', 'body_end' => '', 'foot' => ''], 'acknowledged_at' => null, 'acknowledged_by' => null]);
                     if ($codeChanged) {
                         $repository->put(SiteEmbedCode::GROUP, SiteEmbedCode::KEY, $code);
                     }
@@ -745,20 +756,30 @@ final class AdvancedSettings extends Component
                 $ipWritten = null;
                 if ($ipPart) {
                     $savedIp = $repository->get(AdminAddressLimit::GROUP, AdminAddressLimit::KEY);
-                    // switched off since in another tab, or switched on here while the domain still told who asks
-                    if ($this->ipOn && ! self::addressKnown() && ! AdminAddressLimit::shape($savedIp)['on']) {
+                    $wasIp = AdminAddressLimit::shape($savedIp);
+                    // a switch this tab left alone stays as another tab saved it since
+                    $on = in_array('ip.on', $changed, true) ? $this->ipOn : $wasIp['on'];
+                    // switched on here while the domain still told who asks
+                    if ($on && ! $wasIp['on'] && ! self::addressKnown()) {
                         throw new SettingsChangeRejected('address_unknown', 'ip');
                     }
-                    $checked = $this->storedIps();
-                    $this->savedLimit = AdminAddressLimit::shape($savedIp);
-                    $ip = ['on' => $this->ipOn, 'entries' => $this->storedIps()];
-                    // an address of Cloudflare's removed in another tab while this save waited: asked again, never dropped unseen
-                    if ($this->ipOn && $ip['entries'] !== $checked) {
-                        throw new SettingsChangeRejected('busy', 'ip');
+                    $this->savedLimit = $wasIp;
+                    // checkIps() lets anything pass while this tab has the limit off; on since, it would drop those rows unseen
+                    if ($on && ! $this->ipOn && $this->hasFaultyIp()) {
+                        throw new SettingsChangeRejected('changed_since', 'ip');
                     }
-                    if ($ip != ($savedIp ?? ['on' => false, 'entries' => []])) {
+                    $ip = ['on' => $on, 'entries' => $this->mergedIps($wasIp['entries'], $this->storedIps())];
+                    // checkIps() saw this tab's list; what is written may hold less or more than that
+                    $addresses = array_column($ip['entries'], 'address');
+                    if (count($addresses) > AdminAddressLimit::MAX_ENTRIES) {
+                        throw new SettingsChangeRejected('many', 'ip');
+                    }
+                    if ($on && ($addresses === [] || (! self::inSupport() && ! AdminAddressLimit::covers($addresses, request()->ip())))) {
+                        throw new SettingsChangeRejected('changed_since', 'ip');
+                    }
+                    if (! self::sameValue($ip, $savedIp ?? ['on' => false, 'entries' => []])) {
                         app(EdgeCachePause::class)->during(fn () => $repository->put(AdminAddressLimit::GROUP, AdminAddressLimit::KEY, $ip));
-                        $ipWritten = ['value' => $ip, 'was' => AdminAddressLimit::shape($savedIp)];
+                        $ipWritten = ['value' => $ip, 'was' => $wasIp];
                     }
                 }
 
@@ -808,6 +829,22 @@ final class AdvancedSettings extends Component
                 $this->codeAsked = false;
                 $this->ipSavedOn = false;   // as it is stored: the chip and the box above say the same as the error
                 $this->addError('ip.list', Cast::string(__('admin.adv.ip.unknown_undo')));
+                $this->notify(__('admin.adv.toast_invalid'), 'error');
+                $this->dispatch('adv-first-error');
+
+                return false;
+            }
+            if ($e->reason === 'many' || $e->reason === 'changed_since') {
+                $this->askCode = false; // the confirm dialog would lie over the fault
+                $this->codeAsked = false;
+                if ($e->field === 'ip') {
+                    $this->ipSavedOn = $this->savedLimit()['on'];   // as it is stored: the chip and the box above say the same as the error
+                }
+                match (true) {
+                    $e->reason === 'changed_since' => $this->addError('ip.list', __('admin.adv.ip.changed_since')),
+                    $e->field === 'ip' => $this->addError('ip.list', __('admin.adv.mt.seen_many_since', ['max' => AdminAddressLimit::MAX_ENTRIES])),
+                    default => $this->addError('addresses', __('admin.adv.mt.seen_many_since', ['max' => SiteMaintenance::MAX_ADDRESSES])),
+                };
                 $this->notify(__('admin.adv.toast_invalid'), 'error');
                 $this->dispatch('adv-first-error');
 
@@ -977,12 +1014,15 @@ final class AdvancedSettings extends Component
         };
     }
 
-    /** edgeFault() for the admin limit, whose saved list keeps those it has (they may be how its owner gets in). */
+    /** edgeFault() for the admin limit, whose list keeps those it had when this page opened, or has now (they may be how its owner gets in). */
     private function newEdgeFault(string $address): ?string
     {
         $fault = self::edgeFault($address);
+        if ($fault === null || array_key_exists($address, $this->loadedIps ?? [])) {
+            return null;
+        }
 
-        return $fault !== null && in_array($address, array_column($this->savedLimit()['entries'], 'address'), true) ? null : $fault;
+        return in_array($address, array_column($this->savedLimit()['entries'], 'address'), true) ? null : $fault;
     }
 
     /**
@@ -1048,6 +1088,71 @@ final class AdvancedSettings extends Component
         }
 
         return $out;
+    }
+
+    /**
+     * What this tab changed in the list, applied to what is saved now: an address another tab took off since
+     * never comes back with this one's rows, one it added stays, and a note is this tab's only where it wrote it.
+     *
+     * @param  list<array{address: string, note: string}>  $saved
+     * @param  list<array{address: string, note: string}>  $mine  storedIps()
+     * @return list<array{address: string, note: string}>
+     */
+    private function mergedIps(array $saved, array $mine): array
+    {
+        if ($this->loadedIps === null) {
+            return $mine;
+        }
+        $now = array_column($saved, 'note', 'address');
+        $out = [];
+        foreach ($mine as ['address' => $address, 'note' => $note]) {
+            $loaded = $this->loadedIps[$address] ?? null;
+            if ($loaded !== null && ! array_key_exists($address, $now)) {
+                continue;
+            }
+            // added in both tabs: a note left empty here is none of this tab's
+            $untouched = $loaded === null ? $note === '' && array_key_exists($address, $now) : $loaded === $note;
+            $out[$address] = $untouched ? $now[$address] : $note;
+        }
+        foreach ($now as $address => $note) {
+            if (! array_key_exists($address, $this->loadedIps)) {
+                $out[$address] ??= $note;
+            }
+        }
+        if (self::sameValue($out, $now)) {
+            return $saved; // the same rows in another order are no change
+        }
+
+        return array_map(static fn (string $address, string $note): array => ['address' => $address, 'note' => $note], array_keys($out), array_values($out));
+    }
+
+    /**
+     * Whether two stored values are the same, whatever the order of their keys (jsonb keeps its own). Text is
+     * compared as text: `==` would call «01» and «1», or a phone number with and without its «+», the same.
+     */
+    private static function sameValue(mixed $a, mixed $b): bool
+    {
+        if (! is_array($a) || ! is_array($b)) {
+            return $a === $b;
+        }
+        if (array_diff_key($a, $b) !== [] || array_diff_key($b, $a) !== []) {
+            return false;
+        }
+
+        return array_all($a, static fn (mixed $value, int|string $key): bool => self::sameValue($value, $b[$key]));
+    }
+
+    /** A drafted row that is no address, or a new one of Cloudflare's: storedIps() leaves it out. */
+    private function hasFaultyIp(): bool
+    {
+        foreach ($this->ips as $row) {
+            $address = AdminAddressLimit::normalize($row['address']);
+            if (! $address['ok'] || $this->newEdgeFault($address['address']) !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function errorBag(): MessageBag
@@ -1404,7 +1509,8 @@ final class AdvancedSettings extends Component
      * What is saved: the switch, the words of each language (those of a language switched off since
      * are kept, for when it comes back), the reopen time in UTC and the addresses, when there are any.
      * A field this tab left as it was loaded keeps what is saved now: a website another tab closed or
-     * opened since is never switched back from here.
+     * opened since is never switched back from here. Of the addresses, what this tab added and took off
+     * is applied to what is saved now: one another tab took off since never comes back with the box.
      *
      * @param  array{on: bool, messages: array<string, string>, reopens_at: CarbonImmutable|null, addresses: list<string>}  $was  what is saved now
      * @param  list<string>  $changed  the fields this tab changed
@@ -1430,7 +1536,14 @@ final class AdvancedSettings extends Component
             $time = trim($this->reopenTime);
             $reopens = $date !== '' && $time !== '' ? $this->instant($date.' '.$time) : null;
         }
-        $addresses = in_array('addresses', $changed, true) ? $this->readAddresses()['kept'] : $was['addresses'];
+        $addresses = $was['addresses'];
+        if (in_array('addresses', $changed, true)) {
+            $box = $this->readAddresses()['kept'];
+            $addresses = array_values(array_unique([
+                ...array_diff($box, array_diff($this->loadedAddresses, $was['addresses'])),
+                ...array_diff($was['addresses'], $this->loadedAddresses),
+            ]));
+        }
 
         return [
             'on' => in_array('on', $changed, true) ? $this->maintenanceOn : $was['on'],
@@ -1456,6 +1569,7 @@ final class AdvancedSettings extends Component
         $this->reopenTime = $local?->format('H:i') ?? '';
         $this->savedReopen = $local?->format('Y-m-d H:i') ?? '';
         $this->addresses = implode("\n", $shape['addresses']);
+        $this->loadedAddresses = $shape['addresses'];
 
         $code = SiteEmbedCode::shape($rows->first(static fn (SiteSetting $row): bool => $row->group_name === SiteEmbedCode::GROUP && $row->key === SiteEmbedCode::KEY)?->value);
         $this->codeOn = $code['on'];
@@ -1469,6 +1583,7 @@ final class AdvancedSettings extends Component
         $this->ipSavedOn = $ip['on'];
         $this->savedLimit = null;
         $this->ips = [];
+        $this->loadedIps = array_column($ip['entries'], 'note', 'address');
         foreach ($ip['entries'] as $entry) {
             $this->ips[] = ['id' => ++$this->ipSeq, 'address' => $entry['address'], 'note' => $entry['note']];
         }

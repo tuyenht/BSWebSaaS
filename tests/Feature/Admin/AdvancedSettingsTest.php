@@ -248,6 +248,7 @@ it('refuses the switch from the browser side too', function (string $property, m
     'the switch' => ['maintenanceOn', true],
     'read-only' => ['readOnly', false],
     'the saved switch' => ['savedOn', true],
+    'the loaded addresses' => ['loadedAddresses', []],
     'the saved time' => ['savedReopen', '2020-01-01 00:00'],
     'the code switch' => ['codeOn', true],
     'the running code' => ['codeRunning', true],
@@ -454,6 +455,44 @@ it('never writes back a list this tab left alone: an address taken off in anothe
     });
 
     expect(advStored()['addresses'])->toBe(['203.0.113.24'])->and(advStored()['messages'])->toBe(['vi' => 'Đang nâng cấp.']);
+});
+
+it('applies what this tab added and took off to the list another tab changed since', function (): void {
+    advSeenSaved(['203.0.113.24', '198.51.100.7', '192.0.2.5']);
+    $owner = blockLibraryUser(1, 'owner');
+    $before = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $older = Livewire::actingAs($owner)->test(AdvancedSettings::class);
+        // the other tab takes 198.51.100.7 off and adds 203.0.113.50
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('addresses', "203.0.113.24\n192.0.2.5\n203.0.113.50")->call('save')->assertReturned(true);
+        // this one, whose box still shows it, takes 192.0.2.5 off and adds 203.0.113.60
+        $older->set('addresses', "203.0.113.24\n198.51.100.7\n203.0.113.60")->call('save')->assertReturned(true)
+            ->assertSet('addresses', "203.0.113.24\n203.0.113.60\n203.0.113.50");
+    });
+
+    expect(advStored()['addresses'])->toBe(['203.0.113.24', '203.0.113.60', '203.0.113.50'])
+        ->and(array_map(fn (array $row): array => $row['meta'], advMaintenanceAudits($before)))->toEqual([
+            ['count' => 3, 'added' => 1, 'removed' => 1], ['count' => 3, 'added' => 1, 'removed' => 1],
+        ]);
+});
+
+it('saves nothing when both tabs together list more addresses than it may hold, and says so', function (): void {
+    $some = fn (int $from, int $to): array => array_map(fn (int $n): string => '203.0.113.'.$n, range($from, $to));
+    advSeenSaved($some(1, 10));
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $some): void {
+        $older = Livewire::actingAs($owner)->test(AdvancedSettings::class);
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('addresses', implode("\n", $some(1, 40)))->call('save')->assertReturned(true);
+        // saved from the dialog that confirms the extra code: it closes, so the fault can be read
+        $older->set('addresses', implode("\n", [...$some(1, 10), ...$some(41, 51)]))
+            ->call('toggleCode')->set('code.head', '<script>window.x = 1;</script>')->call('save')->assertReturned(false)->assertSet('askCode', true)
+            ->call('save', true)->assertReturned(false)->assertHasErrors('addresses')->assertSet('askCode', false)
+            ->assertSee('Danh sách vừa được thêm địa chỉ ở nơi khác, cộng lại nhiều hơn 50.');
+    });
+
+    expect(advStored()['addresses'])->toBe($some(1, 40));
 });
 
 it('never writes back what this tab left alone: the switch, the words and the reopen time', function (string $first, array $second): void {

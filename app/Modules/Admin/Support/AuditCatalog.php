@@ -55,7 +55,7 @@ final class AuditCatalog
         'menus' => [
             'cms.menu.saved', 'cms.menu.assigned', 'cms.menu.followed', 'cms.menu.deleted', 'cms.menu_item.saved', 'cms.menu_item.moved',
             'cms.menu_item.deleted', 'cms.menu_item.restored', 'cms.taxonomy.created', 'cms.taxonomy.updated', 'cms.taxonomy.moved',
-            'cms.taxonomy.deleted', 'cms.legal_documents.section_opened',
+            'cms.taxonomy.deleted', 'cms.legal_documents.section_opened', 'cms.document_library.section_opened',
             'cms.menu.duplicated', 'cms.menu.draft_saved', 'cms.menu.auto_add', 'cms.menu_item.duplicated', 'cms.menu_item.auto_added', 'cms.tag.created',
         ],
         'domains' => [
@@ -182,6 +182,7 @@ final class AuditCatalog
         'cms.taxonomy.moved' => [],
         'cms.taxonomy.deleted' => [],
         'cms.legal_documents.section_opened' => [],
+        'cms.document_library.section_opened' => [],
         'tenancy.domain.attached' => ['hostnames'],
         'tenancy.domain.verified' => ['hostname'],
         'tenancy.domain.primary_changed' => ['hostname'],
@@ -322,7 +323,7 @@ final class AuditCatalog
      * @var list<string>
      */
     public const array SITE_HIDDEN_UNNAMED = [
-        'tenancy.plan.discarded', 'platform.ai.writing_guide.set', 'platform.ai.writing_guide.cleared', 'content.entry_authors_filled', 'rbac.owner.recovered_notice_failed',
+        'tenancy.plan.discarded', 'platform.ai.writing_guide.set', 'platform.ai.writing_guide.cleared', 'platform.picture_sources.keys_set', 'platform.picture_sources.turned_on', 'platform.picture_sources.turned_off', 'content.entry_authors_filled', 'rbac.owner.recovered_notice_failed',
         'auth.2fa.disabled_notice_failed', 'auth.2fa.enabled_notice_failed', 'auth.2fa.moved_notice_failed', 'auth.2fa.passkey_added_notice_failed', 'auth.2fa.passkey_removed_notice_failed', 'auth.2fa.passkey_alone_notice_failed',
         'billing.account.created', 'billing.account.updated', 'billing.ai_costing.set', 'billing.attention_item.resolved', 'billing.catalog_defaults.filled', 'billing.cost.recorded',
         'billing.checkout.attention_resolved', 'billing.checkout.cancelled', 'billing.checkout.expired', 'billing.checkout.opened', 'billing.checkout.paid', 'billing.checkout.replaced', 'billing.checkout.transfer_recorded', 'billing.checkout.withdrawn',
