@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Support;
 
+use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
@@ -31,6 +32,18 @@ final class ClientAddress
     public static function current(): string
     {
         return self::bucket((string) request()->ip());
+    }
+
+    /**
+     * The visitor's own address, or null when it is unknown: on a host that does not pass through the
+     * platform's Cloudflare, a request from a Cloudflare edge address comes through the customer's own
+     * Cloudflare, so the address belongs to no visitor in particular.
+     */
+    public static function known(Request $request): ?string
+    {
+        $ip = (string) $request->ip();
+
+        return ! TurnstileHosts::covers($request->getHost()) && self::isCloudflareEdge($ip) ? null : $ip;
     }
 
     /**

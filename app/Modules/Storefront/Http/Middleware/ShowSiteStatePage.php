@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Http\Middleware;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\SignedInSession;
+use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\NetworkAddress;
 use App\Modules\Storefront\Support\SiteMaintenance;
 use App\Modules\Storefront\Support\SiteState;
@@ -33,7 +34,7 @@ use Symfony\Component\HttpFoundation\Response;
  * A request from a network address the owner listed («Máy vẫn xem được website khi bảo trì») sees the
  * website too, with no session: the answer is marked `private, no-store` here, outside the
  * middleware that decide on caching (routes/web.php), whatever they and the page said. The address is
- * the request's own ($request->ip(), as the trusted proxy hands it over).
+ * the request's own (ClientAddress::known(), as the trusted proxy hands it over).
  * The maintenance setting rides the page's one settings read, so a visitor's request reads nothing
  * more; the member check costs a signed-in request two lookups, only while maintenance is on.
  * Sitemap and robots keep answering (crawlers read the 503 + Retry-After of each page, the standard
@@ -68,7 +69,7 @@ final readonly class ShowSiteStatePage
                 return $next($request);
             }
 
-            return NetworkAddress::covers($maintenance['addresses'], $request->ip())
+            return NetworkAddress::covers($maintenance['addresses'], ClientAddress::known($request))
                 ? $this->forThisAddressOnly($request, $next)
                 : $this->page->maintenance($request, $maintenance, $this->maintenance->zone());
         }

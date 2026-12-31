@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support;
 
 use App\Modules\Shared\Support\ClientAddress;
-use App\Modules\Shared\Support\TurnstileHosts;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 
@@ -22,9 +21,9 @@ final class VisitorLimit
     /** The visitor's address as a limiter counts it; null when it is unknown. */
     public static function address(Request $request): ?string
     {
-        $ip = (string) $request->ip();
+        $ip = ClientAddress::known($request);
 
-        return ! TurnstileHosts::covers($request->getHost()) && ClientAddress::isCloudflareEdge($ip) ? null : ClientAddress::bucket($ip);
+        return $ip === null ? null : ClientAddress::bucket($ip);
     }
 
     /**

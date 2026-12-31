@@ -25,6 +25,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Shared\Support\NetworkAddress;
 use App\Modules\Shared\Support\PlatformBrand;
@@ -603,7 +604,6 @@ final class AdvancedSettings extends Component
         $passkeyPart = in_array('passkey.on', $changed, true);
         $authenticatorPart = in_array('authenticator.on', $changed, true);
         $idlePart = in_array('idle.minutes', $changed, true);
-        $addressesTouched = in_array('addresses', $changed, true);
         $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.') && ! str_starts_with($f, 'passkey.') && ! str_starts_with($f, 'authenticator.') && ! str_starts_with($f, 'idle.')) !== [];
 
         $confirmed = $confirmed && $this->codeAsked;
@@ -626,7 +626,7 @@ final class AdvancedSettings extends Component
         try {
             // read what is saved under the lock: another tab's save is neither lost (the words of a
             // language not shown here) nor miscounted (each switch's audit compares with its row)
-            $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $addressesTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart, $idlePart): array {
+            $written = SettingsWrite::run('advanced', function () use ($changed, $confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart, $idlePart): array {
                 $repository = app(SettingsRepository::class);
                 // before any part is written: a refused code part saves nothing
                 if ($codeTouched && $this->codeRefused(SiteEmbedCode::shape($repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY)))) {
@@ -652,9 +652,8 @@ final class AdvancedSettings extends Component
                 if ($mtTouched) {
                     $savedMt = $repository->get(SiteMaintenance::GROUP, SiteMaintenance::KEY);
                     $wasMt = SiteMaintenance::shape($savedMt);
-                    // a list left as it was loaded is not written back over the one another tab saved since
-                    $seen = $addressesTouched ? $this->readAddresses()['kept'] : $wasMt['addresses'];
-                    $mt = $this->stored($wasMt['messages'], $seen);
+                    $mt = $this->stored($wasMt, $changed);
+                    $seen = $mt['addresses'] ?? [];
                     $mtChanged = $mt != ($savedMt ?? ['on' => false, 'messages' => [], 'reopens_at' => null]);
                     if ($mtChanged) {
                         $repository->put(SiteMaintenance::GROUP, SiteMaintenance::KEY, $mt);
@@ -1015,13 +1014,20 @@ final class AdvancedSettings extends Component
     {
         $this->resetErrorBag('addresses');
         $read = $this->readAddresses();
-        if ($read['many']) {
-            $this->addError('addresses', __('admin.adv.ip.err_many', ['max' => SiteMaintenance::MAX_ADDRESSES]));
+        if ($read['stop'] !== null) {
+            $this->addError('addresses', __($read['stop'] === 'long' ? 'admin.adv.mt.seen_long' : 'admin.adv.ip.err_many', ['max' => SiteMaintenance::MAX_ADDRESSES]));
 
             return false;
         }
         foreach ($read['faults'] as $line => $fault) {
-            $this->addError('addresses', __('admin.adv.mt.seen_line', ['n' => $line, 'why' => __('admin.adv.ip.err_'.$fault['error'], ['n' => $line, 'value' => $fault['text']])]));
+            $why = match ($fault['error']) {
+                // what such a line would do here: strangers would see the closed website, or no one would
+                'everywhere', 'wide', 'edge' => 'admin.adv.mt.seen_'.$fault['error'],
+                // characters that show nothing: this box has no row to remove
+                'empty' => 'admin.adv.ip.err_invalid',
+                default => 'admin.adv.ip.err_'.$fault['error'],
+            };
+            $this->addError('addresses', __('admin.adv.mt.seen_line', ['n' => $line, 'why' => __($why, ['value' => $fault['text']])]));
         }
 
         return $read['faults'] === [];
@@ -1030,16 +1036,18 @@ final class AdvancedSettings extends Component
     /**
      * The typed list: each address once, as NetworkAddress keeps it, and the first fault of each line
      * (by its number in the box). Addresses on one line may stand apart by spaces, commas or semicolons.
-     * Reading stops once there are too many (`many`): addresses, lines with a fault, or text.
+     * An address of Cloudflare's own is a fault (`edge`): on a customer's domain behind their own
+     * Cloudflare it is what the app sees in place of the visitor's (ClientAddress::known). Reading
+     * stops at too much text (`long`), or too many addresses or lines with a fault (`many`).
      *
-     * @return array{kept: list<string>, faults: array<int, array{text: string, error: string}>, many: bool}
+     * @return array{kept: list<string>, faults: array<int, array{text: string, error: string}>, stop: 'long'|'many'|null}
      */
     private function readAddresses(): array
     {
         $kept = [];
         $faults = [];
         if (strlen($this->addresses) > self::MAX_ADDRESS_TEXT) {
-            return ['kept' => [], 'faults' => [], 'many' => true];
+            return ['kept' => [], 'faults' => [], 'stop' => 'long'];
         }
         foreach (preg_split('/\r\n|\r|\n/', $this->addresses) ?: [] as $i => $line) {
             $parts = preg_split('/[\s,;]+/u', $line, -1, PREG_SPLIT_NO_EMPTY);
@@ -1048,16 +1056,18 @@ final class AdvancedSettings extends Component
                 $address = NetworkAddress::normalize($text);
                 if (! $address['ok']) {
                     $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => $address['error']];
+                } elseif (ClientAddress::isCloudflareEdge(explode('/', $address['address'])[0])) {
+                    $faults[$i + 1] ??= ['text' => mb_strimwidth($text, 0, 64, '…'), 'error' => 'edge'];
                 } elseif (! in_array($address['address'], $kept, true)) {
                     $kept[] = $address['address'];
                 }
                 if (count($kept) > SiteMaintenance::MAX_ADDRESSES || count($faults) > SiteMaintenance::MAX_ADDRESSES) {
-                    return ['kept' => [], 'faults' => [], 'many' => true];
+                    return ['kept' => [], 'faults' => [], 'stop' => 'many'];
                 }
             }
         }
 
-        return ['kept' => $kept, 'faults' => $faults, 'many' => false];
+        return ['kept' => $kept, 'faults' => $faults, 'stop' => null];
     }
 
     private function checkCode(string $slot): bool
@@ -1227,14 +1237,20 @@ final class AdvancedSettings extends Component
     /**
      * What is saved: the switch, the words of each language (those of a language switched off since
      * are kept, for when it comes back), the reopen time in UTC and the addresses, when there are any.
+     * A field this tab left as it was loaded keeps what is saved now: a website another tab closed or
+     * opened since is never switched back from here.
      *
-     * @param  array<string, string>  $messages  the words saved now, per language
-     * @param  list<string>  $addresses
+     * @param  array{on: bool, messages: array<string, string>, reopens_at: CarbonImmutable|null, addresses: list<string>}  $was  what is saved now
+     * @param  list<string>  $changed  the fields this tab changed
      * @return array{on: bool, messages: array<string, string>, reopens_at: string|null, addresses?: list<string>}
      */
-    private function stored(array $messages, array $addresses): array
+    private function stored(array $was, array $changed): array
     {
+        $messages = $was['messages'];
         foreach ($this->locales() as $lc) {
+            if (! in_array('messages.'.$lc, $changed, true)) {
+                continue;
+            }
             $text = trim($this->messages[$lc] ?? '');
             if ($text === '') {
                 unset($messages[$lc]);
@@ -1242,13 +1258,18 @@ final class AdvancedSettings extends Component
                 $messages[$lc] = $text;
             }
         }
-        $date = trim($this->reopenDate);
-        $time = trim($this->reopenTime);
+        $reopens = $was['reopens_at'];
+        if (in_array('reopen', $changed, true)) {
+            $date = trim($this->reopenDate);
+            $time = trim($this->reopenTime);
+            $reopens = $date !== '' && $time !== '' ? $this->instant($date.' '.$time) : null;
+        }
+        $addresses = in_array('addresses', $changed, true) ? $this->readAddresses()['kept'] : $was['addresses'];
 
         return [
-            'on' => $this->maintenanceOn,
+            'on' => in_array('on', $changed, true) ? $this->maintenanceOn : $was['on'],
             'messages' => $messages,
-            'reopens_at' => $date !== '' && $time !== '' ? $this->instant($date.' '.$time)->toIso8601ZuluString() : null,
+            'reopens_at' => $reopens?->toIso8601ZuluString(),
             ...($addresses === [] ? [] : ['addresses' => $addresses]),
         ];
     }

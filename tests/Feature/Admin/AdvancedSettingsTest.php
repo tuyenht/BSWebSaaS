@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
@@ -385,15 +386,18 @@ it('tells which line is wrong and why, and saves nothing until it is right', fun
     expect(advStored()['addresses'])->toBe(['203.0.113.24']);
 })->with([
     'two wrong lines, counted as they stand in the box' => ["203.0.113.24\r\n\r\n113.161.42\r\nvăn phòng", ['Dòng 3: «113.161.42» chưa đúng dạng địa chỉ mạng.', 'Dòng 4: «văn» chưa đúng dạng địa chỉ mạng.']],
-    'every address' => ['0.0.0.0/0', ['Dòng 1: «0.0.0.0/0» là mọi địa chỉ trên internet']],
+    'every address' => ['0.0.0.0/0', ['Dòng 1: «0.0.0.0/0» là mọi địa chỉ trên internet, nên ai cũng sẽ xem được website đang bảo trì.']],
     'every IPv6 address' => ["203.0.113.24\n::/0", ['Dòng 2: «::/0» là mọi địa chỉ trên internet']],
-    'too wide a range' => ['128.0.0.0/1', ['Dòng 1: «128.0.0.0/1» là một dải quá rộng']],
+    'too wide a range' => ['128.0.0.0/1', ['Dòng 1: «128.0.0.0/1» là một dải quá rộng', 'nên nhiều người lạ sẽ xem được website đang bảo trì.']],
+    'an address of Cloudflare' => ["203.0.113.24\n104.16.0.9", ['Dòng 2: «104.16.0.9» là địa chỉ của Cloudflare']],
+    'a range inside Cloudflare’s' => ['104.16.0.0/16', ['Dòng 1: «104.16.0.0/16» là địa chỉ của Cloudflare']],
+    'a character that shows nothing' => ["203.0.113.24\n\0", ['Dòng 2:', 'chưa đúng dạng địa chỉ mạng.']],
     'a wrong end after the slash' => ['203.0.113.0/33', ['Dòng 1: «203.0.113.0/33» có phần sau dấu / chưa đúng.']],
     'markup, shown as text' => ['<script>x</script>', ['Dòng 1: «<script>x</script>» chưa đúng dạng địa chỉ mạng.']],
     'control characters' => ["203.0.113.24\u{0007}", ['Dòng 1:']],
     '51 addresses' => [implode("\n", array_map(fn (int $n): string => '203.0.113.'.$n, range(1, 51))), ['Danh sách có tối đa 50 địa chỉ.']],
-    '100 KB of text' => [str_repeat('9', 102400), ['Danh sách có tối đa 50 địa chỉ.']],
-    '100 KB of spaces around an address' => [str_repeat(' ', 102400).'203.0.113.24', ['Danh sách có tối đa 50 địa chỉ.']],
+    '100 KB of text' => [str_repeat('9', 102400), ['Danh sách quá dài.']],
+    '100 KB of spaces around an address' => [str_repeat(' ', 102400).'203.0.113.24', ['Danh sách quá dài.']],
 ]);
 
 it('takes fifty addresses, a repeated one not counted', function (): void {
@@ -429,6 +433,53 @@ it('never writes back a list this tab left alone: an address taken off in anothe
     });
 
     expect(advStored()['addresses'])->toBe(['203.0.113.24'])->and(advStored()['messages'])->toBe(['vi' => 'Đang nâng cấp.']);
+});
+
+it('never writes back what this tab left alone: the switch, the reopen time and the other language', function (string $first, array $second): void {
+    CarbonImmutable::setTestNow('2026-12-01 03:00:00');
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => json_decode($first, true)]));
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $second): void {
+        $older = Livewire::actingAs($owner)->test(AdvancedSettings::class);
+        $newer = Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleMaintenance');
+        foreach ($second as $field => $value) {
+            $newer->set($field, $value);
+        }
+        $newer->call('save')->assertReturned(true);
+        $older->set('addresses', '203.0.113.24')->call('save')->assertReturned(true);
+    });
+    $was = json_decode($first, true);
+
+    expect(advStored())->toEqual([
+        'on' => ! $was['on'],
+        'messages' => isset($second['messages.vi']) ? ['vi' => $second['messages.vi']] : $was['messages'],
+        'reopens_at' => isset($second['reopenDate']) ? '2026-12-20T01:00:00Z' : $was['reopens_at'],
+        'addresses' => ['203.0.113.24'],
+    ]);
+})->with([
+    'the website was opened elsewhere' => ['{"on":true,"messages":{"vi":"Bảo trì"},"reopens_at":"2026-12-10T01:00:00Z"}', []],
+    'the website was closed elsewhere, with words and a time' => ['{"on":false,"messages":{},"reopens_at":null}', ['messages.vi' => 'Đang nâng cấp.', 'reopenDate' => '2026-12-20', 'reopenTime' => '08:00']],
+]);
+
+it('lets support change the list for the owner, recorded as the switch is', function (): void {
+    advSeenSaved(['198.51.100.7']);
+    $owner = blockLibraryUser(1, 'owner');
+    $before = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
+    $session = app('session')->driver();
+    $session->flush();
+    request()->setLaravelSession($session);
+    auth()->login($owner);
+    $staff = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    app(SupportSession::class)->start($staff, $owner, 1, 'Kiểm tra', now()->addMinutes(30), null);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)->set('addresses', '203.0.113.24')->call('save')->assertReturned(true));
+    $session->flush();
+
+    expect(advStored()['addresses'])->toBe(['203.0.113.24'])
+        ->and(array_column(advMaintenanceAudits($before), 'action'))->toBe(['settings.maintenance.addresses_changed']);
 });
 
 it('shows a member who is not the owner the addresses read-only', function (): void {

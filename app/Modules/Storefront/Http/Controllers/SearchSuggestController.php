@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Http\Controllers;
 
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\NetworkAddress;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
 use App\Modules\Storefront\Search\SearchSuggestions;
@@ -73,7 +74,7 @@ final readonly class SearchSuggestController
         $locale ??= $default;
 
         $maintenance = $this->maintenance->active();
-        $listed = $maintenance !== null && NetworkAddress::covers($maintenance['addresses'], $request->ip());
+        $listed = $maintenance !== null && NetworkAddress::covers($maintenance['addresses'], ClientAddress::known($request));
         if (! StorefrontChrome::searchOn($this->settings->get('storefront', 'header')) || ($maintenance !== null && ! $listed)) {
             return self::private(new JsonResponse(new \stdClass, 404));
         }

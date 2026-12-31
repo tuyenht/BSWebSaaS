@@ -162,6 +162,27 @@ it('lets on a listed visitor whose browser brings a session with no member behin
     expect($response->headers->get('Cache-Control'))->toBe('no-store, private');
 });
 
+it('lets no one on by an address of the Cloudflare in front of the customer’s own domain', function (): void {
+    config(['tenancy.base_domains' => ['platform.test'], 'tenancy.primary_base' => 'platform.test', 'services.cloudflare.edge_ranges' => ['198.51.100.0/24']]);
+    maddrSet(['198.51.100.0/24', MADDR_OFFICE]);
+
+    // every visitor of that domain arrives from it, so it says nothing about who asks
+    maddrFrom(MADDR_OTHER)->get('http://a.test/')->assertStatus(503);
+    maddrFrom(MADDR_OTHER)->get('http://a.test/tim-kiem/goi-y?q=may')->assertNotFound();
+    // a visitor who reaches the domain directly is known
+    maddrFrom(MADDR_OFFICE)->get('http://a.test/')->assertOk();
+    maddrFrom(MADDR_OFFICE)->get('http://a.test/tim-kiem/goi-y?q=may')->assertOk();
+});
+
+it('keeps private what a listed visitor signed in to another website sees', function (): void {
+    maddrSet(['203.0.113.0/24']);
+
+    $response = maddrFrom(MADDR_OFFICE)->actingAs(blockLibraryUser(2, 'owner'))->withCookie((string) config('session.cookie'), 'x')->get('http://a.test/')->assertOk();
+
+    expect($response->headers->get('Cache-Control'))->toContain('no-store')->toContain('private')->not->toContain('public')
+        ->and((string) $response->getContent())->toContain('Trang chủ Ánh Kim Hà');
+});
+
 it('counts a list for its own website only', function (): void {
     maddrSet(['203.0.113.0/24']);
     maddrSet([MADDR_OTHER], site: 2);
