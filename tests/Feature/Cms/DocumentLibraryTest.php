@@ -970,6 +970,87 @@ it('locks every post of an approval or a due run in the order of the ids, one wi
         ->and(app(Tenancy::class)->enter(1, static fn (): string => Entry::query()->findOrFail($ids[1])->status))->toBe('published');
 })->with(['approvePicked', 'due']);
 
+it('locks every post of an approval or a due run in the order of the ids when none of them has a document', function (string $run): void {
+    [$ids, $log] = app(Tenancy::class)->enter(1, function () use ($run): array {
+        $user = dlbUser();
+        $group = dlbGroup('tin-khac');
+        $ids = [($first = dlbPost($group))->id, ($second = dlbPost($group))->id];
+        $posts = Entry::query()->whereKey($ids);
+        if ($run === 'due') {
+            $posts->update(['status' => 'scheduled', 'published_at' => now()->subMinute()]);
+
+            return [$ids, []];
+        }
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tin-khac', active: true);
+        $posts->update(['status' => 'pending', 'workflow_state' => 'pending', 'author_id' => User::factory()->create()->id]);
+        $inbox = Livewire::actingAs($user)->test(ReviewInbox::class)->set('tab', 'queue')->call('togglePick', $second->ulid)->call('togglePick', $first->ulid);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $inbox->call('approvePicked');
+        DB::disableQueryLog();
+
+        return [$ids, DB::getQueryLog()];
+    });
+    if ($run === 'due') {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->artisan('entries:publish-due')->assertSuccessful();
+        DB::disableQueryLog();
+        $log = DB::getQueryLog();
+    }
+    $locks = array_values(array_filter($log, static fn (array $query): bool => str_contains($query['query'], 'from "entries"') && str_ends_with($query['query'], 'for update')));
+
+    expect($locks[0]['bindings'] ?? [])->toContain(...$ids)
+        ->and($locks[0]['query'])->toContain('order by "id" asc')
+        ->and(app(Tenancy::class)->enter(1, static fn (): array => Entry::query()->whereKey($ids)->pluck('status')->all()))->toBe(['published', 'published']);
+})->with(['approvePicked', 'due']);
+
+it('puts a website off when a long change holds its sections, and publishes those after it on time', function (): void {
+    $here = app(Tenancy::class)->enter(1, static function (): int {
+        $draft = dlbBare()['draft'];
+        $draft->update(['status' => 'scheduled', 'published_at' => now()->subMinute()]);
+
+        return $draft->id;
+    });
+    $there = app(Tenancy::class)->enter(2, static function (): int {
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'scheduled', 'published_at' => now()->subMinute()]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Trang hẹn giờ', 'slug' => 'trang-hen-gio', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return $page->id;
+    });
+    $status = static fn (int $site, int $id): string => app(Tenancy::class)->enter($site, static fn (): string => Entry::query()->findOrFail($id)->status);
+    $admin = DB::connection('pgsql_admin');
+
+    Exceptions::fake();
+    $admin->beginTransaction();
+    try {
+        $admin->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['document_sections:1']); // as a content pack being loaded holds it
+        $this->artisan('entries:publish-due')
+            ->expectsOutputToContain('Published 1 scheduled entr(y/ies), skipped 0 governed by an approval workflow, 0 failed, 1 site(s) left for the next run after a lock conflict.')
+            ->assertSuccessful();
+    } finally {
+        $admin->rollBack();
+    }
+    Exceptions::assertReportedCount(1);
+    expect($status(1, $here))->toBe('scheduled')
+        ->and($status(2, $there))->toBe('published');
+
+    $this->artisan('entries:publish-due')->assertSuccessful();
+    expect($status(1, $here))->toBe('published');
+});
+
+it('judges a post given a time by the category it has once locked, not the one its screen loaded', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $made = dlbBare();
+        $loaded = $made['draft']->fresh()->load('taxonomies');
+        $made['draft']->fresh()->assignCategories([$made['group']->id]);   // a colleague files it in the library meanwhile
+
+        expect(static fn () => app(TransitionEntryStatus::class)->handle($loaded, EntryStatus::Scheduled, $made['user'], now()->addHour()))
+            ->toThrow(IncompleteLegalDocumentException::class)
+            ->and($made['draft']->fresh()->status)->toBe('draft');
+    });
+});
+
 /**
  * Run $work as another request would while this one is under way: on a connection of its own, with nothing this
  * request remembers of the sections, and giving up a lock after 300 ms. Only inside the website's transaction.
@@ -1425,8 +1506,10 @@ it('leaves a post due for the next run when its category changed section while t
     dlbOnce('from "workflows"', static fn () => dlbBeside(static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true)));
     $status = static fn (): string => app(Tenancy::class)->enter(1, static fn (): string => Entry::query()->findOrFail($made['draft']->id)->status);
 
+    Exceptions::fake();
     $this->artisan('entries:publish-due');
     expect($status())->toBe('scheduled');
+    Exceptions::assertNothingReported();   // a colleague's ordinary work, not a fault
 
     $this->artisan('entries:publish-due')->assertSuccessful();
     expect($status())->toBe('published');

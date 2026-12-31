@@ -259,16 +259,16 @@ final readonly class LegalDocumentFiles
 
     /**
      * holdAll() for a run in one transaction that locks its posts one by one, or in several lots: all of them are
-     * locked first (in the Trash too), in the order of their ids, as the lists lock theirs, then their files. A run
-     * without a stored document has no files to hold: it locks its posts as they come. Pages are left out: a move of
-     * theirs locks the page tree first.
+     * locked first (in the Trash too), in the order of their ids, as the lists lock theirs, then their files. So does
+     * a run without a stored document: a move of a category locks the live posts of its branch in that same order.
+     * Pages are left out: a move of theirs locks the page tree first.
      *
      * @param  list<Entry>  $entries
      */
     public static function holdRun(array $entries): void
     {
         $ids = array_values(array_map(static fn (Entry $entry): int => $entry->id, array_filter($entries, static fn (Entry $entry): bool => $entry->type === 'post')));
-        if (count($ids) < 2 || ! self::rowsOf(...$ids)->exists()) {
+        if (count($ids) < 2) {
             return;
         }
         self::holdAll(array_values(Entry::withTrashed()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id', 'type'])->all()));
