@@ -3969,7 +3969,7 @@
     "media.drive_lock": "You sign in on Google’s page; we never see your password.",
     "media.drive_wait": "Waiting for you to choose pictures in the Google window. When you are done, they appear here by themselves.",
     "media.drive_wait_hint": "Can’t see the window? It may be behind this one. Press “Reopen the Google window”.",
-    "media.drive_reopened_hint": "Choose your pictures in the Google window that just opened. The earlier Google window no longer works; you can close it.",
+    "media.drive_reopened_hint": "Choose your pictures in the Google window that just opened. If an earlier Google window is still open, close it: it no longer works.",
     "media.drive_reopen": "Reopen the Google window",
     "media.drive_more": "Choose more pictures",
     "media.drive_note_blocked": "Your browser blocked the Google window. Press the button below again. If it is still blocked, press the icon next to the address bar, allow pop-ups and try again.",

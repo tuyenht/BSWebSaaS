@@ -41,13 +41,13 @@
 }
 .mp-upnm { display: block; flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
 .mp-ups {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
     gap: 4px;
     font-size: calc(0.75rem + var(--user-text-boost));
     font-weight: 600;
-    white-space: nowrap;
 }
 .mp-up[data-st='run'] .mp-ups { color: var(--color-text-muted); }
 .mp-up[data-st='done'] .mp-ups { color: var(--color-success-text); }

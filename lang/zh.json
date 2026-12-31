@@ -3969,7 +3969,7 @@
     "media.drive_lock": "您在 Google 的页面登录，我们看不到您的密码。",
     "media.drive_wait": "正在等待您在 Google 窗口中选择图片。选好后，图片会自动显示在这里。",
     "media.drive_wait_hint": "看不到窗口？它可能在本窗口后面。请点击“重新打开 Google 窗口”。",
-    "media.drive_reopened_hint": "请在刚打开的 Google 窗口中选择图片。之前打开的 Google 窗口已失效，可以关闭。",
+    "media.drive_reopened_hint": "请在刚打开的 Google 窗口中选择图片。如果之前打开的 Google 窗口还在，请关闭它，它已失效。",
     "media.drive_reopen": "重新打开 Google 窗口",
     "media.drive_more": "继续选择图片",
     "media.drive_note_blocked": "浏览器拦截了 Google 窗口。请再次点击下面的按钮。如果仍被拦截，请点击地址栏旁的图标，允许弹出窗口后重试。",

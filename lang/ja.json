@@ -3969,7 +3969,7 @@
     "media.drive_lock": "ログインは Google のページで行います。当社がパスワードを見ることはありません。",
     "media.drive_wait": "Google のウィンドウで画像が選ばれるのを待っています。選び終わると、ここに自動で表示されます。",
     "media.drive_wait_hint": "ウィンドウが見当たりませんか？このウィンドウの後ろにあるかもしれません。「Google のウィンドウを開き直す」を押してください。",
-    "media.drive_reopened_hint": "いま開いた Google のウィンドウで画像を選んでください。前に開いた Google のウィンドウは使えません。閉じてください。",
+    "media.drive_reopened_hint": "いま開いた Google のウィンドウで画像を選んでください。前に開いた Google のウィンドウが残っている場合は、もう使えないため閉じてください。",
     "media.drive_reopen": "Google のウィンドウを開き直す",
     "media.drive_more": "画像をさらに選ぶ",
     "media.drive_note_blocked": "ブラウザが Google のウィンドウをブロックしました。下のボタンをもう一度押してください。それでもブロックされる場合は、アドレス欄の横のアイコンを押し、ポップアップを許可してから再試行してください。",
