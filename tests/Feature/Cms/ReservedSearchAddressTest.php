@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Catalog\Actions\ChangeProductSlug;
 use App\Modules\Catalog\Actions\ChangeProductStatus;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -9,6 +10,7 @@ use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -156,3 +158,27 @@ it('lets a category already at /tim-kiem be saved again, and refuses the address
             ->and(SiteRoute::query()->where('path', '/tim-kiem')->where('locale', 'vi')->pluck('taxonomy_id')->all())->toBe([$old->id]);
     });
 });
+
+it('refuses the folders of the application\'s own files and everything in them, to pages, categories and products', function (string $folder): void {
+    app(Tenancy::class)->enter(1, function () use ($folder): void {
+        $sync = app(RouteSync::class);
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $product = Product::query()->create(['status' => 'published']);
+
+        expect(fn () => $sync->sync($page, 'vi', $folder))->toThrow(RouteConflictException::class)
+            ->and(fn () => $sync->syncTaxonomy($category, 'vi', $folder))->toThrow(RouteConflictException::class)
+            ->and(app(ChangeProductSlug::class)->refusal($folder, 'vi', $product->id, null))->toBe(__('entries.slug_reserved'))
+            ->and(app(ChangeProductSlug::class)->fromName(ucfirst($folder), 'vi', $product->id, null))->toBe($folder.'-2')
+            ->and(SiteRoute::query()->where('path', '/'.$folder)->exists())->toBeFalse()
+            // a longer word is an ordinary address
+            ->and($sync->sync($page, 'vi', $folder.'-dep'))->toBe('/'.$folder.'-dep');
+
+        // a product that stood there before keeps its link through every later save, in that language only
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/'.$folder, 'product_id' => $product->id]);
+        expect(app(ChangeProductSlug::class)->refusal($folder, 'vi', $product->id, null))->toBeNull()
+            ->and($sync->syncProduct($product->id, null, 'vi', $folder))->toBe('/'.$folder)
+            ->and(app(ChangeProductSlug::class)->refusal($folder, 'en', $product->id, null))->not->toBeNull();
+    });
+    expect(PathBuilder::isReserved("/{$folder}/bao-gia"))->toBeTrue()->and(PathBuilder::isReserved('/tin-tuc/'.$folder))->toBeFalse();
+})->with(['fonts', 'build']);

@@ -74,6 +74,7 @@ it('never lets a shared cache keep what a listed address sees', function (string
     'the search page' => ['/tim-kiem?q=may', 200],
     'a page as Markdown' => ['/?format=markdown', 200],
     'the short spelling of it' => ['/?format=md', 301],
+    'the summary for AI tools' => ['/llms.txt', 200],
     'a stored redirect' => ['/cu', 301],
     'a missing page' => ['/khong-co-trang-nay', 404],
     'a missing file of a document' => ['/_file/01ARZ3NDEKTSV4RRFFQ69G5FAV/van-ban', 404],
