@@ -128,5 +128,8 @@ it('tells the state without the secret, also where nobody can answer', function 
 
     app(PlatformSettings::class)->put('picture_sources', 'google', ['client_id' => GPK_ID, 'client_secret' => 'not-encrypted', 'drive' => true]);
     expect(gpkSays($options))->toContain('can no longer be read');
+    // a switch does not claim what does not work; off stays possible
+    $this->artisan('media:google-picture-keys', ['--on' => true])->expectsOutputToContain('can no longer be read')->assertFailed();
     expect(gpkAudit())->toHaveCount(2);
+    $this->artisan('media:google-picture-keys', ['--off' => true])->expectsOutputToContain('Google Drive is off.')->assertSuccessful();
 })->with(['--show' => [['--show' => true]], 'no option' => [[]]]);

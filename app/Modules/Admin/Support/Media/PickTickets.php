@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Media;
 
+use App\Modules\Admin\Support\OAuthRoundTrip;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
@@ -73,6 +74,7 @@ final readonly class PickTickets
             'source' => $source,
             'folder' => $folderId,
             'state' => PickState::Waiting->value,
+            'answer_by' => now()->getTimestamp() + OAuthRoundTrip::answerSeconds(PictureSources::DRIVE_PURPOSE),
             'ends_at' => now()->getTimestamp() + $seconds,
         ]), $seconds);
     }
@@ -181,13 +183,21 @@ final readonly class PickTickets
         ];
     }
 
-    /** @return array<array-key, mixed>|null what is kept under this key while it has not ended */
+    /**
+     * @return array<array-key, mixed>|null what is kept under this key while it has not ended: a pick still
+     *                                      waiting ends when its answer can no longer come
+     */
     private static function held(string $key): ?array
     {
         $sealed = Cache::get(self::at($key));
         $held = is_string($sealed) ? json_decode(SecretCipher::decrypt($sealed), true) : null;
 
-        return is_array($held) && Cast::int($held['ends_at'] ?? null) > now()->getTimestamp() ? $held : null;
+        if (! is_array($held)) {
+            return null;
+        }
+        $end = $held[($held['state'] ?? null) === PickState::Waiting->value ? 'answer_by' : 'ends_at'] ?? null;
+
+        return Cast::int($end) > now()->getTimestamp() ? $held : null;
     }
 
     /** @param  array<array-key, mixed>  $ticket */

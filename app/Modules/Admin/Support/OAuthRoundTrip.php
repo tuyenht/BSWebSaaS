@@ -41,7 +41,7 @@ final readonly class OAuthRoundTrip
      */
     public function begin(Request $request, string $origin, string $provider, string $purpose, string $clientId, int|string|null $userId, ?string $account = null, ?string $ticket = null): RedirectResponse
     {
-        $state = OAuthState::mint($origin);
+        $state = OAuthState::mint($origin, $purpose === PictureSources::DRIVE_PURPOSE ? $purpose : null);
         $verifier = Str::random(64);
         $nonce = Str::random(40);
 
@@ -54,13 +54,24 @@ final readonly class OAuthRoundTrip
             'account' => $account,
             'nonce' => hash('sha256', $nonce),
             'ticket' => $ticket,
-        ], self::LONGER_STATE_TTL[$purpose] ?? self::STATE_TTL);
+        ], self::stateSeconds($purpose));
 
         $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
 
         return redirect()->away(
             $this->flow->authorizeUrl($provider, $purpose, $clientId, OAuthFlow::callbackUrl(), $state, $challenge),
         )->withCookie(OAuthNonces::add($request, $nonce, self::nonceMinutes()));
+    }
+
+    /** How long after the start the answer of a flow of this purpose can still come back to its host, in seconds. */
+    public static function answerSeconds(string $purpose): int
+    {
+        return self::stateSeconds($purpose) + self::RETURN_TTL;
+    }
+
+    private static function stateSeconds(string $purpose): int
+    {
+        return self::LONGER_STATE_TTL[$purpose] ?? self::STATE_TTL;
     }
 
     /**
