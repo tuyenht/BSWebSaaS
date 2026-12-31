@@ -6,6 +6,7 @@ use App\Modules\Admin\Http\Middleware\HoldSessionToHost;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\ScreenLock;
 use App\Modules\Admin\Support\SessionIdle;
+use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Admin\Support\SignInRules;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
@@ -275,16 +276,20 @@ it('counts an answer as use unless it says not signed in, form token expired or 
     expect($request->session()->get(SessionIdle::KEY))->toBe($use ? $before + 60 : $before);
 })->with([[200, true], [404, true], [500, true], [401, false], [419, false], [423, false]]);
 
-it('opens no locked screen once the session is over', function (): void {
+it('opens a locked screen for its member until the session is over, then no more', function (int $after, bool $opens): void {
     sessIdleAfter(15);
     $member = sessIdleMember();
     $sid = sessIdleSignIn($member);
     app(ScreenLock::class)->lock($member, $sid);
 
-    $this->travel(901)->seconds();
-    sessIdleSend($this, $sid, 'http://a.test/admin/session/unlock', 'POST', ['Accept' => 'application/json'], ['way' => 'password', 'value' => 'password'])->assertRedirect('http://a.test/admin/login');
-    expect(sessIdleSignedIn($this, $sid))->toBeFalse();
-});
+    $this->travel($after)->seconds();
+    sessIdleForget();
+    $answer = $this->withCredentials()->withCookie((string) config('session.cookie'), $sid)
+        ->postJson('http://a.test/admin/session/unlock', ['member' => SignedInDevices::memberTag($member), 'way' => 'password', 'value' => 'password']);
+
+    $opens ? $answer->assertOk()->assertJson(['result' => 'confirmed']) : $answer->assertRedirect('http://a.test/admin/login');
+    expect(sessIdleStored($sid) !== [])->toBe($opens);
+})->with([[899, true], [901, false]]);
 
 it('is not brought back by a storefront page opened after its end', function (): void {
     sessIdleAfter(15);

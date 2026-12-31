@@ -27,7 +27,8 @@ use Throwable;
  * (keptAlive in resources/js/admin-session.js): the two must mean the same thing. What a page asks by
  * itself counts on both sides too: a payment waited for, a domain, mail or address change being checked,
  * an AI answer being written, the editor's own beats up to ten minutes after the last key. Such a page
- * left open keeps its session for as long as it asks; the lock of the screen (423) is what covers it.
+ * left open keeps its session for as long as it asks; only the lock of the screen (423) covers it, where the
+ * website's owner turned that on (never on the console or in a support session).
  */
 final readonly class HoldSessionToHost
 {
