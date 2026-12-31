@@ -332,6 +332,23 @@ it('decides on the account page by the stored length while an older copy is stil
         ->and(Hash::check('ngan-10-ky', (string) $user->fresh()?->password))->toBeTrue();
 });
 
+it('names the length, not a leak, when the length is raised while a password is being changed', function (): void {
+    $user = User::factory()->create(['password' => Hash::make('ngan-10-ky')]);
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
+    RateLimiter::clear('account-reauth:'.$user->id);
+    PasswordRule::defaults(function (): PasswordRule {
+        sirStore(['password_min' => 14]); // saved by someone else between the page's two looks
+
+        return PasswordRule::min(app(SignInRules::class)->passwordMin())->uncompromised();
+    });
+
+    $page = Livewire::actingAs($user->fresh())->test(Account::class)->set('tab', 'security')
+        ->set('current_password', 'ngan-10-ky')
+        ->set('password', SIR_13)->set('password_confirmation', SIR_13)->call('changePassword');
+    expect($page->errors()->get('password'))->toBe(['Mật khẩu mới cần ít nhất 14 ký tự — còn thiếu 1 ký tự.'])
+        ->and(Hash::check('ngan-10-ky', (string) $user->fresh()?->password))->toBeTrue();
+});
+
 it('gives no example that is itself too short on the account page', function (int $min, bool $example): void {
     sirStore(['password_min' => $min]);
     $user = User::factory()->create();

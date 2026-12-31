@@ -468,7 +468,8 @@ final class Account extends Component
         }
 
         if (Validator::make(['password' => $this->password], ['password' => [Password::defaults()]])->fails()) {
-            $this->addError('password', __('admin.account.pw_breached'));
+            // the length may have been raised since it was looked at above: then that is the reason, not a leak
+            $this->addError('password', $this->passwordErrors()['password'] ?? __('admin.account.pw_breached'));
 
             return;
         }
