@@ -808,6 +808,9 @@ it('invites an owner the run makes, once, with a link that sets the password on 
         ->and(parse_url($link['url'], PHP_URL_PATH))->toBe('/'.config('admin.prefix', 'admin').'/reset-password')
         ->and($link['query'])->toMatchArray(['email' => 'chu@tamduc.vn', 'invite' => '1']);
 
+    // until then the account has no password, rather than one nobody knows
+    expect($owner->getAuthPassword())->toBe('');
+
     // opened days later, past a reset link's hour: the owner's own password, set on the website's page
     $this->travel(3)->days();
     scwSetPassword($site->id, $link['query'], 'chu-website-pass-2026')->assertHasNoErrors();
