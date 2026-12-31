@@ -96,11 +96,12 @@ final readonly class OAuthRoundTrip
     /**
      * What the cache keeps under this key, once: of two requests that ask at the same moment only the first
      * gets it (add() is an atomic set-if-absent; reading and forgetting alone are two steps). Nothing is
-     * written for a key that keeps nothing.
+     * written for a key that keeps nothing. The mark stands under a name no request can ask for: a key may hold
+     * what an address says.
      */
     public static function once(string $key): mixed
     {
-        return Cache::has($key) && Cache::add($key.':used', 1, self::RETURN_TTL * 2) ? Cache::pull($key) : null;
+        return Cache::has($key) && Cache::add('oauth-used:'.hash('sha256', $key), 1, self::RETURN_TTL * 2) ? Cache::pull($key) : null;
     }
 
     /**
