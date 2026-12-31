@@ -16,7 +16,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
-use Illuminate\Cache\Events\CacheHit;
+use Illuminate\Cache\Events\WritingKey;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Client\ConnectionException;
@@ -799,26 +799,47 @@ it('never brings back a pick that was forgotten while a file was coming', functi
 
 it('never brings back a pick that was forgotten in the middle of a change', function (string $change): void {
     $member = gdiMember();
-    $code = gdiPick($member, 1);
+    $code = $change === 'chosen' ? Str::random(40) : gdiPick($member, 1);
     $at = 'media-pick:'.PickTickets::keyOf($code);
     gdiIn($member, function (PickTickets $tickets, Request $request) use ($code, $at, $change): void {
+        if ($change === 'chosen') {
+            $tickets->open($request, $code, 'drive', null);
+        }
         $ticket = $tickets->ofCode($request, $code);
         $forgotten = false;
-        // the end comes between the change's reading of the ticket and its writing
-        Event::listen(function (CacheHit $read) use ($tickets, $ticket, $at, &$forgotten): void {
-            if ($read->key === $at && ! $forgotten) {
+        // the end comes at the last moment before the change is written
+        Event::listen(function (WritingKey $write) use ($tickets, $ticket, $at, &$forgotten): void {
+            if ($write->key === $at && ! $forgotten) {
                 $forgotten = true;
                 $tickets->forget($ticket);
             }
         });
-        $change === 'imported'
-            ? $tickets->imported($ticket, 0, 'ulid')
-            : $tickets->describe($ticket, [0 => ['name' => 'a', 'size' => 1, 'mime' => 'image/png', 'error' => null]]);
+        match ($change) {
+            'chosen' => expect($tickets->ready($ticket, GDI_TOKEN, 3599, [gdiId(0)]))->toBeFalse(),
+            'imported' => $tickets->imported($ticket, 0, 'ulid'),
+            'described' => $tickets->describe($ticket, [0 => ['name' => 'a', 'size' => 1, 'mime' => 'image/png', 'error' => null]]),
+        };
         expect($forgotten)->toBeTrue();
     });
 
     expect(Cache::has($at))->toBeFalse()->and(gdiTicket($member, $code))->toBeNull();
-})->with(['imported', 'described']);
+})->with(['chosen', 'imported', 'described']);
+
+it('forgets the token even when the store has no room for the mark', function (): void {
+    $member = gdiMember();
+    $code = gdiPick($member, 1);
+    $at = 'media-pick:'.PickTickets::keyOf($code);
+    Event::listen(function (WritingKey $write) use ($at): void {
+        if ($write->key === $at.':over') {
+            throw new RuntimeException('no room');
+        }
+    });
+    gdiIn($member, function (PickTickets $tickets, Request $request) use ($code): void {
+        expect(fn () => $tickets->forget($tickets->ofCode($request, $code)))->toThrow(RuntimeException::class, 'no room');
+    });
+
+    expect(Cache::has($at))->toBeFalse();
+});
 
 it('ends a pick whose ticket is being changed all the while', function (): void {
     $member = gdiMember();

@@ -157,8 +157,11 @@ final readonly class PickTickets
     /** The pick is over: the ticket goes, with its access token. It waits for no change under way: write() sees the mark. */
     public function forget(PickTicket $ticket): void
     {
-        Cache::put(self::at($ticket->key).':over', 1, self::MINUTES * 60);
-        Cache::forget(self::at($ticket->key));
+        try {
+            Cache::put(self::at($ticket->key).':over', 1, self::MINUTES * 60);
+        } finally {
+            Cache::forget(self::at($ticket->key)); // also when the store has no room for the mark
+        }
     }
 
     /**
