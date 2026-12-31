@@ -149,7 +149,7 @@
                             @foreach ($errors->get('addresses') as $why)<span class="block [overflow-wrap:anywhere]">{{ $why }}</span>@endforeach
                         </x-bs-admin::field-error>
                     @endif
-                    <p id="adv-seen-h" class="m-0 mt-1.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.mt.seen_hint') }}</p>
+                    <p id="adv-seen-h" class="m-0 mt-1.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.mt.seen_hint') }}@if ($addressUnknown) <b class="font-semibold text-text-strong" data-adv-seen-unknown>{{ __('admin.adv.mt.seen_unknown') }}</b>@endif</p>
                 </div>
             @endif
 
@@ -189,14 +189,18 @@
                 @endif
                 <span class="inline-flex min-h-hit shrink-0 items-center">
                     <x-bs-admin::switch :checked="$ipOn" aria-label="{{ __('admin.adv.ip.switch') }}"
-                        :disabled="$readOnly" wire:click="toggleIp" />
+                        :disabled="$readOnly" :locked="$cannotLimitHere" :aria-describedby="$cannotLimitHere ? 'adv-ip-unknown' : null" wire:click="toggleIp" />
                 </span>
             </div>
 
             <p class="m-0 max-w-[46rem] text-text [text-wrap:pretty]">{{ __('admin.adv.ip.lead') }}</p>
 
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-border bg-surface-muted px-4 py-3" data-adv-ip-me>
-                <span class="min-w-0 flex-[1_1_14em] text-text">{{ __('admin.adv.ip.me') }} <b class="font-semibold break-all text-text-strong tabular-nums">{{ $myIp ?? '—' }}</b></span>
+                @if ($addressUnknown)
+                    <span class="min-w-0 flex-[1_1_14em] text-text" id="adv-ip-unknown" data-adv-ip-unknown>{{ __($ipSavedOn ? 'admin.adv.ip.unknown_on' : 'admin.adv.ip.unknown_off') }}</span>
+                @else
+                    <span class="min-w-0 flex-[1_1_14em] text-text">{{ __('admin.adv.ip.me') }} <b class="font-semibold break-all text-text-strong tabular-nums">{{ $myIp ?? '—' }}</b></span>
+                @endif
                 @if ($inSupport)
                     <span class="min-w-0 flex-[1_1_100%] text-caption text-text-muted" data-adv-ip-support>{{ __('admin.adv.ip.me_support') }}</span>
                 @elseif (! $readOnly && $ipOn && ! $meIn && $myIp !== null)
@@ -211,11 +215,13 @@
             @if ($errors->has('ip.lock'))
                 <x-bs-admin::alert color="danger" icon="ri-error-warning" role="alert" id="adv-ip-lock" tabindex="-1" data-adv-err="ip-lock">
                     <p class="m-0"><b class="font-semibold">{{ __('admin.adv.ip.lock_b') }}</b> {{ $errors->first('ip.lock') }}</p>
-                    <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-                        <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="addMyIp" data-adv-ip-lock-add>
-                            <x-bs-admin::icon name="ri-add" class="{{ $small }}" />{{ __('admin.adv.ip.lock_add') }}
-                        </x-bs-admin::button>
-                    </div>
+                    @if ($myIp !== null)
+                        <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+                            <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="addMyIp" data-adv-ip-lock-add>
+                                <x-bs-admin::icon name="ri-add" class="{{ $small }}" />{{ __('admin.adv.ip.lock_add') }}
+                            </x-bs-admin::button>
+                        </div>
+                    @endif
                 </x-bs-admin::alert>
             @endif
 

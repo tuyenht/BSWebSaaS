@@ -422,6 +422,74 @@ it('does not hold a support session to the lock-out check, and offers it no addr
     fromIp($this, '198.51.100.50')->get('http://a.test/admin')->assertOk();
 });
 
+/** The page as opened on a.test from $ip, then one update of it: [the page's HTML, the update's component]. */
+function iplUpdate(mixed $test, string $ip, array $updates, array $calls): array
+{
+    $page = (string) fromIp($test, $ip)->get('http://a.test/admin/settings/advanced')->assertOk()->getContent();
+    expect(preg_match('/wire:snapshot="([^"]*advanced-settings[^"]*)"/', $page, $m))->toBe(1);
+    $response = fromIp($test, $ip)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+        'snapshot' => html_entity_decode($m[1]), 'updates' => $updates,
+        'calls' => array_map(fn (string $method): array => ['method' => $method, 'params' => [], 'metadata' => []], $calls),
+    ]]])->assertOk();
+
+    return [$page, $response->json('components.0')];
+}
+
+/** a.test as a customer's own domain behind their own Cloudflare, whose addresses are 198.51.100.0/24. */
+function iplOwnCloudflare(): void
+{
+    config(['tenancy.base_domains' => ['platform.test'], 'tenancy.primary_base' => 'platform.test', 'services.cloudflare.edge_ranges' => ['198.51.100.0/24']]);
+}
+
+it('says so and does not switch on where the domain’s own Cloudflare hides who asks', function (): void {
+    iplOwnCloudflare();
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+
+    [$page, $update] = iplUpdate($this, '198.51.100.9', [], ['toggleIp', 'addMyIp', 'save']);
+    foreach ([$page, $update['effects']['html']] as $html) {
+        expect($html)->toContain('data-adv-ip-unknown')->toContain('Vì vậy chưa bật được giới hạn này ở đây.')
+            ->not->toContain('Địa chỉ mạng bạn đang dùng:')->not->toContain('198.51.100.9')->not->toContain('data-adv-ip-add-me');
+    }
+    expect(json_decode($update['snapshot'], true)['data']['ipOn'])->toBeFalse()
+        ->and(ipStored())->toBeNull();
+
+    // the same domain reached directly, and a domain of the platform's, know who asks
+    [$page, $update] = iplUpdate($this, '203.0.113.24', [], ['toggleIp', 'save']);
+    expect($page)->not->toContain('data-adv-ip-unknown')->toContain('203.0.113.24')
+        ->and(ipStored()['entries'])->toEqual([['address' => '203.0.113.24', 'note' => 'Máy bạn đang dùng']]);
+});
+
+it('keeps a limit saved with an address of Cloudflare as it is, and lets its owner switch it off', function (): void {
+    iplOwnCloudflare();
+    ipLimit(['198.51.100.0/24', '203.0.113.24']);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+
+    // still in, told that the limit tells no one apart here, and able to save the rest of the list
+    [$page, $update] = iplUpdate($this, '198.51.100.9', ['ips.1.note' => 'Văn phòng'], ['save']);
+    expect($page)->toContain('Vì vậy giới hạn này không phân biệt được ai đang vào ở tên miền này.')
+        ->and(ipStored())->toEqual(['on' => true, 'entries' => [['address' => '198.51.100.0/24', 'note' => ''], ['address' => '203.0.113.24', 'note' => 'Văn phòng']]]);
+
+    // a list that would shut them out is not saved, with no address to offer
+    [, $update] = iplUpdate($this, '198.51.100.9', ['ips.0.address' => '203.0.113.0/24'], ['save']);
+    expect($update['effects']['html'])->toContain('Chưa lưu: danh sách này sẽ chặn chính bạn.')->toContain('Danh sách không còn địa chỉ nào cho bạn vào từ tên miền này')->not->toContain('data-adv-ip-lock-add')
+        ->and(ipStored()['entries'])->toHaveCount(2)->and(ipStored()['entries'][0]['address'])->toBe('198.51.100.0/24');
+
+    iplUpdate($this, '198.51.100.9', [], ['toggleIp', 'save']);
+    expect(ipStored()['on'])->toBeFalse();
+});
+
+it('takes no new address of Cloudflare into the list, on any domain', function (string $typed): void {
+    config(['services.cloudflare.edge_ranges' => ['198.51.100.0/24', '2001:db8:cf::/48']]);
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->call('toggleIp')->call('addIpRow')->set('ips.1.address', $typed)
+        ->call('save')->assertHasErrors()
+        ->assertSee('là địa chỉ của Cloudflare'));
+
+    expect(ipStored())->toBeNull();
+})->with(['one address' => '198.51.100.9', 'a range' => '198.51.100.0/25', 'IPv6' => '2001:db8:cf:1::/64']);
+
 it('asks for an address when the list is on and empty', function (): void {
     $owner = blockLibraryUser(1, 'owner');
 

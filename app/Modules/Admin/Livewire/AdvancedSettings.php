@@ -168,6 +168,10 @@ final class AdvancedSettings extends Component
     #[Locked]
     public bool $ipSavedOn = false;
 
+    /** @var list<string> the addresses as saved */
+    #[Locked]
+    public array $ipSaved = [];
+
     /** The last row id handed out. */
     #[Locked]
     public int $ipSeq = 0;
@@ -271,6 +275,11 @@ final class AdvancedSettings extends Component
     {
         abort_unless(self::mayChange(), 403);
 
+        if ($this->cannotLimitHere()) {
+            $this->notify(__('admin.adv.ip.unknown_off'), 'info');
+
+            return;
+        }
         $this->ipOn = ! $this->ipOn;
         // turned on with nothing listed: start with the address in use (never a support desk's)
         $me = self::myEntry();
@@ -800,6 +809,8 @@ final class AdvancedSettings extends Component
             'myIp' => self::myAddress(),
             'meIn' => AdminAddressLimit::covers($this->validIps(), self::myAddress()),
             'inSupport' => self::inSupport(),
+            'addressUnknown' => ! self::addressKnown(),
+            'cannotLimitHere' => $this->cannotLimitHere(),
             'idleForPage' => app(IdleLock::class)->forPage($user instanceof User ? $user : null),
             'ipRows' => $this->ipRows(),
             'ipMax' => AdminAddressLimit::MAX_ENTRIES,
@@ -831,10 +842,34 @@ final class AdvancedSettings extends Component
         return ! $this->authenticatorSavedOn && ! ($user instanceof User && $user->hasAuthenticatorApp());
     }
 
-    /** The address this request comes from, in the form the list keeps (never a header's say). */
+    /**
+     * The address this request comes from, in the form the list keeps (never a header's say); null when
+     * it is not the reader's own (addressKnown()).
+     */
     private static function myAddress(): ?string
     {
-        return AdminAddressLimit::clientForm(request()->ip());
+        return AdminAddressLimit::clientForm(ClientAddress::known(request()));
+    }
+
+    /** Not on a domain behind the customer's own Cloudflare: every reader there comes from Cloudflare's addresses. */
+    private static function addressKnown(): bool
+    {
+        return ClientAddress::known(request()) !== null;
+    }
+
+    /**
+     * Where no reader's address is known the limit cannot tell anyone apart, so it is not switched on there.
+     * One that is on already stays as it is saved, and can be switched off (and on again before the save).
+     */
+    private function cannotLimitHere(): bool
+    {
+        return ! $this->ipOn && ! $this->ipSavedOn && ! self::addressKnown();
+    }
+
+    /** One of Cloudflare's own addresses, which name no one's network. The saved list keeps those it has. */
+    private function isNewEdgeAddress(string $address): bool
+    {
+        return ClientAddress::isCloudflareEdge(explode('/', $address)[0]) && ! in_array($address, $this->ipSaved, true);
     }
 
     /**
@@ -929,12 +964,12 @@ final class AdvancedSettings extends Component
         foreach ($this->ips as $i => $row) {
             $text = trim($row['address']);
             $result = AdminAddressLimit::normalize($text);
-            if ($result['ok']) {
+            if ($result['ok'] && ! $this->isNewEdgeAddress($result['address'])) {
                 continue;
             }
             $ok = false;
             if ($this->ipTried || in_array($row['id'], $this->ipTouched, true)) {
-                $this->addError('ip.'.$row['id'], __('admin.adv.ip.err_'.$result['error'], ['n' => $i + 1, 'value' => $text]));
+                $this->addError('ip.'.$row['id'], __($result['ok'] ? 'admin.adv.mt.seen_edge' : 'admin.adv.ip.err_'.$result['error'], ['n' => $i + 1, 'value' => $text]));
             }
         }
 
@@ -953,7 +988,8 @@ final class AdvancedSettings extends Component
             // the very address this save comes from must stay in, or the save locks its owner out
             $ok = false;
             if ($this->ipTried) {
-                $this->addError('ip.lock', __('admin.adv.ip.lock', ['ip' => self::myAddress() ?? '']));
+                $me = self::myAddress();
+                $this->addError('ip.lock', $me === null ? __('admin.adv.ip.lock_unknown') : __('admin.adv.ip.lock', ['ip' => $me]));
             }
         }
 
@@ -1303,6 +1339,7 @@ final class AdvancedSettings extends Component
         $ip = AdminAddressLimit::shape($rows->first(static fn (SiteSetting $row): bool => $row->group_name === AdminAddressLimit::GROUP && $row->key === AdminAddressLimit::KEY)?->value);
         $this->ipOn = $ip['on'];
         $this->ipSavedOn = $ip['on'];
+        $this->ipSaved = array_column($ip['entries'], 'address');
         $this->ips = [];
         foreach ($ip['entries'] as $entry) {
             $this->ips[] = ['id' => ++$this->ipSeq, 'address' => $entry['address'], 'note' => $entry['note']];

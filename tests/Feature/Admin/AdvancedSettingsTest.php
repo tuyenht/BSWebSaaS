@@ -411,6 +411,16 @@ it('takes fifty addresses, a repeated one not counted', function (): void {
     expect(advStored()['addresses'])->toBe($fifty);
 });
 
+it('says the list has no effect only on a domain whose own Cloudflare hides who asks', function (): void {
+    config(['tenancy.base_domains' => ['platform.test'], 'tenancy.primary_base' => 'platform.test', 'services.cloudflare.edge_ranges' => ['198.51.100.0/24']]);
+    advSeenSaved(['203.0.113.24']);
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+    $page = fn (string $ip): string => (string) $this->withServerVariables(['REMOTE_ADDR' => $ip])->get('http://a.test/admin/settings/advanced')->assertOk()->getContent();
+
+    expect($page('198.51.100.9'))->toContain('Danh sách này không có tác dụng ở tên miền đang mở')
+        ->and($page('203.0.113.24'))->not->toContain('data-adv-seen-unknown')->toContain('id="adv-seen"');
+});
+
 it('takes the addresses only as one text from the browser', function (string $property, mixed $value): void {
     $owner = blockLibraryUser(1, 'owner');
 
