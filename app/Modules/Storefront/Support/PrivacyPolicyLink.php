@@ -5,15 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support;
 
 use App\Modules\Cms\Models\Entry;
-use App\Modules\Cms\Models\EntryTranslation;
-use App\Modules\Cms\Models\SiteRoute;
-use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Relations\Relation;
 
 /**
  * Where the website's privacy-policy links point (the consent bar and its footer link, the consent
@@ -27,9 +23,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
  * itself published and not past its end time. A choice that is gone, unpublished, past its end time
  * (before the sweep takes it down: the storefront already answers 404 for it, RouteResolver), in the
  * trash, a post or another website's (RLS and the site scope never return one) is passed over, never
- * an error. Nothing found → null, and the sentence shows no link. The public URL goes through
- * PathBuilder (the stored route when there is one, the composed path otherwise), so the language
- * prefix is always right.
+ * an error. Nothing found → null, and the sentence shows no link.
  *
  * The choice rides the storefront's one settings read (StorefrontSettings); the page is one query
  * (the choice and the slug page together, the choice first) plus its translations and their routes,
@@ -48,7 +42,6 @@ final class PrivacyPolicyLink
     public function __construct(
         private readonly CurrentSite $current,
         private readonly SiteLocale $locales,
-        private readonly PathBuilder $paths,
         private readonly StorefrontSettings $settings,
     ) {}
 
@@ -77,6 +70,15 @@ final class PrivacyPolicyLink
         return self::live($query)->whereHas('translations', fn (Builder $query) => $query
             ->whereIn('locale', $locales)
             ->where('status', 'published'));
+    }
+
+    /**
+     * The link of the footer's copyright line on a page without the consent bar: only the page the
+     * website chose brings one, so a website that chose none keeps its footer and reads nothing for it.
+     */
+    public function chosenUrl(string $locale): ?string
+    {
+        return $this->chosen() === null ? null : $this->url($locale);
     }
 
     public function url(string $locale): ?string
@@ -149,38 +151,9 @@ final class PrivacyPolicyLink
         $default = $this->locales->default();
         $locales = array_values(array_unique([$locale, $default]));
 
-        $page = $this->candidates($locales, $default, $chosen)
-            ?->select(['id', 'type', 'parent_id'])
-            ->with([
-                'translations' => fn (Relation $query) => $query
-                    ->select(['id', 'entry_id', 'locale', 'slug'])
-                    ->whereIn('locale', $locales)
-                    ->where('status', 'published'),
-                'routes' => fn (Relation $query) => $query
-                    ->select(['id', 'entry_id', 'locale', 'path'])
-                    ->whereIn('locale', $locales),
-            ])
-            ->orderBy('id')
-            ->first();
+        $pages = $this->candidates($locales, $default, $chosen);
 
-        if (! $page instanceof Entry) {
-            return null;
-        }
-
-        foreach ($locales as $candidate) {
-            $translation = $page->translations->firstWhere('locale', $candidate);
-            if (! $translation instanceof EntryTranslation) {
-                continue;
-            }
-            $route = $page->routes->firstWhere('locale', $candidate);
-            $path = $route instanceof SiteRoute
-                ? $route->path
-                : $this->paths->forEntry($page, $candidate, trim($translation->slug, '/'));
-
-            return $this->paths->publicUrl($path, $candidate);
-        }
-
-        return null;
+        return $pages === null ? null : app(PublishedPageUrl::class)->first($pages, $locales);
     }
 
     /**
