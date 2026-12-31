@@ -481,8 +481,10 @@ export function changeVideo(editor, card, html, words) {
 export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
     const body = editor.editor;
     // Everything chosen with Ctrl+A has the videos at the end too, though the browser's range may be the very one
-    // it makes for a line above them.
+    // it makes for a line above them. Where the text ends with the video itself, with no line after it, that range
+    // stops at the last words, and the video is not in it.
     let all = false;
+    let line = false; // the last press in the text was a triple click, which chooses one line
     const spare = () => !all && spareCards(editor);
     editor.events.on('beforeCommand', (command) => {
         if (command === 'delete') {
@@ -503,7 +505,10 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
     };
     // «Xóa» takes neither the focus nor the caret from the text
     const onDown = (event) => {
-        all = all && (event.button === 2 || !body.contains(event.target));
+        if (event.button !== 2 && body.contains(event.target)) {
+            all = false;
+            line = event.detail > 2;
+        }
         if (event.target.closest?.('[data-bs-card-del]')) {
             event.preventDefault();
         }
@@ -516,6 +521,7 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
         const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
         if (/^(?:Arrow|End|Home|Page)/.test(event.key)) {
             all = false;
+            line = false;
         } else if (!plain && !event.altKey && event.key.toLowerCase() === 'a') {
             all = true;
         }
@@ -535,15 +541,18 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
         }
     };
     // Text with a card in it is cut, copied or dragged out in its stored form: the browser's own copy leaves
-    // out what a card does not show, and that is the video's address. Beside a card every cut is taken out as the
-    // Delete key does it: the browser's own cut drops a whole table once no cell has words, a video in it too.
+    // out what a card does not show, and that is the video's address. So is a cut that starts or ends in a table
+    // that holds a card: the browser's own cut drops the whole table once no cell has words, and the video with it.
+    // Every other cut is the browser's: where whole lines stood it leaves the caret on an empty line, which the
+    // engine's delete does not.
     const onCarry = (event) => {
         if (!body.contains(event.target) || (event.type === 'cut' && !usable())) {
             return;
         }
         leaveCards(editor);
-        // a copy too: pasted over the same line it would put the video there twice
-        if (event.type !== 'dragstart') {
+        // A copy only after a triple click: that line pasted over itself would put the video there twice. Lines chosen
+        // in any other way may be the whole text, and a copy without its last video would not say so.
+        if (event.type === 'cut' || (event.type === 'copy' && line)) {
             spare();
         }
         const chosen = range();
@@ -552,7 +561,9 @@ export function bindVideoCards(wrap, editor, { open, remove, usable, range }) {
             return;
         }
         const box = partOf(chosen, body);
-        if (!(event.type === 'cut' ? body : box).querySelector(CARD)) {
+        const inTable = (node) => !!(node.nodeType === 1 ? node : node.parentElement).closest('table')?.querySelector(CARD);
+        const held = event.type === 'cut' && (inTable(chosen.startContainer) || inTable(chosen.endContainer));
+        if (!held && !box.querySelector(CARD)) {
             return;
         }
         data.setData('text/plain', String(editor.s.sel));
