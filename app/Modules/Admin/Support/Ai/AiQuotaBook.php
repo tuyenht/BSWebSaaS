@@ -21,11 +21,12 @@ use Throwable;
  * calendar month in Asia/Ho_Chi_Minh (owner decision 9; the month is stored as its first day, every
  * time column in UTC).
  *
- * P0's provider and model still come from `.env` (config/bs-ai.php): no catalog channel or key row
- * stands behind the call yet, so its attempts are recorded on channel ENV_CHANNEL with no key, with
- * the tokens of every provider call (the prompt cache's read and written ones apart) and their cost at
- * the model's list prices (StoredModelPrices, through Shared\Ai\AiGateway::costMicroUsd). The console's channels replace it when routing moves to the
- * tables.
+ * The provider and model of a call come from the server configuration (config/bs-ai.php). Its attempt is
+ * recorded on the console's channel of that model and provider and with the stored key it used, as
+ * AiGateway::settle() names them; on ENV_CHANNEL when the channel is not known for certain, and with no key
+ * for the server configuration's; with the tokens of every provider call (the prompt cache's read and written
+ * ones apart) and their cost at the model's list prices (StoredModelPrices, through
+ * Shared\Ai\AiGateway::costMicroUsd).
  *
  * A charge is settled against the larger of the allowance the hold was taken with and the allowance
  * as it is when the part ends (read again from Entitlement, as AiWordQuota::state() reads it): a hold
@@ -39,7 +40,7 @@ final readonly class AiQuotaBook implements AiUsageBook
     /** The quota month's time zone (owner decision 9): the month starts at 00:00 on the 1st here. */
     public const string TIMEZONE = 'Asia/Ho_Chi_Minh';
 
-    /** The channel id of a call through the `.env` provider (no ai_model_channels row). */
+    /** The channel id of a call whose ai_model_channels row is not known for certain. */
     public const int ENV_CHANNEL = 0;
 
     /** The Entitlement feature that is each book's monthly allowance. */
@@ -79,6 +80,8 @@ final readonly class AiQuotaBook implements AiUsageBook
         int $costMicroUsd = 0,
         int $cacheReadTokens = 0,
         int $cacheWriteTokens = 0,
+        ?int $channelId = null,
+        ?int $keyId = null,
     ): ?int {
         $user = $hold->userId ?? Auth::id();
         try {
@@ -87,8 +90,8 @@ final readonly class AiQuotaBook implements AiUsageBook
                 requestUlid: Str::upper($hold->ulid),
                 attempt: 1,
                 task: $hold->task->recordedAs(),
-                channelId: self::ENV_CHANNEL,
-                keyId: null,
+                channelId: $channelId ?? self::ENV_CHANNEL,
+                keyId: $keyId,
                 status: $status,
                 period: $hold->period,
                 costMicroUsd: $costMicroUsd,

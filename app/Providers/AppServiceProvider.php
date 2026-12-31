@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Modules\Admin\Support\SignInRules;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -46,10 +47,10 @@ class AppServiceProvider extends ServiceProvider
             URL::forceScheme('https');
         }
 
-        // One password policy for every entry point (self-service change + reset): at least 10
-        // characters and not present in a known breach corpus (HaveIBeenPwned k-anonymity range API —
+        // One password policy for every entry point (self-service change, reset, invitations): at least the
+        // length the platform set (SignInRules, asked on each use) and not present in a known breach corpus (HaveIBeenPwned k-anonymity range API —
         // only a 5-char SHA-1 prefix leaves the server). Fail-open on an outage so a third-party blip
         // never blocks a legitimate password change.
-        Password::defaults(fn (): Password => Password::min(10)->uncompromised());
+        Password::defaults(fn (): Password => Password::min(app(SignInRules::class)->passwordMin())->uncompromised());
     }
 }

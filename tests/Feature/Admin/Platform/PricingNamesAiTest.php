@@ -3,8 +3,14 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Livewire\Platform\Pricing\Index;
+use App\Modules\Admin\Models\Ai\AiModel;
+use App\Modules\Admin\Models\Ai\AiModelChannel;
+use App\Modules\Admin\Models\Ai\AiModelPrice;
+use App\Modules\Admin\Models\Ai\AiProvider;
+use App\Modules\Admin\Support\Ai\AiKeyVault;
 use App\Modules\Admin\Support\Ai\Console\AiCallFilter;
 use App\Modules\Admin\Support\Ai\Console\AiCallLog;
+use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Admin\Support\Pricing\PlanTextsAiRun;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\SaveItem;
@@ -25,6 +31,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -38,6 +45,7 @@ beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
     resetAiLedger();
+    pnaNoCatalog();
     DB::connection('pgsql_admin')->table('tenants')->update(['plan_id' => null]);
     deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
@@ -51,7 +59,14 @@ beforeEach(function (): void {
 afterEach(function (): void {
     deleteAllPlans();
     resetAiLedger();
+    pnaNoCatalog();
 });
+
+/** No AI provider, key or model is entered on the console. */
+function pnaNoCatalog(): void
+{
+    DB::connection('pgsql_admin')->statement('truncate ai_providers, ai_models restart identity cascade');
+}
 
 function pnaStaff(string $role = 'billing'): User
 {
@@ -399,3 +414,47 @@ it('lists the call in the platform\'s AI log with its cost', function (): void {
         ->and($calls[0]->units)->toBe(0)
         ->and($calls[0]->cost)->toBe(AiGateway::costMicroUsd(AiTask::Translate, 1000, 500));
 });
+
+it('records the channel and the stored key of the call, at that channel\'s price, also when the provider refuses it, and none when no call was sent', function (string $case): void {
+    $staff = pnaStaff();
+    config(['bs-ai.translate.provider' => 'anthropic', 'bs-ai.translate.model' => 'claude-haiku-4-5', 'bs-ai.translate.repair' => false]);
+    $entered = ['vendor' => 'anthropic', 'driver' => 'anthropic', 'data_region' => 'us', 'status' => 'active'];
+    $other = AiProvider::query()->create(['name' => 'Another organisation', 'org_ref' => 'org-1', ...$entered]);
+    $provider = AiProvider::query()->create(['name' => 'Ours', 'org_ref' => 'org-2', ...$entered]);
+    $model = AiModel::query()->create(['model_key' => 'claude-haiku-4-5', 'display_name' => 'A model', 'lab' => 'anthropic', 'capabilities' => '{text}']);
+    // a channel nothing calls, so that the call's channel, its provider and its key do not share one number
+    AiModelChannel::query()->create([
+        'model_id' => AiModel::query()->create(['model_key' => 'claude-sonnet-4-6', 'display_name' => 'Another model', 'lab' => 'anthropic', 'capabilities' => '{text}'])->id,
+        'provider_id' => $other->id, 'model_ref' => 'claude-sonnet-4-6', 'status' => 'active',
+    ]);
+    foreach ([[$other, 4_000_000, 20_000_000], [$provider, 2_000_000, 10_000_000]] as [$whose, $input, $output]) {
+        $channel = AiModelChannel::query()->create(['model_id' => $model->id, 'provider_id' => $whose->id, 'model_ref' => 'claude-haiku-4-5', 'status' => 'active']);
+        AiModelPrice::query()->create([
+            'channel_id' => $channel->id, 'input_micro_usd_per_mtok' => $input, 'output_micro_usd_per_mtok' => $output,
+            'cache_write_micro_usd_per_mtok' => 0, 'cache_read_micro_usd_per_mtok' => 0, 'effective_from' => '2026-01-01 00:00:00+00',
+        ]);
+    }
+    app(AiKeyVault::class)->store($provider, 'For batches', 'test-key-for-batches-1', 'batch');
+    $key = app(AiKeyVault::class)->store($provider, 'For anything', 'test-key-for-anything-2');
+    app(StoredAiKeys::class)->changed();
+    Http::fake(['*' => $case === 'refused' ? Http::response(['type' => 'error', 'error' => ['type' => 'api_error', 'message' => 'down']], 400) : Http::response([
+        'id' => 'msg_test', 'type' => 'message', 'role' => 'assistant', 'model' => 'claude-haiku-4-5', 'stop_reason' => 'end_turn',
+        'content' => [['type' => 'text', 'text' => json_encode(['translations' => ['Basic']])]],
+        'usage' => ['input_tokens' => 1_000, 'output_tokens' => 100],
+    ])]);
+    $run = app(PlanTextsAiRun::class);
+    if ($case === 'not sent') {
+        // turned off between the page and the call
+        expect(PlanTextsAiRun::available())->toBeTrue();
+        DB::table('ai_provider_keys')->update(['status' => 'off']);
+    }
+    $done = $run->run($staff, ['p' => ['name' => 'Cơ bản', 'fit' => '', 'benefits' => []]], 'en');
+
+    $admin = DB::connection('pgsql_admin');
+    expect($channel->id)->not->toBeIn([$provider->id, $key->id]);
+    $whose = $case === 'not sent' ? ['channel_id' => 0, 'key_id' => null] : ['channel_id' => $channel->id, 'key_id' => $key->id];
+    expect($done['why'])->toBe($case === 'answered' ? 'done' : 'failed')
+        ->and((array) $admin->table('ai_usage_events')->sole(['channel_id', 'key_id', 'site_id', 'units_charged', 'cost_micro_usd']))
+        ->toBe([...$whose, 'site_id' => null, 'units_charged' => 0, 'cost_micro_usd' => $case === 'answered' ? 1_000 * 2 + 100 * 10 : 0])
+        ->and((array) $admin->table('ai_usage_daily')->sole(['channel_id', 'key_id']))->toBe($whose);
+})->with(['answered', 'refused', 'not sent']);
