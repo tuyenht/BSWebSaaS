@@ -274,6 +274,39 @@ it('puts the reason in place of the button on the security check rows still to d
     });
 });
 
+it('says how to get a password in place of asking for one the account does not have', function (): void {
+    $why = __('admin.account.pk_why_no_password');
+    $user = nopwMember(false);
+
+    nopwOnSite(function () use ($user, $why): void {
+        $card = nopwCard(nopwDom(nopwPage($user)), 'ac-h-pw');
+        $button = $card->querySelector('.ac-foot button');
+        expect($button->getAttribute('wire:click'))->toBe('changePassword')
+            ->and($button->hasAttribute('aria-disabled'))->toBeFalse()
+            ->and($card->querySelector('input[disabled]'))->toBeNull()
+            ->and((string) $card->textContent)->not->toContain($why);
+
+        nopwWithoutPassword($user);
+        auth()->setUser($user->fresh());
+        $page = nopwPage($user->fresh());
+        $card = nopwCard(nopwDom($page), 'ac-h-pw');
+        $button = $card->querySelector('.ac-foot button');
+        expect($button->hasAttribute('wire:click'))->toBeFalse()
+            ->and($button->getAttribute('aria-disabled'))->toBe('true')
+            ->and($button->getAttribute('aria-describedby'))->toBe('ac-pw-nopw')
+            ->and(trim((string) $card->querySelector('#ac-pw-nopw')?->textContent))->toBe($why)
+            ->and($card->querySelector('input:not([disabled])'))->toBeNull();
+
+        // a page opened before says the same, and counts no try
+        foreach (['', 'a password typed here'] as $typed) {
+            $page->set('current_password', $typed)->set('password', 'ghep-vai-tu-de-nho-7')->set('password_confirmation', 'ghep-vai-tu-de-nho-7')->call('changePassword')->assertSet('passwordChanged', false);
+            expect($page->errors()->first('current_password'))->toBe($why);
+        }
+        expect(RateLimiter::attempts('account-reauth:'.$user->id))->toBe(0)
+            ->and($user->fresh()->getAuthPassword())->toBe('');
+    });
+});
+
 it('gives a support session its own reason, not the missing password', function (): void {
     $user = nopwWithoutPassword(nopwMember(true));
     $session = app('session')->driver();

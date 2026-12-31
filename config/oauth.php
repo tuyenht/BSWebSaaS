@@ -6,11 +6,17 @@ return [
      * half. Client id/secret are entered per-tenant/platform in Settings and stored
      * AES-256-GCM encrypted (SecretCipher); they never live here.
      *
-     * Two purposes share each provider:
+     * Two purposes have scopes at every provider that offers them:
      *   - 'login' : social sign-in (resolve a verified email → existing member).
      *   - 'email' : obtain a refresh token to SEND mail over XOAUTH2 (Gmail/MS/Yahoo).
      * 'connect' links an account to the signed-in member and 'signup' begins a new customer on the
      * sign-up host; both use the scopes of 'login'.
+     * 'drive_pick' (Google) lets a member choose pictures in their Google Drive for the media library, with
+     * a Google project and a start of its own (Admin\Support\Media\PictureSources): 'supports', what the shared
+     * start and the sign-up page may begin, leaves it out.
+     *
+     * A purpose with no scopes of its own takes those of 'login', and one with no 'purpose_params' takes
+     * 'authorize_params'.
      *
      * Per-provider quirks are config flags so the flow stays generic:
      *   token_auth   : 'body' (id/secret in form) | 'basic' (HTTP Basic — Yahoo).
@@ -26,12 +32,25 @@ return [
             'scopes' => [
                 'login' => ['openid', 'email', 'profile'],
                 'email' => ['openid', 'email', 'https://mail.google.com/'],
+                // the files the person picks and no other; Google's picker takes this scope alone
+                'drive_pick' => ['https://www.googleapis.com/auth/drive.file'],
             ],
             // access_type=offline + prompt=consent are required to receive a refresh_token.
             'authorize_params' => ['access_type' => 'offline', 'prompt' => 'consent'],
             // a purpose named here takes these instead: sign-up reads the account once and keeps no token,
             // and «Dùng email khác» must be able to reach another Google account.
-            'purpose_params' => ['signup' => ['prompt' => 'select_account']],
+            // A pick of pictures opens Google's file picker after the consent (trigger_onepick, which asks for
+            // prompt=consent) and is over within the access token's hour, so it asks for no lasting access.
+            'purpose_params' => [
+                'signup' => ['prompt' => 'select_account'],
+                'drive_pick' => [
+                    'access_type' => 'online',
+                    'prompt' => 'consent',
+                    'trigger_onepick' => 'true',
+                    'allow_multiple' => 'true',
+                    'mimetypes' => 'image/jpeg,image/png,image/webp,image/gif,application/pdf',
+                ],
+            ],
             'token_auth' => 'body',
             'token_method' => 'post',
             'smtp' => ['host' => 'smtp.gmail.com', 'port' => 587, 'encryption' => 'tls'],

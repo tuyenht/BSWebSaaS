@@ -55,7 +55,7 @@ final class AuditCatalog
         'menus' => [
             'cms.menu.saved', 'cms.menu.assigned', 'cms.menu.followed', 'cms.menu.deleted', 'cms.menu_item.saved', 'cms.menu_item.moved',
             'cms.menu_item.deleted', 'cms.menu_item.restored', 'cms.taxonomy.created', 'cms.taxonomy.updated', 'cms.taxonomy.moved',
-            'cms.taxonomy.deleted', 'cms.legal_documents.section_opened',
+            'cms.taxonomy.deleted', 'cms.legal_documents.section_opened', 'cms.document_library.section_opened',
             'cms.menu.duplicated', 'cms.menu.draft_saved', 'cms.menu.auto_add', 'cms.menu_item.duplicated', 'cms.menu_item.auto_added', 'cms.tag.created',
         ],
         'domains' => [
@@ -78,7 +78,7 @@ final class AuditCatalog
         ],
         'new_site' => ['provisioning.site.provisioned', 'provisioning.site.limit_overridden', 'provisioning.site.look_copied', 'provisioning.site.owner_invite_failed'],
         'support' => ['support.session.issued', 'support.session.entered', 'support.session.ended', 'support.session.notice_failed'],
-        'settings' => ['settings.support_access.changed', 'settings.passkey_first.changed', 'settings.require_authenticator.changed', 'settings.idle_lock.changed', 'settings.locales.changed', 'settings.locales.default_changed', 'settings.maintenance.on', 'settings.maintenance.off', 'settings.embed_code.on', 'settings.embed_code.off', 'settings.embed_code.changed', 'settings.admin_ip.on', 'settings.admin_ip.off', 'settings.admin_ip.changed', 'settings.integrations.changed', 'settings.integrations.help_requested', 'settings.integrations.webhook_key_shown', 'settings.integrations.webhook_key_copied', 'settings.integrations.webhook_key_renewed', 'settings.plan.upgrade_requested', 'settings.new_website.asked', 'settings.new_website.services_asked', 'settings.ai_topup.requested', 'settings.consent_policy_page.changed', 'settings.notice_bar.changed', 'settings.chrome.changed', 'settings.website_refreshed', 'settings.ai_voice.changed', 'settings.ai_voice.deleted', 'settings.ai_voice.learning_started', 'settings.ai_voice.learned', 'settings.ai_voice.learning_stopped', 'settings.ai_voice.learning_failed', 'platform.brand.info_changed', 'platform.brand.look_changed', 'platform.security.turnstile_login', 'platform.security.passkey_first', 'platform.oauth_social.status', 'platform.oauth_social.keys', 'platform.oauth_social.switch', 'platform.oauth_social.disconnected', 'platform.ai_provider.updated', 'platform.ai_provider.status', 'platform.ai_provider.key', 'audit.month_deleted', 'audit.months_pruned', 'audit.exported', 'audit.export_finished', 'activity.exported', 'activity.export_finished',
+        'settings' => ['settings.support_access.changed', 'settings.passkey_first.changed', 'settings.require_authenticator.changed', 'settings.idle_lock.changed', 'settings.locales.changed', 'settings.locales.default_changed', 'settings.maintenance.on', 'settings.maintenance.off', 'settings.maintenance.addresses_changed', 'settings.embed_code.on', 'settings.embed_code.off', 'settings.embed_code.changed', 'settings.admin_ip.on', 'settings.admin_ip.off', 'settings.admin_ip.changed', 'settings.integrations.changed', 'settings.integrations.help_requested', 'settings.integrations.webhook_key_shown', 'settings.integrations.webhook_key_copied', 'settings.integrations.webhook_key_renewed', 'settings.plan.upgrade_requested', 'settings.new_website.asked', 'settings.new_website.services_asked', 'settings.ai_topup.requested', 'settings.consent_policy_page.changed', 'settings.notice_bar.changed', 'settings.chrome.changed', 'settings.website_refreshed', 'settings.ai_voice.changed', 'settings.ai_voice.deleted', 'settings.ai_voice.learning_started', 'settings.ai_voice.learned', 'settings.ai_voice.learning_stopped', 'settings.ai_voice.learning_failed', 'platform.brand.info_changed', 'platform.brand.look_changed', 'platform.security.turnstile_login', 'platform.security.passkey_first', 'platform.oauth_social.status', 'platform.oauth_social.keys', 'platform.oauth_social.switch', 'platform.oauth_social.disconnected', 'platform.ai_provider.updated', 'platform.ai_provider.status', 'platform.ai_provider.key', 'audit.month_deleted', 'audit.months_pruned', 'audit.exported', 'audit.export_finished', 'activity.exported', 'activity.export_finished',
             'cms.redirect.external_added', 'cms.redirect.external_changed', 'cms.redirect.external_trashed', 'cms.redirect.external_restored', 'cms.redirect.external_purged',
             'mcp.connection.allowed', 'mcp.connection.scopes_changed', 'mcp.connection.token_reused', 'mcp.connection.stopped',
             'platform.ai.log_exported', 'platform.ai.log_export_finished', 'platform.ai.unpaused'],
@@ -182,6 +182,7 @@ final class AuditCatalog
         'cms.taxonomy.moved' => [],
         'cms.taxonomy.deleted' => [],
         'cms.legal_documents.section_opened' => [],
+        'cms.document_library.section_opened' => [],
         'tenancy.domain.attached' => ['hostnames'],
         'tenancy.domain.verified' => ['hostname'],
         'tenancy.domain.primary_changed' => ['hostname'],
@@ -208,6 +209,7 @@ final class AuditCatalog
         'settings.locales.default_changed' => [],
         'settings.maintenance.on' => [],
         'settings.maintenance.off' => [],
+        'settings.maintenance.addresses_changed' => [],
         'settings.embed_code.on' => [],
         'settings.embed_code.off' => [],
         'settings.embed_code.changed' => [],
@@ -320,7 +322,7 @@ final class AuditCatalog
      * @var list<string>
      */
     public const array SITE_HIDDEN_UNNAMED = [
-        'tenancy.plan.discarded', 'platform.ai.writing_guide.set', 'platform.ai.writing_guide.cleared', 'content.entry_authors_filled', 'rbac.owner.recovered_notice_failed',
+        'tenancy.plan.discarded', 'platform.ai.writing_guide.set', 'platform.ai.writing_guide.cleared', 'platform.picture_sources.keys_set', 'platform.picture_sources.turned_on', 'platform.picture_sources.turned_off', 'content.entry_authors_filled', 'rbac.owner.recovered_notice_failed',
         'auth.2fa.disabled_notice_failed', 'auth.2fa.enabled_notice_failed', 'auth.2fa.moved_notice_failed', 'auth.2fa.passkey_added_notice_failed', 'auth.2fa.passkey_removed_notice_failed', 'auth.2fa.passkey_alone_notice_failed',
         'billing.account.created', 'billing.account.updated', 'billing.ai_costing.set', 'billing.attention_item.resolved', 'billing.catalog_defaults.filled', 'billing.cost.recorded',
         'billing.checkout.attention_resolved', 'billing.checkout.cancelled', 'billing.checkout.expired', 'billing.checkout.opened', 'billing.checkout.paid', 'billing.checkout.replaced', 'billing.checkout.transfer_recorded', 'billing.checkout.withdrawn',

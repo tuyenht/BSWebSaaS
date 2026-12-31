@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Support;
 
+use App\Modules\Shared\Support\NetworkAddress;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Carbon\CarbonImmutable;
@@ -13,11 +14,13 @@ use Throwable;
  * A website's maintenance mode (Cài đặt › Bảo mật & Nâng cao), stored in site_settings group
  * `storefront`, key `maintenance`:
  *
- *   {"on": bool, "messages": {"<locale>": "<the owner's words>", …}, "reopens_at": "<UTC ISO 8601>"|null}
+ *   {"on": bool, "messages": {"<locale>": "<the owner's words>", …}, "reopens_at": "<UTC ISO 8601>"|null,
+ *    "addresses": ["203.0.113.0/24", …]}
  *
  * While it is on, a visitor who is not a signed-in member of the website gets the maintenance page
- * (SiteStatePage) in place of every storefront page. The reopen time only tells visitors when to
- * come back (the words and Retry-After): the website never opens by itself when it comes.
+ * (SiteStatePage) in place of every storefront page, unless the request comes from one of `addresses`
+ * (NetworkAddress; the key is left out while there is none). The reopen time only tells visitors when
+ * to come back (the words and Retry-After): the website never opens by itself when it comes.
  *
  * Read through the storefront's one settings read (StorefrontSettings), so checking it costs a page
  * no query of its own. shape() is the one reading of a stored value, for the admin screen too.
@@ -31,6 +34,9 @@ final readonly class SiteMaintenance
     /** Longest message kept per language. */
     public const int MAX_MESSAGE = 500;
 
+    /** Most network addresses one website may list. */
+    public const int MAX_ADDRESSES = 50;
+
     /** Retry-After when no reopen time is set, or once it has passed. */
     public const int DEFAULT_RETRY_AFTER = 3600;
 
@@ -38,9 +44,10 @@ final readonly class SiteMaintenance
 
     /**
      * The stored value in its one shape: unknown keys dropped, messages trimmed strings per
-     * language, the reopen time a UTC instant or null.
+     * language, the reopen time a UTC instant or null, each address once as NetworkAddress keeps it
+     * (one that is not an address is dropped), at most MAX_ADDRESSES of them.
      *
-     * @return array{on: bool, messages: array<string, string>, reopens_at: CarbonImmutable|null}
+     * @return array{on: bool, messages: array<string, string>, reopens_at: CarbonImmutable|null, addresses: list<string>}
      */
     public static function shape(mixed $stored): array
     {
@@ -62,13 +69,24 @@ final readonly class SiteMaintenance
             }
         }
 
-        return ['on' => ($stored['on'] ?? false) === true, 'messages' => $messages, 'reopens_at' => $reopens];
+        $addresses = [];
+        foreach (is_array($stored['addresses'] ?? null) ? $stored['addresses'] : [] as $entry) {
+            $address = NetworkAddress::normalize(is_string($entry) ? $entry : '');
+            if ($address['ok'] && ! in_array($address['address'], $addresses, true)) {
+                $addresses[] = $address['address'];
+            }
+            if (count($addresses) === self::MAX_ADDRESSES) {
+                break;
+            }
+        }
+
+        return ['on' => ($stored['on'] ?? false) === true, 'messages' => $messages, 'reopens_at' => $reopens, 'addresses' => $addresses];
     }
 
     /**
      * The current website's saved maintenance setting, on or off.
      *
-     * @return array{on: bool, messages: array<string, string>, reopens_at: CarbonImmutable|null}
+     * @return array{on: bool, messages: array<string, string>, reopens_at: CarbonImmutable|null, addresses: list<string>}
      */
     public function saved(): array
     {
@@ -78,18 +96,13 @@ final readonly class SiteMaintenance
     /**
      * The current website's maintenance setting while it is on, else null.
      *
-     * @return array{on: true, messages: array<string, string>, reopens_at: CarbonImmutable|null}|null
+     * @return array{on: true, messages: array<string, string>, reopens_at: CarbonImmutable|null, addresses: list<string>}|null
      */
     public function active(): ?array
     {
         $shape = $this->saved();
 
         return $shape['on'] ? $shape : null;
-    }
-
-    public function on(): bool
-    {
-        return $this->active() !== null;
     }
 
     /** The website's time zone, from the same settings read. */
