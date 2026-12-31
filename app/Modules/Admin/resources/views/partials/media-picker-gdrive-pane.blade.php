@@ -27,6 +27,7 @@
         'blocked' => __('media.drive_note_blocked'), 'cancelled' => __('media.drive_note_cancelled'), 'expired' => __('media.drive_note_expired'),
         'tooMany' => __('media.drive_note_too_many', ['max' => $maxFiles, 'count' => ':count']),
         'organisation' => __('media.drive_note_organisation'), 'silent' => __('media.drive_note_silent'), 'stopped' => __('media.drive_err_stopped'),
+        'notStarted' => __('media.drive_err_not_started'),
         'waitHint' => __('media.drive_wait_hint'), 'reopened' => __('media.drive_reopened_hint'),
         'start' => __('media.drive_title'), 'retry' => __('media.up_retry'), 'retryFile' => __('media.drive_retry_file', ['name' => ':name']),
         'headRun' => __('media.drive_head_run', ['n' => ':n', 'ok' => ':ok']), 'headDone' => __('media.drive_head_done', ['n' => ':n', 'ok' => ':ok']),

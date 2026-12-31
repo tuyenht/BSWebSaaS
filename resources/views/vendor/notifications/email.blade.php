@@ -93,7 +93,7 @@
 <x-slot:footer>
 @if ($brand === null)
 <x-mail::footer>
-© {{ date('Y') }} {{ $platform }}. @lang('auth.rights')
+© {{ now(\App\Modules\Tenancy\Context\SiteTime::DEFAULT_ZONE)->year }} {{ $platform }}. @lang('auth.rights')
 </x-mail::footer>
 @else
 <x-mail::brand-signature :brand="$brand" />

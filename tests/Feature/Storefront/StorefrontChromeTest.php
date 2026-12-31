@@ -8,12 +8,14 @@ use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
@@ -81,7 +83,7 @@ function sfcChrome(string $html): string
     preg_match('/<body>.*?(?=<h1)/s', $html, $top);
     preg_match('/<footer.*?<\/footer>/s', $html, $footer);
 
-    return str_replace(date('Y'), '{year}', ($top[0] ?? '')."\n".($footer[0] ?? ''));
+    return str_replace(CarbonImmutable::now(SiteTime::DEFAULT_ZONE)->format('Y'), '{year}', ($top[0] ?? '')."\n".($footer[0] ?? ''));
 }
 
 /** Stores a storefront setting for the site. */
@@ -379,7 +381,7 @@ it('renders the rich footer: factories, dated licence with its issuer, copyright
     ]));
     sfcSetting($siteId, 'footer', sfcFooter());
     sfcFooterMenu($siteId);
-    $year = date('Y');
+    $year = CarbonImmutable::now(SiteTime::DEFAULT_ZONE)->format('Y');
 
     $html = $this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent();
 
@@ -643,6 +645,26 @@ it('adds no link column to a footer that does not fall back to the main menu', f
     $html = (string) $this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent();
 
     expect($html)->toContain('<footer class="sf-footer"')->not->toContain('sf-footer__heading');
+});
+
+it('prints the year of the plain footer as it is where the website is', function (?string $zone, int $year): void {
+    $siteId = sfcSite();
+    if ($zone !== null) {
+        app(Tenancy::class)->enter($siteId, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'timezone'], ['value' => ['tz' => $zone]]));
+    }
+    $this->travelTo('2026-12-31 18:00:00 UTC'); // 01:00 on 1 January in Vietnam
+
+    $html = (string) $this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent();
+
+    expect($html)->toContain('<footer class="site-footer"', "© {$year} ");
+})->with(['Vietnam, as shipped' => [null, 2027], 'a website in London' => ['Europe/London', 2026]]);
+
+it('prints the year of Vietnam on the plain 404 page and on the platform’s own sign-in', function (): void {
+    sfcSite();
+    $this->travelTo('2026-12-31 18:00:00 UTC'); // 01:00 on 1 January in Vietnam
+
+    expect((string) $this->get('http://mau.platform.test/wp-login.php')->assertNotFound()->getContent())->toContain('© 2027 ')->not->toContain('© 2026')
+        ->and((string) $this->get('http://mau.platform.test/admin/login')->assertOk()->getContent())->toContain('&copy; 2027')->not->toContain('&copy; 2026');
 });
 
 it('prints the footer’s year as it is where the website is', function (): void {

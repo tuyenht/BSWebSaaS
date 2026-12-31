@@ -4,6 +4,7 @@ use App\Modules\Admin\Support\Mail\MailTemplateRenderer;
 use App\Modules\Admin\Support\MailBrand;
 use App\Modules\Admin\Support\MailButton;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Theme\Theming\ReadableColor;
@@ -157,7 +158,7 @@ it('signs a mail with no website with the platform\'s brand, the app\'s name onl
 
     expect($html)->toContain('<title>'.$signer.'</title>')
         ->toContain("Trân trọng,<br>\n".$signer)
-        ->toContain('© '.date('Y').' '.$signer.'.')
+        ->toContain('© '.now(SiteTime::DEFAULT_ZONE)->year.' '.$signer.'.')
         ->and($text)->toContain($signer)->toContain('Mở: https://example.test');
     if ($signer !== 'TenNoiBo') {
         expect($html.$text)->not->toContain('TenNoiBo');
