@@ -1004,7 +1004,8 @@ final class AdvancedSettings extends Component
     /**
      * The address list's faults, told as the board tells them: a row's once it was left (or a save
      * was tried), the empty list and the lock-out only once a save was tried. Answers whether the
-     * list may be saved (a list switched off always may: its invalid rows are simply not kept).
+     * list may be saved (a list switched off always may: its invalid rows are simply not kept; so may
+     * one this tab did not change).
      */
     private function checkIps(): bool
     {
@@ -1013,17 +1014,16 @@ final class AdvancedSettings extends Component
         if ($own !== []) {
             $this->resetErrorBag($own);
         }
-        if (! $this->ipOn) {
+        // a list left as it was loaded is not written: what another tab changed since is no fault of this one
+        if (! $this->ipOn || array_intersect(['ip.on', 'ip.rows'], $this->unsavedFields()) === []) {
             return true;
         }
 
         $ok = true;
-        // a list left as it was loaded is not written: what another tab removed since is no fault of this one
-        $changed = array_intersect(['ip.on', 'ip.rows'], $this->unsavedFields()) !== [];
         foreach ($this->ips as $i => $row) {
             $text = trim($row['address']);
             $result = AdminAddressLimit::normalize($text);
-            $edge = $result['ok'] && $changed ? $this->newEdgeFault($result['address']) : null;
+            $edge = $result['ok'] ? $this->newEdgeFault($result['address']) : null;
             if ($result['ok'] && $edge === null) {
                 continue;
             }

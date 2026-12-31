@@ -11,6 +11,7 @@ use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -560,6 +561,33 @@ it('does not switch the limit on from a page opened earlier, where the domain hi
     ipLimit(['198.51.100.0/24', '203.0.113.24']);
     iplUpdate($this, '203.0.113.24', ['addresses' => '203.0.113.78'], ['save'], null, fn () => ipLimit(['203.0.113.24']));
     expect(ipStored()['entries'])->toHaveCount(1)->and(advSeenRow(null)['addresses'])->toBe(['203.0.113.78']);
+
+    // and when that tab switched the limit off as well, from the address only that row let in
+    ipLimit(['198.51.100.0/24', '203.0.113.24']);
+    iplUpdate($this, '198.51.100.9', ['addresses' => '203.0.113.79'], ['save'], null, fn () => ipLimit(['203.0.113.24'], false));
+    expect(ipStored())->toEqual(['on' => false, 'entries' => [['address' => '203.0.113.24', 'note' => '']]])->and(advSeenRow(null)['addresses'])->toBe(['203.0.113.79']);
+});
+
+it('asks again when an address of Cloudflare is removed in another tab while this save waits, and saves nothing', function (): void {
+    config(['services.cloudflare.edge_ranges' => ['198.51.100.0/24']]);
+    ipLimit(['198.51.100.0/24', '203.0.113.24']);
+    advSeenRow();
+    $this->actingAs(blockLibraryUser(1, 'owner'));
+    $theirs = ['on' => true, 'entries' => [['address' => '203.0.113.24', 'note' => '']]];
+    $waited = 0;
+    DB::listen(function (QueryExecuted $query) use (&$waited, $theirs): void {
+        // the other tab's save ends just before this one gets the lock
+        if ($waited === 0 && str_contains($query->sql, 'for no key update')) {
+            $waited++;
+            DB::connection('pgsql_admin')->table('site_settings')->where(['site_id' => 1, 'group_name' => AdminAddressLimit::GROUP, 'key' => AdminAddressLimit::KEY])
+                ->update(['value' => json_encode($theirs)]);
+        }
+    });
+
+    [, $update] = iplUpdate($this, '203.0.113.24', ['ips.1.note' => 'Văn phòng', 'addresses' => '203.0.113.88'], ['save']);
+
+    expect($waited)->toBe(1)->and(ipStored())->toEqual($theirs)->and(advSeenRow(null)['addresses'])->toBe([])
+        ->and((string) json_encode($update['effects'], JSON_UNESCAPED_UNICODE))->toContain(__('admin.settings.busy'));
 });
 
 it('does not switch the limit on where the domain hides who asks, for a page drafted while it did not', function (): void {
