@@ -9,6 +9,7 @@ use App\Modules\Cms\Console\CountPublishBlocked;
 use App\Modules\Cms\Console\CountWrongTemplates;
 use App\Modules\Cms\Console\FillMissingUlids;
 use App\Modules\Cms\Console\FlushEntryViews;
+use App\Modules\Cms\Console\OpenDocumentLibraries;
 use App\Modules\Cms\Console\OpenLegalDocumentSections;
 use App\Modules\Cms\Console\PruneEntryRevisions;
 use App\Modules\Cms\Console\PublishDueEntries;
@@ -30,7 +31,7 @@ use App\Modules\Cms\Listeners\AddPublishedPageToMenu;
 use App\Modules\Cms\Listeners\CopyInvitationCategoryScopes;
 use App\Modules\Cms\Listeners\ForgetMemberCategoryScopes;
 use App\Modules\Cms\Listeners\KeepCustomRolesWithinCategoryScope;
-use App\Modules\Cms\Listeners\OpenLegalDocumentsOnFeatureOn;
+use App\Modules\Cms\Listeners\OpenSectionsOnFeatureOn;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -216,8 +217,8 @@ final class CmsServiceProvider extends ServiceProvider
         // A limited actor never makes a custom role work on their axis when it did not before.
         Event::listen(static fn (CustomRolePermissionsAdding $event) => app(KeepCustomRolesWithinCategoryScope::class)->handle($event));
 
-        // A website that turns «Văn bản» on gets the section once that has committed.
-        Event::listen(static fn (SiteFeatureOverridden $event) => app(OpenLegalDocumentsOnFeatureOn::class)->handle($event));
+        // A website that turns «Văn bản» or «Thư viện tài liệu» on gets the section once that has committed.
+        Event::listen(static fn (SiteFeatureOverridden $event) => app(OpenSectionsOnFeatureOn::class)->handle($event));
 
         // "Tự thêm trang mới": a published page joins the menus that asked for new pages.
         Event::listen(EntryPublished::class, AddPublishedPageToMenu::class);
@@ -245,6 +246,7 @@ final class CmsServiceProvider extends ServiceProvider
                 RetirePrivateEntryStatus::class,
                 ReconcileFormPlacements::class,
                 OpenLegalDocumentSections::class,
+                OpenDocumentLibraries::class,
             ]);
         }
     }
