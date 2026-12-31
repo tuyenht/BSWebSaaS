@@ -15778,6 +15778,7 @@
     "admin.aic.pv_name": "显示名称",
     "admin.aic.pv_name_needed": "请填写一个名称，便于员工识别此供应商。",
     "admin.aic.pv_cap": "每日费用上限（USD）",
+    "admin.aic.pv_cap_example": "例如：10",
     "admin.aic.pv_cap_hint": "上限按 UTC 的一天计算，越南时间 07:00 重新计算。达到 80% 时会提醒。:then 留空表示不设上限。",
     "admin.aic.pv_cap_wrong": "请输入大于 0 的数字，例如 20；如不设上限，请留空。",
     "admin.aic.pv_keys": "API 密钥 · :n 个",

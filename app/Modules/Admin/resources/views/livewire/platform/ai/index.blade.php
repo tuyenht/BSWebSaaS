@@ -205,7 +205,8 @@
                                 @endphp
                                 <div class="flex flex-wrap items-start gap-2.5 border-b border-border py-2.5 last:border-b-0">
                                     <x-bs-admin::icon :name="$icon" class="mt-0.5 size-[calc(1.125rem+var(--user-text-boost))] shrink-0 {{ $ink }}" />
-                                    <div class="min-w-0 flex-1">
+                                    {{-- on a phone the button goes below: beside it the words would stand in a column of one word --}}
+                                    <div class="min-w-0 flex-[1_1_12rem]">
                                         <b class="block text-body text-text-strong">{{ __('admin.aic.attn_'.$title, ['name' => $name, 'date' => $date($next?->effective_from), 'n' => $percent]) }}</b>
                                         <p class="{{ $sub }}">{{ match (true) { $near !== null => $atCeiling($near), $item['kind'] === 'price' => $priceText($next), default => __('admin.aic.attn_'.$item['kind'].'_text') } }}</p>
                                     </div>

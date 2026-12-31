@@ -15778,6 +15778,7 @@
     "admin.aic.pv_name": "Tên hiển thị",
     "admin.aic.pv_name_needed": "Đặt một tên để nhân viên nhận ra nhà cung cấp này.",
     "admin.aic.pv_cap": "Trần chi tiêu mỗi ngày (USD)",
+    "admin.aic.pv_cap_example": "Ví dụ: 10",
     "admin.aic.pv_cap_hint": "Trần tính theo ngày giờ UTC, tính lại lúc 7 giờ sáng giờ Việt Nam. Chạm 80% thì báo. :then Để trống: không đặt trần.",
     "admin.aic.pv_cap_wrong": "Nhập một số lớn hơn 0, ví dụ 20, hoặc để trống nếu không đặt trần.",
     "admin.aic.pv_keys": "Khoá API · :n khoá",
