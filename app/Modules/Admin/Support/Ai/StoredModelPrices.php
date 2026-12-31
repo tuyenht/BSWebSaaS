@@ -69,6 +69,10 @@ final class StoredModelPrices implements ModelPrices
         return $agreed;
     }
 
+    /**
+     * The channels are those of now, without the retired ones. When one of a provider's two channels of a model is
+     * retired between a call and its record, the record names the other: the same provider, so its sum stays right.
+     */
     public function channel(string $provider, string $model, ?int $owner): ?int
     {
         $own = array_values(array_filter(
