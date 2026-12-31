@@ -309,6 +309,104 @@ test('an answer heard long after the password was given does not leave the page 
     tab.unlock();
     await settle();
     assert.equal(tab.covered, true);
+    assert.equal(tab.locks, 2); // opened, and locked again
+    assert.equal(w.session.locked, true);
+});
+
+// Holds the answers of `url` back until the test lets them go.
+function hold(tab, url) {
+    const { fetch } = tab.window;
+    let go;
+    const gate = new Promise((done) => (go = done));
+    tab.window.fetch = async (...request) => {
+        const answer = await fetch(...request);
+        await (request[0] === url ? gate : null);
+
+        return answer;
+    };
+
+    return async () => {
+        go();
+        await settle();
+    };
+}
+
+test('a password that waits long for the lock on its way counts from the press', async () => {
+    const w = await start(15);
+    const [tab, other] = w.tabs;
+    other.away = true;
+    const heard = hold(tab, '/lock');
+    tab.window.bsLockScreen();
+    tab.unlock();
+    await settle();
+    w.now += 180 * MINUTE;
+    await heard();
+    assert.equal(w.proofs.length, 1);
+    assert.equal(tab.covered, true);
+    assert.equal(w.session.locked, true);
+});
+
+test('an answer heard after another tab was opened and locked again opens nothing', async () => {
+    const w = await start(15);
+    const [tab, other] = w.tabs;
+    w.wait(15 * MINUTE);
+    await settle();
+    const heard = hold(tab, '/unlock');
+    tab.unlock();
+    await settle();
+    tab.sleep();
+    await open(other);
+    w.now += 5 * MINUTE;
+    other.use();
+    other.window.bsLockScreen();
+    await settle();
+    await heard();
+    assert.deepEqual(covered(w), [true, true]);
+    assert.equal(w.session.locked, true);
+    assert.equal(tab.box.state, '');
+    tab.wake();
+    await settle();
+    assert.deepEqual(covered(w), [true, true]);
+    await open(tab);
+    assert.deepEqual(covered(w), [false, false]);
+    assert.equal(w.session.locked, false);
+});
+
+test('an answer heard late takes back no later use of another tab', async () => {
+    const w = await start(15);
+    const [tab, other] = w.tabs;
+    w.wait(15 * MINUTE);
+    await settle();
+    const heard = hold(tab, '/unlock');
+    tab.unlock();
+    await settle();
+    tab.sleep();
+    await open(other);
+    w.now += 10 * MINUTE;
+    other.use();
+    await heard();
+    tab.wake();
+    w.wait(10 * MINUTE);
+    await settle();
+    assert.deepEqual(covered(w), [false, false]);
+});
+
+test('an answer heard while no box is on show counts from the press for the box that comes', async () => {
+    const w = await start(15);
+    const [tab, other] = w.tabs;
+    other.away = true;
+    w.wait(15 * MINUTE);
+    await settle();
+    const page = { ...tab.p };
+    const heard = hold(tab, '/unlock');
+    tab.unlock();
+    await settle();
+    tab.box.destroy();
+    w.now += 180 * MINUTE;
+    await heard();
+    tab.draw(page);
+    await settle();
+    assert.equal(tab.covered, true);
     assert.equal(w.session.locked, true);
 });
 

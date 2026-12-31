@@ -541,6 +541,8 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
                 return;
             }
             const at = covers;
+            const given = Date.now();
+            const before = lastUnlock();
             const same = () => covered && covers === at; // a later cover has begun afresh
             this.state = 'busy';
             while (sending) {
@@ -557,7 +559,6 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             pending = false;
             window.clearTimeout(retry);
             proofs.push(at);
-            const given = Date.now();
             let answer = null;
             let body = null;
             try {
@@ -570,10 +571,16 @@ export function screenLock({ page, key, member, home, lock: lockUrl, unlock: unl
             const confirmed = body?.result === 'confirmed';
             // the server may have opened the session: it did, or its answer is lost
             const opened = !answer || answer.status === 200 || answer.status >= 500;
-            if (!same()) {
+            // opened and locked again in another tab since, and this tab has not heard of it yet
+            const again = confirmed && same() && lastUnlock() !== before && readMark()?.locked;
+            if (!same() || again) {
                 if (covered && opened) {
                     presses += 1; // perhaps after the later lock, which is told again
                     send();
+                }
+                if (again) {
+                    this.value = '';
+                    this.say('');
                 }
 
                 return;
