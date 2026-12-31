@@ -11935,7 +11935,7 @@
     "admin.adv.ip.lock_b": "未保存：此列表会挡住您自己。",
     "admin.adv.ip.lock": "您当前使用的网络地址（:ip）不在列表中，保存后您将立即无法打开管理后台。请添加当前使用的地址，或关闭此限制。",
     "admin.adv.ip.lock_b_unknown": "未保存：此列表可能会挡住您自己。",
-    "admin.adv.ip.lock_unknown": "在此域名下，您通过列表中已保存的 Cloudflare 地址进入，每次可能是不同的地址。当前列表缺少 :list，下次您可能无法再打开管理后台。请重新添加该地址，或关闭此限制。",
+    "admin.adv.ip.lock_unknown": "在此域名下，您通过列表中已保存的 Cloudflare 地址进入，每次可能是不同的地址。当前列表缺少 :list，下次您可能无法再打开管理后台。请重新添加这里列出的所有地址，或关闭此限制。",
     "admin.adv.ip.lock_add": "添加当前使用的地址",
     "admin.adv.ip.col_address": "网络地址",
     "admin.adv.ip.col_note": "备注（可选）",
