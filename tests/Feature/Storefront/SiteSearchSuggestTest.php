@@ -312,14 +312,19 @@ it('never shows one site’s items to another, even for the same words', functio
         ->and(array_column(sgGet('b.test', 'khuon')['items'], 'label'))->toContain('Khuôn của B')->not->toContain('Khuôn của A');
 });
 
-/** @return list<string> the names of the categories suggested for the words typed */
-function sgGroups(string $host, string $typed, string $prefix = ''): array
+/** As the next request of a worker: nothing an earlier one worked out is kept. */
+function sgNextRequest(): void
 {
-    // as the next request of a worker: nothing an earlier one worked out is kept
     app()->forgetScopedInstances();
     foreach (app('router')->getRoutes() as $route) {
         $route->flushController();
     }
+}
+
+/** @return list<string> the names of the categories suggested for the words typed */
+function sgGroups(string $host, string $typed, string $prefix = ''): array
+{
+    sgNextRequest();
     $items = array_filter(sgGet($host, $typed, $prefix)['items'], static fn (array $item): bool => $item['group_key'] === 'nhom');
 
     return array_values(array_column($items, 'label'));
@@ -367,6 +372,50 @@ it('keeps empty categories from using up the places of the filled ones', functio
     expect(sgGroups('a.test', 'khuon'))->toBe(array_map(fn (int $n): string => "Khuôn đầy {$n}", range(1, SiteSuggest::ROWS)));
 });
 
+it('leaves out an empty category between filled ones and keeps their order', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $first = sgCategory('Khuôn một', description: 'Giới thiệu.');
+        $empty = sgCategory('Khuôn trống');
+        // filled by the posts below it only: known from the whole rule alone
+        $cards = sgCategory('Khuôn thẻ', listTemplate: 'grid-news');
+        sgPost('Bài con', [sgCategory('Con', parent: $cards)->id]);
+        $last = sgCategory('Khuôn cuối', description: 'Giới thiệu.');
+        foreach ([$first, $empty, $cards, $last] as $position => $category) {
+            $category->update(['position' => $position]);
+        }
+    });
+
+    expect(sgGroups('a.test', 'khuon'))->toBe(['Khuôn một', 'Khuôn thẻ', 'Khuôn cuối']);
+});
+
+it('asks nothing more while every matched category is surely filled', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        sgPost('Bài một', [sgCategory('Khuôn có bài')->id]);
+        sgCategory('Khuôn mô tả', description: 'Giới thiệu.')->update(['position' => 1]);
+    });
+    $count = function (): int {
+        sgNextRequest();
+
+        return countQueries(fn () => sgGet('a.test', 'khuon'));
+    };
+    $count();   // the first request of the test warms what stays cached between requests
+    $sure = $count();
+
+    // an empty one after them, within the rows asked, is what makes the rule be asked
+    app(Tenancy::class)->enter(1, fn () => sgCategory('Khuôn trống')->update(['position' => 2]));
+
+    expect($count())->toBeGreaterThan($sure);
+
+    // one past the fifth sure one is never asked about
+    app(Tenancy::class)->enter(1, function () {
+        foreach (range(2, SiteSuggest::ROWS - 1) as $n) {
+            sgCategory("Khuôn đầy {$n}", description: 'Giới thiệu.')->update(['position' => 1]);
+        }
+    });
+
+    expect($count())->toBe($sure);
+});
+
 it('judges a category by the language asked, never by another language or another website', function (): void {
     DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
     app(Tenancy::class)->enter(2, fn () => sgPost('Bài của B', [sgCategory('Mould')->id]));
@@ -387,17 +436,19 @@ it('judges a category by the language asked, never by another language or anothe
 
 it('follows what the products section lists: posts while there is no published product, then products', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        $shop = sgCategory('Cửa hàng', 'product_cat', 'grid-product');
+        $shop = sgCategory('Khuôn cửa hàng', 'product_cat', 'grid-product');
         ContentSection::query()->updateOrCreate(['key' => 'products'], ['label' => 'Sản phẩm', 'entry_type' => null, 'taxonomy_id' => $shop->id, 'permission_prefix' => 'products', 'sort_order' => 1]);
         sgPost('Bài về đồ gá', [sgCategory('Khuôn nhánh', 'product_cat', '@parent', parent: $shop)->id]);
         sgCategory('Khuôn rỗng', 'product_cat', '@parent', parent: $shop);
     });
 
-    expect(sgGroups('a.test', 'khuon'))->toBe(['Khuôn nhánh']);
+    // the products section's own category has no item of its own: its branch's posts are what it lists
+    expect(sgGroups('a.test', 'khuon'))->toBe(['Khuôn cửa hàng', 'Khuôn nhánh']);
 
     app(Tenancy::class)->enter(1, fn () => sgProduct('Bàn kẹp'));
 
-    expect(sgGroups('a.test', 'khuon'))->toBe([]);
+    // the section now lists products: its own page has them, the category with posts alone shows nothing
+    expect(sgGroups('a.test', 'khuon'))->toBe(['Khuôn cửa hàng']);
 });
 
 it('gives a signed-in visitor the same answer as everyone, with no session started and no cookie, so the edge may keep it', function (): void {
