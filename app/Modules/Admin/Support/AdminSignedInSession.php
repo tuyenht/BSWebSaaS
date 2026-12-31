@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\RequireUnlockedScreen;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Shared\Contracts\SignedInSession;
@@ -18,7 +19,8 @@ use Illuminate\Support\Facades\Auth;
  * check of `auth.session` (AuthenticateSession, whose hash comparison this reuses), the ended
  * sessions of TrackSignedInDevice (one signed in on another host counts as ended), the support-session
  * limits of EnforceSupportSession and the website's address limit of RestrictAdminAddress (a request
- * from an address its admin refuses is a visitor's here too). Each middleware keeps acting on its own
+ * from an address its admin refuses is a visitor's here too), and a locked screen of
+ * RequireUnlockedScreen. Each middleware keeps acting on its own
  * pages; this only answers whether they would let the session on.
  */
 final class AdminSignedInSession extends AuthenticateSession implements SignedInSession
@@ -28,6 +30,7 @@ final class AdminSignedInSession extends AuthenticateSession implements SignedIn
         private readonly TrackSignedInDevice $devices,
         private readonly EnforceSupportSession $support,
         private readonly RestrictAdminAddress $address,
+        private readonly RequireUnlockedScreen $screen,
     ) {
         parent::__construct($auth);
     }
@@ -38,7 +41,8 @@ final class AdminSignedInSession extends AuthenticateSession implements SignedIn
             return true;
         }
 
-        return $this->passwordHolds($request) && ! $this->devices->endedFor($request) && ! $this->support->over() && $this->address->admits($request);
+        return $this->passwordHolds($request) && ! $this->devices->endedFor($request) && ! $this->support->over() && $this->address->admits($request)
+            && ! $this->screen->holds($request);
     }
 
     /**

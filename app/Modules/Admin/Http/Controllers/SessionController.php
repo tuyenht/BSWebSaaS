@@ -25,7 +25,8 @@ use Symfony\Component\HttpFoundation\Response as BaseResponse;
  *    sees this browser's requests. It answers whether this host's session is still signed in, by
  *    anyone (a member of this website or not, an operator on the console or not: a role removed while
  *    signed in still leaves a session to end) and, only then, the session's own form token, so the exit
- *    can make the normal sign-out request, which needs no membership either. A guest gets
+ *    can make the normal sign-out request, which needs no membership either. The lock of the screen asks it
+ *    as well (admin-screen-lock.js), from a page whose own form token is no longer the session's. A guest gets
  *    `signedIn: false` (200, not a redirect to the sign-in). Same-origin only: no CORS covers it.
  *    The one thing it changes: when the exit itself asks (header X-Bs-Exit: 1) and the answer is
  *    "signed out", the page to come back to after signing in (url.intended, which the "Phiên đã hết

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Errors;
 
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Middleware\RequireUnlockedScreen;
 use App\Modules\Admin\Http\Middleware\RequireWebsiteAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Support\AccessRequests;
@@ -783,6 +784,15 @@ final class AdminErrorPages
 
         $inShell = $page['inShell'] === true && ! $livewire && Auth::user() instanceof User
             && $request->attributes->get('admin.member') === true;
+        if ($inShell) {
+            try {
+                // a locked session, or one whose lock cannot be read (that fault may be this very page): no frame around it
+                $inShell = ! app(RequireUnlockedScreen::class)->holds($request);
+            } catch (Throwable $lockUnread) {
+                report($lockUnread);
+                $inShell = false;
+            }
+        }
         if ($inShell) {
             try {
                 // whichever check refused the request, before the website's own rule was reached or after

@@ -78,6 +78,9 @@ import './admin-floating-contact.js';
 // offline strip of the frame (Alpine.data 'bsSession'); a Livewire 419 opens "Phiên đã hết hạn".
 import './admin-session.js';
 
+// «Khóa màn hình»: the cover over every open tab while the session is locked (Alpine.data 'bsScreenLock').
+import './admin-screen-lock.js';
+
 // The topbar search box: the placeholder that fits, the phone-width magnifier (Alpine.data 'bsTopSearch').
 import './admin-top-search.js';
 import './admin-nav.js';

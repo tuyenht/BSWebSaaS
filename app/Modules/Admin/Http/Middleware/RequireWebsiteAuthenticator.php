@@ -46,6 +46,8 @@ final readonly class RequireWebsiteAuthenticator
     public const array OPEN_ROUTES = [
         'admin.account',
         'admin.session.ping',
+        'admin.session.lock',
+        'admin.session.unlock',
         'admin.theme.save',
         'admin.theme.reset',
         'admin.hint.dismiss',

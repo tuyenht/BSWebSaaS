@@ -268,7 +268,7 @@ it('tells a member without the app nothing of the waiting work on an error page,
 });
 
 it('keeps an exact list of what is open, and of what a website’s admin answers outside the gate', function (): void {
-    expect(RequireWebsiteAuthenticator::OPEN_ROUTES)->toBe(['admin.account', 'admin.session.ping', 'admin.theme.save', 'admin.theme.reset', 'admin.hint.dismiss', 'admin.websites.mine']);
+    expect(RequireWebsiteAuthenticator::OPEN_ROUTES)->toBe(['admin.account', 'admin.session.ping', 'admin.session.lock', 'admin.session.unlock', 'admin.theme.save', 'admin.theme.reset', 'admin.hint.dismiss', 'admin.websites.mine']);
 
     $tenant = collect(app('router')->getRoutes()->getRoutes())
         ->filter(fn (Route $route): bool => str_starts_with($route->uri().'/', config('admin.prefix', 'admin').'/') && $route->getDomain() === null);
