@@ -15,6 +15,11 @@ on:
     # 02:30 in Vietnam (UTC+7). Off the hour: GitHub delays schedules queued at :00.
     - cron: '30 19 * * *'
   workflow_dispatch:
+    inputs:
+      clock_ahead_days:
+        description: 'Run Pest as if it were this many days later (0: today)'
+        type: number
+        default: 0
 
 # The job token only reads the repository: no job writes to it, and the token is handed to every
 # step, including the dependency installs that run third-party code. A job that ever needs more
@@ -383,6 +388,22 @@ jobs:
           echo '<?php register_shutdown_function(static fn () => fwrite(STDERR, "\nPeak memory of a PHP process of this step: ".intdiv(memory_get_peak_usage(true), 1048576)."M of ".ini_get("memory_limit")."\n"));' > "$RUNNER_TEMP/peak.php"
           php -d memory_limit=4G -d auto_prepend_file="$RUNNER_TEMP/peak.php" vendor/bin/pest --testsuite=Arch
 
+      # A test that counts days from today can hold for months and break on a month's last day, and then every
+      # pull request is red until it is mended (a billing test on 31/12/2026). Pull requests test today, so the
+      # nightly run tests three days ahead: such a test shows while there is still time to mend it. By hand:
+      # `gh workflow run ci.yml --ref <branch> -f clock_ahead_days=60`. The lanes' database servers follow, a
+      # container has the runner's clock. After every step that downloads something: those need the real time.
+      - name: Move the clock ahead (nightly, or by hand)
+        id: clock
+        if: ${{ matrix.shard != 'arch' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.clock_ahead_days > 0)) }}
+        env:
+          DAYS: ${{ inputs.clock_ahead_days || 3 }}
+        run: |
+          [[ "$DAYS" =~ ^[0-9]{1,3}$ ]] || { echo "clock_ahead_days is not a whole number of days: $DAYS"; exit 1; }
+          sudo timedatectl set-ntp false
+          sudo date -u -s "+$DAYS days"
+          echo "moved=true" >> "$GITHUB_OUTPUT"
+
       - name: Pest (unit · feature · query-budget) lanes of job ${{ matrix.shard }}
         if: matrix.shard != 'arch'
         env:
@@ -396,6 +417,16 @@ jobs:
           total=$(((JOBS - 1) * PEST_LANES))
           first=$(((JOB - 1) * PEST_LANES + 1))
           scripts/ci-pest-lanes.sh "$first" "$((first + PEST_LANES - 1))" "$total"
+
+      # The later steps, and the runner itself, talk to GitHub again: back to the real time first.
+      - name: Put the clock back
+        if: ${{ always() && steps.clock.outcome != 'skipped' }}
+        env:
+          DAYS: ${{ inputs.clock_ahead_days || 3 }}
+        run: |
+          [ "${{ steps.clock.outputs.moved }}" = true ] && sudo date -u -s "$DAYS days ago"
+          sudo timedatectl set-ntp true
+          date -u
 
       # Every lane's log in full, in a group of its own, whether the lanes passed, failed or were stopped.
       - name: Lane logs
