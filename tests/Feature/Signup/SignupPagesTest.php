@@ -1695,12 +1695,13 @@ it('counts the form posts of a network in the sign-up store, like the other sign
         ->and(Cache::store()->get($key))->toBeNull();
 });
 
-it('tells a network over its hourly cap so without asking Cloudflare', function (): void {
+it('tells a network over its hourly cap so without asking Cloudflare or the list of leaked passwords', function (): void {
     config(['signup.per_ip_per_hour' => 1, 'services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
     Http::fake(['*' => Http::response(['success' => true, 'hostname' => 'signup.test'])]);
 
     suStart(suEmail(), ['cf-turnstile-response' => 'token'])->assertSessionHasNoErrors();
     $GLOBALS['suSession'] = null;
+    fakePwnedVerifier(true);
     suStart(suEmail(), ['cf-turnstile-response' => 'token'])->assertSessionHasErrors(['form' => __('signup.page.error.ip_limit')]);
 
     Http::assertSentCount(1);
