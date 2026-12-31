@@ -207,9 +207,66 @@ test('a second press of the same link jumps again', async (t) => {
     assert.equal(doc.activeElement.id, 'field');
 });
 
+/** The place stands at `spot.top`, as if content drawn above it moved it. */
+async function landed(t) {
+    await arrive(t, '#place', '<div data-jump="place"><input id="field"></div>');
+    const field = doc.getElementById('field');
+    const spot = { top: 100 };
+    field.getBoundingClientRect = () => ({ top: spot.top });
+    looks(t, 3);
+    scrolls.length = 0;
+
+    return { field, spot };
+}
+
+test('content drawn above the place after the jump moves the page to it again', async (t) => {
+    const { field, spot } = await landed(t);
+    looks(t, 2);
+    scrolls.length = 0;
+    let focused = 0;
+    field.addEventListener('focus', () => focused++);
+    spot.top = 294;
+    looks(t, 4);
+    assert.equal(scrolls.length, 1);
+    assert.equal(scrolls[0].el, field);
+    assert.deepEqual(scrolls[0].options, { block: 'center', behavior: 'smooth' });
+    assert.equal(focused, 0);
+    looks(t, 4);
+    assert.equal(scrolls.length, 1, 'a place that stays is not scrolled to again');
+});
+
+test('a person who has scrolled or typed is not moved by late content', async (t) => {
+    for (const event of ['wheel', 'keydown', 'touchstart', 'pointerdown']) {
+        t.mock.timers.reset();
+        const { spot } = await landed(t);
+        looks(t, 2);
+        scrolls.length = 0;
+        window.dispatchEvent(new window.Event(event));
+        spot.top = 294;
+        looks(t, 4);
+        assert.equal(scrolls.length, 0, event);
+    }
+});
+
+test('a focus that has moved on since the jump ends the following', async (t) => {
+    const { field, spot } = await landed(t);
+    looks(t, 2);
+    scrolls.length = 0;
+    field.blur();
+    spot.top = 294;
+    looks(t, 4);
+    assert.equal(scrolls.length, 0);
+    assert.equal(doc.activeElement, doc.body);
+});
+
 test('motion reduced: the scroll is instant', async (t) => {
     window.matchMedia = () => ({ matches: true });
     await arrive(t, '#place', '<div data-jump="place"><input></div>');
     looks(t, 2);
     assert.equal(scrolls.at(-1).options.behavior, 'instant');
+    const field = doc.querySelector('input');
+    scrolls.length = 0;
+    field.getBoundingClientRect = () => ({ top: 294 });
+    looks(t, 2);
+    assert.equal(scrolls.at(-1)?.options.behavior, 'instant', 'also the scroll after late content');
 });

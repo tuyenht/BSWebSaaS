@@ -21,7 +21,7 @@
     // where the lock beside it leads who may take a plan; with an empty address no button is drawn, so the message names none
     $aiWay = $d['ai'] !== null && $d['ai']['locked'] && $d['ai']['offer'] ? \App\Modules\Admin\Support\UpgradeInvitation::way() : null;
     $ai = $d['ai'] === null ? null : [
-        'item' => $m->ulid, 'main' => 'alt', 'on' => $d['ai']['on'], 'locked' => $d['ai']['locked'], 'left' => $d['ai']['left'], 'lots' => $d['ai']['lots'],
+        'item' => $m->ulid, 'main' => 'alt', 'on' => $d['ai']['on'], 'locked' => $d['ai']['locked'], 'lockMark' => $d['ai']['locked'] ? \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />') : '', 'left' => $d['ai']['left'], 'lots' => $d['ai']['lots'],
         'w' => [
             'toMany' => __('entries.ai.to_many'),
             'toOne' => __('entries.ai.to_one'),
