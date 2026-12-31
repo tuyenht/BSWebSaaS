@@ -187,7 +187,7 @@ test('a start the server never took is no pick that ran out', async () => {
     answers.status = [reply(200, { state: 'expired' })];
     press('start');
     for (let i = 0; i < 12; i++) await pass(2000);
-    assert.equal(noteText(), 'chưa trả lời');
+    assert.equal(noteText(), 'tải lại trang');
 });
 
 test('«expired» right after the click is the form still on its way; later it is said', async () => {

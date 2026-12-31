@@ -264,8 +264,10 @@ export function createPickerGdrive(el) {
             later(askFiles, 0);
         } else if (data.state === 'waiting' || (data.state === 'expired' && Date.now() - pick.begunAt < START_GRACE)) {
             later(askStatus, nextAsk());
-        } else if (!pick.known || !ended(data)) {
-            // never known: the server did not take the start, so nothing has run out
+        } else if (!pick.known) {
+            // our server never took the start (too many, or the folder is gone): nothing ran out, nor is it Google
+            backToStart('stopped');
+        } else if (!ended(data)) {
             backToStart('silent');
         }
     }
