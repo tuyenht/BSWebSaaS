@@ -13,6 +13,11 @@ use Livewire\Attributes\Locked;
  * record never carries a typed secret to the browser, and the browser cannot change it (the field
  * itself is the component's to clear once saved or hidden).
  * A list (the rows of a table) counts each row on its own; an empty field or list leaves no key.
+ *
+ * A page stays open through a release, so its next request may reach a section that keeps a field the page
+ * was not loaded with. Such a field is read from storage before anything the browser sent is applied: it
+ * shows what is stored, a save leaves it alone, and a change made to it from then on is saved. For that the
+ * section names its fields (storedFields) and how they are read (loadStored).
  */
 trait TracksSavedState
 {
@@ -26,6 +31,66 @@ trait TracksSavedState
      * @return array<string, mixed>
      */
     abstract protected function trackedState(): array;
+
+    /**
+     * The fields that always have a saved value once the section is loaded, each with the properties that hold
+     * it and what was saved of it ("form.color" for one entry of an array). A field that may have none is left
+     * out: the rows of a list, and what is tracked only while it holds something.
+     *
+     * @return array<string, list<string>>
+     */
+    protected function storedFields(): array
+    {
+        return [];
+    }
+
+    /** Loads the whole section as it is stored, and remembers it: run on a copy, never on the page itself. */
+    protected function loadStored(): void {}
+
+    /**
+     * Livewire runs this on every update, after boot() has asked who may open the section and before the
+     * browser's changes and calls; the browser cannot call it. A page that knows every field reads nothing.
+     */
+    public function hydrateTracksSavedState(): void
+    {
+        $missing = array_filter(
+            $this->storedFields(),
+            fn (string $field): bool => ! isset($this->savedState[$field]) && ! isset($this->savedState[$field.'.0']),
+            ARRAY_FILTER_USE_KEY,
+        );
+        if ($missing === []) {
+            return;
+        }
+
+        $stored = clone $this;
+        $stored->loadStored();
+        foreach ($missing as $field => $paths) {
+            $prints = array_filter(
+                $stored->savedState,
+                static fn (string $key): bool => $key === $field || preg_match('/\A'.preg_quote($field, '/').'\.\d+\z/', $key) === 1,
+                ARRAY_FILTER_USE_KEY,
+            );
+            if ($prints === []) {
+                continue; // nothing to compare a later change with: what the page holds stays
+            }
+            foreach ($paths as $path) {
+                $this->takeFrom($stored, $path);
+            }
+            $this->savedState = array_merge($this->savedState, $prints);
+        }
+    }
+
+    /** One property, or one entry of an array, as $stored has it (an entry it does not have goes). */
+    private function takeFrom(self $stored, string $path): void
+    {
+        if (! str_contains($path, '.')) {
+            $this->{$path} = $stored->{$path};
+
+            return;
+        }
+        $value = data_get($stored, $path);
+        $value === null ? data_forget($this, $path) : data_set($this, $path, $value);
+    }
 
     protected function rememberSaved(): void
     {

@@ -342,6 +342,23 @@ final class Branding extends Component
         return array_values(array_unique([...array_diff([$this->inForce, $server], self::COLORS), ...self::COLORS]));
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        return [
+            'logo' => ['logo', 'logoInForce'],
+            'color' => ['form.color', 'inForce'],
+            'built_by_show' => ['form.built_by_show'],
+            'built_by_name' => ['form.built_by_name'],
+        ];
+    }
+
+    protected function loadStored(): void
+    {
+        $this->logoFile = null; // the file chosen is the page's own: loading would delete it
+        $this->load();
+    }
+
     /** The values in force, and the save bar's baseline with them. */
     private function load(): void
     {

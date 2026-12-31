@@ -303,6 +303,17 @@ final class LanguageSettings extends Component
         ];
     }
 
+    /** @return array<string, list<string>> */
+    protected function storedFields(): array
+    {
+        return ['default' => ['default']];
+    }
+
+    protected function loadStored(): void
+    {
+        $this->load();
+    }
+
     private function load(): void
     {
         $stored = $this->stored(fresh: true);
