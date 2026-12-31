@@ -466,9 +466,9 @@ it('says at once which files cannot come, and never asks for their bytes', funct
     'not for this person' => [['said' => gdiRefusalLater(403, 'insufficientFilePermissions')], 'no_download'],
 ]);
 
-it('brings no PDF into a picture field, whatever the list said before', function (mixed $pictures, bool $taken): void {
+it('brings no PDF into a picture field, whatever the list or Google said', function (mixed $pictures, bool $taken, string $type, int $requests): void {
     $member = gdiMember();
-    $asked = gdiGoogle([['name' => 'menu.pdf', 'mimeType' => 'application/pdf', 'bytes' => gdiPdf()]]);
+    $asked = gdiGoogle([['name' => 'menu.pdf', 'mimeType' => $type, 'bytes' => gdiPdf()]]);
     $code = gdiPick($member, 1);
 
     $answer = gdiPost($this, $member, 'import', ['pick' => $code, 'index' => 0, 'pictures' => $pictures]);
@@ -479,11 +479,12 @@ it('brings no PDF into a picture field, whatever the list said before', function
         return;
     }
     $answer->assertUnprocessable()->assertJsonPath('reason', 'unsupported_type');
-    expect(count($asked))->toBe(1);
+    expect(count($asked))->toBe($requests);
     gdiAssertNothingKept();
 })->with([
-    'a picture field' => [true, false],
-    'the library page' => [false, true],
+    'a picture field' => [true, false, 'application/pdf', 1],
+    'a picture field, the file named a picture' => [true, false, 'image/jpeg', 2],
+    'the library page' => [false, true, 'application/pdf', 2],
 ]);
 
 /** gdiRefusal() once the application is there: a dataset is built before it. */

@@ -166,6 +166,7 @@ final readonly class GoogleDriveImportController
         $media = $this->importFile->handle(
             $token, $id, $file['name'], $file['size'], self::SECONDS - (hrtime(true) - $started) / 1e9,
             Cast::int(Auth::id()), mayRestore: Gate::allows('media.delete.any'), folderId: $ticket->folderId,
+            picturesOnly: $picturesOnly,
         );
         $this->tickets->imported($ticket, $place, $media->ulid);
 

@@ -60,7 +60,7 @@ export function createPickerGdrive(el) {
     const rowsEl = find('rows');
     const note = find('note');
 
-    let pick = null; // {code, begunAt, abort: that of the request on its way}
+    let pick = null; // {code, begunAt, abort: that of the request on its way, known: the server has it}
     let state = 'start';
     let step = null; // what the next tick asks: askStatus, askFiles or importNext
     let timer = null;
@@ -257,13 +257,15 @@ export function createPickerGdrive(el) {
         if (!answer || noAnswer(answer, askStatus)) {
             return;
         }
-        fails = 0;
+        fails = pauses = 0;
         const { data } = answer;
+        pick.known ||= data.state !== 'expired';
         if (data.state === 'ready') {
             later(askFiles, 0);
         } else if (data.state === 'waiting' || (data.state === 'expired' && Date.now() - pick.begunAt < START_GRACE)) {
             later(askStatus, nextAsk());
-        } else if (!ended(data)) {
+        } else if (!pick.known || !ended(data)) {
+            // never known: the server did not take the start, so nothing has run out
             backToStart('silent');
         }
     }
@@ -273,7 +275,7 @@ export function createPickerGdrive(el) {
         if (!answer || noAnswer(answer, askFiles)) {
             return;
         }
-        fails = 0;
+        fails = pauses = 0;
         const { data, status } = answer;
         if (status !== 200 || !Array.isArray(data.files)) {
             if (data.state === 'waiting') {
@@ -472,7 +474,7 @@ export function createPickerGdrive(el) {
         rows = [];
         owed = false;
         rowsEl.replaceChildren();
-        pick = { code, begunAt: Date.now(), abort: null };
+        pick = { code, begunAt: Date.now(), abort: null, known: false };
         submit(code);
         try {
             // after the form: WebKit looks for the window by its name only while it has its opener

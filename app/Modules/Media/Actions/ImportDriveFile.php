@@ -43,10 +43,11 @@ final readonly class ImportDriveFile
      * @param  bool  $mayRestore  as in RegisterMediaUpload
      * @param  int|null  $folderId  the folder the file is for; one deleted, or being deleted, meanwhile leaves the
      *                              file in no folder, as an upload from the computer does
+     * @param  bool  $picturesOnly  refuse a file whose bytes are no picture, whatever type Google names
      *
      * @throws DriveFileRefusedException|MediaRejectedException
      */
-    public function handle(#[SensitiveParameter] string $accessToken, string $id, string $name, ?int $size, float $seconds, ?int $createdBy, bool $mayRestore, ?int $folderId): Media
+    public function handle(#[SensitiveParameter] string $accessToken, string $id, string $name, ?int $size, float $seconds, ?int $createdBy, bool $mayRestore, ?int $folderId, bool $picturesOnly = false): Media
     {
         MediaKey::assertConfigured();
         if ($size !== null && ! $this->storage->fits($size)) {
@@ -54,6 +55,9 @@ final readonly class ImportDriveFile
         }
 
         ['bytes' => $bytes, 'ext' => $ext] = $this->drive->fetch($accessToken, $id, $seconds);
+        if ($picturesOnly && $ext === 'pdf') {
+            throw new MediaRejectedException('unsupported_type');
+        }
 
         $tempKey = MediaKey::STAGING_SEGMENT.'/'.(Str::slug($this->sites->nameOfCurrent($this->current)) ?: 'site').'/drive-'.Str::ulid().'.'.$ext;
         $disk = Storage::disk(MediaKey::disk());

@@ -183,8 +183,15 @@ for (const [data, text] of [
     });
 }
 
-test('«expired» right after the click is the form still on its way; later it is said', async () => {
+test('a start the server never took is no pick that ran out', async () => {
     answers.status = [reply(200, { state: 'expired' })];
+    press('start');
+    for (let i = 0; i < 12; i++) await pass(2000);
+    assert.equal(noteText(), 'chưa trả lời');
+});
+
+test('«expired» right after the click is the form still on its way; later it is said', async () => {
+    answers.status = [reply(200, { state: 'expired' }), reply(200, { state: 'waiting' }), reply(200, { state: 'expired' })];
     press('start');
     await pass(2000);
     assert.equal(state(), 'wait');
@@ -282,6 +289,42 @@ test('pauses the server asked for do not count as lost questions', async () => {
     await run();
     assert.equal(state(), 'list');
 });
+
+test('a pause is as long as asked again after a good answer', async () => {
+    const busy = reply(429, {}, { 'Retry-After': '2' });
+    ready({});
+    answers.status.unshift(busy, busy, busy);
+    answers.files.unshift(busy);
+    answers.import = [ok()];
+    press('start');
+    for (const wait of [2000, 2000, 4000, 8000]) await pass(wait);
+    await run();
+    assert.equal(sent('files').length, 1);
+    await pass(2000);
+    await run();
+    assert.equal(state(), 'list');
+});
+
+for (const reason of ['fetch_failed', 'busy', 'storage_failed', 'upload_session_invalid', 'unexpected']) {
+    test(`${reason} leaves a button to try the file again`, async () => {
+        ready({});
+        answers.import = [reply(422, { reason, message: 'x' })];
+        await go();
+        assert.equal(el.querySelectorAll('.mp-upx.rt').length, 1);
+        assert.equal(sent('forget').length, 0);
+    });
+}
+
+for (const status of [401, 403, 419]) {
+    test(`${status} in the middle of the files asks to load the page again, with no button to try again`, async () => {
+        ready({}, {});
+        answers.import = [reply(status, {})];
+        await go();
+        assert.deepEqual([...el.querySelectorAll('.mp-upmsg')].map((m) => m.textContent), ['tải lại trang', 'tải lại trang']);
+        assert.equal(el.querySelectorAll('.mp-upx.rt').length, 0);
+        assert.equal(sent('import').length, 1);
+    });
+}
 
 test('a pane brought back as an earlier island left it is at the start again', async () => {
     ready({});
