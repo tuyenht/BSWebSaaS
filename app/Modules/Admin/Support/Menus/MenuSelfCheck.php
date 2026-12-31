@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Menus;
 
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Cms\Actions\Menus\ApplyMenuDraft;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Menu;
@@ -31,7 +32,7 @@ use Illuminate\Support\Str;
  * source's kind, public slug and ulid for "Mở trang / sản phẩm / chuyên mục", the area, the
  * languages. Never an id. A fixed number of queries whatever the menu's size: the assignments,
  * the items and their labels, two per kind of source, one for the shared blocks panels show (none
- * when no panel shows one).
+ * when no panel shows one), and the footer's setting when its area has no menu but the main one has.
  */
 final readonly class MenuSelfCheck
 {
@@ -40,6 +41,7 @@ final readonly class MenuSelfCheck
         private ApplyMenuDraft $drafts,
         private MenuSources $sources,
         private MenuScreen $screen,
+        private SettingsRepository $settings,
     ) {}
 
     /**
@@ -193,6 +195,10 @@ final readonly class MenuSelfCheck
                 if ($area['canSame'] !== null && isset($rows[$area['canSame']][$main])) {
                     continue;
                 }
+                // A footer with no menu of its own that shows the main menu's links: not empty.
+                if ($key === 'footer' && isset($rows['primary'][$main]) && $this->footerListsMainMenu()) {
+                    continue;
+                }
                 $issues[] = [
                     'code' => 'area_empty',
                     'level' => 'problem',
@@ -218,6 +224,14 @@ final readonly class MenuSelfCheck
         }
 
         return $issues;
+    }
+
+    /** Whether the footer lists the main menu where its area has none: the classic footer, or a rich one that falls back to it. */
+    private function footerListsMainMenu(): bool
+    {
+        $footer = $this->settings->get('storefront', 'footer');
+
+        return $footer === null || ($footer['columns_fallback'] ?? null) === 'primary';
     }
 
     /**

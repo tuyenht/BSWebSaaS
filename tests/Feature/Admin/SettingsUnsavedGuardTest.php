@@ -56,6 +56,7 @@ it('renders the dialog on a section that passes its change count, named after th
     'seo' => ['/admin/settings/seo', 'Google & mạng xã hội'],
     'website appearance' => ['/admin/settings/appearance', 'Giao diện website'],
     'floating contact' => ['/admin/settings/floating-contact', 'Nút liên hệ nổi'],
+    'header and footer' => ['/admin/settings/header-footer', 'Đầu trang & chân trang'],
     'integrations' => ['/admin/settings/integrations', 'Tích hợp & Theo dõi'],
     'admin panel appearance' => ['/admin/settings/admin-ui', 'Giao diện trang quản trị'],
     'catalog' => ['/admin/settings/catalog', 'Sản phẩm'],

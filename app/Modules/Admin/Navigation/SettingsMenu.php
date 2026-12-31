@@ -185,6 +185,7 @@ final class SettingsMenu
 
         $groups[] = self::group('general', $manage ? [
             self::item('general', 'admin.settings.general', 'admin.gs.title', 'ri-information-2'),
+            self::item('chrome', 'admin.settings.chrome', 'admin.chrome.title', 'ri-layout-top-2'),
             self::item('appearance', 'admin.settings.appearance', 'admin.website_look', 'ri-palette'),
             self::item('admin-ui', 'admin.settings.admin-ui', 'admin.admin_ui', 'ri-layout-4'),
             self::item('langs', 'admin.settings.languages', 'admin.lng.title', 'ri-translate-2'),
