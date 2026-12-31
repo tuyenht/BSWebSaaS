@@ -135,9 +135,10 @@ it('stores a new key at once but uses it only after saving, and shows its last f
     expect(app(StoredAiKeys::class)->keyFor('anthropic')?->secret->reveal())->toBe(APE_FIRST)
         // it ran without its commitments and still does
         ->and($this->claude->refresh()->status)->toBe('active');
+    $id = AiProviderKey::query()->sole()->id;
     expect(apeAudit())->toBe([
-        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'last4' => '1111', 'change' => 'stored', 'provider' => 'Anthropic'],
-        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'last4' => '1111', 'change' => 'on', 'provider' => 'Anthropic'],
+        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'last4' => '1111', 'change' => 'stored', 'key_id' => $id, 'provider' => 'Anthropic'],
+        ['action' => 'platform.ai_provider.key', 'actor' => $this->admin->id, 'key' => 'Khoá 1', 'last4' => '1111', 'change' => 'on', 'key_id' => $id, 'provider' => 'Anthropic'],
     ]);
 });
 
@@ -159,7 +160,9 @@ it('turns keys on and off and deletes them when the dialog is saved', function (
 
     apeScreen($this->admin)->call('editProvider', $this->claude->ulid)->call('dropKey', $first->ulid)->call('saveProvider')->assertHasNoErrors();
     expect(AiProviderKey::query()->pluck('ulid')->all())->toBe([$second->ulid])
-        ->and(array_column(apeAudit(), 'change'))->toBe(['off', 'on', 'deleted']);
+        ->and(array_column(apeAudit(), 'change'))->toBe(['off', 'on', 'deleted'])
+        // the ledger names a call's key by its number, which is still told once the key is gone
+        ->and(array_column(apeAudit(), 'key_id'))->toBe([$first->id, $second->id, $first->id]);
 });
 
 it('keeps the last key in use', function (): void {

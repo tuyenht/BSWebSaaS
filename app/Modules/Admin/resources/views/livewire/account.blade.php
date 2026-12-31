@@ -243,14 +243,14 @@
                                      show: { cur: false, nw: false, cf: false },
                                      strength(p) {
                                          if (! p) return 0;
-                                         if (p.length < {{ \App\Modules\Admin\Livewire\Account::PASSWORD_MIN }}) return 1;
+                                         if (p.length < {{ $passwordMin }}) return 1;
                                          let s = 1;
                                          if (p.length >= 14) s++;
                                          if (/\d/.test(p) && /[^\d]/.test(p)) s++;
                                          if (/[^\w\s]|_/.test(p) || (/[A-Z]/.test(p) && /[a-z]/.test(p))) s++;
                                          return Math.min(4, s);
                                      },
-                                     labels: @js([1 => [$t('st_1'), $t('st_1_tip')], 2 => [$t('st_2'), $t('st_2_tip')], 3 => [$t('st_3'), $t('st_3_tip')], 4 => [$t('st_4'), $t('st_4_tip')]]),
+                                     labels: @js([1 => [$t('st_1'), $t('st_1_tip', ['min' => $passwordMin])], 2 => [$t('st_2'), $t('st_2_tip')], 3 => [$t('st_3'), $t('st_3_tip')], 4 => [$t('st_4'), $t('st_4_tip')]]),
                                  }">
                             <div class="ac-ch"><h2 class="ac-h3" id="ac-h-pw">{{ $t('pw_title') }}</h2></div>
                             <div class="ac-cb">
@@ -297,7 +297,8 @@
                                         @error('password')
                                             <p class="ac-err" id="ac-pw-new-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
                                         @else
-                                            <p class="ac-hint" id="ac-pw-new-h">{{ $t('pw_new_hint') }}</p>
+                                            {{-- the example of the usual hint has 20 letters, and 3–4 words are about as many: a longer password gets the hint of a sentence --}}
+                                            <p class="ac-hint" id="ac-pw-new-h">{{ $passwordMin > 20 ? __('signup.page.field.password_hint', ['min' => $passwordMin]) : $t('pw_new_hint', ['min' => $passwordMin]) }}</p>
                                         @enderror
                                     </div>
                                     <div>

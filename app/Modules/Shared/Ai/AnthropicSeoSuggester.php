@@ -76,6 +76,7 @@ final readonly class AnthropicSeoSuggester implements SeoSuggester
             task: 'seo_pair',
             model: Cast::string(config('bs-ai.seo_pair.model'), 'claude-haiku-4-5'),
             timeout: $timeout,
+            meter: $meter,
         );
         $meter?->add($response->usage->inputTokens, $response->usage->outputTokens, $response->usage->cacheReadInputTokens ?? 0, $response->usage->cacheWriteInputTokens ?? 0);
         $title = $response->structured['title'] ?? null;

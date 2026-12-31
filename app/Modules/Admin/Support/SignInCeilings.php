@@ -11,18 +11,16 @@ use Illuminate\Support\Str;
 
 /**
  * The two ceilings one sign-in try counts against, whichever way it signs in (a password, or a passkey
- * instead of one): MAX_ATTEMPTS per email and address (targeted) and MAX_IP_ATTEMPTS failed tries per
- * address across every email (spraying). Whichever trips first blocks the try. A try that names no email
- * counts against the address alone.
+ * instead of one): SignInRules::tries() per email and address (targeted; the platform's super admin sets it)
+ * and MAX_IP_ATTEMPTS failed tries per address across every email (spraying). Whichever trips first blocks
+ * the try. A try that names no email counts against the address alone.
  *
  * Each try is counted before it is checked (an atomic increment), so tries sent side by side get no more
- * checks between them than the ceilings allow. One object is one try: it holds the window the try was
- * counted in, and is never kept between requests.
+ * checks between them than the ceilings allow. One object is one try: it holds the per-email ceiling, read
+ * once, and the window the try was counted in, and is never kept between requests.
  */
 final class SignInCeilings
 {
-    public const int MAX_ATTEMPTS = 5;         // per email+IP: targeted brute force
-
     public const int MAX_IP_ATTEMPTS = 30;     // failed attempts per IP across all emails: blunts spraying
 
     public const int DECAY_SECONDS = 60;
@@ -30,6 +28,9 @@ final class SignInCeilings
     private readonly ?string $key;
 
     private readonly string $ipKey;
+
+    /** The per-email ceiling of this try, once it was needed. */
+    private ?int $tries = null;
 
     /** When the address window this try was counted in ends, as its counter keeps it; null: not known, nothing is given back. */
     private ?int $ipWindowEnd = null;
@@ -44,7 +45,7 @@ final class SignInCeilings
     /** A look that counts nothing: how long to wait when a ceiling is already used up, else null. */
     public function usedUp(): ?int
     {
-        $overEmail = $this->key !== null && RateLimiter::tooManyAttempts($this->key, self::MAX_ATTEMPTS);
+        $overEmail = $this->key !== null && RateLimiter::tooManyAttempts($this->key, $this->tries());
 
         return $overEmail || RateLimiter::tooManyAttempts($this->ipKey, self::MAX_IP_ATTEMPTS) ? $this->wait() : null;
     }
@@ -55,7 +56,7 @@ final class SignInCeilings
      */
     public function take(): ?int
     {
-        $overEmail = $this->key !== null && RateLimiter::hit($this->key, self::DECAY_SECONDS) > self::MAX_ATTEMPTS;
+        $overEmail = $this->key !== null && RateLimiter::hit($this->key, self::DECAY_SECONDS) > $this->tries();
         $overIp = ! $overEmail && RateLimiter::hit($this->ipKey, self::DECAY_SECONDS) > self::MAX_IP_ATTEMPTS;
         $this->ipWindowEnd = rescue(fn (): ?int => LimiterGiveBack::windowEnd($this->ipKey));
         if (! $overEmail && ! $overIp) {
@@ -83,6 +84,11 @@ final class SignInCeilings
         if ($this->ipWindowEnd !== null) {
             rescue(fn (): int => LimiterGiveBack::apply($this->ipKey, 1, $this->ipWindowEnd));
         }
+    }
+
+    private function tries(): int
+    {
+        return $this->tries ??= app(SignInRules::class)->tries();
     }
 
     private function wait(): int

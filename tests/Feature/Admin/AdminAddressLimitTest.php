@@ -565,7 +565,7 @@ it('holds on to an address of Cloudflare another tab puts back while this save t
         $waited = 0;
     });
 
-    expect($waited)->toBe(1)->and(ipStored())->toEqual($theirs)->and($update['effects']['html'])->toContain('data-adv-err="ip-list"');
+    expect($waited)->toBe(1)->and(ipStored())->toEqual($theirs)->and($update['effects']['html'])->toMatch('/data-adv-err="ip-list".*?vừa được sửa ở nơi khác/su');
 });
 
 it('is not switched on with an address of Cloudflare left in the list, and keeps it while it is off', function (): void {
@@ -580,7 +580,7 @@ it('is not switched on with an address of Cloudflare left in the list, and keeps
     // another part saved while it is off leaves the row alone; without it the limit goes on
     advSeenRow();
     iplUpdate($this, '203.0.113.24', ['ips.1.note' => 'Văn phòng', 'addresses' => '203.0.113.88'], ['save']);
-    expect(ipStored()['entries'])->toHaveCount(2);
+    expect(array_column(ipStored()['entries'], 'address'))->toBe(['198.51.100.0/24', '203.0.113.24']);
     iplUpdate($this, '203.0.113.24', ['ips.0.address' => '203.0.113.88'], ['toggleIp', 'save']);
     expect(ipStored()['on'])->toBeTrue()->and(array_column(ipStored()['entries'], 'address'))->toBe(['203.0.113.88', '203.0.113.24']);
 });
@@ -602,7 +602,7 @@ it('saves nothing when another tab switches the limit off while this save switch
     // on in another tab since this page was opened, off again just before this save gets the lock
     [, $update] = iplUpdate($this, '203.0.113.24', [], ['toggleIp', 'save'], null, fn () => ipLimit(['198.51.100.0/24', '203.0.113.24']));
 
-    expect($waited)->toBe(1)->and(ipStored())->toEqual($theirs)->and($update['effects']['html'])->toContain('data-adv-err="ip-list"');
+    expect($waited)->toBe(1)->and(ipStored())->toEqual($theirs)->and($update['effects']['html'])->toMatch('/data-adv-err="ip-list".*?vừa được sửa ở nơi khác/su');
 });
 
 it('gives no advice to switch the limit off to a member who cannot, nor to a support session', function (string $who): void {
@@ -801,7 +801,7 @@ it('shows another holder of settings.manage the list read-only', function (): vo
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(AdvancedSettings::class)
         ->assertSet('readOnly', true)
-        ->assertSee('Chỉ Chủ website làm mới được website và đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm, việc tự khóa màn hình khi không dùng, việc bắt buộc thành viên bật xác thực 2 lớp, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
+        ->assertSee('Chỉ Chủ website làm mới được website và đổi được chế độ bảo trì, trang Điều khoản sử dụng, nơi được vào trang quản trị, mã nhúng thêm, việc tự khóa màn hình khi không dùng, việc bắt buộc thành viên bật xác thực 2 lớp, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
         ->assertSeeHtml('data-adv-ip-row="2"')
         ->assertDontSeeHtml('data-adv-ip-remove')->assertDontSeeHtml('data-adv-ip-add-row')->assertDontSeeHtml('data-adv-ip-add-me')
         ->assertSee('Đã có trong danh sách'));
