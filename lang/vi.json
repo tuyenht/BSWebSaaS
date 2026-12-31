@@ -976,7 +976,7 @@
     "admin.lock.code_only": "Tài khoản của bạn chưa có mật khẩu, nên mở khóa bằng mã 6 số trong ứng dụng xác thực.",
     "admin.lock.no_way": "Tài khoản của bạn chưa có mật khẩu và chưa bật xác thực 2 lớp, nên chỉ mở lại được bằng cách đăng nhập lại.",
     "admin.lock.offline": "Máy đang mất mạng nên chưa kiểm tra được. Có mạng lại thì bấm Mở khóa.",
-    "admin.lock.failed": "Máy chủ chưa trả lời được nên chưa kiểm tra được. Đợi một lát rồi bấm Mở khóa.",
+    "admin.lock.failed": "Chưa nhận được trả lời của máy chủ, nên chưa rõ đã kiểm tra hay chưa. Đợi một lát rồi bấm Mở khóa.",
     "admin.lock.wipe_note": "Chữ đã xoá không lấy lại được. Muốn giữ chữ thì bấm Quay lại, mở khóa rồi lưu bài.",
     "admin.lock.wipe_note_no_way": "Chữ đã xoá không lấy lại được. Tài khoản của bạn không mở khóa tại đây được, nên chữ chưa lưu không giữ lại được.",
     "admin.logout_ask_title": "Đăng xuất khỏi :name?",

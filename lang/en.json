@@ -976,7 +976,7 @@
     "admin.lock.code_only": "Your account has no password, so unlock with the 6-digit code in your authenticator app.",
     "admin.lock.no_way": "Your account has no password and two-step verification is off, so signing in again is the only way back in.",
     "admin.lock.offline": "This device is offline, so nothing could be checked. When it is back online, press Unlock.",
-    "admin.lock.failed": "The server could not answer, so nothing was checked. Wait a moment, then press Unlock.",
+    "admin.lock.failed": "The server's answer did not arrive, so it is not known whether this was checked. Wait a moment, then press Unlock.",
     "admin.lock.wipe_note": "Cleared text cannot be brought back. To keep it, press Back, unlock the screen and save.",
     "admin.lock.wipe_note_no_way": "Cleared text cannot be brought back. Your account cannot unlock the screen here, so text that is not saved cannot be kept.",
     "admin.logout_ask_title": "Sign out of :name?",

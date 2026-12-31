@@ -414,11 +414,11 @@ test('an unlock pressed before a second lock does not open that one', async () =
 });
 
 // An unlock of member 1 is on its way; another tab opens the lock, and it is locked again here.
-async function lockedAgain(second) {
+async function lockedAgain(second, status = 200) {
     open();
     lock();
     await settle();
-    const held = heldBack({ result: 'confirmed' });
+    const held = heldBack(status === 200 ? { result: 'confirmed' } : {}, status);
     box.value = 'right';
     const first = box.unlock();
     await settle();
@@ -542,6 +542,16 @@ test('a proof whose answer is lost may have opened the session: the server is to
         sent.length = 0;
         box.destroy();
     }
+});
+
+test('a late proof whose answer is lost under a later lock: the server is told of the lock again', async () => {
+    const { held, first } = await lockedAgain(() => new Response(null, { status: 204 }), 502);
+    held.arrive();
+    await first;
+    await settle();
+    assert.deepEqual(urlsSent(), ['/lock', '/lock']);
+    assert.equal(covered(), true);
+    assert.equal(box.state, '');
 });
 
 test('a page that comes after the right answer had no box to go to is open', async () => {
