@@ -2750,7 +2750,7 @@ final class Editor extends Component
             // draft is saved, and the next render swaps in the approval block.
             $this->addError('workflow', __('entries.workflow_governed'));
         } catch (Throwable $e) {
-            $this->addError('workflow', $this->conflict($e));   // saved as it was, not put live
+            $this->addError('workflow', $this->conflict($e));   // what was saved stays; the step that met the other write is taken back
         }
     }
 

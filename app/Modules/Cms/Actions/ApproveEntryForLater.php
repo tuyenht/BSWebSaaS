@@ -166,10 +166,11 @@ final readonly class ApproveEntryForLater
                 'transition' => $transitionKey,
                 'publish_at' => $publishAt->format(DATE_ATOM),
             ]);
-        });
 
-        $local = app(SiteTime::class)->forDisplay($publishAt);
-        $this->notifier->scheduled($entry, $locale, $actor, $local !== null ? $local->format('d/m/Y · H:i') : '');
+            // part of the same step: a clash here takes both back
+            $local = app(SiteTime::class)->forDisplay($publishAt);
+            $this->notifier->scheduled($entry, $locale, $actor, $local !== null ? $local->format('d/m/Y · H:i') : '');
+        });
     }
 
     /**
@@ -187,8 +188,8 @@ final readonly class ApproveEntryForLater
      */
     public function cancel(Entry $entry, User $actor, ?EntryStatus $then = null): bool
     {
-        $step = null;
-        $moved = DB::transaction(function () use ($entry, $actor, &$step): bool {
+        return DB::transaction(function () use ($entry, $actor, $then): bool {
+            $step = null;
             Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->refresh();
             if ($entry->status !== EntryStatus::Scheduled->value || $entry->scheduled_by === null) {
@@ -217,19 +218,16 @@ final readonly class ApproveEntryForLater
             }
             EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $entry->status, 'workflow', $actor, ['unscheduled' => true]);
 
-            return true;
-        });
-
-        if ($moved) {
+            // part of the same step, like the notice of an approval for later
             $locale = $this->localeOf($entry);
             if ($locale !== null) {
                 $then === null
                     ? $this->notifier->unscheduled($entry, $locale, $actor, $step)
                     : $this->notifier->unscheduled($entry, $locale, $actor, null, $then === EntryStatus::Archived);
             }
-        }
 
-        return $moved;
+            return true;
+        });
     }
 
     /**

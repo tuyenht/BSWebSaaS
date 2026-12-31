@@ -61,6 +61,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -1680,3 +1681,97 @@ it('says «try again» for a change of a live post, or a copy of one, that met a
         expect($made())->toBeTrue();
     });
 })->with(['approve', 'approve in the editor', 'apply in the editor', 'duplicate']);
+
+it('takes the whole step back when only its record or its notice met another write, and logs the clash once', function (string $act, string $at): void {
+    app(Tenancy::class)->enter(1, function () use ($act, $at): void {
+        $user = dlbUser();
+        $author = dlbUser('entries.view', 'entries.create', 'entries.edit.any', 'entries.submit');
+        $change = in_array($act, ['approve a change', 'apply a change'], true);
+        $post = dlbPost(dlbGroup('posts'), [
+            'author_id' => $author->id,
+            ...match (true) {
+                $change => ['status' => 'published', 'published_at' => now()->subDay()],
+                $act === 'unschedule' => ['status' => 'scheduled', 'workflow_state' => 'pending', 'scheduled_by' => $user->id, 'published_at' => now()->addDays(2)],
+                default => ['status' => 'pending', 'workflow_state' => 'pending'],
+            },
+        ]);
+        if ($act !== 'apply a change') {
+            app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        }
+        if ($change) {
+            app(SaveEntryDraft::class)->handle($post->fresh(), $author, 'vi', ['title' => 'Tên mới']);
+            if ($act === 'approve a change') {
+                app(ApplyEntryDraftTransition::class)->handle($post->fresh(), 'vi', $author, 'submit', EntryDraft::query()->where('entry_id', $post->id)->firstOrFail()->version());
+            }
+        }
+        $time = app(SiteTime::class)->forDisplay(now()->addDays(2))?->format('Y-m-d\TH:i') ?? '';
+        $page = Livewire::actingAs($user)->test(...match ($act) {
+            'approve', 'approve for later' => [ReviewInbox::class],
+            'approve a change' => [ReviewChanges::class],
+            'unschedule' => [Index::class, ['section' => 'posts']],
+            default => [EntryEditor::class, ['ulid' => $post->ulid]],
+        });
+        if ($page->instance() instanceof ReviewInbox) {
+            $page->set('tab', 'queue')->call('open', $post->ulid);
+        }
+        $run = static fn () => match ($act) {
+            'approve' => $page->call('apply', 'approve'),
+            'approve for later' => $page->call('approveLater', 'approve', $time),
+            'approve a change' => $page->call('openChange', $post->ulid, 'approve', 'approve')->call('confirmChange'),
+            'unschedule' => $page->call('unschedule', $post->ulid),
+            default => $page->call('applyChange'),
+        };
+        $stored = static fn (): array => [
+            (array) DB::table('entries')->where('id', $post->id)->first(['status', 'workflow_state', 'published_at', 'scheduled_by']),
+            $post->fresh()->translationFor('vi')?->title,
+            DB::table('entry_drafts')->where('entry_id', $post->id)->count(),
+            DB::table('audit_logs')->count(),
+            DB::table('site_notifications')->count(),
+        ];
+        $before = $stored();
+
+        Exceptions::fake();
+        $met = false;
+        dlbOnce('insert into "'.$at.'"', static function () use (&$met): void {
+            $met = true;
+            DB::statement("do $$ begin raise exception 'met another change' using errcode = '40P01'; end $$");
+        });
+        $run();
+
+        expect($met)->toBeTrue()->and($stored())->toBe($before);
+        Exceptions::assertReportedCount(1);
+
+        $run();   // tried again, all of it is made
+        [, , , $records, $notices] = $stored();
+        expect($stored()[0] === $before[0] && $stored()[1] === $before[1])->toBeFalse()
+            ->and($records)->toBeGreaterThan($before[3])
+            ->and($notices)->toBeGreaterThan($before[4]);
+        Exceptions::assertReportedCount(1);
+    });
+})->with(['approve', 'approve for later', 'unschedule', 'approve a change', 'apply a change'])->with(['audit_logs', 'site_notifications']);
+
+it('logs no fault when a person or a bulk run is asked to try again because a category changed section', function (string $road): void {
+    $made = app(Tenancy::class)->enter(1, static function (): array {
+        $made = dlbBare();
+        dlbGive($made['draft'], dlbFile('nhap'));
+        $made['user']->givePermissionTo('entries.view');
+
+        return $made;
+    });
+    $this->actingAs($made['user']);
+    app(Tenancy::class)->enter(1, function () use ($made, $road): void {
+        $list = Livewire::actingAs($made['user'])->test(Index::class, ['section' => 'posts']);
+        expect(app(SectionResolver::class)->forCategory($made['news']->fresh())['key'] ?? null)->toBe('posts');
+        Exceptions::fake();
+        // the category goes over to the library after the run has read the sections, before it writes
+        dlbOnce('for update', static fn () => dlbBeside(static fn () => app(MoveTaxonomy::class)->handle($made['news']->fresh(), $made['group']->fresh(), 0, true)));
+
+        $road === 'one'
+            ? $list->call('changeStatus', $made['draft']->ulid, 'published')
+            : $list->set('selected', [$made['draft']->ulid])->call('bulkPublish');
+
+        $list->assertDispatched('bs-toast', text: __($road === 'one' ? 'entries.conflict_again' : 'entries.bulk_conflict'));
+        expect($made['draft']->fresh()->status)->toBe('draft');
+        Exceptions::assertNothingReported();
+    });
+})->with(['one', 'bulk']);

@@ -90,7 +90,7 @@ final readonly class ApplyEntryWorkflowTransition
         // The categories' public totals follow the entry and its translation as one change
         // (CategoryPublicCounts), inside the transition's transaction.
         // $onTime: the sweep putting live a post approved for later, as its approver (ApproveEntryForLater).
-        [$destinationKey, $onTime] = DB::transaction(fn (): array => $this->publicCounts->track('entry_taxonomies', [$entry->id], function () use ($entry, $translation, $locale, $actor, $workflow, $transitionKey, $note, $assignTo): array {
+        return DB::transaction(fn (): string => $this->publicCounts->track('entry_taxonomies', [$entry->id], function () use ($entry, $translation, $locale, $actor, $workflow, $transitionKey, $note, $assignTo, $fromStatus): string {
             // Take the row lock FIRST, then read. A shared review inbox makes two people acting
             // on the same post routine; if the stage were read before the lock, both would read
             // the same value, then queue on the lock and both pass the engine's origin guard —
@@ -200,26 +200,25 @@ final readonly class ApplyEntryWorkflowTransition
                 $this->revisions->forAllLocales($entry, RevisionKind::Publish, $actor);
             }
 
-            return [$destination->key, $onTime];
+            // The workflow_log row is the transition's own record; this line is what lets ONE
+            // query answer "who changed this entry's status, by any road" across tier-1 and tier-2.
+            // In the same transaction as the move, like the notices: a clash here takes the move back too.
+            EntryStatusAudit::record($entry, $fromStatus, $entry->status, 'workflow', $actor, ['transition' => $transitionKey]);
+
+            if ($onTime && $entry->status === 'published') {
+                $this->notifier->publishedOnTime($entry, $locale);   // «… đã tự đăng theo giờ hẹn», not "… đã đăng"
+            } else {
+                $this->notify($entry, $locale, $actor, $note, $assignTo);
+            }
+
+            return $destination->key;
         }));
-
-        // The workflow_log row is the transition's own record; this line is what lets ONE
-        // query answer "who changed this entry's status, by any road" across tier-1 and tier-2.
-        EntryStatusAudit::record($entry, $fromStatus, $entry->status, 'workflow', $actor, ['transition' => $transitionKey]);
-
-        if ($onTime && $entry->status === 'published') {
-            $this->notifier->publishedOnTime($entry, $locale);   // «… đã tự đăng theo giờ hẹn», not "… đã đăng"
-        } else {
-            $this->notify($entry, $locale, $actor, $note, $assignTo);
-        }
-
-        return $destinationKey;
     }
 
     /**
      * Who hears about this move: an assignee is told the work is theirs; the author learns their
      * entry went live, or came back with the reviewer's note; otherwise the reviewers learn that
-     * something waits for them. Still inside the caller's tenant transaction.
+     * something waits for them. Part of the move's own transaction.
      */
     private function notify(Entry $entry, string $locale, User $actor, ?string $note, ?int $assignTo): void
     {

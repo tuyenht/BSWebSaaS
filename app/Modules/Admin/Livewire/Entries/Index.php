@@ -51,6 +51,7 @@ use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
@@ -2631,7 +2632,9 @@ final class Index extends Component
             if (! ConcurrencyError::is($e)) {
                 throw $e;
             }
-            report($e);
+            if (! $e instanceof SectionChangedMeanwhileException) {
+                report($e);   // an ordinary change of section is no fault of ours
+            }
             $this->toast($this->words('entries.bulk_conflict'));
 
             return null;
