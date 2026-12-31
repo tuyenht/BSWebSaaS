@@ -443,5 +443,5 @@ it('opens with the same few reads however long the lists are', function (): void
     $reads(2, 2); // what the first page of a test run reads once
     $few = $reads(1, 1);
 
-    expect($reads(4, 12))->toBe($few)->and($few)->toBeLessThanOrEqual(25);
+    expect($reads(4, 12))->toBe($few)->and($few)->toBeLessThanOrEqual(16);
 });

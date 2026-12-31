@@ -8034,7 +8034,7 @@
     "admin.chrome.issuer_hint": "Used while General information has no issuer. It shows in the business number line.",
     "admin.chrome.show_contact": "Show the address, phone number and email in the footer",
     "admin.chrome.last_line": "What visitors see at the bottom",
-    "admin.chrome.menu_note": "The link columns come from the menu placed at “Footer”.",
+    "admin.chrome.menu_note": "The link columns come from the menu placed at “Footer”; when there is none, the main menu’s links show.",
     "admin.chrome.menu_link": "Edit in Menus",
     "admin.chrome.br_h": "Branches / factories",
     "admin.chrome.br_count": ":n/:max places",
