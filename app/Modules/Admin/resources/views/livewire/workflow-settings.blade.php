@@ -268,7 +268,7 @@
         @if ($embedded)
             {{-- The website page's save bar (board 04 .wn-savebar), at every width; the page is told how many changes wait, so it keeps the tab --}}
             <span hidden x-effect="$dispatch('wf-dirty', { n: dirtyCount() })"></span>
-            <div wire:ignore.self x-show="dirtyCount() > 0" style="display: none" data-sticky-savebar role="region" aria-label="{{ __('admin.psites.wf_save_region') }}"
+            <div wire:ignore.self x-show="dirtyCount() > 0" style="display: none" data-sticky-savebar data-toast-clear role="region" aria-label="{{ __('admin.psites.wf_save_region') }}"
                  class="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgb(15_23_41/0.08)]">
                 <span class="min-w-0 flex-[1_1_12.5rem] font-semibold text-text-strong">{{ __('admin.psites.wf_dirty') }}</span>
                 <x-bs-admin::button wire:ignore.self variant="outline" color="secondary" x-on:click="discard()" x-bind:disabled="busy">{{ __('admin.wf.discard') }}</x-bs-admin::button>

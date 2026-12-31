@@ -892,7 +892,7 @@
     </div>
 
     {{-- Unsaved changes bar --}}
-    <div x-cloak x-show="screen === 'data' && dirty().n" class="sticky bottom-0 z-[5] -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-border bg-surface px-6 py-3 shadow-[0_-1px_2px_rgba(56,65,74,.08)] sm:-mx-6">
+    <div data-toast-clear x-cloak x-show="screen === 'data' && dirty().n" class="sticky bottom-0 z-[5] -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-border bg-surface px-6 py-3 shadow-[0_-1px_2px_rgba(56,65,74,.08)] sm:-mx-6">
         <span class="shrink-0 text-warning-text"><x-bs-admin::icon name="ri-error-warning" class="size-4" /></span>
         <span class="text-small leading-relaxed text-text" x-text="@js($u('unsaved_bar')).replace(':what', dirty().text)"></span>
         <span class="flex-auto"></span>

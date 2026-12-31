@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\File;
 
 /*
  * A toast never covers a dialog's buttons (on a phone a question is a sheet from the bottom whose «Ở lại»
@@ -59,4 +60,19 @@ it('gives an error a red edge and icon only where the screen asks for it', funct
         ->toContain('border-l-4 border-toast-danger')->toContain('text-toast-danger')
         ->and(Blade::render('<x-bs-admin::toast message="Lỗi" tone="error" dismiss="closeToast" />'))->not->toContain('toast-danger')
         ->and(Blade::render('<x-bs-admin::toast message="Đã lưu" marked dismiss="closeToast" />'))->not->toContain('toast-danger');
+});
+
+it('marks every bar of buttons stuck to the bottom of an admin page as one a toast stands clear of', function (): void {
+    $bars = 0;
+    foreach (File::allFiles(app_path('Modules/Admin/resources/views')) as $file) {
+        $blade = $file->getContents();
+        preg_match_all('/class(?:="|\' => \')[^"\n]*(?:(?<![\w:-])sticky bottom-0|lt:sticky [^"\n]*lt:bottom-0|(?<![\w-])ped-bbar)/', $blade, $found, PREG_OFFSET_CAPTURE);
+        foreach ($found[0] as [$text, $at]) {
+            $bars++;
+            $before = substr($blade, 0, $at);
+            expect(str_contains(substr($before, (int) strrpos($before, '<div')), 'data-toast-clear'))->toBeTrue($file->getRelativePathname());
+        }
+    }
+
+    expect($bars)->toBeGreaterThanOrEqual(10);
 });

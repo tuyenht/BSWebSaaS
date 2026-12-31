@@ -1,4 +1,5 @@
-// Where a toast stands while a dialog is open (resources/js/admin-toast-spot.js): it moves only when it
+// Where a toast stands (resources/js/admin-toast-spot.js): above a bar of buttons it would lie over, wherever
+// the end of the page put that bar. While a dialog is open it moves only when it
 // really lies over one of the dialog's controls — above the dialog, beside it, above a drawer's footer, or
 // under the dialog's own layer and dim. `node --test tests/js/admin-toast-spot.test.mjs`.
 import assert from 'node:assert/strict';
@@ -450,6 +451,62 @@ test('leaving the page lets go of its body; once the new page is in, a dialog th
     assert.equal(s.spot(), 'up');
     q.remove();
     await frame();
+    assert.equal(s.spot(), 'def');
+    await s.done();
+});
+
+// a page's own bar of buttons at the bottom (a save bar, the bar of the rows picked), no dialog open
+const BAR = '<div id="bar" data-toast-clear><button id="save">Lưu</button></div>';
+
+test('a save bar the footer pushed up at the end of the page: the toast stands 8px above it', async () => {
+    const s = await scene({ ...phone, html: BAR, rects: { bar: R(690, 780, 0, 390), save: R(700, 744, 12, 190) } });
+    assert.equal(s.spot(), 'up');
+    assert.equal(s.root.style.getPropertyValue('--toast-over'), '162px'); // 844 - 690 + 8
+    assert.equal(s.timer.hold, 0);
+    await s.done();
+    assert.equal(s.root.style.getPropertyValue('--toast-over'), '');
+});
+
+test('a bar clear of the toast, a hidden one, or one with no room above it: the usual spot', async () => {
+    let s = await scene({ ...phone, html: BAR, rects: { bar: R(600, 690, 0, 390) } });
+    assert.equal(s.spot(), 'def');
+    await s.done();
+    s = await scene({ ...phone, html: BAR, rects: {} });
+    assert.equal(s.spot(), 'def');
+    await s.done();
+    s = await scene({ ...phone, html: BAR, rects: { bar: R(80, 780, 0, 390) } });
+    assert.equal(s.spot(), 'def');
+    await s.done();
+});
+
+test('scrolling to the end of the page while the toast shows moves the bar, and the toast with it', async () => {
+    const s = await scene({ ...phone, html: BAR, rects: { bar: R(640, 730, 0, 390) } });
+    assert.equal(s.spot(), 'def');
+    lay(doc.getElementById('bar'), R(690, 780, 0, 390));
+    doc.dispatchEvent(new window.Event('scroll'));
+    await frame();
+    assert.equal(s.root.style.getPropertyValue('--toast-over'), '162px');
+    await s.done();
+    lay(doc.getElementById('bar'), R(700, 790, 0, 390));
+    doc.dispatchEvent(new window.Event('scroll'));
+    await frame();
+    assert.equal(s.root.style.getPropertyValue('--toast-over'), '', 'no toast on the screen: nothing is placed');
+});
+
+test('a bar that comes while the toast shows (rows picked): the toast rises above it', async () => {
+    const s = await scene({ ...phone, html: '<div id="host"></div>', rects: {} });
+    assert.equal(s.spot(), 'def');
+    const bar = doc.createElement('div');
+    bar.setAttribute('data-toast-clear', '');
+    lay(bar, R(744, 844, 0, 390));
+    doc.getElementById('host').append(bar);
+    await frame();
+    assert.equal(s.root.style.getPropertyValue('--toast-over'), '108px');
+    await s.done();
+});
+
+test('a dialog open over the page: only the dialog decides, the bar behind its dim does not', async () => {
+    const s = await scene({ ...phone, html: BAR + '<div id="q" role="dialog" aria-modal="true"><button id="stay">Ở lại</button></div>', rects: { bar: R(690, 780, 0, 390), q: R(200, 400, 12, 378), stay: R(340, 384, 24, 200) } });
     assert.equal(s.spot(), 'def');
     await s.done();
 });
