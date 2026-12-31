@@ -253,10 +253,11 @@ return function (Preview $preview): void {
         'on' => true,
         'messages' => ['vi' => 'Chúng tôi đang cập nhật chuyên mục sản phẩm để phục vụ bạn tốt hơn.', 'en' => 'We are updating our product pages to serve you better.'],
         'reopens_at' => now()->addDays(2)->startOfHour()->utc()->toIso8601ZuluString(),
+        'addresses' => ['203.0.113.0/24', '2001:db8:1234:5678::/64'],
     ]]));
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/advanced')->assertOk()->getContent();
-    expect($html)->toContain('Chế độ bảo trì', 'wire:model.live.blur="messages.en"', 'Website đang bảo trì');
+    expect($html)->toContain('Chế độ bảo trì', 'wire:model.live.blur="messages.en"', 'Website đang bảo trì', 'Máy vẫn xem được website khi bảo trì');
     file_put_contents($dir.'/advanced.html', $html);
     // the storefront's maintenance page, as «Xem trang khách sẽ thấy» opens it
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/advanced/preview')->assertOk()->getContent();
@@ -348,6 +349,11 @@ return function (Preview $preview): void {
     $ask = $advancedWith($asking);
     expect($ask)->toContain('role="alertdialog"', 'Bật mã nhúng thêm cho website?', 'data-adv-ask-ok');
     file_put_contents($dir.'/advanced-code-ask.html', $ask);
+    // «Máy vẫn xem được website khi bảo trì»: two lines that are no address, each told with its number
+    $html = $advancedWith(app(Tenancy::class)->enter(1, fn (): mixed => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->set('addresses', "203.0.113.0/24\n113.161.42\n0.0.0.0/0")));
+    expect($html)->toContain('Dòng 2: «113.161.42» chưa đúng dạng địa chỉ mạng.', 'Dòng 3: «0.0.0.0/0» là mọi địa chỉ trên internet');
+    file_put_contents($dir.'/advanced-seen-bad.html', $html);
     // «Giới hạn nơi được vào trang quản trị»: a row left with a wrong address, then a save refused
     // because the list would lock the owner out (the preview's requests come from 127.0.0.1)
     $html = $advancedWith(app(Tenancy::class)->enter(1, function () use ($owner): mixed {
