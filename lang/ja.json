@@ -5092,6 +5092,7 @@
     "entries.destroy_ask_ok": ":count 件の:nounを完全に削除",
     "admin.audit.act.entries.entry.purged": "ゴミ箱の投稿・ページを自動で完全削除",
     "entries.bulk_conflict": "他のユーザーが同じ記事を変更中のため、何も変更されませんでした。もう一度お試しください。",
+    "entries.conflict_again": "他のユーザーが同時に変更しているため、この操作は完了しませんでした。保存済みの内容は残っています。もう一度お試しください。",
     "entries.bulk_too_many": "一度に操作できるのは最大 :max 件です。選択を減らしてもう一度お試しください。",
     "entries.err_duplicate_trashed": "この記事はゴミ箱にあります。複製する前に復元してください。",
     "entries.err_blocks_invalid": "ブロックの一覧が無効です。",

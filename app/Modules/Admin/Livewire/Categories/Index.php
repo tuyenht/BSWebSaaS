@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Categories;
 
 use App\Modules\Admin\Livewire\Concerns\FillsFormWithAi;
+use App\Modules\Admin\Livewire\Concerns\SaysTryAgain;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\Ai\AiFormTexts;
@@ -43,7 +44,6 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -89,6 +89,7 @@ use Throwable;
 final class Index extends Component
 {
     use FillsFormWithAi;
+    use SaysTryAgain;
     use WithMediaLibraryPicker;
 
     /** The fields "save" accepts in its data, each a language → text map. */
@@ -672,12 +673,11 @@ final class Index extends Component
         } catch (TaxonomyChangeRejectedException $refusal) {
             return $this->refused($refusal->reason, $refusal->count, $found['key']);
         } catch (Throwable $e) {
-            if (! $write || ! ConcurrencyError::is($e)) {
+            if (! $write) {
                 throw $e;
             }
-            app(SectionResolver::class)->flush();   // what it remembers may be the tree that was taken back
 
-            return ['ok' => false, 'reason' => 'conflict', 'message' => Cast::string(__('categories.band_err_generic'))];
+            return ['ok' => false, 'reason' => 'conflict', 'message' => $this->conflict($e)];
         }
     }
 

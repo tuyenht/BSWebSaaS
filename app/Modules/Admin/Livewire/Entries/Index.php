@@ -3,6 +3,7 @@
 namespace App\Modules\Admin\Livewire\Entries;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
+use App\Modules\Admin\Livewire\Concerns\SaysTryAgain;
 use App\Modules\Admin\Livewire\Concerns\SaysWhoHasEntriesOpen;
 use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\CategoryTree;
@@ -59,7 +60,6 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\LegalDocumentList;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
-use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -151,7 +151,7 @@ use Throwable;
 #[Layout('admin::layouts.app')]
 final class Index extends Component
 {
-    use AuthorizesRequests, SaysWhoHasEntriesOpen;
+    use AuthorizesRequests, SaysTryAgain, SaysWhoHasEntriesOpen;
 
     /** The content section the screen opened on (?section=…); fixed for the screen's life, never sent back by the browser. */
     #[Locked]
@@ -814,7 +814,7 @@ final class Index extends Component
 
             return;
         } catch (Throwable $e) {
-            $this->conflicted($e);
+            $this->toast($this->conflict($e));
 
             return;
         }
@@ -891,7 +891,7 @@ final class Index extends Component
 
             return;
         } catch (Throwable $e) {
-            $this->conflicted($e);
+            $this->toast($this->conflict($e));
 
             return;
         }
@@ -993,7 +993,7 @@ final class Index extends Component
 
             return null;
         } catch (Throwable $e) {
-            $this->conflicted($e);
+            $this->toast($this->conflict($e));
 
             return null;
         }
@@ -1036,7 +1036,7 @@ final class Index extends Component
 
             return;
         } catch (Throwable $e) {
-            $this->conflicted($e);
+            $this->toast($this->conflict($e));
 
             return;
         }
@@ -1262,6 +1262,10 @@ final class Index extends Component
         } catch (AuthorizationException $e) {
             // DuplicateEntry words its own refusals (no right to create, outside the limits, in the Trash)
             $this->refuse($e->getMessage() !== '' ? $e->getMessage() : $this->words('entries.err_duplicate_refused'));
+
+            return;
+        } catch (Throwable $e) {
+            $this->toast($this->conflict($e));
 
             return;
         }
@@ -1896,7 +1900,7 @@ final class Index extends Component
 
             return;
         } catch (Throwable $e) {
-            $this->conflicted($e);
+            $this->toast($this->conflict($e));
 
             return;
         }
@@ -2627,6 +2631,7 @@ final class Index extends Component
             if (! ConcurrencyError::is($e)) {
                 throw $e;
             }
+            report($e);
             $this->toast($this->words('entries.bulk_conflict'));
 
             return null;
@@ -3151,19 +3156,6 @@ final class Index extends Component
     private function words(string $key, array $replace = []): string
     {
         return SectionWords::text($this->section, $key, $replace);
-    }
-
-    /**
-     * A change of one row that met another write and was taken back (ConcurrencyError): the person is told to try
-     * again. Anything else is thrown on.
-     */
-    private function conflicted(Throwable $e): void
-    {
-        if (! ConcurrencyError::is($e)) {
-            throw $e;
-        }
-        app(SectionResolver::class)->flush();   // the next try reads the sections anew
-        $this->toast($this->words('entries.bulk_conflict'));
     }
 
     private function toast(string $message): void

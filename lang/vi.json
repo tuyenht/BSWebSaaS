@@ -5092,6 +5092,7 @@
     "entries.destroy_ask_ok": "Xóa vĩnh viễn :count :noun",
     "admin.audit.act.entries.entry.purged": "Tự xóa vĩnh viễn bài viết, trang trong Thùng rác",
     "entries.bulk_conflict": "Có người khác đang thay đổi cùng các bài này nên chưa bài nào được đổi. Vui lòng thử lại.",
+    "entries.conflict_again": "Có người khác đang thay đổi cùng lúc nên bước vừa bấm chưa làm xong. Phần đã lưu vẫn còn — vui lòng thử lại.",
     "entries.bulk_too_many": "Mỗi lần chỉ thao tác được tối đa :max bài. Hãy bỏ chọn bớt rồi thử lại.",
     "entries.err_duplicate_trashed": "Bài này đang ở Thùng rác — hãy khôi phục trước khi nhân bản.",
     "entries.err_blocks_invalid": "Danh sách khối không hợp lệ.",

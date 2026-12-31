@@ -12,6 +12,7 @@ use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
 use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\PutsAiDraftIntoForm;
+use App\Modules\Admin\Livewire\Concerns\SaysTryAgain;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\SuggestsSeoInWriter;
@@ -113,7 +114,6 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\Slugger;
 use App\Modules\Tenancy\Context\ContentSections;
@@ -197,6 +197,7 @@ final class Editor extends Component
     use MovesPostToSection;
     use PlacesSharedBlocks;
     use PutsAiDraftIntoForm;
+    use SaysTryAgain;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
     use SuggestsSeoInWriter;
@@ -5838,20 +5839,6 @@ final class Editor extends Component
         } catch (Throwable $e) {
             throw ValidationException::withMessages(['workflow' => $this->conflict($e)]);
         }
-    }
-
-    /**
-     * What a person is told when their write met another one and was taken back (ConcurrencyError); anything else
-     * is thrown on.
-     */
-    private function conflict(Throwable $e): string
-    {
-        if (! ConcurrencyError::is($e)) {
-            throw $e;
-        }
-        app(SectionResolver::class)->flush();   // the next try reads the sections anew
-
-        return Cast::string(__('entries.bulk_conflict'));
     }
 
     /**

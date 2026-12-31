@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Entries;
 
+use App\Modules\Admin\Livewire\Concerns\SaysTryAgain;
 use App\Modules\Admin\Support\Entries\EntryBodyLines;
 use App\Modules\Admin\Support\Entries\ReviewInboxGuide;
 use App\Modules\Admin\Support\Entries\ReviewWaiting;
@@ -33,7 +34,6 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -81,7 +81,7 @@ use Throwable;
 #[Layout('admin::layouts.app')]
 final class ReviewInbox extends Component
 {
-    use AuthorizesRequests;
+    use AuthorizesRequests, SaysTryAgain;
 
     /** Rows added per "Tải thêm" (design: +5). */
     private const int PAGE = 5;
@@ -816,20 +816,6 @@ final class ReviewInbox extends Component
         }
 
         return null;
-    }
-
-    /**
-     * What a person is told of a post whose move met another write and was taken back (ConcurrencyError), the other
-     * posts of the run left as they are. Anything else is thrown on.
-     */
-    private function conflict(Throwable $e): string
-    {
-        if (! ConcurrencyError::is($e)) {
-            throw $e;
-        }
-        app(SectionResolver::class)->flush();   // the next try reads the sections anew
-
-        return Cast::string(__('admin.inbox.err_stale'));
     }
 
     /**

@@ -50,7 +50,9 @@ use Illuminate\Support\Facades\DB;
  * by all who ask it (holdSections()), and a change that brings categories into one takes the same lock alone
  * (changeSections()): it waits for the writes under way and then counts what they left, and a write that comes
  * later waits for the change. The order of the locks: the posts, their files, this lock, the files again (those of
- * a post that went live while the change waited: no post is locked any more by then), the rows of the categories.
+ * a post that went live while the change waited), the rows of the categories. A load of a content pack then still
+ * locks the posts it writes itself: someone publishing one of those at that very moment may meet it, and one of
+ * the two is taken back whole and tried again.
  * A category deleted takes no such lock: the posts it moves are locked one by one.
  *
  * The section is read once the lock is held, from the database: what the request remembers may be older. When it

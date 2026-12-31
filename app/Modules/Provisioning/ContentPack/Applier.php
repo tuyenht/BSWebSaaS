@@ -105,7 +105,8 @@ final class Applier
      * the dry run's plan, before the plan is read again: that read locks every category, and a save holds its post
      * first, then its categories. The files are asked for once more when the wait is over, and after that read
      * ($again: the lock is held since the first call), for a post whose publishing was under way: it is on the
-     * website now. No post is locked then, as a post's write holds its row while it waits for the load.
+     * website now. This call locks no post after that wait, as a post's write holds its row while it waits for the
+     * load; the plan read again does lock the stored posts it writes, so such a write may be taken back, or the load.
      *
      * Nothing is locked for a section that neither the website has nor the plan writes: no post can come into it.
      */

@@ -1566,7 +1566,7 @@ it('tells the person to try again when their change met another one, and the pag
             $sub = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1, 'parent_id' => $made['news']->parent_id]);
             $sub->translations()->create(['locale' => 'vi', 'name' => 'Khác', 'slug' => 'khac']);
             $answer = $page->call('move', 'posts', $sub->ulid, $made['news']->ulid, 0, true)->effects['returns'][0] ?? null;
-            expect($answer)->toBe(['ok' => false, 'reason' => 'conflict', 'message' => __('categories.band_err_generic')])
+            expect($answer)->toBe(['ok' => false, 'reason' => 'conflict', 'message' => __('entries.conflict_again')])
                 ->and($sub->fresh()->parent_id)->toBe($made['news']->parent_id);
 
             return;
@@ -1574,7 +1574,7 @@ it('tells the person to try again when their change met another one, and the pag
         $page = Livewire::actingAs($made['user'])->test(EntryEditor::class, ['ulid' => $made['draft']->ulid])->set('title', 'Tên mới');
         dlbOnce($screen === 'publish' ? 'pg_advisory_xact_lock_shared' : 'update "entry_translations"', $clash);
         $page->call($screen === 'autosave' ? 'autosave' : 'publish');
-        $screen === 'autosave' ? $page->assertHasNoErrors() : $page->assertHasErrors('workflow')->assertSee(__('entries.bulk_conflict'));
+        $screen === 'autosave' ? $page->assertHasNoErrors() : $page->assertHasErrors('workflow')->assertSee(__('entries.conflict_again'));
         // the draft is not on the website; what was saved before the clash stays, the rest is taken back
         expect($made['draft']->fresh()->status)->toBe('draft')
             ->and($made['draft']->fresh()->translationFor('vi')?->title)->toBe($screen === 'publish' ? 'Tên mới' : 'Catalogue');
@@ -1625,12 +1625,12 @@ it('says «try again» for one post of the list, the inbox or the move dialog wh
         $run();
 
         match ($act) {
-            'inbox', 'later' => $page->assertHasErrors('inbox')->assertSee(__('admin.inbox.err_stale')),
-            'move' => expect($page->assertHasErrors('move')->errors()->first('move'))->toBe(__('entries.bulk_conflict')),
+            'inbox', 'later' => $page->assertHasErrors('inbox')->assertSee(__('entries.conflict_again')),
+            'move' => expect($page->assertHasErrors('move')->errors()->first('move'))->toBe(__('entries.conflict_again')),
             default => $page->assertDispatched('bs-toast'),
         };
         if (! in_array($act, ['inbox', 'later', 'move'], true)) {
-            expect(collect($page->effects['dispatches'] ?? [])->pluck('params.text')->all())->toContain(__('entries.bulk_conflict'));
+            expect(collect($page->effects['dispatches'] ?? [])->pluck('params.text')->all())->toContain(__('entries.conflict_again'));
         }
         expect($stored())->toBe($before);
         if ($act !== 'move') {
@@ -1639,3 +1639,44 @@ it('says «try again» for one post of the list, the inbox or the move dialog wh
         }
     });
 })->with(['publish', 'schedule', 'unschedule', 'unschedule in the editor', 'restore', 'step', 'inbox', 'later', 'move']);
+
+it('says «try again» for a change of a live post, or a copy of one, that met another write', function (string $act): void {
+    app(Tenancy::class)->enter(1, function () use ($act): void {
+        $user = dlbUser();
+        $post = dlbPost(dlbGroup('posts'), ['status' => 'published', 'published_at' => now()->subDay()]);
+        $flow = in_array($act, ['approve', 'approve in the editor'], true);
+        if ($flow) {
+            app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        }
+        if ($act !== 'duplicate') {
+            $author = dlbUser('entries.view', 'entries.create', 'entries.edit.any', 'entries.submit');
+            app(SaveEntryDraft::class)->handle($post->fresh(), $author, 'vi', ['title' => 'Tên mới']);
+            if ($flow) {
+                app(ApplyEntryDraftTransition::class)->handle($post->fresh(), 'vi', $author, 'submit', EntryDraft::query()->where('entry_id', $post->id)->firstOrFail()->version());
+            }
+        }
+        $page = Livewire::actingAs($user)->test(...match ($act) {
+            'approve' => [ReviewChanges::class],
+            'duplicate' => [Index::class, ['section' => 'posts']],
+            default => [EntryEditor::class, ['ulid' => $post->ulid]],
+        });
+        $run = static fn () => match ($act) {
+            'approve' => $page->call('openChange', $post->ulid, 'approve', 'approve')->call('confirmChange'),
+            'duplicate' => $page->call('duplicate', $post->ulid),
+            default => $page->call('applyChange'),
+        };
+        $made = static fn (): bool => $act === 'duplicate' ? Entry::query()->count() > 1 : $post->fresh()->translationFor('vi')?->title === 'Tên mới';
+
+        dlbOnce($act === 'duplicate' ? 'insert into "entries"' : 'update "entry_translations"', static fn () => DB::statement("do $$ begin raise exception 'met another change' using errcode = '40P01'; end $$"));
+        $run();
+
+        match ($act) {
+            'approve' => $page->assertHasErrors('changes')->assertSee(__('entries.conflict_again')),
+            'duplicate' => $page->assertDispatched('bs-toast', text: __('entries.conflict_again')),
+            default => $page->assertHasErrors('workflow')->assertSee(__('entries.conflict_again')),
+        };
+        expect($made())->toBeFalse();
+        $run();
+        expect($made())->toBeTrue();
+    });
+})->with(['approve', 'approve in the editor', 'apply in the editor', 'duplicate']);

@@ -5092,6 +5092,7 @@
     "entries.destroy_ask_ok": "彻底删除 :count 个:noun",
     "admin.audit.act.entries.entry.purged": "自动彻底删除回收站中的文章和页面",
     "entries.bulk_conflict": "有其他人正在更改这些内容，因此未做任何更改。请重试。",
+    "entries.conflict_again": "有其他人正在同时更改，因此刚才的操作未完成。已保存的内容仍然保留，请重试。",
     "entries.bulk_too_many": "一次最多只能操作 :max 项。请减少选择后重试。",
     "entries.err_duplicate_trashed": "此内容在回收站中——请先恢复再复制。",
     "entries.err_blocks_invalid": "区块列表无效。",
