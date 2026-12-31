@@ -276,7 +276,7 @@ it('keeps an exact list of what is open, and of what a website’s admin answers
 
     // a route added outside the gate is added here on purpose
     expect($outside->map(fn (Route $route): string => (string) $route->getName())->sort()->values()->all())->toBe([
-        'admin.email.not-me', 'admin.invitations.accept', 'admin.locale', 'admin.login', 'admin.logout', 'admin.oauth.finish',
+        'admin.email.not-me', 'admin.invitations.accept', 'admin.locale', 'admin.login', 'admin.logout', 'admin.media.sources.return', 'admin.oauth.finish',
         'admin.oauth.return', 'admin.oauth.start', 'admin.otp.challenge', 'admin.password.request', 'admin.password.reset',
         'admin.session.expired', 'admin.session.state', 'admin.signup.enter', 'admin.support.enter',
         'admin.two-factor.challenge', 'admin.unknown', 'admin.verification.verify',
