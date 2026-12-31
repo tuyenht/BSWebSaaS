@@ -33,6 +33,8 @@
     // carries its label as `act` ("Thử lại", "Tải lại", "Mở …"); a message with one stays 10 seconds.
     // Without `state`, `action` names the host's public method and `actionLabel` its words, shown when set.
     // `marked` (plain-view form only) gives an error a red left edge and a red icon (design 04 .wn-toast.err).
+    // Over a bar of buttons at the bottom of the page ([data-toast-clear]) it moves up to stand above it,
+    // wherever the end of the page put that bar.
     // While a dialog is open the toast never lies over its controls (resources/js/admin-toast-spot.js): it
     // stands above the dialog (--toast-over), beside it, above a drawer's footer, or, with no room, under the
     // dialog's own layer with its timer held (over a drawer: where it is, its timer running).
