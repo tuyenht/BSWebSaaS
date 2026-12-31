@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Context\DueSites;
 use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -22,13 +23,19 @@ use Throwable;
  * RouteResolver). The due rows are found by a partial index on (site_id, expires_at).
  *
  * The due rows are taken in keyset batches, each in its own short transaction. One entry that fails is
- * reported and stays due for the next run; a lock conflict is no fault of that entry, so it rolls back
- * the batch and the site's rest is swept again the next minute. Any other fault outside one entry's
+ * reported and stays due for the next run; a lock conflict, or a lock not free within LOCK_TIMEOUT, is no
+ * fault of that entry, so it rolls back the batch and the site's rest is swept again the next minute. Any other fault outside one entry's
  * work does the same, but is reported with the site's id and ends the run with a failure code, after the
  * sites that follow.
  */
 final class UnpublishDueEntries extends Command
 {
+    /**
+     * How long a batch waits for a lock before the run puts the website off. A long change of one website may hold
+     * one for minutes; what is due on the websites after it comes down on time all the same.
+     */
+    private const string LOCK_TIMEOUT = '3s';
+
     #[\Override]
     protected $signature = 'entries:unpublish-due {--batch=200 : Due rows per batch}';
 
@@ -52,7 +59,7 @@ final class UnpublishDueEntries extends Command
 
         // a lock conflict is momentary: told, and the site stays due for the next run
         $putOff = static function (Throwable $e) use (&$deferred): bool {
-            if (! ConcurrencyError::is($e)) {
+            if (! self::isMomentary($e)) {
                 return false;
             }
 
@@ -98,6 +105,8 @@ final class UnpublishDueEntries extends Command
     {
         $counts = [UnpublishExpiredEntry::UNPUBLISHED => 0, UnpublishExpiredEntry::FORCED => 0, UnpublishExpiredEntry::HELD => 0, 'failed' => 0];
 
+        DB::statement("set local lock_timeout = '".self::LOCK_TIMEOUT."'");   // until this batch's transaction ends
+
         $due = Entry::query()
             ->select(['id', 'site_id'])
             ->where('status', 'published')
@@ -116,7 +125,7 @@ final class UnpublishDueEntries extends Command
                 }
             } catch (Throwable $e) {
                 // a lock conflict: roll the site's batch back as one (caught per site above)
-                if (ConcurrencyError::is($e)) {
+                if (self::isMomentary($e)) {
                     throw $e;
                 }
 
@@ -127,5 +136,11 @@ final class UnpublishDueEntries extends Command
         }
 
         return [$counts, (int) ($due->last()->id ?? $after), $due->count() === $size];
+    }
+
+    /** A lock conflict, or a lock that was not free within LOCK_TIMEOUT. */
+    private static function isMomentary(Throwable $e): bool
+    {
+        return ConcurrencyError::is($e) || ConcurrencyError::lockNotFree($e);
     }
 }
