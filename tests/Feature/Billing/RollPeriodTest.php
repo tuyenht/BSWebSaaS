@@ -449,9 +449,12 @@ it('opens a past due plan\'s renewal for each period it owes in turn, priced at 
     $staff = rollStaff();
     $sub = rollRunning();
     $held = rollPriceNow('plan.biz');
-    // two periods behind: the first ended a month and two days ago, the one after it two days ago
-    rollPlant($sub, "now() - interval '2 months' - interval '2 days'", "now() - interval '1 month' - interval '2 days'");
-    $first = rollSub($sub)->current_period_end;
+    // two periods behind: the first ended about a month ago, the one after it a few days ago. Both ends are
+    // counted from the same start: taking months off today's date gives a period that is no month long at a
+    // month's end (29/10 to 28/11 on 31/12)
+    $start = "now() - interval '2 months' - interval '2 days'";
+    rollPlant($sub, $start, "{$start} + interval '1 month'");
+    ['current_period_start' => $begun, 'current_period_end' => $first] = (array) rollSub($sub);
     // a price for renewals that came into force between the two ends
     $rise = (int) DB::connection('pgsql_admin')->table('billing_item_prices')->insertGetId([
         'item_id' => rollItem('plan.biz'), 'effective_from' => DB::raw("clock_timestamp() + interval '2 days'"), 'price_vnd' => 319_000,
@@ -459,7 +462,7 @@ it('opens a past due plan\'s renewal for each period it owes in turn, priced at 
     ]);
     DB::connection('pgsql_admin')->transaction(function ($admin) use ($rise): void {
         $admin->statement('set local session_replication_role = replica');
-        $admin->update("update billing_item_prices set effective_from = now() - interval '1 month' where id = ?", [$rise]);
+        $admin->update("update billing_item_prices set effective_from = now() - interval '20 days' where id = ?", [$rise]);
     });
 
     rollRun();
@@ -491,7 +494,7 @@ it('opens a past due plan\'s renewal for each period it owes in turn, priced at 
         ->and($again)->toContain('1 past due')
         ->and($after->status)->toBe('past_due')
         ->and($after->current_period_start)->toBe($first)
-        ->and((bool) DB::scalar("select current_period_end = current_period_start + interval '1 month' and current_period_end <= now() from subscriptions where id = ?", [$sub]))->toBeTrue()
+        ->and((bool) DB::scalar("select current_period_end = ?::timestamptz + interval '2 months' and current_period_end <= now() from subscriptions where id = ?", [$begun, $sub]))->toBeTrue()
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.past_due')->count())->toBe(2);
 
     expect(Artisan::call('billing:renew'))->toBe(0);
