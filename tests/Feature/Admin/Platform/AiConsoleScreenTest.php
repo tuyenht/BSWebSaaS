@@ -555,14 +555,19 @@ it('shows what each provider cost today beside its ceiling, and warns from 80% o
 it('keeps the other tabs when the cost of today cannot be read, and says so on the overview', function (): void {
     $this->seed(AiCatalogSeeder::class);
     $claude = aicSpent(800_000, 1_000_000);
+    aicTwin($claude, $this->admin)->forceFill(['daily_budget_micro_usd' => 0])->save(); // at its own ceiling: it takes no calls
     DB::connection()->beforeExecuting(function (string $query, array $bindings): void {
         if (str_contains($query, 'as provider_id, sum(cost_micro_usd) as spent')) {
             throw new QueryException('pgsql', $query, $bindings, new PDOException('canceling statement due to statement timeout'));
         }
     });
 
-    $row = HTMLDocument::createFromString(aicScreen($this->admin, 'providers')->assertSet('failed', false)->html(), LIBXML_NOERROR)->querySelector('[wire\\:key="provider-'.$claude->ulid.'"]');
-    expect($row?->textContent)->toContain('— / 1 USD', __('admin.aic.pv_edit'), __('admin.aic.paused'));
+    $screen = aicScreen($this->admin, 'providers')->assertSet('failed', false);
+    $page = HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR);
+    expect($page->querySelector('[wire\\:key="provider-'.$claude->ulid.'"]')?->textContent)
+        ->toContain('— / 1 USD', __('admin.aic.cap_unread'), __('admin.aic.pv_edit'), __('admin.aic.paused'))->not->toContain(__('admin.aic.running'))
+        ->and((string) $page->getElementById('ai-panel-tab-overview')?->textContent)->not->toMatch('/\d/');
+    $screen->call('editProvider', $claude->ulid)->assertSee(__('admin.aic.cap_pauses'))->assertDontSee(__('admin.aic.cap_moves'));
     aicScreen($this->admin, 'models')->assertSet('failed', false);
     aicScreen($this->admin)->assertSet('failed', true)->assertDontSee(__('admin.aic.attention_none'));
 });

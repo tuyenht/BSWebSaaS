@@ -21,17 +21,19 @@
     if ($waiting > 0) {
         array_unshift($attention, ['kind' => 'requests', 'subject' => (string) Number::format($waiting, locale: app()->getLocale()), 'channel' => null]);
     }
+    // a running provider has a ceiling and the day's cost could not be read: nothing is said that hangs on it
+    $unread = $spend === [] && ($catalog?->hasCeiling() ?? false);
     $tabRow = array_map(fn (string $key): array => ['key' => $key, 'label' => __('admin.aic.tab_'.$key), 'icon' => $icons[$key]]
-        + ($key === Access::OVERVIEW && $attention !== [] ? ['count' => count($attention)] : [])
+        + ($key === Access::OVERVIEW && $attention !== [] && ! $unread ? ['count' => count($attention)] : [])
         + ($key === Access::REQUESTS && $waiting > 0 ? ['count' => $waiting] : []), $tabs);
     // whole percents of a daily ceiling, rounded down: 100% is said only once it is reached
     $share = fn (int $spent, int $budget): int => $budget > 0 ? intdiv($spent * 100, $budget) : 100;
     // what a provider's ceiling does to the jobs that run on it
-    $atCeiling = function (?AiProvider $provider) use ($catalog, $spend, $jobsOf): string {
+    $atCeiling = function (?AiProvider $provider) use ($catalog, $spend, $jobsOf, $unread): string {
         $jobs = $provider === null ? [] : $jobsOf($provider);
 
         return match (true) {
-            $jobs === [] => __('admin.aic.cap_pauses'),
+            $jobs === [], $unread => __('admin.aic.cap_pauses'),
             $catalog->anotherTakesCallsOf($provider, $spend) => __('admin.aic.cap_moves'),
             default => trans_choice('admin.aic.cap_stops', count($jobs), ['name' => $provider->name, 'n' => count($jobs), 'jobs' => implode(', ', array_map(fn (string $job): string => __('admin.aic.job_'.$job), $jobs))]),
         };
@@ -319,6 +321,7 @@
                             [$ink, $icon, $word] = match (true) {
                                 $paused => ['secondary', 'ri-pause-circle', 'paused'],
                                 $state === 'reached' => ['danger', 'ri-forbid', 'capped'],
+                                $unread && $budget !== null => ['secondary', 'ri-question', 'cap_unread'],
                                 default => ['success', 'ri-checkbox-circle', 'running'],
                             };
                         @endphp

@@ -15765,6 +15765,7 @@
     "admin.aic.running": "Running",
     "admin.aic.paused": "Paused",
     "admin.aic.capped": "At the ceiling",
+    "admin.aic.cap_unread": "Not known",
     "admin.aic.data_ok": "Commitments complete",
     "admin.aic.data_missing": "Commitments missing",
     "admin.aic.keys_note": "API keys are encrypted when saved and never shown again. A provider can only be turned on once it is marked as not training on content and as having data processing terms.",

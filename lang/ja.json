@@ -15765,6 +15765,7 @@
     "admin.aic.running": "稼働中",
     "admin.aic.paused": "一時停止",
     "admin.aic.capped": "上限に到達",
+    "admin.aic.cap_unread": "不明",
     "admin.aic.data_ok": "確約済み",
     "admin.aic.data_missing": "確約不足",
     "admin.aic.keys_note": "API キーは暗号化して保存され、再び表示されることはありません。提供元は、内容を学習に使わないという約束とデータ処理条項の両方に印を付けたときだけオンにできます。",

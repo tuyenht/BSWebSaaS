@@ -15765,6 +15765,7 @@
     "admin.aic.running": "Đang chạy",
     "admin.aic.paused": "Tạm dừng",
     "admin.aic.capped": "Chạm trần",
+    "admin.aic.cap_unread": "Chưa rõ",
     "admin.aic.data_ok": "Đủ cam kết",
     "admin.aic.data_missing": "Thiếu cam kết",
     "admin.aic.keys_note": "Khoá API được mã hoá khi lưu và không bao giờ hiện lại. Một nhà cung cấp chỉ bật được khi đã đánh dấu cam kết không dùng nội dung để huấn luyện và có điều khoản xử lý dữ liệu.",
