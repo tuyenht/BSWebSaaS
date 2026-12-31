@@ -6,11 +6,26 @@ use App\Modules\Admin\Models\Ai\AiModel;
 use App\Modules\Admin\Models\Ai\AiModelChannel;
 use App\Modules\Admin\Models\Ai\AiModelPrice;
 use App\Modules\Admin\Models\Ai\AiProvider;
+use App\Modules\Admin\Models\Ai\AiProviderKey;
+use App\Modules\Admin\Support\Ai\AiKeyVault;
+use App\Modules\Admin\Support\Ai\Console\AiConsoleData;
+use App\Modules\Admin\Support\Ai\StoredAiKeys;
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiProviderCall;
 use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\Editing\CheckRequest;
+use App\Modules\Shared\Ai\Editing\EditInstruction;
+use App\Modules\Shared\Ai\Editing\EditRequest;
+use App\Modules\Shared\Ai\Editing\Passage;
+use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Shared\Ai\Writing\PostAudience;
+use App\Modules\Shared\Ai\Writing\PostBrief;
+use App\Modules\Shared\Ai\Writing\PostKind;
+use App\Modules\Shared\Ai\Writing\PostLength;
+use App\Modules\Shared\Ai\Writing\PostTone;
 use App\Modules\Shared\Contracts\ModelPrices;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
@@ -21,6 +36,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\TextUsage;
@@ -29,7 +45,8 @@ use Laravel\Ai\Responses\StructuredTextResponse;
 /*
  * What the AI ledger writes a call down as costing: the price table's row in force when the call was made, for the
  * provider and model called; the server configuration (bs-ai.prices) wherever the table does not say for certain.
- * The provider is never called here.
+ * And whose it was: the catalog's channel and the stored key, each only when known for certain.
+ * The provider is never called here: every request is faked.
  */
 
 const ALP_MODEL = 'claude-haiku-4-5';
@@ -136,6 +153,86 @@ function alpSettle(AiSlot $slot): ?int
 function alpCosts(): array
 {
     return DB::connection('pgsql_admin')->table('ai_usage_events')->orderBy('id')->pluck('cost_micro_usd')->map(fn (mixed $cost): int => (int) $cost)->all();
+}
+
+/** Stores a key of $provider and puts it in use. */
+function alpKey(AiProvider $provider): AiProviderKey
+{
+    $key = app(AiKeyVault::class)->store($provider, 'A key', 'test-key-'.Str::random(20));
+    app(StoredAiKeys::class)->changed();
+
+    return $key;
+}
+
+function alpKeyOff(AiProviderKey $key): void
+{
+    AiProviderKey::query()->whereKey($key->id)->update(['status' => 'off']);
+    app(StoredAiKeys::class)->changed();
+}
+
+/** Rows no call uses, so that a channel, its provider and a key never have the same number by chance. */
+function alpOthers(): void
+{
+    alpChannel(model: 'claude-other-1');
+    alpChannel(model: 'claude-other-2');
+}
+
+/**
+ * The provider answers each translation call with 1,000 tokens in and 100 out.
+ *
+ * @param  (Closure(int): string)|null  $text  the number of the call → the translation of its one text
+ */
+function alpAnswers(?Closure $text = null): void
+{
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+    $calls = 0;
+    Http::fake(function () use (&$calls, $text): mixed {
+        $calls++;
+
+        return Http::response([
+            'id' => 'msg_test', 'type' => 'message', 'role' => 'assistant', 'model' => ALP_MODEL, 'stop_reason' => 'end_turn',
+            'content' => [['type' => 'text', 'text' => json_encode(['translations' => [$text === null ? 'Contact us' : $text($calls)]])]],
+            'usage' => ['input_tokens' => 1_000, 'output_tokens' => 100],
+        ]);
+    });
+}
+
+/** The provider refuses every call. */
+function alpRefuses(): void
+{
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+    Http::fake(['*' => Http::response(['type' => 'error', 'error' => ['type' => 'api_error', 'message' => 'down']], 400)]);
+}
+
+/** Sends one text to the provider in the part of $slot. */
+function alpAsk(AiSlot $slot, string $text = 'Liên hệ'): void
+{
+    app(AiGateway::class)->translate([$text], 'vi', 'en', null, $slot);
+}
+
+/** Settles $slot as it is: the words its customer has used. */
+function alpEnd(AiSlot $slot, string $status = 'ok', int $units = 10): ?int
+{
+    $used = app(Tenancy::class)->enter(1, fn (): ?int => app(AiGateway::class)->settle($slot, $status, $units, $status === 'ok' ? null : 'no_answer'));
+    $slot->release();
+
+    return $used;
+}
+
+/** @return array{0: int, 1: int|null} the channel and the key of the one attempt recorded, the same in the log and in the day's sum */
+function alpWhose(): array
+{
+    $admin = DB::connection('pgsql_admin');
+    $event = (array) $admin->table('ai_usage_events')->sole(['channel_id', 'key_id']);
+    expect((array) $admin->table('ai_usage_daily')->sole(['channel_id', 'key_id']))->toBe($event);
+
+    return array_values($event);
+}
+
+/** @return array{status: string, units_charged: int, cost_micro_usd: int, input_tokens: int, output_tokens: int} what the one attempt recorded says beside whose it was */
+function alpCharged(): array
+{
+    return (array) DB::connection('pgsql_admin')->table('ai_usage_events')->sole(['status', 'units_charged', 'cost_micro_usd', 'input_tokens', 'output_tokens']);
 }
 
 it('costs the same tokens the same as before for every model in both the seeded catalog and the configuration', function (int $input, int $output, int $read, int $write): void {
@@ -410,4 +507,311 @@ it('uses the configuration where no price table is bound', function (): void {
 
     expect(app()->bound(ModelPrices::class))->toBeFalse()
         ->and(alpInput())->toBe(1_000_000);
+});
+
+it('records the channel and the key a call used, each only when known for certain, and charges it as ever', function (Closure $catalog): void {
+    seedTenancy();
+    resetAiLedger();
+    alpOthers();
+    $whose = $catalog();
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+
+    expect(alpEnd($slot))->toBe(10)
+        ->and(alpWhose())->toBe($whose)
+        ->and(alpCharged())->toBe(['status' => 'ok', 'units_charged' => 10, 'cost_micro_usd' => 1_500, 'input_tokens' => 1_000, 'output_tokens' => 100]);
+})->with([
+    'the server\'s key' => [fn (): array => [alpChannel()->id, null]],
+    'the server\'s key, a retired channel and another provider\'s beside' => [function (): array {
+        alpChannel(status: 'retired');
+        alpChannel(alpProvider('bedrock'));
+
+        return [alpChannel()->id, null];
+    }],
+    'the server\'s key, only a retired channel' => [function (): array {
+        alpChannel(status: 'retired');
+
+        return [0, null];
+    }],
+    'the server\'s key, a model not in the catalog' => [fn (): array => [0, null]],
+    'the server\'s key, two channels' => [function (): array {
+        alpChannel();
+        alpChannel();
+
+        return [0, null];
+    }],
+    'a stored key' => [function (): array {
+        $channel = alpChannel($provider = alpProvider());
+
+        return [$channel->id, alpKey($provider)->id];
+    }],
+    'a stored key, a retired provider\'s channel beside' => [function (): array {
+        alpChannel(alpProvider(status: 'retired'));
+        $channel = alpChannel($provider = alpProvider());
+
+        return [$channel->id, alpKey($provider)->id];
+    }],
+    'a stored key, only a retired provider\'s channel' => [function (): array {
+        alpChannel(alpProvider(status: 'retired'));
+
+        return [0, alpKey(alpProvider())->id];
+    }],
+    'a stored key, a model not in the catalog' => [fn (): array => [0, alpKey(alpProvider())->id]],
+    'a stored key, two channels' => [function (): array {
+        alpChannel($provider = alpProvider());
+        alpChannel();
+
+        return [0, alpKey($provider)->id];
+    }],
+    'a stored key of another organisation than the channel\'s' => [function (): array {
+        alpChannel();
+
+        return [0, alpKey(alpProvider())->id];
+    }],
+]);
+
+it('names the key of an attempt of several calls only when all used the same one, and the channel only within one organisation', function (Closure $catalog): void {
+    seedTenancy();
+    resetAiLedger();
+    alpOthers();
+    [$whose, $change] = $catalog();
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    $change();
+    alpAsk($slot);
+    alpAsk($slot);
+
+    expect(alpEnd($slot))->toBe(10)
+        ->and(alpWhose())->toBe($whose)
+        ->and(alpCharged())->toBe(['status' => 'ok', 'units_charged' => 10, 'cost_micro_usd' => 4_500, 'input_tokens' => 3_000, 'output_tokens' => 300]);
+})->with([
+    'the same key' => [function (): array {
+        $channel = alpChannel($provider = alpProvider());
+
+        return [[$channel->id, alpKey($provider)->id], fn () => null];
+    }],
+    'another key of the same organisation' => [function (): array {
+        $channel = alpChannel($provider = alpProvider());
+        $first = alpKey($provider);
+        alpKey($provider);
+
+        return [[$channel->id, null], fn () => alpKeyOff($first)];
+    }],
+    'the server\'s key, then a stored one' => [function (): array {
+        $channel = alpChannel($provider = alpProvider());
+
+        return [[$channel->id, null], fn () => alpKey($provider)];
+    }],
+    'the server\'s key, then a stored one of another organisation' => [function (): array {
+        alpChannel();
+        $other = alpProvider();
+
+        return [[0, null], fn () => alpKey($other)];
+    }],
+    'keys of two organisations, the first the channel\'s' => [function (): array {
+        alpChannel($provider = alpProvider());
+        $first = alpKey($provider);
+        alpKey(alpProvider());
+
+        return [[0, null], fn () => alpKeyOff($first)];
+    }],
+    'keys of two organisations, the second the channel\'s' => [function (): array {
+        $first = alpKey(alpProvider());
+        alpChannel($provider = alpProvider());
+        alpKey($provider);
+
+        return [[0, null], fn () => alpKeyOff($first)];
+    }],
+]);
+
+it('counts the repair call of a translation among the calls of its attempt', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    config(['bs-ai.translate.repair' => true, 'bs-ai.translate.timeout' => 20, 'bs-ai.translate.budget' => 25]);
+    $channel = alpChannel($provider = alpProvider());
+    $first = alpKey($provider);
+    alpKey($provider);
+    alpAnswers(function (int $call) use ($first): string {
+        alpKeyOff($first);
+
+        return $call === 1 ? 'Price 99' : 'Price 100';
+    });
+    $slot = alpBegun();
+    alpAsk($slot, 'Giá 100');
+    alpEnd($slot);
+
+    expect(alpCharged()['input_tokens'])->toBe(2_000)
+        ->and(alpWhose())->toBe([$channel->id, null]);
+});
+
+it('records whose a call of every job was, also one the provider refused', function (AiTask $task, int $units, Closure $call): void {
+    seedTenancy();
+    resetAiLedger();
+    alpOthers();
+    $model = 'claude-of-'.$task->value;
+    config(["bs-ai.{$task->value}.provider" => 'anthropic', "bs-ai.{$task->value}.model" => $model, "bs-ai.{$task->value}.enabled" => true]);
+    $channel = alpChannel($provider = alpProvider(), $model);
+    $key = alpKey($provider);
+    alpRefuses();
+    $ai = app(AiGateway::class);
+    $slot = $ai->acquire($task, 1) ?? throw new RuntimeException('No slot is free.');
+    app(Tenancy::class)->enter(1, fn () => expect($ai->reserve($slot, $units, 1_000))->toBe(AiReserve::Held));
+    $slot->begin();
+    try {
+        $call($ai, $slot);
+    } catch (Throwable) {
+        // some jobs throw what others answer with nothing
+    }
+    $reads = alpReads(fn () => alpEnd($slot, 'failed', 0));
+
+    Http::assertSent(fn (): bool => true);
+    expect(alpWhose())->toBe([$channel->id, $key->id])
+        ->and(alpCharged())->toBe(['status' => 'failed', 'units_charged' => 0, 'cost_micro_usd' => 0, 'input_tokens' => 0, 'output_tokens' => 0])
+        ->and($reads)->toBe(1);
+})->with([
+    'a translation' => [AiTask::Translate, 10, fn (AiGateway $ai, AiSlot $slot) => $ai->translate(['Liên hệ'], 'vi', 'en', null, $slot)],
+    'a Google title and description' => [AiTask::SeoPair, 10, fn (AiGateway $ai, AiSlot $slot) => $ai->suggestSeo(new SeoSource('page', 'Liên hệ'), 'vi', $slot)],
+    'a post' => [AiTask::WritePost, 10, fn (AiGateway $ai, AiSlot $slot) => $ai->writeOutline(new PostBrief('Bánh mì', PostKind::Guide, PostAudience::Retail, PostTone::Plain, PostLength::Short, 'vi'), $slot)],
+    'an edit' => [AiTask::Rewrite, 10, fn (AiGateway $ai, AiSlot $slot) => $ai->editText(new EditRequest(EditInstruction::Polish, [new Passage(1, 'Bánh mì giòn và thơm hơn mỗi sáng.')], 'vi'), $slot)],
+    'a check' => [AiTask::Check, 0, fn (AiGateway $ai, AiSlot $slot) => $ai->checkText(new CheckRequest([new Passage(1, 'Bánh mì giòn và thơm hơn mỗi sáng.')], ['Giá bao nhiêu?'], 'vi'), $slot)],
+    'a manner of writing' => [AiTask::LearnVoice, 0, fn (AiGateway $ai, AiSlot $slot) => $ai->learnVoice(['Bánh mì giòn và thơm hơn mỗi sáng.'], 'vi', $slot)],
+]);
+
+it('records no channel and no key, and asks for none, when no call was sent', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    alpChannel($provider = alpProvider());
+    $key = alpKey($provider);
+    alpAnswers();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeTrue();
+    $slot = alpBegun();
+    $ai = app(AiGateway::class);
+    // turned off between the page and the call: the call finds no key it may use
+    AiProviderKey::query()->whereKey($key->id)->update(['status' => 'off']);
+    $ai->translate(['Liên hệ'], 'vi', 'en', null, $slot);
+    $reads = alpReads(fn () => alpEnd($slot, 'failed', 0));
+
+    Http::assertNothingSent();
+    expect(AiProviderCall::refused('translate'))->toBeTrue()
+        ->and(alpWhose())->toBe([0, null])
+        ->and($reads)->toBe(0);
+});
+
+it('records an attempt and its charge without a channel when the catalog cannot be read, and reports it once', function (bool $answered): void {
+    seedTenancy();
+    resetAiLedger();
+    alpChannel($provider = alpProvider());
+    $key = alpKey($provider);
+    $answered ? alpAnswers() : alpRefuses();
+    $slot = alpBegun();
+    alpAsk($slot);
+    Exceptions::fake();
+    alpBreakPriceReads();
+
+    expect(alpEnd($slot, $answered ? 'ok' : 'failed', $answered ? 10 : 0))->toBe($answered ? 10 : 0)
+        ->and(alpWhose())->toBe([0, $key->id])
+        ->and(alpCosts())->toBe([$answered ? 1_500 : 0]);
+    Exceptions::assertReportedCount(1);
+    Exceptions::assertReported(fn (QueryException $e): bool => $e->getCode() === '42P01');
+})->with(['a call that answered' => true, 'a call that failed' => false]);
+
+it('records the same channel and key when the attempt is settled again after its result was rolled back', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    $channel = alpChannel($provider = alpProvider());
+    $key = alpKey($provider);
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    app(Tenancy::class)->enter(1, function () use ($slot): void {
+        try {
+            DB::transaction(function () use ($slot): void {
+                expect(app(AiGateway::class)->settle($slot, 'ok', 10))->toBe(10);
+                throw new RuntimeException('the result was not written');
+            });
+        } catch (RuntimeException) {
+            $slot->unsettled();
+        }
+    });
+
+    expect(alpEnd($slot, 'failed', 0))->toBe(0)
+        ->and(alpWhose())->toBe([$channel->id, $key->id])
+        ->and(alpCharged())->toBe(['status' => 'failed', 'units_charged' => 0, 'cost_micro_usd' => 1_500, 'input_tokens' => 1_000, 'output_tokens' => 100]);
+});
+
+it('changes nothing of an attempt already recorded, whichever key was used since', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    $channel = alpChannel($provider = alpProvider());
+    $key = alpKey($provider);
+    alpKey($provider);
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    expect(alpEnd($slot))->toBe(10);
+    alpKeyOff($key);
+    alpAsk($slot);
+
+    expect(alpEnd($slot))->toBe(10)
+        ->and(alpWhose())->toBe([$channel->id, $key->id])
+        ->and(alpCosts())->toBe([1_500])
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_daily')->sole()->calls)->toBe(1);
+});
+
+it('settles a call with tokens in as many queries whether or not it is known whose it was', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    alpPrice(alpChannel($provider = alpProvider()), 2_000_000, 10_000_000);
+    alpKey($provider);
+    alpAnswers();
+    $count = 0;
+    DB::listen(static function () use (&$count): void {
+        $count++;
+    });
+    $queries = static function (Closure $use) use (&$count): int {
+        app()->forgetScopedInstances();
+        $slot = alpBegun();
+        $use($slot);
+        $before = $count;
+        alpEnd($slot);
+
+        return $count - $before;
+    };
+    $tokensOnly = static fn (AiSlot $slot) => $slot->usage->add(1_000, 100);
+    $queries($tokensOnly);
+
+    expect($queries(alpAsk(...)))->toBe($queries($tokensOnly))
+        ->and(alpCosts())->toBe([3_000, 3_000, 3_000]);
+});
+
+it('records the key and no channel where no catalog is bound', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    alpChannel($provider = alpProvider());
+    $key = alpKey($provider);
+    alpAnswers();
+    app()->offsetUnset(ModelPrices::class);
+    $slot = alpBegun();
+    alpAsk($slot);
+    alpEnd($slot);
+
+    expect(alpWhose())->toBe([0, $key->id]);
+});
+
+it('counts a call under its provider\'s name in the console\'s month, not under the shared connection', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    alpChannel($provider = alpProvider());
+    alpAnswers();
+    $slot = alpBegun();
+    alpAsk($slot);
+    alpEnd($slot);
+    // noon of the day it was counted on: that day is in the console's month whatever the hour the test runs at
+    $day = DB::connection('pgsql_admin')->table('ai_usage_daily')->sole()->day;
+    $this->travelTo(CarbonImmutable::parse($day.' 05:00:00', 'UTC'));
+
+    expect(app(AiConsoleData::class)->monthSplit(AiConsoleData::BY_PROVIDER, 1_500))
+        ->toBe([['kind' => AiConsoleData::NAMED, 'key' => $provider->name, 'micro' => 1_500]]);
 });

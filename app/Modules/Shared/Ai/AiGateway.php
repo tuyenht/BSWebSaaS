@@ -295,7 +295,8 @@ final readonly class AiGateway
     /**
      * Record the part's attempt and charge $units of its hold ($status ok), or record a call that
      * charged nothing ($status failed / skipped, $units 0): inside the caller's transaction, the hold
-     * let go with it, with the tokens of every provider call the part made and their cost. The
+     * let go with it, with the tokens of every provider call the part made, their cost, the catalog
+     * channel they went through and the stored key they used (channelOf(), AiUsageMeter::keyId()). The
      * subscription's used units after, or null when the charge was refused (the hold ran out: nothing
      * written, the hold left to AiSlot::release(); the caller then records the call as skipped).
      */
@@ -315,7 +316,7 @@ final readonly class AiGateway
         $used = $this->book->settle(
             $hold, $slot->attempt(), $status, $units, $errorCode, $slot->latencyMs(),
             $input, $output, self::costMicroUsd($slot->task, $input, $output, $cacheRead, $cacheWrite, $slot->startedAt()),
-            $cacheRead, $cacheWrite,
+            $cacheRead, $cacheWrite, self::channelOf($slot->task, $slot->usage), $slot->usage->keyId(),
         );
         if ($used !== null) {
             $slot->settled();
@@ -536,6 +537,22 @@ final readonly class AiGateway
         }
 
         return new ModelPrice($listed->input, $listed->output, $listed->cacheWrite ?? $configured->cacheWrite, $listed->cacheRead ?? $configured->cacheRead);
+    }
+
+    /**
+     * The catalog channel (ModelPrices) the calls of $usage went through, for the job's provider and model; null
+     * when it is not known for certain, and when no call was sent, without asking. The channel of a call made with a
+     * stored key belongs to that key's provider, so calls made with the keys of two providers have none in common.
+     * Asked with the provider and model of costMicroUsd(), so the two share one read.
+     */
+    public static function channelOf(AiTask $task, AiUsageMeter $usage): ?int
+    {
+        $owners = $usage->providerIds();
+        if (! $usage->wasSent() || count($owners) > 1 || ! app()->bound(ModelPrices::class)) {
+            return null;
+        }
+
+        return app(ModelPrices::class)->channel(AiProviderCall::providerOf($task->value), Cast::string(config("bs-ai.{$task->value}.model")), $owners[0] ?? null);
     }
 
     /**
