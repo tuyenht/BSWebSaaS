@@ -22,6 +22,12 @@ final class BuilderPreview
     public const string INDEX = '_pb_i';
 
     /**
+     * The key that says a body block is the page's own, not one a shared block brought: only its parts can be
+     * chosen in the editor, so only it shows the places still to fill. Set only by ReusableBlockExpander.
+     */
+    public const string OWN = '_pb_own';
+
+    /**
      * The type of the empty mark a shared block that shows nothing leaves (never a registered block
      * type); its `state` says why: «draft» (still a draft), «gone» (deleted, or nothing in any language)
      * or «hidden» (published, but none of its blocks may stand here: only slot types, or the page is full).

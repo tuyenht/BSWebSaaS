@@ -305,7 +305,7 @@ final readonly class BlockRenderer
                 // background photo through the sf-section wrapper, any other through its own view).
                 $wrapperPhoto = $wrapper !== null && $wrapper['image'] !== null;
                 $resolved['_high'] = $high && ! $hidden && ! $wrapperPhoto;
-                $section = $this->views->make($view, $component->data($resolved) + ['srcsets' => $srcsets, 'thumbs' => $thumbs, 'alts' => $alts, 'dims' => $dims, 'sfSlot' => $isOwn ? [] : $context] + $band)->render();
+                $section = $this->views->make($view, $component->data($resolved) + ['srcsets' => $srcsets, 'thumbs' => $thumbs, 'alts' => $alts, 'dims' => $dims, 'sfSlot' => $isOwn ? [] : $context, 'sfHold' => $place !== null && ! $hidden && ($block[BuilderPreview::OWN] ?? false) === true] + $band)->render();
 
                 // A block that draws nothing gets no wrapper either (an empty band would still take a margin),
                 // unless a link points at its anchor.

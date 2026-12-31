@@ -455,6 +455,46 @@ it('gives a shared block’s blocks the place of the reference, and leaves an em
     expect($public)->toContain('Phần chung hai')->not->toContain('data-pb-');
 });
 
+it('keeps the place of a column’s picture not chosen yet, and the columns of a block with nothing to show, only in the frame', function (): void {
+    $columns = static fn (string $cols, array ...$items): array => ['type' => 'columns', 'props' => ['cols' => $cols, 'items' => $items]];
+    $picture = ['kind' => 'image', 'col' => '2', 'image' => null];
+    $shared = app(Tenancy::class)->enter(1, function () use ($columns, $picture): string {
+        $shared = ContentBlock::query()->create(['key' => 'cot', 'name' => 'Cột chung', 'region' => 'inline', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $shared->id, 'locale' => 'vi', 'body' => ['blocks' => [
+            $columns('2', ['kind' => 'heading', 'col' => '1', 'text' => 'Cột của khối chung'], $picture) + ['_pb_own' => true],
+            $columns('3'),
+        ]]]);
+
+        return $shared->ulid;
+    });
+    $blocks = [
+        $columns('2', ['kind' => 'heading', 'col' => '1', 'text' => 'Cột một'], $picture, ['kind' => 'text', 'col' => '2', 'text' => 'Dưới ảnh']),
+        $columns('3'),
+        $columns('2', $picture) + ['disabled' => true],
+        ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => $shared]],
+        // a heading with no words is a part of its column: the editor offers no place there
+        $columns('2', ['kind' => 'heading', 'col' => '1', 'text' => ' ']),
+    ];
+    $home = app(Tenancy::class)->enter(1, fn () => StorefrontCards::page('/', 'Trang chủ', $blocks)->ulid);
+
+    $html = (string) bpPost(bpMember(), $home, $blocks)->assertOk()->getContent();
+
+    // the part's own number, in its place above the part after it
+    expect($html)->toMatch('~<div data-pb-nopic="1"></div>\s*<p class="sf-cols__text">Dưới ảnh~')
+        // a hidden block and a shared one are drawn as the website would
+        ->and(substr_count($html, 'data-pb-nopic='))->toBe(1)
+        ->and(substr_count($html, 'data-pb-hole='))->toBe(4)
+        ->and($html)->toMatch('~data-pb-i="1"(?:(?!data-pb-i).)*sf-cols__grid--3(?:(?!data-pb-i).)*data-pb-hole~s')
+        ->toContain('Cột của khối chung');
+
+    bpFresh();
+    $public = (string) $this->get('http://a.test/')->assertOk()->getContent();
+    expect($public)->toContain('Cột một')
+        ->toContain('Cột của khối chung')
+        ->not->toContain('data-pb-')
+        ->not->toContain('sf-cols__grid--3');
+});
+
 it('keeps two sites’ previews apart when one worker draws them in turn', function (): void {
     $a = bpDraft(1, 'Trang của A');
     $b = bpDraft(2, 'Trang của B');
