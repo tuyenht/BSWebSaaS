@@ -136,6 +136,9 @@
                 @error('policy')
                     <x-bs-admin::field-error id="cn-policy-err" class="mt-1">{{ $message }}</x-bs-admin::field-error>
                 @enderror
+                @if (count($pages) >= \App\Modules\Admin\Support\Settings\ChoosablePages::LIMIT)
+                    <p class="mt-1 text-caption leading-normal text-text-muted" data-cn-policy-many>{{ __('admin.adv.lg.many', ['max' => \App\Modules\Admin\Support\Settings\ChoosablePages::LIMIT]) }}</p>
+                @endif
 
                 {{-- a legend's own top margin leaves no space above it: the fieldset carries it --}}
                 <fieldset class="mt-3">

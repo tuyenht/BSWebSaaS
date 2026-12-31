@@ -330,6 +330,27 @@ it('keeps the folder of this website the pictures are for, and refuses any other
     }
 });
 
+it('answers a start it does not take with the small page of a pick that brought nothing back', function (Closure $form, bool $keys): void {
+    if (! $keys) {
+        gdpKeys(['client_id' => '']);
+    }
+    $answer = $this->actingAs(gdpMember())->post('http://a.test/admin/media/sources/drive', $form())->assertNotFound();
+
+    $answer->assertHeader('Referrer-Policy', 'no-referrer')->assertHeader('X-Robots-Tag', 'noindex, nofollow')
+        ->assertSee(__('media.drive_back_fail'))->assertSee(__('media.drive_back_fail_text'))->assertSee('id="drive-close"', false)
+        ->assertDontSee(__('media.drive_back_ok'));
+    expect((string) $answer->headers->get('Cache-Control'))->toContain('no-store');
+})->with([
+    'no code' => [fn (): array => [], true],
+    'a code used before' => [function (): array {
+        gdpAsked(gdpStart(test(), gdpMember(), $code = gdpPickCode()));
+
+        return ['pick' => $code];
+    }, true],
+    'a folder that is not there' => [fn (): array => ['pick' => gdpPickCode(), 'folder' => 'khong-co'], true],
+    'no keys of the platform' => [fn (): array => ['pick' => gdpPickCode()], false],
+]);
+
 it('counts the starts of a member', function (): void {
     $member = gdpMember();
     foreach (range(1, 10) as $ignored) {
@@ -801,6 +822,7 @@ it('draws the pane in the picker dialog and in the media library', function (str
     expect($pane?->getAttribute('x-data'))->toBe('pickerGdrive')->and($pane->hasAttribute('wire:ignore'))->toBeTrue()
         ->and($pane->getAttribute('data-start-url'))->toBe(route('admin.media.sources.drive'))
         ->and($doc->querySelector('button[wire\\:click="backToPickerSources"]'))->not->toBeNull()
+        ->and(json_decode((string) $pane->getAttribute('data-labels'), true)['notStarted'] ?? null)->toBe(__('media.drive_err_not_started'))
         ->and(trim((string) $pane->querySelector('[data-gd-state="start"] h3')?->textContent))->toBe(__('media.drive_title'))
         ->and($html)->not->toContain(GDP_CLIENT)->not->toContain(GDP_SECRET)
         // a picture field takes pictures only, and says so
