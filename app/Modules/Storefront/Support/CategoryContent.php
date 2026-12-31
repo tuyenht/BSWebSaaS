@@ -17,7 +17,8 @@ use App\Modules\Theme\Rendering\TemplateCatalog;
 /**
  * Whether a category's page (not a tag's) has anything of its own to read in a language: an item its list
  * shows, a description, or blocks of its own around the list. A page without any of them is `noindex,follow`,
- * and the sitemap and /llms.txt leave it out, until the first item is published: the one rule for all three.
+ * and the sitemap and /llms.txt leave it out, until the first item is published: the one rule for all three, and
+ * for the search box, which suggests no such category (SiteSuggest).
  *
  * The items are the kept totals (CategoryPublicCounts), so none is counted here: the category's own for a list
  * of titles, its whole branch for a card layout, for the catalog root (which lists every product) and in the

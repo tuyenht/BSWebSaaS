@@ -383,6 +383,7 @@ it('lets a paused website through only to the sign-in pages and to the signed-in
     expect($open)->toBe([
         'admin.locale',
         'admin.login',
+        'admin.media.sources.return',
         'admin.oauth.finish',
         'admin.oauth.return',
         'admin.oauth.start',

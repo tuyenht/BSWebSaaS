@@ -6,7 +6,8 @@
     // "Bảo mật & Nâng cao" (board 31): the «Chế độ bảo trì» card. The chip and the line under the
     // card's title follow what is SAVED (what visitors see now), the switch follows the draft. A
     // member who may only read gets the «Chỉ xem» line (phones) or note (wider), a switch that does
-    // not move, fields they cannot type in and no save bar.
+    // not move, fields they cannot type in and no save bar. The network addresses that still see the
+    // website show while the drafted switch is on (or the box is in error).
     //
     // The «Làm mới website» card: one bordered row with the button, which acts at once (no switch, no
     // field, nothing for the save bar); the toast says what happened. While a press is on its way another
@@ -134,6 +135,23 @@
                 @endif
                 <p id="adv-when-h" class="m-0 mt-1.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ $whenText !== null && ! $whenBad ? __('admin.adv.mt.when_hint_set', ['time' => $whenText]) : __('admin.adv.mt.when_hint') }}</p>
             </div>
+
+            @if ($maintenanceOn || $errors->has('addresses'))
+                @php $seenBad = $errors->has('addresses'); @endphp
+                <div class="flex min-w-0 flex-col" wire:key="adv-seen">
+                    <label for="adv-seen" class="mb-1.5 block text-[calc(0.8125rem+var(--user-text-boost))] leading-[1.45] font-semibold text-text-strong">{{ __('admin.adv.mt.seen_label') }}</label>
+                    <textarea id="adv-seen" rows="3" dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off" wire:model.blur.live.blur="addresses"
+                              placeholder="{{ $readOnly ? '' : '113.161.42.10' }}" @if ($readOnly) readonly @endif
+                              aria-invalid="{{ $seenBad ? 'true' : 'false' }}" aria-describedby="{{ $seenBad ? 'adv-seen-err ' : '' }}adv-seen-h"
+                              class="field {{ $fieldLook }} min-h-[5.5rem] resize-y py-2 tabular-nums {{ $seenBad ? 'border-danger-text' : 'border-border-input' }}"></textarea>
+                    @if ($seenBad)
+                        <x-bs-admin::field-error id="adv-seen-err" class="mt-1.5 max-w-[46rem]">
+                            @foreach ($errors->get('addresses') as $why)<span class="block [overflow-wrap:anywhere]">{{ $why }}</span>@endforeach
+                        </x-bs-admin::field-error>
+                    @endif
+                    <p id="adv-seen-h" class="m-0 mt-1.5 max-w-[46rem] text-caption leading-relaxed text-text-muted">{{ __('admin.adv.mt.seen_hint') }}</p>
+                </div>
+            @endif
 
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <x-bs-admin::button variant="outline" color="secondary" :href="route('admin.settings.advanced.preview')" :navigate="false" target="_blank" rel="noopener">

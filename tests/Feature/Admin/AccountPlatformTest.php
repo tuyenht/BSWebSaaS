@@ -616,11 +616,11 @@ it('refuses a forged, reused or mismatched state, and links nothing', function (
     $this->get(consoleCallback('code=the-code&state=the-state'))
         ->assertRedirect(consoleUrl('/login?oauth_error=failed'));
     // …also when the provider answered with an error
-    Cache::put('oauth-state:the-state', [
+    Cache::put('oauth-state:another-state', [
         'origin' => consoleUrl(), 'provider' => 'google', 'purpose' => 'email',
         'verifier' => 'v', 'user_id' => $operator->getKey(), 'nonce' => 'n',
     ], 600);
-    $this->get(consoleCallback('error=access_denied&state=the-state'))
+    $this->get(consoleCallback('error=access_denied&state=another-state'))
         ->assertRedirect(consoleUrl('/login?oauth_error=failed'));
     Http::assertNothingSent();
 
