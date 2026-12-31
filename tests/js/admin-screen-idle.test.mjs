@@ -372,6 +372,32 @@ test('an answer heard after another tab was opened and locked again opens nothin
     assert.equal(w.session.locked, false);
 });
 
+test('a password that reaches the server after another tab was locked again leaves the server locked', async () => {
+    const w = await start(15);
+    const [tab, other] = w.tabs;
+    w.wait(15 * MINUTE);
+    await settle();
+    const { fetch } = tab.window;
+    let go;
+    const gate = new Promise((done) => (go = done));
+    tab.window.fetch = async (...request) => {
+        await (request[0] === '/unlock' ? gate : null); // on its way, not there yet
+
+        return fetch(...request);
+    };
+    tab.unlock();
+    await settle();
+    tab.sleep();
+    await open(other);
+    other.window.bsLockScreen();
+    await settle();
+    go();
+    await settle();
+    assert.equal(w.proofs.length, 2);
+    assert.deepEqual(covered(w), [true, true]);
+    assert.equal(w.session.locked, true);
+});
+
 test('an answer heard late takes back no later use of another tab', async () => {
     const w = await start(15);
     const [tab, other] = w.tabs;
