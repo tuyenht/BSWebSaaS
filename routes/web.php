@@ -728,7 +728,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // What came of the pick, asked by the picker; the pick code travels in the body. Each has a count of its
         // own per member: the state every 2 seconds in two tabs, and a full pick with its busy files tried again.
         Route::post('/media/sources/status', [GoogleDriveImportController::class, 'status'])->middleware(['can:media.upload', 'throttle:70,1,media-pick-status'])->name('admin.media.sources.status');
-        Route::post('/media/sources/files', [GoogleDriveImportController::class, 'files'])->middleware(['can:media.upload', 'throttle:20,1,media-pick-files'])->name('admin.media.sources.files');
+        Route::post('/media/sources/files', [GoogleDriveImportController::class, 'files'])->middleware(['can:media.upload', 'throttle:60,1,media-pick-files'])->name('admin.media.sources.files');
         Route::post('/media/sources/import', [GoogleDriveImportController::class, 'import'])->middleware(['can:media.upload', 'throttle:150,1,media-pick-import'])->name('admin.media.sources.import');
         Route::post('/media/sources/forget', [GoogleDriveImportController::class, 'forget'])->middleware(['can:media.upload', 'throttle:30,1,media-pick-forget'])->name('admin.media.sources.forget');
 

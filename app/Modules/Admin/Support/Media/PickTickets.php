@@ -68,7 +68,8 @@ final readonly class PickTickets
             'source' => $source,
             'folder' => $folderId,
             'state' => PickState::Waiting->value,
-            'answer_by' => now()->getTimestamp() + OAuthRoundTrip::answerSeconds(PictureSources::DRIVE_PURPOSE),
+            // a minute more: an answer at the last moment still has to be exchanged with the service
+            'answer_by' => now()->getTimestamp() + OAuthRoundTrip::answerSeconds(PictureSources::DRIVE_PURPOSE) + 60,
             'ends_at' => now()->getTimestamp() + $seconds,
         ]), $seconds);
     }

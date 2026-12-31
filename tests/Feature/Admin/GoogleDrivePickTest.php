@@ -423,7 +423,7 @@ it('sends no browser on to Google\'s answer twice, nor after twenty minutes', fu
     // that page has nothing to end, and the pick is over once no answer can come
     gdpBack($this, $member, 'http://a.test/admin/media/sources/return', null)->assertRedirect(GDP_LIBRARY);
     gdpAssertNotExchanged($member, $code);
-    $this->travel(62)->seconds();
+    $this->travel(122)->seconds();
     expect(gdpTicket($member, $code))->toBeNull();
 });
 
