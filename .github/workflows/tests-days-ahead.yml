@@ -25,13 +25,15 @@ jobs:
     name: Three days ahead, or as many as asked
     uses: ./.github/workflows/ci.yml
     with:
-      clock_ahead_days: ${{ github.event_name == 'schedule' && 3 || inputs.days }}
+      # -1 for a 0: ci.yml refuses it, where an empty distance would run every job on today's date.
+      clock_ahead_days: ${{ github.event_name == 'schedule' && 3 || inputs.days || -1 }}
 
   # One open issue at a time: a further red night is added to it. This job runs no code of the repository.
   tell:
     name: Open an issue
     needs: tests
-    if: ${{ failure() && github.event_name == 'schedule' }}
+    # Not failure(): a Pest job stopped at its time limit counts as cancelled, and that is a red night too.
+    if: ${{ !cancelled() && needs.tests.result != 'success' && github.event_name == 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

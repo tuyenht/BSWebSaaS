@@ -392,8 +392,8 @@ jobs:
 
       # tests-days-ahead.yml only. The lanes' database servers follow: a container has the runner's clock. It comes
       # after every step that downloads something, as those need the real time; the run page shows this step as days
-      # long. No more than 28 days: past that, GitHub's own certificates could be out of date for the moved clock and
-      # the runner would lose its connection.
+      # long. No more than 28 days: GitHub's own certificates can be out of date for a clock moved far, and the runner
+      # would lose its connection. Should that happen within 28 days, ask for fewer.
       - name: Move the clock ahead
         id: clock
         if: ${{ matrix.shard != 'arch' && inputs.clock_ahead_days }}
