@@ -30,10 +30,10 @@
                 <span x-text="names[sel] ?? ''"></span>
             </span>
             <span class="pb-btb__b">
-                <button type="button" class="pb-btbtn" x-on:click="move(sel, -1, true)" x-bind:disabled="busy || sel === 0" title="{{ __('entries.pb.up') }}" aria-label="{{ __('entries.pb.up') }}" data-pb-bar-up>
+                <button type="button" class="pb-btbtn" x-on:click="move(sel, -1, true)" x-bind:disabled="moveOff(sel) || sel === 0" title="{{ __('entries.pb.up') }}" aria-label="{{ __('entries.pb.up') }}" data-pb-bar-up>
                     <x-bs-admin::icon name="ri-arrow-up" class="size-[calc(1rem+var(--user-text-boost))]" />
                 </button>
-                <button type="button" class="pb-btbtn" x-on:click="move(sel, 1, true)" x-bind:disabled="busy || sel >= count - 1" title="{{ __('entries.pb.down') }}" aria-label="{{ __('entries.pb.down') }}" data-pb-bar-down>
+                <button type="button" class="pb-btbtn" x-on:click="move(sel, 1, true)" x-bind:disabled="moveOff(sel) || sel >= count - 1" title="{{ __('entries.pb.down') }}" aria-label="{{ __('entries.pb.down') }}" data-pb-bar-down>
                     <x-bs-admin::icon name="ri-arrow-down" class="size-[calc(1rem+var(--user-text-boost))]" />
                 </button>
                 <button type="button" class="pb-btbtn" x-on:click="dup(sel, true)" x-bind:disabled="busy" title="{{ __('entries.pb.dup') }}" aria-label="{{ __('entries.pb.dup') }}" data-pb-bar-dup>

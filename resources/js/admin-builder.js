@@ -680,6 +680,8 @@ export function builder(cfg) {
         // «Mã trang» (bsPageCode below): its drawer is open
         code: false,
         busy: false,
+        // the block «Lên» / «Xuống» is moving: where it is now, and the presses that came while it was on its way
+        moving: null,
         // «Lưu & thu nhỏ» alone is on its way: its button says «Đang lưu…»
         saving: false,
         count: 0,
@@ -2274,6 +2276,12 @@ export function builder(cfg) {
             this.track();
         },
 
+        // A field of a panel changed. Firefox says so late when the member goes from the field to words on the page: what
+        // the field holds was sent as those words opened, and with nothing left to send they stay open
+        fieldLeft() {
+            return this.typing && !this.dirty ? null : this.flush();
+        },
+
         settle() {
             return this.pending === 0 ? Promise.resolve() : new Promise((go) => this.waits.push(go));
         },
@@ -2715,26 +2723,52 @@ export function builder(cfg) {
             this.$nextTick(() => this.focusBack(was));
         },
 
+        // «Lên» and «Xuống» are off while something else is on its way; those of the block being moved stay on, so
+        // pressing one again and again moves it as many places
+        moveOff(i) {
+            return this.busy && this.moving?.at !== i;
+        },
+
         async move(i, step, fromBar = false) {
-            if (this.busy || !Number.isInteger(i)) {
+            if (!Number.isInteger(i)) {
+                return;
+            }
+            if (this.busy) {
+                if (this.moving?.at === i) {
+                    this.moving.more += step;
+                }
+
                 return;
             }
             const was = document.activeElement;
             this.busy = true;
+            this.moving = { at: i, more: step };
             let done = false;
+            let at = i;
             try {
-                await this.flush();
-                await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](i);
-                done = true;
-                this.track();
-                const to = Math.max(0, Math.min(this.liveCount() - 1, i + step));
-                this.itemFollow((k) => followSort(k, i, to));
-                if (this.sel === i) {
-                    this.sel = to;
+                while (this.moving.more !== 0) {
+                    step = Math.sign(this.moving.more);
+                    this.moving.more -= step;
+                    const from = at;
+                    const to = Math.max(0, Math.min(this.liveCount() - 1, from + step));
+                    if (done && to === from) {
+                        break; // the end of the page: what was pressed further has nowhere to go
+                    }
+                    await this.flush();
+                    await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](from);
+                    done = true;
+                    this.track();
+                    this.itemFollow((k) => followSort(k, from, to));
+                    at = to;
+                    if (this.sel === from) {
+                        this.sel = at;
+                    }
+                    this.moving.at = at;
                 }
             } catch (err) {
                 this.lost(err);
             } finally {
+                this.moving = null;
                 this.busy = false;
             }
             this.$nextTick(() => {
@@ -2754,8 +2788,8 @@ export function builder(cfg) {
 
                     return;
                 }
-                const to = this.$root.querySelector(`[data-pb-move="${i + step}:${step}"]`);
-                (shownEl(to) && !to.disabled ? to : this.$root.querySelector(`[data-pb-pick="${i + step}"]`))?.focus();
+                const to = this.$root.querySelector(`[data-pb-move="${at}:${step}"]`);
+                (shownEl(to) && !to.disabled ? to : this.$root.querySelector(`[data-pb-pick="${at}"]`))?.focus();
             });
         },
 
