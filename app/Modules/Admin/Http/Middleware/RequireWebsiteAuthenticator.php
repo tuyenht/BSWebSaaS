@@ -34,7 +34,8 @@ use Symfony\Component\HttpFoundation\Response;
  * the language switch, the sign-in pages, and the pages that ask for no sign-in and may be used with
  * one: getting an account back (AccountRecoveryPages) and accepting an invitation, whose updates pass
  * here. The start and the return of a «Liên kết» are open there too, but the same two addresses also
- * connect the website's mailbox, which is work: OAuthController asks holds() for that.
+ * connect the website's mailbox, which is work: OAuthController asks holds() for that. So does
+ * GoogleDrivePickController for the return of a pick of pictures, which is work too.
  *
  * Never held: a guest (`auth` answers), the console's host (RequireConsoleAuthenticator is its rule), and
  * a live support session for this very website: the staff member has passed the console's own rule.
