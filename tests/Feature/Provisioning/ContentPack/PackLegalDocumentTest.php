@@ -252,9 +252,10 @@ it('keeps in the Trash the only file of a published post while a load brings the
         }
     });
 
-    [$exit] = ContentPacks::load();
+    [$exit, $output] = ContentPacks::load();
 
-    expect($exit)->not->toBe(0) // a document on the website would be without a file
+    expect($exit)->not->toBe(0)
+        ->and($output)->toContain('documents of the library without a file: 1 (')
         ->and($found)->toBe([])
         ->and($free())->toBe([$file])
         ->and(pldSections($this->siteId))->not->toContain(DocumentLibrary::KEY);
