@@ -7,9 +7,11 @@ use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\LoginSecuritySettings;
 use App\Modules\Admin\Livewire\Platform\Staff\Accept;
 use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Support\AuditEntryView;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SignInRules;
 use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Actions\InviteMember;
 use App\Modules\Rbac\Actions\InvitePlatformStaff;
@@ -257,6 +259,28 @@ it('shows the numbers with their unit and what they do, and saves what was typed
         ->and(sirAudit())->toEqual([[$admin->id, ['password_min' => ['from' => 10, 'to' => 14], 'tries' => ['from' => 5, 'to' => 3], 'idle_minutes' => ['from' => 120, 'to' => 30]]]])
         // the card's other settings are not written with them
         ->and(app(PlatformSettings::class)->get('security'))->toBeNull();
+});
+
+it('says in the log what each changed number was and is, with its unit', function (): void {
+    app(SignInRules::class)->change(sirSuperAdmin(), ['password_min' => 14, 'tries' => 5, 'idle_minutes' => 30]);
+    $row = AuditLog::query()->where('action', 'platform.security.sign_in_rules')->sole();
+    $details = fn (): array => (new AuditEntryView([], 'Nền tảng'))->details($row);
+
+    // the number of tries stayed as it was and is not named
+    expect($details())->toBe([
+        ['label' => 'Độ dài mật khẩu tối thiểu', 'value' => 'từ 10 thành 14 ký tự'],
+        ['label' => 'Tự đăng xuất khi không dùng', 'value' => 'từ 120 thành 30 phút'],
+    ]);
+    app()->setLocale('en');
+    expect(array_column($details(), 'value'))->toBe(['from 10 to 14 characters', 'from 120 to 30 minutes']);
+    app()->setLocale('vi');
+
+    // another action that uses these words, or a row written otherwise, shows none of it
+    $row->action = 'auth.login';
+    expect($details())->toBe([]);
+    $row->action = 'platform.security.sign_in_rules';
+    $row->meta = ['password_min' => 14, 'tries' => ['from' => '5', 'to' => null], 'idle_minutes' => []];
+    expect($details())->toBe([]);
 });
 
 it('writes and records nothing when no number changed', function (): void {

@@ -35,7 +35,7 @@ final readonly class AuditEntryView
     private const array TARGET_KEYS = ['hostname', 'name', 'member', 'role'];
 
     /** The keys shown under "Chi tiết", in this order. */
-    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'was_status', 'value', 'rows', 'complete', 'confirmed', 'connections_ended'];
+    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'was_status', 'value', 'rows', 'complete', 'confirmed', 'connections_ended', 'password_min', 'tries', 'idle_minutes'];
 
     /** Values of `why`, `factor`, `provider`, `context`, `confirmed` and `was_status` that have words; any other value is left out. */
     private const array WORDED = [
@@ -45,6 +45,13 @@ final readonly class AuditEntryView
         'context' => ['after_sign_in'],
         'confirmed' => ['password'],
         'was_status' => ['draft', 'pending', 'rejected'],
+    ];
+
+    /** The numbers a change of the sign-in rules names with what each was and is: the words of its field and of its unit on that screen. */
+    private const array SIGN_IN_NUMBERS = [
+        'password_min' => ['password_min', 'password_unit'],
+        'tries' => ['tries', 'tries_unit'],
+        'idle_minutes' => ['idle', 'idle_unit'],
     ];
 
     /** Why an outside application's connection was stopped, in codes: its `reason` has words, where other actions keep what a person wrote. */
@@ -174,6 +181,19 @@ final readonly class AuditEntryView
                 // whether a downloaded file is whole, beside the rows it held
                 if (is_bool($meta['complete'])) {
                     $details[] = ['label' => Cast::string(__('admin.audit.meta.complete')), 'value' => Cast::string(__($meta['complete'] ? 'admin.audit.meta.complete_yes' : 'admin.audit.meta.complete_no'))];
+                }
+
+                continue;
+            }
+            if (isset(self::SIGN_IN_NUMBERS[$key])) {
+                $was = is_array($meta[$key]) ? ($meta[$key]['from'] ?? null) : null;
+                $now = is_array($meta[$key]) ? ($meta[$key]['to'] ?? null) : null;
+                if ($row->action === 'platform.security.sign_in_rules' && is_int($was) && is_int($now)) {
+                    [$label, $unit] = self::SIGN_IN_NUMBERS[$key];
+                    $details[] = [
+                        'label' => Cast::string(__('admin.sign_in_rules.'.$label)),
+                        'value' => Cast::string(__('admin.audit.meta.from_to', ['from' => $was, 'to' => $now, 'unit' => Cast::string(__('admin.sign_in_rules.'.$unit))])),
+                    ];
                 }
 
                 continue;

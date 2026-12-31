@@ -2987,6 +2987,7 @@
     "admin.audit.meta.name": "Tên",
     "admin.audit.meta.member": "Đăng nhập dưới tên",
     "admin.audit.meta.was": "Trước",
+    "admin.audit.meta.from_to": "từ :from thành :to :unit",
     "admin.audit.meta.was_status": "Trước",
     "admin.audit.meta.was_status_draft": "Bản nháp",
     "admin.audit.meta.was_status_pending": "Chờ duyệt",

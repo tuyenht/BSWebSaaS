@@ -2987,6 +2987,7 @@
     "admin.audit.meta.name": "Name",
     "admin.audit.meta.member": "Signed in as",
     "admin.audit.meta.was": "Before",
+    "admin.audit.meta.from_to": "from :from to :to :unit",
     "admin.audit.meta.was_status": "Before",
     "admin.audit.meta.was_status_draft": "Draft",
     "admin.audit.meta.was_status_pending": "Waiting for approval",
