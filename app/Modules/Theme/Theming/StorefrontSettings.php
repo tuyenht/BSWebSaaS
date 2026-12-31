@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * The site settings a storefront page reads — the `theme` group (design tokens), the
- * `storefront` group (header, footer, notice bar), the `seo` group (SiteSeo), the `catalog` group (the
+ * `storefront` group (header, footer, notice bar, the terms page the footer links), the `seo` group (SiteSeo), the `catalog` group (the
  * catalog mode and the contact page the product page's quote button follows), the site's time zone
  * (`general`/`timezone`, for how long the edge may keep the page) and its tracking settings
  * (`tracking`/`config`, the consent mode its tags start with; `tracking`/`consent_policy_page`, the

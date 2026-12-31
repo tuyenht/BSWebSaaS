@@ -402,9 +402,9 @@ it('charges nothing and lets the slot go when the words cannot be held, keeping 
                 return $this->book->refusedByExpiry($hold);
             }
 
-            public function settle(AiHold $hold, string $attemptUlid, string $status, int $units, ?string $errorCode = null, ?int $latencyMs = null, int $inputTokens = 0, int $outputTokens = 0, int $costMicroUsd = 0, int $cacheReadTokens = 0, int $cacheWriteTokens = 0): ?int
+            public function settle(AiHold $hold, string $attemptUlid, string $status, int $units, ?string $errorCode = null, ?int $latencyMs = null, int $inputTokens = 0, int $outputTokens = 0, int $costMicroUsd = 0, int $cacheReadTokens = 0, int $cacheWriteTokens = 0, ?int $channelId = null, ?int $keyId = null): ?int
             {
-                return $this->book->settle($hold, $attemptUlid, $status, $units, $errorCode, $latencyMs, $inputTokens, $outputTokens, $costMicroUsd, $cacheReadTokens, $cacheWriteTokens);
+                return $this->book->settle($hold, $attemptUlid, $status, $units, $errorCode, $latencyMs, $inputTokens, $outputTokens, $costMicroUsd, $cacheReadTokens, $cacheWriteTokens, $channelId, $keyId);
             }
 
             public function release(AiHold $hold): void

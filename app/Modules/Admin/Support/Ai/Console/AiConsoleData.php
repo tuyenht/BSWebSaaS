@@ -52,7 +52,7 @@ final readonly class AiConsoleData
     /** A line of the split: a provider or a job by its name. */
     public const string NAMED = 'named';
 
-    /** The calls through the environment's own connection, which has no channel in the catalog. */
+    /** The calls recorded without a channel: whose they were is not known for certain. */
     public const string SHARED = 'shared';
 
     /** What the month's total holds beyond the lines above it. */
@@ -146,7 +146,7 @@ final readonly class AiConsoleData
     }
 
     /**
-     * Left joins, so no call's cost is dropped: a call without a channel is the shared connection's, and
+     * Left joins, so no call's cost is dropped: a call recorded without a channel is on the SHARED line, and
      * one whose channel is gone from the catalog is left to the REST line.
      *
      * @return list<array{kind: self::NAMED|self::SHARED, key: string, micro: int}>

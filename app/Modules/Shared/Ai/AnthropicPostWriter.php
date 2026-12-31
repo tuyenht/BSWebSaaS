@@ -168,6 +168,7 @@ final readonly class AnthropicPostWriter implements PostWriter
             task: 'write_post',
             model: $this->model ?? Cast::string(config('bs-ai.write_post.model'), 'claude-sonnet-5-5'),
             timeout: $timeout,
+            meter: $meter,
         );
         $meter?->add($response->usage->inputTokens, $response->usage->outputTokens, $response->usage->cacheReadInputTokens ?? 0, $response->usage->cacheWriteInputTokens ?? 0);
 

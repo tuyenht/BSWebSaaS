@@ -13,7 +13,10 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\MemberAuthenticatorSwitch;
 use App\Modules\Admin\Support\Members\MemberDirectory;
 use App\Modules\Admin\Support\PasskeyFirstSwitch;
+use App\Modules\Admin\Support\Settings\ChoosablePages;
 use App\Modules\Admin\Support\Settings\RefreshWebsite;
+use App\Modules\Admin\Support\Settings\SetConsentPolicyPage;
+use App\Modules\Admin\Support\Settings\SetTermsPage;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Admin\Support\Settings\SettingsStamp;
 use App\Modules\Admin\Support\Settings\SettingsWrite;
@@ -29,8 +32,10 @@ use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Shared\Support\NetworkAddress;
 use App\Modules\Shared\Support\PlatformBrand;
+use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Support\SiteMaintenance;
+use App\Modules\Storefront\Support\TermsPageLink;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -74,6 +79,10 @@ use Livewire\Component;
  * lock him out (a member in a support session is let in by support itself and is not checked).
  * Switched off, the valid addresses are kept for later. Saving it purges nothing on the edge: the
  * admin is never cached there.
+ *
+ * And which pages the footer links as the website's privacy page and its terms: two choices among the
+ * published pages, saved through SetConsentPolicyPage (the cookie notice's screen saves the same one)
+ * and SetTermsPage, and locked like support's.
  *
  * And after how many minutes without use the admin locks its screen (IdleLock): one choice for every member, off
  * by default, saved through IdleLock::set() and locked like support's.
@@ -191,6 +200,12 @@ final class AdvancedSettings extends Component
     #[Locked]
     public bool $ipTried = false;
 
+    /** The page chosen as the website's privacy page, as drafted: its ulid, or empty for none. */
+    public string $policyPage = '';
+
+    /** The page chosen as the website's terms, as drafted: its ulid, or empty for none. */
+    public string $termsPage = '';
+
     /** The minutes without use before the screen locks, as drafted: the select's value, one of IdleLock::MINUTES (updatingIdle()). */
     public string $idle = '0';
 
@@ -294,6 +309,34 @@ final class AdvancedSettings extends Component
             $this->ips[] = ['id' => ++$this->ipSeq, 'address' => $me, 'note' => Cast::string(__('admin.adv.ip.me_note'))];
         }
         $this->checkIps();
+    }
+
+    /** Only the owner moves the two page selects, never inside a support session; which page is taken is asked on save. */
+    public function updatingPolicyPage(mixed $value): void
+    {
+        $this->mayChoosePage($value);
+    }
+
+    public function updatingTermsPage(mixed $value): void
+    {
+        $this->mayChoosePage($value);
+    }
+
+    public function updatedPolicyPage(): void
+    {
+        $this->resetErrorBag('policyPage');
+    }
+
+    public function updatedTermsPage(): void
+    {
+        $this->resetErrorBag('termsPage');
+    }
+
+    private function mayChoosePage(mixed $value): void
+    {
+        abort_unless(self::mayChange(), 403);
+        app(SupportSession::class)->forbid();
+        abort_unless(is_string($value) && strlen($value) <= 26, 422);
     }
 
     /** Only the owner moves the select, never inside a support session, and only to a value it offers. */
@@ -622,7 +665,9 @@ final class AdvancedSettings extends Component
         $passkeyPart = in_array('passkey.on', $changed, true);
         $authenticatorPart = in_array('authenticator.on', $changed, true);
         $idlePart = in_array('idle.minutes', $changed, true);
-        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.') && ! str_starts_with($f, 'passkey.') && ! str_starts_with($f, 'authenticator.') && ! str_starts_with($f, 'idle.')) !== [];
+        $policyPart = in_array('legal.policy', $changed, true);
+        $termsPart = in_array('legal.terms', $changed, true);
+        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.') && ! str_starts_with($f, 'passkey.') && ! str_starts_with($f, 'authenticator.') && ! str_starts_with($f, 'idle.') && ! str_starts_with($f, 'legal.')) !== [];
 
         $confirmed = $confirmed && $this->codeAsked;
         // asked before the confirm dialog, and again under the lock below
@@ -644,7 +689,7 @@ final class AdvancedSettings extends Component
         try {
             // read what is saved under the lock: another tab's save is neither lost (the words of a
             // language not shown here) nor miscounted (each switch's audit compares with its row)
-            $written = SettingsWrite::run('advanced', function () use ($changed, $confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart, $idlePart): array {
+            $written = SettingsWrite::run('advanced', function () use ($changed, $confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart, $authenticatorPart, $idlePart, $policyPart, $termsPart): array {
                 $repository = app(SettingsRepository::class);
                 // before any part is written: a refused code part saves nothing
                 if ($codeTouched && $this->codeRefused(SiteEmbedCode::shape($repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY)))) {
@@ -659,6 +704,19 @@ final class AdvancedSettings extends Component
                     } catch (OwnAuthenticatorNeeded) {
                         throw new SettingsChangeRejected('own_app', 'authenticator');
                     }
+                }
+
+                // the owner only, never inside a support session; each reads its row under the lock, takes
+                // only a page every visitor can open, and records a change
+                if ($policyPart || $termsPart) {
+                    abort_unless(self::mayChange(), 403);
+                    app(SupportSession::class)->forbid();
+                }
+                if ($policyPart) {
+                    app(SetConsentPolicyPage::class)->handle($this->policyPage === '' ? null : $this->policyPage);
+                }
+                if ($termsPart) {
+                    app(SetTermsPage::class)->handle($this->termsPage === '' ? null : $this->termsPage);
                 }
 
                 // a touched part is written only when it differs from its row (a part never saved
@@ -755,6 +813,15 @@ final class AdvancedSettings extends Component
                 $this->askCode = false;
                 $this->codeAsked = false;
                 $this->notify(__($e->reason === 'plan' ? 'admin.int.tools_locked' : 'admin.adv.app.lock'), 'error');
+
+                return false;
+            }
+            if ($e->reason === 'choice_invalid') {
+                $this->askCode = false;
+                $this->codeAsked = false;
+                $this->addError($e->field === TermsPageLink::SETTING_KEY ? 'termsPage' : 'policyPage', Cast::string(__('admin.int.cn.policy_invalid')));
+                $this->notify(__('admin.adv.toast_invalid'), 'error');
+                $this->dispatch('adv-first-error');
 
                 return false;
             }
@@ -868,6 +935,7 @@ final class AdvancedSettings extends Component
             'inSupport' => self::inSupport(),
             'unknownText' => self::addressKnown() ? null : $this->unknownText(),
             'cannotLimitHere' => $this->cannotLimitHere(),
+            'pages' => app(ChoosablePages::class)->all($default, [$this->policyPage, $this->termsPage]),
             'idleForPage' => app(IdleLock::class)->forPage($user instanceof User ? $user : null),
             'ipRows' => $this->ipRows(),
             'ipMax' => AdminAddressLimit::MAX_ENTRIES,
@@ -998,8 +1066,9 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * The limit as it is stored now, whatever this page was opened with. Asked only for a list with an
-     * address of Cloudflare's.
+     * The limit as it is stored now, whatever this page was opened with. Asked once a request, and only for
+     * a list with an address of Cloudflare's, for a list checked from a domain that hides the visitor's own
+     * address, or after a refused save.
      *
      * @return array{on: bool, entries: list<array{address: string, note: string}>}
      */
@@ -1567,6 +1636,10 @@ final class AdvancedSettings extends Component
         $this->ipTouched = [];
         $this->ipTried = false;
 
+        $page = static fn (string $group, string $key): string => Cast::string(Cast::arr($rows->first(static fn (SiteSetting $row): bool => $row->group_name === $group && $row->key === $key)?->value)['ulid'] ?? '');
+        $this->policyPage = $page(PrivacyPolicyLink::SETTING_GROUP, PrivacyPolicyLink::SETTING_KEY);
+        $this->termsPage = $page(TermsPageLink::SETTING_GROUP, TermsPageLink::SETTING_KEY);
+
         $this->idle = (string) IdleLock::minutesIn($rows->first(static fn (SiteSetting $row): bool => $row->group_name === IdleLock::GROUP && $row->key === IdleLock::KEY)?->value);
         $this->idleExempt = ! $this->readOnly && ! self::inSupport() && app(MemberDirectory::class)->someCannotUnlock();
 
@@ -1586,7 +1659,7 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * The rows this page edits: maintenance, the embed code, the address limit, support sign-in, and the lock
+     * The rows this page edits: maintenance, the embed code, the terms and the privacy page, the address limit, support sign-in, and the lock
      * without use, the authenticator and the passkey switches (kept in the address limit's group).
      *
      * @return Builder<SiteSetting>
@@ -1594,7 +1667,8 @@ final class AdvancedSettings extends Component
     private static function rows(): Builder
     {
         return SiteSetting::query()->where(static fn (Builder $q): Builder => $q
-            ->where(static fn (Builder $m): Builder => $m->where('group_name', SiteMaintenance::GROUP)->whereIn('key', [SiteMaintenance::KEY, SiteEmbedCode::KEY]))
+            ->where(static fn (Builder $m): Builder => $m->where('group_name', SiteMaintenance::GROUP)->whereIn('key', [SiteMaintenance::KEY, SiteEmbedCode::KEY, TermsPageLink::SETTING_KEY]))
+            ->orWhere(static fn (Builder $p): Builder => $p->where('group_name', PrivacyPolicyLink::SETTING_GROUP)->where('key', PrivacyPolicyLink::SETTING_KEY))
             ->orWhere(static fn (Builder $a): Builder => $a->where('group_name', AdminAddressLimit::GROUP)->whereIn('key', [AdminAddressLimit::KEY, IdleLock::KEY, MemberAuthenticatorSwitch::KEY, PasskeyFirstSwitch::KEY]))
             ->orWhere(static fn (Builder $s): Builder => $s->where('group_name', SupportAccess::GROUP)->where('key', SupportAccess::KEY)));
     }
@@ -1657,6 +1731,8 @@ final class AdvancedSettings extends Component
         }
         $state['ip.on'] = $this->ipOn;
         $state['ip.rows'] = array_map(static fn (array $row): array => [trim($row['address']), trim($row['note'])], $this->ips);
+        $state['legal.policy'] = $this->policyPage;
+        $state['legal.terms'] = $this->termsPage;
         $state['idle.minutes'] = $this->idle;
         $state['authenticator.on'] = $this->authenticatorOn;
         $state['support.on'] = $this->supportOn;
