@@ -2753,6 +2753,9 @@ export function builder(cfg) {
                     step = Math.sign(this.moving.to - at) || step;
                     const from = at;
                     const to = there(from + step);
+                    if (done && to === from) {
+                        break; // the page got shorter meanwhile: the place asked for is gone
+                    }
                     await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](from);
                     done = true;
                     this.track();

@@ -4711,6 +4711,15 @@ test('«Lên» and «Xuống» pressed again while the block is on its way move 
     await over;
     assert.deepEqual([past.calls, past.b.sel], [[['up', 1], ['down', 0]], 1], 'a press past the end takes nothing from the next one');
 
+    const short = rig(4, 1);
+    const gone = short.b.move(1, 1);
+    await short.tick();
+    short.b.move(1, 1);
+    short.b.liveCount = () => 3;
+    await short.next();
+    await Promise.race([gone, short.tick().then(short.tick)]);
+    assert.deepEqual([short.calls, short.b.sel, short.b.busy], [[['down', 1]], 2, false], 'a page that got shorter meanwhile ends the move');
+
     const other = rig(3, 0);
     const mine = other.b.move(0, 1);
     await other.tick();
