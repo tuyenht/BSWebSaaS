@@ -34,6 +34,21 @@ final class WebAnalytics
     }
 
     /**
+     * The token in what a person typed or pasted: the token itself (any letter case) or Cloudflare's
+     * whole snippet, of which nothing but the token is taken. Null when there is none.
+     */
+    public static function extract(string $typed): ?string
+    {
+        $typed = trim($typed);
+        if (preg_match('/["\']?token["\']?\s*:\s*["\']([0-9a-f]{32})["\']/i', $typed, $found) === 1) {
+            $typed = $found[1];
+        }
+        $token = strtolower($typed);
+
+        return self::valid($token) ? $token : null;
+    }
+
+    /**
      * The value of the snippet's data-cf-beacon attribute, in Cloudflare's own shape. The token is
      * JSON-encoded with quotes, apostrophes, tags and ampersands escaped, so the value is safe inside
      * the single-quoted attribute even if the pattern above were ever loosened.
