@@ -218,6 +218,22 @@ it('leaves unlimited members, owners, admins and super_admins as they were, rows
     expect($answers)->toBe(array_fill(0, 4, [true, true, true]));
 });
 
+it('refuses to schedule a post that was filed outside the limits after the screen loaded it', function (): void {
+    [$jobs, , $news] = cwTree();
+    $lan = cwMember('editor');
+    cwLimit($lan, $jobs);
+    $draft = cwEntry($lan, 'draft', $jobs);
+
+    $refusal = cwRefusal(function () use ($draft, $news, $lan): void {
+        $loaded = Entry::query()->with('taxonomies')->findOrFail($draft->id);
+        DB::table('entry_taxonomies')->where('entry_id', $draft->id)->where('position', 0)->update(['taxonomy_id' => $news->id]);
+        app(TransitionEntryStatus::class)->handle($loaded, EntryStatus::Scheduled, $lan, now()->addDay());
+    });
+
+    expect($refusal)->toBe('denied')
+        ->and(cwStatus($draft))->toBe('draft');
+});
+
 it('refuses the status roads outside the limits: publish, send, draft, take off the website, schedule', function (): void {
     [$jobs, , $news] = cwTree();
     $lan = cwMember('editor');

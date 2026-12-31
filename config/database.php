@@ -197,6 +197,11 @@ return [
             'persistent' => env('REDIS_PERSISTENT', false),
         ],
 
+        // `loading_wait`, in seconds: after a restart the server takes connections before it has read its data
+        // back, and refuses every command until then. A command refused this way was not run, so the app asks
+        // again for up to this long, counted once per request or job however many commands and connections it
+        // uses; after that the refusal is an error. 0, or no such line: no wait. Horizon copies the
+        // connection it is given (`use`, config/horizon.php), and this line with it.
         'default' => [
             'url' => env('REDIS_URL'),
             'host' => env('REDIS_HOST', '127.0.0.1'),
@@ -208,11 +213,12 @@ return [
             'backoff_algorithm' => env('REDIS_BACKOFF_ALGORITHM', 'decorrelated_jitter'),
             'backoff_base' => env('REDIS_BACKOFF_BASE', 100),
             'backoff_cap' => env('REDIS_BACKOFF_CAP', 1000),
+            'loading_wait' => 2,
         ],
 
         // The store of 'default', for numbers nobody waits for: a store that hangs is given up on at once, not
-        // after PHP's own 60 seconds, and never asked again. The limits are in seconds; looking up the name of the
-        // host is outside them.
+        // after PHP's own 60 seconds, and never asked again, also while it is loading (no `loading_wait`). The
+        // limits are in seconds; looking up the name of the host is outside them.
         'counts' => [
             'url' => env('REDIS_URL'),
             'host' => env('REDIS_HOST', '127.0.0.1'),
@@ -236,6 +242,7 @@ return [
             'backoff_algorithm' => env('REDIS_BACKOFF_ALGORITHM', 'decorrelated_jitter'),
             'backoff_base' => env('REDIS_BACKOFF_BASE', 100),
             'backoff_cap' => env('REDIS_BACKOFF_CAP', 1000),
+            'loading_wait' => 2,
         ],
 
     ],

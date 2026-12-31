@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Categories;
 
 use App\Modules\Admin\Livewire\Concerns\FillsFormWithAi;
+use App\Modules\Admin\Livewire\Concerns\SaysTryAgain;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\Ai\AiFormTexts;
@@ -58,6 +59,7 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 use Livewire\Component;
+use Throwable;
 
 /**
  * The Chuyên mục screen (design 10) for one section (`?section=`, CategorySections): the post
@@ -87,6 +89,7 @@ use Livewire\Component;
 final class Index extends Component
 {
     use FillsFormWithAi;
+    use SaysTryAgain;
     use WithMediaLibraryPicker;
 
     /** The fields "save" accepts in its data, each a language → text map. */
@@ -640,7 +643,8 @@ final class Index extends Component
 
     /**
      * Resolve the section the person may see, run $run — for a change ($write), inside one
-     * transaction that takes the tree lock first — and turn a refusal into its reason.
+     * transaction that takes the tree lock first — and turn a refusal into its reason. A change that met another
+     * one on the way (a lock conflict) is taken back whole, and the person is told to try again.
      *
      * @param  Closure(array{key: string, label: string, vocabulary: string, root: int|null, prefix: string}): array<string, mixed>  $run
      * @return array<string, mixed>
@@ -668,6 +672,12 @@ final class Index extends Component
             });
         } catch (TaxonomyChangeRejectedException $refusal) {
             return $this->refused($refusal->reason, $refusal->count, $found['key']);
+        } catch (Throwable $e) {
+            if (! $write) {
+                throw $e;
+            }
+
+            return ['ok' => false, 'reason' => 'conflict', 'message' => $this->conflict($e)];
         }
     }
 

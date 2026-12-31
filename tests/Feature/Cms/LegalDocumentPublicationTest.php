@@ -117,6 +117,12 @@ function ldpMissing(Closure $change): ?array
     return null;
 }
 
+/** @return list<string> what $post lacks to be on the website, as the rule answers a publish of every language */
+function ldpLacks(Entry $post): array
+{
+    return ldpMissing(static fn () => app(LegalDocumentPublication::class)->guard($post)) ?? [];
+}
+
 /** A loose category of the current website, in no section unless $parent is in one. */
 function ldpCategory(?Taxonomy $parent = null): Taxonomy
 {
@@ -245,9 +251,17 @@ it('leaves the posts of other sections, and posts with no category, as they were
 
         // a listed post of another section never has its facts read
         $news = Entry::query()->with('taxonomies')->latest('id')->skip(1)->firstOrFail();
-        app(LegalDocumentPublication::class)->missing($news);   // the section is remembered for the request
+        app(SectionResolver::class)->forEntry($news);   // the section is remembered for the request
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        app(LegalDocumentPublication::class)->guard($news);
+        $sql = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+        // the lock of the sections, and the post's section as it is stored now
         expect($news->taxonomies)->toHaveCount(1)
-            ->and(countQueries(fn () => app(LegalDocumentPublication::class)->missing($news)))->toBe(0);
+            ->and($sql)->toHaveCount(2)
+            ->and($sql[0])->toContain('pg_advisory_xact_lock_shared')
+            ->and($sql[1])->toContain('content_section_categories');
     });
 });
 
@@ -432,7 +446,7 @@ it('never lets a restore put a post without facts on the website after its categ
         Livewire::actingAs($publisher)->test(Index::class, ['type' => 'post'])->call('restore', $post->ulid);
         $back = Entry::query()->findOrFail($post->id);
         expect($back->status)->toBe('published')
-            ->and(app(LegalDocumentPublication::class)->missing($back))->toBe([]);
+            ->and(ldpLacks($back))->toBe([]);
 
         // one with its facts, or a draft, does not stand in the way from the Trash
         ldpFacts($back);
@@ -441,7 +455,7 @@ it('never lets a restore put a post without facts on the website after its categ
         expect(ldpRefusal($move))->toBe('section_locked')
             ->and(ldpRefusal($merge))->toBeNull();
         Entry::onlyTrashed()->findOrFail($post->id)->restore();
-        expect(app(LegalDocumentPublication::class)->missing(Entry::query()->findOrFail($post->id)))->toBe([]);
+        expect(ldpLacks(Entry::query()->findOrFail($post->id)))->toBe([]);
     });
 });
 
@@ -457,7 +471,7 @@ it('never lets a restore put a document without a type on the website after its 
         $back = Entry::query()->findOrFail($post->id);
         expect($back->status)->toBe('published')
             ->and($back->primaryCategory()?->id)->toBe($type->id)
-            ->and(app(LegalDocumentPublication::class)->missing($back))->toBe([]);
+            ->and(ldpLacks($back))->toBe([]);
     });
 });
 
@@ -474,7 +488,7 @@ it('refuses to delete a category when the next one would make a live post a docu
         ldpFacts($unready, ['doc_number' => '30/2026']);
         expect(ldpRefusal(ldpDetach($first)))->toBeNull()
             ->and($unready->fresh()->primaryCategory()?->id)->toBe($type->id)
-            ->and(app(LegalDocumentPublication::class)->missing($unready->fresh()))->toBe([]);
+            ->and(ldpLacks($unready->fresh()))->toBe([]);
 
         // posts that were never documents lose their only category as before
         $plain = ldpCategory();
@@ -489,7 +503,7 @@ it('lets a type be deleted when the document still has another one, and not when
         $typeB = ldpSection();
         $root = Taxonomy::query()->findOrFail($typeB->parent_id);
         $news = ldpSection('tin_tuc');
-        $missing = static fn (Entry $post): array => app(LegalDocumentPublication::class)->missing($post->fresh());
+        $missing = static fn (Entry $post): array => ldpLacks($post->fresh());
 
         // with another type left, a type may go; with the section's own category left, or none, it may not
         $typeA = ldpCategory($root);
@@ -580,7 +594,7 @@ it('counts the published posts that break the rule, and leaves a section nested 
             ->and($rule->newlyUnfinished(array_slice($ids, 0, 3)))->toBe(5)
             ->and($rule->newlyUnfinished($ids))->toBe(0);
         foreach ($wrong as $post) {
-            expect($rule->missing(Entry::withTrashed()->findOrFail($post->id)))->not->toBe([]);   // post by post, the same answer
+            expect(ldpLacks(Entry::withTrashed()->findOrFail($post->id)))->not->toBe([]);   // post by post, the same answer
         }
     });
     app(Tenancy::class)->enter(2, function (): void {
@@ -605,10 +619,10 @@ it('refuses to take the last category off a live document, whatever else the pos
         $post = ldpLive([$type], '71/2026');
         app(EntryCategoryWriter::class)->assign($post, [$news->id], null);
         expect($post->legalDocument()->exists())->toBeTrue()
-            ->and(app(LegalDocumentPublication::class)->missing($post->fresh()))->toBe([]);
+            ->and(ldpLacks($post->fresh()))->toBe([]);
         // …but with no category at all it would be a document again, without a type
         expect(ldpRefusal(ldpDetach($news)))->toBe('documents_incomplete')
-            ->and(app(LegalDocumentPublication::class)->missing($post->fresh()->setRelation('taxonomies', new Collection)))->toBe(['type']);
+            ->and(ldpLacks($post->fresh()->setRelation('taxonomies', new Collection)))->toBe(['type']);
         $post->update(['status' => 'draft']);
         expect(ldpRefusal(ldpDetach($news)))->toBeNull();
     });

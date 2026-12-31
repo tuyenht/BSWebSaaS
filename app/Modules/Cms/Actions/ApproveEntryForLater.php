@@ -12,6 +12,7 @@ use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
+use App\Modules\Cms\Exceptions\SectionChangedMeanwhileException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -93,7 +94,7 @@ final readonly class ApproveEntryForLater
      *
      * @throws SchedulePastException the time is missing or not after now (judged on the locked row)
      * @throws EntryNotGovernedException no workflow governs the post (the caller should use tier-1)
-     * @throws InvalidTransitionException not a publishing move from where the post stands, or it is already live or scheduled
+     * @throws InvalidTransitionException not a publishing move from where the post stands, it is already live or scheduled, or its section changed meanwhile
      * @throws IncompleteLegalDocumentException a post of the document library without its file
      * @throws AuthorizationException the actor may not make that move on this post, or it is in the Trash
      */
@@ -111,13 +112,18 @@ final readonly class ApproveEntryForLater
                 throw new SchedulePastException;
             }
             ExpiredContentException::guard($entry->expires_at, $publishAt);
-            $this->documents->guardTime($entry);
+            $workflow = $this->workflows->forEntry($entry);
+            try {
+                $this->documents->guardTime($entry);
+            } catch (SectionChangedMeanwhileException) {
+                throw InvalidTransitionException::wrongOrigin($transitionKey, $entry->status);   // this flow is not its section's any more
+            }
             PublishBlockedException::guard($entry, going: [$locale]);
             if (! $entry->translationFor($locale) instanceof EntryTranslation) {
                 throw InvalidTransitionException::notDefined($transitionKey);
             }
 
-            $workflow = $this->workflows->forEntry($entry) ?? throw EntryNotGovernedException::for($entry->id);
+            $workflow ??= throw EntryNotGovernedException::for($entry->id);
             // Only a first publication is scheduled (board 17: a live post, or one already approved for later, is not).
             // A scheduled post with no approver on record (their account was deleted before its time) is back in
             // the review inbox, waiting: another approver may approve it for later again.
@@ -160,10 +166,11 @@ final readonly class ApproveEntryForLater
                 'transition' => $transitionKey,
                 'publish_at' => $publishAt->format(DATE_ATOM),
             ]);
-        });
 
-        $local = app(SiteTime::class)->forDisplay($publishAt);
-        $this->notifier->scheduled($entry, $locale, $actor, $local !== null ? $local->format('d/m/Y · H:i') : '');
+            // part of the same step: a clash here takes both back
+            $local = app(SiteTime::class)->forDisplay($publishAt);
+            $this->notifier->scheduled($entry, $locale, $actor, $local !== null ? $local->format('d/m/Y · H:i') : '');
+        });
     }
 
     /**
@@ -181,8 +188,8 @@ final readonly class ApproveEntryForLater
      */
     public function cancel(Entry $entry, User $actor, ?EntryStatus $then = null): bool
     {
-        $step = null;
-        $moved = DB::transaction(function () use ($entry, $actor, &$step): bool {
+        return DB::transaction(function () use ($entry, $actor, $then): bool {
+            $step = null;
             Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->refresh();
             if ($entry->status !== EntryStatus::Scheduled->value || $entry->scheduled_by === null) {
@@ -211,19 +218,16 @@ final readonly class ApproveEntryForLater
             }
             EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $entry->status, 'workflow', $actor, ['unscheduled' => true]);
 
-            return true;
-        });
-
-        if ($moved) {
+            // part of the same step, like the notice of an approval for later
             $locale = $this->localeOf($entry);
             if ($locale !== null) {
                 $then === null
                     ? $this->notifier->unscheduled($entry, $locale, $actor, $step)
                     : $this->notifier->unscheduled($entry, $locale, $actor, null, $then === EntryStatus::Archived);
             }
-        }
 
-        return $moved;
+            return true;
+        });
     }
 
     /**
