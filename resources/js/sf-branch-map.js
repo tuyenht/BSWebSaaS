@@ -35,6 +35,11 @@ for (const root of document.querySelectorAll('[data-sf-bmap]')) {
         part('addr').textContent = d.addr;
         part('addr').hidden = !d.addr;
         part('approx').hidden = !d.approx;
+        const call = part('call');
+        if (call) {
+            call.href = d.tel;
+            call.hidden = !d.tel;
+        }
         address = d.addr;
         if (copy) {
             copy.hidden = !address;
