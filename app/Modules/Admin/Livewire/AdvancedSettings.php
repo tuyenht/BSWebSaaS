@@ -1248,7 +1248,7 @@ final class AdvancedSettings extends Component
     {
         $messages = $was['messages'];
         foreach ($this->locales() as $lc) {
-            if (! in_array('messages.'.$lc, $changed, true)) {
+            if (! array_key_exists($lc, $this->messages) || ! in_array('messages.'.$lc, $changed, true)) {
                 continue;
             }
             $text = trim($this->messages[$lc] ?? '');
@@ -1382,9 +1382,11 @@ final class AdvancedSettings extends Component
     {
         $state = ['on' => $this->maintenanceOn];
         foreach ($this->locales() as $lc) {
-            // a language switched on since this page was opened is no change of this tab until something is typed for it
-            if (array_key_exists($lc, $this->messages)) {
-                $state['messages.'.$lc] = trim($this->messages[$lc]);
+            // an empty box is a change only where words were shown: a language switched on since this page
+            // was opened may have words this tab never showed
+            $text = trim($this->messages[$lc] ?? '');
+            if ($text !== '' || isset($this->savedState['messages.'.$lc])) {
+                $state['messages.'.$lc] = $text;
             }
         }
         $state['reopen'] = trim($this->reopenDate).' '.trim($this->reopenTime);

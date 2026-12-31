@@ -463,26 +463,30 @@ it('never writes back what this tab left alone: the switch, the words and the re
     'the website was closed elsewhere, with words and a time' => ['{"on":false,"messages":{},"reopens_at":null}', ['messages.vi' => 'Đang nâng cấp.', 'reopenDate' => '2026-12-20', 'reopenTime' => '08:00']],
 ]);
 
-it('keeps the words of a language switched on after this tab was opened', function (?string $typed, string $kept): void {
-    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => true, 'messages' => ['vi' => 'Bảo trì', 'en' => 'Back soon.'], 'reopens_at' => null]]));
+it('keeps the words of a language switched on after this tab was opened', function (array $typed, array $kept): void {
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'maintenance'], ['value' => ['on' => true, 'messages' => ['vi' => 'Bảo trì', 'en' => 'Back soon.', 'ja' => '準備中'], 'reopens_at' => null]]));
     $owner = blockLibraryUser(1, 'owner');
 
     app(Tenancy::class)->enter(1, function () use ($owner, $typed, $kept): void {
         $tab = Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertDontSee('Lời nhắn — English');
-        DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+        foreach (['en', 'ja'] as $locale) {
+            DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => $locale, 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
         app(SiteLocale::class)->forget();
 
         $tab->set('addresses', '203.0.113.24')->assertSee('Lời nhắn — English');
-        if ($typed !== null) {
-            $tab->set('messages.en', $typed);
+        foreach ($typed as [$field, $value]) {
+            $tab->set($field, $value);
         }
-        $tab->call('save')->assertReturned(true)->assertSet('messages.en', $kept);
+        $tab->call('save')->assertReturned(true)->assertSet('messages', $kept);
     });
 
-    expect(advStored())->toEqual(['on' => true, 'messages' => ['vi' => 'Bảo trì', 'en' => $kept], 'reopens_at' => null, 'addresses' => ['203.0.113.24']]);
+    expect(advStored())->toEqual(['on' => true, 'messages' => $kept, 'reopens_at' => null, 'addresses' => ['203.0.113.24']]);
 })->with([
-    'nothing typed for it' => [null, 'Back soon.'],
-    'new words typed for it' => ['Open again on Monday.', 'Open again on Monday.'],
+    'nothing typed for either' => [[], ['vi' => 'Bảo trì', 'en' => 'Back soon.', 'ja' => '準備中']],
+    // the browser sends the words of every language when a box is typed in for the first time
+    'words typed for one of two' => [[['messages', ['vi' => 'Bảo trì', 'en' => 'Open again on Monday.']]], ['vi' => 'Bảo trì', 'en' => 'Open again on Monday.', 'ja' => '準備中']],
+    'typed, then cleared' => [[['messages', ['vi' => 'Bảo trì', 'en' => 'Open']], ['messages.en', '']], ['vi' => 'Bảo trì', 'en' => 'Back soon.', 'ja' => '準備中']],
 ]);
 
 it('lets support change the list for the owner, recorded as the switch is', function (): void {
