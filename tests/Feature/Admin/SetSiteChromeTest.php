@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-use App\Models\User;
+use App\Modules\Identity\Models\User;
 use App\Modules\Admin\Support\Settings\SetSiteChrome;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
-use App\Modules\Rbac\Support\TeamContext;
+use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Models\SiteSetting;
-use App\Modules\Tenancy\Tenancy;
+use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
 
 beforeEach(function (): void {
