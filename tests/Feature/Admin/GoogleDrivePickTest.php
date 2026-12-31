@@ -16,6 +16,7 @@ use App\Modules\Admin\Support\SocialAuth;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Media\Exceptions\DriveFileRefusedException;
 use App\Modules\Media\Jobs\DeleteLargeMediaFolder;
 use App\Modules\Media\Models\MediaFolder;
 use App\Modules\Rbac\Context\TeamContext;
@@ -801,8 +802,19 @@ it('draws the pane in the picker dialog and in the media library', function (str
         ->and($pane->getAttribute('data-start-url'))->toBe(route('admin.media.sources.drive'))
         ->and($doc->querySelector('button[wire\\:click="backToPickerSources"]'))->not->toBeNull()
         ->and(trim((string) $pane->querySelector('[data-gd-state="start"] h3')?->textContent))->toBe(__('media.drive_title'))
-        ->and($html)->not->toContain(GDP_CLIENT)->not->toContain(GDP_SECRET);
+        ->and($html)->not->toContain(GDP_CLIENT)->not->toContain(GDP_SECRET)
+        // a picture field takes pictures only, and says so
+        ->and($pane->getAttribute('data-pictures-only'))->toBe($host === 'dialog' ? '1' : '')
+        ->and((string) $pane->querySelector('[data-gd-state="start"]')?->textContent)->toContain($host === 'dialog' ? 'JPG, PNG, WebP hoặc GIF · tối đa 10 MB' : 'JPG, PNG, WebP, GIF hoặc PDF · tối đa 10 MB');
 })->with(['dialog', 'library']);
+
+it('has a sentence for each reason a file of the pick did not come', function (): void {
+    foreach ((new ReflectionClass(DriveFileRefusedException::class))->getReflectionConstants() as $reason) {
+        if ($reason->getDeclaringClass()->getName() === DriveFileRefusedException::class) {
+            expect((new DriveFileRefusedException((string) $reason->getValue()))->userMessage())->not->toStartWith('media.');
+        }
+    }
+});
 
 it('answers the way back with a page that only says whether the files arrived', function (bool $arrived): void {
     gdpGoogle();

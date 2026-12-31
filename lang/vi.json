@@ -3963,7 +3963,7 @@
     "media.picker_back_sources": "Nguồn",
     "media.drive_title": "Chọn ảnh từ Google Drive",
     "media.drive_intro": "Bạn chọn ảnh ở cửa sổ của Google. Chúng tôi chỉ nhận những ảnh bạn chọn, chép vào thư viện của website.",
-    "media.drive_limits": "Mỗi lần chọn tối đa :count tệp · JPG, PNG, WebP, GIF hoặc PDF · tối đa :max MB mỗi tệp",
+    "media.drive_limits": "Mỗi lần chọn tối đa :count tệp · :types · tối đa :max MB mỗi tệp",
     "media.drive_lock": "Bạn đăng nhập ở trang của Google, chúng tôi không thấy mật khẩu.",
     "media.drive_wait": "Đang chờ bạn chọn ảnh ở cửa sổ Google. Chọn xong, ảnh sẽ tự hiện ở đây.",
     "media.drive_wait_hint": "Không thấy cửa sổ? Có thể nó đang nằm sau cửa sổ này. Bấm «Mở lại cửa sổ Google».",

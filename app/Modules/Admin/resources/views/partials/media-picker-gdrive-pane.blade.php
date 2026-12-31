@@ -6,8 +6,16 @@
     $maxMb = (int) (\App\Modules\Media\Actions\UploadMedia::MAX_KB / 1024);
     $maxFiles = \App\Modules\Admin\Http\Controllers\GoogleDrivePickController::MAX_FILES;
     $max = \App\Modules\Shared\Support\Bytes::megabytes(\App\Modules\Media\Actions\UploadMedia::MAX_KB * 1024, 0);
+    // a picture field takes pictures only; the library page takes each type the server does
+    $names = [];
+    foreach (\App\Modules\Media\Actions\UploadMedia::MIME_EXT as $mime => $ext) {
+        if ($pickerManageMode || str_starts_with($mime, 'image/')) {
+            $names[] = $ext === 'webp' ? 'WebP' : strtoupper($ext);
+        }
+    }
+    $lastName = (string) array_pop($names);
+    $types = __('media.picker_type_list', ['list' => implode(__('media.picker_type_sep'), $names), 'last' => $lastName]);
     $gdMsgs = [
-        // a picture field takes pictures only; the library page takes each type the server does
         'unsupported_type' => __($pickerManageMode ? 'media.up_err_unsupported_type' : 'media.up_err_unsupported_type_image'),
         'too_large' => __('media.up_err_too_large', ['max' => $max]),
         'unexpected' => __('media.up_err_unexpected'),
@@ -39,6 +47,7 @@
 <div class="flex w-full min-w-0 flex-1 flex-col items-center gap-4 px-5 py-7" wire:ignore wire:key="mp-gdrive"
      x-data="pickerGdrive"
      data-picker-gdrive
+     data-pictures-only="{{ $pickerManageMode ? '' : '1' }}"
      data-start-url="{{ route('admin.media.sources.drive') }}"
      data-status-url="{{ route('admin.media.sources.status') }}"
      data-files-url="{{ route('admin.media.sources.files') }}"
@@ -57,7 +66,7 @@
             <span data-gd-start-icon="retry" aria-hidden="true" hidden><x-bs-admin::icon name="ri-refresh" class="size-[1em]" /></span>
             <span data-gd-start-label>{{ __('media.drive_title') }}</span>
         </button>
-        <p class="m-0 text-[calc(0.8125rem+var(--user-text-boost))] text-text-muted">{{ __('media.drive_limits', ['count' => $maxFiles, 'max' => $maxMb]) }}</p>
+        <p class="m-0 text-[calc(0.8125rem+var(--user-text-boost))] text-text-muted">{{ __('media.drive_limits', ['count' => $maxFiles, 'types' => $types, 'max' => $maxMb]) }}</p>
         <p class="m-0 inline-flex items-start gap-[5px] text-left text-[calc(0.75rem+var(--user-text-boost))] text-text-muted">
             <x-bs-admin::icon name="ri-lock-2" class="mt-0.5 size-[1em] shrink-0" /><span>{{ __('media.drive_lock') }}</span>
         </p>

@@ -6,7 +6,6 @@ namespace App\Modules\Media\Exceptions;
 
 use App\Modules\Tenancy\Context\CurrentSite;
 use DomainException;
-use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -48,11 +47,9 @@ final class DriveFileRefusedException extends DomainException
         return new self(self::FETCH_FAILED);
     }
 
-    /** The sentence `media.drive_err_{reason}` in the current locale, or the plain «try again» while there is none. */
+    /** The sentence of the reason, in the current locale. */
     public function userMessage(): string
     {
-        $key = 'media.drive_err_'.$this->reason;
-
-        return __(Lang::has($key) ? $key : 'media.err_unexpected');
+        return __('media.drive_err_'.$this->reason);
     }
 }

@@ -3963,7 +3963,7 @@
     "media.picker_back_sources": "ソース",
     "media.drive_title": "Google ドライブから画像を選ぶ",
     "media.drive_intro": "画像は Google のウィンドウで選びます。当社が受け取るのは選んだ画像だけで、ウェブサイトのライブラリにコピーします。",
-    "media.drive_limits": "一度に最大 :count 件 · JPG、PNG、WebP、GIF、PDF · 1 件あたり最大 :max MB",
+    "media.drive_limits": "一度に最大 :count 件 · :types · 1 件あたり最大 :max MB",
     "media.drive_lock": "ログインは Google のページで行います。当社がパスワードを見ることはありません。",
     "media.drive_wait": "Google のウィンドウで画像が選ばれるのを待っています。選び終わると、ここに自動で表示されます。",
     "media.drive_wait_hint": "ウィンドウが見当たりませんか？このウィンドウの後ろにあるかもしれません。「Google のウィンドウを開き直す」を押してください。",

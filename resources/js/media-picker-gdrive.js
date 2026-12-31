@@ -272,10 +272,13 @@ export function createPickerGdrive(el) {
             return;
         }
         rows = data.files.map((f) => {
-            const row = { index: f.index, name: f.name || fill(labels.nth, { n: f.index + 1 }), size: f.size, st: 'wait', msg: '', retry: false, el: null };
+            const pdf = f.mime === 'application/pdf';
+            const row = { index: f.index, name: f.name || fill(labels.nth, { n: f.index + 1 }), pdf, size: f.size, st: 'wait', msg: '', retry: false, el: null };
+            // a picture field takes no PDF, like its «Ảnh trong máy»
+            const error = pdf && el.dataset.picturesOnly ? 'unsupported_type' : f.error;
             // a file Google could not be asked about is asked again by its import
-            if (f.error && f.error !== 'fetch_failed') {
-                Object.assign(row, { st: 'err', msg: fill(msgs[f.error] ?? msgs.unexpected, { size: size(f.size ?? 0) }) });
+            if (error && error !== 'fetch_failed') {
+                Object.assign(row, { st: 'err', msg: fill(msgs[error] ?? msgs.unexpected, { size: size(f.size ?? 0) }) });
                 owed = true;
             }
 
@@ -381,7 +384,7 @@ export function createPickerGdrive(el) {
         node.dataset.st = row.st === 'wait' ? 'run' : row.st;
         const thumb = make('span', 'mp-upth');
         thumb.setAttribute('aria-hidden', 'true');
-        thumb.append(icon(row.st === 'err' ? 'warn' : /\.pdf$/i.test(row.name) ? 'pdf' : 'image'));
+        thumb.append(icon(row.st === 'err' ? 'warn' : row.pdf ? 'pdf' : 'image'));
         const main = make('div', 'mp-upmain');
         const top = make('div', 'mp-upr');
         const name = make('span', 'mp-upnm');

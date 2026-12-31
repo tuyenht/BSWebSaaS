@@ -137,6 +137,22 @@ test('waiting, then ready: the files come one at a time and the page is told onc
     assert.equal(q('[data-gd-more]').hidden, false);
 });
 
+test('a picture field asks for no PDF; the library page takes it', async () => {
+    const pdf = { name: 'thực đơn.pdf', mime: 'application/pdf' };
+    el.dataset.picturesOnly = '1';
+    ready({}, pdf);
+    answers.import = [ok()];
+    await go();
+    assert.deepEqual(sent('import').map((c) => c.body.index), [0]);
+    assert.deepEqual(rows(), [['ảnh 1.jpg', 'Xong'], ['thực đơn.pdf', 'Chưa thêm được']]);
+    assert.equal(q('.mp-upmsg').textContent, 'sai loại');
+    el.dataset.picturesOnly = '';
+    press('more');
+    await pass(2000);
+    await run();
+    assert.deepEqual(rows()[1], ['thực đơn.pdf', 'Xong']);
+});
+
 test('all in: the pick is forgotten and the event carries no failure', async () => {
     ready({});
     answers.import = [ok()];

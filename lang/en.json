@@ -3963,7 +3963,7 @@
     "media.picker_back_sources": "Sources",
     "media.drive_title": "Choose pictures from Google Drive",
     "media.drive_intro": "You choose the pictures in Google’s own window. We receive only the ones you choose and copy them into your website’s library.",
-    "media.drive_limits": "Up to :count files at a time · JPG, PNG, WebP, GIF or PDF · up to :max MB per file",
+    "media.drive_limits": "Up to :count files at a time · :types · up to :max MB per file",
     "media.drive_lock": "You sign in on Google’s page; we never see your password.",
     "media.drive_wait": "Waiting for you to choose pictures in the Google window. When you are done, they appear here by themselves.",
     "media.drive_wait_hint": "Can’t see the window? It may be behind this one. Press “Reopen the Google window”.",
