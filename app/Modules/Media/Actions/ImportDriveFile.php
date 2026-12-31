@@ -1,0 +1,77 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Media\Actions;
+
+use App\Modules\Media\Exceptions\DriveFileRefusedException;
+use App\Modules\Media\Exceptions\MediaRejectedException;
+use App\Modules\Media\Jobs\DeleteLargeMediaFolder;
+use App\Modules\Media\Models\Media;
+use App\Modules\Media\Models\MediaFolder;
+use App\Modules\Media\Services\GoogleDriveFiles;
+use App\Modules\Media\Support\MediaKey;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteDirectory;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use SensitiveParameter;
+use Throwable;
+
+/**
+ * Brings one file chosen in Google Drive into the library of the current website. Its bytes, checked by
+ * GoogleDriveFiles, go to the `_incoming/` staging with the same ownership record as a presigned upload, and
+ * RegisterMediaUpload does the rest: size, type, duplicates, the Trash and the storage limit are those of any
+ * upload. A file it refuses leaves nothing in the staging.
+ */
+final readonly class ImportDriveFile
+{
+    public function __construct(
+        private GoogleDriveFiles $drive,
+        private RegisterMediaUpload $register,
+        private CurrentSite $current,
+        private SiteDirectory $sites,
+    ) {}
+
+    /**
+     * @param  string  $name  the file's name as GoogleDriveFiles::describe() gave it
+     * @param  float  $seconds  the longest the download may take
+     * @param  bool  $mayRestore  as in RegisterMediaUpload
+     * @param  int|null  $folderId  the folder the file is for; one deleted, or being deleted, meanwhile leaves the
+     *                              file in no folder, as an upload from the computer does
+     *
+     * @throws DriveFileRefusedException|MediaRejectedException
+     */
+    public function handle(#[SensitiveParameter] string $accessToken, string $id, string $name, float $seconds, ?int $createdBy, bool $mayRestore, ?int $folderId): Media
+    {
+        MediaKey::assertConfigured();
+
+        ['bytes' => $bytes, 'ext' => $ext] = $this->drive->fetch($accessToken, $id, $seconds);
+
+        $tempKey = MediaKey::STAGING_SEGMENT.'/'.(Str::slug($this->sites->nameOfCurrent($this->current)) ?: 'site').'/drive-'.Str::ulid().'.'.$ext;
+        $disk = Storage::disk(MediaKey::disk());
+        if (! $disk->put($tempKey, $bytes)) {
+            throw MediaRejectedException::storageFailed('drive');
+        }
+        unset($bytes); // registering reads the file back: one copy in memory at a time
+        $claim = PresignMediaUpload::ownershipKey($tempKey);
+
+        try {
+            Cache::put($claim, $this->current->id(), now()->addMinutes(5));
+
+            return $this->register->handle($tempKey, $name, $createdBy, mayRestore: $mayRestore, folderId: $this->folder($folderId));
+        } catch (Throwable $fault) {
+            $disk->delete($tempKey);
+            Cache::forget($claim);
+
+            throw $fault;
+        }
+    }
+
+    /** The folder while this website still has it and it is not being deleted; asked after the download. */
+    private function folder(?int $id): ?int
+    {
+        return $id !== null && MediaFolder::query()->whereKey($id)->exists() && ! DeleteLargeMediaFolder::pending($this->current->id(), $id) ? $id : null;
+    }
+}

@@ -8,6 +8,7 @@ use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\Media\PickState;
+use App\Modules\Admin\Support\Media\PickTicket;
 use App\Modules\Admin\Support\Media\PictureSources;
 use App\Modules\Admin\Support\OAuthError;
 use App\Modules\Admin\Support\OAuthFlow;
@@ -330,8 +331,8 @@ final readonly class OAuthController
 
     /**
      * Google's answer to a pick of pictures waits, unexchanged, for the website it began on: only there can
-     * the browser, the session and the member be checked first. An error travels as the state it leads to,
-     * never in Google's words. An origin that is no verified domain of a site gets nothing, as in callback().
+     * the browser, the session and the member be checked first. An error travels as the state or the
+     * reason it leads to, never in Google's words. An origin that is no verified domain of a site gets nothing, as in callback().
      *
      * @param  array<array-key, mixed>  $state  what the start kept
      */
@@ -345,6 +346,7 @@ final readonly class OAuthController
         $error = $request->query('error');
         $failure = match (true) {
             $error === 'access_denied' => PickState::Cancelled->value,
+            $error === 'admin_policy_enforced', $error === 'org_internal' => PickTicket::ORGANISATION,
             $error !== null || ! is_string($code) || preg_match('/\A[\x21-\x7E]{1,2048}\z/', $code) !== 1 => PickState::Failed->value,
             default => null,
         };

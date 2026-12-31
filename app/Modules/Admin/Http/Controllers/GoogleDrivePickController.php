@@ -17,6 +17,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Jobs\DeleteLargeMediaFolder;
 use App\Modules\Media\Models\MediaFolder;
+use App\Modules\Media\Services\GoogleDriveFiles;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
@@ -34,15 +35,12 @@ use Throwable;
  * exchanges nothing for this purpose: it hands Google's code back here under a single-use token. finish()
  * exchanges it only in the browser, the session and for the member that began, on the same website and host,
  * and leaves the access token and the ids of the chosen files in the ticket. What came of the pick is read
- * from the ticket, never from an address.
+ * from the ticket (GoogleDriveImportController), never from an address.
  */
 final readonly class GoogleDrivePickController
 {
-    /** The most files one pick takes. */
+    /** The most files one pick takes; a pick of more is refused whole. */
     public const int MAX_FILES = 20;
-
-    /** A Drive file id. */
-    private const string FILE_ID = '/\A[A-Za-z0-9_-]{10,128}\z/';
 
     public function __construct(
         private PictureSources $sources,
@@ -56,9 +54,9 @@ final readonly class GoogleDrivePickController
      * A form post from the picker, answered by a redirect to Google. Browsers hold such a redirect to the page's
      * form-action; the admin sends no content policy (AddSecurityHeaders), so nothing has to name Google.
      *
-     * `pick`: the picker's pick code (PickTickets::mint()), good for one start. `folder`: the slug of the folder the
-     * pictures are for. What has not the shape of a code, a code used before
-     * and a folder this website does not have are «not found».
+     * `pick`: the pick code the picker made (PickTickets), good for one start. `folder`: the slug of the folder
+     * the pictures are for. What has not the shape of a code, a code used before and a folder this website does
+     * not have are «not found».
      */
     public function start(Request $request): RedirectResponse
     {
@@ -138,7 +136,13 @@ final readonly class GoogleDrivePickController
             return;
         }
         if ($error !== null) {
-            $this->tickets->fail($ticket, PickTicket::PROVIDER);
+            $this->tickets->fail($ticket, $error === PickTicket::ORGANISATION ? PickTicket::ORGANISATION : PickTicket::PROVIDER);
+
+            return;
+        }
+        // none of them is taken, so Google's code is not exchanged either
+        if (count($ids) > self::MAX_FILES) {
+            $this->tickets->fail($ticket, PickTicket::TOO_MANY, count($ids));
 
             return;
         }
@@ -166,13 +170,13 @@ final readonly class GoogleDrivePickController
 
             return;
         }
-        $this->tickets->ready($ticket, $accessToken, $seconds, array_slice($ids, 0, self::MAX_FILES), count($ids) > self::MAX_FILES);
+        $this->tickets->ready($ticket, $accessToken, $seconds, $ids);
     }
 
     /** @return list<string> the Drive ids in Google's comma-separated list, each once; anything else is left out */
     private static function fileIds(string $list): array
     {
-        return array_values(array_unique(array_filter(explode(',', $list), static fn (string $id): bool => preg_match(self::FILE_ID, $id) === 1)));
+        return array_values(array_unique(array_filter(explode(',', $list), GoogleDriveFiles::isId(...))));
     }
 
     /** The folder of this website the form names by its slug, or null when it names none. */

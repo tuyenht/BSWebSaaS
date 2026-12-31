@@ -6,6 +6,7 @@ use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
+use App\Modules\Admin\Http\Controllers\GoogleDriveImportController;
 use App\Modules\Admin\Http\Controllers\GoogleDrivePickController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
 use App\Modules\Admin\Http\Controllers\LeadExportController;
@@ -724,6 +725,12 @@ Route::prefix(config('admin.prefix', 'admin'))
         // Google Drive as a picture source: a form post that leads to Google (404 while the platform has no
         // app ready for it). Counted per member, apart from their uploads.
         Route::post('/media/sources/drive', [GoogleDrivePickController::class, 'start'])->middleware(['can:media.upload', 'throttle:10,1,media-pick'])->name('admin.media.sources.drive');
+        // What came of the pick, asked by the picker; the pick code travels in the body. Each has a count of its
+        // own per member: the state every 2 seconds in two tabs, and a full pick with its busy files tried again.
+        Route::post('/media/sources/status', [GoogleDriveImportController::class, 'status'])->middleware(['can:media.upload', 'throttle:70,1,media-pick-status'])->name('admin.media.sources.status');
+        Route::post('/media/sources/files', [GoogleDriveImportController::class, 'files'])->middleware(['can:media.upload', 'throttle:20,1,media-pick-files'])->name('admin.media.sources.files');
+        Route::post('/media/sources/import', [GoogleDriveImportController::class, 'import'])->middleware(['can:media.upload', 'throttle:150,1,media-pick-import'])->name('admin.media.sources.import');
+        Route::post('/media/sources/forget', [GoogleDriveImportController::class, 'forget'])->middleware(['can:media.upload', 'throttle:30,1,media-pick-forget'])->name('admin.media.sources.forget');
 
         Route::post('/support/leave', [SupportSignInController::class, 'leave'])->name('admin.support.leave');
     });
