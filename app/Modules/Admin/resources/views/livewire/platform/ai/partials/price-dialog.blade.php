@@ -1,6 +1,7 @@
 {{-- «Giá vốn»: a model's prices by date and the form for a new one. The note under the prompt cache's fields follows what
      is typed: micro() reads an amount as AiPriceEditor::amount() does, and the write price is AiGateway's 1.25 times the
-     input, rounded up. A refused save puts the focus in the first field to correct, which may be out of sight. --}}
+     input, rounded up. A refused save puts the focus in the first field to correct, which may be out of sight. The amounts
+     take no typing while the day chosen is asked about: its answer may change them. --}}
 @php
     use App\Modules\Admin\Models\Ai\AiModelPrice;
     use App\Modules\Admin\Support\Ai\Console\AiPriceEditor as Prices;
@@ -57,10 +58,10 @@
     <div>
     <div class="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
         @foreach (array_values(array_diff($prKinds, Prices::CACHE)) as $i => $kind)
-            @php $optional = $editor->mayBeEmpty($kind, $prKinds, $prHistory); @endphp
+            @php $optional = $editor->mayBeEmpty($kind, $prKinds, $prHistory, $prFrom); @endphp
             <div class="flex flex-col gap-1.5" wire:key="ai-price-field-{{ $kind }}">
                 <label for="{{ $ids[$kind] }}" class="{{ $lab }}">{{ __('admin.aic.pr_'.$kind) }}</label>
-                <x-bs-admin::input :id="$ids[$kind]" wire:model="prTyped.{{ $kind }}" inputmode="decimal" autocomplete="off" :placeholder="__($optional ? 'admin.aic.pr_free_ph' : 'admin.aic.pr_ph')" :autofocus="$i === 0" :aria-required="$optional ? null : 'true'"
+                <x-bs-admin::input :id="$ids[$kind]" wire:model="prTyped.{{ $kind }}" wire:loading.attr="readonly" wire:target="prFrom" inputmode="decimal" autocomplete="off" :placeholder="__($optional ? 'admin.aic.pr_free_ph' : 'admin.aic.pr_ph')" :autofocus="$i === 0" :aria-required="$optional ? null : 'true'"
                     error="none" :aria-invalid="$toCorrect('prTyped.'.$kind) !== null ? 'true' : null" :aria-describedby="$toCorrect('prTyped.'.$kind)" />
             </div>
         @endforeach
@@ -82,7 +83,7 @@
                 @foreach ($caches as $kind)
                     <div class="flex flex-col gap-1.5" wire:key="ai-price-field-{{ $kind }}">
                         <label for="{{ $ids[$kind] }}" class="{{ $lab }}">{{ __('admin.aic.pr_'.$kind) }}</label>
-                        <x-bs-admin::input :id="$ids[$kind]" wire:model="prTyped.{{ $kind }}" inputmode="decimal" autocomplete="off" :placeholder="__('admin.aic.pr_cache_ph')"
+                        <x-bs-admin::input :id="$ids[$kind]" wire:model="prTyped.{{ $kind }}" wire:loading.attr="readonly" wire:target="prFrom" inputmode="decimal" autocomplete="off" :placeholder="__('admin.aic.pr_cache_ph')"
                             error="none" :aria-invalid="$toCorrect('prTyped.'.$kind) !== null ? 'true' : null" :aria-describedby="$toCorrect('prTyped.'.$kind)" />
                     </div>
                 @endforeach

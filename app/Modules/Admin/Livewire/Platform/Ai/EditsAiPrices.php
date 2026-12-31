@@ -88,21 +88,23 @@ trait EditsAiPrices
      *
      * @param  array<array-key, mixed>|null  $seen  the amounts on the screen as the button was pressed. A day chosen
      *                                              just before may have changed them on the way here: nobody has read
-     *                                              those yet, so they are shown and not saved.
+     *                                              those yet, so they are not saved, and the dialog says so.
      */
     public function savePrice(?array $seen = null): void
     {
         $user = $this->mayEditProviders();
         abort_if($this->prUlid === '', 404);
         $this->resetErrorBag();
-        if ($seen !== null && $this->prRefilled !== '' && array_any($this->prKinds, fn (string $kind): bool => ($seen[$kind] ?? '') !== ($this->prTyped[$kind] ?? ''))) {
+        if ($seen !== null && array_any($this->prKinds, fn (string $kind): bool => ($seen[$kind] ?? '') !== ($this->prTyped[$kind] ?? ''))) {
+            $this->addError('prFrom', __('admin.aic.pr_wrong_seen'));
+
             return;
         }
         $prices = app(AiPriceEditor::class);
         $amounts = [];
         foreach ($this->prKinds as $kind) {
             $typed = $this->prTyped[$kind] ?? '';
-            $amount = AiPriceEditor::amount($kind, is_scalar($typed) ? Cast::string($typed) : '', $prices->mayBeEmpty($kind, $this->prKinds, $this->prHistory));
+            $amount = AiPriceEditor::amount($kind, is_scalar($typed) ? Cast::string($typed) : '', $prices->mayBeEmpty($kind, $this->prKinds, $this->prHistory, $this->prFrom));
             if (is_string($amount)) {
                 $this->addError('prTyped.'.$kind, __('admin.aic.pr_wrong_'.$amount));
             } else {

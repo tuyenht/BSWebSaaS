@@ -132,15 +132,25 @@ final readonly class AiPriceEditor
 
     /**
      * Whether a kind of price may be left empty: the prompt cache's, which is then estimated, and an image's or a
-     * search's of a model that is paid by its tokens and never had such a price, as not every vendor charges for it.
+     * search's of a model that is paid by its tokens, where the price that counts on $day has none, as not every vendor
+     * charges for it.
      *
      * @param  list<string>  $kinds  what the dialog asks for
      * @param  list<Row>  $history
+     * @param  string  $day  the day chosen; today while that is no day a price may begin on
      */
-    public function mayBeEmpty(string $kind, array $kinds, array $history): bool
+    public function mayBeEmpty(string $kind, array $kinds, array $history, string $day): bool
     {
-        return in_array($kind, self::CACHE, true) || (in_array($kind, ['image', 'search'], true) && in_array('in', $kinds, true)
-            && ! array_any($history, static fn (array $row): bool => ($row['price'][self::COLUMNS[$kind]] ?? 0) > 0));
+        if (in_array($kind, self::CACHE, true)) {
+            return true;
+        }
+        if (! in_array($kind, ['image', 'search'], true) || ! in_array('in', $kinds, true)) {
+            return false;
+        }
+        $end = $this->endOf($this->mayBegin($day) ? $day : $this->time->now()->toDateString());
+        $begun = array_filter($history, static fn (array $row): bool => CarbonImmutable::parse($row['from'])->lt($end));
+
+        return (array_last($begun)['price'][self::COLUMNS[$kind]] ?? 0) === 0;
     }
 
     /**

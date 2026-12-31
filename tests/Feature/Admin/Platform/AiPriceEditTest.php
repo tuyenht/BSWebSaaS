@@ -289,7 +289,7 @@ it('says that the amounts changed with the day, and saves none that was not on t
         ->and($line($screen->set('prFrom', '2026-12-21')))->toBe($said('21/12/2026'))
         ->and($screen->html())->toContain('savePrice({ ...$wire.prTyped })');
 
-    $screen->call('savePrice', $seen)->assertSet('prOpen', true)->assertHasNoErrors()->assertSet('prTyped.in', '0,75');
+    $screen->call('savePrice', $seen)->assertSet('prOpen', true)->assertHasErrors('prFrom')->assertSee(__('admin.aic.pr_wrong_seen'))->assertSet('prTyped.in', '0,75');
     expect(apxPrices($flash))->toHaveCount(2);
     $screen->call('savePrice', $screen->get('prTyped'))->assertSet('prOpen', false)->assertSet('prRefilled', '');
     expect(apxPrices($flash))->toHaveCount(3);
@@ -353,6 +353,23 @@ it('lets the first price of a model paid by its tokens leave out what its vendor
     expect(AiModelPrice::query()->latest('id')->value('search_micro_usd'))->toBe(10_000);
     $this->travelTo('2026-12-21 05:00:00');
     apxTyped($this->admin, $bedrock, ['search' => ''], '2026-12-22')->call('savePrice')->assertHasErrors('prTyped.search')->assertSee(__('admin.aic.pr_wrong_price'));
+});
+
+it('asks for a search price only on a day that has one', function (): void {
+    $bedrock = apxChannel('global.anthropic.claude-sonnet-5-5');
+    DB::connection('pgsql_admin')->table('ai_models')->where('id', $bedrock->model_id)->update(['capabilities' => '{text,web_search}']);
+    foreach (['2026-12-10' => 0, '2026-12-25' => 10_000] as $day => $search) {
+        AiModelPrice::query()->create(['channel_id' => $bedrock->id, 'input_micro_usd_per_mtok' => 2_000_000, 'output_micro_usd_per_mtok' => 10_000_000, 'search_micro_usd' => $search, 'effective_from' => $day.' 05:00:00+00']);
+    }
+    $asked = fn (Testable $screen): ?string => HTMLDocument::createFromString($screen->html(), LIBXML_NOERROR)->getElementById('ai-g-srch')?->getAttribute('aria-required');
+    $later = apxTyped($this->admin, $bedrock, ['search' => ''], '2026-12-25');
+    expect($asked($later))->toBe('true');
+    $later->call('savePrice')->assertHasErrors('prTyped.search');
+
+    $today = apxTyped($this->admin, $bedrock, ['in' => '3'])->assertSet('prTyped.search', '');
+    expect($asked($today))->toBeNull();
+    $today->call('savePrice')->assertHasNoErrors();
+    expect(AiModelPrice::query()->latest('id')->first()?->only(['input_micro_usd_per_mtok', 'search_micro_usd']))->toBe(['input_micro_usd_per_mtok' => 3_000_000, 'search_micro_usd' => 0]);
 });
 
 it('lets a price for today win over one that was to begin later today', function (): void {
