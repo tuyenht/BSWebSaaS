@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Ai\Console\AiCallFilter;
 use App\Modules\Admin\Support\Ai\Console\AiCallLog;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
+use App\Modules\Admin\Support\Ai\Console\AiConsoleCatalog;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleData;
 use App\Modules\Admin\Support\AuditLogFilter;
 use App\Modules\Admin\Support\Staff\PlatformStaffWords;
@@ -177,7 +178,7 @@ final class Index extends Component
                     $catalog = $data->catalog($this->tab === AiConsoleAccess::ROUTES);
                     // on every tab, as a ceiling come near counts among what needs attention; nothing is asked while none is entered
                     if ($this->tab === AiConsoleAccess::PROVIDERS || $catalog->hasCeiling()) {
-                        $spend = $data->today($catalog);
+                        $spend = $this->spentToday($data, $catalog);
                     }
                 }
                 // with no provider entered, the cost also decides what needs attention, on every tab
@@ -225,6 +226,27 @@ final class Index extends Component
         $view->title(__('admin.aic.title'));
 
         return $view;
+    }
+
+    /**
+     * AiConsoleData::today(), read apart: the sum has a shorter time limit than the lists, and one that fails must not
+     * take away the list where a provider is paused or its ceiling changed. The overview does fail with it: without it
+     * a provider near its ceiling would be missing from what needs attention.
+     *
+     * @return array<int, array{spent: int, state: 'near'|'reached'|null}> empty: not known
+     */
+    private function spentToday(AiConsoleData $data, AiConsoleCatalog $catalog): array
+    {
+        try {
+            return $data->today($catalog);
+        } catch (QueryException $e) {
+            if ($this->tab === AiConsoleAccess::OVERVIEW) {
+                throw $e;
+            }
+            report($e);
+
+            return [];
+        }
     }
 
     /** The log from its newest call, of every website and every result. */

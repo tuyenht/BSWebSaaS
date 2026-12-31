@@ -577,7 +577,7 @@ it('tells a stop under the day whose cost was read, also when midnight UTC passe
             $this->travelTo('2027-03-11 00:00:01');
         }
     });
-    expect(aksCall())->toBeNull()->and(now('UTC')->toDateString())->toBe('2027-03-11');
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and(now('UTC')->toDateString())->toBe('2027-03-11');
 
     expect(Event::dispatched(AiDailyCeilingReached::class)->map(fn (array $args): string => $args[0]->day)->all())->toBe(['2027-03-10']);
 });
@@ -595,7 +595,7 @@ it('tells a stop at the next call when the notice could not be handed over, and 
     aksSpent($provider, 1_000);
     foreach ([1, 2, 2] as $sent) {
         aksNext();
-        expect(aksCall())->toBeNull()->and($handed)->toBe($sent);
+        expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()->and($handed)->toBe($sent);
     }
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'queue down');
 });

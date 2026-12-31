@@ -185,7 +185,7 @@
                             @endif
                             @foreach ($attention as $item)
                                 @php
-                                    $near = in_array($item['kind'], ['ceiling_near', 'ceiling_reached'], true) ? $catalog->providers->firstWhere('name', $item['subject']) : null;
+                                    $near = isset($item['provider']) ? $catalog->providers->firstWhere('id', $item['provider']) : null;
                                     $stops = $near !== null && $jobsOf($near) !== [] && ! $catalog->anotherTakesCallsOf($near, $spend);
                                     [$icon, $ink, $goes] = match ($item['kind']) {
                                         'requests' => ['ri-customer-service-2', 'text-primary-text', Access::REQUESTS],
@@ -312,7 +312,9 @@
                         @php
                             $paused = $provider->status !== 'active';
                             $ok = $catalog->dataCommitted($provider);
-                            ['spent' => $spent, 'state' => $state] = $spend[$provider->id];
+                            // the day's cost may not be known: the list stands without it
+                            ['spent' => $spent, 'state' => $state] = $spend[$provider->id] ?? ['spent' => null, 'state' => null];
+                            $shown = $spent === null ? '—' : AiMoney::usd($spent);
                             $budget = $provider->daily_budget_micro_usd;
                             [$ink, $icon, $word] = match (true) {
                                 $paused => ['secondary', 'ri-pause-circle', 'paused'],
@@ -334,8 +336,8 @@
                                 <x-bs-admin::badge :color="$ink" soft pill><x-bs-admin::icon :name="$icon" />{{ __('admin.aic.'.$word) }}</x-bs-admin::badge>
                             </div>
                             <div class="min-w-0 flex-auto tabular-nums" data-ai-spend>
-                                <span class="sr-only">{{ __('admin.aic.col_spend') }}: </span>{{ $budget === null ? __('admin.aic.no_cap', ['spent' => AiMoney::usd($spent)]) : AiMoney::usd($spent).' / '.AiMoney::usd($budget) }}
-                                <div class="mt-1 h-2 overflow-hidden rounded bg-surface-hover" aria-hidden="true"><i @class(['block h-full rounded', 'bg-warning-base' => $state !== null, 'bg-primary-text' => $state === null]) style="width:{{ $budget === null ? 0 : min(100, $share($spent, $budget)) }}%"></i></div>
+                                <span class="sr-only">{{ __('admin.aic.col_spend') }}: </span>{{ $budget === null ? __('admin.aic.no_cap', ['spent' => $shown]) : $shown.' / '.AiMoney::usd($budget) }}
+                                <div class="mt-1 h-2 overflow-hidden rounded bg-surface-hover" aria-hidden="true"><i @class(['block h-full rounded', 'bg-warning-base' => $state !== null, 'bg-primary-text' => $state === null]) style="width:{{ $budget === null || $spent === null ? 0 : min(100, $share($spent, $budget)) }}%"></i></div>
                             </div>
                             <div><x-bs-admin::badge :color="$ok ? 'success' : 'warning'" soft pill><x-bs-admin::icon :name="$ok ? 'ri-shield-check' : 'ri-shield-keyhole'" />{{ __($ok ? 'admin.aic.data_ok' : 'admin.aic.data_missing') }}</x-bs-admin::badge></div>
                             <div class="flex flex-wrap gap-1.5">
