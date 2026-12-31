@@ -3992,6 +3992,7 @@
     "media.drive_err_pick_expired": "Lượt chọn ảnh đã hết hạn. Hãy chọn lại ảnh này ở Google Drive.",
     "media.drive_err_busy": "Đang có nhiều ảnh được đưa vào cùng lúc. Chờ ít giây rồi bấm Thử lại.",
     "media.drive_err_stopped": "Trang này không đưa ảnh vào được nữa. Hãy tải lại trang rồi chọn lại ảnh.",
+    "media.drive_err_not_started": "Chưa mở được lượt chọn ảnh. Chờ khoảng một phút rồi bấm lại nút bên dưới. Vẫn không được thì tải lại trang.",
     "media.drive_back_ok": "Đã nhận ảnh.",
     "media.drive_back_ok_text": "Bạn có thể đóng cửa sổ này.",
     "media.drive_back_fail": "Chưa nhận được ảnh.",

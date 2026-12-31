@@ -3992,6 +3992,7 @@
     "media.drive_err_pick_expired": "本次选图已过期。请在 Google 云端硬盘中重新选择此图片。",
     "media.drive_err_busy": "当前有许多图片正在添加。请稍等几秒后点击“重试”。",
     "media.drive_err_stopped": "此页面已无法再添加图片。请刷新页面，然后重新选择图片。",
+    "media.drive_err_not_started": "未能开始选择图片。请等待约一分钟，再点击下方按钮。如果仍然不行，请刷新页面。",
     "media.drive_back_ok": "已收到图片。",
     "media.drive_back_ok_text": "您可以关闭此窗口。",
     "media.drive_back_fail": "未收到图片。",

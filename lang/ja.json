@@ -3992,6 +3992,7 @@
     "media.drive_err_pick_expired": "画像の選択の有効期限が切れました。Google ドライブでこの画像を選び直してください。",
     "media.drive_err_busy": "現在、多くの画像を追加中です。数秒待ってから「再試行」を押してください。",
     "media.drive_err_stopped": "このページからは画像を追加できなくなりました。ページを再読み込みして、もう一度画像を選んでください。",
+    "media.drive_err_not_started": "画像の選択を開始できませんでした。1分ほど待ってから、下のボタンをもう一度押してください。それでも開始できない場合は、ページを再読み込みしてください。",
     "media.drive_back_ok": "画像を受け取りました。",
     "media.drive_back_ok_text": "このウィンドウは閉じてかまいません。",
     "media.drive_back_fail": "画像を受け取れませんでした。",
